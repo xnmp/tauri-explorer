@@ -734,6 +734,7 @@ impl TextMeasure {
                         None,
                         None,
                         text_style.letter_spacing,
+                        text_style.word_break,
                     )
                     .log_err();
                 match unclipped.as_ref().map(|lines| lines.as_slice()) {
@@ -783,6 +784,7 @@ impl TextMeasure {
                 wrap_width,            // Wrap if we know the width.
                 text_style.line_clamp, // Limit the number of lines if line_clamp is set.
                 text_style.letter_spacing, // explorer-gpui patch
+                text_style.word_break,     // explorer-gpui patch
             )
             .log_err()
             .map(|lines| (lines, len))

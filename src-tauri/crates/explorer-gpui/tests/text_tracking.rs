@@ -254,6 +254,7 @@ fn wrap_points_count_the_spacing() {
             Some(px(106.8)),
             None,
             px(spacing),
+            gpui_kit::WordBreak::Normal,
         )
         .unwrap()
     };
@@ -427,6 +428,7 @@ fn a_space_at_a_lines_end_hangs_as_in_css() {
                 Some(px(room)),
                 None,
                 px(spacing),
+                gpui_kit::WordBreak::Normal,
             )
             .unwrap();
         let line = &lines[0];
@@ -459,6 +461,7 @@ fn lines_break_where_webkit_breaks_them_not_after_a_slash() {
                 Some(px(room)),
                 None,
                 px(0.),
+                gpui_kit::WordBreak::Normal,
             )
             .unwrap();
         let line = &lines[0];
@@ -571,5 +574,59 @@ fn a_centred_wrapped_row_stays_inside_its_box() {
         ((left - LEFT) - (LEFT + room - right)).abs() < 0.5,
         "the row {left}..{right} is centred in {LEFT}..{}",
         LEFT + room
+    );
+}
+
+/// PIX-4(d): the code preview's `word-break: break-all`. Under it a line
+/// fills to its box and breaks inside a word, where `normal` breaks at the
+/// last space. Punctuation keeps its rules: Playwright's WebKit, probed
+/// over every pair of printable ASCII characters in a `pre-wrap` box, never
+/// starts a line with `)`, `,` or `.` (`foo(ba|r)baz`, `aaa|a,bbbb`) nor
+/// breaks between `<` and `(` (`fn main() -> Result<(), ...` at ten columns
+/// is `-> Result` then `<(), Box<d`), but breaks before any letter, digit
+/// and `$+-<=>\^_|~` and the backtick, after whatever precedes them.
+#[test]
+fn break_all_fills_the_line_and_breaks_where_webkit_does() {
+    let ts = text_system();
+    let size = 16.8;
+    let first_line = |text: &str, room: f32, word_break: gpui_kit::WordBreak| -> String {
+        let lines = ts
+            .shape_text_with_spacing(
+                SharedString::from(text.to_string()),
+                px(size),
+                &[run(text.len())],
+                Some(px(room)),
+                None,
+                px(0.),
+                word_break,
+            )
+            .unwrap();
+        let line = &lines[0];
+        let end = line.wrap_boundaries().first().map_or(text.len(), |b| {
+            line.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix].index
+        });
+        text[..end].to_string()
+    };
+    // A box that holds `head` and a hair more, never the next character.
+    let room = |head: &str| width(&ts, head, size, 0.) + 0.5;
+    use gpui_kit::WordBreak::{BreakAll, Normal};
+    let text = "let compute_something = 1;";
+    assert_eq!(first_line(text, room("let compute_some"), Normal), "let ");
+    assert_eq!(
+        first_line(text, room("let compute_some"), BreakAll),
+        "let compute_some"
+    );
+    assert_eq!(
+        first_line("foo(bar)baz", room("foo(bar"), BreakAll),
+        "foo(ba"
+    );
+    assert_eq!(first_line("aaaa,bbbb", room("aaaa"), BreakAll), "aaa");
+    assert_eq!(first_line("x<(y)", room("x<"), BreakAll), "x");
+    assert_eq!(first_line("a.b(c", room("a.b("), BreakAll), "a.b(");
+    assert_eq!(first_line("(abc", room("(a"), BreakAll), "(a");
+    assert_eq!(first_line("a==b", room("a="), BreakAll), "a=");
+    assert_eq!(
+        first_line("-> Result<(), Box", room("-> Result<"), BreakAll),
+        "-> Result"
     );
 }

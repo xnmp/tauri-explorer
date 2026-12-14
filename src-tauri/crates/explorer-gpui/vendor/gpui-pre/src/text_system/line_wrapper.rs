@@ -607,6 +607,35 @@ impl LineWrapper {
             .filter(move |&ix| !matches!(text[..ix].chars().next_back(), Some('/' | '|')))
     }
 
+    /// explorer-gpui patch: the break opportunities under `word_break`,
+    /// ascending. `BreakAll` adds a break before every character WebKit's
+    /// `word-break: break-all` opens up to any predecessor: letters, digits
+    /// and the ASCII symbols `$ + - < = > \ ^ _ | ~` and the backtick. Measured in Playwright's
+    /// WebKit over every pair of printable ASCII characters: its breaks are
+    /// exactly its `normal` breaks plus those (punctuation such as `)`, `,`,
+    /// `"` and `;` still never starts a line, `(` keeps its normal rule).
+    pub fn break_indices_for(text: &str, word_break: crate::WordBreak) -> Vec<usize> {
+        let normal = Self::break_indices(text);
+        match word_break {
+            crate::WordBreak::Normal => normal.collect(),
+            crate::WordBreak::BreakAll => {
+                let mut indices: Vec<usize> = normal
+                    .chain(
+                        text.char_indices()
+                            .skip(1)
+                            .filter(|(_, c)| {
+                                c.is_alphanumeric() || "$+-<=>\\^_`|~".contains(*c)
+                            })
+                            .map(|(ix, _)| ix),
+                    )
+                    .collect();
+                indices.sort_unstable();
+                indices.dedup();
+                indices
+            }
+        }
+    }
+
     #[inline(always)]
     fn width_for_char(&mut self, c: char) -> Pixels {
         let width = width_for_char(

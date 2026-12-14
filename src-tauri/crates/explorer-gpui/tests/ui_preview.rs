@@ -1503,6 +1503,50 @@ fn code_text_is_shaped_without_ligatures(cx: &mut TestAppContext) {
     }
 }
 
+/// PIX-4(d): `pre.preview-text { white-space: pre-wrap; word-break:
+/// break-all }` (`PreviewTextDocument.svelte`): a long code line fills each
+/// row to the pane's width and breaks inside the word, so `ab ` followed by
+/// a run of `x` that fits two rows only with the `ab ` takes two rows, where
+/// word wrapping would put `ab ` alone on the first and need three.
+#[gpui_kit::test]
+fn a_long_code_line_breaks_inside_its_words_as_break_all_does(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // Line `k` is `k` glyphs: the first that takes two rows tells the
+    // columns a row holds.
+    let probe: String = (1..=200).map(|k| "m".repeat(k) + "\n").collect();
+    fs::write(fx.root.join("zz-probe.rs"), probe).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "zz-p");
+    let heights: Vec<f32> = with_window(cx, &fx, |w, _| {
+        (0..200usize)
+            .map(|i| f32::from(w.find(("preview-line", i)).bounds().size.height))
+            .collect()
+    });
+    let line_h = heights[0];
+    let cols = heights
+        .iter()
+        .position(|h| *h > line_h * 1.5)
+        .expect("some probe line wraps");
+    assert!(cols > 8, "a usable pane: {cols} columns");
+    let line = format!("ab {}", "x".repeat(2 * cols - 3));
+    fs::write(fx.root.join("zz-wrap.rs"), format!("{line}\n")).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    select(cx, &fx, "zz-w");
+    let height = with_window(cx, &fx, |w, _| {
+        f32::from(w.find(("preview-line", 0usize)).bounds().size.height)
+    });
+    assert_eq!(
+        (height / line_h).round(),
+        2.,
+        "{line:?} in {cols} columns takes two rows, not three (height {height:?}, line {line_h:?})"
+    );
+}
+
 /// `.preview-info` docked right: 11px rows with 8px/16px padding, a
 /// divider under each but the last (a 34px pitch), spanning the pane, with
 /// labels at the left and values flush right.

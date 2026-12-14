@@ -43,8 +43,8 @@ impl Asset for WallpaperPicture {
     ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
         let svg = AppState::get(cx).svg.clone();
         async move {
-            let prepared = model::load(path, want, svg).await.ok()?;
-            Some(Arc::new(RenderImage::new([image::Frame::new(prepared)])))
+            let frames = model::load(path, want, svg).await.ok()?;
+            Some(Arc::new(RenderImage::new(frames)))
         }
     }
 }
@@ -54,6 +54,8 @@ pub struct BackdropView {
     /// The wallpaper on screen, and what this window asked for last.
     shown: Option<(Key, Arc<RenderImage>)>,
     wanted: Option<Key>,
+    /// Current animated-wallpaper frame: `(image.id, frame_index, at_ms)`.
+    wallpaper_anim: Option<(ImageId, usize, u64)>,
     animation: Option<Running>,
     _visibility: Subscription,
 }
@@ -84,6 +86,7 @@ impl BackdropView {
         Self {
             shown: None,
             wanted: None,
+            wallpaper_anim: None,
             animation: None,
             _visibility: visibility,
         }
@@ -93,6 +96,11 @@ impl BackdropView {
     /// painted sprite's pixels cannot be read back).
     pub fn wallpaper_image(&self) -> Option<Arc<RenderImage>> {
         self.shown.as_ref().map(|(_, i)| i.clone())
+    }
+
+    /// The frame index of an animated wallpaper drawn last (tests).
+    pub fn wallpaper_frame(&self) -> usize {
+        self.wallpaper_anim.map_or(0, |(_, index, _)| index)
     }
 
     /// Sets what this window asks for and shows, letting go of any
@@ -145,6 +153,7 @@ impl BackdropView {
                 layer.w * device,
                 layer.h * device,
                 wallpaper::sigma(blur, bd.app_blur) * zoom * device,
+                bd.app_saturate,
             ),
         );
         // Another window may have let the cache drop what this one shows.
@@ -159,7 +168,31 @@ impl BackdropView {
         };
         self.hold(Some(key), shown, window, cx);
         let (_, image) = self.shown.clone()?;
-        let dims = image.size(0);
+        let frame_count = image.frame_count();
+        let frame_index = if frame_count > 1 {
+            let now = AppState::clock_ms(cx);
+            let (mut index, mut at_ms) = match self.wallpaper_anim {
+                Some((id, i, at)) if id == image.id => (i.min(frame_count - 1), at),
+                _ => (0, now),
+            };
+            if bd.motion {
+                let delay_ms =
+                    (std::time::Duration::from(image.delay(index)).as_millis() as u64).max(16);
+                if now.saturating_sub(at_ms) >= delay_ms {
+                    index = (index + 1) % frame_count;
+                    at_ms = now;
+                }
+                if window.is_visible() {
+                    window.request_animation_frame();
+                }
+            }
+            self.wallpaper_anim = Some((image.id, index, at_ms));
+            index
+        } else {
+            self.wallpaper_anim = None;
+            0
+        };
+        let dims = image.size(frame_index);
         let cover = wallpaper::cover(layer, (dims.width.0 as u32, dims.height.0 as u32));
         Some(
             div()
@@ -177,7 +210,7 @@ impl BackdropView {
                                 image_bounds,
                                 Corners::default(),
                                 image,
-                                0,
+                                frame_index,
                                 false,
                             );
                         },
@@ -219,22 +252,31 @@ impl BackdropView {
     }
 }
 
-/// Paints `frame` (CSS pixels) at `zoom` from `origin`.
-fn paint_frame(frame: &Frame, origin: Point<Pixels>, zoom: f32, window: &mut Window) {
+/// Paints `frame` (CSS pixels) at `zoom` from `origin`, applying the app
+/// root's `saturate()` backdrop filter.
+fn paint_frame(
+    frame: &Frame,
+    origin: Point<Pixels>,
+    zoom: f32,
+    saturate: f32,
+    window: &mut Window,
+) {
     let at = |p: (f32, f32)| origin + point(px(p.0 * zoom), px(p.1 * zoom));
     for line in &frame.lines {
         let mut path = PathBuilder::stroke(px(line.width * zoom));
         path.move_to(at(line.from));
         path.line_to(at(line.to));
         if let Ok(path) = path.build() {
-            window.paint_path(path, hsla(line.color));
+            window.paint_path(path, hsla(wallpaper::saturate_rgba(line.color, saturate)));
         }
     }
     for dot in &frame.dots {
         let r = dot.radius * zoom;
         let c = at(dot.center);
         let bounds = Bounds::new(c - point(px(r), px(r)), size(px(2.0 * r), px(2.0 * r)));
-        window.paint_quad(fill(bounds, hsla(dot.color)).corner_radii(px(r)));
+        window.paint_quad(
+            fill(bounds, hsla(wallpaper::saturate_rgba(dot.color, saturate))).corner_radii(px(r)),
+        );
     }
 }
 
@@ -251,11 +293,13 @@ impl Render for BackdropView {
         let wallpaper = if bd.wallpaper && !path.is_empty() {
             self.wallpaper_layer(&path, blur, &bd, zoom, window, cx)
         } else {
+            self.wallpaper_anim = None;
             self.hold(None, None, window, cx);
             None
         };
+        let saturate = bd.app_saturate;
         let animation = match bd.animation {
-            Some((kind, colors)) => {
+            Some((kind, colors)) if bd.motion => {
                 let viewport = window.viewport_size();
                 let (w, h) = (
                     f32::from(viewport.width) / zoom,
@@ -270,13 +314,37 @@ impl Render for BackdropView {
                     canvas(
                         |_, _, _| {},
                         move |bounds, _, window, _| {
-                            paint_frame(&frame, bounds.origin, zoom, window)
+                            paint_frame(&frame, bounds.origin, zoom, saturate, window)
                         },
                     )
                     .absolute()
                     .inset_0(),
                 )
             }
+            // Turning reduced motion on mid-run freezes the running canvas's
+            // last frame without stepping or requesting frames, as the
+            // WebView's `stopAnimation()` leaves the canvas painted (`AUD-1b`).
+            // Starting under reduced motion (or switching theme under it)
+            // draws nothing.
+            Some((kind, colors)) => match &self.animation {
+                Some(run) if run.sim.kind == kind && run.sim.colors == colors => {
+                    let frame = run.sim.frame();
+                    Some(
+                        canvas(
+                            |_, _, _| {},
+                            move |bounds, _, window, _| {
+                                paint_frame(&frame, bounds.origin, zoom, saturate, window)
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                }
+                _ => {
+                    self.animation = None;
+                    None
+                }
+            },
             None => {
                 self.animation = None;
                 None

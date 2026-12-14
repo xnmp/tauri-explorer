@@ -402,6 +402,18 @@ pub enum WhiteSpace {
     Nowrap,
 }
 
+/// explorer-gpui patch: where a wrapped line may break (CSS `word-break`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub enum WordBreak {
+    /// At the line breaker's opportunities (between words).
+    #[default]
+    Normal,
+    /// Also before any letter, digit or ASCII symbol WebKit opens up for
+    /// `word-break: break-all`, so a line fills to its width
+    /// ([`crate::LineWrapper::break_indices_for`]).
+    BreakAll,
+}
+
 /// How to truncate text that overflows the width of the element
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum TextOverflow {
@@ -488,6 +500,9 @@ pub struct TextStyle {
     /// turns off optional ligatures (CSS Text 3 § 8.2). Zero is upstream's
     /// layout.
     pub letter_spacing: Pixels,
+
+    /// explorer-gpui patch: where wrapped lines may break (CSS `word-break`).
+    pub word_break: WordBreak,
 }
 
 impl Default for TextStyle {
@@ -510,6 +525,7 @@ impl Default for TextStyle {
             text_align: TextAlign::default(),
             line_clamp: None,
             letter_spacing: Pixels::ZERO,
+            word_break: WordBreak::Normal,
         }
     }
 }

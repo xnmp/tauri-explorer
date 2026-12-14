@@ -13,7 +13,7 @@ use std::sync::Arc;
 use image::imageops::{self, FilterType};
 use image::{ImageBuffer, Rgba};
 
-use crate::domain::wallpaper::{Plan, Want};
+use crate::domain::wallpaper::{self, Plan, Want};
 use crate::model::picture::{self, Loaded, NoPicture};
 use crate::model::svg_worker::SvgWorker;
 
@@ -21,30 +21,58 @@ use crate::model::svg_worker::SvgWorker;
 /// straight alpha.
 pub type Bitmap = ImageBuffer<Rgba<u8>, Vec<u8>>;
 
-/// The picture at wire path `source` (its first frame: an animation shows
-/// still) prepared as `want` asks.
-pub async fn load(source: String, want: Want, svg: Arc<SvgWorker>) -> Result<Bitmap, NoPicture> {
-    let frame = match picture::load_file_or_rendition(source).await? {
-        Loaded::Frames(frames) => frames.into_iter().next().ok_or(NoPicture)?,
-        Loaded::Svg(svg_source) => svg.render(None, svg_source).await?,
-    };
-    let decoded = frame.into_buffer();
-    Ok(prepare(&decoded, want.plan(decoded.dimensions())))
+/// The picture at wire path `source` (every frame of an animated GIF/WebP,
+/// keeping its delay) prepared as `want` asks.
+pub async fn load(
+    source: String,
+    want: Want,
+    svg: Arc<SvgWorker>,
+) -> Result<Vec<image::Frame>, NoPicture> {
+    match picture::load_file_or_rendition(source).await? {
+        Loaded::Frames(frames) => {
+            let first = frames.first().ok_or(NoPicture)?;
+            let plan = want.plan(first.buffer().dimensions());
+            Ok(frames
+                .into_iter()
+                .map(|frame| {
+                    let delay = frame.delay();
+                    let prepared = prepare(frame.buffer(), plan);
+                    image::Frame::from_parts(prepared, 0, 0, delay)
+                })
+                .collect())
+        }
+        Loaded::Svg(svg_source) => {
+            let decoded = svg.render(None, svg_source).await?.into_buffer();
+            let plan = want.plan(decoded.dimensions());
+            Ok(vec![image::Frame::new(prepare(&decoded, plan))])
+        }
+    }
 }
 
-/// The picture `plan` asks for from `source`: scaled, then blurred with a
-/// Gaussian of the plan's sigma (none at zero).
+/// The picture `plan` asks for from `source`: scaled, blurred with a
+/// Gaussian of the plan's sigma (none at zero), and saturated by the plan's
+/// CSS `saturate()` factor (unchanged at `1.0`).
 pub fn prepare(source: &Bitmap, plan: Plan) -> Bitmap {
     let scaled = if source.dimensions() == (plan.width, plan.height) {
         source.clone()
     } else {
         imageops::resize(source, plan.width, plan.height, FilterType::Triangle)
     };
-    if plan.sigma > 0.0 {
+    let mut out = if plan.sigma > 0.0 {
         imageops::blur(&scaled, plan.sigma)
     } else {
         scaled
+    };
+    if plan.saturate.is_finite() && (plan.saturate - 1.0).abs() >= 1e-3 {
+        // BGRA byte order: px[2] is R, px[1] is G, px[0] is B.
+        for px in out.pixels_mut() {
+            let (r, g, b) = wallpaper::saturate_rgb(px[2], px[1], px[0], plan.saturate);
+            px[0] = b;
+            px[1] = g;
+            px[2] = r;
+        }
     }
+    out
 }
 
 #[cfg(test)]
@@ -81,6 +109,7 @@ mod tests {
                 width: 40,
                 height: 30,
                 sigma: 0.0,
+                saturate: 1.0,
             },
         );
         assert_eq!(out, src);
@@ -95,6 +124,7 @@ mod tests {
                 width: 64,
                 height: 64,
                 sigma: 2.0,
+                saturate: 1.0,
             },
         );
         assert!(sharpness(&src) > 200.0);
@@ -112,8 +142,28 @@ mod tests {
                 width: 10,
                 height: 5,
                 sigma: 1.0,
+                saturate: 1.0,
             },
         );
         assert_eq!(out.dimensions(), (10, 5));
+    }
+
+    #[test]
+    fn a_saturated_plan_boosts_bgra_chroma_and_keeps_alpha() {
+        // BGRA pixel: B=80, G=100, R=180, A=255.
+        let src = ImageBuffer::from_pixel(4, 4, Rgba([80, 100, 180, 255]));
+        let out = prepare(
+            &src,
+            Plan {
+                width: 4,
+                height: 4,
+                sigma: 0.0,
+                saturate: 1.25,
+            },
+        );
+        let px = out.get_pixel(0, 0);
+        assert!(px[2] > 180, "R boosted: {px:?}");
+        assert!(px[0] < 80, "B lowered: {px:?}");
+        assert_eq!(px[3], 255);
     }
 }

@@ -249,6 +249,7 @@ impl ThemePicker {
                 Some(width),
                 None,
                 spacing,
+                gpui_kit::WordBreak::Normal,
             )
             .map_or(1, |lines| {
                 lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum()

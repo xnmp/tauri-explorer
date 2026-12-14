@@ -36,6 +36,8 @@ pub(super) struct PaneMiller {
     /// Each shown entry's focus, a Tab stop as the WebView's `<button
     /// class="col-entry">` is.
     focus: std::cell::RefCell<HashMap<String, FocusHandle>>,
+    /// Each shown column's scroll, by its folder (`.col-entries`).
+    scrolls: std::cell::RefCell<HashMap<String, ScrollHandle>>,
     /// Enter and Space on a focused entry, as on a `<button>`.
     keys: ButtonKeys<String>,
     /// The separator's Tab stop (`ResizeHandle.svelte`: `role="separator"
@@ -50,6 +52,7 @@ impl PaneMiller {
             changes_seen,
             draft: None,
             focus: Default::default(),
+            scrolls: Default::default(),
             keys: ButtonKeys::default(),
             resize_focus: cx.focus_handle().tab_stop(true),
         }
@@ -305,6 +308,10 @@ impl PaneView {
                 .focus
                 .borrow_mut()
                 .retain(|p, _| shown.contains(p.as_str()));
+            self.miller
+                .scrolls
+                .borrow_mut()
+                .retain(|p, _| columns.iter().any(|c| &c.spec.path == p));
         }
         let count = columns.len();
         let scale = tk.scale;
@@ -429,32 +436,57 @@ impl PaneView {
                 let name = spec.name.to_uppercase();
                 name.clone().test_text(name)
             });
-        let body = match entries {
-            None => div()
-                .p(tk.px(8.))
-                .flex()
-                .justify_center()
-                .text_size(tk.text_px(12.))
-                .text_color(tk.c(|t| t.text_tertiary))
-                .child("...")
-                .into_any_element(),
-            Some(entries) => div()
-                .id(SharedString::from(format!("miller-entries-{id}-{i}")))
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .px(tk.px(4.))
-                .pb(tk.px(4.))
-                .flex()
-                .flex_col()
-                .gap(px(1.))
-                .children(
-                    entries
-                        .into_iter()
-                        .map(|e| self.render_miller_entry(e, &spec.active_child, tk, cx)),
-                )
-                .into_any_element(),
-        };
+        let body =
+            match entries {
+                None => div()
+                    .p(tk.px(8.))
+                    .flex()
+                    .justify_center()
+                    .text_size(tk.text_px(12.))
+                    .text_color(tk.c(|t| t.text_tertiary))
+                    .child("...")
+                    .into_any_element(),
+                // `.col-entries { overflow-y: auto; padding: 0 4px 4px }`: the
+                // thin bar, and its 8px gutter once the entries overflow.
+                Some(entries) => {
+                    let scroll = self
+                        .miller
+                        .scrolls
+                        .borrow_mut()
+                        .entry(spec.path.clone())
+                        .or_default()
+                        .clone();
+                    let build =
+                        |guttered: bool, cx: &mut Context<Self>| {
+                            div()
+                                .id(SharedString::from(format!("miller-entries-{id}-{i}")))
+                                .test_support()
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&scroll)
+                                .px(tk.px(4.))
+                                .when(guttered, |d| d.pr(tk.px(4. + tk.t.scrollbar().gutter)))
+                                .pb(tk.px(4.))
+                                .flex()
+                                .flex_col()
+                                .gap(px(1.))
+                                .children(entries.iter().cloned().map(|e| {
+                                    self.render_miller_entry(e, &spec.active_child, tk, cx)
+                                }))
+                        };
+                    let (plain, guttered) = (build(false, cx), build(true, cx));
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(crate::ui::scrollbar::with_vertical(
+                            crate::ui::scrollbar::auto_gutter(&scroll, plain, guttered),
+                            SharedString::from(format!("miller-vbar-{id}-{i}")),
+                            &scroll,
+                            tk,
+                        ))
+                        .into_any_element()
+                }
+            };
         let column = div()
             .id(SharedString::from(format!("miller-col-{id}-{i}")))
             .test_support()

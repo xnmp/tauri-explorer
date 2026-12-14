@@ -1,9 +1,9 @@
 //! A range input as the WebView draws it (backlog `KIT-8`): Settings'
 //! `.range-input` is a native `<input type=range>` with `accent-color:
 //! var(--accent)` (`SettingsDialog.svelte:764-768`), which WebKitGTK paints
-//! with its Adwaita theme: a 4px track, filled in the accent up to a 20px
-//! white thumb ringed in grey (`domain::video_player::range_look`, measured
-//! from the video seek bar, `PV-b-P2`). The kit's `Slider` (a 6px bar at
+//! with its Adwaita theme: a 6px track, filled in the accent up to a 20px
+//! thumb ringed in translucent black (`domain::video_player::range_look`,
+//! measured from the video seek bar, `PV-b-P2`, and headless WebKit). The kit's `Slider` (a 6px bar at
 //! 20% of its colour, a kit thumb and focus ring) appears nowhere.
 //!
 //! Behaviour follows WebKit's `RangeInputType`: a press jumps the thumb to
@@ -156,9 +156,10 @@ pub fn range_parts(
     let look = range_look(t.dark);
     let p = paint(t);
     let (rail, fill) = (hsla(p.track), hsla(p.fill));
-    // Whole device pixels, as the native painter draws them.
+    // Whole device pixels, as the native painter draws them; page zoom
+    // scales the thumb, not the track.
     let u = |v: f32| px((v * unit).round());
-    let (thumb, thick) = (u(RANGE_THUMB), u(look.track));
+    let (thumb, thick) = (u(RANGE_THUMB), px(look.track));
     let track = canvas(
         |_, _, _| {},
         move |b, _, window, _| {
@@ -186,15 +187,19 @@ pub fn range_parts(
     .absolute()
     .size_full()
     .into_any_element();
+    // The ring lies over the page around the disc, not over the disc (a
+    // GPUI border blends over its own fill): a ring-coloured circle with
+    // the disc inset in it.
+    let ring = u(look.thumb_border);
     let knob = div()
         .id(thumb_id)
         .test_support()
         .absolute()
         .size(thumb)
         .rounded_full()
-        .bg(hsla(p.thumb))
-        .border(u(look.thumb_border))
-        .border_color(hsla(p.thumb_stroke))
+        .bg(hsla(p.thumb_stroke))
+        .p(ring)
+        .child(div().size_full().rounded_full().bg(hsla(p.thumb)))
         .map(|d| {
             if upright {
                 d.left_0().top(relative(1.0 - fraction))

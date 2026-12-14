@@ -435,3 +435,132 @@ fn the_connection_details_sit_in_a_legended_group(cx: &mut TestAppContext) {
         .unwrap();
     layout::assert_clean(&surface, "connection details");
 }
+
+/// PX-S2: the form's vertical rhythm and control sizes are the WebView's
+/// (`LanguageModelsSettings.svelte`, `TextProfileEditor.svelte`,
+/// `settings-form.css`: a 14px grid gap, the `h4` straight under the
+/// section title, 32px `.settings-form .settings-select`s and 40x22
+/// `.settings-switch`es). Expected tops (CSS px from the "AI" title's top)
+/// and sizes are headless WebKit's (WPE) for this fixture's profile at
+/// 600px: run 2026-12-14-041742 had the selects 40 device px tall against
+/// 45, the switch 62 wide against 56 and the "Enable" row 8px high.
+#[gpui_kit::test]
+fn the_form_steps_and_sizes_its_controls_as_webkit_does(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::app_state::AppState;
+    use gpui_kit::{ElementId, SharedString};
+    let (fx, _lm) = settings(cx);
+    // (id, top, width or 0 for any, height). Below the API root's help
+    // (599.5 + 36 in WebKit, whose line count depends on the font), tops
+    // are taken from the help's bottom: `None` marks those rows.
+    let help_end = 635.5;
+    let want: [(&str, f32, f32, f32); 12] = [
+        ("lm-enabled", 113., 40., 22.),
+        ("lm-default", 173., 0., 32.),
+        ("lm-profiles", 243., 0., 32.),
+        ("lm-add", 243., 0., 32.),
+        ("lm-delete", 243., 0., 32.),
+        ("lm-connection", 289., 0., 0.),
+        ("lm-name", 343.5, 0., 32.),
+        ("lm-protocol", 413.5, 0., 32.),
+        ("lm-model", 483.5, 0., 32.),
+        ("lm-root", 553.5, 0., 32.),
+        ("lm-allow-http", 649.5, 40., 22.),
+        ("lm-source", 709.5, 0., 32.),
+    ];
+    for zoom in [100f32, 140.] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        fx.settle(cx);
+        let k = zoom / 100.;
+        let section = ElementId::from(SharedString::from("settings-section-ai"));
+        let top = fx.with_window(cx, |w, _| w.find(section).bounds().top());
+        let heading = fx.with_window(cx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.text() == "Language models")
+                .expect("heading painted")
+                .bounds()
+        });
+        let help = fx.with_window(cx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.text().starts_with("Include the version"))
+                .expect("the API root's help painted")
+                .bounds()
+        });
+        let shift = f32::from(help.bottom() - top) / k - help_end;
+        let mut bad = Vec::new();
+        // Within a device pixel: snapping at 140% moves edges by up to one.
+        let near = |a: Pixels, b: f32| (f32::from(a) - b * k).abs() <= 1.;
+        if !near(heading.top() - top, 38.) {
+            bad.push(format!(
+                "heading top {:?} want 38",
+                (heading.top() - top) / k
+            ));
+        }
+        for (id, y, w, h) in want {
+            let y = if y > help_end { y + shift } else { y };
+            let b = fx.with_window(cx, |win, _| win.find(id).bounds());
+            if !near(b.top() - top, y)
+                || (h > 0. && !near(b.size.height, h))
+                || (w > 0. && !near(b.size.width, w))
+            {
+                bad.push(format!(
+                    "{id}: top {:.2} {:.2}x{:.2}, want {y} {w}x{h}",
+                    f32::from(b.top() - top) / k,
+                    f32::from(b.size.width) / k,
+                    f32::from(b.size.height) / k
+                ));
+            }
+        }
+        assert!(bad.is_empty(), "{zoom}%:\n{}", bad.join("\n"));
+    }
+}
+
+/// PX-S2: the form's controls are painted as CSS paints them, translucent
+/// over the card, each stroke over the control's own fill (`background-
+/// clip: border-box`), so a select, a button and a text field show one
+/// border colour, `--control-stroke` over `--control-fill` over the card,
+/// and an off switch the secondary fill over the card. Run
+/// 2026-12-14-041742 (aurora): the WebView's select and button borders
+/// #1a3538, the shell's #172b2e (the stroke flattened onto the card); the
+/// off switch #142428 against #1b2b30 (flattened onto an acrylic card the
+/// settings dialog does not have).
+#[gpui_kit::test]
+fn the_controls_paint_their_stroke_over_their_own_fill_on_the_card(cx: &mut TestAppContext) {
+    use common::paint::{composite_at, painted_quads};
+    use explorer_gpui::domain::theme::Rgba;
+    use gpui_kit::point;
+    let (fx, _lm) = settings(cx);
+    let t = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+    let (quads, scale) = painted_quads(cx, fx.handle);
+    let rgb = |c: gpui_kit::Rgba| {
+        let b = |v: f32| (v * 255.).round() as u8;
+        Rgba(b(c.r), b(c.g), b(c.b), 255)
+    };
+    let close = |a: Rgba, b: Rgba| {
+        (a.0 as i32 - b.0 as i32).abs() <= 2
+            && (a.1 as i32 - b.1 as i32).abs() <= 2
+            && (a.2 as i32 - b.2 as i32).abs() <= 2
+    };
+    let at = |x: f32, y: f32| rgb(composite_at(&quads, scale, point(x, y)));
+    for id in ["lm-default", "lm-add", "lm-name", "lm-allow-http"] {
+        let b = fx.with_window(cx, |w, _| w.find(id).bounds());
+        let (left, mid) = (f32::from(b.left()), f32::from(b.center().y));
+        let card = at(left - 3., mid);
+        let (fill, stroke) = if id == "lm-allow-http" {
+            (t.control_fill_secondary, t.control_stroke)
+        } else {
+            (t.control_fill, t.control_stroke)
+        };
+        let want = stroke.over(fill.over(card));
+        let got = at(left + 0.5, mid);
+        assert!(
+            close(got, want),
+            "{id}: border {got:?}, want {want:?} on {card:?}"
+        );
+        // Inside, past the border and the 3px switch knob inset.
+        let inner = at(left + 2., mid);
+        let want = fill.over(card);
+        assert!(close(inner, want), "{id}: fill {inner:?}, want {want:?}");
+    }
+}

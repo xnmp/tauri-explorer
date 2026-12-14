@@ -2186,6 +2186,43 @@ fn the_layout_row_offers_open_folder_and_reset_under_its_control(cx: &mut TestAp
     assert_eq!(at, s(&layouts));
 }
 
+/// PX-S1 (`LayoutThemeSetting.svelte` `.layout-action`): the Layout row's
+/// actions are 11px captions at normal weight on the page's 1.5 line, `4px
+/// 10px` padding, so each is 26.5px tall and the control column (the 30px
+/// picker, 6px, the actions) 62.5px, as headless WebKit lays it out. Run
+/// 2026-12-14-041742 (settings-terminal-shortcuts, 140%): the shell's
+/// buttons were 12px medium, 39 device px tall against 37, "Open folder"
+/// 124 px wide against 115.
+#[gpui_kit::test]
+fn the_layout_rows_actions_are_webkits_caption_buttons(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    type_text(cx, &fx, "layout");
+    let row = bounds(cx, &fx, "setting-layout").expect("the Layout row");
+    let control = bounds(cx, &fx, "setting-control-layout").expect("its control");
+    let picker = bounds(cx, &fx, "setting-select-layout").expect("the picker");
+    // Design px round to whole pixels (`Tokens::px`).
+    let near = |a: Pixels, b: f32| (f32::from(a) - b).abs() <= 0.5;
+    assert!(near(picker.size.height, 30.), "{picker:?}");
+    assert!(near(control.size.height, 62.5), "{control:?}");
+    assert!(control.bottom() <= row.bottom(), "{control:?} in {row:?}");
+    for id in ["setting-layout-open-folder", "setting-layout-reset"] {
+        let b = bounds(cx, &fx, id).expect(id);
+        assert!(near(b.size.height, 26.5), "{id}: {b:?}");
+        let want = ElementId::from(SharedString::from(id));
+        let label = cx
+            .update_window(fx.handle, |_, w, _| {
+                gpui_kit::base::test_support::texts(w)
+                    .into_iter()
+                    .find(|t| t.path().contains(&want))
+                    .expect("its label")
+            })
+            .unwrap();
+        assert_eq!(f32::from(label.font_size()), 11., "{id}");
+        assert_eq!(label.font_weight(), gpui_kit::FontWeight::NORMAL, "{id}");
+    }
+}
+
 /// LB:settings-toggle-styling (`settings-toggle-styling.spec.ts`): the
 /// Premium Theme Effects row's switch is a complete 44x24 track with an
 /// 18px knob 2px inside its border, which moves 20px to the right and

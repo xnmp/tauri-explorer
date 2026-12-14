@@ -245,6 +245,9 @@ impl PluginsView {
     /// (`ui::plugin_keys`, `PX3-N2`).
     fn render_builtins(&self, tk: &Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
+        // `.setting-row:last-child { border-bottom: none }`: the last
+        // plugin's row, shown or filtered out.
+        let last = built_ins().last().map(|p| p.id);
         for plugin in built_ins() {
             if !(self.query.is_empty()
                 || [plugin.name, plugin.description]
@@ -262,6 +265,7 @@ impl PluginsView {
                     plugin.description.into(),
                     tk,
                 )
+                .when(last == Some(id), |d| d.border_b_0())
                 .child(
                     toggle(format!("plugin-toggle-{id}").into(), on, tk)
                         .test_support()
@@ -270,6 +274,7 @@ impl PluginsView {
                             cx.notify();
                         })),
                 )
+                .test_support()
                 .into_any_element(),
             );
         }

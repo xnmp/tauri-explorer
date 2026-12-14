@@ -35,6 +35,62 @@ pub fn painted_quads(cx: &mut TestAppContext, handle: AnyWindowHandle) -> (Vec<Q
 /// A model of GPUI's quad shader without its half-pixel antialiasing, so
 /// sample points should keep a pixel from any edge.
 pub fn paint_at(q: &Quad, scale: f32, p: Point<f32>) -> Option<Paint> {
+    let in_border = hit(q, scale, p)?;
+    if in_border && !q.border_color.is_transparent() {
+        return Some(Paint::Solid(q.border_color));
+    }
+    if q.background.is_transparent() {
+        return None;
+    }
+    Some(match q.background.as_solid() {
+        Some(c) => Paint::Solid(c),
+        None => Paint::Gradient,
+    })
+}
+
+/// The colour every quad under `p` adds up to, as the shader blends them:
+/// each quad's border over its own background (`over(background,
+/// border)`), each quad over those painted before it. Gradients count as
+/// transparent.
+pub fn composite_at(quads: &[Quad], scale: f32, p: Point<f32>) -> gpui_kit::Rgba {
+    let over = |top: gpui_kit::Rgba, base: gpui_kit::Rgba| {
+        let a = top.a + base.a * (1. - top.a);
+        let ch = |t: f32, b: f32| {
+            if a == 0. {
+                0.
+            } else {
+                (t * top.a + b * base.a * (1. - top.a)) / a
+            }
+        };
+        gpui_kit::Rgba {
+            r: ch(top.r, base.r),
+            g: ch(top.g, base.g),
+            b: ch(top.b, base.b),
+            a,
+        }
+    };
+    let clear = gpui_kit::Rgba {
+        r: 0.,
+        g: 0.,
+        b: 0.,
+        a: 0.,
+    };
+    quads.iter().fold(clear, |acc, q| {
+        let Some(in_border) = hit(q, scale, p) else {
+            return acc;
+        };
+        let bg = q.background.as_solid().map_or(clear, |c| c.to_rgb());
+        let own = if in_border {
+            over(q.border_color.to_rgb(), bg)
+        } else {
+            bg
+        };
+        over(own, acc)
+    })
+}
+
+/// Whether `q` covers `p`, and if so whether `p` is in its border band.
+fn hit(q: &Quad, scale: f32, p: Point<f32>) -> Option<bool> {
     let f = |b: Bounds<ScaledPixels>| {
         Bounds::new(
             point(b.origin.x.0 / scale, b.origin.y.0 / scale),
@@ -82,16 +138,7 @@ pub fn paint_at(q: &Quad, scale: f32, p: Point<f32>) -> Option<Paint> {
     } else {
         to_corner.x + border.x > 0. || to_corner.y + border.y > 0.
     };
-    if in_border && !q.border_color.is_transparent() {
-        return Some(Paint::Solid(q.border_color));
-    }
-    if q.background.is_transparent() {
-        return None;
-    }
-    Some(match q.background.as_solid() {
-        Some(c) => Paint::Solid(c),
-        None => Paint::Gradient,
-    })
+    Some(in_border)
 }
 
 /// The topmost quad paint at `p`.

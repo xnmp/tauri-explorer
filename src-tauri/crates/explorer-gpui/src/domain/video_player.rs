@@ -415,18 +415,25 @@ pub struct RangeLook {
 pub const RANGE_THUMB: f32 = 20.0;
 
 /// Measured from the WebView's seek bar (parity run `2026-12-10-105422`,
-/// light theme at 140% and 150%): a 20px white thumb ringed by black at
-/// 50/255, on a 4px track of black at 40/255. Dark themes (`color-scheme:
-/// dark`) turn the track white at the same alpha.
+/// light theme at 140% and 150%) and from headless WebKit (WPE, the same
+/// Adwaita painter) at 100% and 140% in both `color-scheme`s (PX2-N11): a
+/// 20px thumb, white (#d2d2d2 when dark), ringed by black at 50/255 laid
+/// over the page around it; a 6px track of black at 40/255 (white at
+/// 30/255 when dark). Page zoom scales the thumb, not the track: `track`
+/// is in CSS px at any zoom.
 pub fn range_look(dark: bool) -> RangeLook {
     RangeLook {
         thumb: RANGE_THUMB,
         thumb_border: 1.0,
-        track: 4.0,
-        thumb_fill: [255, 255, 255, 255],
+        track: 6.0,
+        thumb_fill: if dark {
+            [210, 210, 210, 255]
+        } else {
+            [255, 255, 255, 255]
+        },
         thumb_stroke: [0, 0, 0, 50],
         track_fill: if dark {
-            [255, 255, 255, 40]
+            [255, 255, 255, 30]
         } else {
             [0, 0, 0, 40]
         },
@@ -1046,11 +1053,13 @@ mod tests {
         let light = range_look(false);
         assert_eq!(
             (light.thumb, light.thumb_border, light.track),
-            (20.0, 1.0, 4.0)
+            (20.0, 1.0, 6.0)
         );
         assert_eq!(light.thumb_fill, [255, 255, 255, 255], "a white thumb");
         assert_eq!(light.thumb_stroke, [0, 0, 0, 50]);
         assert_eq!(light.track_fill, [0, 0, 0, 40]);
-        assert_eq!(range_look(true).track_fill, [255, 255, 255, 40]);
+        let dark = range_look(true);
+        assert_eq!(dark.thumb_fill, [210, 210, 210, 255]);
+        assert_eq!(dark.track_fill, [255, 255, 255, 30]);
     }
 }

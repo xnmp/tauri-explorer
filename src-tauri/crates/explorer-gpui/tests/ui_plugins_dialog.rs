@@ -331,14 +331,9 @@ fn built_in_switches_and_ai_rename_settings_persist(cx: &mut TestAppContext) {
         .contains(&"Demo: Hello".to_string()));
     fx.keys(cx, "escape");
     open(cx, &fx);
-    click(cx, &fx, "ai-rename-count-more");
-    click(cx, &fx, "ai-rename-count-more");
-    click(cx, &fx, "ai-rename-count-more");
-    assert_eq!(
-        fx.texts_in(cx, "ai-rename-count-value"),
-        ["5"],
-        "capped at 5"
-    );
+    click(cx, &fx, "ai-rename-count-value");
+    click(cx, &fx, ("ai-rename-count-option", 4usize));
+    assert_eq!(fx.texts_in(cx, "ai-rename-count-value"), ["5"]);
     click(cx, &fx, "ai-rename-inline-toggle");
     let store = cx.update(|cx| AppState::get(cx).store.clone());
     assert_eq!(store.ai_rename_count, Some(5));
@@ -644,6 +639,80 @@ fn ai_renames_settings_rows_sit_in_its_own_section(cx: &mut TestAppContext) {
     // The Plugins section holds no settings rows.
     let plugin_rows = fx.texts_in(cx, "plugin-row-ai-rename");
     assert!(!plugin_rows.iter().any(|t| t == "Number of suggestions"));
+}
+
+/// FRAC-R2, FRAC-R3 (`PluginSettings.svelte:31-80`): each plugin's
+/// registered section is a `.settings-section`: its `.section-title`
+/// (14px semibold, 8px under it, then its divider and 8px) over
+/// `.setting-row`s whose last has no divider, 24px between sections. A
+/// key's `.text-input` is 238px wide (220px content box, `padding: 6px
+/// 8px`) and 33.5px tall (`font: inherit` keeps the 1.5 line); "Number of
+/// suggestions" is a `select` of 1 to 5 in the row's control slot, 220px
+/// wide and 40px tall (WebKit's menulist), not a stepper. Box sizes and
+/// offsets are headless WebKit's (WPE) for this markup at 630px.
+#[gpui_kit::test]
+fn the_plugin_sections_are_settings_sections_with_their_controls(cx: &mut TestAppContext) {
+    let fx = with_packages(cx, Memory::default());
+    open(cx, &fx);
+    let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_resize(gpui_kit::size(gpui_kit::px(1600.), gpui_kit::px(3000.)));
+    fx.settle(cx);
+    let b = |cx: &mut TestAppContext, id: &str| {
+        let id = id.to_string();
+        layout::Rect::of(fx.with_window(cx, |w, _| w.find(id).bounds()))
+    };
+    let near = |a: f32, want: f32| (a - want).abs() <= 0.5;
+    let texts = fx.with_window(cx, |w, _| gpui_kit::base::test_support::texts(w));
+    let title = texts
+        .iter()
+        .find(|t| t.text() == "AI / Rename Suggestions")
+        .expect("the section title");
+    assert_eq!(f32::from(title.font_size()), 14.);
+    assert_eq!(title.font_weight(), gpui_kit::FontWeight::SEMIBOLD);
+    let section = b(cx, "plugin-section-ai-rename");
+    let key = b(cx, "plugin-key-ai-rename");
+    // 21px line, 8px padding, 1px divider, 8px margin.
+    assert!(near(key.y0 - section.y0, 38.), "{key:?} in {section:?}");
+    let field = b(cx, "plugin-key-field-ai-rename");
+    assert!(near(field.x1 - field.x0, 238.), "{field:?}");
+    assert!(near(field.y1 - field.y0, 33.5), "{field:?}");
+    let count = b(cx, "ai-rename-count-value");
+    assert!(near(count.x1 - count.x0, 220.), "{count:?}");
+    assert!(near(count.y1 - count.y0, 40.), "{count:?}");
+    let row = b(cx, "ai-rename-count");
+    assert!(
+        near(count.x1, row.x1),
+        "the select ends the row: {count:?} {row:?}"
+    );
+    let next = b(cx, "plugin-section-ai-organize");
+    assert!(near(next.y0 - section.y1, 24.), "{section:?} then {next:?}");
+    // The last row of each section, and the last plugin, draw no divider.
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    let t = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+    let divider = explorer_gpui::ui::theme::hsla(t.divider.over(t.background));
+    let divider_under = |r: layout::Rect| {
+        let p = gpui_kit::point(r.x0 + 20., r.y1 - 0.25);
+        matches!(common::paint::top_paint(&quads, scale, p),
+            Some(common::paint::Paint::Solid(c)) if common::paint::same(c, divider))
+    };
+    assert!(divider_under(key), "a row before another keeps its divider");
+    for id in ["ai-rename-inline", "plugin-key-ai-organize"] {
+        assert!(!divider_under(b(cx, id)), "{id} ends its section");
+    }
+    let last = explorer_gpui::ui::plugins::built_ins().last().unwrap().id;
+    let last = b(cx, &format!("plugin-row-{last}"));
+    assert!(
+        !divider_under(last),
+        "the last plugin ends the Plugins section"
+    );
+    // The select picks 1 to 5.
+    click(cx, &fx, "ai-rename-count-value");
+    click(cx, &fx, ("ai-rename-count-option", 4usize));
+    assert_eq!(fx.texts_in(cx, "ai-rename-count-value"), ["5"]);
+    assert_eq!(
+        cx.update(|cx| AppState::get(cx).store.ai_rename_count),
+        Some(5)
+    );
 }
 
 /// `PX3-N5`: the plugin list overflows its card, so WebKitGTK reserves its

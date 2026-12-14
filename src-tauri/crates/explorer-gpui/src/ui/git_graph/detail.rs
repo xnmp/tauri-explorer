@@ -730,7 +730,8 @@ impl GitGraphView {
         };
 
         // The close (x) at 8px from the top and 10px from the right
-        // (`.detail-close`).
+        // (`.detail-close`); WebKitGTK draws the `<button>` with no inline
+        // padding (PIX-4(c)).
         Some(
             inline_card("graph-detail", tk)
                 .flex()
@@ -745,7 +746,6 @@ impl GitGraphView {
                         .absolute()
                         .top(tk.px(8.))
                         .right(tk.px(10.))
-                        .px(tk.px(6.))
                         .py(tk.px(1.))
                         .text_size(tk.text_px(CAPTION))
                         .line_height(tk.px(14.))

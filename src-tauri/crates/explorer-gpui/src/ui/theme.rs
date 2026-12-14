@@ -273,6 +273,14 @@ pub fn no_ligatures() -> gpui_kit::FontFeatures {
     OFF.clone()
 }
 
+/// CSS `font-variant-numeric: tabular-nums`: every figure one width.
+pub fn tabular_nums() -> gpui_kit::FontFeatures {
+    static TNUM: std::sync::LazyLock<gpui_kit::FontFeatures> = std::sync::LazyLock::new(|| {
+        gpui_kit::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
+    });
+    TNUM.clone()
+}
+
 /// The first family of `stack` installed, else CSS's `monospace`
 /// ([`css_monospace`]), as WebKit walks a `font-family` list. Resolved once
 /// per process and stack.

@@ -440,6 +440,56 @@ fn a_space_at_a_lines_end_hangs_as_in_css() {
     }
 }
 
+/// PIX-4(c), `git-graph-narrow` of parity run 2026-12-14-125409: WebKit
+/// never breaks after a `/` or a `|` (headless WPE, a 1px-wide box:
+/// `feature/thumbnails`, `path/to/file` and `a|b` stay whole, `x-y-z`
+/// and `foo?bar` break after the hyphen and the question mark). GPUI's
+/// UAX #14 segmenter wrapped the detail's "Merge branch
+/// 'feature/thumbnails'" after the slash.
+#[test]
+fn lines_break_where_webkit_breaks_them_not_after_a_slash() {
+    let ts = text_system();
+    let size = 16.8;
+    let wrapped = |text: &str, room: f32| -> Vec<String> {
+        let lines = ts
+            .shape_text_with_spacing(
+                SharedString::from(text.to_string()),
+                px(size),
+                &[run(text.len())],
+                Some(px(room)),
+                None,
+                px(0.),
+            )
+            .unwrap();
+        let line = &lines[0];
+        let mut starts = vec![0];
+        starts.extend(
+            line.wrap_boundaries()
+                .iter()
+                .map(|b| line.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix].index),
+        );
+        starts.push(text.len());
+        starts
+            .windows(2)
+            .map(|w| text[w[0]..w[1]].to_string())
+            .collect()
+    };
+    let text = "Merge branch 'feature/thumbnails'";
+    let room = width(&ts, "Merge branch 'feature/", size, 0.) + 2.;
+    assert_eq!(
+        wrapped(text, room),
+        ["Merge branch ", "'feature/thumbnails'"]
+    );
+    // A box that holds the head up to the mark but not the next word.
+    let room = |head: &str| width(&ts, head, size, 0.) + 2.;
+    assert_eq!(wrapped("Merge a|b", room("Merge a|")), ["Merge ", "a|b"]);
+    assert_eq!(wrapped("Merge x-y", room("Merge x-")), ["Merge x-", "y"]);
+    assert_eq!(
+        wrapped("Merge foo?bar", room("Merge foo?")),
+        ["Merge foo?", "bar"]
+    );
+}
+
 /// F5: the hanging space takes no part in a row's alignment or decoration.
 /// Centred text in a box that the first row fits only without its trailing
 /// space (as CSS's `text-align: center` hangs that space past the row) is

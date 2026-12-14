@@ -130,8 +130,13 @@ impl Render for DragGhost {
                     .child(label.clone().test_text(label)),
             );
         match geometry::place(pointer, tk.scale, placement) {
+            // Offset in flow, not `absolute`: GPUI lays a drag view out at
+            // min-content, and an absolute box there has no room, so the
+            // name truncated to the picture's width. In flow the ghost
+            // takes its content's width, as the WebView's `position:
+            // fixed` one does.
             geometry::Field::Corner(left, top) => {
-                div().child(ghost.absolute().left(px(left)).top(px(top)))
+                div().child(ghost.relative().left(px(left)).top(px(top)))
             }
             // `translate(-50%, -50%)`: a field centred on the pointer
             // centres the ghost whatever its size.

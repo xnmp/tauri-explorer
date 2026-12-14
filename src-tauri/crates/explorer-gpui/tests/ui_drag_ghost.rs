@@ -450,3 +450,38 @@ fn a_dragged_file_link_wears_its_targets_icon(cx: &mut TestAppContext) {
         end_drag(cx, &fx);
     }
 }
+
+/// PIX-4(p): the ghost is sized to its content as the WebView's
+/// `position: fixed` one is, so a label narrower than the 120px column
+/// shows whole beside a narrower picture: run 4 clipped "photo-17.png" to
+/// "photo…" and "36 items" to "36 it…" at the picture's width.
+#[gpui_kit::test]
+fn the_ghosts_label_shows_whole_beside_a_narrower_picture(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    run(cx, &fx, CommandId::ViewDetails);
+    let drag_label = |cx: &mut TestAppContext, label: &str, picture: &'static str| {
+        let row = find(cx, &fx, entry_id(&fx, "c.md")).expect("row drawn");
+        hold_drag(
+            cx,
+            &fx,
+            row.center(),
+            row.center() + point(px(40.), px(30.)),
+        );
+        assert_eq!(texts_in(cx, &fx, "drag-ghost-label"), [label]);
+        let shown = find(cx, &fx, "drag-ghost-label").expect("the label");
+        let picture = find(cx, &fx, picture).expect("the picture");
+        // The test font's 0.6em glyphs, less the body's slight tracking.
+        let text = px(label.chars().count() as f32 * 13. * 0.6 * 0.95);
+        assert!(picture.size.width < text, "{label}: a narrower picture");
+        assert!(
+            shown.size.width >= text,
+            "{label}: the label {:?} holds its text",
+            shown.size
+        );
+        end_drag(cx, &fx);
+    };
+    drag_label(cx, "c.md", "drag-ghost-picture");
+    run(cx, &fx, CommandId::SelectAll);
+    let count = fs::read_dir(&fx.root).unwrap().count();
+    drag_label(cx, &format!("{count} items"), "drag-ghost-stack");
+}

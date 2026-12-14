@@ -2,6 +2,8 @@ import { browser, $, $$ } from "@wdio/globals";
 // Keep command types available to standalone fixture-contract tests too.
 import type {} from "webdriverio";
 import { directoryKey } from "../../src/lib/domain/path";
+import { CURRENT_KEYBINDINGS_VERSION } from "../../src/lib/domain/keybinding-migration";
+import { keybindingsDocument } from "../../src/lib/domain/keybindings-file";
 import { beginFreshWindowLookup, beginFreshWindowSelection } from "../diagnostics/fresh-window";
 import { isWarmWindowUrl, scanWindows, selectWindowByLabel, type WindowScanDriver } from "../owned-windows";
 import {
@@ -33,20 +35,32 @@ export function entryPathSelector(
   return `${scope}[data-path="${escaped}"]`;
 }
 
-/** Native sessions share WebKit storage. Establish keyboard defaults in the
- * replacement application, independent of an earlier fixture's overrides. */
-export async function resetNativeKeybindings(): Promise<void> {
+/** Native sessions share one config dir. Replace keybindings.json (#2176) with
+ * exactly these overrides and reload, so the replacement application starts
+ * from them independent of an earlier fixture's. */
+export async function setNativeKeybindings(overrides: Record<string, string | null> = {}): Promise<void> {
   const token = crypto.randomUUID();
-  await browser.execute((owner: string) => {
+  const data = JSON.stringify(keybindingsDocument(overrides, CURRENT_KEYBINDINGS_VERSION), null, 2);
+  await browser.execute(async (owner: string, text: string) => {
     document.documentElement.dataset.e2eRefreshToken = owner;
-    localStorage.removeItem("explorer-keybindings");
-  }, token);
+    const internals = (window as unknown as {
+      __TAURI_INTERNALS__: { invoke(command: string, args: unknown): Promise<unknown> };
+    }).__TAURI_INTERNALS__;
+    await internals.invoke("write_config_file", { filename: "keybindings.json", data: text });
+  }, token, data);
   await browser.refresh();
+  // WebKit can acknowledge refresh while the old document is still visible.
+  // Require the replacement document's keyboard/hooks and listing readiness.
   await browser.waitUntil(() => browser.execute((owner: string) =>
     document.documentElement.dataset.e2eRefreshToken !== owner
       && document.documentElement.dataset.e2eHooksReady === "true"
       && document.querySelector(".file-list") !== null,
-  token), { timeout: 15_000, timeoutMsg: "default keyboard fixture never became ready" });
+  token), { timeout: 15_000, timeoutMsg: "keyboard fixture never became ready" });
+}
+
+/** Establish keyboard defaults in the replacement application. */
+export async function resetNativeKeybindings(): Promise<void> {
+  await setNativeKeybindings();
 }
 
 /**

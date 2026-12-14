@@ -395,6 +395,22 @@ replaced. Whole-file writes use `config::write_atomic_at` (temp beside
 the target, fsync, rename, directory fsync). Tests inject a concurrent edit
 through `config_merge::hooks::set_before_commit`.
 
+`keybindings.json` (#2176) holds the keybinding overrides every shell shares,
+in the WebView's Export/Import shape: `{"$version": 1, "navigation.goUp":
+"Alt+Up", "edit.paste": null}`. Each key but `$version` is a command id; a
+string is its shortcut (`domain/keybinding-parser.ts` syntax, chords as
+`"Ctrl+K Ctrl+S"`), null unbinds it, an absent id follows its default.
+`$version` is the default-shortcut ledger stamp
+(`src/lib/domain/keybinding-migration.ts`): a shell that loads a file stamped
+below its ledger pins each changed command's previous default (only where the
+file has no override; `fill`), then sets the stamp; it never lowers a newer
+stamp. A missing file is a fresh install: write `{"$version": <current>}`.
+Write per command through `merge_config_file` (set to change or unbind,
+remove to reset), seeded with the whole document so a recreated file keeps its
+stamp. A file that is not a JSON object is refused and never overwritten; the
+shell keeps its current bindings and reports it. The config watcher reports
+the file, and the WebView re-reads it (`state/keybindings.svelte.ts`).
+
 ## GTK drag receiver acknowledgement
 
 Vendored Wry must acknowledge accepted filesystem URI receipt as well as later

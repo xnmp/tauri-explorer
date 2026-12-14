@@ -87,8 +87,7 @@ export function startWindowSession(options: WindowSessionOptions) {
     if (options.picker) {
       void bookmarksStore.init().catch(reportError);
       void manualHiddenStore.init().catch(reportError);
-    // Ranked before the palette's first open (#2178); failures stay optional.
-    void refreshCommandHistory();
+      void keybindingsStore.init().catch(reportError);
       return { dispose, recovery, markCoreReady() {}, markBackgroundReady() {} };
     }
     stops.push(() => { void recovery?.dispose().catch(reportError); });
@@ -128,6 +127,9 @@ export function startWindowSession(options: WindowSessionOptions) {
     void bookmarksStore.init().catch(reportError);
     void folderViewsStore.init().catch(reportError);
     void manualHiddenStore.init().catch(reportError);
+    void keybindingsStore.init().catch(reportError);
+    // Ranked before the palette's first open (#2178); failures stay optional.
+    void refreshCommandHistory();
     void gitStatusStore.initWatcherListener().catch(reportError);
     stops.push(initTabTransferListener());
     stops.push(startNativeLaunchReceiver());

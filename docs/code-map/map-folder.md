@@ -336,7 +336,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `commands/view-commands.ts` — view-mode/sort/show-hidden toggle commands. Hot.
 - `commands/general-commands.ts` — misc app commands (settings, palette, etc).
 - `commands/system-actions.ts` — system actions not touching pane state (open terminal, reveal).
-- `keybindings.svelte.ts` — customizable keybinding store (chords, conflicts, persistence).
+- `keybindings.svelte.ts` — customizable keybinding store (chords, conflicts); persists to keybindings.json per command through `config-merge-sync`, seeding a missing file once from the retired localStorage keys (#2176).
 - `command-shortcut-label.ts` — `shortcutSuffix(commandId)`: " (Ctrl+H)" prose hint from the effective binding, empty when unbound.
 - `shortcut-recorder.ts` — owned shortcut recording timer, cancellation and completion callbacks.
 - `window-tabs.svelte.ts` — tab management (open/close/reorder/active). Central for tabs.
@@ -384,7 +384,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `settings.svelte.ts` — global settings store (toggles, defaults). Very hot for feature flags. `reloadFromDisk()` adopts external settings.json edits (#599).
 - `settings-input.ts` — Pure persisted-settings input contract: normalization against defaults, enum/numeric validation, unknown-key carry-through, size bound (split from settings.svelte.ts, #1679); `parseSettingsBlob` (parse, migrate, migration diff) and `keepLocal` (a re-read file with this window's dirty keys and preview pane kept, #2093).
 - `settings-types.ts` — the `Settings` shape (`NavBarButtons`, `ColumnVisibility`, `PaneLayoutMode`), re-exported by `settings.svelte.ts` (split for the file-size budget, #2093).
-- `config-merge-sync.ts` — `createConfigMergeSync`: one config file's per-key merge writes, dirty keys tracked by revision until a write confirms them, the writer's document as `seed`, failed writes retried with backoff, one-off writes (#2093), reads as empty merges in the same queue and `seed` opt-in (#2130); settings.json's writer, and folder-views.json's and manual-hidden.json's through `keyed-config-document.ts` (#2130).
+- `config-merge-sync.ts` — `createConfigMergeSync`: one config file's per-key merge writes, dirty keys tracked by revision until a write confirms them, the writer's document as `seed`, failed writes retried with backoff, one-off writes (#2093), reads as empty merges in the same queue and `seed` opt-in (#2130); settings.json's writer, and folder-views.json's and manual-hidden.json's through `keyed-config-document.ts` (#2130), and keybindings.json's (#2176).
 - `settings-toggles.ts` — `TOGGLE_SETTINGS` metadata and `generateToggleCommands` for the command palette (split from settings.svelte.ts, #1523).
 - `update-request.svelte.ts` — manual "Check for Updates" request counter (#1901); `UpdateCheck` loads `UpdateNotice` past the throttle when it moves and the notice reports the outcome.
 - `icon-theme.svelte.ts` — transient icon-pack preview and reactive resolution against saved settings and applied color-theme CSS revisions; previews never persist.
@@ -627,6 +627,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `content-search-flatten.ts` — flatten/paginate grep results.
 - `keyboard.ts` — keyboard shortcut normalization utils.
 - `keybinding-migration.ts` — versioned ledger of changed default shortcuts; pins previous defaults for existing installs (#2104).
+- `keybindings-file.ts` — keybindings.json format shared with the native shell and Export/Import (`$version` stamp + command overrides) and the startup load plan: ledger migration, one-time localStorage seed, fresh-install stamp (#2176).
 - `keybinding-parser.ts` — parse/format/capture keybinding chords with shared key identity.
 - `shortcut-conflicts.ts` — overlapping complete bindings and single-prefix ambiguity.
 - `shortcut-import.ts` — validate the prospective imported map, permitting swaps and rejecting final-state ambiguity.
@@ -682,7 +683,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `retained-tabs.ts` — which recently active tabs keep their pane tree mounted while hidden: stable render order plus LRU eviction (#1173).
 - `titlebar.ts` — title bar / tab strip visibility rules.
 - `config-reload.ts` — pure decision for whether an observed config-file change is an external edit or our own write echoing back (#599).
-- `config-changes.ts` — per-key config changes (`set`/`remove`/`fill`/`seed`) for settings and plugin storage merge writes: diff, combine, apply, canonical (key-sorted) JSON comparison, `mergeConfigText` (the platform merge contract for the mock and fakes), `migrationConfigChanges` (#2093).
+- `config-changes.ts` — per-key config changes (`set`/`remove`/`fill`/`seed`) for settings and plugin storage merge writes: diff, combine, apply, canonical (key-sorted) JSON comparison, `mergeConfigText` (the platform merge contract for the mock and fakes), `migrationConfigChanges` (#2093), `parseConfigObject`.
 - `settings-migration.ts` — versioned one-shot migrations for the persisted settings blob; `migrateSettings` + the append-only ledger (#506).
 - `layout-theme.ts` — layout-theme catalog (#1306): built-ins, leading-comment metadata, user-file validation, resolution/fallback reasons, row-height parsing.
 - `layout-theme-ids.ts` — eager built-in layout ids, `tabOwnsWindow` (which bases draw the tab seam: Floating Islands, Default, Hairline Ledger), the legacy Floating Islands → `layoutTheme` mapping used by settings migration, and `foldLegacyCompactLayout` (the retired Compact layout → Default + `compact: true`, applied on every settings load, #1878).

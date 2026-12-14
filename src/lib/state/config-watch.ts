@@ -20,6 +20,8 @@ import { manualHiddenStore } from "./manual-hidden.svelte";
 import { themeStore } from "./theme.svelte";
 import { layoutStore } from "./layout.svelte";
 import { toastStore } from "./toast.svelte";
+import { keybindingsStore } from "./keybindings.svelte";
+import { KEYBINDINGS_FILE } from "$lib/domain/keybindings-file";
 
 const CONFIG_CHANGED_EVENT = "config-file-changed";
 const SETTINGS_FILE = "settings.json";
@@ -88,6 +90,12 @@ export async function handleConfigFileChanged(filename: string): Promise<void> {
 
   if (filename === MANUAL_HIDDEN_FILE) {
     await manualHiddenStore.reloadFromDisk();
+    return;
+  }
+
+  // Another shell or the user changed the overrides (#2176).
+  if (filename === KEYBINDINGS_FILE) {
+    await keybindingsStore.reloadFromDisk();
   }
 }
 

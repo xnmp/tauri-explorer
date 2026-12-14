@@ -3353,3 +3353,35 @@ fn a_menu_holds_back_tooltips_only_in_its_own_window(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!cx.update(|cx| ui::tooltip::tracks_window(client, cx)));
 }
+
+/// W-R2: macOS `on_reopen` (`ui::reopen`) reopens the session's last window
+/// when all workspace windows have closed, and activates an existing window
+/// without opening a duplicate when one is already open.
+#[gpui_kit::test]
+fn reopen_restores_the_last_closed_session_window_and_never_duplicates_an_open_one(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    navigate(cx, fx.handle, &fx.ws, &alpha);
+    assert_eq!(path_of(cx, &fx.ws), s(&alpha));
+
+    // Reopen while a window is open: no duplicate window.
+    let dup = cx.update(ui::reopen);
+    assert!(dup.is_empty(), "open window: no duplicate");
+    assert_eq!(cx.windows().len(), 1);
+
+    // Close the last window: `AppState::window_closed` preserves it in
+    // `store.session` for the next launch / macOS reopen.
+    cx.update_window(fx.handle, |_, w, _| w.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.windows().is_empty(), "all windows closed");
+
+    // Dock click (`on_reopen`) restores the session's window at `alpha`.
+    let reopened = cx.update(ui::reopen);
+    assert_eq!(reopened.len(), 1, "reopened the saved session window");
+    let (reopened_handle, reopened_ws) = reopened.into_iter().next().unwrap();
+    settle(cx, reopened_handle);
+    assert_eq!(path_of(cx, &reopened_ws), s(&alpha));
+}

@@ -142,6 +142,7 @@ pub enum CommandId {
     FileRecovery,
     About,
     ReportIssue,
+    OpenLogs,
     OpenJobsPanel,
     // Terminal (#139)
     OpenTerminal,
@@ -1205,6 +1206,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         General,
         Some("alt-i"),
         []
+    ),
+    cmd!(
+        OpenLogs,
+        "help.openLogs",
+        "Open Logs Folder",
+        General,
+        None,
+        ["logs", "diagnostics", "debug"]
     ),
     cmd!(
         ShortcutCheatsheet,

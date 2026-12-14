@@ -61,6 +61,8 @@ struct Fixture {
 struct Options {
     errors: String,
     clipboard: Option<explorer_gpui::ui::report::ReportClipboard>,
+    token_state: explorer_gpui::domain::user_report::ReportTokenState,
+    log_dir: Option<PathBuf>,
     crash_dir: Option<PathBuf>,
     draft_file: Option<PathBuf>,
     window: (f32, f32),
@@ -71,6 +73,8 @@ impl Default for Options {
         Self {
             errors: String::new(),
             clipboard: None,
+            token_state: explorer_gpui::domain::user_report::ReportTokenState::Absent,
+            log_dir: None,
             crash_dir: None,
             draft_file: None,
             window: (1200., 900.),
@@ -132,6 +136,9 @@ fn fixture_with(cx: &mut TestAppContext, options: Options) -> Fixture {
         if let Some(clipboard) = options.clipboard.clone() {
             state.report_clipboard = clipboard;
         }
+        let token_state = options.token_state;
+        state.report_token = Rc::new(move || Box::pin(async move { token_state }));
+        state.log_dir = options.log_dir.clone();
         let errors = options.errors.clone();
         state.recent_errors = Rc::new(move || {
             let errors = errors.clone();
@@ -1698,4 +1705,144 @@ fn the_apps_url_opener_opens_github_and_nothing_else(cx: &mut TestAppContext) {
             Ok(())
         );
     });
+}
+
+/// RM-32: a configured GitHub report token files text-only reports directly
+/// (`use_github_token: Some(true)`) with the GitHub-account disclosure, while
+/// adding an attachment switches back to the anonymous relay
+/// (`use_github_token: Some(false)`).
+#[gpui_kit::test]
+fn a_configured_github_token_routes_text_reports_and_falls_back_with_attachments(
+    cx: &mut TestAppContext,
+) {
+    use explorer_gpui::domain::user_report::ReportTokenState;
+
+    // Configured token, no attachments -> GitHub-token route.
+    let fx = fixture_with(
+        cx,
+        Options {
+            token_state: ReportTokenState::Configured,
+            ..Default::default()
+        },
+    );
+    open(cx, &fx);
+    let shown = texts(cx, &fx).join("\n");
+    assert!(
+        shown.contains(
+            "It will be created by your GitHub account, using the token saved in Settings."
+        ),
+        "token disclosure: {shown}"
+    );
+    fill(cx, &fx, Field::Title, "Direct issue");
+    click(cx, &fx, "report-submit");
+    let submissions = sent(&fx);
+    assert_eq!(submissions.len(), 1);
+    assert_eq!(submissions[0].use_github_token, Some(true));
+
+    // Configured token + image attachment -> anonymous relay.
+    let fx = fixture_with(
+        cx,
+        Options {
+            token_state: ReportTokenState::Configured,
+            ..Default::default()
+        },
+    );
+    let img_path = fx.root.join("shot.png");
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([30, 210, 40, 255]))
+        .save(&img_path)
+        .unwrap();
+    open(cx, &fx);
+    pick(cx, &fx, vec![img_path]);
+    let shown = texts(cx, &fx).join("\n");
+    assert!(
+        shown.contains("Reports with images or videos are sent anonymously through the Tauri Explorer report service, not your GitHub token."),
+        "attachment fallback disclosure: {shown}"
+    );
+    fill(cx, &fx, Field::Title, "With screenshot");
+    click(cx, &fx, "report-submit");
+    let submissions = sent(&fx);
+    assert_eq!(submissions.len(), 1);
+    assert_eq!(submissions[0].use_github_token, Some(false));
+}
+
+/// RM-32: `help.openLogs` ("Open Logs Folder") navigates the active pane to
+/// the shell's log directory, as the WebView's `general-commands.ts` does.
+#[gpui_kit::test]
+fn open_logs_folder_navigates_the_active_pane_to_the_log_dir(cx: &mut TestAppContext) {
+    let logs_tmp = tempfile::tempdir().unwrap();
+    let logs = fs::canonicalize(logs_tmp.path()).unwrap().join("logs");
+    let fx = fixture_with(
+        cx,
+        Options {
+            log_dir: Some(logs.clone()),
+            ..Default::default()
+        },
+    );
+    let id = explorer_gpui::domain::commands::CommandId::OpenLogs;
+    assert_eq!(
+        explorer_gpui::domain::commands::COMMANDS
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap()
+            .key,
+        "help.openLogs"
+    );
+    cx.update_window(fx.handle, |_, w, cx| {
+        fx.ws.update(cx, |ws, cx| ws.run(id, w, cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(logs.is_dir(), "created if missing");
+    let current = fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).state.path().to_string()
+    });
+    assert_eq!(current, explorer_gpui::domain::wire::to_wire(&logs));
+}
+
+/// RM-33: image attachments decode and render their thumbnail in the
+/// attachment list; videos keep their placeholder and removing drops the
+/// thumbnail.
+#[gpui_kit::test]
+fn image_attachments_render_thumbnails_and_videos_keep_their_placeholder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let green = fx.root.join("green.png");
+    image::RgbaImage::from_pixel(24, 24, image::Rgba([30, 210, 40, 255]))
+        .save(&green)
+        .unwrap();
+    let clip = fx.root.join("clip.mp4");
+    fs::write(&clip, mp4()).unwrap();
+    let view = open(cx, &fx);
+    pick(cx, &fx, vec![green, clip]);
+    settle(cx, &fx);
+    let thumb = view
+        .read_with(cx, |v, cx| v.attachment_thumb(0, cx))
+        .expect("image attachment thumbnail decoded");
+    let bytes = thumb.as_bytes(0).unwrap();
+    // BGRA for RGB [30, 210, 40]: [40, 210, 30, 255].
+    let mid = &bytes[(bytes.len() / 2) & !3..((bytes.len() / 2) & !3) + 4];
+    assert!(
+        (mid[2] as i32 - 30).abs() <= 4
+            && (mid[1] as i32 - 210).abs() <= 4
+            && (mid[0] as i32 - 40).abs() <= 4,
+        "decoded pixel matches green PNG: {mid:?}"
+    );
+    assert!(
+        view.read_with(cx, |v, cx| v.attachment_thumb(1, cx))
+            .is_none(),
+        "video has no image thumbnail"
+    );
+    let rendered = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.try_find(("report-attachment-thumb", 0usize)).is_some()
+                && w.try_find(("report-attachment-thumb", 1usize)).is_none()
+        })
+        .unwrap();
+    assert!(rendered, "image thumbnail element drawn for index 0 only");
+
+    click(cx, &fx, ("report-remove", 0usize));
+    assert!(
+        view.read_with(cx, |v, cx| v.attachment_thumb(0, cx))
+            .is_none(),
+        "removed image leaves only the video"
+    );
 }

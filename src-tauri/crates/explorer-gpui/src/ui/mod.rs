@@ -754,6 +754,36 @@ pub struct Launch {
     pub portal: Option<explorer_platform::portal::ClaimedName>,
 }
 
+/// Reopens the app when the Dock icon is clicked on macOS (`W-R2`,
+/// `Application::on_reopen`): if a workspace window is already open, raises
+/// the most recently focused one; if the last window was closed (GPUI's
+/// `QuitMode::Default` keeps macOS alive with that window preserved in
+/// `store.session`), reopens the session's window instead of leaving the
+/// user with nothing.
+pub fn reopen(cx: &mut App) -> Vec<(AnyWindowHandle, Entity<WorkspaceView>)> {
+    if !accepts_launches(cx) {
+        return Vec::new();
+    }
+    let existing = {
+        let state = AppState::get(cx);
+        state
+            .focus_history
+            .iter()
+            .rev()
+            .chain(state.window_order.iter().rev())
+            .filter(|id| state.workspaces.contains_key(id))
+            .find_map(|id| state.windows.get(id).map(|w| w.handle))
+    };
+    if let Some(handle) = existing {
+        let _ = handle.update(cx, |_, window, _| window.activate_window());
+        cx.activate(true);
+        return Vec::new();
+    }
+    let opened = open_session_windows(None, cx);
+    cx.activate(true);
+    opened
+}
+
 /// Entry point for the binary.
 pub fn run(launch: Launch) {
     let start = launch.start;
@@ -763,102 +793,106 @@ pub fn run(launch: Launch) {
     let portal = launch.portal;
     #[cfg(not(target_os = "linux"))]
     let portal: Option<()> = None;
-    gpui_kit::application()
-        .with_assets(gpui_kit::assets::AllAssets)
-        .run(move |cx| {
-            let store = crate::model::store::Store::default_path();
-            let mut state = match portal {
-                Some(_) => AppState::reading(store),
-                None => AppState::new(store),
-            }
-            .with_app_recovery();
-            state.os_clipboard = std::rc::Rc::new(crate::model::clipboard::Platform);
-            state.open_history_file = crate::model::open_history::Persistence::platform();
-            // Recent files and folder frecency: the WebView's database.
-            state.history = Some(crate::model::history::platform());
-            // The palette's command history: the same database (PICK2-R1).
-            state.command_history = Some(crate::model::history::platform_commands());
-            state.crash_dir = crate::model::crash::default_dir();
-            // Report Issue: the relay with this shell's version, the
-            // GitHub fallback, this session's warnings and a draft that
-            // outlives the process (beside gpui-state.json).
-            state.report_sender = report::app_sender();
-            state.ai = std::sync::Arc::new(crate::model::ai::Platform);
-            state.github = std::sync::Arc::new(crate::model::github::Platform);
-            state.avatars = std::sync::Arc::new(crate::model::avatars::Platform);
-            state.packages = std::sync::Arc::new(crate::model::plugins::Platform);
-            state.image_jobs = std::sync::Arc::new(crate::model::image_jobs::Platform);
-            state.plugin_keys = std::sync::Arc::new(crate::model::image_jobs::PlatformKeys);
-            state.package_jobs = std::sync::Arc::new(crate::model::image_jobs::PlatformPackageJobs);
-            // The shared plugin host: profile ownership, package backends,
-            // the install queue and durable jobs (ADR 0033). Its events
-            // come back through this channel.
-            let (events_tx, events_rx) = futures::channel::mpsc::unbounded();
-            state.plugin_events = Some(events_rx);
-            state.url_opener = report::app_opener();
-            state.pdf_links = crate::model::pdf::platform_links();
-            // Video previews: ffmpeg children and the default output device.
-            state.video_decoder =
-                std::sync::Arc::new(crate::model::video::ffmpeg::Ffmpeg::platform());
-            state.audio_sink = std::sync::Arc::new(crate::model::video::speaker::Speaker);
-            state.recent_errors = report::app_errors();
-            state.report_clipboard = report::app_clipboard();
-            state.wallpaper = file_actions::app_wallpaper();
-            state.terminal = file_actions::app_terminal();
-            state.recycle_bin = file_actions::app_recycle_bin();
-            state.report_draft_file = crate::model::store::Store::default_path()
-                .and_then(|p| p.parent().map(|d| d.join("gpui-report-draft.json")));
-            state.report =
-                crate::model::user_report::Drafts::load(state.report_draft_file.as_deref());
-            explorer_platform::load_diagnostics::set_app_version(about::VERSION);
-            if let Some(dir) = state.crash_dir.clone() {
-                crate::model::crash::install_panic_hook(dir);
-            }
-            tooltip::resolve_gtk_family(cx);
-            crate::model::platform::install();
-            if let Err(e) = explorer_platform::installed_plugins::initialize(std::sync::Arc::new(
-                crate::model::plugins::HostSink(events_tx),
-            )) {
-                log::warn!("plugin host did not start: {e}");
-            }
-            cx.on_app_quit(|_| async {
-                explorer_platform::installed_plugins::shutdown();
-            })
-            .detach();
-            init(state, cx);
-            preview::video::follow_ffmpeg_setting(cx);
-            drives::start(cx);
-            #[cfg(target_os = "linux")]
-            if let Some(claimed) = portal {
-                // Pickers open on request; closing the last one does not
-                // quit, only the service's idle exit does (#1427).
-                cx.set_quit_mode(QuitMode::Explicit);
-                let host = portal::serve(cx);
-                explorer_platform::portal::start_portal_service(host, claimed);
-                return;
-            }
-            // Unclean-exit detection (#1686): main process only, so after
-            // the portal branch; hand-offs exit before `run`.
-            if explorer_platform::session_marker::enabled() {
-                if let Some(dir) = crate::model::app_log::default_dir() {
-                    let (quit, mut quits) = futures::channel::mpsc::unbounded::<()>();
-                    crate::model::crash::start_session(dir, move || {
-                        let _ = quit.unbounded_send(());
-                    });
-                    cx.spawn(async move |cx| {
-                        use futures::StreamExt as _;
-                        if quits.next().await.is_some() {
-                            cx.update(|cx| cx.quit());
-                        }
-                    })
-                    .detach();
-                }
-            }
-            #[cfg(target_os = "linux")]
-            if let Some(owner) = owner {
-                serve_launches(owner, cx);
-            }
-            open_session_windows(start, cx);
-            cx.activate(true);
+    let app = gpui_kit::application().with_assets(gpui_kit::assets::AllAssets);
+    if portal.is_none() {
+        app.on_reopen(|cx| {
+            reopen(cx);
         });
+    }
+    app.run(move |cx| {
+        let store = crate::model::store::Store::default_path();
+        let mut state = match portal {
+            Some(_) => AppState::reading(store),
+            None => AppState::new(store),
+        }
+        .with_app_recovery();
+        state.os_clipboard = std::rc::Rc::new(crate::model::clipboard::Platform);
+        state.open_history_file = crate::model::open_history::Persistence::platform();
+        // Recent files and folder frecency: the WebView's database.
+        state.history = Some(crate::model::history::platform());
+        // The palette's command history: the same database (PICK2-R1).
+        state.command_history = Some(crate::model::history::platform_commands());
+        state.crash_dir = crate::model::crash::default_dir();
+        // Report Issue: the relay with this shell's version, the
+        // GitHub fallback, this session's warnings and a draft that
+        // outlives the process (beside gpui-state.json).
+        state.report_sender = report::app_sender();
+        state.ai = std::sync::Arc::new(crate::model::ai::Platform);
+        state.github = std::sync::Arc::new(crate::model::github::Platform);
+        state.avatars = std::sync::Arc::new(crate::model::avatars::Platform);
+        state.packages = std::sync::Arc::new(crate::model::plugins::Platform);
+        state.image_jobs = std::sync::Arc::new(crate::model::image_jobs::Platform);
+        state.plugin_keys = std::sync::Arc::new(crate::model::image_jobs::PlatformKeys);
+        state.package_jobs = std::sync::Arc::new(crate::model::image_jobs::PlatformPackageJobs);
+        // The shared plugin host: profile ownership, package backends,
+        // the install queue and durable jobs (ADR 0033). Its events
+        // come back through this channel.
+        let (events_tx, events_rx) = futures::channel::mpsc::unbounded();
+        state.plugin_events = Some(events_rx);
+        state.url_opener = report::app_opener();
+        state.pdf_links = crate::model::pdf::platform_links();
+        // Video previews: ffmpeg children and the default output device.
+        state.video_decoder = std::sync::Arc::new(crate::model::video::ffmpeg::Ffmpeg::platform());
+        state.audio_sink = std::sync::Arc::new(crate::model::video::speaker::Speaker);
+        state.recent_errors = report::app_errors();
+        state.report_clipboard = report::app_clipboard();
+        state.report_token = report::app_token();
+        state.log_dir = crate::model::app_log::default_dir();
+        state.wallpaper = file_actions::app_wallpaper();
+        state.terminal = file_actions::app_terminal();
+        state.recycle_bin = file_actions::app_recycle_bin();
+        state.report_draft_file = crate::model::store::Store::default_path()
+            .and_then(|p| p.parent().map(|d| d.join("gpui-report-draft.json")));
+        state.report = crate::model::user_report::Drafts::load(state.report_draft_file.as_deref());
+        explorer_platform::load_diagnostics::set_app_version(about::VERSION);
+        if let Some(dir) = state.crash_dir.clone() {
+            crate::model::crash::install_panic_hook(dir);
+        }
+        tooltip::resolve_gtk_family(cx);
+        crate::model::platform::install();
+        if let Err(e) = explorer_platform::installed_plugins::initialize(std::sync::Arc::new(
+            crate::model::plugins::HostSink(events_tx),
+        )) {
+            log::warn!("plugin host did not start: {e}");
+        }
+        cx.on_app_quit(|_| async {
+            explorer_platform::installed_plugins::shutdown();
+        })
+        .detach();
+        init(state, cx);
+        preview::video::follow_ffmpeg_setting(cx);
+        drives::start(cx);
+        #[cfg(target_os = "linux")]
+        if let Some(claimed) = portal {
+            // Pickers open on request; closing the last one does not
+            // quit, only the service's idle exit does (#1427).
+            cx.set_quit_mode(QuitMode::Explicit);
+            let host = portal::serve(cx);
+            explorer_platform::portal::start_portal_service(host, claimed);
+            return;
+        }
+        // Unclean-exit detection (#1686): main process only, so after
+        // the portal branch; hand-offs exit before `run`.
+        if explorer_platform::session_marker::enabled() {
+            if let Some(dir) = crate::model::app_log::default_dir() {
+                let (quit, mut quits) = futures::channel::mpsc::unbounded::<()>();
+                crate::model::crash::start_session(dir, move || {
+                    let _ = quit.unbounded_send(());
+                });
+                cx.spawn(async move |cx| {
+                    use futures::StreamExt as _;
+                    if quits.next().await.is_some() {
+                        cx.update(|cx| cx.quit());
+                    }
+                })
+                .detach();
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(owner) = owner {
+            serve_launches(owner, cx);
+        }
+        open_session_windows(start, cx);
+        cx.activate(true);
+    });
 }

@@ -1183,4 +1183,66 @@ mod tests {
             "glyph keeps its green"
         );
     }
+
+    /// `e2e/icon-shadow-filter.spec.ts` (RN-6): Classic 64px (Tiles) artwork
+    /// bakes a static offset `#000` shadow at 0.2 opacity before the real
+    /// artwork (never a CSS filter); 16px (Details/List) rows draw none, and
+    /// every entry in all four packs produces valid SVG.
+    #[test]
+    fn tiles_bake_static_icon_shadows_and_small_rows_draw_none() {
+        let light = tokens(false);
+        let dark = tokens(true);
+        let entries = [
+            ("notes.txt", false, FolderDecoration::None),
+            ("Folder", true, FolderDecoration::None),
+            ("App.tsx", false, FolderDecoration::None),
+            ("index.html", false, FolderDecoration::None),
+            ("movie.mp4", false, FolderDecoration::None),
+            ("Repository", true, FolderDecoration::Repository),
+        ];
+        for (name, is_dir, deco) in entries {
+            let large = EntryArt::of(IconPack::Classic, &light, name, is_dir, deco, true)
+                .svg()
+                .expect("classic large svg");
+            let shadow_pos = large
+                .find(r#"opacity="0.2""#)
+                .unwrap_or_else(|| panic!("{name}: missing baked shadow in {large}"));
+            assert!(
+                large.contains(r#"transform="translate(0 "#),
+                "{name}: shadow offset"
+            );
+            assert!(
+                !large.contains("drop-shadow") && !large.contains("feDropShadow"),
+                "{name}: no filter shadow"
+            );
+            // The baked shadow precedes the real artwork inside the root <svg>.
+            let first_g = large.find("<g ").or_else(|| large.find("<path ")).unwrap();
+            assert!(
+                shadow_pos < first_g + 64,
+                "{name}: baked shadow drawn beneath real artwork"
+            );
+
+            let small = EntryArt::of(IconPack::Classic, &light, name, is_dir, deco, false)
+                .svg()
+                .expect("classic small svg");
+            assert!(
+                !small.contains(r#"opacity="0.2""#),
+                "{name}: 16px row draws no baked shadow"
+            );
+
+            for pack in [
+                IconPack::Classic,
+                IconPack::Material,
+                IconPack::Catppuccin,
+                IconPack::Minimal,
+            ] {
+                for large in [false, true] {
+                    let svg = EntryArt::of(pack, &dark, name, is_dir, deco, large)
+                        .svg()
+                        .unwrap_or_else(|| panic!("{pack:?} {name} large={large}: missing svg"));
+                    assert!(svg.starts_with("<svg ") && !svg.contains("drop-shadow"));
+                }
+            }
+        }
+    }
 }

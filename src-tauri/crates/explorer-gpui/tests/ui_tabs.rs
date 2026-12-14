@@ -335,31 +335,14 @@ fn tab_titles_fade_close_buttons_overlay_and_the_active_tab_has_fillets(cx: &mut
         title_a.right() <= close_a.left(),
         "the active tab keeps its close button in flow: {title_a:?} / {close_a:?}"
     );
-    let left = find(cx, &fx, ("tab-fillet-left", active)).expect("left fillet");
-    let right = find(cx, &fx, ("tab-fillet-right", active)).expect("right fillet");
-    for f in [left, right] {
-        assert_eq!(f.size, size(px(14.), px(14.)), "{f:?}");
-        assert_eq!(f.bottom(), tab_a.bottom(), "on the strip's floor: {f:?}");
-    }
-    assert_eq!(left.right(), tab_a.left(), "flaring out of the left edge");
-    assert_eq!(right.left(), tab_a.right(), "and the right edge");
-    // The right foot is drawn by the next tab, after its hover pill, so the
-    // neighbour's hover never paints over it.
-    let next = active + 1;
-    {
-        let in_next = cx
-            .update_window(fx.handle, |_, w, _| {
-                w.within(("tab", next))
-                    .try_find(("tab-fillet-right", active))
-                    .is_some()
-            })
-            .unwrap();
-        assert!(in_next, "the right foot paints with the following tab");
-    }
-    assert!(
-        find(cx, &fx, ("tab-fillet-left", inactive)).is_none(),
-        "only the active tab has feet"
-    );
+    // Default shares the continuous seam raster (`default.css`, `island_seam`):
+    // the active tab's hole and 14px concave feet sit at the active tab's
+    // border box, not the inactive tab's.
+    let seam_box = cx
+        .read_entity(&fx.ws, |ws, _| ws.seam_tab_bounds())
+        .expect("active tab seam bounds");
+    assert_eq!(seam_box, tab_a, "seam matches active tab border box");
+    assert_ne!(seam_box, tab_b, "only the active tab cuts a hole");
 }
 
 // ── Painted strip chrome ───────────────────────────────────────────────────
@@ -404,68 +387,175 @@ fn painted_quads(cx: &mut TestAppContext, fx: &Fixture) -> (Vec<Quad>, f32) {
     common::paint::painted_quads(cx, fx.handle)
 }
 
-/// The active tab's feet stand whole, in the pane's fill, with the ring
-/// and the concave cut-out showing the strip: checked at the foot's inner
-/// bottom corner (the flare), on the ring and inside the circle.
+/// The active tab's feet stand whole in the seam raster, opening onto the
+/// pane's fill, with the continuous outline ring and the concave cut-out
+/// showing the strip: checked at the foot's inner bottom corner (the flare),
+/// on the ring and inside the circle.
 fn assert_feet(cx: &mut TestAppContext, fx: &Fixture, case: &str) {
-    let colours = strip_colours(cx);
+    use explorer_gpui::domain::island_seam::{painted_stroke, TAB_FILLET};
     let active = active_index(cx, fx);
     let t = tab(cx, fx, active);
-    let (quads, scale) = painted_quads(cx, fx);
+    let row = find(cx, fx, "title-row").expect("title-row");
+    let lt = cx
+        .update_window(fx.handle, |_, w, cx| ui::layout::tokens(w, cx))
+        .unwrap();
+    let zoom = cx.read(|cx| AppState::get(cx).settings.zoom_level as f32 / 100.);
+    let (_, device) = painted_quads(cx, fx);
+    let scale = zoom * device;
+    let seam = cx.read_entity(&fx.ws, |ws, _| ws.seam(&lt.tab, zoom, device, row));
+    let contour = seam
+        .tab
+        .unwrap_or_else(|| panic!("{case}: active tab {active} has no seam contour"));
+    assert_eq!(contour.fillet, TAB_FILLET, "{case}: full 14px concave foot");
+    let seam_box = cx
+        .read_entity(&fx.ws, |ws, _| ws.seam_tab_bounds())
+        .unwrap_or_else(|| panic!("{case}: no seam bounds for active tab {active}"));
+    assert_eq!(seam_box, t, "{case}: seam matches active tab border box");
+    let stroke = painted_stroke(scale);
+    let raster = seam.rasterize(scale, stroke);
+    let at = |x_css: f32, y_css: f32| {
+        raster.at(
+            (x_css * scale)
+                .floor()
+                .clamp(0.0, (raster.width - 1) as f32) as u32,
+            (y_css * scale)
+                .floor()
+                .clamp(0.0, (raster.height - 1) as f32) as u32,
+        )
+    };
     for left in [true, false] {
-        let id = if left {
-            "tab-fillet-left"
-        } else {
-            "tab-fillet-right"
-        };
-        let foot = find(cx, fx, (id, active))
-            .unwrap_or_else(|| panic!("{case}: no {id} on active tab {active}"));
-        assert_eq!(foot.size, size(px(14.), px(14.)), "{case}: {id} {foot:?}");
-        assert_eq!(foot.bottom(), t.bottom(), "{case}: {id} on the floor");
-        if left {
-            assert_eq!(
-                foot.right(),
-                t.left(),
-                "{case}: flaring out of the left edge"
-            );
-        } else {
-            assert_eq!(
-                foot.left(),
-                t.right(),
-                "{case}: flaring out of the right edge"
-            );
-        }
-        let foot = f32_bounds(foot);
+        let side = if left { "left" } else { "right" };
         // The circle is centred on the foot's outer top corner.
-        let centre = if left {
-            point(foot.left(), foot.top())
+        let (cx0, cy0) = if left {
+            (contour.left - contour.fillet, contour.base - contour.fillet)
         } else {
-            point(foot.right(), foot.top())
+            (
+                contour.right + contour.fillet,
+                contour.base - contour.fillet,
+            )
         };
-        let toward_tab = if left { 1. } else { -1. };
-        let at = |dx: f32, dy: f32| point(centre.x + dx * toward_tab, centre.y + dy);
-        let flare = at(13.5, 13.5);
-        let ring = at(14.5 / 2f32.sqrt(), 14.5 / 2f32.sqrt());
-        let hole = at(4.5, 4.5);
-        let paint = |p| top_paint(&quads, scale, p);
-        assert!(
-            matches!(paint(flare), Some(Paint::Solid(c)) if same(c, colours.pane)),
-            "{case}: {id}'s flare paints the pane {:?} at {flare:?}, got {:?}",
-            colours.pane,
-            paint(flare)
+        let toward_tab = if left { 1.0 } else { -1.0 };
+        let sample = |dx: f32, dy: f32| at(cx0 + dx * toward_tab, cy0 + dy);
+        let flare = sample(13.5, 13.5);
+        assert_eq!(
+            flare.3, 0,
+            "{case}: {side} foot's flare opens onto the pane, got {flare:?}"
         );
+        let ring = sample(14.5 / 2f32.sqrt(), 14.5 / 2f32.sqrt());
         assert!(
-            matches!(paint(ring), Some(Paint::Solid(c)) if same(c, colours.stroke)),
-            "{case}: {id}'s ring is the stroke {:?} at {ring:?}, got {:?}",
-            colours.stroke,
-            paint(ring)
+            ring.3 > 0 && ring != seam.shade,
+            "{case}: {side} foot's ring paints the outline over shade {:?}, got {ring:?}",
+            seam.shade
         );
-        assert!(
-            matches!(paint(hole), Some(Paint::Solid(c)) if same(c, colours.strip)),
-            "{case}: {id}'s circle shows the strip {:?} at {hole:?}, got {:?}",
-            colours.strip,
-            paint(hole)
+        let hole = sample(4.5, 4.5);
+        assert_eq!(
+            hole, seam.shade,
+            "{case}: {side} foot's circle shows the strip {:?}, got {hole:?}",
+            seam.shade
         );
+    }
+}
+
+/// PX-3b: Default and Floating Islands draw the active tab's rounded top
+/// corners, vertical sides, concave feet and strip base from one continuous
+/// seam path at 100%, 125% and 140% zoom: no vertical hairline protrudes
+/// above the rounded top corner, no horizontal step breaks the side->foot
+/// join, and no vertical step breaks the foot->base join.
+#[gpui_kit::test]
+fn the_active_tab_seam_joins_cleanly_at_corners_feet_and_base(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::island_seam::painted_stroke;
+    use explorer_gpui::domain::layout::{DEFAULT_ID, FLOATING_ISLANDS_ID};
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID] {
+        for theme in ["light", "dark"] {
+            for zoom in [100u32, 125, 140] {
+                let fx = fixture(cx, 1200.);
+                cx.update(|cx| {
+                    AppState::update_settings(cx, |s| {
+                        s.layout_theme = layout.into();
+                        s.theme = theme.into();
+                        s.zoom_level = zoom as f64;
+                    });
+                });
+                settle(cx, &fx);
+                open_tabs(cx, &fx, 3);
+                cx.update_window(fx.handle, |_, w, cx| w.click(("tab", 1usize), cx))
+                    .unwrap();
+                settle(cx, &fx);
+                let case = format!("{layout} {theme} {zoom}%");
+                let tab_b = tab(cx, &fx, 1);
+                let seam_box = cx
+                    .read_entity(&fx.ws, |ws, _| ws.seam_tab_bounds())
+                    .unwrap_or_else(|| panic!("{case}: missing seam bounds"));
+                assert_eq!(
+                    seam_box, tab_b,
+                    "{case}: seam contour shares the active tab's border box (including accent top)"
+                );
+                let row = find(cx, &fx, "title-row").expect("title-row");
+                let lt = cx
+                    .update_window(fx.handle, |_, w, cx| ui::layout::tokens(w, cx))
+                    .unwrap();
+                let (_, device) = painted_quads(cx, &fx);
+                let z = zoom as f32 / 100.;
+                let scale = z * device;
+                let seam = cx.read_entity(&fx.ws, |ws, _| ws.seam(&lt.tab, z, device, row));
+                let c = seam.tab.expect("contour");
+                let stroke = painted_stroke(scale);
+                let p = seam.rasterize(scale, stroke);
+                let px_x = |css: f32| (css * scale).floor() as u32;
+                let px_y = |css: f32| (css * scale).floor() as u32;
+                // 1. Outside the rounded top corners: never a vertical hairline protrusion.
+                if layout == DEFAULT_ID {
+                    assert_eq!(
+                        p.at(px_x(c.left + 0.5), px_y(c.top + 0.5)),
+                        seam.shade,
+                        "{case}: no hairline protrudes above the top-left rounded corner"
+                    );
+                    assert_eq!(
+                        p.at(px_x(c.right - 0.5), px_y(c.top + 0.5)),
+                        seam.shade,
+                        "{case}: no hairline protrudes above the top-right rounded corner"
+                    );
+                }
+                // 2. Vertical side -> concave foot join: continuous outline at
+                // the tab's left edge with no horizontal jump across y = base - fillet.
+                let join_y = px_y(c.base - c.fillet);
+                let left_x = px_x(c.left);
+                for dy in [-1i32, 0, 1] {
+                    let y = (join_y as i32 + dy) as u32;
+                    let on_edge = (left_x.saturating_sub(1)..=left_x + 1)
+                        .any(|x| p.at(x, y) != seam.shade && p.at(x, y).3 > 0);
+                    assert!(
+                        on_edge,
+                        "{case}: continuous outline across left side->foot join at y={y}"
+                    );
+                }
+                // 3. Concave foot -> strip base join: base outline stays on
+                // seam.base right up to the foot tangent with zero 1px step.
+                let base_y = px_y(seam.base);
+                let foot_x = px_x(c.left - c.fillet);
+                assert_eq!(
+                    p.at(foot_x.saturating_sub(2), base_y),
+                    seam.edge,
+                    "{case}: strip base outline immediately outside left foot"
+                );
+                assert!(
+                    p.at(foot_x, base_y).3 > 0 && p.at(foot_x, base_y) != seam.shade,
+                    "{case}: foot tangent meets strip base on row {base_y}"
+                );
+                // 4. Open onto the pane under the active tab and its feet.
+                for x_css in [
+                    c.left - c.fillet + 6.0,
+                    (c.left + c.right) / 2.0,
+                    c.right + c.fillet - 6.0,
+                ] {
+                    assert_eq!(
+                        p.at(px_x(x_css), base_y).3,
+                        0,
+                        "{case}: open onto pane at x={x_css}"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -601,9 +691,20 @@ fn hovering_an_inactive_tab_shows_only_its_pill(cx: &mut TestAppContext) {
                     ),
                 }
             }
-            // The tab's bottom corners show the strip, the pill, or the
-            // active tab's foot (its fill and ring): never another colour.
-            let allowed = [colours.strip, colours.pill, colours.pane, colours.stroke];
+            // The tab's bottom corners show the strip (raster or middle-piece
+            // shade quad), the pill, or the active tab's surface: never
+            // another colour.
+            let lt = cx
+                .update_window(fx.handle, |_, w, cx| ui::layout::tokens(w, cx))
+                .unwrap();
+            let shade = ui::theme::hsla(lt.tab.shade);
+            let allowed = [
+                colours.strip,
+                shade,
+                colours.pill,
+                colours.pane,
+                colours.stroke,
+            ];
             for corner in [
                 Bounds::new(point(t.left(), t.bottom() - 14.), size(14., 14.)),
                 Bounds::new(point(t.right() - 14., t.bottom() - 14.), size(14., 14.)),

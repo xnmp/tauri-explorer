@@ -399,13 +399,9 @@ fn the_island_seam_follows_the_selected_tab(cx: &mut TestAppContext) {
         let seam = cx
             .read_entity(&fx.ws, |ws, _| ws.seam_tab_bounds())
             .expect("the seam records the selected tab");
-        // Its sides and base are the tab's (the top sits under the tab's
-        // accent border).
-        assert_eq!(
-            (seam.left(), seam.right(), seam.bottom()),
-            (tab.left(), tab.right(), tab.bottom()),
-            "at {zoom}%"
-        );
+        // All four edges match the active tab's border box (including the top
+        // accent border, as `tabEl.getBoundingClientRect()` does).
+        assert_eq!(seam, tab, "at {zoom}%");
     }
 }
 
@@ -1204,13 +1200,35 @@ fn an_inactive_tab_title_fades_into_what_is_painted_beneath_it(cx: &mut TestAppC
             let mut beneath = painted.clone();
             beneath.remove(fade);
             let y = f32::from(b.center().y);
-            for k in [0.25, 0.5, 0.75, 0.97] {
-                let p = point(f32::from(b.left()) + f32::from(b.size.width) * k, y);
-                let (seen, under) = (seen_at(&painted, scale, p), seen_at(&beneath, scale, p));
+            // Default draws its rest strip in the seam raster (not a quad), so
+            // compare the fade's end against the composited strip colour there;
+            // under a hover pill or Soft Cards' quad track, compare against the
+            // quads beneath.
+            if layout == DEFAULT_ID && !hovered {
+                let lt = outline_tokens(cx, &fx);
+                let body = ui::layout::body_at(&lt, 600., 19., 1200., 720.);
+                let under = lt.tab.titlebar.map_or(body, |t| t.over(body));
+                let strip = lt.tab.shade.over(under);
+                let want = [
+                    strip.0 as f32 / 255.,
+                    strip.1 as f32 / 255.,
+                    strip.2 as f32 / 255.,
+                ];
+                let end = point(f32::from(b.right()) - 0.5, y);
+                let seen = seen_at(&painted, scale, end);
                 assert!(
-                    seen.iter().zip(&under).all(|(a, b)| (a - b).abs() < 0.006),
-                    "{ctx}: {k} into the fade shows {seen:?}, beneath it is {under:?}"
+                    seen.iter().zip(&want).all(|(a, b)| (a - b).abs() < 0.008),
+                    "{ctx}: fade end shows {seen:?}, strip raster is {want:?}"
                 );
+            } else {
+                for k in [0.25, 0.5, 0.75, 0.97] {
+                    let p = point(f32::from(b.left()) + f32::from(b.size.width) * k, y);
+                    let (seen, under) = (seen_at(&painted, scale, p), seen_at(&beneath, scale, p));
+                    assert!(
+                        seen.iter().zip(&under).all(|(a, b)| (a - b).abs() < 0.006),
+                        "{ctx}: {k} into the fade shows {seen:?}, beneath it is {under:?}"
+                    );
+                }
             }
             if layout == "soft-cards" && !hovered {
                 // What the user sees: the track's colour, as on its overhang
@@ -2002,96 +2020,9 @@ fn outline_tokens(
         .unwrap()
 }
 
-/// `expectStatic` for a seam drawn as quads (Default's flat seam): read
-/// off what the frame composites, with the selected tab at `active`.
-///
-/// - outline: outside the tab's hole and feet, the bar's bottom row reads
-///   as the layout's outline colour over the surface, edge to edge (square
-///   corners), with no gap, step or colour change;
-/// - foot: under the tab's body, every row from one above the strip base
-///   to four below it reads as the tab's body (tab and surface are one);
-/// - shade: no strip shade below the outline: the rows under it read as
-///   the surface across the whole width, the corners included (no
-///   pockets).
-fn expect_outline(cx: &mut TestAppContext, fx: &Fixture, active: usize, what: &str) {
-    use explorer_gpui::domain::island_seam::TAB_FILLET;
-    let lt = outline_tokens(cx, fx);
-    if ui::layout::raster_seam(&lt) {
-        return expect_raster_outline(cx, fx, active, what);
-    }
-    assert!(
-        lt.tab.lift.is_none() && lt.tab.key.is_none() && lt.tab.active_shadows.is_empty(),
-        "{what}: flat, no tab shadow"
-    );
-    let (painted, scale) = quads(cx, fx);
-    let zoom = cx.read(|cx| AppState::get(cx).settings.zoom_level as f32 / 100.);
-    let width = f32::from(window_size(cx, fx).width);
-    let tab = common::paint::f32_bounds(get_tab(cx, fx, active));
-    let base = tab.bottom();
-    let row = lt.tab.base_row * zoom;
-    assert!(row > 0.0, "{what}: the bar keeps a row for the outline");
-    let seen = |x: f32, y: f32| seen_at(&painted, scale, Point::new(x, y));
-    let differs = |a: [f32; 3], b: [f32; 3]| {
-        a.iter()
-            .zip(b)
-            .map(|(a, b)| (a - b).abs() * 255.)
-            .fold(0., f32::max)
-    };
-    let surface = seen(tab.center().x, base + row + 1.5);
-    let e = lt.tab.edge;
-    let a = e.3 as f32 / 255.;
-    let outline: [f32; 3] =
-        std::array::from_fn(|k| [e.0, e.1, e.2][k] as f32 / 255. * a + surface[k] * (1. - a));
-    let hole = (
-        tab.left() - (TAB_FILLET + 3.) * zoom,
-        tab.right() + (TAB_FILLET + 3.) * zoom,
-    );
-    let rule = find(cx, fx, "sidebar-resize-line").map(common::paint::f32_bounds);
-    let beside_rule = |x: f32| rule.is_some_and(|r| x > r.left() - 1. && x < r.right() + 1.);
-    let mut x = 0.5;
-    while x < width {
-        if x < hole.0 || x > hole.1 {
-            let got = seen(x, base + row / 2.);
-            assert!(
-                differs(got, outline) <= 4.,
-                "{what}: the outline at x={x} reads {got:?}, a border reads {outline:?}"
-            );
-            for dy in [0.5, 1.5, 2.5] {
-                if beside_rule(x) {
-                    continue;
-                }
-                let below = seen(x, base + row + dy);
-                let under_tab = seen(tab.center().x, base + row + dy);
-                assert!(
-                    differs(below, under_tab) <= 1.,
-                    "{what}: shade below the outline at ({x}, +{dy}): {below:?} vs {under_tab:?}"
-                );
-            }
-        }
-        x += 1.0;
-    }
-    let body = seen(tab.center().x, base - 3. * zoom);
-    let mut x = (tab.left() + 2. * zoom).ceil() + 0.5;
-    while x < tab.right() - 2. * zoom {
-        for dy in [-0.5, 0.5, 1.5, 2.5, 3.5, 4.5] {
-            // The sidebar's rule below the bar is its content, which the
-            // spec hides (`SURFACE_ONLY`).
-            if dy > row && beside_rule(x) {
-                continue;
-            }
-            let got = seen(x, base + dy);
-            assert!(
-                differs(got, body) <= 3.,
-                "{what}: the foot at ({x}, {dy:+}) reads {got:?}, the tab's body {body:?}"
-            );
-        }
-        x += 1.0;
-    }
-}
-
-/// `expectStatic` for a seam drawn as a raster (Hairline Ledger's square
-/// seam on its paper, Floating Islands' rounded one), on the pixels the
-/// strip paints for this frame's tab and viewport:
+/// `expectStatic` for a seam drawn as a raster (Default's flat filleted seam,
+/// Hairline Ledger's square seam on its paper, Floating Islands' rounded one),
+/// on the pixels the strip paints for this frame's tab and viewport:
 ///
 /// - outline: outside the tab's hole and feet (and the surface's rounded
 ///   corners), the row under the strip base is the outline's colour, edge
@@ -2102,8 +2033,12 @@ fn expect_outline(cx: &mut TestAppContext, fx: &Fixture, active: usize, what: &s
 ///   the surface's rounded corners (none where they are square);
 /// - shadow: none unless the layout casts one, and then heavier on the
 ///   tab's right than on its left.
-fn expect_raster_outline(cx: &mut TestAppContext, fx: &Fixture, active: usize, what: &str) {
+fn expect_outline(cx: &mut TestAppContext, fx: &Fixture, active: usize, what: &str) {
     let lt = outline_tokens(cx, fx);
+    assert!(
+        ui::layout::raster_seam(&lt),
+        "{what}: every owning layout draws the seam raster"
+    );
     let zoom = cx.read(|cx| AppState::get(cx).settings.zoom_level as f32 / 100.);
     let (_, device) = quads(cx, fx);
     let bar = get(cx, fx, "title-row");

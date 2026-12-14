@@ -4,11 +4,11 @@
 //! shade with the tab's hole, the shade pockets outside the surface's
 //! rounded top corners, the tab's lift and key shadows, and the one outline.
 //!
-//! GPUI has no masks, clip paths or path blur, so a layout whose seam has
-//! rounded surface corners or shadows (Floating Islands) is drawn from this
-//! raster; the flat seam keeps its quads (`ui::workspace::tabs`). Every
-//! length is a CSS pixel in the title bar's space (x right, y down), and
-//! `base` is the strip base, where the tabs end and the surface begins.
+//! GPUI has no masks, clip paths or path blur, so every layout where the
+//! active tab owns the window (Default, Floating Islands, Hairline Ledger)
+//! draws its seam from this raster. Every length is a CSS pixel in the
+//! title bar's space (x right, y down), and `base` is the strip base, where
+//! the tabs end and the surface begins.
 
 use crate::domain::layout::over_any;
 use crate::domain::theme::Rgba;

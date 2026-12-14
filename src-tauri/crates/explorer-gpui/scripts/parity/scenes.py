@@ -123,19 +123,21 @@ scene("miller", "Miller columns (2 layers)", path="explorer-demo-repo/src",
 PEEK = {"folderPeek": True, "folderPeekCarets": True}
 for mode in ("details", "list", "tiles"):
     scene(f"peek-{mode}", f"Folder Peek, {mode.title()} view", settings=PEEK,
-          steps=select_clicked("explorer") + view(mode) + palette("Peek into Folder") + [("wait", 1.0)],
-          notes="explorer-demo-repo peeked open in place.")
+          steps=select_clicked("explorer") + view(mode) + palette("Peek into Folder"),
+          final_wait=2.0,
+          notes="explorer-demo-repo peeked open in place (2s wait lets async peek git status land, FP-P1).")
 
 # Batch FP (FP-R2): the root's first three folders (columns 0, 1, 2) peeked
 # in Tiles: the first takes the band below the row, the second the band
 # above, so explorer-demo-repo's panel is stacked under the row and its label
 # joins the tile's highlight through a ribbon round the first panel.
 scene("peek-tiles-stacked", "Folder Peek, Tiles, a stacked panel's ribbon", settings=PEEK,
-      steps=view("tiles")
-      + select("An even") + palette("Peek into Folder")
+      steps=focus_list() + view("tiles")
+      + select_clicked("An even") + palette("Peek into Folder")
       + select("Empty folder") + palette("Peek into Folder")
       + select("explorer") + palette("Peek into Folder")
       + [("pointer", "move", 5, 5), ("wait", 1.0)],
+      final_wait=2.0,
       notes="Below and above bands, the stacked label, the ribbon bending past the below panel into its channel, "
             "and the parent highlight round explorer-demo-repo's tile.")
 

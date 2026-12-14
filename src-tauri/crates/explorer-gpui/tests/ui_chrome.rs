@@ -292,10 +292,11 @@ fn the_strip_base_line_runs_edge_to_edge_and_opens_under_the_active_tab(cx: &mut
     run(cx, &fx, CommandId::NewTab);
     run(cx, &fx, CommandId::NewTab);
     let t = tokens(cx);
-    let pane = c(t.card.over(t.background));
-    let edge = c(t.default_tab_edge().over(t.card.over(t.background)));
+    let pane_rgba = t.card.over(t.background);
+    let pane = c(pane_rgba);
+    let edge_rgba = t.default_tab_edge();
     let bar = get(cx, &fx, "title-bar");
-    let y = f32::from(bar.bottom()) - 0.5;
+    let row = get(cx, &fx, "title-row");
     let active = cx.read_entity(&fx.ws, |ws, _| ws.workspace().active_index());
     let tab = find(cx, &fx, ("tab", active)).expect("active tab");
     assert_eq!(
@@ -303,25 +304,55 @@ fn the_strip_base_line_runs_edge_to_edge_and_opens_under_the_active_tab(cx: &mut
         bar.bottom() - px(1.),
         "tabs end above the base row"
     );
+    // The title bar's own fill is the pane's surface; the seam raster paints
+    // the strip shade and the one continuous outline over it.
+    let y = f32::from(bar.bottom()) - 0.5;
     let width = f32::from(window_size(cx, &fx).width);
+    let lt = cx
+        .update_window(fx.handle, |_, w, cx| ui::layout::tokens(w, cx))
+        .unwrap();
+    let (_, device) = painted_quads(cx, fx.handle);
+    let seam = cx.read_entity(&fx.ws, |ws, _| ws.seam(&lt.tab, 1.0, device, row));
+    let stroke = explorer_gpui::domain::island_seam::painted_stroke(device);
+    let raster = seam.rasterize(device, stroke);
+    let py = ((y - f32::from(row.top())) * device).floor() as u32;
     for x in [
         1.5,
         f32::from(get(cx, &fx, "new-tab").center().x),
         width - 1.5,
     ] {
-        let paints = top(cx, &fx, point(x, y));
-        assert!(
-            is(paints.first(), edge),
-            "the base line at x={x}: {}",
-            describe(&paints)
-        );
+        let px_x = ((x - f32::from(row.left())) * device).floor() as u32;
+        assert_eq!(raster.at(px_x, py), edge_rgba, "the base line at x={x}");
     }
     let tab = f32_bounds(tab);
-    for x in [tab.left() - 10., tab.center().x, tab.right() + 10.] {
+    for x in [tab.left() - 8., tab.center().x, tab.right() + 8.] {
+        let px_x = ((x - f32::from(row.left())) * device).floor() as u32;
+        assert_eq!(
+            raster.at(px_x, py).3,
+            0,
+            "the active tab's gap in the seam raster at x={x}"
+        );
         let paints = top(cx, &fx, point(x, y));
+        // `bar_fill` is `--default-surface` (`t.card`) painted over the window
+        // background (`t.background`), which composites to `pane`.
+        let mut seen = [0.0f32; 3];
+        for p in paints.iter().rev() {
+            if let Paint::Solid(col) = p {
+                let rgb = col.to_rgb();
+                for (dst, src) in seen.iter_mut().zip([rgb.r, rgb.g, rgb.b]) {
+                    *dst = src * rgb.a + *dst * (1.0 - rgb.a);
+                }
+            }
+        }
+        let seen = Hsla::from(gpui_kit::Rgba {
+            r: seen[0],
+            g: seen[1],
+            b: seen[2],
+            a: 1.0,
+        });
         assert!(
-            is(paints.first(), pane),
-            "the active tab's gap at x={x}: {}",
+            same(seen, pane),
+            "the active tab's gap shows the pane at x={x}: {seen:?} vs {pane:?} ({})",
             describe(&paints)
         );
     }

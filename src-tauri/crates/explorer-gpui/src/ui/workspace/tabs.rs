@@ -62,8 +62,6 @@ const ICON_ONLY_PADDED: f32 = 40.;
 const TITLE_MAX: f32 = 150.;
 const TITLE_FADE: f32 = 16.;
 const TITLE_FADE_HOVER: f32 = 34.;
-/// `--fillet`: the active tab's concave foot.
-const FILLET: f32 = 14.;
 /// Edge scrolling's frame.
 const EDGE_FRAME: Duration = Duration::from_millis(16);
 
@@ -1288,7 +1286,10 @@ impl WorkspaceView {
             f32::from(viewport.height) / scale,
         );
         let body = crate::ui::layout::body_at(&lt, vw / 2.0, bar_h / 2.0, vw, vh);
-        let under_tab = lt.tab.titlebar.unwrap_or(body);
+        let under_tab = lt
+            .tab
+            .titlebar
+            .map_or(body, |t| crate::domain::layout::over_any(t, body));
         let pane_fill = if raster {
             crate::ui::theme::hsla(under_tab)
         } else if let Some(fill) = lt.tab.active_fill {
@@ -1386,25 +1387,43 @@ impl WorkspaceView {
                     })
                     // `--rt`: the layout's radius, never more than half
                     // the tab's width.
-                    .rounded_t(tk.px(tab_radius.min(width / 2.)))
+                    .rounded_t(crate::ui::layout::len(tk, tab_radius.min(width / 2.)))
                     .when(bottom_radius > 0.0, |d| {
-                        d.rounded_b(tk.px(bottom_radius.min(width / 2.)))
+                        d.rounded_b(crate::ui::layout::len(tk, bottom_radius.min(width / 2.)))
                     })
-                    .when(active_accent_bar, |d| d.border_t(px(2.)))
+                    .when(active_accent_bar, |d| d.border_t(tk.px(2.)))
                     .map(|d| {
                         if selected {
                             // Under the raster seam the tab is a hole in
                             // the strip: it paints nothing.
                             let cell = active_bounds.clone();
+                            let top_border = if active_accent_bar {
+                                tk.px(2.)
+                            } else if let Some(w) = active_top_width {
+                                crate::ui::layout::len(tk, w)
+                            } else if let Some(b) = active_border {
+                                crate::ui::layout::len(tk, b.width)
+                            } else {
+                                px(0.)
+                            };
                             d.when(!raster, |d| d.bg(pane_fill))
                                 .child(
-                                    // Pinned to the tab's corner: unpinned, an
-                                    // absolute child sits after the padding.
-                                    canvas(move |b, _, _| cell.set(Some(b)), |_, _, _, _| {})
-                                        .absolute()
-                                        .top_0()
-                                        .left_0()
-                                        .size_full(),
+                                    // Pinned to the tab's corner: an absolute
+                                    // child sits inside its parent's top border,
+                                    // so restore the border box for the seam's
+                                    // contour (`tabEl.getBoundingClientRect()`).
+                                    canvas(
+                                        move |mut b, _, _| {
+                                            b.origin.y -= top_border;
+                                            b.size.height += top_border;
+                                            cell.set(Some(b));
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full(),
                                 )
                                 .when(active_accent_bar, |d| d.border_color(tk.c(|t| t.accent)))
                                 .when_some(active_border, |d, b| {
@@ -1589,31 +1608,6 @@ impl WorkspaceView {
                         };
                         d.child(close)
                     })
-                    // Chrome-style fillets flare the active tab's base into
-                    // the pane, with hairline sides that end where they
-                    // begin (`.tab-fillet`, `.tab.active` backgrounds).
-                    // Feet are hidden while any tab is dragged: the tabs
-                    // shift apart then, and the right foot lives in the next.
-                    .when(
-                        selected && dragged.is_none() && !raster && fillets_on,
-                        |d| {
-                            d.children(fillets(i, i + 1 == count, pane_fill, tk))
-                                .child(base_gap(i, pane_fill, tk, base_row))
-                        },
-                    )
-                    // The active tab's right foot lies over this tab: drawn
-                    // here, after this tab's hover pill, it stays on top
-                    // (`.tab-fillet { z-index: 3 }`).
-                    .when(
-                        i == active + 1 && dragged.is_none() && !raster && fillets_on,
-                        |d| {
-                            d.child(
-                                fillet_foot(active, false, pane_fill, tk)
-                                    .left(-px(1.))
-                                    .test_support(),
-                            )
-                        },
-                    )
                     .when(separator, |d| {
                         d.child(
                             div()
@@ -2042,25 +2036,14 @@ impl WorkspaceView {
                 });
         let listeners = self.tab_drag_listeners(cx);
 
-        // The strip's base (`default.css`): the bar's bottom row is the
-        // pane's surface with the tab outline (`--default-tab-edge`) along
-        // it, edge to edge; the active tab and its feet open a gap in it.
-        let base = div()
-            .id("tab-strip-base")
-            .test_support()
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .h(tk.px(base_row))
-            .bg(tk.c(|t| t.default_tab_edge().over(t.card.over(t.background))));
         let seam = raster.then(|| self.seam_layer(&lt, tk));
         let bar_fill = if raster {
             // The raster paints the strip; the tab's hole shows the body or
-            // titlebar surface.
+            // titlebar surface composited over it (preserving translucency when
+            // `body` is transparent over a window material).
             lt.tab
                 .titlebar
-                .map(crate::ui::theme::hsla)
+                .map(|t| crate::ui::theme::hsla(crate::domain::layout::over_any(t, body)))
                 .unwrap_or(transparent_black())
         } else if lt.tab.shade.3 > 0 {
             strip
@@ -2079,7 +2062,6 @@ impl WorkspaceView {
         )
         .text_color(tk.c(|t| t.text_secondary))
         .children(seam)
-        .when(!raster && base_row > 0.0, |d| d.child(base))
         .child(tab_area)
         .children(window_chrome::controls(tk, window, cx))
         .test_support();
@@ -2490,119 +2472,6 @@ fn tab_title(
         }
     };
     title.child(overlay).into_any_element()
-}
-
-/// One concave foot of the active tab `i`: a `FILLET` square beside the
-/// tab's bottom corner, filled with the tab's surface outside a circle of
-/// radius `FILLET` centred on its outer top corner, so the tab's edge bends
-/// out to meet the pane. The circle is a hole, as in the WebView's radial
-/// gradients: the strip, or a neighbour's hover pill, shows through it.
-/// A 1px ring (`FILLET`..`FILLET`+1) in the hairline colour lies on its
-/// edge. The caller places it.
-///
-/// GPUI has no masks, so the fill is the border of a quad centred on that
-/// corner: border `FILLET` + 1, outer radius 2 × `FILLET` + 1, which leaves
-/// an inner (transparent) radius of exactly `FILLET`. The quad is large
-/// enough that the foot lies in its single rounded quadrant.
-fn fillet_foot(i: usize, left: bool, fill: Hsla, tk: &Tokens) -> Stateful<Div> {
-    let stroke = tk.c(|t| t.surface_stroke.over(t.tab_strip_shade()));
-    let r = tk.px(FILLET);
-    let band = r + px(1.);
-    let outer = r + band;
-    let flare = div()
-        .absolute()
-        .top(-outer)
-        .size(outer * 2.)
-        .border_b(band)
-        .border_color(fill)
-        .map(|d| {
-            if left {
-                d.left(-outer).border_r(band).rounded_br(outer)
-            } else {
-                d.right(-outer).border_l(band).rounded_bl(outer)
-            }
-        });
-    let ring = div()
-        .absolute()
-        .top(-r - px(1.))
-        .size(r * 2. + px(2.))
-        .map(|d| {
-            if left {
-                d.left(-r - px(1.))
-            } else {
-                d.right(-r - px(1.))
-            }
-        })
-        .rounded_full()
-        .border_1()
-        .border_color(stroke);
-    div()
-        .id((
-            if left {
-                "tab-fillet-left"
-            } else {
-                "tab-fillet-right"
-            },
-            i,
-        ))
-        .absolute()
-        .bottom_0()
-        .size(r)
-        .overflow_hidden()
-        .child(flare)
-        .child(ring)
-}
-
-/// The active tab's gap in the strip's base line: the pane's surface under
-/// the tab and its feet, so the tab, its feet and the pane are one surface
-/// and the outline runs round the tab instead (`default.css`).
-fn base_gap(i: usize, fill: Hsla, tk: &Tokens, base_row: f32) -> AnyElement {
-    let r = tk.px(FILLET);
-    div()
-        .id(("tab-base-gap", i))
-        .test_support()
-        .absolute()
-        .bottom(-tk.px(base_row))
-        .h(tk.px(base_row))
-        .left(-r)
-        .right(-r)
-        .bg(fill)
-        .into_any_element()
-}
-
-/// The active tab's feet and side hairlines. Its left foot lies over the
-/// previous tab, which is drawn before it; its right foot over the next
-/// one, which draws it itself (see the tab), unless this is the last tab.
-fn fillets(i: usize, last: bool, fill: Hsla, tk: &Tokens) -> Vec<AnyElement> {
-    let stroke = tk.c(|t| t.surface_stroke.over(t.tab_strip_shade()));
-    let r = tk.px(FILLET);
-    let side = |left: bool| {
-        div()
-            .absolute()
-            .top_0()
-            .bottom(r)
-            .w(px(1.))
-            .map(|d| if left { d.left_0() } else { d.right_0() })
-            .bg(stroke)
-            .into_any_element()
-    };
-    let mut out = vec![
-        fillet_foot(i, true, fill, tk)
-            .left(-r)
-            .test_support()
-            .into_any_element(),
-        side(true),
-        side(false),
-    ];
-    if last {
-        out.push(
-            fillet_foot(i, false, fill, tk)
-                .right(-r)
-                .test_support()
-                .into_any_element(),
-        );
-    }
-    out
 }
 
 /// The seam over `bounds` (window pixels) with the selected tab at

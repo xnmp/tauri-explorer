@@ -5726,6 +5726,62 @@ fn breadcrumbs_pack_tight_behind_an_icon_root(cx: &mut TestAppContext) {
     );
 }
 
+/// PIX-4(i): a crumb caret draws `NavigationBar.svelte`'s `.chevron-icon`
+/// (`M3 2L6 5L3 8` on a 10-unit view in a 12px box, a 1.5-unit round
+/// stroke) in `--text-tertiary`: at 140% (17 device px) its ink is 7
+/// columns by 13 rows starting 4px into the box, as WebKit draws it in the
+/// main-details capture (x157-163, y22-34). The kit's chevron was 6 by 11,
+/// lighter (about half the ink) and 1-2px right.
+#[gpui_kit::test]
+fn the_crumb_caret_draws_the_webviews_chevron(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::icons::{rasterise, Artwork};
+    let fx = fixture(cx);
+    let inner = fx.root.join("alpha");
+    fs::create_dir_all(&inner).unwrap();
+    let inner = s(&inner);
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&inner, cx));
+    settle(cx, &fx);
+    let tertiary = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).c(|t| t.text_tertiary));
+    let colours: Vec<gpui_kit::Hsla> = cx
+        .update_window(fx.handle, |_, w, _| {
+            let caret = w.find(("crumb-caret", 0usize)).bounds();
+            let scale = w.scale_factor();
+            w.painted_monochrome_sprites()
+                .into_iter()
+                .filter(|s| {
+                    let c = s.bounds.center();
+                    caret.contains(&gpui_kit::point(px(c.x.0 / scale), px(c.y.0 / scale)))
+                })
+                .map(|s| s.color)
+                .collect()
+        })
+        .unwrap();
+    assert_eq!(colours, [tertiary], "one chevron in --text-tertiary");
+    let art = Artwork::Markup {
+        key: "crumb-chevron".into(),
+        svg: explorer_gpui::ui::workspace::CRUMB_CHEVRON.into(),
+    };
+    let image = cx.update(|cx| rasterise(&art, 17, cx)).expect("drawn");
+    let bytes = image.as_bytes(0).unwrap();
+    let alpha = |x: usize, y: usize| bytes[4 * (y * 17 + x) + 3];
+    // The capture's threshold: 40 of the glyph's 97 levels over the bar.
+    let inked = |x: usize, y: usize| alpha(x, y) > 105;
+    let cols: Vec<usize> = (0..17).filter(|&x| (0..17).any(|y| inked(x, y))).collect();
+    let rows: Vec<usize> = (0..17).filter(|&y| (0..17).any(|x| inked(x, y))).collect();
+    let ink: u32 = (0..17)
+        .flat_map(|y| (0..17).map(move |x| (x, y)))
+        .map(|(x, y)| alpha(x, y) as u32)
+        .sum();
+    assert!(
+        (cols.len() as i32 - 7).abs() <= 1 && (rows.len() as i32 - 13).abs() <= 1,
+        "ink {} x {}: {cols:?} {rows:?}",
+        cols.len(),
+        rows.len()
+    );
+    assert!((3..=5).contains(&cols[0]), "starts 4px in: {cols:?}");
+    assert!(ink > 25 * 255, "a 1.5-unit stroke: {ink}");
+}
+
 /// A:031 (`fix/recent-folders-hover-height`: the row's remove button must
 /// not push a long name onto two lines): a Recent row whose folder has a
 /// very long name keeps the one-line height of a short one, truncating the

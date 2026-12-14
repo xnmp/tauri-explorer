@@ -43,7 +43,7 @@ vi.mock("$lib/state/config-watch", () => ({ startConfigWatch: f.config }));
 vi.mock("$lib/state/command-definitions", () => ({ registerAllCommands: f.commands }));
 vi.mock("$lib/state/window-keyboard", () => ({ startWindowKeyboard: () => f.stopKeyboard }));
 vi.mock("$lib/state/keybindings.svelte", () => ({ keybindingsStore: {} }));
-vi.mock("$lib/state/commands.svelte", () => ({ getCommand() {}, executeCommand() {} }));
+vi.mock("$lib/state/commands.svelte", () => ({ getCommand() {}, executeCommand() {}, refreshCommandHistory: async () => {} }));
 vi.mock("$lib/state/dialogs.svelte", () => ({ dialogStore: { isPaneBlocked: () => f.paneBlocked } }));
 vi.mock("$lib/state/terminal.svelte", () => ({ terminalPanelStore: {} }));
 vi.mock("$lib/state/window-size.svelte", () => ({ windowSizeStore: { sync: f.syncSize } }));

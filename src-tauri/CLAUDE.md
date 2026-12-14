@@ -147,8 +147,16 @@ endpoint-pin test, and passes its own `CARGO_PKG_VERSION` to the notice.
 
 The shared recent-files and folder-frecency history (`shared_history`, #2043)
 owns its database path too (#2123): `store::default_path` is
-`<data_local_dir>/tauri-explorer/history.sqlite`, so the app's two commands
-forward to `store::access_default` and any other shell opens the same file.
+`<data_local_dir>/tauri-explorer/history.sqlite`, so the app's commands
+forward to the store on `store::default_path` and any other shell opens the
+same file. Each collection family is one JSON document in its own table
+(`store::transact`), so a binary predating a family never rewrites it. The
+palette's command history (#2178) is the `command_history` table:
+`store::list_command_history(path, seed)` returns `[{id, accesses}]` after
+importing `seed` (a shell's legacy history) only into an empty table, and
+`store::record_command_access(path, id, timestamp)` appends an access (100
+commands, 10 accesses each, lowest frecency evicted). Ranking stays in each
+shell; the store only persists accesses.
 
 Settings, config watch, reports and load diagnostics moved too (#2044):
 `config` (persistence, theme and layout listing), `config_watch` (watcher,

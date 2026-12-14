@@ -19,7 +19,6 @@ vi.mock("$lib/state/window-tabs.svelte", () => ({
 }));
 
 import {
-  clearRecentCommands,
   getAvailableCommands,
   getCommand,
   getCommandFrecencyScore,
@@ -94,7 +93,6 @@ describe("git command-palette targets (#520)", () => {
     });
 
     try {
-      clearRecentCommands();
       const labels = getAvailableCommands().map((command) => command.label);
       expect(labels).toEqual(
         expect.arrayContaining([

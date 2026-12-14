@@ -2546,7 +2546,6 @@ dependencies = [
  "gpui-kit",
  "gpui-pre-wgpu",
  "hayro",
- "html5ever 0.40.1",
  "image",
  "indexmap",
  "katex-native",
@@ -2568,7 +2567,6 @@ dependencies = [
  "url",
  "usvg 0.49.0",
  "windows-sys 0.61.2",
- "xml5ever 0.40.0",
  "zbus 5.19.0",
  "zip",
 ]

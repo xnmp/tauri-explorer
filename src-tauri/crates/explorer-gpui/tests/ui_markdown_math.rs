@@ -732,8 +732,12 @@ fn a_document_past_its_working_set_shows_the_rest_as_source(cx: &mut TestAppCont
 
 /// A formula that crashes the helper fails alone: the batch is retried in
 /// halves, as the WebView typesets each formula by itself.
+/// SUB-5: a helper crash or deadline fails that batch in one shot (without
+/// bisecting or retrying one-by-one), leaving the app intact and spending at
+/// most one deadline; per-formula KaTeX errors already come back individually.
 #[gpui_kit::test]
-fn one_formula_that_crashes_the_helper_fails_alone(cx: &mut TestAppContext) {
+fn a_crashing_or_hung_helper_fails_the_batch_in_one_shot(cx: &mut TestAppContext) {
+    use explorer_gpui::model::svg_worker::Outcome;
     let fx = fixture(
         cx,
         &[(
@@ -744,17 +748,11 @@ fn one_formula_that_crashes_the_helper_fails_alone(cx: &mut TestAppContext) {
     open(cx, &fx, "m");
     let shown = math(cx, &fx);
     assert_eq!(shown.len(), 3);
-    assert!(drawn(&shown[0]) && drawn(&shown[1]), "{shown:?}");
-    assert!(matches!(shown[2].state, State::Failed(_)), "{shown:?}");
-}
+    assert!(
+        shown.iter().all(|s| matches!(s.state, State::Failed(_))),
+        "crashing batch settles as failed: {shown:?}"
+    );
 
-/// PV-a-R3: hung formulas cost the Document lane a bounded number of
-/// deadlines. After the batch times out each formula is sent alone (no
-/// bisection: two hung formulas of eight cost five deadlines bisected),
-/// so the formulas that do typeset still draw and only the hung ones fail.
-#[gpui_kit::test]
-fn hung_formulas_cost_one_deadline_each_not_a_bisection(cx: &mut TestAppContext) {
-    use explorer_gpui::model::svg_worker::Outcome;
     let mut document = counted("hung", 6);
     for i in 6..8 {
         document.push_str(&format!(
@@ -770,12 +768,9 @@ fn hung_formulas_cost_one_deadline_each_not_a_bisection(cx: &mut TestAppContext)
     open(cx, &fx, "m");
     let shown = math(cx, &fx);
     assert_eq!(shown.len(), 8);
-    assert!(shown[..6].iter().all(drawn), "{shown:?}");
     assert!(
-        shown[6..]
-            .iter()
-            .all(|s| matches!(s.state, State::Failed(_))),
-        "{shown:?}"
+        shown.iter().all(|s| matches!(s.state, State::Failed(_))),
+        "hung batch settles as failed: {shown:?}"
     );
     let timeouts = cx.read(|cx| {
         AppState::get(cx)
@@ -785,8 +780,8 @@ fn hung_formulas_cost_one_deadline_each_not_a_bisection(cx: &mut TestAppContext)
             .filter(|o| **o == Outcome::TimedOut)
             .count()
     });
-    assert_eq!(timeouts, 3, "the batch, then each hung formula once");
-    assert_eq!(started(&fx, "hung"), 9, "one batch, then eight alone");
+    assert_eq!(timeouts, 1, "one deadline spent, no retry loop");
+    assert_eq!(started(&fx, "hung"), 1, "sent once");
 }
 
 /// PV-a-R2: the pictures a math document held that the shared cache does

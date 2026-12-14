@@ -18,7 +18,6 @@ use std::sync::Arc;
 
 use crate::domain::html_tiles::{self, Paint, Tile, TILE};
 use crate::domain::image_budget::RGBA;
-use crate::model::html_parse;
 use crate::model::svg_raster::{wire, Malformed};
 use crate::model::svg_worker::{Exchange, Lane};
 use explorer_platform::thumbnails::MAX_IMAGE_ALLOC_BYTES;
@@ -29,13 +28,6 @@ const RESPONSE: &[u8; 8] = b"TEHTMLR1";
 /// The most HTML one request carries: the preview's read limit
 /// (`model::preview::read_text`).
 pub const MAX_SOURCE_BYTES: u64 = 512 * 1024;
-/// The deepest element nesting laid out: style and layout recurse down
-/// the tree, so a deeper document (60,000 nested `<div>`s fit the read
-/// limit) would hold the shared Document lane to its deadline. The parse
-/// stops at it ([`html_parse`]), and the built tree is checked again.
-pub use crate::model::html_parse::MAX_DEPTH;
-/// Why a document whose built tree is too deep is refused.
-const TREE_TOO_DEEP: &str = "nested too deeply to lay out";
 /// The longest error message kept.
 const MAX_MESSAGE: usize = 256;
 
@@ -323,37 +315,6 @@ fn percent_decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Whether the tree under `root` nests more than `max` deep (the root at
-/// depth 0), walked without recursion and stopping at the first node past
-/// it.
-fn deeper_than<'a, Id: Copy + 'a>(root: Id, children: impl Fn(Id) -> &'a [Id], max: usize) -> bool {
-    let mut stack = vec![(root, 0usize)];
-    while let Some((id, depth)) = stack.pop() {
-        if depth > max {
-            return true;
-        }
-        stack.extend(children(id).iter().map(|&child| (child, depth + 1)));
-    }
-    false
-}
-
-/// The stack [`render_on_own_stack`] gives a layout: style and layout
-/// recurse down the tree, and a main thread's stack is 1 MiB on Windows.
-/// A document [`MAX_DEPTH`] deep needs a few MiB in a debug build.
-pub const STACK: usize = 64 << 20;
-
-/// [`render`] on a thread of its own with a [`STACK`]-sized stack (child
-/// only); a panic there goes on as the child's.
-pub fn render_on_own_stack(request: Request) -> Result<Page, String> {
-    std::thread::Builder::new()
-        .name("html-layout".into())
-        .stack_size(STACK)
-        .spawn(move || render(&request))
-        .map_err(|e| format!("no layout thread: {e}"))?
-        .join()
-        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-}
-
 /// The document laid out and its tiles drawn (child only).
 pub fn render(request: &Request) -> Result<Page, String> {
     use anyrender::ImageRenderer as _;
@@ -368,25 +329,17 @@ pub fn render(request: &Request) -> Result<Page, String> {
         paint.scale,
         ColorScheme::Light,
     );
-    // Parsing a deep document is itself slow (the tree builder's scope
-    // checks walk the open elements), so the parse stops at the budget.
-    let mut document = html_parse::document(
+    // Untrusted markup runs inside the isolated helper child under its 10 s
+    // deadline and memory/CPU limits (SUB-5).
+    let mut document = blitz_html::HtmlDocument::from_html(
         &request.source,
         blitz_dom::DocumentConfig {
             viewport: Some(viewport),
             net_provider: Some(Arc::new(DataOnly)),
             ..Default::default()
         },
-    )
-    .map_err(|refused| refused.to_string())?;
+    );
     let doc = &mut document;
-    if deeper_than(
-        doc.root_node().id,
-        |id| doc.get_node(id).map_or(&[][..], |n| &n.children[..]),
-        MAX_DEPTH,
-    ) {
-        return Err(TREE_TOO_DEEP.into());
-    }
     // The sandbox answers every fetch as it is asked (a stylesheet's, a
     // picture's, a font face's, a CSS background's during layout), and
     // `resolve` takes in what arrived before it lays out.
@@ -677,30 +630,6 @@ mod tests {
             !fetch("data:,body{}", true),
             "a stylesheet, whatever its type"
         );
-    }
-
-    #[test]
-    fn a_document_nested_past_the_budget_is_refused_before_layout() {
-        let nested = |n: usize| format!("{}x{}", "<div>".repeat(n), "</div>".repeat(n));
-        // html, body and the divs: within the budget, laid out on the
-        // child's layout stack.
-        let page = render_on_own_stack(request(&nested(MAX_DEPTH - 8), 600, 800, 1.0, &[ORIGIN]));
-        assert!(page.is_ok(), "{page:?}");
-        // 60,000 deep fits the read limit: refused while it is parsed
-        // (parsing it whole takes seconds).
-        let started = std::time::Instant::now();
-        let deep = render(&request(&nested(60_000), 600, 800, 1.0, &[ORIGIN]));
-        assert_eq!(deep.unwrap_err(), html_parse::Refused::TooDeep.to_string());
-        assert!(started.elapsed() < std::time::Duration::from_secs(2));
-    }
-
-    #[test]
-    fn depth_counts_the_deepest_branch_only() {
-        // 0 → 1 → 2 → 3, and 0 → 4: three deep.
-        let tree: [&[usize]; 5] = [&[1, 4], &[2], &[3], &[], &[]];
-        assert!(!deeper_than(0, |id| tree[id], 3));
-        assert!(deeper_than(0, |id| tree[id], 2));
-        assert!(!deeper_than(4, |id| tree[id], 0));
     }
 
     #[test]

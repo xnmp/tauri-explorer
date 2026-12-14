@@ -17,7 +17,6 @@ pub mod git_graph_ops;
 pub mod git_network;
 pub mod github;
 pub mod history;
-pub mod html_parse;
 pub mod html_raster;
 pub mod image_crop;
 pub mod image_jobs;

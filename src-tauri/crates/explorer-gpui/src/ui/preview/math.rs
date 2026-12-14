@@ -13,7 +13,7 @@
 //! is never typeset. Pictures are cached per expression (its TeX, style,
 //! size, colour and scale) across files, so going back typesets nothing.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::base::TestTextExt as _;
@@ -25,7 +25,6 @@ use gpui_kit::*;
 
 use crate::domain::markdown_math::{placeholder, FormulaCache, Found, Placeholder, Prepared};
 use crate::model::math_raster::{self, Formula, MathJob, Request, MAX_FORMULAS};
-use crate::model::svg_worker::Outcome;
 use crate::model::LockExt;
 use crate::ui::app_state::AppState;
 use crate::ui::preview::PreviewView;
@@ -39,10 +38,6 @@ const MAX_ENTRIES: usize = 4096;
 const MAX_BYTES: u64 = 128 << 20;
 /// The most bytes of pictures one document holds (its working set).
 const MAX_DOCUMENT_BYTES: u64 = 256 << 20;
-/// The most of the helper's deadlines one document may spend: past it,
-/// what still waits fails rather than holding the Document lane (and the
-/// PDF pages behind it) for a deadline each (PV-a-R3).
-pub const MAX_TIMEOUTS: usize = 4;
 /// The note a formula past its document's working set shows.
 const TOO_LARGE: &str = " (too large to display)";
 
@@ -297,8 +292,6 @@ pub struct Wants {
 #[derive(Default)]
 struct WantsInner {
     queue: Vec<MathKey>,
-    /// Requests to send as they are: the halves of a request that failed.
-    retries: VecDeque<Vec<MathKey>>,
     /// Queued or being typeset.
     known: HashSet<MathKey>,
     /// Every formula answered for this document: drawn, failed (its
@@ -309,8 +302,6 @@ struct WantsInner {
     bytes: u64,
     /// A job is due at the next turn of the event loop.
     scheduled: bool,
-    /// Requests of this document killed at the helper's deadline.
-    timeouts: usize,
 }
 
 impl Wants {
@@ -343,14 +334,11 @@ impl Wants {
         unheld(std::mem::take(&mut inner.held).into_values())
     }
 
-    /// The next request: a retried half, or queued formulas of one group,
-    /// up to [`MAX_FORMULAS`]; those the cache holds are taken from it.
+    /// The next request: queued formulas of one group, up to [`MAX_FORMULAS`];
+    /// those the cache holds are taken from it.
     fn take_batch(&self, cache: &MathCache) -> Vec<MathKey> {
         let mut inner = self.inner.lock_or_recover();
         inner.scheduled = false;
-        if let Some(retry) = inner.retries.pop_front() {
-            return retry;
-        }
         let queue = std::mem::take(&mut inner.queue);
         let mut batch: Vec<MathKey> = Vec::new();
         let mut rest = Vec::new();
@@ -379,48 +367,19 @@ impl Wants {
         }
     }
 
-    /// A request of `keys` ended without an answer (`outcome`), so only
-    /// the formula at fault should fail, as the WebView typesets each
-    /// formula by itself. A crash is cheap to find: the halves are sent on
-    /// their own. A child killed at its deadline is not (bisecting k hung
-    /// formulas in N cost about k*log2(N/k) deadlines, PV-a-R3): after a
-    /// timeout each formula is sent alone, and once a document has spent
-    /// [`MAX_TIMEOUTS`] deadlines, nothing of it is sent again: what waits
-    /// fails. A single formula fails.
-    fn fail(&self, keys: Vec<MathKey>, outcome: Outcome, budget: u64) {
-        let mut failed = Vec::new();
-        {
-            let mut inner = self.inner.lock_or_recover();
-            let timed_out = outcome == Outcome::TimedOut;
-            if timed_out {
-                inner.timeouts += 1;
-            }
-            if timed_out && inner.timeouts >= MAX_TIMEOUTS {
-                failed = keys;
-                failed.extend(inner.retries.drain(..).flatten());
-            } else if keys.len() <= 1 {
-                failed = keys;
-            } else if timed_out {
-                for key in keys.into_iter().rev() {
-                    inner.retries.push_front(vec![key]);
-                }
-            } else {
-                let mut first = keys;
-                let second = first.split_off(first.len() / 2);
-                inner.retries.push_front(second);
-                inner.retries.push_front(first);
-            }
-        }
-        for key in &failed {
+    /// A helper child ended without an answer (crash or deadline): fail the
+    /// batch's formulas so they show their source (per-formula KaTeX errors
+    /// already come back individually from the child, SUB-5).
+    fn fail(&self, keys: Vec<MathKey>, budget: u64) {
+        for key in &keys {
             let typeset = Typeset::Failed("The formula could not be typeset.".into());
             self.adopt(key, Arc::new(typeset), budget);
         }
-        self.settle(&failed);
+        self.settle(&keys);
     }
 
     fn is_empty(&self) -> bool {
-        let inner = self.inner.lock_or_recover();
-        inner.queue.is_empty() && inner.retries.is_empty()
+        self.inner.lock_or_recover().queue.is_empty()
     }
 }
 
@@ -614,7 +573,7 @@ impl PreviewView {
                         }
                         wants.settle(&keys);
                     }
-                    Err(outcome) => wants.fail(keys, outcome, cache.document_budget),
+                    Err(_) => wants.fail(keys, cache.document_budget),
                 }
                 this.typeset_math(cx);
                 cx.notify();
@@ -843,9 +802,7 @@ impl MarkdownPlugin for MathPlugin {
 #[cfg(test)]
 mod tests {
     // Not a glob: GPUI's prelude brings its own `test` attribute.
-    use super::{
-        Arc, Found, MathCache, MathKey, Outcome, Params, Typeset, Wants, MAX_FORMULAS, MAX_TIMEOUTS,
-    };
+    use super::{Arc, Found, MathCache, MathKey, Params, Typeset, Wants, MAX_FORMULAS};
     use crate::model::math_raster::PAST_BUDGET;
 
     /// `57613bf34` (#110): a thread that panics while it holds the shared
@@ -907,7 +864,7 @@ mod tests {
         );
         // The heading-sized formula waits for the next job.
         assert_eq!(wants.take_batch(&cache), vec![key("c", 20.0)]);
-        wants.fail(vec![key("c", 20.0)], Outcome::Failed, u64::MAX);
+        wants.fail(vec![key("c", 20.0)], u64::MAX);
         assert!(matches!(
             wants.held(&key("c", 20.0)).as_deref(),
             Some(Typeset::Failed(_))
@@ -929,46 +886,11 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_request_is_sent_again_in_halves() {
+    fn a_failed_request_settles_the_batch_without_retrying() {
         let wants = Wants::default();
-        let cache = MathCache::default();
         let keys: Vec<_> = (0..5).map(|i| key(&i.to_string(), 13.0)).collect();
-        wants.fail(keys.clone(), Outcome::Failed, u64::MAX);
-        assert_eq!(wants.take_batch(&cache), keys[..2]);
-        assert_eq!(wants.take_batch(&cache), keys[2..]);
+        wants.fail(keys.clone(), u64::MAX);
         assert!(wants.is_empty());
-    }
-
-    /// PV-a-R3: a request killed at the deadline is sent again one formula
-    /// at a time, not bisected.
-    #[test]
-    fn a_timed_out_request_is_sent_again_one_formula_at_a_time() {
-        let wants = Wants::default();
-        let cache = MathCache::default();
-        let keys: Vec<_> = (0..5).map(|i| key(&i.to_string(), 13.0)).collect();
-        wants.fail(keys.clone(), Outcome::TimedOut, u64::MAX);
-        for k in &keys {
-            assert_eq!(wants.take_batch(&cache), vec![k.clone()]);
-        }
-        assert!(wants.is_empty());
-    }
-
-    /// PV-a-R3: a document spends at most [`MAX_TIMEOUTS`] deadlines; what
-    /// still waits then fails without being sent.
-    #[test]
-    fn a_document_spends_a_bounded_number_of_deadlines() {
-        let wants = Wants::default();
-        let cache = MathCache::default();
-        let keys: Vec<_> = (0..16).map(|i| key(&i.to_string(), 13.0)).collect();
-        wants.fail(keys.clone(), Outcome::TimedOut, u64::MAX);
-        let mut sent = 1;
-        while !wants.is_empty() {
-            let batch = wants.take_batch(&cache);
-            sent += 1;
-            // Every formula hangs.
-            wants.fail(batch, Outcome::TimedOut, u64::MAX);
-        }
-        assert_eq!(sent, MAX_TIMEOUTS, "deadlines spent");
         for k in &keys {
             assert!(
                 matches!(wants.held(k).as_deref(), Some(Typeset::Failed(_))),

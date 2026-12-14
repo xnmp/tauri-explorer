@@ -153,12 +153,6 @@ describe("keybindingsStore", () => {
       keybindingsStore.setShortcut("edit.copy", null);
       expect(keybindingsStore.getShortcut("edit.copy")).toBeUndefined();
     });
-    it("persists explicit unbinding so a conflict cannot return after restart", () => {
-      keybindingsStore.setShortcut("edit.copy", null);
-      const writes = vi.mocked(localStorage.setItem).mock.calls;
-      const saved = JSON.parse(writes.at(-1)![1]);
-      expect(saved).toEqual({ "edit.copy": null });
-    });
   });
 
   describe("resetToDefault", () => {

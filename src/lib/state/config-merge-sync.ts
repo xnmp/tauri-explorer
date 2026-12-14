@@ -38,8 +38,9 @@ export interface ConfigMergeSync {
   /** Send every dirty key the file has not confirmed. */
   flush(): void;
   /** A write that is not a change of this writer's (a migration stamp, a
-   *  cache promoted into a missing file): sent once, never retried. */
-  writeOnce(changes: ConfigChanges): void;
+   *  cache promoted into a missing file): sent once, never retried. Resolves
+   *  true once the file holds it. */
+  writeOnce(changes: ConfigChanges): Promise<boolean>;
   /** The file's text after this window's queued writes: "" for a missing
    *  file, null when it cannot be read or is not a JSON object. */
   read(): Promise<string | null>;
@@ -95,9 +96,11 @@ export function createConfigMergeSync(options: ConfigMergeSyncOptions): ConfigMe
     },
     flush,
     writeOnce(changes) {
-      if (isEmptyConfigChanges(changes)) return;
-      void merge(changes).then((content) => {
-        if (content !== null) adopt(content);
+      if (isEmptyConfigChanges(changes)) return Promise.resolve(true);
+      return merge(changes).then((content) => {
+        if (content === null) return false;
+        adopt(content);
+        return true;
       });
     },
     // No seed: a read never writes.

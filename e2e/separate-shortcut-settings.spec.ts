@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { test, expect } from "./fixtures";
-import { HOME_URL, waitForEntries, seedSettings } from "./helpers";
+import { HOME_URL, waitForEntries, seedSettings, reloadKeepingKeybindings, storedShortcutOverrides } from "./helpers";
 
 const proof = "screenshots/fix/758-separate-keyboard-shortcuts";
 async function capture(page: import("@playwright/test").Page, name: string) {
@@ -78,13 +78,13 @@ test("saved custom binding survives separate settings edits and still executes a
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect(general).toBeHidden();
-  await page.reload();
+  await reloadKeepingKeybindings(page);
   await waitForEntries(page);
   await page.keyboard.press("Control+Shift+y");
   await expect(page.locator('.entry-item[data-path="/home/user/Documents"]')).toBeVisible();
-  const values = await page.evaluate(() => ({ bindings: JSON.parse(localStorage.getItem("explorer-keybindings") || "{}"), settings: JSON.parse(localStorage.getItem("explorer-settings") || "{}") }));
-  expect(values.bindings["navigation.goUp"]).toBe("Ctrl+Shift+Y");
-  expect(values.settings.showHidden).toBe(true);
+  expect((await storedShortcutOverrides(page))["navigation.goUp"]).toBe("Ctrl+Shift+Y");
+  const settings = await page.evaluate(() => JSON.parse(localStorage.getItem("explorer-settings") || "{}"));
+  expect(settings.showHidden).toBe(true);
 });
 
 test("dedicated editor stays keyboard accessible in a small window", async ({ page }) => {

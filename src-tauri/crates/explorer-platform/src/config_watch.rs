@@ -4,7 +4,7 @@
 //! edit them directly — with an editor, `sed`, or a dotfile manager. Before
 //! this module those edits only took effect on the next launch. Now a change
 //! to `settings.json`, `bookmarks.json`, `folder-views.json`,
-//! `manual-hidden.json` (#2130), or user theme CSS is reported to the shell, which emits `config-file-changed` to every
+//! `manual-hidden.json` (#2130), `keybindings.json` (#2176), or user theme CSS is reported to the shell, which emits `config-file-changed` to every
 //! window; each re-reads the file and applies it live. The Tauri app keeps
 //! only that emission and its startup call (`src-tauri/src/config_watch.rs`,
 //! #2044).
@@ -46,12 +46,15 @@ const FOLDER_VIEWS_FILE: &str = "folder-views.json";
 /// Per-folder manually hidden entries. Another window or the native shell
 /// changes other folders' lists; the WebView re-reads them (#2130).
 const MANUAL_HIDDEN_FILE: &str = "manual-hidden.json";
+/// Keybinding overrides, shared with the native shell (#2176).
+const KEYBINDINGS_FILE: &str = "keybindings.json";
 /// The JSON config files reported by name, also when symlinked elsewhere.
-const WATCHED_JSON_FILES: [&str; 4] = [
+const WATCHED_JSON_FILES: [&str; 5] = [
     SETTINGS_FILE,
     BOOKMARKS_FILE,
     FOLDER_VIEWS_FILE,
     MANUAL_HIDDEN_FILE,
+    KEYBINDINGS_FILE,
 ];
 pub const AI_CONNECTIONS_FILE: &str = "ai-connections.json";
 /// User theme CSS lives one level down, in `<config>/themes/`.
@@ -1293,6 +1296,10 @@ mod tests {
         assert_eq!(
             watched_config_name(dir, &dir.join("manual-hidden.json")),
             Some("manual-hidden.json".to_string())
+        );
+        assert_eq!(
+            watched_config_name(dir, &dir.join("keybindings.json")),
+            Some("keybindings.json".to_string())
         );
     }
 

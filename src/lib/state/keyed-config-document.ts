@@ -15,7 +15,7 @@
  * cache only paints the first frame before the file loads.
  */
 
-import { applyConfigChanges, changedConfigKeys, configChangesForKeys } from "$lib/domain/config-changes";
+import { applyConfigChanges, changedConfigKeys, configChangesForKeys, parseConfigObject } from "$lib/domain/config-changes";
 import { createConfigMergeSync } from "./config-merge-sync";
 import { savePersisted } from "./persisted";
 
@@ -36,18 +36,6 @@ export interface KeyedConfigDocument<T> {
   commit(next: T): void;
   /** Adopt the file as it is now (startup and the config watcher). */
   reload(): Promise<void>;
-}
-
-/** The file's text as a JSON object ("" is a missing file: no entries), or
- *  null when it is not one. A leading UTF-8 BOM is accepted. */
-function parseConfigObject(text: string): ConfigObject | null {
-  if (text === "") return {};
-  try {
-    const parsed: unknown = JSON.parse(text.replace(/^﻿/, ""));
-    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as ConfigObject) : null;
-  } catch {
-    return null;
-  }
 }
 
 export function createKeyedConfigDocument<T extends ConfigObject>(

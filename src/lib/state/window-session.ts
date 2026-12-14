@@ -87,6 +87,7 @@ export function startWindowSession(options: WindowSessionOptions) {
     if (options.picker) {
       void bookmarksStore.init().catch(reportError);
       void manualHiddenStore.init().catch(reportError);
+      void keybindingsStore.init().catch(reportError);
       return { dispose, recovery, markCoreReady() {}, markBackgroundReady() {} };
     }
     stops.push(() => { void recovery?.dispose().catch(reportError); });
@@ -126,6 +127,7 @@ export function startWindowSession(options: WindowSessionOptions) {
     void bookmarksStore.init().catch(reportError);
     void folderViewsStore.init().catch(reportError);
     void manualHiddenStore.init().catch(reportError);
+    void keybindingsStore.init().catch(reportError);
     void gitStatusStore.initWatcherListener().catch(reportError);
     stops.push(initTabTransferListener());
     stops.push(startNativeLaunchReceiver());

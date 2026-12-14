@@ -493,12 +493,13 @@ backend for E2E/browser).
 - `+page.svelte` — composes the window keyboard owner with active explorer and surface commands
 - `state/keybindings.svelte.ts` — `keybindingsStore`: binding map, resolve
 - `domain/keybinding-migration.ts` — changed-default ledger: existing installs keep the previous default as an override, new installs get the new one (#2104)
+- `domain/keybindings-file.ts` — keybindings.json format (same as Export/Import, shared with the native shell) and startup load plan (#2176)
 - `domain/keybinding-parser.ts` — parse "Ctrl+Shift+P" ↔ event; capture/runtime share the existing recorder identity (physical Alt letters/shifted digits, Option-replaced non-ASCII punctuation by physical code → US char, logical other keys), with US shifted-digit aliases
 - `domain/shortcut-conflicts.ts`, `domain/shortcut-import.ts` — one-time obsolete Files Sidebar default migration (#1309/#1310), modifier/key overlap and prospective import validation, including swaps/cycles and fallback-default conflicts
 - `domain/shortcut-recording.ts`, `state/shortcut-recorder.ts` — explicit two-step recording, immutable transitions and owned timeout/cancellation; runtime ignores modifiers/repeats without renewing its deadline (#759)
 - `domain/keyboard.ts` — key event normalization
 - `components/KeybindingsSettings.svelte`, `components/ShortcutCheatsheet.svelte` — edit + cheat sheet UI
-- FLOW: keydown → keybindingsStore resolves binding → runs command id via `executeCommand`. Bindings persisted (localStorage).
+- FLOW: keydown → keybindingsStore resolves binding → runs command id via `executeCommand`. Bindings persisted to keybindings.json (per-command merges; reloaded on `config-file-changed`, #2176).
 
 ## Settings
 
@@ -509,7 +510,7 @@ backend for E2E/browser).
 - `state/persisted.ts` — localStorage load/save helpers
 - `domain/settings-migration.ts` — versioned migrations for the persisted blob; add an entry here whenever a DEFAULT flips, or existing installs keep the old value (#471/#506)
 - `domain/settings-numbers.ts` — Numeric preference consumer contracts shared by persisted validation and interactive setters.
-- `api/config.ts`, `src-tauri/src/config.rs` (commands) → `src-tauri/crates/explorer-platform/src/config.rs` — JSON config file persistence (disk); settings and plugin storage saves are per-key merges: `state/persisted.ts` `mergeConfigQueued` → `merge_config_file` → `src-tauri/crates/explorer-platform/src/config_merge.rs`, changes from `domain/config-changes.ts`; settings write through `state/config-merge-sync.ts` (dirty keys, seed, retry), plugin storage through `plugins/plugin-storage.ts` (#2093); folder-views.json and manual-hidden.json merge per folder through `state/keyed-config-document.ts` (#2130)
+- `api/config.ts`, `src-tauri/src/config.rs` (commands) → `src-tauri/crates/explorer-platform/src/config.rs` — JSON config file persistence (disk); settings and plugin storage saves are per-key merges: `state/persisted.ts` `mergeConfigQueued` → `merge_config_file` → `src-tauri/crates/explorer-platform/src/config_merge.rs`, changes from `domain/config-changes.ts`; settings write through `state/config-merge-sync.ts` (dirty keys, seed, retry), plugin storage through `plugins/plugin-storage.ts` (#2093); folder-views.json and manual-hidden.json merge per folder through `state/keyed-config-document.ts` (#2130); keybindings.json merges per command from `state/keybindings.svelte.ts` (#2176)
 - `src-tauri/crates/explorer-platform/src/config_watch.rs` (watcher, symlink handover, debounce) + `src-tauri/src/config_watch.rs` (emission), `state/config-watch.ts`, `domain/config-reload.ts` — config autoreload (#599, #2044): the Rust watcher emits `config-file-changed`, `handleConfigFileChanged` routes it, `settingsStore.reloadFromDisk` adopts it, `decideConfigReload` rejects our own writes
 - `plugins/settings-registry.svelte.ts` — plugin-contributed settings rows
 - FLOW: settingsStore is source of truth; components read `settingsStore.<flag>`; changes persist to localStorage + optionally config file. Many features gated here (showGitStatus, thumbnails, etc.). The WHOLE object is persisted and load merges `{ ...DEFAULT_SETTINGS, ...saved }`, so a persisted key always beats its default — `settingsStore.init()` runs `migrateSettings` on settings.json (the store of record) to let a flipped default reach existing installs (#506).
@@ -657,7 +658,7 @@ backend for E2E/browser).
 - **IPC pattern**: frontend `invoke("cmd", {args})` wrapped in `api/*.ts`; outside Tauri, `api/mock-invoke.ts` intercepts (detects `__TAURI_INTERNALS__`); its handlers live in per-family modules (`api/mock-files.ts`, `mock-git.ts`, `mock-git-history.ts`, `mock-git-state.ts`, `mock-preview.ts`, `mock-search.ts`, `mock-clipboard.ts`, `mock-file-recovery.ts`, `mock-ai.ts`, `mock-system.ts`) dispatched through `api/mock-dispatch.ts` (#1372). The PR selector treats the core (`mock-invoke`, `mock-dispatch`, `mock-control`, `mock-fixtures`) as ALL and places family modules through the test-impact map. Rust `#[tauri::command] async fn` registered in `src-tauri/src/lib.rs`.
 - **Refresh manager** (`state/refresh-manager.ts`): single choke point. WHEN=refresh-manager, WHETHER=pane-watch, HOW=pane-refresh. Don't add a 4th gate.
 - **Key event names**: `directory-changed` (fs_watcher.rs → use-file-watchers.ts → refresh), `git-status-changed` (git_watch.rs → git-status.svelte.ts). Cross-window: BroadcastChannel `explorer-file-changes` (file-events.ts) and `explorer-drag-data` in localStorage (drag.svelte.ts).
-- **Persistence**: UI/prefs via `state/persisted.ts` (localStorage: settings, keybindings, bookmarks, recent, tabs, drag). Durable config via `api/config.ts` → `config.rs` JSON files.
+- **Persistence**: UI/prefs via `state/persisted.ts` (localStorage: settings, bookmarks, recent, tabs, drag). Durable config via `api/config.ts` → `config.rs` JSON files.
 - **Cancellable backend tasks**: `src-tauri/crates/explorer-platform/src/task_registry.rs` — search/listing/copy/compress use cancel_* commands.
 - **Warm pool**: pre-spawned windows (`warm_pool.rs` + `state/warm-window.ts`) for instant new window/tab.
 - **Rule**: display features must update all three views (DetailsView/ListView/TilesView) via FileList.svelte.

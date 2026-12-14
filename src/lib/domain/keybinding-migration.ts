@@ -8,7 +8,8 @@
  * solves the opposite problem — a persisted value hiding a new default — so it
  * cannot be reused here.
  *
- * The mechanism: the store keeps a version stamp beside the overrides. Each
+ * The mechanism: keybindings.json keeps a version stamp (`$version`) beside
+ * the overrides (`keybindings-file.ts`). Each
  * entry below records a command's PREVIOUS default. On the first load that
  * finds a stamp below an entry's version, an existing install gets that
  * previous default pinned as an override (unless it already overrides the
@@ -18,9 +19,6 @@
  * WHEN YOU CHANGE A DEFAULT SHORTCUT: add an entry here, or existing users
  * will find their keys silently rebound.
  */
-
-/** localStorage key holding the ledger stamp beside the overrides. */
-export const KEYBINDINGS_VERSION_KEY = "explorer-keybindings-version";
 
 type Bindings = Readonly<Record<string, string | null>>;
 

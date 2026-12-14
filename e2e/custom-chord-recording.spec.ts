@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { test, expect } from "./fixtures";
-import { waitForEntries } from "./helpers";
+import { waitForEntries, reloadKeepingKeybindings, storedShortcutOverrides } from "./helpers";
 
 const proof = "screenshots/fix/759-enable-chords-in-custom-keybindings";
 async function capture(page: import("@playwright/test").Page, name: string) {
@@ -43,15 +43,15 @@ test("recording two steps preserves the prefix then saves a chord that executes 
   await up.getByRole("button", { name: "Record chord" }).click();
   await page.keyboard.press("Alt+m");
   await expect(up.locator(".recording-text")).toContainText("second key");
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("explorer-keybindings") || "{}")["navigation.goUp"])).toBeUndefined();
+  await expect.poll(async () => (await storedShortcutOverrides(page))["navigation.goUp"]).toBeUndefined();
   await capture(page, "recording-step-two");
   await page.keyboard.press("m");
   await expect(up.locator(".shortcut-btn")).toContainText("then");
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("explorer-keybindings") || "{}")["navigation.goUp"])).toBe("Alt+M M");
+  await expect.poll(async () => (await storedShortcutOverrides(page))["navigation.goUp"]).toBe("Alt+M M");
   await capture(page, "saved-alt-m-m");
   await page.keyboard.press("Escape");
   await expect(editor).toBeHidden();
-  await page.reload();
+  await reloadKeepingKeybindings(page);
   await waitForEntries(page);
   await page.keyboard.press("Control+l");
   const address = page.locator(".path-input");
@@ -89,7 +89,7 @@ test("duplicate chord override survives restart and round-trips explicit unbindi
   await expect(editor.locator(".import-status")).not.toContainText("conflicting");
   await page.keyboard.press("Escape");
   await expect(editor).toBeHidden();
-  await page.reload();
+  await reloadKeepingKeybindings(page);
   await waitForEntries(page);
   await page.keyboard.press("Alt+m");
   await page.keyboard.press("b");
@@ -192,7 +192,7 @@ test("exported binding swaps import after Reset All without intermediate conflic
   await capture(page, "valid-swap-imported");
   await page.keyboard.press("Escape");
   await expect(editor).toBeHidden();
-  await page.reload();
+  await reloadKeepingKeybindings(page);
   await waitForEntries(page);
   await page.keyboard.press("Control+Alt+ArrowUp");
   await expect(page.locator(".status-bar")).toBeHidden();
@@ -220,7 +220,7 @@ test("recorder timeout, outside focus, and window blur retire unfinished edits",
   await page.keyboard.press("Alt+m");
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await expect(up).not.toHaveClass(/recording/);
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("explorer-keybindings") || "{}"))).toEqual({});
+  await expect.poll(() => storedShortcutOverrides(page)).toEqual({});
 });
 
 
@@ -238,7 +238,7 @@ test("WebKitGTK Super-only events keep recording alive and retain the tracked mo
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "c", code: "KeyC", metaKey: false, bubbles: true, cancelable: true }));
     window.dispatchEvent(new KeyboardEvent("keyup", { key: "Super", bubbles: true }));
   });
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("explorer-keybindings") || "{}")["navigation.goUp"])).toBe("Alt+M Ctrl+C");
+  await expect.poll(async () => (await storedShortcutOverrides(page))["navigation.goUp"]).toBe("Alt+M Ctrl+C");
   await page.keyboard.press("Escape");
   await expect(editor).toBeHidden();
   await page.keyboard.press("Alt+m");
@@ -261,7 +261,7 @@ for (const [shortcut, prefix, suffix] of [["Ctrl+J M", "Control+j", "m"], ["Alt+
       await expect(up.locator(".conflict-warning")).toContainText("Jobs Panel");
       await capture(page, "window-shortcut-prefix-warning");
       await up.locator(".cancel-btn").click();
-      expect(await page.evaluate(() => JSON.parse(localStorage.getItem("explorer-keybindings") || "{}")["navigation.goUp"])).toBeUndefined();
+      await expect.poll(async () => (await storedShortcutOverrides(page))["navigation.goUp"]).toBeUndefined();
       await up.getByRole("button", { name: "Record chord" }).click();
       await page.keyboard.press(prefix);
       await page.keyboard.press(suffix);
@@ -269,12 +269,12 @@ for (const [shortcut, prefix, suffix] of [["Ctrl+J M", "Control+j", "m"], ["Alt+
       const downloading = page.waitForEvent("download");
       await editor.getByRole("button", { name: "Export", exact: true }).click();
       const exported = fs.readFileSync((await (await downloading).path())!, "utf8");
-      expect(Object.keys(JSON.parse(exported))).toEqual(["navigation.goUp"]);
+      expect(Object.keys(JSON.parse(exported))).toEqual(["$version", "navigation.goUp"]);
       await editor.getByRole("button", { name: "Reset All" }).click();
       await editor.locator('input[type="file"]').setInputFiles({ name: "window-chord.json", mimeType: "application/json", buffer: Buffer.from(exported) });
       await expect(editor.locator(".import-status")).toHaveText("Imported 1 shortcuts; overrides window shortcuts: Jobs Panel");
     }
-    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("explorer-keybindings") || "{}")["navigation.goUp"])).toBe(shortcut);
+    await expect.poll(async () => (await storedShortcutOverrides(page))["navigation.goUp"]).toBe(shortcut);
     await page.keyboard.press("Escape");
     await expect(editor).toBeHidden();
     await page.keyboard.press(prefix);
@@ -294,7 +294,7 @@ for (const [shortcut, prefix, suffix] of [["Ctrl+V M", "Control+v", "m"], ["Alt+
     const editor = await openEditor(page);
     await editor.locator('input[type="file"]').setInputFiles({ name: "terminal-chord.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ "general.openTerminal": shortcut, "edit.paste": null })) });
     await expect(editor.locator(".import-status")).not.toContainText("conflicting");
-    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("explorer-keybindings") || "{}")["general.openTerminal"])).toBe(shortcut);
+    await expect.poll(async () => (await storedShortcutOverrides(page))["general.openTerminal"]).toBe(shortcut);
     await page.keyboard.press("Escape");
     await expect(editor).toBeHidden();
     await panel.locator("textarea.xterm-helper-textarea").focus();

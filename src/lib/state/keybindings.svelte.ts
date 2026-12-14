@@ -2,8 +2,9 @@
  * Keybindings state management for customizable hotkeys.
  * Issue: tauri-explorer-npjh.4
  *
- * Manages user-customizable keyboard shortcuts with localStorage persistence.
- * Each command can have a custom shortcut that overrides the default.
+ * Each command can have a custom shortcut that overrides the default. The
+ * overrides live in `keybindings.json` in the config dir, which the native
+ * shell reads and writes too (#2176; format in `domain/keybindings-file.ts`).
  */
 
 import {
@@ -14,9 +15,18 @@ import {
   parseChord,
   type ParsedChord,
 } from "$lib/domain/keybinding-parser";
-import { loadPersisted, loadPersistedRaw, savePersisted } from "./persisted";
-import { migrateLegacySidebarBinding } from "$lib/domain/shortcut-import";
-import { KEYBINDINGS_VERSION_KEY, migrateKeybindings, storedBindings, storedKeybindingsVersion } from "$lib/domain/keybinding-migration";
+import { loadPersisted, loadPersistedRaw, removePersisted } from "./persisted";
+import { createConfigMergeSync } from "./config-merge-sync";
+import { toastStore } from "./toast.svelte";
+import { applyConfigChanges, changedConfigKeys, configChangesForKeys, parseConfigObject } from "$lib/domain/config-changes";
+import { CURRENT_KEYBINDINGS_VERSION } from "$lib/domain/keybinding-migration";
+import {
+  KEYBINDINGS_FILE,
+  documentBindings,
+  keybindingsDocument,
+  planKeybindingsLoad,
+  type LegacyKeybindings,
+} from "$lib/domain/keybindings-file";
 import { shortcutsConflict } from "$lib/domain/shortcut-conflicts";
 import { isModifierKey } from "$lib/domain/keyboard";
 import { CHORD_TIMEOUT_MS } from "$lib/domain/shortcut-recording";
@@ -31,8 +41,12 @@ export interface Keybinding {
 /** Map of command ID to user's custom shortcut (null = explicitly unbound) */
 type UserKeybindings = Record<string, string | null>;
 
-const STORAGE_KEY = "explorer-keybindings";
-const MIGRATION_KEY = "explorer-keybindings-sidebar-migration";
+/** The retired localStorage store, merged once into the file. */
+const LEGACY_KEYS = {
+  bindings: "explorer-keybindings",
+  version: "explorer-keybindings-version",
+  sidebarMigrated: "explorer-keybindings-sidebar-migration",
+} as const;
 
 /** Default shortcuts defined by commands */
 let defaultShortcuts = $state<Record<string, string>>({});
@@ -57,46 +71,97 @@ function isSuperKeyEvent(event: KeyboardEvent): boolean {
   return event.key === "Super" || event.key === "Meta" || event.key === "OS";
 }
 
-function loadUserShortcuts(): UserKeybindings {
-  // Read before either migration writes its marker. Only this store's own
-  // keys count: the sidebar flag has been written on every launch since
-  // #1309. The settings cache is deliberately not a signal — other stores may
-  // write it before this one loads on a fresh install, and test harnesses
-  // seed it, so it would pin the old defaults on installs that never had them.
-  const existingInstall = loadPersistedRaw(STORAGE_KEY) !== null || loadPersistedRaw(MIGRATION_KEY) !== null;
-  const bindings = migrateSidebarOnce(storedBindings(loadPersisted<unknown>(STORAGE_KEY, {})));
-  const { bindings: migrated, version, changed } = migrateKeybindings(
-    bindings, storedKeybindingsVersion(loadPersisted<unknown>(KEYBINDINGS_VERSION_KEY, 0)), existingInstall,
-  );
-  if (!changed) return bindings;
-  savePersisted(STORAGE_KEY, migrated);
-  savePersisted(KEYBINDINGS_VERSION_KEY, version);
-  return migrated;
+function readLegacy(): LegacyKeybindings | null {
+  if (Object.values(LEGACY_KEYS).every((key) => loadPersistedRaw(key) === null)) return null;
+  return {
+    bindings: loadPersisted<unknown>(LEGACY_KEYS.bindings, {}),
+    version: loadPersisted<unknown>(LEGACY_KEYS.version, 0),
+    sidebarMigrated: loadPersisted<unknown>(LEGACY_KEYS.sidebarMigrated, false) === true,
+  };
 }
 
-function migrateSidebarOnce(bindings: UserKeybindings): UserKeybindings {
-  if (loadPersisted(MIGRATION_KEY, false)) return bindings;
-  // Before #1218 this separate Files Sidebar command used the terminal's
-  // current default. Old exported/customized bindings can retain it even
-  // after Toggle Sidebar has been rebound (#1309, #1310).
-  const migrated = migrateLegacySidebarBinding(bindings);
-  if (migrated !== bindings) savePersisted(STORAGE_KEY, migrated);
-  savePersisted(MIGRATION_KEY, true);
-  return migrated;
+function clearLegacy(): void {
+  for (const key of Object.values(LEGACY_KEYS)) removePersisted(key);
 }
 
-function saveUserShortcuts(): void {
-  // Reset deletes an override. Null must survive restart to keep a command
-  // explicitly unbound, including every binding displaced by an override.
-  savePersisted(STORAGE_KEY, userShortcuts);
+function reportUnreadableFile(): void {
+  // As settings.json (#599): silence would read as "my edit did nothing".
+  toastStore.show(`${KEYBINDINGS_FILE} could not be read — keeping the current shortcuts`, "error", { duration: 6000 });
 }
 
 /**
  * Create the keybindings store.
  */
 function createKeybindingsStore() {
-  // Load saved shortcuts on initialization
-  userShortcuts = loadUserShortcuts();
+  /** The ledger stamp a seeded file gets. Until a load says otherwise (or if
+   *  none succeeds), a file recreated in this session starts current: a
+   *  deleted file is a reset to these defaults. */
+  let version = CURRENT_KEYBINDINGS_VERSION;
+
+  // Other writers (windows, the native shell, an editor) change other
+  // commands of the same file, so saves are per-command merges (#2093). The
+  // seed is only for a missing or blank file: it carries the stamp.
+  const sync = createConfigMergeSync({
+    filename: KEYBINDINGS_FILE,
+    document: () => keybindingsDocument(userShortcuts, version),
+    adopt: (text) => { adopt(text); },
+    seed: true,
+  });
+
+  function publish(next: UserKeybindings): void {
+    if (changedConfigKeys(userShortcuts, next).length === 0) return;
+    cancelChord();
+    userShortcuts = next;
+    chordCache.clear();
+  }
+
+  /** Adopt file text, keeping the commands this window has not written yet.
+   *  False when the text is not a JSON object; memory is then unchanged. */
+  function adopt(text: string): boolean {
+    const file = parseConfigObject(text);
+    if (!file) return false;
+    publish(applyConfigChanges(documentBindings(file), configChangesForKeys(sync.dirtyKeys(), userShortcuts)) as UserKeybindings);
+    return true;
+  }
+
+  /**
+   * Load keybindings.json at startup: migrate it, merging in the retired
+   * localStorage store once (or stamp a fresh install), then stop using
+   * localStorage. An unreadable file keeps the defaults and is never
+   * written over; it reports and resolves false.
+   */
+  async function init(): Promise<boolean> {
+    const text = await sync.read();
+    const file = text === null ? null : parseConfigObject(text);
+    if (text === null || file === null) {
+      reportUnreadableFile();
+      return false;
+    }
+    const legacy = readLegacy();
+    const plan = planKeybindingsLoad(text === "" ? null : file, legacy);
+    version = plan.version;
+    publish(applyConfigChanges(plan.bindings, configChangesForKeys(sync.dirtyKeys(), userShortcuts)) as UserKeybindings);
+    // The legacy store goes once the file holds its overrides; until then a
+    // failed seed is retried on the next launch.
+    const written = plan.write ? await sync.writeOnce(plan.write) : true;
+    if (legacy && written) clearLegacy();
+    return true;
+  }
+
+  /** Adopt keybindings.json after it changed on disk (config watcher). A
+   *  deleted file is a reset to the defaults. */
+  async function reloadFromDisk(): Promise<boolean> {
+    const text = await sync.read();
+    if (text !== null && adopt(text)) return true;
+    reportUnreadableFile();
+    return false;
+  }
+
+  /** Write the commands this window changed. */
+  function save(commandIds: readonly string[]): void {
+    sync.markDirty(commandIds);
+    sync.flush();
+  }
 
   /**
    * Register a command's default shortcut.
@@ -159,7 +224,9 @@ function createKeybindingsStore() {
     cancelChord();
     userShortcuts = { ...userShortcuts, ...shortcuts };
     for (const commandId of Object.keys(shortcuts)) chordCache.delete(commandId);
-    saveUserShortcuts();
+    // Null must survive restart to keep a command explicitly unbound,
+    // including every binding displaced by an override.
+    save(Object.keys(shortcuts));
   }
 
   /**
@@ -169,16 +236,17 @@ function createKeybindingsStore() {
     const { [commandId]: _, ...rest } = userShortcuts;
     userShortcuts = rest;
     chordCache.delete(commandId); // effective shortcut changed
-    saveUserShortcuts();
+    save([commandId]);
   }
 
   /**
    * Reset all shortcuts to defaults.
    */
   function resetAllToDefaults(): void {
+    const overridden = Object.keys(userShortcuts);
     userShortcuts = {};
     chordCache.clear();
-    saveUserShortcuts();
+    save(overridden);
   }
 
   /**
@@ -401,6 +469,8 @@ function createKeybindingsStore() {
   }
 
   return {
+    init,
+    reloadFromDisk,
     trackModifierKey,
     resetTrackedModifiers,
     /** Same Super overlay used by shortcut matching on WebKitGTK. */
@@ -438,6 +508,11 @@ function createKeybindingsStore() {
     /** Get the raw user shortcuts (for debugging/inspection) */
     get userShortcuts() {
       return { ...userShortcuts };
+    },
+
+    /** The overrides as keybindings.json holds them: the Export format. */
+    get document() {
+      return keybindingsDocument(userShortcuts, version);
     },
 
     /** Get the raw default shortcuts (for debugging/inspection) */

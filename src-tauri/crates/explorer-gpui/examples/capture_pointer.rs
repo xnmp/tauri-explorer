@@ -77,9 +77,10 @@ fn parse(script: &str) -> Vec<Step> {
 
 /// The profile files `AppState::new` reads beside the store; their copies
 /// are the only ones this session may migrate or save.
-const PROFILE_FILES: [&str; 3] = [
+const PROFILE_FILES: [&str; 4] = [
     "gpui-state.json",
     explorer_gpui::model::store::KEYBINDINGS_VERSION_FILE,
+    explorer_gpui::model::keybindings_file::FILE_NAME,
     explorer_gpui::model::settings_file::FILE_NAME,
 ];
 

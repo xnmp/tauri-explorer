@@ -15,6 +15,11 @@
 //!   snapshot, which replaces the view once no later change is waiting.
 //! - A database that cannot be opened, is locked past its timeout or does
 //!   not parse leaves the view as it is: the session goes on in memory.
+//!
+//! The palette's command history (PICK2-R1, #2178) is the same database's
+//! `command_history` table ([`CommandAccess`]): each command run is recorded
+//! there, the runs made while a flush is out going together in the next one,
+//! and the list replaces `Store::command_frecency` as the folder lists do.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -24,6 +29,7 @@ use explorer_platform::shared_history::model::{
     Collection, Mutation, ObservedEntry, RecentEntry as SharedRecent, Snapshot,
 };
 
+use crate::domain::frecency::CommandUse;
 use crate::domain::paths;
 use crate::model::store::{FrecencyEntry, RecentEntry, Store};
 
@@ -254,6 +260,77 @@ fn prunes(entries: Vec<(String, u64)>, collection: impl Fn() -> Collection) -> V
         rest = tail;
     }
     out
+}
+
+/// A command `id` ran at Unix ms `at_ms`, not yet in the command history.
+pub type CommandRecord = (String, i64);
+
+/// One blocking flush to the command history: `records` apply in order, and
+/// the history after them comes back. `seed` is this shell's legacy history
+/// (`Store::legacy_command_history`). An error says how many records had
+/// applied before it.
+pub type CommandAccess = Arc<
+    dyn Fn(Option<Vec<CommandUse>>, &[CommandRecord]) -> Result<Vec<CommandUse>, (usize, String)>
+        + Send
+        + Sync,
+>;
+
+/// The command history both shells use (`store::default_path`).
+pub fn platform_commands() -> CommandAccess {
+    Arc::new(|seed, records| {
+        let path = explorer_platform::shared_history::store::default_path().map_err(|e| (0, e))?;
+        command_access(&path, seed, records)
+    })
+}
+
+/// A command history at `path` (tests: a temp file).
+pub fn commands_at(path: PathBuf) -> CommandAccess {
+    Arc::new(move |seed, records| command_access(&path, seed, records))
+}
+
+/// The seed goes in whole while the table is empty (the store's import);
+/// otherwise each legacy command the table lacks is recorded access by
+/// access, and a command it already holds keeps the table's accesses.
+fn command_access(
+    path: &std::path::Path,
+    seed: Option<Vec<CommandUse>>,
+    records: &[CommandRecord],
+) -> Result<Vec<CommandUse>, (usize, String)> {
+    use explorer_platform::shared_history::model::CommandAccesses;
+    use explorer_platform::shared_history::store;
+    let seed = seed.unwrap_or_default();
+    let imported = seed
+        .iter()
+        .map(|e| CommandAccesses {
+            id: e.id.clone(),
+            accesses: e.accesses.iter().map(|&t| t as f64).collect(),
+        })
+        .collect();
+    let mut listed = store::list_command_history(path, imported).map_err(|e| (0, e))?;
+    let held: std::collections::HashSet<String> = listed.iter().map(|e| e.id.clone()).collect();
+    // The platform's `valid_command` and `valid_time`: an entry the store
+    // refuses would fail every flush after it.
+    let missing = seed.into_iter().filter(|e| {
+        !held.contains(&e.id) && !e.id.is_empty() && e.id.len() <= 4096 && !e.id.contains('\0')
+    });
+    for entry in missing {
+        let recent = &entry.accesses[entry.accesses.len().saturating_sub(10)..];
+        for &at in recent.iter().filter(|&&at| at >= 0) {
+            listed = store::record_command_access(path, entry.id.clone(), at as f64)
+                .map_err(|e| (0, e))?;
+        }
+    }
+    for (applied, (id, at_ms)) in records.iter().enumerate() {
+        listed = store::record_command_access(path, id.clone(), (*at_ms).max(0) as f64)
+            .map_err(|e| (applied, e))?;
+    }
+    Ok(listed
+        .into_iter()
+        .map(|e| CommandUse {
+            id: e.id,
+            accesses: e.accesses.into_iter().map(|t| t as i64).collect(),
+        })
+        .collect())
 }
 
 /// One request to the database.

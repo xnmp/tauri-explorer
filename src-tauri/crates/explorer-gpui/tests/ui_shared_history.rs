@@ -54,7 +54,7 @@ fn fixture(cx: &mut TestAppContext, prepare: impl FnOnce(&Path, &Path, &Path)) -
     let state = base.join("config").join("gpui-state.json");
     let database = base.join("data").join("history.sqlite");
     prepare(&root, &state, &database);
-    let (handle, ws) = open(cx, &root, &state, history::at(database.clone()));
+    let (handle, ws) = open(cx, &root, &state, &database);
     let fx = Fixture {
         _dir: dir,
         root,
@@ -70,7 +70,7 @@ fn open(
     cx: &mut TestAppContext,
     root: &Path,
     state: &Path,
-    access: history::Access,
+    database: &Path,
 ) -> (AnyWindowHandle, Entity<WorkspaceView>) {
     let start = s(root);
     cx.update(|cx| {
@@ -79,7 +79,8 @@ fn open(
         app.home = start.clone();
         app.watcher = Rc::new(ManualWatcher::default());
         app.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
-        app.history = Some(access);
+        app.history = Some(history::at(database.to_path_buf()));
+        app.command_history = Some(history::commands_at(database.to_path_buf()));
         ui::init(app, cx);
         cx.set_reduce_motion(true);
         let opts = WindowOptions {
@@ -237,4 +238,224 @@ fn a_corrupt_database_leaves_the_history_in_the_session(cx: &mut TestAppContext)
     open_file(cx, &fx, "n");
     assert_eq!(quick_open_recents(cx, &fx), ["notes.txt", "root"]);
     assert_eq!(fs::read(&fx.db).unwrap(), garbage);
+}
+
+// PICK2-R1 (#2178): the palette's command history is the same database's
+// `command_history` table, which the WebView's palette reads and records.
+
+fn now_ms() -> i64 {
+    AppState::now_ms()
+}
+
+/// Each command's uses as the WebView's `list_command_history` reads them.
+fn webview_command_uses(database: &Path) -> Vec<(String, usize)> {
+    db::list_command_history(database, Vec::new())
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.id, e.accesses.len()))
+        .collect()
+}
+
+fn palette_labels(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    cx.read_entity(&fx.ws, |ws, cx| {
+        ws.picker().expect("palette open").read(cx).item_labels()
+    })
+}
+
+fn state_file(fx: &Fixture) -> serde_json::Value {
+    let path = fx
+        .root
+        .parent()
+        .unwrap()
+        .join("config")
+        .join("gpui-state.json");
+    serde_json::from_slice(&fs::read(path).unwrap_or_default()).unwrap_or_default()
+}
+
+#[gpui_kit::test]
+fn a_command_run_in_the_shell_reaches_the_webviews_command_history(cx: &mut TestAppContext) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let fx = fixture(cx, |_, _, _| {});
+    // A:215: recording a use touches no database on the UI thread; the
+    // request runs on the blocking pool afterwards.
+    let calls = Arc::new(AtomicUsize::new(0));
+    cx.update(|cx| {
+        let inner = history::commands_at(fx.db.clone());
+        let seen = calls.clone();
+        cx.global_mut::<AppState>().command_history = Some(Arc::new(move |seed, records| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            inner(seed, records)
+        }));
+        AppState::record_command(cx, "view.toggleHidden");
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "not during the run");
+    });
+    settle(cx, &fx);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    run(cx, &fx, CommandId::ToggleHidden);
+    assert!(
+        webview_command_uses(&fx.db).contains(&("view.toggleHidden".to_string(), 2)),
+        "{:?}",
+        webview_command_uses(&fx.db)
+    );
+    cx.update(|cx| AppState::update_store(cx, |_| {}));
+    assert_eq!(
+        state_file(&fx).get("commandFrecency"),
+        None,
+        "not this shell's file"
+    );
+}
+
+/// A command the other shell ran leads the empty palette, and the palette
+/// reads the history again each time it opens (`refreshCommandHistory`).
+#[gpui_kit::test]
+fn a_command_the_webview_ran_leads_the_palette(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_, _, database| {
+        for i in 0..3 {
+            db::record_command_access(database, "view.toggleHidden".into(), (now_ms() - i) as f64)
+                .unwrap();
+        }
+    });
+    run(cx, &fx, CommandId::CommandPalette);
+    assert_eq!(palette_labels(cx, &fx)[0], "Toggle Hidden Files");
+    keys(cx, &fx, "escape");
+    for i in 0..6 {
+        db::record_command_access(&fx.db, "view.zoomIn".into(), (now_ms() - i) as f64).unwrap();
+    }
+    // From a menu, which records no use: only the palette's own read on
+    // open brings the new history.
+    cx.dispatch_action(fx.handle, Run::menu(CommandId::CommandPalette));
+    settle(cx, &fx);
+    let labels = palette_labels(cx, &fx);
+    assert_eq!(
+        labels[..2],
+        ["Zoom In", "Toggle Hidden Files"],
+        "{labels:?}"
+    );
+}
+
+/// The shell's old `commandFrecency` seeds an empty shared history once,
+/// and `gpui-state.json` stops keeping it.
+#[gpui_kit::test]
+fn the_shells_old_command_history_seeds_the_shared_one_once(cx: &mut TestAppContext) {
+    let now = now_ms();
+    let fx = fixture(cx, |_, state, _| {
+        let legacy = serde_json::json!({
+            "bookmarks": [],
+            "commandFrecency": [{"id": "view.zoomIn", "accesses": [now - 1000, now - 500]}],
+        });
+        fs::write(state, legacy.to_string()).unwrap();
+    });
+    assert_eq!(
+        webview_command_uses(&fx.db),
+        [("view.zoomIn".to_string(), 2)]
+    );
+    assert_eq!(
+        state_file(&fx).get("commandFrecency"),
+        None,
+        "dropped once taken"
+    );
+    run(cx, &fx, CommandId::CommandPalette);
+    assert_eq!(palette_labels(cx, &fx)[0], "Zoom In");
+}
+
+/// A history another shell already holds keeps its commands, and the
+/// legacy commands it lacks are recorded into it; for a command both hold,
+/// the shared accesses win. Then the legacy history goes.
+#[gpui_kit::test]
+fn an_existing_shared_command_history_gains_the_old_ones_other_commands(cx: &mut TestAppContext) {
+    let now = now_ms();
+    let fx = fixture(cx, |_, state, database| {
+        db::record_command_access(database, "view.zoomOut".into(), now as f64).unwrap();
+        let legacy = serde_json::json!({
+            "commandFrecency": [
+                {"id": "view.zoomIn", "accesses": [now - 1000]},
+                {"id": "view.toggleHidden", "accesses": [now - 2000, now - 1500]},
+                {"id": "view.zoomOut", "accesses": [now - 3000, now - 2500, now - 2000]},
+            ],
+        });
+        fs::write(state, legacy.to_string()).unwrap();
+    });
+    assert_eq!(
+        webview_command_uses(&fx.db),
+        [
+            ("view.toggleHidden".to_string(), 2),
+            ("view.zoomIn".to_string(), 1),
+            ("view.zoomOut".to_string(), 1),
+        ]
+    );
+    assert_eq!(state_file(&fx).get("commandFrecency"), None);
+}
+
+/// Wraps the fixture's command history: each flush's record count, and
+/// whether the next flush fails before touching the database.
+fn counted_commands(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+) -> (
+    Arc<std::sync::Mutex<Vec<usize>>>,
+    Arc<std::sync::atomic::AtomicBool>,
+) {
+    let flushes = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fail = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let inner = history::commands_at(fx.db.clone());
+    let (seen, failing) = (flushes.clone(), fail.clone());
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().command_history = Some(Arc::new(move |seed, records| {
+            seen.lock().unwrap().push(records.len());
+            if failing.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return Err((0, "database is locked".into()));
+            }
+            inner(seed, records)
+        }));
+    });
+    (flushes, fail)
+}
+
+/// Runs made while a flush is out go to the database together in the one
+/// after it, not one request each.
+#[gpui_kit::test]
+fn command_runs_made_during_a_flush_go_in_one_following_flush(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_, _, _| {});
+    let (flushes, _) = counted_commands(cx, &fx);
+    cx.update(|cx| {
+        for id in [
+            "view.zoomIn",
+            "view.zoomOut",
+            "view.zoomIn",
+            "view.toggleHidden",
+        ] {
+            AppState::record_command(cx, id);
+        }
+    });
+    settle(cx, &fx);
+    assert_eq!(*flushes.lock().unwrap(), [1, 3]);
+    assert_eq!(
+        webview_command_uses(&fx.db),
+        [
+            ("view.toggleHidden".to_string(), 1),
+            ("view.zoomIn".to_string(), 2),
+            ("view.zoomOut".to_string(), 1),
+        ]
+    );
+}
+
+/// A failed flush keeps its runs: they reach the database with the next.
+#[gpui_kit::test]
+fn command_runs_survive_a_failed_flush(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_, _, _| {});
+    let (flushes, fail) = counted_commands(cx, &fx);
+    fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    cx.update(|cx| AppState::record_command(cx, "view.zoomIn"));
+    settle(cx, &fx);
+    assert!(webview_command_uses(&fx.db).is_empty());
+    cx.update(|cx| AppState::record_command(cx, "view.zoomOut"));
+    settle(cx, &fx);
+    assert_eq!(*flushes.lock().unwrap(), [1, 2]);
+    assert_eq!(
+        webview_command_uses(&fx.db),
+        [
+            ("view.zoomIn".to_string(), 1),
+            ("view.zoomOut".to_string(), 1)
+        ]
+    );
 }

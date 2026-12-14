@@ -433,6 +433,7 @@ impl WorkspaceView {
             }),
         ];
         AppState::request_prune(cx);
+        AppState::refresh_command_history(cx);
         let applied = AppState::get(cx).settings.clone();
         let integrated_title_bar = crate::domain::titlebar::integrated_title_bar(
             AppState::get(cx).window_os,

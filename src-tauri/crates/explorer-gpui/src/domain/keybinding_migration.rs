@@ -4,10 +4,9 @@
 //! Overrides persist only what the user changed; every other command
 //! follows the registry default. Changing a default in code would rebind
 //! that command on every existing profile at its next launch, so each
-//! changed default is recorded here with its PREVIOUS value. The store
-//! keeps a version stamp beside the overrides (its own file,
-//! `gpui-keybindings-version.json`, the WebView's
-//! `explorer-keybindings-version`). The
+//! changed default is recorded here with its PREVIOUS value.
+//! `keybindings.json` keeps a version stamp beside the overrides
+//! ([`VERSION_FIELD`], #2176; `model::keybindings_file`). The
 //! first load that finds a stamp below an entry's version pins that
 //! previous default as an override on an existing profile (unless it
 //! already overrides the command); a fresh profile pins nothing and keeps
@@ -158,6 +157,58 @@ pub fn migrate_with(
         bindings: next,
         version: target,
         changed: true,
+    }
+}
+
+/// `keybindings.json`'s ledger stamp key (`KEYBINDINGS_VERSION_FIELD`); `$`
+/// keeps it apart from every command id.
+pub const VERSION_FIELD: &str = "$version";
+
+/// The keybindings this shell kept before `keybindings.json` (#2176): the
+/// `keybindings` entry of `gpui-state.json` and the stamp file beside it,
+/// the shell's `LegacyKeybindings`. Present when either exists, or when the
+/// store could not be read (an existing profile all the same).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Legacy {
+    pub bindings: Overrides,
+    pub version: u64,
+}
+
+/// What a window adopts from `keybindings.json` at startup
+/// (`KeybindingsLoadPlan`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadPlan {
+    pub bindings: Overrides,
+    pub version: u64,
+    /// Whether to write back: [`VERSION_FIELD`] set to `version` and
+    /// `bindings` filled where the file lacks them, so the file wins for
+    /// every command it holds. False when the file is already current.
+    pub write: bool,
+}
+
+/// `planKeybindingsLoad`: `file` is the parsed file, `None` when it is
+/// missing; `legacy` is merged in once (it seeds a missing file and fills
+/// commands an existing one lacks). Neither present is a fresh install: the
+/// current defaults and a stamp. Pure.
+pub fn plan_load(
+    file: Option<&serde_json::Map<String, serde_json::Value>>,
+    legacy: Option<&Legacy>,
+) -> LoadPlan {
+    let mut bindings = legacy.map(|l| l.bindings.clone()).unwrap_or_default();
+    let stamp = match (file, legacy) {
+        (Some(file), _) => {
+            bindings.extend(stored_bindings(&serde_json::Value::Object(file.clone())));
+            bindings.remove(VERSION_FIELD);
+            stored_version(file.get(VERSION_FIELD))
+        }
+        (None, Some(legacy)) => legacy.version,
+        (None, None) => 0,
+    };
+    let migrated = migrate(&bindings, stamp, file.is_some() || legacy.is_some());
+    LoadPlan {
+        write: file.is_none() || legacy.is_some() || migrated.changed,
+        bindings: migrated.bindings,
+        version: migrated.version,
     }
 }
 
@@ -325,6 +376,154 @@ mod tests {
                 .unwrap_or_else(|| panic!("ledger names unknown command {}", change.command));
             let now = spec.shortcut.map(display_shortcut);
             assert_ne!(now.as_deref(), change.previous, "{}", change.command);
+        }
+    }
+
+    /// The cases of `tests/domain/keybindings-file.test.ts`
+    /// `planKeybindingsLoad`, over the shipped ledger. A plan's write is
+    /// `$version` set and the bindings filled ([`applied`]).
+    mod plan {
+        use super::*;
+        use serde_json::{Map, Value};
+
+        const V: u64 = CURRENT_VERSION;
+
+        fn obj(v: Value) -> Map<String, Value> {
+            v.as_object().unwrap().clone()
+        }
+
+        /// The file after `plan`'s write lands on `file` (`applyConfigChanges`).
+        fn applied(file: Value, plan: &LoadPlan) -> Value {
+            assert!(plan.write, "the plan writes");
+            let mut out = obj(file);
+            out.insert(VERSION_FIELD.into(), json!(plan.version));
+            for (k, v) in &plan.bindings {
+                out.entry(k.clone()).or_insert_with(|| json!(v));
+            }
+            Value::Object(out)
+        }
+
+        fn legacy(bindings: &[(&str, Option<&str>)], version: u64) -> Legacy {
+            Legacy {
+                bindings: ov(bindings),
+                version,
+            }
+        }
+
+        #[test]
+        fn adopts_a_current_file_as_it_is_with_nothing_to_write() {
+            let file = obj(json!({"$version": V, "navigation.goUp": "F2"}));
+            assert_eq!(
+                plan_load(Some(&file), None),
+                LoadPlan {
+                    bindings: ov(&[("navigation.goUp", Some("F2"))]),
+                    version: V,
+                    write: false
+                }
+            );
+        }
+
+        #[test]
+        fn never_lowers_a_newer_shells_stamp() {
+            let file = obj(json!({"$version": V + 5}));
+            assert_eq!(
+                plan_load(Some(&file), None),
+                LoadPlan {
+                    bindings: ov(&[]),
+                    version: V + 5,
+                    write: false
+                }
+            );
+        }
+
+        /// A stamp that is not a number is no stamp, and never a binding.
+        #[test]
+        fn a_null_stamp_is_unstamped_and_not_a_binding() {
+            let file = obj(json!({"$version": null, "navigation.goUp": "F2"}));
+            let plan = plan_load(Some(&file), None);
+            assert!(!plan.bindings.contains_key(VERSION_FIELD), "{plan:?}");
+            let unstamped = obj(json!({"navigation.goUp": "F2"}));
+            assert_eq!(plan, plan_load(Some(&unstamped), None));
+        }
+
+        #[test]
+        fn stamps_a_fresh_install_without_pinning() {
+            let plan = plan_load(None, None);
+            assert_eq!(plan.bindings, ov(&[]));
+            assert_eq!(applied(json!({}), &plan), json!({"$version": V}));
+        }
+
+        #[test]
+        fn seeds_a_missing_file_from_the_legacy_store_pins_and_all() {
+            let plan = plan_load(None, Some(&legacy(&[("navigation.goUp", Some("F2"))], 0)));
+            let written = applied(json!({}), &plan);
+            assert_eq!(written["$version"], json!(V));
+            assert_eq!(written["navigation.goUp"], json!("F2"));
+            assert_eq!(written["view.toggleSidebar"], json!("Alt+M B"));
+            assert_eq!(stored_bindings(&written), plan.bindings);
+        }
+
+        #[test]
+        fn seeds_even_when_the_legacy_store_needs_no_migration() {
+            let plan = plan_load(None, Some(&legacy(&[("a", Some("F2"))], V)));
+            assert_eq!(applied(json!({}), &plan), json!({"$version": V, "a": "F2"}));
+        }
+
+        #[test]
+        fn only_fills_a_file_another_shell_created_meanwhile_keeps_its_overrides() {
+            let plan = plan_load(None, Some(&legacy(&[("a", Some("F2"))], V)));
+            assert_eq!(
+                applied(json!({"$version": V, "a": "F7"}), &plan),
+                json!({"$version": V, "a": "F7"})
+            );
+        }
+
+        #[test]
+        fn an_existing_install_without_usable_overrides_still_pins() {
+            // The shell's legacy reads corrupt values as no overrides
+            // (`stored_bindings`), and a missing stamp as 0.
+            let plan = plan_load(None, Some(&legacy(&[], 0)));
+            assert_eq!(plan.version, V);
+            assert_eq!(
+                plan.bindings.get("view.toggleSidebar"),
+                Some(&Some("Alt+M B".into()))
+            );
+        }
+
+        #[test]
+        fn pins_previous_defaults_into_an_unstamped_file_without_touching_its_overrides() {
+            let file = json!({"view.toggleSidebar": "F9"});
+            let plan = plan_load(Some(&obj(file.clone())), None);
+            let written = applied(file, &plan);
+            assert_eq!(written["$version"], json!(V));
+            assert_eq!(written["view.toggleSidebar"], json!("F9"));
+            assert_eq!(written["general.openTerminal"], json!("Alt+M T"));
+        }
+
+        #[test]
+        fn fills_an_existing_file_with_legacy_overrides_it_lacks_the_file_wins_and_keeps_its_stamp()
+        {
+            let file = json!({"$version": V, "a": "F7"});
+            let plan = plan_load(
+                Some(&obj(file.clone())),
+                Some(&legacy(&[("a", Some("F2")), ("b", None)], 0)),
+            );
+            assert_eq!(plan.bindings, ov(&[("a", Some("F7")), ("b", None)]));
+            assert_eq!(
+                applied(file, &plan),
+                json!({"$version": V, "a": "F7", "b": null})
+            );
+        }
+
+        #[test]
+        fn a_file_entry_that_is_not_a_shortcut_is_no_override() {
+            let file = obj(
+                json!({"$version": V, "a": "F2", "b": null, "c": 4, "d": {"x": 1}, "e": ["F3"], "f": true}),
+            );
+            assert_eq!(
+                plan_load(Some(&file), None).bindings,
+                ov(&[("a", Some("F2")), ("b", None)])
+            );
         }
     }
 }

@@ -48,12 +48,10 @@ impl Run {
     }
 }
 
-/// Records a use of the command (or plugin command) `key` now. Coalesced:
-/// a use changes nothing the window shows until the palette opens again,
-/// so it waits for the store's idle write ([`AppState::update_store_idle`]).
+/// Records a use of the command (or plugin command) `key` now, in the
+/// shared command history (`AppState::record_command`).
 pub fn record_use(key: &str, cx: &mut App) {
-    let now = AppState::now_ms();
-    AppState::update_store_idle(cx, |s| s.track_command(key, now));
+    AppState::record_command(cx, key);
 }
 
 /// Key context of the whole window.

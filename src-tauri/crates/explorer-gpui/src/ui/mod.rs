@@ -218,15 +218,16 @@ fn watch_settings(cx: &mut App) {
         let Some((_guard, mut changes)) = registration.await else {
             return;
         };
-        // Settings, themes, layouts, folder views and hidden entries were
-        // read for the first frame, before the watch: they are read again,
-        // for an edit made while it registered.
+        // Settings, themes, layouts, folder views, hidden entries and
+        // keybindings were read for the first frame, before the watch: they
+        // are read again, for an edit made while it registered.
         cx.update(|cx| {
             AppState::reload_settings(cx);
             AppState::reload_user_themes(cx);
             AppState::reload_user_layouts(cx);
             AppState::reload_folder_views(cx);
             AppState::reload_manual_hidden(cx);
+            AppState::reload_keybindings(cx);
         });
         while let Some(name) = changes.next().await {
             let mut kinds = vec![config_watch::reload_for(&name)];
@@ -250,6 +251,9 @@ fn watch_settings(cx: &mut App) {
             }
             if kinds.contains(&Reload::ManualHidden) {
                 cx.update(AppState::reload_manual_hidden);
+            }
+            if kinds.contains(&Reload::Keybindings) {
+                cx.update(AppState::reload_keybindings);
             }
         }
     })
@@ -754,18 +758,18 @@ pub fn run(launch: Launch) {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
-            let mut state =
-                AppState::new(crate::model::store::Store::default_path()).with_app_recovery();
-            // A portal process runs beside the profile's own instance: it
-            // reads `gpui-state.json` but never writes it back over that
-            // instance's state.
-            if portal.is_some() {
-                state = state.in_memory_store();
+            let store = crate::model::store::Store::default_path();
+            let mut state = match portal {
+                Some(_) => AppState::reading(store),
+                None => AppState::new(store),
             }
+            .with_app_recovery();
             state.os_clipboard = std::rc::Rc::new(crate::model::clipboard::Platform);
             state.open_history_file = crate::model::open_history::Persistence::platform();
             // Recent files and folder frecency: the WebView's database.
             state.history = Some(crate::model::history::platform());
+            // The palette's command history: the same database (PICK2-R1).
+            state.command_history = Some(crate::model::history::platform_commands());
             state.crash_dir = crate::model::crash::default_dir();
             // Report Issue: the relay with this shell's version, the
             // GitHub fallback, this session's warnings and a draft that

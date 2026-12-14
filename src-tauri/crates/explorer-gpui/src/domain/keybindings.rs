@@ -611,10 +611,25 @@ pub fn cheatsheet(overrides: &Overrides, available: impl Fn(CommandId) -> bool) 
     groups
 }
 
-/// The exported file: the user's overrides in the WebView's persisted
-/// spelling, `null` for an explicit unbinding (`exportKeybindings`).
-pub fn export(overrides: &Overrides) -> String {
-    serde_json::to_string_pretty(overrides).unwrap_or_else(|_| "{}".into())
+/// `keybindings.json`'s document (`keybindingsDocument`, #2176): the ledger
+/// stamp, then the overrides in the WebView's spelling, `null` for an
+/// explicit unbinding. A binding named like the stamp never shadows it.
+pub fn document(overrides: &Overrides, version: u64) -> serde_json::Map<String, serde_json::Value> {
+    let stamp = crate::domain::keybinding_migration::VERSION_FIELD;
+    std::iter::once((stamp.to_string(), version.into()))
+        .chain(
+            overrides
+                .iter()
+                .filter(|(id, _)| *id != stamp)
+                .map(|(id, keys)| (id.clone(), keys.as_deref().into())),
+        )
+        .collect()
+}
+
+/// The exported file (`exportKeybindings`): the same document as
+/// `keybindings.json`, so either imports.
+pub fn export(overrides: &Overrides, version: u64) -> String {
+    serde_json::to_string_pretty(&document(overrides, version)).unwrap_or_else(|_| "{}".into())
 }
 
 /// What an import changed and skipped (`importKeybindings`).
@@ -672,7 +687,9 @@ pub fn import(current: &Overrides, text: &str) -> Result<Imported, &'static str>
     let mut invalid = Vec::new();
     // Command, its key, and the imported binding (GPUI spelling).
     let mut candidates: Vec<(CommandId, String, Option<String>)> = Vec::new();
-    for (key, value) in entries {
+    // This install's defaults, not the exporter's, decide its stamp.
+    let stamp = crate::domain::keybinding_migration::VERSION_FIELD;
+    for (key, value) in entries.into_iter().filter(|(k, _)| k != stamp) {
         let binding = match (command_for_key(&key), &value) {
             (Some(id), serde_json::Value::Null) => Some((id, None)),
             (Some(id), serde_json::Value::String(s)) => from_webview(s).map(|k| (id, Some(k))),
@@ -1354,8 +1371,15 @@ mod tests {
             ("view.toggleSidebar", Some("Ctrl+Alt+Up")),
             ("edit.paste", None),
         ]);
-        let text = export(&swapped);
+        let text = export(&swapped, 1);
         let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+        // #2176: the export is `keybindings.json`'s document, stamp first,
+        // and the import skips the stamp (not an invalid entry).
+        assert_eq!(
+            parsed.as_object().unwrap().keys().next().unwrap(),
+            "$version"
+        );
+        assert_eq!(parsed["$version"], 1);
         assert_eq!(parsed["navigation.goUp"], "Alt+M B");
         assert_eq!(parsed["edit.paste"], serde_json::Value::Null);
         let done = import(&Overrides::new(), &text).unwrap();

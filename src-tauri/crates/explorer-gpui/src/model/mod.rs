@@ -22,6 +22,7 @@ pub mod html_raster;
 pub mod image_crop;
 pub mod image_jobs;
 pub mod jobs;
+pub mod keybindings_file;
 pub mod launch;
 /// The Tauri shell's own command-line parser (#1478), compiled here from its
 /// source: it is pure `std`, and both shells must read `[--new-tab] [PATH]`

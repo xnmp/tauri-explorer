@@ -147,8 +147,16 @@ endpoint-pin test, and passes its own `CARGO_PKG_VERSION` to the notice.
 
 The shared recent-files and folder-frecency history (`shared_history`, #2043)
 owns its database path too (#2123): `store::default_path` is
-`<data_local_dir>/tauri-explorer/history.sqlite`, so the app's two commands
-forward to `store::access_default` and any other shell opens the same file.
+`<data_local_dir>/tauri-explorer/history.sqlite`, so the app's commands
+forward to the store on `store::default_path` and any other shell opens the
+same file. Each collection family is one JSON document in its own table
+(`store::transact`), so a binary predating a family never rewrites it. The
+palette's command history (#2178) is the `command_history` table:
+`store::list_command_history(path, seed)` returns `[{id, accesses}]` after
+importing `seed` (a shell's legacy history) only into an empty table, and
+`store::record_command_access(path, id, timestamp)` appends an access (100
+commands, 10 accesses each, lowest frecency evicted). Ranking stays in each
+shell; the store only persists accesses.
 
 Settings, config watch, reports and load diagnostics moved too (#2044):
 `config` (persistence, theme and layout listing), `config_watch` (watcher,
@@ -386,6 +394,22 @@ empty file is refused. A file that is not a JSON object is refused, never
 replaced. Whole-file writes use `config::write_atomic_at` (temp beside
 the target, fsync, rename, directory fsync). Tests inject a concurrent edit
 through `config_merge::hooks::set_before_commit`.
+
+`keybindings.json` (#2176) holds the keybinding overrides every shell shares,
+in the WebView's Export/Import shape: `{"$version": 1, "navigation.goUp":
+"Alt+Up", "edit.paste": null}`. Each key but `$version` is a command id; a
+string is its shortcut (`domain/keybinding-parser.ts` syntax, chords as
+`"Ctrl+K Ctrl+S"`), null unbinds it, an absent id follows its default.
+`$version` is the default-shortcut ledger stamp
+(`src/lib/domain/keybinding-migration.ts`): a shell that loads a file stamped
+below its ledger pins each changed command's previous default (only where the
+file has no override; `fill`), then sets the stamp; it never lowers a newer
+stamp. A missing file is a fresh install: write `{"$version": <current>}`.
+Write per command through `merge_config_file` (set to change or unbind,
+remove to reset), seeded with the whole document so a recreated file keeps its
+stamp. A file that is not a JSON object is refused and never overwritten; the
+shell keeps its current bindings and reports it. The config watcher reports
+the file, and the WebView re-reads it (`state/keybindings.svelte.ts`).
 
 ## GTK drag receiver acknowledgement
 

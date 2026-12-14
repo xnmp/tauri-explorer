@@ -88,9 +88,8 @@ fn valid_path(value: &str) -> bool {
 fn valid_time(value: f64) -> bool {
     value.is_finite() && value >= 0.0
 }
-fn score(entry: &FrecencyEntry, now: f64) -> f64 {
-    entry
-        .accesses
+fn score(accesses: &[f64], now: f64) -> f64 {
+    accesses
         .iter()
         .map(|time| 1.0 / (1.0 + ((now - time) / 3_600_000.0).max(0.0)))
         .sum()
@@ -188,7 +187,10 @@ impl Document {
                     let least = self
                         .frecency
                         .iter()
-                        .min_by(|a, b| score(a.1, timestamp).total_cmp(&score(b.1, timestamp)))
+                        .min_by(|a, b| {
+                            score(&a.1.accesses, timestamp)
+                                .total_cmp(&score(&b.1.accesses, timestamp))
+                        })
                         .map(|(key, _)| key.clone())
                         .unwrap();
                     self.frecency.remove(&least);
@@ -256,6 +258,73 @@ impl Document {
                     }
                 }
             }
+        }
+        Ok(())
+    }
+}
+
+/// One palette command's access times, oldest first (#2178). The shells rank
+/// them with their own frecency formula; the store only persists and bounds.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct CommandAccesses {
+    pub id: String,
+    pub accesses: Vec<f64>,
+}
+/// The palette's command history: at most 100 commands, 10 accesses each,
+/// the bounds the WebView kept in `localStorage`.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct CommandHistory(BTreeMap<String, Vec<f64>>);
+const MAX_COMMANDS: usize = 100;
+const MAX_COMMAND_ACCESSES: usize = 10;
+fn valid_command(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 4096 && !id.contains('\0')
+}
+fn keep_latest(accesses: &mut Vec<f64>) {
+    let discard = accesses.len().saturating_sub(MAX_COMMAND_ACCESSES);
+    accesses.drain(..discard);
+}
+impl CommandHistory {
+    pub fn list(&self) -> Vec<CommandAccesses> {
+        self.0
+            .iter()
+            .map(|(id, accesses)| CommandAccesses {
+                id: id.clone(),
+                accesses: accesses.clone(),
+            })
+            .collect()
+    }
+    /// Adopts `seed` (a shell's legacy history) only while the store holds no
+    /// command, so the import happens once however many shells offer one.
+    pub fn import(&mut self, seed: Vec<CommandAccesses>) {
+        if !self.0.is_empty() {
+            return;
+        }
+        for mut entry in seed.into_iter().take(MAX_COMMANDS) {
+            entry.accesses.retain(|time| valid_time(*time));
+            keep_latest(&mut entry.accesses);
+            if valid_command(&entry.id) && !entry.accesses.is_empty() {
+                self.0.insert(entry.id, entry.accesses);
+            }
+        }
+    }
+    /// Appends an access; past 100 commands the lowest-scoring one at
+    /// `timestamp` is evicted (possibly the new one, as the WebView did).
+    pub fn record(&mut self, id: String, timestamp: f64) -> Result<(), &'static str> {
+        if !valid_command(&id) || !valid_time(timestamp) {
+            return Err("Invalid command access");
+        }
+        let accesses = self.0.entry(id).or_default();
+        accesses.push(timestamp);
+        keep_latest(accesses);
+        if self.0.len() > MAX_COMMANDS {
+            let least = self
+                .0
+                .iter()
+                .min_by(|a, b| score(a.1, timestamp).total_cmp(&score(b.1, timestamp)))
+                .map(|(id, _)| id.clone())
+                .unwrap();
+            self.0.remove(&least);
         }
         Ok(())
     }

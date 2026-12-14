@@ -23,6 +23,18 @@ export interface ConfigChanges {
   seed?: Record<string, unknown>;
 }
 
+/** A config file's text as a JSON object ("" is a missing file: no keys),
+ *  or null when it is not one. A leading UTF-8 BOM is accepted. */
+export function parseConfigObject(text: string): Record<string, unknown> | null {
+  if (text === "") return {};
+  try {
+    const parsed: unknown = JSON.parse(text.replace(/^\uFEFF/, ""));
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function isEmptyConfigChanges(changes: ConfigChanges): boolean {
   return changes.remove.length === 0 && Object.keys(changes.set).length === 0 && Object.keys(changes.fill ?? {}).length === 0;
 }

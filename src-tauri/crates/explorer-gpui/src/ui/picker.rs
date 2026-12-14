@@ -115,6 +115,8 @@ pub struct Picker {
     /// re-lists them (#1270).
     plugin_commands: Vec<(String, String)>,
     plugin_revision: u64,
+    /// `AppState::command_history_revision` when the palette last ranked.
+    history_revision: u64,
     _plugins: Option<Subscription>,
     _sub: Subscription,
     /// Ctrl+Delete: the query field binds it (delete word), and bindings
@@ -197,6 +199,7 @@ impl Picker {
             git_targets,
             plugin_commands: Vec::new(),
             plugin_revision: 0,
+            history_revision: 0,
             _plugins: None,
             _sub: sub,
             _downvote_key: None,
@@ -222,8 +225,14 @@ impl Picker {
             }));
         }
         if kind == PickerKind::Commands {
+            // Another window or shell may have run commands since
+            // (`refreshCommandHistory` on open); the reply ranks again.
+            AppState::refresh_command_history(cx);
             picker._plugins = Some(cx.observe_global::<AppState>(|this: &mut Self, cx| {
-                if AppState::get(cx).plugins.revision() != this.plugin_revision {
+                let state = AppState::get(cx);
+                if state.plugins.revision() != this.plugin_revision
+                    || state.command_history_revision != this.history_revision
+                {
                     this.requery_keeping_highlight(cx);
                 }
             }));
@@ -267,6 +276,7 @@ impl Picker {
                 let available = self.available;
                 let plugins = &AppState::get(cx).plugins;
                 self.plugin_revision = plugins.revision();
+                self.history_revision = AppState::get(cx).command_history_revision;
                 self.plugin_commands = plugins.commands();
                 let git = self.git_targets.len();
                 let labels: Vec<String> = self

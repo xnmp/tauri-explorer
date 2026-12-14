@@ -12,8 +12,11 @@ import { dialogStore } from "./dialogs.svelte";
 import { windowTabsManager } from "./window-tabs.svelte";
 import { createReactiveRegistry } from "./reactive-registry.svelte";
 import { keybindingsStore } from "./keybindings.svelte";
-import { loadPersisted, savePersisted } from "./persisted";
+import { loadPersisted, removePersisted } from "./persisted";
 import { computeFrecencyScore } from "./frecency.svelte";
+import { createHistoryChannel } from "./shared-history";
+import { listCommandHistory, recordCommandAccess } from "$lib/api/history";
+import { sanitizeCommandHistory, type CommandHistoryEntry } from "$lib/domain/history";
 
 export interface Command extends CommandDestination {
   id: string;
@@ -68,20 +71,34 @@ export function getCategoryLabel(category: CommandCategory): string {
 /** Internal command registry */
 const commands = createReactiveRegistry<Command>();
 
-// --- Frecency tracking (persisted) ---
+// --- Frecency tracking (shared history store, #2178) ---
+// Accesses persist in the platform's history database, which the native shell
+// reads too. This window keeps an optimistic copy for ranking and adopts the
+// store's history whenever the palette opens.
 
-const FRECENCY_KEY = "command-frecency";
+/** Pre-#2178 home of the history, imported once into an empty store. */
+const LEGACY_FRECENCY_KEY = "command-frecency";
 const MAX_COMMAND_ENTRIES = 100;
 const MAX_ACCESSES = 10;
 
-interface CommandFrecencyEntry {
-  id: string;
-  accesses: number[];
-}
+let frecencyData = $state<CommandHistoryEntry[]>([]);
 
-let frecencyData = $state<CommandFrecencyEntry[]>(
-  loadPersisted(FRECENCY_KEY, []),
-);
+const commandHistory = createHistoryChannel<CommandHistoryEntry[], { id: string; timestamp: number }>({
+  read: async (seed) => {
+    const history = await listCommandHistory(seed);
+    removePersisted(LEGACY_FRECENCY_KEY);
+    return history;
+  },
+  mutate: ({ id, timestamp }) => recordCommandAccess(id, timestamp),
+  seed: () => sanitizeCommandHistory(loadPersisted(LEGACY_FRECENCY_KEY, [], 1_000_000)),
+  native: () => true,
+  reportError: (error) => console.warn("Command history could not be saved", error),
+});
+
+/** Adopt the shared store's command history (importing legacy history once). */
+export async function refreshCommandHistory(): Promise<void> {
+  await commandHistory.refresh((history) => { frecencyData = sanitizeCommandHistory(history); });
+}
 
 function trackCommandUsage(id: string): void {
   const now = Date.now();
@@ -99,7 +116,7 @@ function trackCommandUsage(id: string): void {
     scored.sort((a, b) => b.score - a.score);
     frecencyData = scored.slice(0, MAX_COMMAND_ENTRIES).map((s) => s.entry);
   }
-  savePersisted(FRECENCY_KEY, frecencyData);
+  commandHistory.enqueue({ id, timestamp: now });
 }
 
 /** Get commands ranked by frecency score (highest first). */
@@ -191,10 +208,4 @@ export async function executeCommand(id: string): Promise<boolean> {
     console.error(`Command failed: ${id}`, err);
     return false;
   }
-}
-
-/** Clear frecency history */
-export function clearRecentCommands(): void {
-  frecencyData = [];
-  savePersisted(FRECENCY_KEY, frecencyData);
 }

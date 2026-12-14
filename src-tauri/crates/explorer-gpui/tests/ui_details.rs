@@ -982,6 +982,35 @@ fn rows_stop_short_of_the_scrollbar(cx: &mut TestAppContext) {
     assert!(tile.right() <= bar.right() - px(8.), "{tile:?} / {bar:?}");
 }
 
+/// PIX-4(k): the sticky header sits outside `.virtual-viewport`, so with the
+/// rows overflowing (and the grid fitting the pane) its band runs on over
+/// the vertical bar's gutter to the pane's edge, while the rows stop short
+/// of the bar (details-hscroll-end, islands-narrow: the WebView's band ends
+/// at x900, GPUI's stopped 11 device px short).
+#[gpui_kit::test]
+fn the_header_band_runs_over_the_rows_scrollbar_gutter(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |s| {
+        s.column_visibility.date = false;
+        s.column_visibility.kind = false;
+        s.column_visibility.length = false;
+    });
+    let bar = find(cx, &fx, "details-vbar").expect("the bar");
+    let grid = find(cx, &fx, "details-grid").expect("the grid");
+    let scroller = find(cx, &fx, "details-scroll").expect("the scroller");
+    assert!(grid.size.width <= scroller.size.width, "the grid fits");
+    let header = find(cx, &fx, "details-header").expect("the header");
+    let rows = find(cx, &fx, "details-rows-port").expect("the rows' port");
+    let row = find(cx, &fx, entry(&fx, "notes.txt")).expect("row");
+    assert!(
+        header.right() >= bar.right() - px(0.5),
+        "the header band reaches the pane's edge: {header:?}, bar {bar:?}"
+    );
+    assert!(
+        rows.right() <= bar.right() - px(8.) && row.right() <= rows.right(),
+        "rows stop at the 8px gutter: {rows:?} / {row:?}, bar {bar:?}"
+    );
+}
+
 // ── Column resize contract (`details-resize-contract.spec`) ────────────────
 
 fn width_of(cx: &mut TestAppContext, fx: &Fixture, i: usize) -> f32 {

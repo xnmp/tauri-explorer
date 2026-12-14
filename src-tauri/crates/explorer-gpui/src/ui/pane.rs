@@ -5234,10 +5234,20 @@ impl PaneView {
                 &self.details_hscroll,
                 tk,
             ));
-        // The vertical bar's gutter comes out of the sideways scroller's
-        // viewport, so rows (however wide the grid) stop short of the bar,
-        // which owns the presses there.
-        let gutter = v_gutter.then(|| tk.px(tk.t.scrollbar().gutter));
+        // The vertical bar's gutter keeps rows short of the bar, which owns
+        // the presses there. A grid that fits takes it out of the rows' port
+        // alone, so the header runs on over it, as the WebView's sticky
+        // header spans the `.virtual-viewport` whose bar sits below it
+        // (PIX-4(k)); a wider grid takes it out of the sideways scroller, so
+        // rows scrolled sideways never pass under the bar.
+        let gutter = v_gutter
+            .then(|| tk.px(tk.t.scrollbar().gutter))
+            .unwrap_or(px(0.));
+        let (scroller_gutter, port_gutter) = if h_gutter {
+            (gutter, px(0.))
+        } else {
+            (px(0.), gutter)
+        };
         let grid = div()
             .id("details-scroll")
             .test_support()
@@ -5245,7 +5255,7 @@ impl PaneView {
             .top_0()
             .bottom_0()
             .left_0()
-            .right(gutter.unwrap_or(px(0.)))
+            .right(scroller_gutter)
             .overflow_x_scroll()
             .restrict_scroll_to_axis()
             .track_scroll(&self.details_hscroll)
@@ -5269,9 +5279,9 @@ impl PaneView {
                         div()
                             .id("details-rows-port")
                             .test_support()
-                            .w_full()
                             .flex_1()
                             .min_h_0()
+                            .mr(port_gutter)
                             .overflow_hidden()
                             .relative()
                             .when(h_gutter, |d| d.mb(tk.px(tk.t.scrollbar().gutter)))

@@ -4924,7 +4924,9 @@ impl PaneView {
                     .items_center()
                     .gap(tk.px(6.))
                     .px(tk.px(8.))
-                    .py(tk.px(btn_pad_y))
+                    // Compact's `[data-region="column-header"] button`
+                    // padding misses Type's and Resolution's `<div>`s.
+                    .py(tk.px(if sorts { btn_pad_y } else { 4. }))
                     .rounded(tk.px(btn_radius))
                     .text_size(tk.text_px(11.))
                     // `.column-header { letter-spacing:
@@ -4932,9 +4934,14 @@ impl PaneView {
                     // Ledger layout's rule is the same 0.04em).
                     .letter_spacing(tk.tracking(crate::ui::theme::WIDE_TRACKING_EM, 11.))
                     .when_some(hdr_mono.clone(), |d, f| d.font_family(f))
-                    // The body's 1.5 (the WebView header measures 52px at
-                    // 140%: 6 + 4 + 16.5 + 4 + 6 + the 1px rule).
-                    .line_height(relative(1.5))
+                    // A `<button>` keeps the UA's `line-height: normal`, a
+                    // `<div>` the body's 1.5 (PIX-4(g)).
+                    .line_height(if sorts {
+                        tk.px(crate::domain::dialog::webkit_normal_line(11., tk.scale))
+                            .into()
+                    } else {
+                        relative(1.5)
+                    })
                     .font_weight(if btn_bold {
                         FontWeight::SEMIBOLD
                     } else {

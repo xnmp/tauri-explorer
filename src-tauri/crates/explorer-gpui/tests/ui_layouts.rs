@@ -890,14 +890,34 @@ fn compact_density_draws_every_chrome_height(cx: &mut TestAppContext) {
                 "compact {compact}: height {i} is {g}, want {w} ({got:?})"
             );
         }
+    }
+}
+
+/// PIX-4(g): a sorting column's header is a `<button>` on the UA's
+/// `line-height: normal` (11px Inter: a 14px line); Type and Resolution are
+/// `<div>`s on the body's 1.5 line that keep `.column-header`'s 4px
+/// padding, which Compact's `[data-region="column-header"] button` rule does
+/// not reach. Headless WebKit (static page of `DetailsView.svelte`'s header
+/// and `compact-density.css`): 37.5 / 35 regular with / without a `<div>`
+/// column, 25.5 / 22 compact (35.27 device px at 140%, the capture's 35).
+#[gpui_kit::test]
+fn the_column_header_is_as_tall_as_webkit_lays_its_buttons_and_divs(cx: &mut TestAppContext) {
+    for (compact, divs, want) in [
+        (false, true, 37.5),
+        (false, false, 35.),
+        (true, true, 25.5),
+        (true, false, 22.),
+    ] {
+        let fx = fixture_with(cx, 1200., DEFAULT_ID, move |s| {
+            s.compact = compact;
+            s.zoom_level = 100.;
+            s.column_visibility.kind = false;
+            s.column_visibility.resolution = divs;
+        });
         let header = height(cx, &fx, "details-header");
         assert!(
-            if compact {
-                (22.0..23.5).contains(&header)
-            } else {
-                header > 30.0
-            },
-            "compact {compact}: column header {header}"
+            (header - want).abs() <= 0.25,
+            "compact {compact}, div column {divs}: header {header}, want {want}"
         );
     }
 }

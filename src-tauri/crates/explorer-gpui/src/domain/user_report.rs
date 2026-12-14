@@ -210,9 +210,37 @@ pub const TOO_LONG: &str = "Report is too long for GitHub\u{2019}s browser form.
 pub const BROWSER_FAILED: &str =
     "Could not open GitHub. Your draft is saved; reopen Report Issue to retry.";
 
-/// `userReportRouteNotice` for a shell with no saved GitHub token (this
-/// shell has no token store): every report goes through the relay.
-pub const ROUTE_NOTICE: &str = "It is sent anonymously through the Tauri Explorer report service.";
+pub use explorer_platform::user_report_github::ReportTokenState;
+
+/// Which submission path a report takes (`user-report-route.ts`, #1455).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    GitHubToken,
+    Relay,
+}
+
+/// `userReportRoute`: a saved GitHub token creates the issue directly as that
+/// user only when there are no attachments (attachments need the relay's
+/// public hosting).
+pub fn route(token_state: ReportTokenState, attachment_count: usize) -> Route {
+    if token_state == ReportTokenState::Configured && attachment_count == 0 {
+        Route::GitHubToken
+    } else {
+        Route::Relay
+    }
+}
+
+/// `userReportRouteNotice`: one sentence for the report dialog saying who
+/// the issue will be filed as.
+pub fn route_notice(token_state: ReportTokenState, attachment_count: usize) -> &'static str {
+    if route(token_state, attachment_count) == Route::GitHubToken {
+        return "It will be created by your GitHub account, using the token saved in Settings.";
+    }
+    if token_state == ReportTokenState::Configured {
+        return "Reports with images or videos are sent anonymously through the Tauri Explorer report service, not your GitHub token.";
+    }
+    "It is sent anonymously through the Tauri Explorer report service."
+}
 
 const ISSUES_URL: &str = "https://github.com/xnmp/tauri-explorer/issues/new";
 const MAX_GITHUB_ISSUE_URL_CHARS: usize = 6000;
@@ -526,6 +554,18 @@ pub fn crash_title(contents: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn route_uses_github_token_only_when_configured_and_without_attachments() {
+        assert_eq!(route(ReportTokenState::Configured, 0), Route::GitHubToken);
+        assert_eq!(route(ReportTokenState::Configured, 1), Route::Relay);
+        assert_eq!(route(ReportTokenState::Absent, 0), Route::Relay);
+        assert_eq!(route(ReportTokenState::Unavailable, 0), Route::Relay);
+        assert!(route_notice(ReportTokenState::Configured, 0).contains("your GitHub account"));
+        assert!(route_notice(ReportTokenState::Configured, 2).contains("not your GitHub token"));
+        assert!(route_notice(ReportTokenState::Absent, 0).contains("anonymously"));
+        assert!(route_notice(ReportTokenState::Unavailable, 0).contains("anonymously"));
+    }
 
     fn file(name: &str, size: usize) -> PickedFile {
         PickedFile {

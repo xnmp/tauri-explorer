@@ -1049,6 +1049,31 @@ fn the_header_band_runs_over_the_rows_scrollbar_gutter(cx: &mut TestAppContext) 
     );
 }
 
+/// PS-35d: the rows' bar starts below the header, whose height is only
+/// known once the header is laid out. When Compact changes that height, the
+/// redraw that moves the bar must be scheduled after the frame (GPUI
+/// ignores `refresh` mid-frame), or the bar stays where the old header
+/// ended until something else redraws. The address bar is hidden: its
+/// breadcrumbs' own after-frame redraw would otherwise hide the fault.
+#[gpui_kit::test]
+fn the_rows_bar_follows_a_header_height_change_without_another_redraw(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |s| s.show_address_bar = false);
+    let bar = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, _| {
+            let header = w.find("details-header").bounds();
+            let strip = w.within("details-vbar").find("scrollbar-strip").bounds();
+            (strip.top() - header.top(), header.size.height)
+        })
+    };
+    let before = bar(cx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.compact = true));
+    common::platform_frames(cx, fx.handle, 4);
+    let shown = bar(cx);
+    assert_ne!(shown.1, before.1, "Compact changed the header's height");
+    settle(cx, &fx);
+    assert_eq!(shown, bar(cx), "the bar is where a full redraw puts it");
+}
+
 // ── Column resize contract (`details-resize-contract.spec`) ────────────────
 
 fn width_of(cx: &mut TestAppContext, fx: &Fixture, i: usize) -> f32 {

@@ -44,23 +44,25 @@ pub fn column(
     // (shares of the unrounded total scaled every row with it, half a
     // pixel off by the column's end).
     let laid = f32::from(tk.px(rows.total()));
-    let share = |h: f32| relative(if laid > 0. { h * tk.scale / laid } else { 0. });
     let end = shown.end.min(rows.len());
     let start = shown.start.min(end);
-    let below = if laid > 0. {
-        (1. - rows.top(end) * tk.scale / laid).max(0.)
-    } else {
-        0.
-    };
     div()
         .w_full()
         .flex_none()
         .h(px(laid))
         .flex()
         .flex_col()
-        .child(div().flex_none().h(share(rows.top(start))))
-        .children((start..end).map(|k| build(k, share(rows.bottom(k) - rows.top(k)))))
-        .child(div().flex_none().h(relative(below)))
+        .child(
+            div()
+                .flex_none()
+                .h(relative(rows.share(0..start, tk.scale, laid))),
+        )
+        .children((start..end).map(|k| build(k, relative(rows.share(k..k + 1, tk.scale, laid)))))
+        .child(
+            div()
+                .flex_none()
+                .h(relative(rows.rest(end, tk.scale, laid))),
+        )
 }
 
 /// `handle`'s scroll top in design px at `zoom`, for `content` design px

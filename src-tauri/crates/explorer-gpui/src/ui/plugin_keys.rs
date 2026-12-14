@@ -318,9 +318,15 @@ impl Render for PluginKeysView {
                     &tk,
                 )
                 .child(
+                    // `.text-input`'s `max-width: 50%` of the row: on a
+                    // narrow window the field takes the half and its
+                    // buttons wrap under it, leaving the help its half.
                     div()
                         .flex()
+                        .flex_wrap()
+                        .justify_end()
                         .min_w_0()
+                        .max_w(relative(0.5))
                         .items_center()
                         .gap(tk.px(8.))
                         .child(

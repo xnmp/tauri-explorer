@@ -826,15 +826,15 @@ fn markdown_tables_quotes_and_task_lists_draw_like_the_webview(cx: &mut TestAppC
         (quote.left() - doc.left() - px(31.)).abs() < px(1.),
         "the quote's text sits after the bar and padding: {quote:?} in {doc:?}"
     );
-    // Task items: a 13px box each, after the item's bullet.
+    // Task items: WebKit's 12px box each, after the item's bullet.
     for i in 0..2usize {
         let b = with_window(cx, &fx, |w, _| {
             w.try_find(("md-task-box", i)).map(|e| e.bounds())
         })
         .unwrap_or_else(|| panic!("task box {i} drawn"));
         assert!(
-            (b.size.width - px(13.)).abs() < px(0.5) && (b.size.height - px(13.)).abs() < px(0.5),
-            "13px box: {b:?}"
+            (b.size.width - px(12.)).abs() < px(0.5) && (b.size.height - px(12.)).abs() < px(0.5),
+            "12px box: {b:?}"
         );
     }
     let bullets: Vec<_> = texts.iter().filter(|(t, _)| t == "•").collect();
@@ -1239,7 +1239,8 @@ fn markdown_paragraph_colour_code_chip_checkbox_and_rhythm_follow_the_webview(
         );
     }
 
-    // Task boxes: half opacity; unchecked white, checked the lightened accent.
+    // Task boxes: half opacity; unchecked white, checked WebKitGTK's
+    // Adwaita accent whatever the theme's.
     let (quads, scale) = painted_quads(cx, fx.handle);
     let mut inside = |i: usize| {
         let b = with_window(cx, &fx, |w, _| w.find(("md-task-box", i)).bounds());
@@ -1261,14 +1262,16 @@ fn markdown_paragraph_colour_code_chip_checkbox_and_rhythm_follow_the_webview(
         (open.r - 1.0).abs() < 0.01 && (open.g - 1.0).abs() < 0.01 && (open.b - 1.0).abs() < 0.01,
         "an open box is white: {open:?}"
     );
-    let accent = hsla(t.accent).to_rgb();
     assert!(
-        checked.r > accent.r && checked.b > accent.b - 0.01 && open.r > checked.r,
-        "lighter than the accent, and the open box whitest"
+        [checked.r, checked.g, checked.b]
+            .iter()
+            .zip([0x35, 0x84, 0xe4])
+            .all(|(c, w)| (c * 255. - w as f32).abs() < 1.),
+        "a ticked box is #3584e4: {checked:?}"
     );
     // A dark scheme draws a dark control, not the white one.
     let dark = cx.read(|cx| AppState::get(cx).themes.tokens("dark", true));
-    let (open_fill, _) = explorer_gpui::ui::markdown::task_box_colors(&dark, false);
+    let (open_fill, _) = explorer_gpui::ui::markdown::native_checkbox_colors(&dark, false);
     assert!(
         hsla(open_fill).l < 0.5,
         "an open box in a dark theme is dark: {open_fill:?}"
@@ -1290,6 +1293,214 @@ fn markdown_paragraph_colour_code_chip_checkbox_and_rhythm_follow_the_webview(
         "second row {:?}",
         rows[1]
     );
+}
+
+/// PIX-4(a), `preview-markdown` of parity run 2026-12-14-125409
+/// (flexoki-light): the properties card and a table's header cells are
+/// `--subtle-fill-secondary` and a tag pill `--subtle-fill-tertiary`, each
+/// translucent over what is beneath: the WebView's card and header cells
+/// were (210,215,212), the preview surface (230,228,217) under a 10% tint,
+/// where GPUI tinted the window's background (232,236,232); its pills
+/// (201,209,209) the 5% tint over the card, not (244,244,236).
+#[gpui_kit::test]
+fn markdown_tinted_surfaces_tint_the_preview_surface_beneath_them(cx: &mut TestAppContext) {
+    use common::paint::{composite_at, painted_quads};
+    let fx = fixture(cx);
+    let source = "---\ntitle: Parity notes\ntags: [gpui, webview]\n---\n\
+        Both shells.\n\n| Column | Value |\n| --- | --- |\n| alpha | 1 |\n";
+    fs::write(fx.root.join("zz-m.md"), source).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "zz-m");
+    let t = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+    let (quads, scale) = painted_quads(cx, fx.handle);
+    let at = |x: f32, y: f32| composite_at(&quads, scale, gpui_kit::point(x, y));
+    let doc = bounds(cx, &fx, "preview-document");
+    let panel = bounds(cx, &fx, "preview-properties");
+    // The surface: inside the document, below the panel's bottom margin.
+    let surface = at(f32::from(doc.left()) + 4., f32::from(panel.bottom()) + 6.);
+    let over = |top: explorer_gpui::domain::theme::Rgba, base: gpui_kit::Rgba| {
+        let a = f32::from(top.3) / 255.;
+        let ch = |t: u8, b: f32| f32::from(t) / 255. * a + b * (1. - a);
+        gpui_kit::Rgba {
+            r: ch(top.0, base.r),
+            g: ch(top.1, base.g),
+            b: ch(top.2, base.b),
+            a: 1.,
+        }
+    };
+    let near = |got: gpui_kit::Rgba, want: gpui_kit::Rgba, what: &str| {
+        let d = [got.r - want.r, got.g - want.g, got.b - want.b]
+            .iter()
+            .map(|v| (v * 255.).abs())
+            .fold(0., f32::max);
+        assert!(d <= 1.0, "{what}: {got:?} vs {want:?} ({d} levels off)");
+    };
+    let card = over(t.hover, surface);
+    near(
+        at(f32::from(panel.right()) - 6., f32::from(panel.center().y)),
+        card,
+        "the card tints the preview surface",
+    );
+    let header = with_window(cx, &fx, |w, _| w.find(("md-cell", 0usize)).bounds());
+    near(
+        at(f32::from(header.left()) + 3., f32::from(header.top()) + 3.),
+        card,
+        "a header cell tints the preview surface",
+    );
+    let pill = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|x| x.text() == "webview")
+            .map(|x| x.bounds())
+    })
+    .expect("the tag pill's text");
+    near(
+        at(f32::from(pill.left()) - 2., f32::from(pill.center().y)),
+        over(t.pressed, card),
+        "a tag pill tints the card",
+    );
+}
+
+/// PIX-4(a), `preview-bottom-zoom150` of parity run 2026-12-14-125409: on
+/// a 1x display (the cage's) the WebView's properties rows are 38.7, 42.7
+/// and 39.7px at 150% (the later two with their 1px rule) and the card
+/// 147px; GPUI's rows were 40, 44 and 41 and its card 152. A task item's
+/// box is WebKit's 12px checkbox (16.8px at 140%: the capture's 17, not
+/// 18), 2px after the item's start (the UA's margin), and its text starts
+/// after the box's 6px margin and the space `marked` writes after the
+/// `<input>`: the WebView's text sat 3-4px right of GPUI's. Headless WPE
+/// WebKit, the Svelte CSS and the embedded Inter (pix4b-notes).
+#[gpui_kit::test]
+fn markdown_properties_and_task_items_sit_where_webkit_puts_them_on_a_1x_display(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    let source = "---\ntitle: Parity notes\ntags: [gpui, webview]\nstatus: draft\n---\n\
+        - [x] Details, List and Tiles\n- [ ] Folder Peek\n";
+    fs::write(fx.root.join("zz-m.md"), source).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    cx.simulate_window_scale_factor_change(fx.handle, 1.0);
+    show_preview(cx, &fx);
+    select(cx, &fx, "zz-m");
+    // WPE at 100 / 140 / 150%: rows (incl. rules), card; box left after
+    // the item's start, box size, text left after the box.
+    for (zoom, rows, card, box_x, box_w, text_x) in [
+        (100f32, [25.797, 28.797, 26.797], 99.391, 2., 12., 9.),
+        (
+            140.,
+            [36.078, 39.859, 37.078],
+            137.391,
+            2.797,
+            16.797,
+            12.406,
+        ),
+        (150., [38.688, 42.688, 39.688], 147.063, 3., 18., 14.),
+    ] {
+        update_settings(cx, &fx, |s| s.zoom_level = f64::from(zoom));
+        let at = format!("{zoom}%");
+        let got: Vec<f32> = (0..3usize)
+            .map(|i| {
+                f32::from(
+                    with_window(cx, &fx, |w, _| w.find(("preview-property", i)).bounds())
+                        .size
+                        .height,
+                )
+            })
+            .collect();
+        for (i, (g, w)) in got.iter().zip(rows).enumerate() {
+            assert!((g - w).abs() <= 0.7, "{at}: row {i} {g}px, WebKit's {w}");
+        }
+        let panel = f32::from(bounds(cx, &fx, "preview-properties").size.height);
+        assert!(
+            (panel - card).abs() <= 1.0,
+            "{at}: card {panel}px, WebKit's {card}"
+        );
+        let z = zoom / 100.;
+        let item = with_window(cx, &fx, |w, _| w.find(("md-task-item", 0usize)).bounds());
+        let boxed = with_window(cx, &fx, |w, _| w.find(("md-task-box", 0usize)).bounds());
+        let text = with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|x| x.text().starts_with("Details"))
+                .map(|x| x.bounds())
+        })
+        .expect("the task's text");
+        let start = f32::from(item.left()) + 22. * z;
+        let left = f32::from(boxed.left()) - start;
+        assert!(
+            (left - box_x).abs() <= 0.6,
+            "{at}: box {left}px after the item's start, WebKit's {box_x}"
+        );
+        let width = f32::from(boxed.size.width);
+        assert!(
+            (width - box_w).abs() <= 0.6,
+            "{at}: box {width}px wide, WebKit's {box_w}"
+        );
+        // WPE's gap is 6px and Inter's 0.28em space ([`text_x`]); the test
+        // text system has its own space, so the gap is checked as 6px and
+        // a space in it.
+        let space = with_window(cx, &fx, |w, _| {
+            let ts = w.text_system();
+            let id = ts.resolve_font(&gpui_kit::font(ui::theme::UI_FONT));
+            f32::from(ts.advance(id, px(12. * z), ' ').unwrap().width)
+        });
+        let inter = 12. * z * 0.28125;
+        assert!(
+            (6. * z + inter - text_x).abs() <= 0.8,
+            "{at}: WPE's gap is the margin and a space"
+        );
+        let gap = f32::from(text.left() - boxed.right());
+        assert!(
+            (gap - (6. * z + space)).abs() <= 0.6,
+            "{at}: text {gap}px after the box, not the margin {} and a space {space}",
+            6. * z
+        );
+    }
+}
+
+/// PIX-4(d), `preview-code` of parity run 2026-12-14-125409: the WebView
+/// prints `->` as two characters in Cascadia Code, where GPUI shaped the
+/// arrow ligature. Code and plain text, and a Markdown code block, are
+/// laid out with standard and contextual ligatures off. The test text
+/// system shapes no ligature, so the painted text's features are the
+/// contract.
+#[gpui_kit::test]
+fn code_text_is_shaped_without_ligatures(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("zz-arrow.rs"), "fn f() -> u8 { 1 }\n").unwrap();
+    fs::write(
+        fx.root.join("zz-block.md"),
+        "```rust\nfn g() -> u8 { 2 }\n```\n",
+    )
+    .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    for (file, line) in [
+        ("zz-a", "fn f() -> u8 { 1 }"),
+        ("zz-b", "fn g() -> u8 { 2 }"),
+    ] {
+        select(cx, &fx, file);
+        let features = with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|x| x.text() == line)
+                .map(|x| x.font_features().tag_value_list().to_vec())
+        })
+        .unwrap_or_else(|| panic!("{file}: {line:?} drawn"));
+        for tag in ["liga", "calt"] {
+            assert!(
+                features.iter().any(|(t, v)| t == tag && *v == 0),
+                "{file}: {tag} is not off: {features:?}"
+            );
+        }
+    }
 }
 
 /// `.preview-info` docked right: 11px rows with 8px/16px padding, a
@@ -1497,6 +1708,60 @@ fn csv_rows_are_plain_28px_lines_under_a_solid_header(cx: &mut TestAppContext) {
             "the header is on the solid background: {c:?}"
         ),
         other => panic!("header fill {other:?}"),
+    }
+}
+
+/// PIX-4(e), `preview-csv` of parity run 2026-12-14-125409: `.preview-csv
+/// { overflow-x: auto }` draws a horizontal bar under a table wider than
+/// the pane, in an 8px gutter the table ends above. GPUI drew none, and
+/// its rows ran on under where the bar sits. A table that fits keeps its
+/// rows to the bottom and no bar.
+#[gpui_kit::test]
+fn a_wide_csv_ends_above_its_horizontal_bar(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let header: Vec<String> = (0..12).map(|c| format!("column-{c}")).collect();
+    let line: Vec<String> = (0..12).map(|c| format!("value {c}")).collect();
+    let body = std::iter::once(header.join(","))
+        .chain(std::iter::repeat_n(line.join(","), 60))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(fx.root.join("zz-wide.csv"), body).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    let thumb = |cx: &mut TestAppContext| {
+        let bar = with_window(cx, &fx, |w, _| w.try_find("csv-hbar").map(|e| e.bounds()))?;
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        quads
+            .iter()
+            .map(|q| common::paint::f32_bounds_scaled(q.bounds, scale))
+            .find(|b| {
+                b.size.height > 1.4
+                    && b.size.height < 6.6
+                    && b.size.width > 20.
+                    && b.origin.y >= f32::from(bar.top()) - 0.5
+                    && b.origin.y + b.size.height <= f32::from(bar.bottom()) + 0.5
+            })
+    };
+    for (file, wide) in [("zz-w", true), ("da", false)] {
+        select(cx, &fx, file);
+        let csv = bounds(cx, &fx, "preview-csv");
+        let rows = bounds(cx, &fx, "csv-rows");
+        let gap = f32::from(csv.bottom() - rows.bottom());
+        if wide {
+            assert!(
+                thumb(cx).is_some(),
+                "{file}: a horizontal thumb under the table"
+            );
+            assert!(
+                (gap - 8.).abs() <= 0.5,
+                "{file}: the rows end 8px above the scroller's bottom: {gap}"
+            );
+        } else {
+            assert!(thumb(cx).is_none(), "{file}: no bar when the table fits");
+            assert!(gap.abs() <= 0.5, "{file}: rows to the bottom: {gap}");
+        }
     }
 }
 

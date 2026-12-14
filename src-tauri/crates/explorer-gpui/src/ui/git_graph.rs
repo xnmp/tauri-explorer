@@ -1971,12 +1971,13 @@ impl GitGraphView {
                 .join(" ")
         };
 
-        let mut row_bg = None;
-        if selected {
-            row_bg = Some(tk.c(|t| t.selection().over(t.background)));
-        } else if chips.is_head {
-            row_bg = Some(tk.c(|t| t.accent).opacity(0.06));
-        }
+        // `.commit-row.selected` is the accent at 12% (14% on HEAD's row)
+        // and `.is-head` at 6%, each over the graph's body (PIX-4(c)).
+        let row_bg = match (selected, chips.is_head) {
+            (true, head) => Some(tk.c(|t| t.accent).opacity(if head { 0.14 } else { 0.12 })),
+            (false, true) => Some(tk.c(|t| t.accent).opacity(0.06)),
+            (false, false) => None,
+        };
 
         let commit_row = div()
             .id(row_id)
@@ -2058,14 +2059,15 @@ impl GitGraphView {
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(tk.px(4.))
+                    // `.message-cell, .message-content { gap: 8px }`.
+                    .gap(tk.px(8.))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .flex()
                             .items_center()
-                            .gap(tk.px(4.))
+                            .gap(tk.px(8.))
                             .overflow_hidden()
                             .children(rendered_chips)
                             .child(
@@ -2162,6 +2164,8 @@ impl GitGraphView {
                         .w(tk.px(date_w))
                         .whitespace_nowrap()
                         .text_right()
+                        // `.date { font-variant-numeric: tabular-nums }`.
+                        .font_features(crate::ui::theme::tabular_nums())
                         .text_color(tk.c(|t| t.text_tertiary))
                         .opacity(text_opacity)
                         .child(date.clone().test_text(date)),
@@ -2395,6 +2399,10 @@ impl GitGraphView {
         out
     }
 
+    /// `.col-handle::after { top: 5px; bottom: 5px }` inside the handle's
+    /// containing block: the 26px header for the graph handle, the label's
+    /// 11px line (`line-height: 1.5`, 16.5px) for the in-cell author and
+    /// date handles, so theirs is a 6.5px tick (PIX-4(c)).
     fn render_resize_handle(
         &self,
         id: &'static str,
@@ -2402,6 +2410,10 @@ impl GitGraphView {
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let block = match column {
+            ResizeColumn::Graph => 26.,
+            _ => 11. * 1.5,
+        };
         let active = self.resize_drag.is_some_and(|d| d.column == column);
         let accent = tk.c(|t| t.accent);
         let divider = tk.c(|t| t.divider);
@@ -2432,7 +2444,7 @@ impl GitGraphView {
             .child(
                 div()
                     .w(if active { px(2.) } else { px(1.) })
-                    .h(tk.px(16.))
+                    .h(px((block - 10.) * tk.scale))
                     .bg(if active { accent } else { divider }),
             )
             .into_any_element()

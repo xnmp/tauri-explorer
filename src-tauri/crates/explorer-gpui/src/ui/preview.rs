@@ -135,6 +135,8 @@ pub struct PreviewView {
     fullscreen: bool,
     focus: FocusHandle,
     text_scroll: ScrollHandle,
+    /// The CSV table's sideways scroller (`.preview-csv`).
+    csv_scroll: ScrollHandle,
     diff_scroll: ScrollHandle,
     folder_scroll: UniformListScrollHandle,
     /// The dock's resize gesture (`domain::dock_resize`): a drag's draft,
@@ -255,6 +257,7 @@ impl PreviewView {
             fullscreen: false,
             focus: cx.focus_handle(),
             text_scroll: ScrollHandle::new(),
+            csv_scroll: ScrollHandle::new(),
             diff_scroll: ScrollHandle::new(),
             folder_scroll: UniformListScrollHandle::new(),
             resize: DockResize::default(),
@@ -484,6 +487,7 @@ impl PreviewView {
         self.sync_spinner(cx);
         if changed {
             self.text_scroll.set_offset(point(px(0.), px(0.)));
+            self.csv_scroll.set_offset(point(px(0.), px(0.)));
             cx.notify();
         }
     }
@@ -1132,6 +1136,7 @@ impl PreviewView {
                 crate::ui::theme::MonoStack::Preview,
                 cx,
             ))
+            .font_features(crate::ui::theme::no_ligatures())
             .text_size(tk.text_px(font))
             .line_height(line_h)
             .text_color(color)
@@ -1174,6 +1179,22 @@ impl PreviewView {
         // `@container preview-markdown (width < 202px)`: from the width
         // laid out last; a change redraws at once.
         let stacked = frontmatter::stacks(self.markdown_width.get());
+        // WebKit lays the rows out on fractional pixels (`padding: 3px 0`
+        // is 4.5px at 150%) and snaps only their edges; GPUI rounds each
+        // length. So the paddings take GPUI's rounding (down at a half),
+        // the card at least WebKit's height for one line a row, and the
+        // rows share what the rounding lost (PIX-4(a)). A wrapped or
+        // stacked value is taller than that and grows the card instead.
+        let z = tk.scale;
+        let rows: f32 = properties
+            .iter()
+            .map(|p| match p {
+                Property::Scalar { .. } => 6.,
+                Property::Sequence { .. } => 8.,
+            })
+            .map(|pad| font * markdown::LINE_HEIGHT + pad)
+            .sum();
+        let card = px(rows * z + properties.len() as f32 + 1.) + tk.px(8.) * 2.;
         let panel = div()
             .id("preview-properties")
             .test_support()
@@ -1187,7 +1208,8 @@ impl PreviewView {
             .border_1()
             .border_color(tk.c(|t| t.divider))
             .rounded(tk.px(4.))
-            .bg(tk.c(|t| t.hover.over(t.background)))
+            .bg(tk.c(|t| t.hover))
+            .min_h(card)
             .flex()
             .flex_col()
             .children(properties.iter().enumerate().map(|(i, property)| {
@@ -1205,9 +1227,9 @@ impl PreviewView {
                         .children(values.iter().map(|v| {
                             div()
                                 .px(tk.px(5.))
-                                .py(tk.px(1.))
+                                .py(px(z))
                                 .rounded_full()
-                                .bg(tk.c(|t| t.pressed.over(t.background)))
+                                .bg(tk.c(|t| t.pressed))
                                 .text_color(tk.c(|t| t.text_primary))
                                 .child(v.clone().test_text(v.clone()))
                         }))
@@ -1221,7 +1243,8 @@ impl PreviewView {
                     .flex()
                     .when(stacked, |d| d.flex_col())
                     .when(!stacked, |d| d.gap(tk.px(8.)))
-                    .py(tk.px(3.))
+                    .flex_grow(1.)
+                    .py(px(3. * z))
                     .when(i > 0, |d| d.border_t_1().border_color(tk.c(|t| t.divider)))
                     .child(
                         // `minmax(76px, 0.38fr) minmax(0, 1fr)`: the key
@@ -1788,44 +1811,67 @@ impl PreviewView {
                         }))
                 }))
         };
-        let header = row(&table.header, preview::csv_row_height(&table.header), true)
-            .id("csv-header")
-            .test_support()
-            .bg(tk.c(|t| t.background))
-            .border_b_1()
-            .border_color(tk.c(|t| t.divider))
-            .font_weight(FontWeight::SEMIBOLD);
+        // `.preview-csv { overflow-x: auto }`: a table wider than the pane
+        // ends above the bar's gutter (PIX-4(e)).
+        let gutter = tk.px(tk.t.scrollbar().gutter);
+        let header = || {
+            row(&table.header, preview::csv_row_height(&table.header), true)
+                .id("csv-header")
+                .test_support()
+                .bg(tk.c(|t| t.background))
+                .border_b_1()
+                .border_color(tk.c(|t| t.divider))
+                .font_weight(FontWeight::SEMIBOLD)
+        };
+        let body = |guttered: bool| {
+            div()
+                .id("preview-csv")
+                .test_support()
+                .size_full()
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(&self.csv_scroll)
+                .when(guttered, |d| d.pb(gutter))
+                .text_size(tk.text_px(font))
+                .line_height(tk.px(16.))
+                .text_color(tk.c(|t| t.text_secondary))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_full()
+                        .w(tk.px(total))
+                        .h_full()
+                        .child(header())
+                        .child(
+                            div()
+                                .id("csv-rows")
+                                .test_support()
+                                .flex_1()
+                                .min_h_0()
+                                .map(|d| self.text_overflow(d))
+                                .track_scroll(&self.text_scroll)
+                                .children(table.rows.iter().enumerate().map(|(i, cells)| {
+                                    row(cells, preview::csv_row_height(cells), false)
+                                        .id(("csv-row", i))
+                                        .test_support()
+                                })),
+                        ),
+                )
+        };
         div()
-            .id("preview-csv")
-            .test_support()
+            .relative()
             .size_full()
-            .overflow_x_scroll()
-            .restrict_scroll_to_axis()
-            .text_size(tk.text_px(font))
-            .line_height(tk.px(16.))
-            .text_color(tk.c(|t| t.text_secondary))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_full()
-                    .w(tk.px(total))
-                    .h_full()
-                    .child(header)
-                    .child(
-                        div()
-                            .id("csv-rows")
-                            .flex_1()
-                            .min_h_0()
-                            .map(|d| self.text_overflow(d))
-                            .track_scroll(&self.text_scroll)
-                            .children(table.rows.iter().enumerate().map(|(i, cells)| {
-                                row(cells, preview::csv_row_height(cells), false)
-                                    .id(("csv-row", i))
-                                    .test_support()
-                            })),
-                    ),
-            )
+            .child(crate::ui::scrollbar::auto_gutter_horizontal(
+                &self.csv_scroll,
+                body(false),
+                body(true),
+            ))
+            .child(crate::ui::scrollbar::horizontal(
+                "csv-hbar",
+                &self.csv_scroll,
+                tk,
+            ))
             .into_any_element()
     }
 

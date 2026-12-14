@@ -524,6 +524,126 @@ fn the_graph_header_chips_and_reference_menu_follow_the_webview(cx: &mut TestApp
     assert!(exists(cx, &fx, "popup-menu"), "the references menu opened");
 }
 
+/// PIX-4(c), `git-graph` and `git-graph-detail` of parity run
+/// 2026-12-14-125409 (`GitGraphCommitRow.svelte`, `GitGraphHeader.svelte`,
+/// `GitGraphView.svelte`):
+/// - `.date { font-variant-numeric: tabular-nums }`: every date the same
+///   width (the WebView's 120px, GPUI's proportional 113px);
+/// - `.message-content { gap: 8px }`: 8px from a chip to the next chip or
+///   the message (GPUI's 4px);
+/// - `.col-handle::after { top: 5px; bottom: 5px }` in its containing
+///   block: 16px in the 26px header for the graph handle, 6.5px in the
+///   author and date labels' 16.5px line (GPUI drew 16px for all three);
+/// - the selected HEAD row is the accent at 14% over the graph body
+///   (`.is-head.selected`), not 8% over the window background;
+/// - the close (x) is the button's own box 10px inside the card's right
+///   edge: WebKitGTK drew the `<button>` without inline padding (GPUI
+///   inset its glyph 6px more).
+#[gpui_kit::test]
+fn graph_rows_dates_ticks_and_the_detail_follow_the_webview(cx: &mut TestAppContext) {
+    use common::paint::{composite_at, painted_quads};
+    let (fx, o) = shown(cx);
+    let find = |cx: &mut TestAppContext, id: String| {
+        let id = ElementId::from(SharedString::from(id));
+        cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+            .unwrap()
+            .unwrap_or_else(|| panic!("rendered"))
+    };
+    let texts = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, _| gpui_kit::base::test_support::texts(w))
+            .unwrap()
+    };
+    let date = texts(cx)
+        .into_iter()
+        .find(|t| {
+            t.path()
+                .iter()
+                .any(|p| p.to_string().contains(&format!("graph-date-{}", o.init)))
+        })
+        .expect("the date");
+    assert!(
+        date.font_features()
+            .tag_value_list()
+            .iter()
+            .any(|(t, v)| t == "tnum" && *v == 1),
+        "tabular figures: {:?}",
+        date.font_features()
+    );
+
+    let chip = find(cx, "graph-ref-branch-main".into());
+    let message = texts(cx)
+        .into_iter()
+        .find(|t| t.text() == "second")
+        .expect("the message")
+        .bounds();
+    let gap = f32::from(message.left() - chip.right());
+    assert!((gap - 8.).abs() <= 0.5, "chip to message {gap}px");
+
+    let (quads, scale) = painted_quads(cx, fx.handle);
+    let tick = |cx: &mut TestAppContext, id: &str| {
+        let handle = find(cx, id.into());
+        quads
+            .iter()
+            .map(|q| common::paint::f32_bounds_scaled(q.bounds, scale))
+            .find(|b| {
+                b.size.width <= 2.
+                    && b.origin.x >= f32::from(handle.left())
+                    && b.origin.x + b.size.width <= f32::from(handle.right())
+                    && b.origin.y >= f32::from(handle.top()) - 0.5
+            })
+            .unwrap_or_else(|| panic!("{id}'s tick"))
+            .size
+            .height
+    };
+    for (id, want) in [
+        ("handle-graph", 16.),
+        ("handle-author", 6.5),
+        ("handle-date", 6.5),
+    ] {
+        let got = tick(cx, id);
+        assert!(
+            (got - want).abs() <= 0.6,
+            "{id}: a {got}px tick, WebKit's {want}"
+        );
+    }
+
+    // The body under an unselected row that is not HEAD's.
+    let plain = find(cx, row(&o.init));
+    let at = |b: gpui_kit::Bounds<gpui_kit::Pixels>, quads: &[gpui_kit::Quad], scale: f32| {
+        composite_at(
+            quads,
+            scale,
+            gpui_kit::point(f32::from(b.right()) - 4., f32::from(b.top()) + 3.),
+        )
+    };
+    let body = at(plain, &quads, scale);
+    click(cx, &fx, &row(&o.second));
+    let (quads, scale) = painted_quads(cx, fx.handle);
+    let head = find(cx, row(&o.second));
+    let got = at(head, &quads, scale);
+    let t = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+    let accent = gpui_kit::Rgba::from(explorer_gpui::ui::theme::hsla(t.accent));
+    let mix = |a: f32, b: f32| a * 0.14 + b * 0.86;
+    for (g, w) in [
+        (got.r, mix(accent.r, body.r)),
+        (got.g, mix(accent.g, body.g)),
+        (got.b, mix(accent.b, body.b)),
+    ] {
+        assert!(
+            (g - w).abs() * 255. <= 1.5,
+            "selected HEAD row {got:?}, want 14% accent over {body:?}"
+        );
+    }
+
+    let card = find(cx, "graph-detail".into());
+    let close = find(cx, "graph-detail-close".into());
+    // `right: 10px` from the padding box, inside the card's 1px border.
+    let inset = f32::from(card.right() - close.right());
+    assert!((inset - 11.).abs() <= 0.5, "close 10px inside: {inset}");
+    // One 11px caption glyph wide, without 6px of padding either side.
+    assert!(close.size.width <= px(11.), "no inline padding: {close:?}");
+}
+
 #[gpui_kit::test]
 fn ctrl_alt_g_toggles_the_graph(cx: &mut TestAppContext) {
     let (fx, o) = fixture(cx);

@@ -597,9 +597,14 @@ impl LineWrapper {
     }
 
     /// The byte offsets in `text` at which a line break is allowed.
+    ///
+    /// explorer-gpui patch: not after a `/` or a `|`, which UAX #14 allows
+    /// (SY, BA) but WebKit's line breaker does not (`feature/thumbnails`
+    /// stays whole there, PIX-4(c)); a space after them still breaks.
     pub(crate) fn break_indices(text: &str) -> impl Iterator<Item = usize> {
         icu_segmenter::LineSegmenter::new_for_non_complex_scripts(Default::default())
             .segment_str(text)
+            .filter(move |&ix| !matches!(text[..ix].chars().next_back(), Some('/' | '|')))
     }
 
     #[inline(always)]

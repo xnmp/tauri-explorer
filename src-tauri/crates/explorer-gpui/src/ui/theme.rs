@@ -255,6 +255,32 @@ pub enum MonoStack {
     SearchMatch,
 }
 
+/// Standard (`liga`) and contextual (`calt`) ligatures off, so each
+/// character of monospace text keeps its own cell: xterm.js draws no
+/// ligatures by default, and the WebView's code preview drew `->` as two
+/// characters in Cascadia Code (parity run 2026-12-14-125409, PIX-4(d)).
+/// With them on, a font such as Nimbus Mono PS shapes `fi`/`ffi` to one
+/// glyph and every later terminal column paints left of the cell the
+/// pointer and the cursor use. One shared list, since the terminal builds a
+/// run per span per frame.
+pub fn no_ligatures() -> gpui_kit::FontFeatures {
+    static OFF: std::sync::LazyLock<gpui_kit::FontFeatures> = std::sync::LazyLock::new(|| {
+        gpui_kit::FontFeatures(std::sync::Arc::new(vec![
+            ("liga".into(), 0),
+            ("calt".into(), 0),
+        ]))
+    });
+    OFF.clone()
+}
+
+/// CSS `font-variant-numeric: tabular-nums`: every figure one width.
+pub fn tabular_nums() -> gpui_kit::FontFeatures {
+    static TNUM: std::sync::LazyLock<gpui_kit::FontFeatures> = std::sync::LazyLock::new(|| {
+        gpui_kit::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
+    });
+    TNUM.clone()
+}
+
 /// The first family of `stack` installed, else CSS's `monospace`
 /// ([`css_monospace`]), as WebKit walks a `font-family` list. Resolved once
 /// per process and stack.

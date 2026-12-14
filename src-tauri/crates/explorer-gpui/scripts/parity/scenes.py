@@ -72,6 +72,20 @@ def select_clicked(name: str) -> list[tuple]:
     return [("click_selected", "left"), ("wait", 0.8)] + select(name)
 
 
+def focus_list() -> list[tuple]:
+    """Give both apps' lists the keyboard before a scene's first palette
+    command. The palette hands focus back to what held it when it opened;
+    the WebView's list does not reliably hold it from launch (the race in
+    `select_clicked`), and with focus back on the page rather than the list
+    its selected row draws no ring while GPUI's does (run 4: main-details/
+    list, narrow-details/list, scm, scm-tree, git-repo-details,
+    git-status-details, git-repo-list, images-tiles-narrow; in run 3,
+    main-details had the ring in both apps from the same steps). A click on
+    the selected row, as `select_clicked` makes. The pointer stays on that
+    row in both apps."""
+    return [("click_selected", "left"), ("wait", 0.8)]
+
+
 SCENES: list[dict] = []
 
 
@@ -89,18 +103,18 @@ def view(mode: str) -> list[tuple]:
 
 
 for mode in ("details", "list", "tiles"):
-    scene(f"main-{mode}", f"Main window, {mode.title()} view", steps=view(mode),
+    scene(f"main-{mode}", f"Main window, {mode.title()} view", steps=focus_list() + view(mode),
           notes="Sidebar, address bar, tab strip (as the user's settings show it), status bar, the fixture root.")
     scene(f"narrow-{mode}", f"Narrow window (900x700), {mode.title()} view", size=NARROW,
-          steps=view(mode), notes="Overflow and clipping at a small window.")
+          steps=focus_list() + view(mode), notes="Overflow and clipping at a small window.")
 
 scene("images-tiles", "Tiles over an images folder", path="Photography Archive 2026",
-      steps=view("tiles"), final_wait=3.0,
+      steps=focus_list() + view("tiles"), final_wait=3.0,
       notes="Real thumbnails of varied aspect ratios; the grid must fit inside its pane.")
 scene("images-tiles-narrow", "Tiles over an images folder, narrow", size=NARROW, path="Photography Archive 2026",
-      steps=view("tiles"), final_wait=3.0)
+      steps=focus_list() + view("tiles"), final_wait=3.0)
 scene("images-list", "List over an images folder", path="Photography Archive 2026",
-      steps=view("list"))
+      steps=focus_list() + view("list"))
 
 scene("miller", "Miller columns (2 layers)", path="explorer-demo-repo/src",
       settings={"millerLayers": 2, "millerLayersPreferred": 2},
@@ -128,9 +142,14 @@ scene("peek-tiles-stacked", "Folder Peek, Tiles, a stacked panel's ribbon", sett
 # Batch FP. Caret-less List: a click on the selected folder opens its card
 # and leaves the pointer on the row, so its hover Open action shows; it sits
 # at the name's end in List (no 4px margin as in Details, #1359).
+# PIX-4(q): the launch type-ahead went to the page in the WebView (run 4
+# peeked the first folder). A left click on the selected row, as
+# `select_clicked` gives the list the keyboard, would peek that folder here,
+# so a right click (no peek) and Escape give it the keyboard instead.
 scene("peek-list-caretless", "Folder Peek without carets, List view, hovered open folder",
       settings={"folderPeek": True, "folderPeekCarets": False},
-      steps=select("explorer") + view("list") + [("click_selected", "left"), ("wait", 1.5)],
+      steps=[("click_selected", "right"), ("wait", 0.8), ("key", "Escape"), ("wait", 0.6)]
+      + select("explorer") + view("list") + [("click_selected", "left"), ("wait", 1.5)],
       notes="The card under the header and the Open action right after the folder's name.")
 scene("tabs-3", "Tab strip with three tabs", steps=[("key", "ctrl+t"), ("wait", 1.0), ("key", "ctrl+t"), ("wait", 1.0)],
       notes="Three tabs, the last active, and the New-tab button.")
@@ -310,14 +329,13 @@ scene("palette-toggles", "Command palette, toggle commands",
             "OFF on --subtle-fill-tertiary with a --control-stroke edge; translucent white on the selected row).")
 scene("settings", "Settings dialog", steps=[("key", "ctrl+comma"), ("wait", 1.5)])
 scene("cheatsheet", "Shortcut cheatsheet", steps=[("key", "ctrl+slash"), ("wait", 1.0)])
-scene("scm", "Source Control panel", path="explorer-demo-repo",
-      steps=palette("Toggle Source Control Panel") + [("wait", 2.0)])
 SCM_OPEN = palette("Toggle Source Control Panel") + [("wait", 2.0)]
+scene("scm", "Source Control panel", path="explorer-demo-repo", steps=focus_list() + SCM_OPEN)
 scene("scm-setting", "Source Control panel from the showScmPanel setting", path="explorer-demo-repo",
       settings={"showGitStatus": True, "showScmPanel": True}, final_wait=2.0,
       notes="activity-bar.spec.ts: the panel shown at launch from settings.json, beside the sidebar's Bookmarks.")
 scene("scm-tree", "Source Control panel, tree view", path="explorer-demo-repo",
-      steps=SCM_OPEN + palette("Toggle SCM Tree View") + [("wait", 1.5)],
+      steps=focus_list() + SCM_OPEN + palette("Toggle SCM Tree View") + [("wait", 1.5)],
       notes="Rows grouped under collapsible folders; the palette's Toggle SCM Tree View (polish #42b).")
 scene("scm-not-repo", "Source Control panel outside a repository", path=".",
       steps=SCM_OPEN,
@@ -360,10 +378,10 @@ scene("git-graph-column-menu", "Git graph: column menu with avatar and Gravatar 
 GIT_STATUS = {"showGitStatus": True}
 for mode in ("details", "list", "tiles"):
     scene(f"git-status-{mode}", f"Git status chips and names, {mode.title()} view", path="explorer-demo-repo",
-          settings=GIT_STATUS, steps=view(mode), final_wait=2.0,
+          settings=GIT_STATUS, steps=focus_list() + view(mode), final_wait=2.0,
           notes="README.md M and notes-untracked.txt U: tinted names and chips; docs/src roll up; clean names in the text colour.")
     scene(f"git-repo-{mode}", f"Repository folder icon, {mode.title()} view",
-          settings={**GIT_STATUS, **PEEK}, steps=view(mode), final_wait=2.0,
+          settings={**GIT_STATUS, **PEEK}, steps=focus_list() + view(mode), final_wait=2.0,
           notes="explorer-demo-repo: the Git-coloured folder with its centred branch glyph; ordinary folders keep theirs.")
 scene("terminal", "Terminal panel", steps=palette("Toggle Terminal") + [("wait", 2.5)])
 # Batch TM (RM-2): Settings filtered to the Terminal section's line-editing
@@ -695,9 +713,11 @@ scene("bin-background-menu", "Recycle Bin: background menu", settings=KIT_B,
 scene("bin-row-shift-f10", "Recycle Bin: Shift+F10 on a row", settings=KIT_B,
       trash=["old-draft.txt"],
       steps=palette("Open Recycle Bin") + [("wait", 1.0), ("key", "Down"), ("wait", 0.6),
-                                           ("key", "shift+F10"), ("wait", 1.0)],
-      notes="KIT-B-R3: one seeded entry; Down puts the cursor on it and Shift+F10 opens its menu at "
-            "WebKit's keyboard anchor for the focused row (its left edge, 1px above its bottom).")
+                                           ("key", "Menu"), ("wait", 1.0)],
+      notes="KIT-B-R3: one seeded entry; Down puts the cursor on it and the keyboard menu key opens its "
+            "menu at WebKit's keyboard anchor for the focused row (its left edge, 1px above its bottom). "
+            "PIX-4(q): the Menu key, GTK's other `popup-menu` binding: Shift+F10 opened nothing in "
+            "WebKitGTK in the cage (runs 3 and 4).")
 scene("settings-slider", "Settings: Preview font size slider",
       steps=[("key", "ctrl+comma"), ("wait", 1.5), ("type", "preview font"), ("wait", 1.5)],
       notes="KIT-8: the 140px .range-input as WebKitGTK draws it: 20px white thumb with a 1px ring, "
@@ -721,7 +741,12 @@ scene("tooltip-hover", "Toolbar tooltip on the Up button", settings=KIT_B,
 # the ghost is drawn. (420, 230) aims at the first tile at WIDE; adjust if
 # the first capture shows the press landing elsewhere. The WebView's Linux
 # drag image is a GTK drag icon (HTML5 setDragImage), which a capture of the
-# output may or may not include.
+# output may or may not include. Both apps get these same pointer steps. The
+# ghost's place differs by the WebView's drag icon, not the pointer (run 4,
+# at 140%): GPUI's ghost corner is the pointer less the (30, 30) hotspot,
+# (478, 258) for (520, 300), as `setDragImage(ghost, 30, 30)` asks; the
+# GTK drag icon's corner sits at about (541, 300), the compositor placing
+# the icon by GTK's Wayland surface offset rather than at the hotspot.
 _DRAG = [("pointer", "move", "420", "230"), ("pointer", "down", "left"),
          ("pointer", "move", "450", "250"), ("pointer", "move", "520", "300"), ("wait", 1.0)]
 scene("drag-ghost-single", "Drag ghost: one image tile", path="Photography Archive 2026",
@@ -751,10 +776,11 @@ layout_scene("softcards-tabs-3", "Soft Cards, three tabs", {"layoutTheme": "soft
 layout_scene("softcards-compact-tabs-3", "Soft Cards, Compact density, three tabs",
              {"layoutTheme": "soft-cards"}, settings={"compact": True}, steps=_TABS_3,
              notes="DEVSYNC-7 (#2137): the compact track is 24px, its segments 18px.")
-scene("context-menu-shift-f10", "File context menu from the keyboard (Shift+F10)",
-      steps=select_clicked("notes") + [("key", "shift+F10"), ("wait", 1.0)],
+scene("context-menu-shift-f10", "File context menu from the keyboard (Menu key)",
+      steps=select_clicked("notes") + [("key", "Menu"), ("wait", 1.0)],
       notes="KIT-C1-R2: the keyboard menu opens at WebKit's anchor for the focused row (its left "
-            "edge, 1px above its bottom).")
+            "edge, 1px above its bottom). PIX-4(q): the Menu key, GTK's other `popup-menu` binding "
+            "(GPUI binds both): Shift+F10 opened nothing in WebKitGTK in the cage (runs 3 and 4).")
 scene("details-header-menu", "Details column header menu",
       steps=[("pointer", "move", "60", "107", "click", "right"), ("wait", 1.0)],
       notes="KIT-B-R10: the header menu's columns, then the plugins' AI column actions under a "
@@ -769,6 +795,33 @@ scene("report-small-zoom125", "Report Issue in a 480x360 window at 125%", size=(
       notes="PX-2: the dialog's header and footer stay inside the window.")
 scene("sidebar-zoom150", "Sidebar at 150% zoom", settings={**KIT_B, "zoomLevel": 150},
       notes="PX-H11: sidebar rows step 35px (CSS) at 150%, no drift down to Recycle Bin.")
+# PIX-4(q): scenes for rows no scene covered.
+# PS-23: a short window overflows the sidebar, the Miller column of the
+# fixture root's 19 entries and the folder preview's 36 rows, so each
+# draws the thin bar in its 8px gutter.
+SHORT = (1200, 520)
+scene("short-sidebar-miller", "Short window: sidebar and Miller column overflowing", size=SHORT,
+      path="Photography Archive 2026", settings={"millerLayers": 2, "millerLayersPreferred": 2},
+      notes="PS-23: the sidebar (.sidebar-view) and the root's Miller column (.col-entries) overflow: "
+            "the thin bar in an 8px gutter, rows stopping short of it.")
+scene("short-folder-preview", "Short window: a folder preview overflowing", size=SHORT,
+      settings=PREVIEW, steps=select_clicked("Photography"), final_wait=2.0,
+      notes="PS-23: the folder preview's 36 rows (VirtualList) overflow: the thin bar in its 8px gutter.")
+# DLG-8: a copy into the home's read-only folder (`fixtures.READ_ONLY_NAME`)
+# fails, and a failed job opens the progress panel at once and keeps it
+# until cleared. As `dialog-conflict` reaches its folder: notes.md copied,
+# Go Up (Ctrl+Alt+Up) to the home, the folder opened by type-ahead, then the
+# pointer parked on the empty top edge.
+scene("progress-failed-copy", "Progress panel with a failed copy",
+      steps=select_clicked("notes") + [("key", "ctrl+c"), ("wait", 0.5), ("key", "ctrl+alt+Up"), ("wait", 1.5)]
+      + select("Read-only") + [("key", "Return"), ("wait", 1.5), ("key", "ctrl+v"), ("wait", 2.5),
+                               ("pointer", "move", 5, 5), ("wait", 1.0)],
+      notes="DLG-8: the panel (min(360px, 100vw - 32px) wide), its 13px/600 title, Clear and the 22px "
+            "close cross with nothing running, the failed row's name and its one-line ellipsized error.")
+# PS-14b (a toast's link) is left out: the only toast with a link is the
+# Report Issue success, which needs a report submitted to GitHub, and the
+# harness runs offline.
+
 
 def describe() -> list[dict]:
     keep = ("name", "title", "notes", "size", "path", "geometry", "expect")

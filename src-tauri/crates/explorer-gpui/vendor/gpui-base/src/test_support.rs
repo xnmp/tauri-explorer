@@ -147,6 +147,7 @@ pub struct TextSnapshot {
     font_size: Pixels,
     font_weight: gpui::FontWeight,
     letter_spacing: Pixels,
+    font_features: gpui::FontFeatures,
 }
 impl TextSnapshot {
     /// The text colour in force where it was painted (explorer-gpui patch).
@@ -165,6 +166,12 @@ impl TextSnapshot {
     /// patch): the text is laid out that much wider per glyph.
     pub fn letter_spacing(&self) -> Pixels {
         self.letter_spacing
+    }
+    /// The OpenType features in force where it was painted (explorer-gpui
+    /// patch): the test text system shapes no ligature, so the features
+    /// are what a test can read.
+    pub fn font_features(&self) -> &gpui::FontFeatures {
+        &self.font_features
     }
     /// The GPUI path of the identified elements that contain the text.
     pub fn path(&self) -> &[ElementId] {
@@ -300,6 +307,7 @@ pub(crate) fn record_text(
         font_size: style.font_size.to_pixels(window.rem_size()),
         font_weight: style.font_weight,
         letter_spacing: style.letter_spacing,
+        font_features: style.font_features.clone(),
     };
     TEXTS.with(|texts| {
         texts

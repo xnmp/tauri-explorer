@@ -54,6 +54,30 @@ pub fn settle(cx: &mut TestAppContext, handle: AnyWindowHandle, rounds: usize) {
     panic!("platform work never settled");
 }
 
+/// Runs `n` frames as the platform's frame source does: each runs the
+/// callbacks queued for it, then draws only if the window asked for a
+/// redraw. [`settle`] draws every round, so it cannot see a redraw that was
+/// asked for mid-frame (`Window::refresh` ignores it) and so never came.
+#[allow(dead_code)] // Not every suite that shares `common` needs it.
+pub fn platform_frames(cx: &mut TestAppContext, handle: AnyWindowHandle, n: usize) {
+    let id = handle.window_id().as_u64();
+    for _ in 0..n {
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| w.simulate_next_frame(cx))
+            .unwrap();
+        let dirty = cx.update(|cx| {
+            cx.debug_state()["windows"]
+                .as_array()
+                .and_then(|ws| ws.iter().find(|w| w["id"] == id))
+                .is_some_and(|w| w["frame"]["dirty"] == true)
+        });
+        if dirty {
+            cx.update_window(handle, |_, w, cx| w.draw(cx).clear(cx))
+                .unwrap();
+        }
+    }
+}
+
 /// Drags with the left button from `from` to `to` (window px) in six
 /// moves, as the platform delivers a pointer drag.
 #[allow(dead_code)] // Not every suite that shares `common` drags.

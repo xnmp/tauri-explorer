@@ -4893,7 +4893,7 @@ impl PaneView {
                 header.set(Some(bounds));
                 // The rows' scrollbar starts below it.
                 if header_h.replace(bounds.size.height) != bounds.size.height {
-                    window.refresh();
+                    crate::ui::redraw_after_frame(window);
                 }
             })
             .w_full()
@@ -6538,7 +6538,7 @@ impl TileReveal {
         for (scroll, y) in self.scrolls.iter().zip(wanted) {
             scroll.set_offset(point(scroll.offset().x, y));
         }
-        window.refresh();
+        crate::ui::redraw_after_frame(window);
     }
 }
 

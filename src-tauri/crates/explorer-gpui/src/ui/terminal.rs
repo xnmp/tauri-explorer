@@ -1178,7 +1178,7 @@ impl Render for TerminalPanel {
                         origin.set(bounds.origin);
                         let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
                         if measured.replace(size) != size {
-                            window.refresh();
+                            crate::ui::redraw_after_frame(window);
                         }
                     },
                     |_, _, _, _| {},

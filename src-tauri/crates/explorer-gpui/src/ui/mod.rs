@@ -260,6 +260,14 @@ fn watch_settings(cx: &mut App) {
     .detach();
 }
 
+/// Redraws `window` once the frame being drawn ends (`PS-35d`). A
+/// measurement taken in prepaint or paint that changes what render reads
+/// asks for the next frame this way: `Window::refresh` is ignored while a
+/// frame draws.
+pub fn redraw_after_frame(window: &Window) {
+    window.on_next_frame(|window, _| window.refresh());
+}
+
 /// The options every explorer window is built with. As in the WebView
 /// (`src-tauri/src/lib.rs` creates its window with
 /// `.decorations(cfg!(target_os = "macos"))`), Linux and Windows get no OS

@@ -3663,9 +3663,8 @@ impl WorkspaceView {
                     canvas(
                         move |bounds, window, _| {
                             let width = f32::from(bounds.size.width);
-                            // `refresh` is ignored mid-frame; redraw after it.
                             if measured.replace(width) != width {
-                                window.on_next_frame(|window, _| window.refresh());
+                                crate::ui::redraw_after_frame(window);
                             }
                         },
                         |_, _, _, _| {},
@@ -3785,9 +3784,8 @@ impl WorkspaceView {
                 canvas(
                     move |bounds, window, _| {
                         let width = f32::from(bounds.size.width) / scale;
-                        // `refresh` is ignored mid-frame; redraw after it.
                         if measured.replace(width) != width {
-                            window.on_next_frame(|window, _| window.refresh());
+                            crate::ui::redraw_after_frame(window);
                         }
                     },
                     |_, _, _, _| {},

@@ -10,6 +10,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use crate::domain::entry_lineage::{occurrence_key, GroupedLineage};
 use crate::domain::navigation::ViewMode;
 use crate::domain::paths;
 
@@ -342,15 +343,33 @@ pub enum PeekRow<I> {
     Entry {
         item: I,
         path: String,
+        /// Row occurrence key: `path` at depth 0 and inside folder peeks, or
+        /// `<parent_key>\0<path>` beneath a lineage parent/group (#1431).
+        key: String,
         parent: String,
         is_dir: bool,
         depth: usize,
-        /// An open folder (its peek's rows follow).
+        /// Whether this row can open a peek (folder or lineage parent).
+        can_peek: bool,
+        /// An open folder or lineage parent (its peek's rows follow).
         expanded: bool,
+        /// Directly under a lineage parent or lineage group (#1449).
+        lineage_child: bool,
         entry: usize,
         /// 1-based position among its siblings, and their count
         /// (`aria-posinset`/`aria-setsize`).
         set: (usize, usize),
+    },
+    /// A multi-parent lineage co-parent group row ("with B", #1431).
+    LineageGroup {
+        id: String,
+        key: String,
+        parent: String,
+        depth: usize,
+        expanded: bool,
+        label: String,
+        thumbnail_path: Option<String>,
+        count: usize,
     },
     /// Loading / Empty / Error / No matching items: not selectable.
     State {
@@ -363,7 +382,9 @@ pub enum PeekRow<I> {
 impl<I> PeekRow<I> {
     pub fn depth(&self) -> usize {
         match self {
-            PeekRow::Entry { depth, .. } | PeekRow::State { depth, .. } => *depth,
+            PeekRow::Entry { depth, .. }
+            | PeekRow::LineageGroup { depth, .. }
+            | PeekRow::State { depth, .. } => *depth,
         }
     }
 }
@@ -403,6 +424,19 @@ pub fn flatten<I: Clone>(
     expanded: &ExpandedPaths,
     capability: PeekCapability,
     filtered: bool,
+    level: impl FnMut(&str) -> Option<Level<I>>,
+) -> PeekRows<I> {
+    flatten_with_lineage(root, root_children, expanded, capability, filtered, None, level)
+}
+
+/// [`flatten`] composed with an optional [`GroupedLineage`] projection (#1431).
+pub fn flatten_with_lineage<I: Clone>(
+    root: &str,
+    root_children: Vec<Child<I>>,
+    expanded: &ExpandedPaths,
+    capability: PeekCapability,
+    filtered: bool,
+    lineage: Option<&GroupedLineage>,
     mut level: impl FnMut(&str) -> Option<Level<I>>,
 ) -> PeekRows<I> {
     let mut rows: Vec<PeekRow<I>> = Vec::with_capacity(root_children.len());
@@ -410,97 +444,268 @@ pub fn flatten<I: Clone>(
     let mut groups: Vec<PeekGroup> = Vec::new();
     let mut open = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    // Each frame: the remaining children of one level, its parent and depth,
-    // and the group it fills (index into `groups`).
+
+    enum FrameItem<I> {
+        Entry {
+            child: Child<I>,
+            key: String,
+            lineage_child: bool,
+        },
+        Group {
+            id: String,
+            key: String,
+            label: String,
+            thumbnail_path: Option<String>,
+            members: Vec<usize>,
+        },
+    }
+
     struct Frame<I> {
-        children: std::vec::IntoIter<Child<I>>,
+        items: std::vec::IntoIter<FrameItem<I>>,
         parent: String,
         depth: usize,
         group: Option<usize>,
         size: usize,
         emitted: usize,
     }
+
+    let initial: Vec<FrameItem<I>> = match lineage {
+        Some(grouped) => grouped
+            .roots
+            .iter()
+            .filter_map(|&idx| root_children.get(idx).cloned())
+            .map(|child| {
+                let key = child.path.clone();
+                FrameItem::Entry {
+                    child,
+                    key,
+                    lineage_child: false,
+                }
+            })
+            .collect(),
+        None => root_children
+            .iter()
+            .cloned()
+            .map(|child| {
+                let key = child.path.clone();
+                FrameItem::Entry {
+                    child,
+                    key,
+                    lineage_child: false,
+                }
+            })
+            .collect(),
+    };
+
     let mut stack = vec![Frame {
-        size: root_children.len(),
+        size: initial.len(),
         emitted: 0,
-        children: root_children.into_iter(),
+        items: initial.into_iter(),
         parent: root.to_string(),
         depth: 0,
         group: None,
     }];
+
     while let Some(frame) = stack.last_mut() {
-        let Some(child) = frame.children.next() else {
+        let Some(item) = frame.items.next() else {
             let done = stack.pop().expect("non-empty");
             if let Some(g) = done.group {
                 groups[g].end_row = rows.len();
             }
             continue;
         };
-        if !seen.insert(child.path.clone()) {
-            continue;
-        }
-        frame.emitted += 1;
-        let set = (frame.emitted, frame.size);
         let depth = frame.depth;
         let parent = frame.parent.clone();
-        let peekable =
-            child.is_dir && can_peek_at(capability, depth) && expanded.contains(&child.path);
-        entry_rows.push(rows.len());
-        rows.push(PeekRow::Entry {
-            item: child.item,
-            path: child.path.clone(),
-            parent,
-            is_dir: child.is_dir,
-            depth,
-            expanded: peekable,
-            entry: entry_rows.len() - 1,
-            set,
-        });
-        if !peekable {
-            continue;
-        }
-        open.push(child.path.clone());
-        let group = groups.len();
-        groups.push(PeekGroup {
-            path: child.path.clone(),
-            depth,
-            start_row: rows.len(),
-            end_row: rows.len(),
-        });
-        let state = |message: String| PeekRow::State {
-            parent: child.path.clone(),
-            depth: depth + 1,
-            message,
-        };
-        match level(&child.path) {
-            None | Some(Level::Loading { show: false }) => groups[group].end_row = rows.len(),
-            Some(Level::Loading { show: true }) => {
-                rows.push(state("Loading\u{2026}".into()));
-                groups[group].end_row = rows.len();
+        match item {
+            FrameItem::Group {
+                id,
+                key,
+                label,
+                thumbnail_path,
+                members,
+            } => {
+                if !seen.insert(key.clone()) {
+                    continue;
+                }
+                let is_open =
+                    can_peek_at(capability, depth) && (expanded.contains(&key) || expanded.contains(&id));
+                let count = members.len();
+                rows.push(PeekRow::LineageGroup {
+                    id: id.clone(),
+                    key: key.clone(),
+                    parent,
+                    depth,
+                    expanded: is_open,
+                    label,
+                    thumbnail_path,
+                    count,
+                });
+                if !is_open {
+                    continue;
+                }
+                let group = groups.len();
+                groups.push(PeekGroup {
+                    path: key.clone(),
+                    depth,
+                    start_row: rows.len(),
+                    end_row: rows.len(),
+                });
+                let member_items: Vec<FrameItem<I>> = members
+                    .into_iter()
+                    .filter_map(|idx| root_children.get(idx).cloned())
+                    .map(|child| {
+                        let child_key = occurrence_key(&key, &child.path);
+                        FrameItem::Entry {
+                            child,
+                            key: child_key,
+                            lineage_child: true,
+                        }
+                    })
+                    .collect();
+                stack.push(Frame {
+                    size: member_items.len(),
+                    emitted: 0,
+                    items: member_items.into_iter(),
+                    parent: root.to_string(),
+                    depth: depth + 1,
+                    group: Some(group),
+                });
             }
-            Some(Level::Error(e)) => {
-                rows.push(state(format!("Can't open folder: {e}")));
-                groups[group].end_row = rows.len();
-            }
-            Some(Level::Loaded(children)) if children.is_empty() => {
-                rows.push(state(
-                    if filtered {
-                        "No matching items"
-                    } else {
-                        "Empty folder"
+            FrameItem::Entry {
+                child,
+                key,
+                lineage_child,
+            } => {
+                if !seen.insert(key.clone()) {
+                    continue;
+                }
+                frame.emitted += 1;
+                let set = (frame.emitted, frame.size);
+                let lineage_kids = if !child.is_dir {
+                    lineage.and_then(|g| g.children(&child.path))
+                } else {
+                    None
+                };
+                let can_peek = can_peek_at(capability, depth)
+                    && (child.is_dir || lineage_kids.is_some());
+                let is_open = can_peek
+                    && (expanded.contains(&key)
+                        || (depth == 0 && expanded.contains(&child.path)));
+                entry_rows.push(rows.len());
+                rows.push(PeekRow::Entry {
+                    item: child.item,
+                    path: child.path.clone(),
+                    key: key.clone(),
+                    parent,
+                    is_dir: child.is_dir,
+                    depth,
+                    can_peek,
+                    expanded: is_open,
+                    lineage_child,
+                    entry: entry_rows.len() - 1,
+                    set,
+                });
+                if !is_open {
+                    continue;
+                }
+                if let Some(kids) = lineage_kids {
+                    let group = groups.len();
+                    groups.push(PeekGroup {
+                        path: key.clone(),
+                        depth,
+                        start_row: rows.len(),
+                        end_row: rows.len(),
+                    });
+                    let mut child_items =
+                        Vec::with_capacity(kids.groups.len() + kids.direct.len());
+                    for g in &kids.groups {
+                        child_items.push(FrameItem::Group {
+                            id: g.id.clone(),
+                            key: occurrence_key(&key, &g.id),
+                            label: g.label.clone(),
+                            thumbnail_path: g.thumbnail_path.clone(),
+                            members: g.members.clone(),
+                        });
                     }
-                    .into(),
-                ));
-                groups[group].end_row = rows.len();
+                    for &idx in &kids.direct {
+                        if let Some(member) = root_children.get(idx).cloned() {
+                            let child_key = occurrence_key(&key, &member.path);
+                            child_items.push(FrameItem::Entry {
+                                child: member,
+                                key: child_key,
+                                lineage_child: true,
+                            });
+                        }
+                    }
+                    stack.push(Frame {
+                        size: child_items.len(),
+                        emitted: 0,
+                        items: child_items.into_iter(),
+                        parent: root.to_string(),
+                        depth: depth + 1,
+                        group: Some(group),
+                    });
+                    continue;
+                }
+                open.push(child.path.clone());
+                let group = groups.len();
+                groups.push(PeekGroup {
+                    path: child.path.clone(),
+                    depth,
+                    start_row: rows.len(),
+                    end_row: rows.len(),
+                });
+                let state = |message: String| PeekRow::State {
+                    parent: child.path.clone(),
+                    depth: depth + 1,
+                    message,
+                };
+                match level(&child.path) {
+                    None | Some(Level::Loading { show: false }) => {
+                        groups[group].end_row = rows.len()
+                    }
+                    Some(Level::Loading { show: true }) => {
+                        rows.push(state("Loading\u{2026}".into()));
+                        groups[group].end_row = rows.len();
+                    }
+                    Some(Level::Error(e)) => {
+                        rows.push(state(format!("Can't open folder: {e}")));
+                        groups[group].end_row = rows.len();
+                    }
+                    Some(Level::Loaded(children)) if children.is_empty() => {
+                        rows.push(state(
+                            if filtered {
+                                "No matching items"
+                            } else {
+                                "Empty folder"
+                            }
+                            .into(),
+                        ));
+                        groups[group].end_row = rows.len();
+                    }
+                    Some(Level::Loaded(children)) => {
+                        let items: Vec<FrameItem<I>> = children
+                            .into_iter()
+                            .map(|c| {
+                                let k = c.path.clone();
+                                FrameItem::Entry {
+                                    child: c,
+                                    key: k,
+                                    lineage_child: false,
+                                }
+                            })
+                            .collect();
+                        stack.push(Frame {
+                            size: items.len(),
+                            emitted: 0,
+                            items: items.into_iter(),
+                            parent: child.path.clone(),
+                            depth: depth + 1,
+                            group: Some(group),
+                        });
+                    }
+                }
             }
-            Some(Level::Loaded(children)) => stack.push(Frame {
-                size: children.len(),
-                emitted: 0,
-                children: children.into_iter(),
-                parent: child.path.clone(),
-                depth: depth + 1,
-                group: Some(group),
-            }),
         }
     }
     PeekRows {
@@ -618,6 +823,7 @@ mod tests {
             .iter()
             .map(|r| match r {
                 PeekRow::Entry { path, depth, .. } => format!("{depth}:{path}"),
+                PeekRow::LineageGroup { label, depth, .. } => format!("{depth}:<{label}>"),
                 PeekRow::State { message, depth, .. } => format!("{depth}:[{message}]"),
             })
             .collect()
@@ -698,7 +904,7 @@ mod tests {
             .iter()
             .filter_map(|r| match r {
                 PeekRow::Entry { path, set, .. } => Some((path.as_str(), *set)),
-                PeekRow::State { .. } => None,
+                PeekRow::LineageGroup { .. } | PeekRow::State { .. } => None,
             })
             .collect();
         assert_eq!(

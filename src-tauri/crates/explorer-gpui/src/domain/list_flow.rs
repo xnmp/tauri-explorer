@@ -457,7 +457,7 @@ pub fn build_model<I>(
         .iter()
         .map(|row| match row {
             PeekRow::Entry { entry, .. } => Some(*entry),
-            PeekRow::State { .. } => None,
+            PeekRow::LineageGroup { .. } | PeekRow::State { .. } => None,
         })
         .collect();
     let groups: HashMap<&str, (usize, usize)> = rows
@@ -480,7 +480,7 @@ pub fn build_model<I>(
     let mut i = 0;
     while i < rows.rows.len() {
         match &rows.rows[i] {
-            PeekRow::State { .. } => {
+            PeekRow::LineageGroup { .. } | PeekRow::State { .. } => {
                 items.push(TopItem {
                     kind: ItemKind::State(i),
                     card: None,
@@ -529,7 +529,7 @@ pub fn build_model<I>(
                                     open_header: false,
                                 });
                             }
-                            PeekRow::State { .. } => items.push(TopItem {
+                            PeekRow::LineageGroup { .. } | PeekRow::State { .. } => items.push(TopItem {
                                 kind: ItemKind::State(row),
                                 card: None,
                                 open_header: false,

@@ -95,6 +95,7 @@ impl PaneView {
                 for row in &rows[g.start_row..g.end_row.min(rows.len())] {
                     match row {
                         PeekRow::Entry { entry, .. } => entries.push(*entry),
+                        PeekRow::LineageGroup { .. } => {}
                         PeekRow::State { message: m, .. } => message = Some(m.clone()),
                     }
                 }

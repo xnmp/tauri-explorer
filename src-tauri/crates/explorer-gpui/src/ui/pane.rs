@@ -102,12 +102,13 @@ pub enum Column {
     Length,
     Resolution,
     Opened,
+    Prompt,
     /// A plugin's column (`#1523`): the pane's offered plugin column at
     /// this index ([`PluginColumn`]), drawn after the built-ins.
     Plugin(usize),
 }
 
-pub const COLUMN_COUNT: usize = 7;
+pub const COLUMN_COUNT: usize = 8;
 
 /// `PLUGIN_COLUMN_SIZE.min`.
 const PLUGIN_COLUMN_MIN: f32 = 60.;
@@ -130,6 +131,7 @@ impl Column {
         Column::Length,
         Column::Resolution,
         Column::Opened,
+        Column::Prompt,
     ];
 
     pub fn label(self) -> &'static str {
@@ -141,6 +143,7 @@ impl Column {
             Column::Length => "Length",
             Column::Resolution => "Resolution",
             Column::Opened => "Date opened",
+            Column::Prompt => "Prompt",
             Column::Plugin(_) => "",
         }
     }
@@ -157,6 +160,7 @@ impl Column {
             | Column::Length
             | Column::Resolution
             | Column::Opened
+            | Column::Prompt
             | Column::Plugin(_) => None,
         }
     }
@@ -185,6 +189,7 @@ impl Column {
             Column::Length => 90.0,
             Column::Resolution => 160.0,
             Column::Opened => 180.0,
+            Column::Prompt => 220.0,
             Column::Plugin(_) => 120.0,
         }
     }
@@ -199,6 +204,7 @@ impl Column {
             Column::Length => OptionalColumn::Length,
             Column::Resolution => OptionalColumn::Resolution,
             Column::Opened => OptionalColumn::Opened,
+            Column::Prompt => OptionalColumn::Prompt,
         })
     }
 
@@ -483,6 +489,8 @@ pub struct PaneView {
     /// The workspace draws this pane's Miller columns in its left island
     /// (set each frame by `hoisted_miller`).
     miller_hoisted: bool,
+    /// In-flight declarative `entryLineage` query for the current folder (#1431).
+    lineage_task: Option<Task<()>>,
     /// The Miller entry showing the keyboard focus ring, this frame.
     miller_ring: Option<String>,
     column_widths: [f32; COLUMN_COUNT],
@@ -818,6 +826,7 @@ impl PaneView {
             gutter: Tokens::get(cx).t.scrollbar().gutter,
             layout: None,
             miller_hoisted: false,
+            lineage_task: None,
             miller_ring: None,
             column_widths: Column::ALL.map(Column::default_width),
             plugin_columns: Vec::new(),
@@ -992,10 +1001,12 @@ impl PaneView {
         let capability = self.wanted_capability(cx);
         self.state.set_capability(capability);
         if trash::is_location(&request.path) {
+            self.lineage_task = None;
             self.load_bin(request.ticket, cx);
             return;
         }
         let LoadRequest { ticket, path } = request;
+        self.refresh_lineage(&path, cx);
         // The folder's remembered sort orders the listing as it lands
         // (`getSortPref` on each load), so another pane's or window's
         // choice is adopted at the next read (RM-21); a folder without one
@@ -3736,7 +3747,25 @@ impl PaneView {
                 .place(pos)
                 .and_then(|place| self.peek_git_presentation(&place.parent, &row.name_wire(), cx))
         };
-        let name = self.state.display_name(&row);
+        let file_name = self.state.display_name(&row);
+        let lineage_labels = self.state.lineage_labels();
+        let path_wire = row.path_wire();
+        let prompt = lineage_labels
+            .as_ref()
+            .and_then(|labels| labels.prompt(&path_wire).map(str::to_owned));
+        let lineage_child = self
+            .state
+            .tree()
+            .and_then(|t| t.entry_row(pos))
+            .is_some_and(|r| matches!(r, PeekRow::Entry { lineage_child: true, .. }));
+        let name = if lineage_child {
+            lineage_labels
+                .as_ref()
+                .and_then(|labels| labels.label(&path_wire).map(str::to_owned))
+                .unwrap_or_else(|| file_name.clone())
+        } else {
+            file_name.clone()
+        };
         let is_dir = row.is_dir();
         let modified = row.mtime_secs();
         // A Recycle Bin row's Type column shows where it came from
@@ -3784,14 +3813,50 @@ impl PaneView {
             is_symlink: row.is_symlink(),
             symlink_target: row.symlink_target().map(wire::display),
             icon_name: crate::domain::symlink::icon_name(
-                &name,
+                &file_name,
                 is_dir,
                 row.symlink_target().map(wire::display).as_deref(),
             )
             .to_string(),
             name,
             git,
+            prompt,
         })
+    }
+
+    /// Queries the declarative `entryLineage` provider port for `dir` off the UI
+    /// thread and applies the result when it lands (#1431).
+    pub(crate) fn refresh_lineage(&mut self, dir: &str, cx: &mut Context<Self>) {
+        let port = AppState::get(cx).entry_lineage.clone();
+        self.state.lineage.set_directory(dir);
+        let dir = dir.to_string();
+        let task = cx.spawn(async move |this, cx| {
+            let (providers, loaded) = cx
+                .background_executor()
+                .spawn({
+                    let port = port.clone();
+                    let dir = dir.clone();
+                    async move {
+                        let providers = port.providers();
+                        let active = providers.first().cloned();
+                        let loaded = active.and_then(|provider| {
+                            port.query(&provider.package_id, &dir)
+                                .ok()
+                                .map(|lineage| (provider.id, lineage))
+                        });
+                        (providers, loaded)
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.state.set_lineage_providers(providers);
+                if let Some((provider_id, lineage)) = loaded {
+                    this.state.apply_lineage(&dir, &provider_id, lineage);
+                }
+                cx.notify();
+            });
+        });
+        self.lineage_task = Some(task);
     }
 
     /// The emptiness key of the folder at `pos` (`None` for a file).
@@ -4412,6 +4477,20 @@ impl PaneView {
                     expanded: *expanded,
                     is_dir: *is_dir,
                 },
+                PeekRow::LineageGroup {
+                    key,
+                    depth,
+                    expanded,
+                    label,
+                    count,
+                    ..
+                } => ViewRow::LineageGroup {
+                    key: key.clone(),
+                    depth: *depth,
+                    expanded: *expanded,
+                    label: label.clone(),
+                    count: *count,
+                },
                 PeekRow::State {
                     parent,
                     depth,
@@ -4451,20 +4530,35 @@ impl PaneView {
         if capability == PeekCapability::None {
             return NameDeco::default();
         }
-        let can_peek = is_dir && folder_peek::can_peek_at(capability, depth);
+        let tree_row = self
+            .state
+            .tree()
+            .and_then(|t| t.position_of(path).and_then(|pos| t.entry_row(pos)));
+        let (toggle_key, can_peek) = match tree_row {
+            Some(PeekRow::Entry { key, can_peek, .. }) => (key.as_str(), *can_peek),
+            _ => (path, is_dir && folder_peek::can_peek_at(capability, depth)),
+        };
         let carets = self.carets_shown(cx);
         let editing =
             matches!(&self.state.edit, Some(InlineEdit::Rename { path: p, .. }) if p == path);
         NameDeco {
             indent: depth as f32 * geometry.indent,
             slot: geometry.slot,
-            caret: carets.then(|| can_peek.then(|| self.caret(path, expanded, geometry, tk, cx))),
+            caret: carets.then(|| can_peek.then(|| self.caret(toggle_key, expanded, geometry, tk, cx))),
             bold: expanded,
-            trailing: (!carets
-                && can_peek
-                && !editing
-                && self.peek.hovered.as_deref() == Some(path))
-            .then(|| self.open_action(path, geometry.open_margin, tk, cx)),
+            trailing: (!carets && can_peek && !editing)
+                .then(|| {
+                    if crate::domain::entry_lineage::row_shows_peek_toggle(
+                        carets, is_dir, can_peek,
+                    ) {
+                        Some(self.caret(toggle_key, expanded, geometry, tk, cx))
+                    } else if self.peek.hovered.as_deref() == Some(path) {
+                        Some(self.open_action(path, geometry.open_margin, tk, cx))
+                    } else {
+                        None
+                    }
+                })
+                .flatten(),
             fg_override: None,
             chip_at_end: false,
         }
@@ -4505,7 +4599,19 @@ impl PaneView {
                         depth,
                         expanded,
                         is_dir,
+                        ..
                     }) => (pos, depth, expanded, is_dir),
+                    Some(ViewRow::LineageGroup {
+                        key,
+                        depth,
+                        expanded,
+                        label,
+                        count,
+                    }) => {
+                        return self.lineage_group_row(
+                            vix, &key, depth, expanded, &label, count, &tk, cx,
+                        )
+                    }
                     Some(ViewRow::State {
                         parent,
                         depth,
@@ -5123,10 +5229,16 @@ impl PaneView {
                 &c.key,
             )
         });
+        let has_prompt = self.state.lineage_labels().is_some();
         Column::ALL
             .into_iter()
             .enumerate()
-            .filter(|(_, c)| c.optional().is_none_or(|o| visibility.shows(o)))
+            .filter(|(_, c)| {
+                if *c == Column::Prompt && !has_prompt {
+                    return false;
+                }
+                c.optional().is_none_or(|o| visibility.shows(o))
+            })
             .chain(plugins.map(|(k, _)| (COLUMN_COUNT + k, Column::Plugin(k))))
             .collect()
     }
@@ -5171,7 +5283,7 @@ impl PaneView {
             .clone()
             .filter_map(|ix| match self.view_row(ix.checked_sub(creating)?)? {
                 ViewRow::Entry { pos, .. } => self.state.row(pos).map(|r| column_entry(&r)),
-                ViewRow::State { .. } => None,
+                ViewRow::LineageGroup { .. } | ViewRow::State { .. } => None,
             })
             .collect();
         let keys: Vec<String> = ks
@@ -5734,6 +5846,10 @@ fn detail_cell(
                 .unwrap_or_default(),
             false,
         ),
+        Column::Prompt => (
+            texts.prompt.as_deref().unwrap_or(EMPTY_CELL).to_string(),
+            false,
+        ),
         Column::Name | Column::Plugin(_) => (String::new(), false),
     };
     let use_mono = matches!(
@@ -5853,6 +5969,13 @@ enum ViewRow {
         expanded: bool,
         is_dir: bool,
     },
+    LineageGroup {
+        key: String,
+        depth: usize,
+        expanded: bool,
+        label: String,
+        count: usize,
+    },
     State {
         parent: String,
         depth: usize,
@@ -5919,6 +6042,8 @@ pub struct RowTexts {
     pub icon_name: String,
     /// Git status chip and name tint, when indicators are on.
     pub git: Option<Presentation>,
+    /// Optional lineage prompt column text (#1449).
+    pub prompt: Option<String>,
 }
 
 /// How a ghosted entry (hidden, empty folder, cut) is drawn in every view
@@ -6391,6 +6516,16 @@ impl Render for PaneView {
                 cx.listener(|this, a: &crate::ui::menus::SetFolderTileSize, _, cx| {
                     let folder = this.state.path().to_string();
                     AppState::set_folder_tile_size(cx, &folder, a.0);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, a: &crate::ui::menus::ToggleLineageProvider, _, cx| {
+                    let shown = this.state.toggle_lineage_provider(&a.0);
+                    if shown {
+                        let dir = this.state.path().to_string();
+                        this.refresh_lineage(&dir, cx);
+                    }
+                    cx.notify();
                 }),
             )
             .on_action(

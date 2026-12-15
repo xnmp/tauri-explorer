@@ -15,6 +15,7 @@ pub enum OptionalColumn {
     Length,
     Resolution,
     Opened,
+    Prompt,
 }
 
 impl OptionalColumn {
@@ -37,6 +38,7 @@ impl OptionalColumn {
             OptionalColumn::Length => "Length",
             OptionalColumn::Resolution => "Resolution",
             OptionalColumn::Opened => "Date opened",
+            OptionalColumn::Prompt => "Prompt",
         }
     }
 }
@@ -54,6 +56,7 @@ pub struct ColumnVisibility {
     pub length: bool,
     pub resolution: bool,
     pub opened: bool,
+    pub prompt: bool,
 }
 
 impl Default for ColumnVisibility {
@@ -65,6 +68,7 @@ impl Default for ColumnVisibility {
             length: true,
             resolution: true,
             opened: false,
+            prompt: true,
         }
     }
 }
@@ -89,6 +93,7 @@ impl ColumnVisibility {
             OptionalColumn::Length => &self.length,
             OptionalColumn::Resolution => &self.resolution,
             OptionalColumn::Opened => &self.opened,
+            OptionalColumn::Prompt => &self.prompt,
         }
     }
 
@@ -100,6 +105,7 @@ impl ColumnVisibility {
             OptionalColumn::Length => &mut self.length,
             OptionalColumn::Resolution => &mut self.resolution,
             OptionalColumn::Opened => &mut self.opened,
+            OptionalColumn::Prompt => &mut self.prompt,
         }
     }
 }

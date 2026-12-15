@@ -640,6 +640,56 @@ impl PaneView {
             .when(true, |d| self.drop_into(d, target, cx));
         crate::ui::a11y_probe::probe(row).into_any_element()
     }
+
+    /// A multi-parent lineage group row ("with B", #1431) inside Details view.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lineage_group_row(
+        &self,
+        row: usize,
+        key: &str,
+        depth: usize,
+        expanded: bool,
+        label: &str,
+        count: usize,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let carets = self.carets_shown(cx);
+        let pad = 21.0 + depth as f32 * folder_peek::DETAILS_INDENT;
+        let toggle_key = key.to_string();
+        let text = format!("{label} ({count})");
+        let row = div()
+            .id(SharedString::from(format!("details-lineage-group-{key}")))
+            .test_support()
+            .role(Role::TreeItem)
+            .aria_label(text.clone())
+            .aria_level(depth + 1)
+            .aria_expanded(expanded)
+            .aria_selected(false)
+            .relative()
+            .w_full()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(tk.px(4.0))
+            .pl(tk.px(pad))
+            .cursor_pointer()
+            .text_size(tk.text_px(13.))
+            .text_color(tk.c(|t| t.text_secondary))
+            .children(self.guides(
+                row,
+                if carets { 30.0 } else { 26.0 },
+                folder_peek::DETAILS_INDENT,
+                self.state.row_metrics.details_row,
+                tk,
+            ))
+            .child(self.caret(key, expanded, CaretGeometry::DETAILS, tk, cx))
+            .child(text.clone().test_text(text))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.toggle_peek(&toggle_key, cx);
+            }));
+        crate::ui::a11y_probe::probe(row).into_any_element()
+    }
 }
 
 use gpui_kit::base::TestTextExt as _;

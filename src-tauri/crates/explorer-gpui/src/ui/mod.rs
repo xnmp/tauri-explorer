@@ -831,6 +831,8 @@ pub fn run(launch: Launch) {
         state.plugin_events = Some(events_rx);
         state.url_opener = report::app_opener();
         state.pdf_links = crate::model::pdf::platform_links();
+        state.entry_lineage =
+            std::sync::Arc::new(crate::model::entry_lineage::PlatformEntryLineage);
         // Video previews: ffmpeg children and the default output device.
         state.video_decoder = std::sync::Arc::new(crate::model::video::ffmpeg::Ffmpeg::platform());
         state.audio_sink = std::sync::Arc::new(crate::model::video::speaker::Speaker);

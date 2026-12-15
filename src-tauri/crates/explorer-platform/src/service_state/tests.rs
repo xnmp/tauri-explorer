@@ -2731,3 +2731,126 @@ fn power_loss_after_stage_keeps_the_staged_output_file() {
     )
     .unwrap();
 }
+/// A minimal MP4: an `ftyp` box, then data. The host recognises the format,
+/// never decodes it.
+const MP4: &[u8] = b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom\x00\x00\x00\x08free";
+#[test]
+fn mp4_output_seals_without_dimensions() {
+    let (_root, s) = store();
+    s.reserve(admission("video", vec![])).unwrap();
+    s.forwarding(&owner("consumer", 1), "video").unwrap();
+    let stage = s.stage(&owner("provider", 1), "consumer", "video").unwrap();
+    fs::write(&stage.path, MP4).unwrap();
+    // A declared type the bytes are not is refused, as for PNG.
+    assert!(s
+        .seal(
+            &owner("provider", 1),
+            "consumer",
+            "video",
+            &stage.handle,
+            "image/png"
+        )
+        .is_err());
+    let d = s
+        .seal(
+            &owner("provider", 1),
+            "consumer",
+            "video",
+            &stage.handle,
+            "video/mp4",
+        )
+        .unwrap();
+    assert_eq!(
+        (d.media_type.as_str(), d.byte_length),
+        ("video/mp4", MP4.len() as u64)
+    );
+    let (width, height): (Option<u32>, Option<u32>) = s
+        .connect()
+        .unwrap()
+        .query_row(
+            "SELECT width,height FROM artifacts WHERE handle=?1",
+            [&d.handle],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (width, height),
+        (None, None),
+        "videos record no fake dimensions"
+    );
+    // A durable receipt with the video output is valid.
+    s.observe_receipt(
+        &owner("provider", 1),
+        "consumer",
+        "video",
+        1,
+        provider_receipt("video", 1, Some(d)),
+    )
+    .unwrap();
+}
+/// The 0.40 failure: the seal was refused, the provider recorded success with
+/// unavailable delivery, and the retention check (PNG-only) let GC delete the
+/// staged video. The original bytes must be kept and recovered instead.
+#[test]
+fn an_unsealed_mp4_original_is_retained_and_recovered_after_failed_delivery() {
+    let (_root, s) = store();
+    s.reserve(admission("video-lost", vec![])).unwrap();
+    s.forwarding(&owner("consumer", 1), "video-lost").unwrap();
+    let stage = s
+        .stage(&owner("provider", 1), "consumer", "video-lost")
+        .unwrap();
+    fs::write(&stage.path, MP4).unwrap();
+    let mut r = provider_receipt(
+        "video-lost",
+        1,
+        Some(ArtifactDescriptor {
+            handle: stage.handle.clone(),
+            sha256: "a".repeat(64),
+            byte_length: MP4.len() as u64,
+            media_type: "video/mp4".into(),
+        }),
+    );
+    r["delivery"] = serde_json::json!({"state":"unavailable","reason":"storage_unavailable"});
+    s.observe_receipt(&owner("provider", 1), "consumer", "video-lost", 1, r)
+        .unwrap();
+    assert!(
+        s.has_retained_output("consumer", "video-lost").unwrap(),
+        "the paid original is kept"
+    );
+    let d = s
+        .recover_original_output(&owner("provider", 1), "consumer", "video-lost")
+        .unwrap()
+        .expect("the original video is delivered on recovery");
+    assert_eq!(
+        (d.media_type.as_str(), d.byte_length),
+        ("video/mp4", MP4.len() as u64)
+    );
+}
+#[test]
+fn a_provider_option_the_host_does_not_know_is_valid_in_a_durable_receipt() {
+    let (_root, s) = store();
+    s.reserve(admission("long", vec![])).unwrap();
+    s.forwarding(&owner("consumer", 1), "long").unwrap();
+    let stage = s.stage(&owner("provider", 1), "consumer", "long").unwrap();
+    png(Path::new(&stage.path));
+    let d = s
+        .seal(
+            &owner("provider", 1),
+            "consumer",
+            "long",
+            &stage.handle,
+            "image/png",
+        )
+        .unwrap();
+    let mut r = provider_receipt("long", 1, Some(d));
+    r["execution"]["metadata"]["options"]["durationSeconds"] = serde_json::json!(8);
+    s.observe_receipt(&owner("provider", 1), "consumer", "long", 1, r.clone())
+        .unwrap();
+    r["revision"] = serde_json::json!(2);
+    r["execution"]["metadata"]["options"]["durationSeconds"] = serde_json::json!({"nested": true});
+    assert!(
+        s.observe_receipt(&owner("provider", 1), "consumer", "long", 2, r)
+            .is_err(),
+        "still bounded"
+    );
+}

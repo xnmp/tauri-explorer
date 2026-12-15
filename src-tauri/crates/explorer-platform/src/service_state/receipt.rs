@@ -117,7 +117,7 @@ struct Provider {
 enum Execution {
     Accepted {},
     Running {},
-    Succeeded { metadata: Metadata },
+    Succeeded { metadata: Box<Metadata> },
     Failed { error: SafeError },
     Cancelled {},
     Unknown { error: SafeError },
@@ -164,17 +164,44 @@ struct Metadata {
     options: Options,
     remote_charge_uncertain: bool,
 }
+/// A provider's request options. The host checks the image generation v1
+/// fields it has always known, exactly as before, and carries any other option
+/// a provider adds (a video length, say) opaquely: bounded, scalar, and covered
+/// by the semantic fingerprint, without the host knowing what it means.
 #[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Options {
     size: String,
     resolution: Option<String>,
     aspect_ratio: Option<String>,
     quality: String,
     background: String,
+    /// Serialised after the v1 fields, so v1 options keep their exact bytes
+    /// (and digests) when there are none.
+    #[serde(flatten)]
+    extra: serde_json::Map<String, Value>,
 }
 impl Options {
+    const MAX_EXTRA: usize = 8;
+    /// Provider-defined options: camelCase names and short scalar values.
+    pub fn extra_valid(&self) -> bool {
+        self.extra.len() <= Self::MAX_EXTRA
+            && self.extra.iter().all(|(key, value)| {
+                key.len() <= 32
+                    && key.starts_with(|c: char| c.is_ascii_lowercase())
+                    && key.chars().all(|c| c.is_ascii_alphanumeric())
+                    && match value {
+                        Value::Null | Value::Bool(_) => true,
+                        Value::Number(n) => n.as_f64().is_some_and(f64::is_finite),
+                        Value::String(text) => bounded(text, 64),
+                        Value::Array(_) | Value::Object(_) => false,
+                    }
+            })
+    }
     pub fn valid(&self) -> bool {
+        if !self.extra_valid() {
+            return false;
+        }
         let size = if self.size == "auto" {
             true
         } else {
@@ -388,6 +415,7 @@ pub fn validate_structure(value: &Value) -> Result<Value, AppError> {
                     .aspect_ratio
                     .as_ref()
                     .is_some_and(|v| !bounded(v, 32))
+                || !metadata.options.extra_valid()
             {
                 return Err(invalid());
             }
@@ -414,7 +442,7 @@ pub fn validate_structure(value: &Value) -> Result<Value, AppError> {
                 || !output.sha256.bytes().all(|b| b.is_ascii_hexdigit())
                 || output.byte_length == 0
                 || output.byte_length > 50 * 1024 * 1024
-                || !matches!(output.media_type.as_str(), "image/png" | "video/mp4")
+                || !super::artifacts::is_output_media_type(&output.media_type)
             {
                 return Err(invalid());
             }

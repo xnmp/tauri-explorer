@@ -258,11 +258,18 @@ impl Manifest {
         }
         super::service_graph::validate_declarations(self)?;
         if let Some(lineage) = &self.entry_lineage {
+            let owned = self.contributions.iter().any(|id| {
+                lineage.id == *id
+                    || lineage
+                        .id
+                        .strip_prefix(id.as_str())
+                        .is_some_and(|rest| rest.starts_with('.'))
+            });
             if !identifier(&lineage.id)
                 || lineage.title.trim().is_empty()
                 || lineage.title.len() > 100
                 || !rpc_method(&lineage.method)
-                || !self.contributions.iter().any(|id| id == &lineage.id)
+                || !owned
             {
                 return Err(invalid("Invalid entry lineage declaration"));
             }
@@ -680,7 +687,7 @@ pub(super) mod tests {
         let profile = tempfile::tempdir().unwrap();
         let root = profile.path().join("plugins");
         let valid = archive(profile.path(), |manifest| {
-            manifest.contributions = vec!["trace.lineage".into()];
+            manifest.contributions = vec!["trace".into()];
             manifest.entry_lineage = Some(EntryLineageDeclaration {
                 id: "trace.lineage".into(),
                 title: "Traces".into(),

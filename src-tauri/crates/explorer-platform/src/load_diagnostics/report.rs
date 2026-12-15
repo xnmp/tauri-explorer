@@ -74,11 +74,13 @@ pub fn diagnose_slow_load(record: &StoredRecord) -> Option<SlowLoadCulprit> {
         .iter()
         .find(|phase| phase.pending)
         .or_else(|| {
-            record
-                .record
-                .phases
-                .iter()
-                .reduce(|best, span| if span.duration_ms > best.duration_ms { span } else { best })
+            record.record.phases.iter().reduce(|best, span| {
+                if span.duration_ms > best.duration_ms {
+                    span
+                } else {
+                    best
+                }
+            })
         });
     if let (Some(fe), Some(native)) = (frontend, record.native.as_ref()) {
         if fe.phase == "native" && native.outcome != Outcome::Pending {
@@ -104,10 +106,13 @@ pub fn diagnose_slow_load(record: &StoredRecord) -> Option<SlowLoadCulprit> {
             .iter()
             .find(|phase| phase.pending)
             .or_else(|| {
-                native
-                    .phases
-                    .iter()
-                    .reduce(|best, span| if span.duration_ms > best.duration_ms { span } else { best })
+                native.phases.iter().reduce(|best, span| {
+                    if span.duration_ms > best.duration_ms {
+                        span
+                    } else {
+                        best
+                    }
+                })
             })
     });
     if frontend.is_none_or(|phase| phase.phase == "native") {
@@ -348,7 +353,11 @@ fn format_slow_load_for_report(record: &StoredRecord, index: usize) -> String {
     if let Some(culprit) = culprit {
         lines.push(format!(
             "   {}: {} — {} ({})",
-            if culprit.pending { "stuck in" } else { "slowest" },
+            if culprit.pending {
+                "stuck in"
+            } else {
+                "slowest"
+            },
             culprit.phase,
             culprit.label,
             format_seconds(culprit.duration_ms),
@@ -508,7 +517,12 @@ mod tests {
 
     #[test]
     fn diagnoses_pending_native_phase_and_formats_without_entry_names() {
-        let mut record = sample_record("1700000000000-abc", "/mnt/nas/docs", "pending", 1_700_000_005_200.0);
+        let mut record = sample_record(
+            "1700000000000-abc",
+            "/mnt/nas/docs",
+            "pending",
+            1_700_000_005_200.0,
+        );
         record.native = Some(NativeSnapshot {
             path: "/mnt/nas/docs".into(),
             elapsed_ms: 5_100,
@@ -552,14 +566,21 @@ mod tests {
         assert!(fitted.text.contains("1. /mnt/nas/docs"));
         assert!(fitted.text.contains("still pending when captured"));
         assert!(fitted.text.contains("stuck in: native entry-metadata"));
-        assert!(fitted.text.contains("filesystem: nfs4, network, mounted at /mnt/nas"));
+        assert!(fitted
+            .text
+            .contains("filesystem: nfs4, network, mounted at /mnt/nas"));
         assert!(fitted.text.contains("stalled entries: 1 (longest 4.5 s)"));
         assert!(!fitted.text.contains("secret-payroll.xlsx"));
     }
 
     #[test]
     fn diagnoses_ipc_reply_gap_when_native_finished_early() {
-        let mut record = sample_record("1700000000000-gap", "/home/user/big", "ok", 1_700_000_005_200.0);
+        let mut record = sample_record(
+            "1700000000000-gap",
+            "/home/user/big",
+            "ok",
+            1_700_000_005_200.0,
+        );
         record.native = Some(NativeSnapshot {
             path: "/home/user/big".into(),
             elapsed_ms: 400,
@@ -590,10 +611,20 @@ mod tests {
     #[test]
     fn selects_newest_reportable_records_and_bounds_by_utf16_units() {
         let now = 1_700_100_000_000.0;
-        let old = sample_record("1700000000000-old", "/old", "ok", now - REPORTABLE_SLOW_LOAD_MAX_AGE_MS - 1.0);
+        let old = sample_record(
+            "1700000000000-old",
+            "/old",
+            "ok",
+            now - REPORTABLE_SLOW_LOAD_MAX_AGE_MS - 1.0,
+        );
         let a = sample_record("1700000000000-a", "/a", "ok", now - 2_000.0);
         let b = sample_record("1700000000000-b", "/b", "ok", now - 1_000.0);
-        let picked = select_reportable_slow_loads(&[old, a, b], now, REPORTABLE_SLOW_LOAD_MAX_AGE_MS, MAX_REPORTED_SLOW_LOADS);
+        let picked = select_reportable_slow_loads(
+            &[old, a, b],
+            now,
+            REPORTABLE_SLOW_LOAD_MAX_AGE_MS,
+            MAX_REPORTED_SLOW_LOADS,
+        );
         assert_eq!(picked.len(), 2);
         assert_eq!(picked[0].record.path, "/b");
         assert_eq!(picked[1].record.path, "/a");
@@ -601,6 +632,8 @@ mod tests {
         let tiny = fit_slow_loads_for_report(&picked, 40);
         assert_eq!(tiny.included, 1);
         assert!(utf16_units(&tiny.text) <= 40);
-        assert!(crate::load_diagnostics::trace::valid_trace_id(&format_trace_id(1_700_000_000_000, "Pane1_!")));
+        assert!(crate::load_diagnostics::trace::valid_trace_id(
+            &format_trace_id(1_700_000_000_000, "Pane1_!")
+        ));
     }
 }

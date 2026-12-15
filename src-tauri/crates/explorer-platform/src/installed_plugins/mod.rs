@@ -476,6 +476,77 @@ pub async fn list_installed_plugins() -> Result<Value, AppError> {
     .map_err(|error| AppError::Other(error.to_string()))?
 }
 
+/// An enabled installed package that declares a host-queryable entry-lineage
+/// provider in its manifest (`entryLineage`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntryLineageProvider {
+    pub package_id: String,
+    pub id: String,
+    pub title: String,
+    pub method: String,
+}
+
+/// Enabled installed packages that declare `entryLineage`.
+pub async fn list_entry_lineage_providers() -> Result<Vec<EntryLineageProvider>, AppError> {
+    crate::executor::spawn_blocking(|| {
+        let _guard = read_lifecycle()?;
+        let providers = package::list(&root()?)?
+            .into_iter()
+            .filter(|entry| entry.enabled)
+            .filter_map(|entry| {
+                let lineage = entry.manifest.entry_lineage?;
+                Some(EntryLineageProvider {
+                    package_id: entry.manifest.id,
+                    id: lineage.id,
+                    title: lineage.title,
+                    method: lineage.method,
+                })
+            })
+            .collect();
+        Ok(providers)
+    })
+    .await
+    .map_err(|error| AppError::Other(error.to_string()))?
+}
+
+/// Queries an installed package's declared `entryLineage` backend method for
+/// `directory`. Refuses packages that are disabled, removed, or do not declare
+/// `entryLineage`.
+pub async fn query_entry_lineage(
+    origin_label: String,
+    package_id: String,
+    directory: String,
+) -> Result<Value, AppError> {
+    let entered = std::time::SystemTime::now();
+    crate::executor::spawn_blocking(move || {
+        retry_services();
+        let _guard = read_lifecycle()?;
+        let method = package::list(&root()?)?
+            .into_iter()
+            .find(|entry| entry.manifest.id == package_id && entry.enabled)
+            .and_then(|entry| entry.manifest.entry_lineage)
+            .map(|lineage| lineage.method)
+            .ok_or_else(|| {
+                AppError::Other(
+                    "Plugin package is disabled, removed, or does not declare entry lineage".into(),
+                )
+            })?;
+        let _lease = backend::CallLease::acquire_method(&package_id, &method)?;
+        drop(_guard);
+        backend::call_admitted(
+            &package_id,
+            &method,
+            serde_json::json!({ "directory": directory }),
+            &origin_label,
+            entered,
+            &_lease,
+        )
+    })
+    .await
+    .map_err(|error| AppError::WorkerFailed(error.to_string()))?
+}
+
 /// `origin_label` names the calling window.
 pub async fn plugin_backend_invoke(
     origin_label: String,

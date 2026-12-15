@@ -27,19 +27,31 @@ pub(super) fn generation(value: &PackageGeneration) -> Result<()> {
 pub(super) fn same_owner(a: &PackageGeneration, b: &PackageGeneration) -> bool {
     a.package_id == b.package_id && a.digest == b.digest
 }
+/// Input media types: the images a consumer can capture.
+pub(super) fn is_input_media_type(media: &str) -> bool {
+    matches!(media, "image/png" | "image/jpeg" | "image/webp")
+}
+/// Any stored artifact: an input or a verified output format.
 pub(super) fn descriptor(value: &ArtifactDescriptor) -> Result<()> {
     if !identity(&value.handle)
         || !digest(&value.sha256)
         || value.byte_length == 0
         || value.byte_length > 50 * 1024 * 1024
-        || !matches!(
-            value.media_type.as_str(),
-            "image/png" | "image/jpeg" | "image/webp"
-        )
+        || !(is_input_media_type(&value.media_type)
+            || super::artifacts::is_output_media_type(&value.media_type))
     {
         Err(reject("invalid artifact descriptor"))
     } else {
         Ok(())
+    }
+}
+/// An input artifact: as [`descriptor`], and an image.
+fn input_descriptor(value: &ArtifactDescriptor) -> Result<()> {
+    descriptor(value)?;
+    if is_input_media_type(&value.media_type) {
+        Ok(())
+    } else {
+        Err(reject("invalid artifact descriptor"))
     }
 }
 pub(super) fn admission(value: &Admission) -> Result<()> {
@@ -55,7 +67,7 @@ pub(super) fn admission(value: &Admission) -> Result<()> {
         return Err(reject("invalid admission"));
     }
     for input in &value.inputs {
-        descriptor(input)?;
+        input_descriptor(input)?;
     }
     if value.phase != AdmissionPhase::Reserved
         || value.output.is_some()
@@ -105,11 +117,11 @@ pub(super) fn persisted(value: &Admission) -> Result<()> {
         return Err(reject("durable admission identity is malformed"));
     }
     for input in &value.inputs {
-        descriptor(input)?;
+        input_descriptor(input)?;
     }
     if let Some(output) = &value.output {
         descriptor(output)?;
-        if !matches!(output.media_type.as_str(), "image/png" | "video/mp4") {
+        if !super::artifacts::is_output_media_type(&output.media_type) {
             return Err(reject("durable output format is invalid"));
         }
     }

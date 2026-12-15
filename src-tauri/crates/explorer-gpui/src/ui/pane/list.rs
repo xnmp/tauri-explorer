@@ -682,9 +682,9 @@ impl PaneView {
                     count,
                     ..
                 } => Some(
-                    slot.child(self.list_lineage_group_row(
-                        key, *depth, *expanded, label, *count, tk, cx,
-                    ))
+                    slot.child(
+                        self.list_lineage_group_row(key, *depth, *expanded, label, *count, tk, cx),
+                    )
                     .into_any_element(),
                 ),
                 PeekRow::Entry { .. } => None,
@@ -965,9 +965,7 @@ impl PaneView {
                         label,
                         count,
                         ..
-                    } => self.list_lineage_group_row(
-                        key, *depth, *expanded, label, *count, tk, cx,
-                    ),
+                    } => self.list_lineage_group_row(key, *depth, *expanded, label, *count, tk, cx),
                 };
                 Some(
                     div()

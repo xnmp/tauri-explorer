@@ -672,7 +672,10 @@ fn the_ai_column_lines_up_under_its_header(cx: &mut TestAppContext) {
             let header = find(
                 cx,
                 &fx,
-                SharedString::from(format!("col-cell-{}", explorer_gpui::ui::pane::COLUMN_COUNT)),
+                SharedString::from(format!(
+                    "col-cell-{}",
+                    explorer_gpui::ui::pane::COLUMN_COUNT
+                )),
             )
             .expect("the AI column's header cell");
             let scale = zoom / 100.;

@@ -302,7 +302,13 @@ impl MenuModel {
                     .lineage
                     .offered()
                     .iter()
-                    .map(|p| (p.id.clone(), p.title.clone(), pane.state.lineage.is_shown(&p.id)))
+                    .map(|p| {
+                        (
+                            p.id.clone(),
+                            p.title.clone(),
+                            pane.state.lineage.is_shown(&p.id),
+                        )
+                    })
                     .collect()
             },
         }
@@ -417,8 +423,11 @@ pub fn file_menu_entries(
         ];
         for (id, title, shown) in &model.lineage_providers {
             out.push(Item(
-                MenuItem::new(format!("Show {title}"), MenuCommand::ToggleLineage(id.clone()))
-                    .checked(*shown),
+                MenuItem::new(
+                    format!("Show {title}"),
+                    MenuCommand::ToggleLineage(id.clone()),
+                )
+                .checked(*shown),
             ));
         }
         out

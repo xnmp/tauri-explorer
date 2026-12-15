@@ -1131,7 +1131,10 @@ impl PaneState {
     /// shows. Remembered membership survives a capability of "none".
     fn rebuild_tree(&mut self) {
         let filtered = !self.effective_filter().trim().is_empty();
-        let grouped = match (&self.listing, self.capability != PeekCapability::None && !filtered) {
+        let grouped = match (
+            &self.listing,
+            self.capability != PeekCapability::None && !filtered,
+        ) {
             (Some(listing), true)
                 if listing.path_wire() == self.path() && self.lineage.current().is_some() =>
             {

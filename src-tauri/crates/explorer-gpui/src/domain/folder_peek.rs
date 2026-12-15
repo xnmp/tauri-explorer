@@ -426,7 +426,15 @@ pub fn flatten<I: Clone>(
     filtered: bool,
     level: impl FnMut(&str) -> Option<Level<I>>,
 ) -> PeekRows<I> {
-    flatten_with_lineage(root, root_children, expanded, capability, filtered, None, level)
+    flatten_with_lineage(
+        root,
+        root_children,
+        expanded,
+        capability,
+        filtered,
+        None,
+        level,
+    )
 }
 
 /// [`flatten`] composed with an optional [`GroupedLineage`] projection (#1431).
@@ -527,8 +535,8 @@ pub fn flatten_with_lineage<I: Clone>(
                 if !seen.insert(key.clone()) {
                     continue;
                 }
-                let is_open =
-                    can_peek_at(capability, depth) && (expanded.contains(&key) || expanded.contains(&id));
+                let is_open = can_peek_at(capability, depth)
+                    && (expanded.contains(&key) || expanded.contains(&id));
                 let count = members.len();
                 rows.push(PeekRow::LineageGroup {
                     id: id.clone(),
@@ -586,11 +594,10 @@ pub fn flatten_with_lineage<I: Clone>(
                 } else {
                     None
                 };
-                let can_peek = can_peek_at(capability, depth)
-                    && (child.is_dir || lineage_kids.is_some());
+                let can_peek =
+                    can_peek_at(capability, depth) && (child.is_dir || lineage_kids.is_some());
                 let is_open = can_peek
-                    && (expanded.contains(&key)
-                        || (depth == 0 && expanded.contains(&child.path)));
+                    && (expanded.contains(&key) || (depth == 0 && expanded.contains(&child.path)));
                 entry_rows.push(rows.len());
                 rows.push(PeekRow::Entry {
                     item: child.item,
@@ -616,8 +623,7 @@ pub fn flatten_with_lineage<I: Clone>(
                         start_row: rows.len(),
                         end_row: rows.len(),
                     });
-                    let mut child_items =
-                        Vec::with_capacity(kids.groups.len() + kids.direct.len());
+                    let mut child_items = Vec::with_capacity(kids.groups.len() + kids.direct.len());
                     for g in &kids.groups {
                         child_items.push(FrameItem::Group {
                             id: g.id.clone(),

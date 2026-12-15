@@ -529,11 +529,13 @@ pub fn build_model<I>(
                                     open_header: false,
                                 });
                             }
-                            PeekRow::LineageGroup { .. } | PeekRow::State { .. } => items.push(TopItem {
-                                kind: ItemKind::State(row),
-                                card: None,
-                                open_header: false,
-                            }),
+                            PeekRow::LineageGroup { .. } | PeekRow::State { .. } => {
+                                items.push(TopItem {
+                                    kind: ItemKind::State(row),
+                                    card: None,
+                                    open_header: false,
+                                })
+                            }
                         }
                     }
                     flows.push(FlowGroup {

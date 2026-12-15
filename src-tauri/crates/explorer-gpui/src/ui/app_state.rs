@@ -201,6 +201,8 @@ pub struct AppState {
     pub report_token: crate::ui::report::TokenSource,
     /// Where the shell writes its log files (`OpenLogs`, `help.openLogs`).
     pub log_dir: Option<PathBuf>,
+    /// Recent slow directory-load records from this session (#1022), capped at 20.
+    pub slow_loads: Vec<explorer_platform::load_diagnostics::StoredRecord>,
     /// The crash the notice handed to Report Issue.
     pub attached_crash: Option<crate::ui::report::AttachedCrash>,
     /// An entry drag in flight, as other windows may receive it
@@ -657,6 +659,7 @@ impl AppState {
             report_clipboard: crate::ui::report::no_clipboard(),
             report_token: crate::ui::report::no_token(),
             log_dir: None,
+            slow_loads: Vec::new(),
             attached_crash: None,
             workspaces: Default::default(),
             window_order: Vec::new(),
@@ -1372,6 +1375,48 @@ impl AppState {
     pub fn update_report(cx: &mut App, f: impl FnOnce(&mut crate::model::user_report::Drafts)) {
         f(&mut cx.global_mut::<AppState>().report);
         crate::ui::report::persist_draft(cx);
+    }
+
+    /// Records a slow directory-load diagnostic (#1022): keeps an in-memory
+    /// ring of 20 (monotonically replacing pending with settled for the same
+    /// trace ID) and forwards to `explorer_platform::load_diagnostics` when
+    /// `log_dir` is configured.
+    pub fn record_slow_load(
+        cx: &mut App,
+        record: explorer_platform::load_diagnostics::FrontendRecord,
+    ) {
+        const MAX_IN_MEMORY: usize = 20;
+        let state = cx.global_mut::<AppState>();
+        let stored = explorer_platform::load_diagnostics::StoredRecord {
+            schema: 1,
+            source: explorer_platform::load_diagnostics::Source::Frontend,
+            record: record.clone(),
+            native: None,
+            blocker: None,
+            filesystem: None,
+            app_version: crate::ui::about::VERSION.to_string(),
+            os: std::env::consts::OS.to_string(),
+        };
+        if let Some(existing) = state
+            .slow_loads
+            .iter_mut()
+            .find(|entry| entry.record.id == record.id)
+        {
+            if existing.record.outcome == "pending" || record.outcome != "pending" {
+                *existing = stored;
+            }
+        } else {
+            state.slow_loads.push(stored);
+            if state.slow_loads.len() > MAX_IN_MEMORY {
+                state.slow_loads.remove(0);
+            }
+        }
+        if let Some(dir) = state.log_dir.clone() {
+            let _ = explorer_platform::load_diagnostics::record_slow_load(
+                move || Ok(dir.join("slow-loads")),
+                record,
+            );
+        }
     }
 
     /// Mutates the settings and persists the change to `settings.json`.

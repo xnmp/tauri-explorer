@@ -90,6 +90,126 @@ enum LoadOrigin {
     Watcher,
 }
 
+impl LoadOrigin {
+    fn reason(self) -> &'static str {
+        match self {
+            LoadOrigin::Navigate => "navigate",
+            LoadOrigin::History => "history",
+            LoadOrigin::Reload => "refresh",
+            LoadOrigin::Watcher => "watcher",
+        }
+    }
+}
+
+/// Phase timer for one directory load's slow-load diagnostic (#1022).
+struct LoadWatch {
+    id: String,
+    path: String,
+    reason: &'static str,
+    started_at_ms: f64,
+    started_mono: std::time::Instant,
+    phases: Vec<explorer_platform::load_diagnostics::FrontendPhase>,
+    active: Option<(&'static str, std::time::Instant)>,
+    recorded_pending: bool,
+    settled: bool,
+}
+
+impl LoadWatch {
+    fn start(
+        ticket: u64,
+        path: String,
+        reason: &'static str,
+        initial_phase: &'static str,
+        now: std::time::Instant,
+    ) -> Self {
+        let started_at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as f64)
+            .unwrap_or(0.0);
+        let id = explorer_platform::load_diagnostics::report::format_trace_id(
+            started_at_ms as u64,
+            &format!("t{ticket}"),
+        );
+        Self {
+            id,
+            path,
+            reason,
+            started_at_ms,
+            started_mono: now,
+            phases: Vec::new(),
+            active: Some((initial_phase, now)),
+            recorded_pending: false,
+            settled: false,
+        }
+    }
+
+    fn enter(&mut self, phase: &'static str, now: std::time::Instant) {
+        if let Some((prev, start)) = self.active.take() {
+            self.phases
+                .push(explorer_platform::load_diagnostics::FrontendPhase {
+                    phase: prev.into(),
+                    start_ms: start
+                        .saturating_duration_since(self.started_mono)
+                        .as_secs_f64()
+                        * 1000.0,
+                    duration_ms: now.saturating_duration_since(start).as_secs_f64() * 1000.0,
+                    pending: false,
+                });
+        }
+        self.active = Some((phase, now));
+    }
+
+    fn snapshot(
+        &self,
+        now: std::time::Instant,
+        spinner_visible: bool,
+        outcome: &str,
+        entries: Option<u64>,
+    ) -> explorer_platform::load_diagnostics::FrontendRecord {
+        let elapsed_ms = now
+            .saturating_duration_since(self.started_mono)
+            .as_secs_f64()
+            * 1000.0;
+        let is_pending = outcome == "pending";
+        let mut phases = self.phases.clone();
+        let pending_phase = if let Some((phase, start)) = self.active {
+            phases.push(explorer_platform::load_diagnostics::FrontendPhase {
+                phase: phase.into(),
+                start_ms: start
+                    .saturating_duration_since(self.started_mono)
+                    .as_secs_f64()
+                    * 1000.0,
+                duration_ms: now.saturating_duration_since(start).as_secs_f64() * 1000.0,
+                pending: is_pending,
+            });
+            is_pending.then(|| phase.to_string())
+        } else {
+            None
+        };
+        explorer_platform::load_diagnostics::FrontendRecord {
+            id: self.id.clone(),
+            path: self.path.clone(),
+            requested_path: None,
+            pane: None,
+            reason: self.reason.into(),
+            spinner_visible,
+            started_at: self.started_at_ms,
+            captured_at: self.started_at_ms + elapsed_ms,
+            elapsed_ms,
+            threshold_ms: explorer_platform::load_diagnostics::report::SLOW_LOAD_THRESHOLD_MS
+                as f64,
+            outcome: outcome.into(),
+            pending_phase,
+            phases,
+            queued_behind: None,
+            entries,
+            drive_kind: None,
+            since_boot_ms: None,
+            others_in_flight: Vec::new(),
+        }
+    }
+}
+
 /// Details columns (`detail-columns.ts`), in the WebView's default set and
 /// order. Length, Resolution and Date opened read their values lazily as
 /// rows draw (`ui::resolutions`, `ui::opened`).
@@ -573,6 +693,8 @@ pub struct PaneView {
     /// while this pane has focus and the ring shows ([`FocusRing`]).
     ring_row: Option<String>,
     load_task: Option<Task<()>>,
+    /// Slow-load watchdog for the in-flight `load_task` (#1022).
+    slow_load: Option<(Task<()>, Rc<RefCell<LoadWatch>>)>,
     /// While another folder is read, the old one stays drawn; after
     /// `LOADING_DELAY` the loading message replaces it (`.1`, set by the
     /// wake-up `.0`), as `FileList.svelte`'s `showLoadingSpinner`.
@@ -861,6 +983,7 @@ impl PaneView {
             entered_toast: None,
             ring_row: None,
             load_task: None,
+            slow_load: None,
             loading_reveal: (None, false),
             status_shown: Cell::new(None),
             cadence: (String::new(), Cadence::default()),
@@ -990,8 +1113,22 @@ impl PaneView {
         self.load(request, LoadOrigin::Navigate, cx);
     }
 
+    fn supersede_slow_load(&mut self, cx: &mut Context<Self>) {
+        if let Some((_timer, watch)) = self.slow_load.take() {
+            let mut w = watch.borrow_mut();
+            if w.recorded_pending && !w.settled {
+                w.settled = true;
+                let now = cx.background_executor().now();
+                let record = w.snapshot(now, self.loading_reveal.1, "superseded", None);
+                drop(w);
+                AppState::record_slow_load(cx, record);
+            }
+        }
+    }
+
     fn load(&mut self, request: LoadRequest, origin: LoadOrigin, cx: &mut Context<Self>) {
         self.loaded = true;
+        self.supersede_slow_load(cx);
         // Preview watches the platform refused are asked for again.
         self.preview_watches.listing_reloaded();
         // A band belongs to the folder it was drawn over.
@@ -1101,10 +1238,47 @@ impl PaneView {
         };
         // A later load replaces this task: a registration still running for
         // it is dropped when it lands, its guard with it.
+        let initial_phase = if registration.is_some() {
+            "watch-ready"
+        } else {
+            "native"
+        };
+        let watch = Rc::new(RefCell::new(LoadWatch::start(
+            ticket,
+            path.clone(),
+            origin.reason(),
+            initial_phase,
+            executor.now(),
+        )));
+        let threshold = Duration::from_millis(
+            explorer_platform::load_diagnostics::report::SLOW_LOAD_THRESHOLD_MS,
+        );
+        let watch_for_timer = watch.clone();
+        let watchdog = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(threshold).await;
+            this.update(cx, |this, cx| {
+                let mut w = watch_for_timer.borrow_mut();
+                if w.settled {
+                    return;
+                }
+                w.recorded_pending = true;
+                let now = cx.background_executor().now();
+                let record = w.snapshot(now, this.loading_reveal.1, "pending", None);
+                drop(w);
+                AppState::record_slow_load(cx, record);
+            })
+            .ok();
+        });
+        self.slow_load = Some((watchdog, watch.clone()));
         self.load_task = Some(cx.spawn(async move |this, cx| {
             if let Some(registration) = registration {
                 let watched = registration.await;
-                let listening = this.update(cx, |this, cx| this.listen(&path, watched, cx));
+                let listening = this.update(cx, |this, cx| {
+                    watch
+                        .borrow_mut()
+                        .enter("native", cx.background_executor().now());
+                    this.listen(&path, watched, cx)
+                });
                 if listening.is_err() {
                     return;
                 }
@@ -1118,6 +1292,27 @@ impl PaneView {
             }
             this.update(cx, |this, cx| {
                 let now = cx.background_executor().now();
+                {
+                    let mut w = watch.borrow_mut();
+                    if !w.settled {
+                        w.settled = true;
+                        let elapsed = now.saturating_duration_since(w.started_mono);
+                        if w.recorded_pending || elapsed >= threshold {
+                            let outcome = if result.is_ok() { "ok" } else { "error" };
+                            let entries = result.as_ref().ok().map(|a| a.len() as u64);
+                            let record = w.snapshot(now, this.loading_reveal.1, outcome, entries);
+                            drop(w);
+                            AppState::record_slow_load(cx, record);
+                        }
+                    }
+                }
+                if this
+                    .slow_load
+                    .as_ref()
+                    .is_some_and(|(_, current)| Rc::ptr_eq(current, &watch))
+                {
+                    this.slow_load = None;
+                }
                 if let Some(delay) = this.cadence.1.finish(ticket, now) {
                     this.schedule_refresh(delay, cx);
                 }
@@ -3757,7 +3952,15 @@ impl PaneView {
             .state
             .tree()
             .and_then(|t| t.entry_row(pos))
-            .is_some_and(|r| matches!(r, PeekRow::Entry { lineage_child: true, .. }));
+            .is_some_and(|r| {
+                matches!(
+                    r,
+                    PeekRow::Entry {
+                        lineage_child: true,
+                        ..
+                    }
+                )
+            });
         let name = if lineage_child {
             lineage_labels
                 .as_ref()
@@ -4544,13 +4747,13 @@ impl PaneView {
         NameDeco {
             indent: depth as f32 * geometry.indent,
             slot: geometry.slot,
-            caret: carets.then(|| can_peek.then(|| self.caret(toggle_key, expanded, geometry, tk, cx))),
+            caret: carets
+                .then(|| can_peek.then(|| self.caret(toggle_key, expanded, geometry, tk, cx))),
             bold: expanded,
             trailing: (!carets && can_peek && !editing)
                 .then(|| {
-                    if crate::domain::entry_lineage::row_shows_peek_toggle(
-                        carets, is_dir, can_peek,
-                    ) {
+                    if crate::domain::entry_lineage::row_shows_peek_toggle(carets, is_dir, can_peek)
+                    {
                         Some(self.caret(toggle_key, expanded, geometry, tk, cx))
                     } else if self.peek.hovered.as_deref() == Some(path) {
                         Some(self.open_action(path, geometry.open_margin, tk, cx))

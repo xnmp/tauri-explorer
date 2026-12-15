@@ -55,14 +55,13 @@ impl EntryLineagePort for PlatformEntryLineage {
     }
 
     fn query(&self, package_id: &str, directory: &str) -> Result<EntryLineage, String> {
-        let value = futures::executor::block_on(
-            explorer_platform::installed_plugins::query_entry_lineage(
+        let value =
+            futures::executor::block_on(explorer_platform::installed_plugins::query_entry_lineage(
                 "main".into(),
                 package_id.to_owned(),
                 directory.to_owned(),
-            ),
-        )
-        .map_err(|error| error.to_string())?;
+            ))
+            .map_err(|error| error.to_string())?;
         serde_json::from_value(value).map_err(|error| format!("Invalid entry lineage: {error}"))
     }
 }
@@ -199,7 +198,11 @@ impl PaneLineage {
     }
 
     /// Projects the active lineage onto `listing`.
-    pub fn projection(&mut self, listing: &[ListingItem], windows: bool) -> Option<LineageProjection> {
+    pub fn projection(
+        &mut self,
+        listing: &[ListingItem],
+        windows: bool,
+    ) -> Option<LineageProjection> {
         let lineage = self.current()?.clone();
         let proj = project_lineage(listing, &lineage, windows);
         if matches!(proj, LineageProjection::Flat(FlatReason::Cycle)) {

@@ -126,9 +126,7 @@ impl Fixture {
 }
 
 #[gpui_kit::test]
-async fn lineage_groups_edits_labels_children_and_toggles_from_view_menu(
-    cx: &mut TestAppContext,
-) {
+async fn lineage_groups_edits_labels_children_and_toggles_from_view_menu(cx: &mut TestAppContext) {
     let fx = open_fixture(
         cx,
         &["a.png", "b.png", "c.png", "m.png"],
@@ -170,11 +168,20 @@ async fn lineage_groups_edits_labels_children_and_toggles_from_view_menu(
 
     // Grouping is active: only roots a.png and b.png sit at depth 0, and Prompt column shows.
     let texts = fx.texts(cx);
-    assert!(texts.iter().any(|t| t == "PROMPT"), "Prompt column header should show: {texts:?}");
+    assert!(
+        texts.iter().any(|t| t == "PROMPT"),
+        "Prompt column header should show: {texts:?}"
+    );
     assert!(texts.iter().any(|t| t == "a.png"));
     assert!(texts.iter().any(|t| t == "b.png"));
-    assert!(!texts.iter().any(|t| t == "c.png"), "grouped child c.png should sit under a.png");
-    assert!(!texts.iter().any(|t| t == "m.png"), "merge child m.png should sit under group");
+    assert!(
+        !texts.iter().any(|t| t == "c.png"),
+        "grouped child c.png should sit under a.png"
+    );
+    assert!(
+        !texts.iter().any(|t| t == "m.png"),
+        "merge child m.png should sit under group"
+    );
 
     // Expand a.png: direct child shows its title label ("Dramatic edit") + Prompt cell ("make it dramatic"),
     // and multi-parent group row ("with b.png (1)") appears.
@@ -185,9 +192,18 @@ async fn lineage_groups_edits_labels_children_and_toggles_from_view_menu(
         cx.notify();
     });
     let texts = fx.texts(cx);
-    assert!(texts.iter().any(|t| t == "Dramatic edit"), "child should display title label: {texts:?}");
-    assert!(texts.iter().any(|t| t == "make it dramatic"), "Prompt column should display prompt: {texts:?}");
-    assert!(texts.iter().any(|t| t == "with b.png (1)"), "co-parent group should show: {texts:?}");
+    assert!(
+        texts.iter().any(|t| t == "Dramatic edit"),
+        "child should display title label: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t == "make it dramatic"),
+        "Prompt column should display prompt: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t == "with b.png (1)"),
+        "co-parent group should show: {texts:?}"
+    );
 
     // Expanding the co-parent group reveals the merge child m.png.
     let group_key = format!("{a_path}\0group:{a_path}|{}", s(&fx.root.join("b.png")));
@@ -196,7 +212,10 @@ async fn lineage_groups_edits_labels_children_and_toggles_from_view_menu(
         cx.notify();
     });
     let texts = fx.texts(cx);
-    assert!(texts.iter().any(|t| t == "m.png"), "expanding co-parent group should show m.png: {texts:?}");
+    assert!(
+        texts.iter().any(|t| t == "m.png"),
+        "expanding co-parent group should show m.png: {texts:?}"
+    );
 
     // RM-35: View section of background menu offers "Show Traces" checked.
     let entries = cx.update(|cx| {
@@ -221,8 +240,14 @@ async fn lineage_groups_edits_labels_children_and_toggles_from_view_menu(
     });
     cx.run_until_parked();
     let texts = fx.texts(cx);
-    assert!(texts.iter().any(|t| t == "c.png"), "turning off Show Traces should flatten c.png");
-    assert!(texts.iter().any(|t| t == "m.png"), "turning off Show Traces should flatten m.png");
+    assert!(
+        texts.iter().any(|t| t == "c.png"),
+        "turning off Show Traces should flatten c.png"
+    );
+    assert!(
+        texts.iter().any(|t| t == "m.png"),
+        "turning off Show Traces should flatten m.png"
+    );
 }
 
 #[gpui_kit::test]
@@ -249,7 +274,9 @@ async fn list_view_and_caretless_mode_render_lineage_peeks_and_late_reveal(
         let mut parents = BTreeMap::new();
         parents.insert(
             b_path.clone(),
-            vec![LineageParent::Entry { path: a_path.clone() }],
+            vec![LineageParent::Entry {
+                path: a_path.clone(),
+            }],
         );
         p.state.apply_lineage(
             &s(&fx.root),
@@ -265,6 +292,9 @@ async fn list_view_and_caretless_mode_render_lineage_peeks_and_late_reveal(
     let texts = fx.texts(cx);
     // Late reveal opened a.png automatically so b.png stayed visible in List view!
     assert!(texts.iter().any(|t| t == "a.png"));
-    assert!(texts.iter().any(|t| t == "b.png"), "late reveal should open parent chain: {texts:?}");
+    assert!(
+        texts.iter().any(|t| t == "b.png"),
+        "late reveal should open parent chain: {texts:?}"
+    );
     assert_eq!(fx.lineage.call_count(), 1);
 }

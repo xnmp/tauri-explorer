@@ -251,10 +251,12 @@ pub struct ReportView {
     /// The attachment error under the buttons (`role="alert"`).
     error: Option<String>,
     include_crash: bool,
+    include_slow_loads: bool,
     /// Opt-in sections ticked this open (all off on every open).
     ticked: Vec<DiagnosticKind>,
     /// "Show what will be sent" expanded, per section.
     shown: Vec<DiagnosticKind>,
+    slow_loads: Vec<explorer_platform::load_diagnostics::StoredRecord>,
     recent_errors: String,
     recent_actions: String,
     /// The clipboard holds a report attachment (probed on open).
@@ -266,6 +268,7 @@ pub struct ReportView {
     thumb_tasks: HashMap<u64, Task<()>>,
     scroll: ScrollHandle,
     _errors: Task<()>,
+    _slow_loads: Option<Task<()>>,
     _probe: Task<()>,
     _token: Task<()>,
 }
@@ -351,6 +354,37 @@ impl ReportView {
             .ok();
         });
         let recent_actions = (AppState::get(cx).recent_actions)();
+        let slow_loads = AppState::get(cx).slow_loads.clone();
+        let slow_loads_task = AppState::get(cx).log_dir.clone().map(|dir| {
+            cx.spawn(async move |this, cx| {
+                let disk = crate::model::platform::spawn(
+                    explorer_platform::load_diagnostics::recent_slow_loads(
+                        dir.join("slow-loads"),
+                        None,
+                    ),
+                )
+                .await;
+                this.update(cx, |this, cx| {
+                    for entry in disk {
+                        if let Some(existing) = this
+                            .slow_loads
+                            .iter_mut()
+                            .find(|cur| cur.record.id == entry.record.id)
+                        {
+                            if existing.record.outcome == "pending"
+                                || entry.record.outcome != "pending"
+                            {
+                                *existing = entry;
+                            }
+                        } else {
+                            this.slow_loads.push(entry);
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+        });
         cx.on_release(|this: &mut Self, cx| {
             let ready: Vec<Arc<RenderImage>> = this
                 .thumbs
@@ -384,8 +418,10 @@ impl ReportView {
             _subs: subs,
             error: None,
             include_crash: true,
+            include_slow_loads: true,
             ticked: Vec::new(),
             shown: Vec::new(),
+            slow_loads,
             recent_errors: String::new(),
             recent_actions,
             clipboard_available: false,
@@ -394,6 +430,7 @@ impl ReportView {
             thumb_tasks: HashMap::new(),
             scroll,
             _errors: errors,
+            _slow_loads: slow_loads_task,
             _probe: probe,
             _token: token,
         }
@@ -532,6 +569,34 @@ impl ReportView {
         } else {
             budget
         };
+        let slow_budget = rules::section_budget(after_crash);
+        let slow_loads = if text.kind == Kind::Bug && slow_budget >= rules::MIN_DIAGNOSTIC_UNITS {
+            use explorer_platform::load_diagnostics::report::{
+                fit_slow_loads_for_report, select_reportable_slow_loads, MAX_REPORTED_SLOW_LOADS,
+                REPORTABLE_SLOW_LOAD_MAX_AGE_MS,
+            };
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as f64)
+                .unwrap_or(0.0);
+            let reportable = select_reportable_slow_loads(
+                &self.slow_loads,
+                now_ms,
+                REPORTABLE_SLOW_LOAD_MAX_AGE_MS,
+                MAX_REPORTED_SLOW_LOADS,
+            );
+            fit_slow_loads_for_report(&reportable, slow_budget)
+        } else {
+            explorer_platform::load_diagnostics::report::FittedSlowLoadReport {
+                text: String::new(),
+                included: 0,
+            }
+        };
+        let after_slow = if !slow_loads.text.is_empty() && self.include_slow_loads {
+            rules::budget_after(after_crash, &slow_loads.text)
+        } else {
+            after_crash
+        };
         let candidates = if text.kind == Kind::Bug {
             vec![
                 (DiagnosticKind::RecentErrors, self.recent_errors.clone()),
@@ -540,8 +605,12 @@ impl ReportView {
         } else {
             Vec::new()
         };
-        let plan = rules::plan_opt_in(&candidates, &self.ticked, after_crash);
-        Diagnostics { crash, plan }
+        let plan = rules::plan_opt_in(&candidates, &self.ticked, after_slow);
+        Diagnostics {
+            crash,
+            slow_loads,
+            plan,
+        }
     }
 
     /// Submit: takes the draft, closes the dialog and sends it in the
@@ -555,6 +624,12 @@ impl ReportView {
         let crash_offered = !diagnostics.crash.is_empty();
         if crash_offered && self.include_crash {
             sections.push((DiagnosticKind::CrashReport, diagnostics.crash.clone()));
+        }
+        if !diagnostics.slow_loads.text.is_empty() && self.include_slow_loads {
+            sections.push((
+                DiagnosticKind::SlowLoads,
+                diagnostics.slow_loads.text.clone(),
+            ));
         }
         sections.extend(
             diagnostics
@@ -727,6 +802,7 @@ enum Field {
 
 struct Diagnostics {
     crash: String,
+    slow_loads: explorer_platform::load_diagnostics::report::FittedSlowLoadReport,
     plan: Vec<rules::Planned>,
 }
 
@@ -1365,6 +1441,36 @@ impl Render for ReportView {
                     ));
                 }
             }
+            if !diagnostics.slow_loads.text.is_empty() {
+                let count = diagnostics.slow_loads.included;
+                let toggle_label = if count == 1 {
+                    "Include 1 recent slow folder load".to_string()
+                } else {
+                    format!("Include {count} recent slow folder loads")
+                };
+                let toggle = checkbox(
+                    "report-include-slow-loads",
+                    self.include_slow_loads,
+                    &toggle_label,
+                    &tk,
+                )
+                .test_support()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.include_slow_loads = !this.include_slow_loads;
+                    cx.notify();
+                }))
+                .into_any_element();
+                let about = "Recorded on this computer in the last 24 hours when a folder took more than 5 seconds to load: which step was slow, timings, entry counts and filesystem type. They include full folder paths (the slow folder, folders loading alongside or ahead of it, and mount points), which will be public in the issue. File names are not included.".to_string();
+                body = body.child(self.section(
+                    DiagnosticKind::SlowLoads,
+                    "report-section-slow-loads",
+                    toggle,
+                    about,
+                    diagnostics.slow_loads.text.clone(),
+                    &tk,
+                    cx,
+                ));
+            }
             for planned in diagnostics.plan.iter().filter(|p| p.offered) {
                 let kind = planned.section.kind;
                 let on = self.ticked.contains(&kind);
@@ -1399,6 +1505,7 @@ impl Render for ReportView {
                 ));
             }
             let includes = (!diagnostics.crash.is_empty() && self.include_crash)
+                || (!diagnostics.slow_loads.text.is_empty() && self.include_slow_loads)
                 || diagnostics.plan.iter().any(|p| p.included);
             let route_notice = rules::route_notice(self.token_state, attachments.len());
             let disclosure = format!(

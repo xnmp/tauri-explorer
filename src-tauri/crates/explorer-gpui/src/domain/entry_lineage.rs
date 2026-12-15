@@ -196,7 +196,10 @@ impl GroupedLineage {
                         })
                         .collect();
                     co_keys.sort();
-                    chain.insert(0, safe(&format!("group:{parent_path}|{}", co_keys.join("|"))));
+                    chain.insert(
+                        0,
+                        safe(&format!("group:{parent_path}|{}", co_keys.join("|"))),
+                    );
                 }
             }
             chain.insert(0, parent_path.clone());
@@ -385,7 +388,10 @@ pub fn project_lineage(
         let child_idx = by_key[child_key];
         for parent_key in &edges[child_key] {
             if set.len() == 1 {
-                direct.entry(parent_key.clone()).or_default().push(child_idx);
+                direct
+                    .entry(parent_key.clone())
+                    .or_default()
+                    .push(child_idx);
                 continue;
             }
             let co_parents: Vec<LineageCoParent> = set
@@ -575,7 +581,14 @@ impl LineageLabels {
                 title.as_deref().unwrap_or("")
             )
             .to_lowercase();
-            by_key.insert(key, NormalizedLabel { prompt, title, lower });
+            by_key.insert(
+                key,
+                NormalizedLabel {
+                    prompt,
+                    title,
+                    lower,
+                },
+            );
         }
         Some(Self { windows, by_key })
     }
@@ -599,7 +612,10 @@ impl LineageLabels {
 
     /// Name-filter match on prompt or title (`query` already lowercased).
     pub fn matches(&self, path: &str, query: &str) -> bool {
-        !query.is_empty() && self.find(path).is_some_and(|item| item.lower.contains(query))
+        !query.is_empty()
+            && self
+                .find(path)
+                .is_some_and(|item| item.lower.contains(query))
     }
 }
 

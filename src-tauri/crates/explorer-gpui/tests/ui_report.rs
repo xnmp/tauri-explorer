@@ -1846,3 +1846,177 @@ fn image_attachments_render_thumbnails_and_videos_keep_their_placeholder(cx: &mu
         "removed image leaves only the video"
     );
 }
+
+/// #1022 (`LB:slow-load-diagnostics`, mirrors `e2e/slow-load-diagnostics.spec.ts`):
+/// a folder load stuck past 5 s is recorded while still pending, offered in
+/// Report Issue checked by default with a verbatim preview naming the slow
+/// phase, and attached to the submission.
+#[gpui_kit::test]
+fn slow_load_stuck_past_5s_produces_diagnostic_naming_the_slow_phase(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        Options {
+            window: (1200., 1600.),
+            ..Default::default()
+        },
+    );
+    let docs = fx.root.join("Documents");
+    fs::create_dir(&docs).unwrap();
+    let docs_wire = explorer_gpui::domain::wire::to_wire(&docs);
+
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().listing_latency = Duration::from_secs(30);
+    });
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    pane.update(cx, |p, cx| p.navigate(&docs_wire, cx));
+    cx.executor().advance_clock(Duration::from_millis(5100));
+    settle(cx, &fx);
+
+    let recorded = cx.read(|cx| AppState::get(cx).slow_loads.clone());
+    assert_eq!(recorded.len(), 1, "pending slow load recorded at 5 s");
+    assert_eq!(recorded[0].record.outcome, "pending");
+    assert_eq!(recorded[0].record.path, docs_wire);
+
+    open(cx, &fx);
+    let visible = texts(cx, &fx);
+    assert!(
+        visible
+            .iter()
+            .any(|t| t.contains("Include 1 recent slow folder load")),
+        "expected slow-load toggle in dialog, got: {visible:?}"
+    );
+    assert!(
+        visible
+            .iter()
+            .any(|t| t.contains("which will be public in the issue")),
+        "expected public-path disclosure"
+    );
+    assert!(
+        visible
+            .iter()
+            .any(|t| t.contains("File names are not included")),
+        "expected file-names privacy note"
+    );
+
+    click(cx, &fx, "report-section-slow-loads-show");
+    let visible = texts(cx, &fx);
+    assert!(
+        visible
+            .iter()
+            .any(|t| t.contains(&format!("1. {docs_wire}"))
+                && t.contains("still pending when captured")
+                && t.contains("stuck in: native \u{2014} native listing command")),
+        "expected slow-load preview naming stuck native phase, got: {visible:?}"
+    );
+
+    fill(cx, &fx, Field::Title, "Folder never loads");
+    click(cx, &fx, "report-submit");
+    let submissions = sent(&fx);
+    assert_eq!(submissions.len(), 1);
+    let diags = submissions[0]
+        .diagnostics
+        .as_ref()
+        .expect("slow-load diagnostics attached");
+    assert_eq!(diags.len(), 1);
+    assert_eq!(
+        diags[0].kind,
+        explorer_platform::user_report::DiagnosticKind::SlowLoads
+    );
+    assert!(diags[0].text.contains(&docs_wire));
+    assert!(diags[0].text.contains("stuck in: native"));
+}
+
+/// #1022 (mirrors `e2e/slow-load-diagnostics.spec.ts` test 2): a slow load that
+/// settles after 5 s replaces its pending record with `ok`, and unchecking the
+/// section keeps diagnostics out of the submitted report.
+#[gpui_kit::test]
+fn unchecking_slow_load_diagnostics_keeps_them_out_of_report(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        Options {
+            window: (1200., 1600.),
+            ..Default::default()
+        },
+    );
+    let pics = fx.root.join("Pictures");
+    fs::create_dir(&pics).unwrap();
+    let pics_wire = explorer_gpui::domain::wire::to_wire(&pics);
+
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().listing_latency = Duration::from_millis(5600);
+    });
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    pane.update(cx, |p, cx| p.navigate(&pics_wire, cx));
+
+    cx.executor().advance_clock(Duration::from_millis(5100));
+    settle(cx, &fx);
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).slow_loads[0].record.outcome.clone()),
+        "pending"
+    );
+
+    cx.executor().advance_clock(Duration::from_millis(600));
+    settle(cx, &fx);
+    let recorded = cx.read(|cx| AppState::get(cx).slow_loads.clone());
+    assert_eq!(
+        recorded.len(),
+        1,
+        "settled load replaces pending record in place"
+    );
+    assert_eq!(recorded[0].record.outcome, "ok");
+
+    open(cx, &fx);
+    click(cx, &fx, "report-section-slow-loads-show");
+    let visible = texts(cx, &fx);
+    assert!(
+        visible
+            .iter()
+            .any(|t| t.contains(&pics_wire) && t.contains("\u{00B7} ok \u{00B7}")),
+        "expected settled ok preview, got: {visible:?}"
+    );
+
+    click(cx, &fx, "report-include-slow-loads");
+    fill(cx, &fx, Field::Title, "Unrelated bug");
+    click(cx, &fx, "report-submit");
+    let submissions = sent(&fx);
+    assert_eq!(submissions.len(), 1);
+    assert!(
+        submissions[0].diagnostics.is_none(),
+        "unchecking slow-load diagnostics keeps them out of the report"
+    );
+}
+
+/// #1022: navigating away from a load already captured as pending replaces it
+/// with a `superseded` outcome instead of leaving a stale pending record.
+#[gpui_kit::test]
+fn superseded_slow_load_replaces_pending_record(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let docs = fx.root.join("Documents");
+    let pics = fx.root.join("Pictures");
+    fs::create_dir(&docs).unwrap();
+    fs::create_dir(&pics).unwrap();
+    let docs_wire = explorer_gpui::domain::wire::to_wire(&docs);
+    let pics_wire = explorer_gpui::domain::wire::to_wire(&pics);
+
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().listing_latency = Duration::from_secs(30);
+    });
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    pane.update(cx, |p, cx| p.navigate(&docs_wire, cx));
+    cx.executor().advance_clock(Duration::from_millis(5100));
+    settle(cx, &fx);
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).slow_loads[0].record.outcome.clone()),
+        "pending"
+    );
+
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().listing_latency = Duration::ZERO;
+    });
+    pane.update(cx, |p, cx| p.navigate(&pics_wire, cx));
+    settle(cx, &fx);
+    let recorded = cx.read(|cx| AppState::get(cx).slow_loads.clone());
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].record.path, docs_wire);
+    assert_eq!(recorded[0].record.outcome, "superseded");
+}

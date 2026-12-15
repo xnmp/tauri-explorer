@@ -238,7 +238,7 @@ impl Tree {
     pub fn row(&self, pos: usize) -> Option<RowRef<'_>> {
         match self.entry_row(pos)? {
             PeekRow::Entry { item, .. } => self.arenas.get(item.level as usize)?.row(item.idx),
-            PeekRow::State { .. } => None,
+            PeekRow::LineageGroup { .. } | PeekRow::State { .. } => None,
         }
     }
 
@@ -347,6 +347,35 @@ pub fn build_tree_in(
     now: Instant,
     hidden: ManuallyHidden<'_>,
 ) -> Tree {
+    build_tree_in_with_lineage(
+        root,
+        root_order,
+        session,
+        folders,
+        capability,
+        sort,
+        show_hidden,
+        filter,
+        now,
+        hidden,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_tree_in_with_lineage(
+    root: &PaneModel,
+    root_order: Option<&[u32]>,
+    session: &PeekSession,
+    folders: &FolderListings,
+    capability: PeekCapability,
+    sort: SortSpec,
+    show_hidden: bool,
+    filter: &str,
+    now: Instant,
+    hidden: ManuallyHidden<'_>,
+    lineage: Option<&crate::domain::entry_lineage::GroupedLineage>,
+) -> Tree {
     let root_path = root.path_wire().to_string();
     let filtered = !filter.trim().is_empty();
     let keeps = match (filtered, session.filter_listings(&root_path)) {
@@ -403,12 +432,13 @@ pub fn build_tree_in(
     let mut arenas = vec![Arc::clone(root.arena())];
     let root_children = children(root.arena(), 0, &root_order);
     let mut level_ids: HashMap<String, u32> = HashMap::new();
-    let rows = folder_peek::flatten(
+    let rows = folder_peek::flatten_with_lineage(
         &root_path,
         root_children,
         &session.open_folders(),
         capability,
         filtered,
+        (!filtered).then_some(lineage).flatten(),
         |path| {
             Some(match folders.level(path)? {
                 folders::Level::Loaded(arena) => {
@@ -431,7 +461,7 @@ pub fn build_tree_in(
         .iter()
         .filter_map(|r| match r {
             PeekRow::Entry { path, entry, .. } => Some((path.clone(), *entry)),
-            PeekRow::State { .. } => None,
+            PeekRow::LineageGroup { .. } | PeekRow::State { .. } => None,
         })
         .collect();
     Tree {
@@ -582,6 +612,7 @@ mod tests {
             .iter()
             .map(|r| match r {
                 PeekRow::Entry { path, .. } => path.clone(),
+                PeekRow::LineageGroup { label, .. } => format!("<{label}>"),
                 PeekRow::State { message, .. } => format!("[{message}]"),
             })
             .collect()

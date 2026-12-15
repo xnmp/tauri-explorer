@@ -266,6 +266,10 @@ pub struct PaneState {
     type_ahead_at: Option<Instant>,
     /// Folder Peek: the expanded set, peek listings and their memory.
     pub peek: PeekSession,
+    /// Declarative entry lineage providers, user toggles, and loaded graph (#1431).
+    pub lineage: crate::model::entry_lineage::PaneLineage,
+    /// Path explicitly revealed while waiting for lineage grouping (#1443).
+    pub revealed_path: Option<String>,
     /// Bumped by every navigation: spring delays armed before it are void.
     pub spring_epoch: u64,
     capability: PeekCapability,
@@ -319,6 +323,8 @@ impl PaneState {
             type_ahead: String::new(),
             type_ahead_at: None,
             peek: PeekSession::default(),
+            lineage: crate::model::entry_lineage::PaneLineage::default(),
+            revealed_path: None,
             spring_epoch: 0,
             capability: PeekCapability::None,
             tree: None,
@@ -1115,7 +1121,7 @@ impl PaneState {
         match &self.tree {
             Some(tree) => match tree.rows.rows.get(*tree.rows.entry_rows.get(pos)?)? {
                 PeekRow::Entry { set, .. } => Some(*set),
-                PeekRow::State { .. } => None,
+                PeekRow::LineageGroup { .. } | PeekRow::State { .. } => None,
             },
             None => (pos < self.len()).then(|| (pos + 1, self.len())),
         }
@@ -1124,17 +1130,62 @@ impl PaneState {
     /// Re-projects the peek tree and drops selected rows it no longer
     /// shows. Remembered membership survives a capability of "none".
     fn rebuild_tree(&mut self) {
+        let filtered = !self.effective_filter().trim().is_empty();
+        let grouped = match (&self.listing, self.capability != PeekCapability::None && !filtered) {
+            (Some(listing), true)
+                if listing.path_wire() == self.path() && self.lineage.current().is_some() =>
+            {
+                let order = self
+                    .shown
+                    .as_deref()
+                    .or(self.meta_order.as_deref())
+                    .unwrap_or(listing.visible_order());
+                let items: Vec<crate::domain::entry_lineage::ListingItem> = order
+                    .iter()
+                    .filter_map(|&idx| {
+                        let row = listing.arena().row(idx)?;
+                        Some(crate::domain::entry_lineage::ListingItem {
+                            path: row.path_wire(),
+                            name: crate::domain::wire::display(&row.name_wire()),
+                            is_dir: row.is_dir(),
+                        })
+                    })
+                    .collect();
+                match self.lineage.projection(&items, cfg!(windows)) {
+                    Some(crate::domain::entry_lineage::LineageProjection::Grouped(g)) => Some(*g),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        // Late-reveal race (#1443): if the revealed file sat at depth 0 before
+        // grouping arrived, open its reveal chain so grouping never hides it.
+        if let (Some(grouped), Some(revealed)) = (grouped.as_ref(), self.revealed_path.as_deref()) {
+            let was_depth_zero = self
+                .tree
+                .as_ref()
+                .and_then(|t| t.position_of(revealed).map(|p| t.depth(p) == 0))
+                .unwrap_or(true);
+            if let Some(chain) =
+                crate::model::entry_lineage::late_reveal_chain(revealed, was_depth_zero, grouped)
+            {
+                for key in chain {
+                    self.peek.expanded.open(&key);
+                }
+            }
+        }
         let active = self.capability != PeekCapability::None
-            && (!self.peek.expanded.is_empty()
+            && (grouped.is_some()
+                || !self.peek.expanded.is_empty()
                 || !self.peek.spring.open.is_empty()
-                || !self.effective_filter().trim().is_empty());
+                || filtered);
         self.tree = match (&self.listing, active) {
             (Some(listing), true) if listing.path_wire() == self.path() => {
                 let manual = &self.manual_hidden;
                 let hidden = |folder: &str, name: &str| {
                     !self.show_manually_hidden && manual.is_hidden(folder, name)
                 };
-                Some(peek::build_tree_in(
+                Some(peek::build_tree_in_with_lineage(
                     listing,
                     self.shown.as_deref().or(self.meta_order.as_deref()),
                     &self.peek,
@@ -1145,6 +1196,7 @@ impl PaneState {
                     &self.effective_filter(),
                     self.peek_now,
                     &hidden,
+                    grouped.as_ref(),
                 ))
             }
             _ => None,
@@ -1153,6 +1205,38 @@ impl PaneState {
         selection.retain_listed(&RowsView(self));
         selection.lift_to_listed(&RowsView(self));
         self.selection = selection;
+    }
+
+    pub fn lineage_labels(&self) -> Option<crate::domain::entry_lineage::LineageLabels> {
+        self.lineage.labels(cfg!(windows))
+    }
+
+    pub fn set_lineage_providers(
+        &mut self,
+        providers: Vec<crate::model::entry_lineage::EntryLineageProvider>,
+    ) {
+        self.lineage.set_providers(providers);
+        self.rebuild_tree();
+    }
+
+    pub fn apply_lineage(
+        &mut self,
+        directory: &str,
+        provider_id: &str,
+        lineage: crate::domain::entry_lineage::EntryLineage,
+    ) -> bool {
+        if self.lineage.apply_loaded(directory, provider_id, lineage) {
+            self.rebuild_tree();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn toggle_lineage_provider(&mut self, id: &str) -> bool {
+        let shown = self.lineage.toggle_provider(id);
+        self.rebuild_tree();
+        shown
     }
 
     /// Opens or closes the peek of `path`. Closing moves a cursor inside it
@@ -1308,7 +1392,7 @@ impl PaneState {
                     depth: *depth,
                     is_dir: *is_dir,
                 }),
-                PeekRow::State { .. } => None,
+                PeekRow::LineageGroup { .. } | PeekRow::State { .. } => None,
             },
             None => {
                 let row = self.row(pos)?;

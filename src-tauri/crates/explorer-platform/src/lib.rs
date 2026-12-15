@@ -91,6 +91,7 @@ pub(crate) mod recovery_actor;
 pub mod report_redaction;
 pub mod search;
 pub mod search_cache;
+pub mod service_endpoints;
 pub mod service_state;
 pub mod session_marker;
 pub mod settings;

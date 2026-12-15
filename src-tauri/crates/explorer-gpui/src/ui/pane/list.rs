@@ -665,20 +665,30 @@ impl PaneView {
                 slot.child(self.render_list_create_row(true, tk, cx))
                     .into_any_element(),
             ),
-            ItemKind::State(row) => {
-                let PeekRow::State {
+            ItemKind::State(row) => match tree.rows.rows.get(*row)? {
+                PeekRow::State {
                     parent,
                     depth,
                     message,
-                } = tree.rows.rows.get(*row)?
-                else {
-                    return None;
-                };
-                Some(
+                } => Some(
                     slot.child(self.list_state_row(parent, *depth, message, carets, tk, cx))
                         .into_any_element(),
-                )
-            }
+                ),
+                PeekRow::LineageGroup {
+                    key,
+                    depth,
+                    expanded,
+                    label,
+                    count,
+                    ..
+                } => Some(
+                    slot.child(self.list_lineage_group_row(
+                        key, *depth, *expanded, label, *count, tk, cx,
+                    ))
+                    .into_any_element(),
+                ),
+                PeekRow::Entry { .. } => None,
+            },
             ItemKind::More { path, count, .. } => {
                 // A spill's last slot: everything across columns (#1365).
                 let target = path.clone();
@@ -948,6 +958,16 @@ impl PaneView {
                         depth,
                         message,
                     } => self.list_state_row(parent, *depth, message, carets, tk, cx),
+                    PeekRow::LineageGroup {
+                        key,
+                        depth,
+                        expanded,
+                        label,
+                        count,
+                        ..
+                    } => self.list_lineage_group_row(
+                        key, *depth, *expanded, label, *count, tk, cx,
+                    ),
                 };
                 Some(
                     div()
@@ -1063,6 +1083,49 @@ impl PaneView {
             .child(message.clone().test_text(message));
         let row = self.claim_press(row, cx);
         probe(self.drop_into(row, parent.to_string(), cx)).into_any_element()
+    }
+
+    /// A multi-parent lineage group row ("with B", #1431) inside List view.
+    #[allow(clippy::too_many_arguments)]
+    fn list_lineage_group_row(
+        &self,
+        key: &str,
+        depth: usize,
+        expanded: bool,
+        label: &str,
+        count: usize,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let pad = 11.0 + depth as f32 * folder_peek::LIST_INDENT;
+        let toggle_key = key.to_string();
+        let text = format!("{label} ({count})");
+        let metrics = self.state.row_metrics;
+        let row = div()
+            .id(SharedString::from(format!("lineage-group-{key}")))
+            .test_support()
+            .role(Role::TreeItem)
+            .aria_label(text.clone())
+            .aria_level(depth + 1)
+            .aria_expanded(expanded)
+            .aria_selected(false)
+            .w_full()
+            .h(tk.px(metrics.list_entry))
+            .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
+            .flex()
+            .items_center()
+            .gap(tk.px(4.0))
+            .pl(tk.px(pad))
+            .cursor_pointer()
+            .text_size(tk.text_px(13.))
+            .text_color(tk.c(|t| t.text_secondary))
+            .overflow_hidden()
+            .child(self.caret(key, expanded, CaretGeometry::LIST, tk, cx))
+            .child(text.clone().test_text(text))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.toggle_peek(&toggle_key, cx);
+            }));
+        probe(row).into_any_element()
     }
 }
 

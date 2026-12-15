@@ -132,6 +132,8 @@ pub enum MenuCommand {
     RunWithSubmenu(CommandId, Vec<MenuEntry<MenuCommand>>),
     SetListColumns(usize),
     SetTileSize(ThumbnailSize),
+    /// Toggles an `entryLineage` provider ("Show <title>", RM-35) in this pane.
+    ToggleLineage(String),
     /// Dispatches this action from the menu, through the element that
     /// hosts it (the sidebar, the Recycle Bin), not to the list's focus.
     Dispatch(Dispatch),
@@ -169,6 +171,11 @@ impl std::fmt::Debug for Dispatch {
 #[action(namespace = explorer, no_json)]
 pub struct RunPlugin(pub String);
 
+/// Toggles a declarative `entryLineage` provider ("Show <title>", RM-35).
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct ToggleLineageProvider(pub String);
+
 /// Which list of an open menu a row belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Which {
@@ -205,6 +212,7 @@ impl MenuCommand {
             MenuCommand::RunWithSubmenu(id, _) => Box::new(Run::menu(*id)),
             MenuCommand::SetListColumns(n) => Box::new(SetListColumns(*n)),
             MenuCommand::SetTileSize(size) => Box::new(SetFolderTileSize(*size)),
+            MenuCommand::ToggleLineage(id) => Box::new(ToggleLineageProvider(id.clone())),
             MenuCommand::Dispatch(d) => d.0.boxed_clone(),
         }
     }
@@ -232,6 +240,8 @@ pub struct MenuModel {
     /// In the Recycle Bin: whether every selected item knows where it came
     /// from (Restore is offered); `None` elsewhere.
     pub bin_restorable: Option<bool>,
+    /// Offered `entryLineage` providers for this folder: `(id, title, shown)` (RM-35).
+    pub lineage_providers: Vec<(String, String, bool)>,
 }
 
 impl MenuModel {
@@ -285,6 +295,16 @@ impl MenuModel {
                     .iter()
                     .all(|e| e.original_path.is_some())
             }),
+            lineage_providers: if in_bin {
+                Vec::new()
+            } else {
+                pane.state
+                    .lineage
+                    .offered()
+                    .iter()
+                    .map(|p| (p.id.clone(), p.title.clone(), pane.state.lineage.is_shown(&p.id)))
+                    .collect()
+            },
         }
     }
 }
@@ -382,7 +402,7 @@ pub fn file_menu_entries(
     };
     let selected = model.selected.as_slice();
     let view = || {
-        [
+        let mut out = vec![
             Label("View".into()),
             Item(
                 cmd("Details", CommandId::ViewDetails, "menu-details")
@@ -394,7 +414,14 @@ pub fn file_menu_entries(
                 cmd("Show hidden files", CommandId::ToggleHidden, "menu-eye")
                     .checked(model.show_hidden),
             ),
-        ]
+        ];
+        for (id, title, shown) in &model.lineage_providers {
+            out.push(Item(
+                MenuItem::new(format!("Show {title}"), MenuCommand::ToggleLineage(id.clone()))
+                    .checked(*shown),
+            ));
+        }
+        out
     };
     // The Recycle Bin (`ContextMenu.svelte` with `inTrash`) lists only the
     // Trash's own actions (`state/trash-location.ts`): for a selection
@@ -1666,6 +1693,7 @@ mod tests {
             list_columns: Some(0),
             tile_size: crate::domain::thumbnails::ThumbnailSize::Small,
             bin_restorable: None,
+            lineage_providers: Vec::new(),
         }
     }
 

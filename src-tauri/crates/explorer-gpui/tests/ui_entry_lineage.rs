@@ -1,0 +1,270 @@
+//! Headless UI tests for declarative entry lineage (`LB:lineage-peek`,
+//! `LB:lineage-prompt-labels`, `LB:list-peek-lineage`, `RM-35`, `L:1431`,
+//! `L:1443`, `L:1448`).
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use explorer_gpui::domain::entry_lineage::{EntryLineage, LineageParent, RawLineageLabel};
+use explorer_gpui::domain::menu::MenuEntry;
+use explorer_gpui::domain::navigation::ViewMode;
+use explorer_gpui::domain::settings::Settings;
+use explorer_gpui::model::config_watch::ManualConfigWatcher;
+use explorer_gpui::model::entry_lineage::{EntryLineageProvider, ManualEntryLineage};
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::menus::{file_menu_entries, MenuCommand, MenuModel, ToggleLineageProvider};
+use explorer_gpui::ui::pane::PaneView;
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, Point, TestAppContext,
+    WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    _dir: TempDir,
+    _config_dir: TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+    lineage: Arc<ManualEntryLineage>,
+}
+
+fn s(p: &Path) -> String {
+    explorer_gpui::domain::wire::to_wire(p)
+}
+
+fn provider() -> EntryLineageProvider {
+    EntryLineageProvider {
+        package_id: "xnmp.trace-explorer".into(),
+        id: "trace.lineage".into(),
+        title: "Traces".into(),
+        method: "entry_lineage".into(),
+    }
+}
+
+fn open_fixture(
+    cx: &mut TestAppContext,
+    files: &[&str],
+    build_lineage: impl FnOnce(&Path) -> EntryLineage,
+    configure: impl FnOnce(&mut Settings),
+) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    for name in files {
+        fs::write(root.join(name), "x").unwrap();
+    }
+    let start = s(&root);
+    let lineage = Arc::new(ManualEntryLineage::new(vec![provider()]));
+    lineage.set_response("xnmp.trace-explorer", &start, build_lineage(&root));
+    let config_dir = tempfile::tempdir().unwrap();
+    let config = fs::canonicalize(config_dir.path()).unwrap();
+    let watcher = ManualWatcher::default();
+    let config_watch = ManualConfigWatcher::default();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(Some(config.join("gpui-state.json")));
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(watcher.clone());
+        state.config_watcher = Rc::new(config_watch.clone());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        state.entry_lineage = Arc::clone(&lineage) as Arc<_>;
+        state.settings.folder_peek = true;
+        configure(&mut state.settings);
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1200.0), px(800.0)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    cx.update_window(handle, |_, w, _| w.activate_window())
+        .unwrap();
+    common::settle(cx, handle, 3);
+    Fixture {
+        _dir: dir,
+        _config_dir: config_dir,
+        root,
+        handle,
+        ws,
+        lineage,
+    }
+}
+
+impl Fixture {
+    fn pane(&self, cx: &mut TestAppContext) -> Entity<PaneView> {
+        self.ws.read_with(cx, |ws, _| ws.active_pane().clone())
+    }
+
+    fn texts(&self, cx: &mut TestAppContext) -> Vec<String> {
+        common::settle(cx, self.handle, 2);
+        cx.update_window(self.handle, |_, w, cx| {
+            w.render_frame(cx);
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap()
+    }
+}
+
+#[gpui_kit::test]
+async fn lineage_groups_edits_labels_children_and_toggles_from_view_menu(
+    cx: &mut TestAppContext,
+) {
+    let fx = open_fixture(
+        cx,
+        &["a.png", "b.png", "c.png", "m.png"],
+        |root| {
+            let mut parents = BTreeMap::new();
+            parents.insert(
+                s(&root.join("c.png")),
+                vec![LineageParent::Entry {
+                    path: s(&root.join("a.png")),
+                }],
+            );
+            parents.insert(
+                s(&root.join("m.png")),
+                vec![
+                    LineageParent::Entry {
+                        path: s(&root.join("a.png")),
+                    },
+                    LineageParent::Entry {
+                        path: s(&root.join("b.png")),
+                    },
+                ],
+            );
+            let mut labels = BTreeMap::new();
+            labels.insert(
+                s(&root.join("c.png")),
+                RawLineageLabel {
+                    prompt: Some("make it dramatic".into()),
+                    title: Some("Dramatic edit".into()),
+                },
+            );
+            EntryLineage {
+                revision: "1.abc".into(),
+                parents,
+                labels: Some(labels),
+            }
+        },
+        |_| {},
+    );
+
+    // Grouping is active: only roots a.png and b.png sit at depth 0, and Prompt column shows.
+    let texts = fx.texts(cx);
+    assert!(texts.iter().any(|t| t == "PROMPT"), "Prompt column header should show: {texts:?}");
+    assert!(texts.iter().any(|t| t == "a.png"));
+    assert!(texts.iter().any(|t| t == "b.png"));
+    assert!(!texts.iter().any(|t| t == "c.png"), "grouped child c.png should sit under a.png");
+    assert!(!texts.iter().any(|t| t == "m.png"), "merge child m.png should sit under group");
+
+    // Expand a.png: direct child shows its title label ("Dramatic edit") + Prompt cell ("make it dramatic"),
+    // and multi-parent group row ("with b.png (1)") appears.
+    let pane = fx.pane(cx);
+    let a_path = s(&fx.root.join("a.png"));
+    pane.update(cx, |p, cx| {
+        p.state.toggle_peek(&a_path);
+        cx.notify();
+    });
+    let texts = fx.texts(cx);
+    assert!(texts.iter().any(|t| t == "Dramatic edit"), "child should display title label: {texts:?}");
+    assert!(texts.iter().any(|t| t == "make it dramatic"), "Prompt column should display prompt: {texts:?}");
+    assert!(texts.iter().any(|t| t == "with b.png (1)"), "co-parent group should show: {texts:?}");
+
+    // Expanding the co-parent group reveals the merge child m.png.
+    let group_key = format!("{a_path}\0group:{a_path}|{}", s(&fx.root.join("b.png")));
+    pane.update(cx, |p, cx| {
+        p.state.toggle_peek(&group_key);
+        cx.notify();
+    });
+    let texts = fx.texts(cx);
+    assert!(texts.iter().any(|t| t == "m.png"), "expanding co-parent group should show m.png: {texts:?}");
+
+    // RM-35: View section of background menu offers "Show Traces" checked.
+    let entries = cx.update(|cx| {
+        let mut model = MenuModel::of(pane.read(cx), cx);
+        model.selected.clear();
+        file_menu_entries(&model, |_| None)
+    });
+    let show_traces = entries.iter().find_map(|e| match e {
+        MenuEntry::Item(i) if i.label == "Show Traces" => Some(i),
+        _ => None,
+    });
+    let show_traces = show_traces.expect("Show Traces menu item");
+    assert_eq!(show_traces.checked, Some(true));
+    assert_eq!(
+        show_traces.command,
+        MenuCommand::ToggleLineage("trace.lineage".into())
+    );
+
+    // Toggling "Show Traces" off flattens the listing back to all 4 files.
+    let _ = cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_action(Box::new(ToggleLineageProvider("trace.lineage".into())), cx);
+    });
+    cx.run_until_parked();
+    let texts = fx.texts(cx);
+    assert!(texts.iter().any(|t| t == "c.png"), "turning off Show Traces should flatten c.png");
+    assert!(texts.iter().any(|t| t == "m.png"), "turning off Show Traces should flatten m.png");
+}
+
+#[gpui_kit::test]
+async fn list_view_and_caretless_mode_render_lineage_peeks_and_late_reveal(
+    cx: &mut TestAppContext,
+) {
+    let fx = open_fixture(
+        cx,
+        &["a.png", "b.png"],
+        |_root| EntryLineage::default(),
+        |s| {
+            s.folder_peek_carets = false;
+        },
+    );
+    let pane = fx.pane(cx);
+    let a_path = s(&fx.root.join("a.png"));
+    let b_path = s(&fx.root.join("b.png"));
+
+    // Simulate #1443 late-reveal race: user reveals b.png while lineage is still empty (depth 0),
+    // then lineage arrives grouping b.png under a.png.
+    pane.update(cx, |p, cx| {
+        p.state.set_view(ViewMode::List);
+        p.state.revealed_path = Some(b_path.clone());
+        let mut parents = BTreeMap::new();
+        parents.insert(
+            b_path.clone(),
+            vec![LineageParent::Entry { path: a_path.clone() }],
+        );
+        p.state.apply_lineage(
+            &s(&fx.root),
+            "trace.lineage",
+            EntryLineage {
+                revision: "2.late".into(),
+                parents,
+                labels: None,
+            },
+        );
+        cx.notify();
+    });
+    let texts = fx.texts(cx);
+    // Late reveal opened a.png automatically so b.png stayed visible in List view!
+    assert!(texts.iter().any(|t| t == "a.png"));
+    assert!(texts.iter().any(|t| t == "b.png"), "late reveal should open parent chain: {texts:?}");
+    assert_eq!(fx.lineage.call_count(), 1);
+}

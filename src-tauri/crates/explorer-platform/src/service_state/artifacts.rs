@@ -345,13 +345,23 @@ fn bounded(file: &mut File, limit: u64) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+fn is_mp4(bytes: &[u8]) -> bool {
+    if bytes.len() < 12 || &bytes[4..8] != b"ftyp" {
+        return false;
+    }
+    let size = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    size == 0 || size == 1 || (12..=bytes.len()).contains(&size)
+}
 pub(super) fn image(bytes: &[u8], output: bool) -> Result<(String, u32, u32)> {
+    if output && is_mp4(bytes) {
+        return Ok(("video/mp4".into(), 0, 0));
+    }
     let format = image::guess_format(bytes).map_err(|_| reject("unrecognized image format"))?;
     let media = match format {
         image::ImageFormat::Png => "image/png",
         image::ImageFormat::Jpeg if !output => "image/jpeg",
         image::ImageFormat::WebP if !output => "image/webp",
-        _ => return Err(reject("use PNG/JPEG/WebP inputs and PNG output")),
+        _ => return Err(reject("use PNG/JPEG/WebP inputs and PNG or MP4 output")),
     };
     let (w, h) = image::ImageReader::with_format(Cursor::new(bytes), format)
         .into_dimensions()
@@ -543,7 +553,11 @@ impl Store {
                 |r| r.get(0),
             )
             .map_err(sql)?;
-        match self.seal(provider, consumer, op, &handle, "image/png") {
+        let media = self
+            .original_output(&handle)
+            .map(|original| original.media_type)
+            .unwrap_or_else(|_| "image/png".into());
+        match self.seal(provider, consumer, op, &handle, &media) {
             Ok(output) => {
                 self.terminal(
                     provider,
@@ -1155,8 +1169,8 @@ impl Store {
         handle: &str,
         media: &str,
     ) -> Result<ArtifactDescriptor> {
-        if media != "image/png" {
-            return Err(reject("output must be PNG"));
+        if !matches!(media, "image/png" | "video/mp4") {
+            return Err(reject("output must be PNG or MP4"));
         }
         let a = self.verify_provider(provider, consumer, op)?;
         if !matches!(
@@ -1645,5 +1659,19 @@ impl Store {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod mp4_tests {
+    use super::image;
+
+    #[test]
+    fn mp4_is_accepted_as_output_and_rejected_as_input() {
+        let mp4 = b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom";
+        assert_eq!(image(mp4, true).unwrap(), ("video/mp4".to_string(), 0, 0));
+        assert!(image(mp4, false).is_err());
+        assert!(image(b"\x00\x00\x00\x08ftyp", true).is_err());
+        assert!(image(b"\x00\x00\x00\x99ftypisom\x00\x00\x02\x00", true).is_err());
     }
 }

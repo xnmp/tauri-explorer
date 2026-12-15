@@ -117,6 +117,9 @@ pub struct AppState {
     /// Opens a web or mail link from a previewed PDF: refuses until
     /// `ui::run` installs the platform's; tests record.
     pub pdf_links: crate::model::pdf::LinkOpener,
+    /// Declarative `entryLineage` provider port (#1431, #2185): empty in
+    /// tests, backed by `explorer_platform::installed_plugins` in `ui::run`.
+    pub entry_lineage: Arc<dyn crate::model::entry_lineage::EntryLineagePort>,
     /// Markdown formulas the helper typeset, per expression, shared by
     /// every preview (#1418: going back to a file typesets nothing).
     pub math: Arc<crate::ui::preview::math::MathCache>,
@@ -632,6 +635,7 @@ impl AppState {
             svg: Arc::default(),
             pdf_reader: crate::model::pdf::platform_reader(),
             pdf_links: crate::model::pdf::refusing_links(),
+            entry_lineage: Arc::new(crate::model::entry_lineage::EmptyEntryLineage),
             math: Arc::default(),
             decoded: Arc::default(),
             trash_revision: 0,

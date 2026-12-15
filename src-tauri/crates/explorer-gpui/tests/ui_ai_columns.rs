@@ -669,7 +669,12 @@ fn the_ai_column_lines_up_under_its_header(cx: &mut TestAppContext) {
             vcx.simulate_resize(gpui_kit::size(px(w), px(h)));
             fx.settle(cx);
             let context = format!("{w}x{h} at {zoom}%");
-            let header = find(cx, &fx, "col-cell-7").expect("the AI column's header cell");
+            let header = find(
+                cx,
+                &fx,
+                SharedString::from(format!("col-cell-{}", explorer_gpui::ui::pane::COLUMN_COUNT)),
+            )
+            .expect("the AI column's header cell");
             let scale = zoom / 100.;
             let mut checked = 0;
             for name in FILES.iter().chain(&DIRS) {

@@ -2,6 +2,27 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.40.0 — 2026-12-14
+
+### Added
+
+- Keybinding overrides are saved to `keybindings.json` in the config folder
+  instead of WebView storage, and reload when that file changes. Existing
+  overrides move over on first launch (#2176).
+- The command palette's recently used commands are kept in the shared history
+  store instead of WebView storage (#2178).
+
+### Fixed
+
+- Commit message boxes no longer show a horizontal scrollbar at interface
+  zoom levels other than 100% (#2172).
+
+### Internal
+
+- Signal handling and large-listing memory release moved into the shared
+  platform crate (#2168, #2170). GitHub pushes no longer deploy the website
+  (#2174).
+
 ## v0.39.0 — 2026-12-13
 
 ### Added

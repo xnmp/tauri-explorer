@@ -10,6 +10,7 @@ pub mod clipboard;
 pub mod config_watch;
 pub mod content_search;
 pub mod crash;
+pub mod entry_lineage;
 pub mod folders;
 pub mod git;
 pub mod git_graph;

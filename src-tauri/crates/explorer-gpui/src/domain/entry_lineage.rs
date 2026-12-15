@@ -1,0 +1,723 @@
+//! Entry lineage grouping and prompt labels (#1431, #1448, #1449): a provider
+//! supplies "file X was made from P, Q" (and optional prompt/title labels) for
+//! a folder's files; the host owns the grouping, so it is identical for every
+//! provider. Pure: no GPUI, no IO.
+//!
+//! Ported from `src/lib/domain/entry-lineage.ts`, `src/lib/domain/lineage-labels.ts`,
+//! and the occurrence/toggle helpers in `src/lib/domain/folder-peek-flat.ts`.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+/// NUL never occurs in a path or a lineage group id, so the final segment of an
+/// occurrence key is always the occurrence's own path (or group id).
+pub const OCCURRENCE_SEPARATOR: char = '\0';
+
+/// Builds a lineage occurrence key beneath `parent_key`.
+pub fn occurrence_key(parent_key: &str, id: &str) -> String {
+    format!("{parent_key}{OCCURRENCE_SEPARATOR}{id}")
+}
+
+/// The path (or lineage group id) an occurrence key names.
+pub fn occurrence_path(key: &str) -> &str {
+    key.rsplit_once(OCCURRENCE_SEPARATOR)
+        .map_or(key, |(_, tail)| tail)
+}
+
+/// Caret-less peek leaves a lineage parent (a file whose edits Show traces
+/// groups under it, #1431) with no way to open by pointer: its row click stays
+/// selection and preview, and the Open action is folder-only. Such a row gets a
+/// trailing toggle (#1448).
+pub fn row_shows_peek_toggle(carets_shown: bool, is_dir: bool, can_peek: bool) -> bool {
+    !carets_shown && !is_dir && can_peek
+}
+
+/// A file's lineage parent, as a provider supplies it over the declarative
+/// `entryLineage` JSON contract.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum LineageParent {
+    Entry {
+        path: String,
+    },
+    External {
+        key: String,
+        #[serde(default)]
+        label: String,
+        #[serde(
+            rename = "thumbnailPath",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        thumbnail_path: Option<String>,
+    },
+}
+
+/// Optional per-file prompt text supplied by a provider (#1449).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawLineageLabel {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+/// Wire payload returned by a plugin's declared `entryLineage` backend method.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntryLineage {
+    #[serde(default)]
+    pub revision: String,
+    #[serde(default)]
+    pub parents: BTreeMap<String, Vec<LineageParent>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<BTreeMap<String, RawLineageLabel>>,
+}
+
+/// A listing item as seen by [`project_lineage`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListingItem {
+    pub path: String,
+    pub name: String,
+    pub is_dir: bool,
+}
+
+/// A parent a group shares with the peeked file, after validation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LineageCoParent {
+    Entry {
+        path: String,
+        name: String,
+    },
+    External {
+        key: String,
+        label: String,
+        thumbnail_path: Option<String>,
+    },
+}
+
+/// The children `parent` shares with other parents `S \ parent`: one group row
+/// per distinct parent set `S`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineageGroup {
+    /// Expanded-state id: `group:<P>|<sorted S\P keys>`. Never contains NUL.
+    pub id: String,
+    /// The peeked file `P`.
+    pub parent: String,
+    /// `S \ P` in parent-set order.
+    pub co_parents: Vec<LineageCoParent>,
+    /// `"with B"`, `"with B, C"`, or `"with B, C +2"` past three names.
+    pub label: String,
+    /// The first co-parent's thumbnail source, if it has one.
+    pub thumbnail_path: Option<String>,
+    /// Member indices into the caller's `listing`, in the pane's sort order.
+    pub members: Vec<usize>,
+}
+
+/// Direct and grouped lineage children of a listed file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineageChildren {
+    /// Sorted by label, then id.
+    pub groups: Vec<LineageGroup>,
+    /// Indices into the caller's `listing` for children made from `P` alone.
+    pub direct: Vec<usize>,
+}
+
+/// Why [`project_lineage`] turned grouping off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlatReason {
+    Cycle,
+    Empty,
+}
+
+/// Validated lineage grouping over a pane's visible depth-0 listing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LineageProjection {
+    Grouped(Box<GroupedLineage>),
+    Flat(FlatReason),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupedLineage {
+    windows: bool,
+    /// Depth-0 indices into `listing`: files without a present parent plus
+    /// ordinary files/folders, in the pane's sort order.
+    pub roots: Vec<usize>,
+    children: HashMap<String, LineageChildren>,
+    /// Child path key → present entry parents' path keys (in input order).
+    edges: HashMap<String, Vec<String>>,
+    /// Child path key → validated parent set `S`.
+    sets: HashMap<String, Vec<LineageCoParent>>,
+    /// Path key → canonical listing path.
+    path_by_key: HashMap<String, String>,
+    /// Path key → listing index.
+    order: HashMap<String, usize>,
+}
+
+impl GroupedLineage {
+    /// Lineage children of a listed file, by its path; absent for a file without any.
+    pub fn children(&self, path: &str) -> Option<&LineageChildren> {
+        let key = path_key(path, self.windows)?;
+        self.children.get(&key)
+    }
+
+    /// Whether `path` has at least one lineage child (direct or grouped).
+    pub fn has_children(&self, path: &str) -> bool {
+        self.children(path).is_some()
+    }
+
+    /// The peeks to open to show `path` once: each ancestor file (root first),
+    /// and the group id it sits in under that ancestor. Empty for a root.
+    pub fn reveal_chain(&self, path: &str) -> Vec<String> {
+        let mut chain = Vec::new();
+        let mut visited = HashSet::new();
+        let Some(mut key) = path_key(path, self.windows) else {
+            return chain;
+        };
+        while let Some(parents) = self.edges.get(&key) {
+            if !visited.insert(key.clone()) {
+                break;
+            }
+            let Some(parent_key) = parents.first() else {
+                break;
+            };
+            let Some(parent_path) = self.path_by_key.get(parent_key) else {
+                break;
+            };
+            if let Some(set) = self.sets.get(&key) {
+                if set.len() > 1 {
+                    let mut co_keys: Vec<String> = set
+                        .iter()
+                        .filter_map(|item| {
+                            let k = co_parent_key(item, self.windows)?;
+                            (k != *parent_key).then_some(k)
+                        })
+                        .collect();
+                    co_keys.sort();
+                    chain.insert(0, safe(&format!("group:{parent_path}|{}", co_keys.join("|"))));
+                }
+            }
+            chain.insert(0, parent_path.clone());
+            key = parent_key.clone();
+        }
+        chain
+    }
+
+    /// Every lineage descendant of `paths` (excluding `paths`), in listing order.
+    pub fn descendants<'a>(&self, paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+        let mut stack: Vec<String> = paths
+            .into_iter()
+            .filter_map(|path| path_key(path, self.windows))
+            .collect();
+        let origin: HashSet<String> = stack.iter().cloned().collect();
+        let mut found: HashSet<String> = HashSet::new();
+        while let Some(key) = stack.pop() {
+            let Some(of) = self.children.get(&key) else {
+                continue;
+            };
+            let member_indices = of
+                .groups
+                .iter()
+                .flat_map(|group| group.members.iter().copied())
+                .chain(of.direct.iter().copied());
+            for idx in member_indices {
+                if let Some((child_key, _)) = self.order.iter().find(|(_, &o)| o == idx) {
+                    if !origin.contains(child_key) && found.insert(child_key.clone()) {
+                        stack.push(child_key.clone());
+                    }
+                }
+            }
+        }
+        let mut ordered: Vec<String> = found.into_iter().collect();
+        ordered.sort_by_key(|key| self.order.get(key).copied().unwrap_or(usize::MAX));
+        ordered
+            .into_iter()
+            .filter_map(|key| self.path_by_key.get(&key).cloned())
+            .collect()
+    }
+}
+
+const EXTERNAL_MARKER: &str = " ↗";
+
+fn external_key(key: &str) -> String {
+    format!("external:{key}")
+}
+
+fn safe(text: &str) -> String {
+    text.replace('\0', "")
+}
+
+fn path_key(path: &str, windows: bool) -> Option<String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let normalized = if windows {
+        trimmed.replace('\\', "/").to_lowercase()
+    } else {
+        trimmed.to_owned()
+    };
+    let stripped = normalized.trim_end_matches('/');
+    Some(if stripped.is_empty() {
+        "/".to_owned()
+    } else {
+        stripped.to_owned()
+    })
+}
+
+fn co_parent_key(parent: &LineageCoParent, windows: bool) -> Option<String> {
+    match parent {
+        LineageCoParent::Entry { path, .. } => path_key(path, windows),
+        LineageCoParent::External { key, .. } => Some(external_key(key)),
+    }
+}
+
+fn co_parent_name(parent: &LineageCoParent) -> String {
+    match parent {
+        LineageCoParent::Entry { name, .. } => name.clone(),
+        LineageCoParent::External { label, .. } => format!("{label}{EXTERNAL_MARKER}"),
+    }
+}
+
+/// `"with B"`, `"with B, C"`, or `"with B, C +2"` past three names.
+pub fn lineage_group_label(names: &[String]) -> String {
+    if names.len() <= 3 {
+        format!("with {}", names.join(", "))
+    } else {
+        format!("with {} +{}", names[..2].join(", "), names.len() - 2)
+    }
+}
+
+/// Validates a provider's graph against the visible depth-0 `listing` and
+/// groups it. Returns `Flat(Cycle)` if the graph contains a cycle and
+/// `Flat(Empty)` when no present edge exists.
+pub fn project_lineage(
+    listing: &[ListingItem],
+    lineage: &EntryLineage,
+    windows: bool,
+) -> LineageProjection {
+    let mut by_key: HashMap<String, usize> = HashMap::new();
+    let mut path_by_key: HashMap<String, String> = HashMap::new();
+    for (index, item) in listing.iter().enumerate() {
+        if let Some(key) = path_key(&item.path, windows) {
+            by_key.entry(key.clone()).or_insert_with(|| {
+                path_by_key.insert(key, item.path.clone());
+                index
+            });
+        }
+    }
+
+    let mut sets: HashMap<String, Vec<LineageCoParent>> = HashMap::new();
+    let mut edges: HashMap<String, Vec<String>> = HashMap::new();
+    for (child_path, parents) in &lineage.parents {
+        let Some(child_key) = path_key(child_path, windows) else {
+            continue;
+        };
+        if !by_key.contains_key(&child_key) {
+            continue;
+        }
+        let mut seen = HashSet::new();
+        let mut set = Vec::new();
+        let mut entry_parents = Vec::new();
+        for parent in parents {
+            match parent {
+                LineageParent::Entry { path } => {
+                    let Some(key) = path_key(path, windows) else {
+                        continue;
+                    };
+                    let Some(&idx) = by_key.get(&key) else {
+                        continue;
+                    };
+                    let item = &listing[idx];
+                    if item.is_dir || key == child_key || !seen.insert(key.clone()) {
+                        continue;
+                    }
+                    entry_parents.push(key);
+                    set.push(LineageCoParent::Entry {
+                        path: item.path.clone(),
+                        name: item.name.clone(),
+                    });
+                }
+                LineageParent::External {
+                    key,
+                    label,
+                    thumbnail_path,
+                } => {
+                    if key.is_empty() {
+                        continue;
+                    }
+                    let ext_key = external_key(key);
+                    if !seen.insert(ext_key) {
+                        continue;
+                    }
+                    set.push(LineageCoParent::External {
+                        key: key.clone(),
+                        label: if label.is_empty() {
+                            key.clone()
+                        } else {
+                            label.clone()
+                        },
+                        thumbnail_path: thumbnail_path.clone(),
+                    });
+                }
+            }
+        }
+        if entry_parents.is_empty() {
+            continue;
+        }
+        sets.insert(child_key.clone(), set);
+        edges.insert(child_key, entry_parents);
+    }
+
+    if edges.is_empty() {
+        return LineageProjection::Flat(FlatReason::Empty);
+    }
+    if has_cycle(&edges) {
+        return LineageProjection::Flat(FlatReason::Cycle);
+    }
+
+    type GroupBucket = (Vec<LineageCoParent>, Vec<usize>);
+    let mut direct: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut groups: HashMap<String, HashMap<String, GroupBucket>> = HashMap::new();
+    for (child_key, set) in &sets {
+        let child_idx = by_key[child_key];
+        for parent_key in &edges[child_key] {
+            if set.len() == 1 {
+                direct.entry(parent_key.clone()).or_default().push(child_idx);
+                continue;
+            }
+            let co_parents: Vec<LineageCoParent> = set
+                .iter()
+                .filter(|parent| co_parent_key(parent, windows).as_deref() != Some(parent_key))
+                .cloned()
+                .collect();
+            let mut co_keys: Vec<String> = co_parents
+                .iter()
+                .filter_map(|parent| co_parent_key(parent, windows))
+                .collect();
+            co_keys.sort();
+            let parent_path = &path_by_key[parent_key];
+            let id = safe(&format!("group:{parent_path}|{}", co_keys.join("|")));
+            let for_parent = groups.entry(parent_key.clone()).or_default();
+            for_parent
+                .entry(id)
+                .or_insert_with(|| (co_parents, Vec::new()))
+                .1
+                .push(child_idx);
+        }
+    }
+
+    let mut parent_keys: HashSet<String> = HashSet::new();
+    parent_keys.extend(direct.keys().cloned());
+    parent_keys.extend(groups.keys().cloned());
+
+    let mut children = HashMap::new();
+    for parent_key in parent_keys {
+        let parent_path = path_by_key[&parent_key].clone();
+        let mut parent_groups: Vec<LineageGroup> = groups
+            .remove(&parent_key)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, (co_parents, mut members))| {
+                members.sort_unstable();
+                let thumbnail_path = co_parents.first().and_then(|first| match first {
+                    LineageCoParent::Entry { path, .. } => Some(path.clone()),
+                    LineageCoParent::External { thumbnail_path, .. } => thumbnail_path.clone(),
+                });
+                let names: Vec<String> = co_parents.iter().map(co_parent_name).collect();
+                LineageGroup {
+                    id,
+                    parent: parent_path.clone(),
+                    co_parents,
+                    label: lineage_group_label(&names),
+                    thumbnail_path,
+                    members,
+                }
+            })
+            .collect();
+        parent_groups.sort_by(|a, b| {
+            a.label
+                .to_lowercase()
+                .cmp(&b.label.to_lowercase())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let mut direct_members = direct.remove(&parent_key).unwrap_or_default();
+        direct_members.sort_unstable();
+        children.insert(
+            parent_key,
+            LineageChildren {
+                groups: parent_groups,
+                direct: direct_members,
+            },
+        );
+    }
+
+    let roots = listing
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| {
+            path_key(&item.path, windows).is_none_or(|key| !edges.contains_key(&key))
+        })
+        .map(|(idx, _)| idx)
+        .collect();
+
+    LineageProjection::Grouped(Box::new(GroupedLineage {
+        windows,
+        roots,
+        children,
+        edges,
+        sets,
+        path_by_key,
+        order: by_key,
+    }))
+}
+
+/// Kahn's algorithm over `child -> parents` edges.
+fn has_cycle(edges: &HashMap<String, Vec<String>>) -> bool {
+    let mut pending: HashMap<&str, usize> = HashMap::new();
+    let mut dependents: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (child, parents) in edges {
+        pending.insert(child.as_str(), parents.len());
+        for parent in parents {
+            pending
+                .entry(parent.as_str())
+                .or_insert_with(|| edges.get(parent).map_or(0, Vec::len));
+            dependents
+                .entry(parent.as_str())
+                .or_default()
+                .push(child.as_str());
+        }
+    }
+    let mut ready: Vec<&str> = pending
+        .iter()
+        .filter_map(|(&key, &count)| (count == 0).then_some(key))
+        .collect();
+    let mut done = 0usize;
+    while let Some(key) = ready.pop() {
+        done += 1;
+        if let Some(children) = dependents.get(key) {
+            for &child in children {
+                let left = pending.get_mut(child).expect("child");
+                *left -= 1;
+                if *left == 0 {
+                    ready.push(child);
+                }
+            }
+        }
+    }
+    done != pending.len()
+}
+
+// ---------------------------------------------------------------------------
+// Lineage prompt labels (#1449)
+// ---------------------------------------------------------------------------
+
+pub const LINEAGE_PROMPT_MAX: usize = 2000;
+pub const LINEAGE_TITLE_MAX: usize = 200;
+
+/// One display line: collapsed whitespace, bounded, or `None` when empty.
+pub fn lineage_text(value: &str, max_chars: usize) -> Option<String> {
+    let collapsed: String = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let mut chars = collapsed.chars();
+    let prefix: String = chars.by_ref().take(max_chars.saturating_sub(1)).collect();
+    if chars.next().is_none() || chars.next().is_none() {
+        return Some(collapsed);
+    }
+    Some(format!("{}…", prefix.trim_end()))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct NormalizedLabel {
+    prompt: Option<String>,
+    title: Option<String>,
+    lower: String,
+}
+
+/// Validated provider labels, keyed by the platform's path rules.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineageLabels {
+    windows: bool,
+    by_key: HashMap<String, NormalizedLabel>,
+}
+
+impl LineageLabels {
+    /// Normalizes a provider's optional `labels` map. Returns `None` when the
+    /// provider sent no `labels` field (feature detection: no Prompt column).
+    pub fn normalize(
+        raw: Option<&BTreeMap<String, RawLineageLabel>>,
+        windows: bool,
+    ) -> Option<Self> {
+        let raw = raw?;
+        let mut by_key = HashMap::new();
+        for (path, value) in raw {
+            let Some(key) = path_key(path, windows) else {
+                continue;
+            };
+            let prompt = value
+                .prompt
+                .as_deref()
+                .and_then(|text| lineage_text(text, LINEAGE_PROMPT_MAX));
+            let title = value
+                .title
+                .as_deref()
+                .and_then(|text| lineage_text(text, LINEAGE_TITLE_MAX));
+            if prompt.is_none() && title.is_none() {
+                continue;
+            }
+            let lower = format!(
+                "{}\n{}",
+                prompt.as_deref().unwrap_or(""),
+                title.as_deref().unwrap_or("")
+            )
+            .to_lowercase();
+            by_key.insert(key, NormalizedLabel { prompt, title, lower });
+        }
+        Some(Self { windows, by_key })
+    }
+
+    fn find(&self, path: &str) -> Option<&NormalizedLabel> {
+        let key = path_key(path, self.windows)?;
+        self.by_key.get(&key)
+    }
+
+    /// Prompt column text (the prompt, else the title), or `None` ("—").
+    pub fn prompt(&self, path: &str) -> Option<&str> {
+        let item = self.find(path)?;
+        item.prompt.as_deref().or(item.title.as_deref())
+    }
+
+    /// Row label: `title -> prompt -> None` (keep filename).
+    pub fn label(&self, path: &str) -> Option<&str> {
+        let item = self.find(path)?;
+        item.title.as_deref().or(item.prompt.as_deref())
+    }
+
+    /// Name-filter match on prompt or title (`query` already lowercased).
+    pub fn matches(&self, path: &str, query: &str) -> bool {
+        !query.is_empty() && self.find(path).is_some_and(|item| item.lower.contains(query))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(name: &str) -> ListingItem {
+        ListingItem {
+            path: format!("/pics/{name}"),
+            name: name.to_owned(),
+            is_dir: false,
+        }
+    }
+
+    fn dir(name: &str) -> ListingItem {
+        ListingItem {
+            path: format!("/pics/{name}"),
+            name: name.to_owned(),
+            is_dir: true,
+        }
+    }
+
+    fn entry_parent(name: &str) -> LineageParent {
+        LineageParent::Entry {
+            path: format!("/pics/{name}"),
+        }
+    }
+
+    #[test]
+    fn groups_single_and_multi_parent_edits_and_builds_reveal_chain() {
+        let listing = vec![file("a.png"), file("b.png"), file("c.png"), file("m.png")];
+        let mut parents = BTreeMap::new();
+        parents.insert("/pics/c.png".into(), vec![entry_parent("a.png")]);
+        parents.insert(
+            "/pics/m.png".into(),
+            vec![entry_parent("a.png"), entry_parent("b.png")],
+        );
+        let lineage = EntryLineage {
+            revision: "1".into(),
+            parents,
+            labels: None,
+        };
+        let LineageProjection::Grouped(grouped) = project_lineage(&listing, &lineage, false) else {
+            panic!("expected grouped projection");
+        };
+        assert_eq!(grouped.roots, vec![0, 1]);
+        let a_children = grouped.children("/pics/a.png").unwrap();
+        assert_eq!(a_children.direct, vec![2]);
+        assert_eq!(a_children.groups.len(), 1);
+        assert_eq!(a_children.groups[0].label, "with b.png");
+        assert_eq!(a_children.groups[0].members, vec![3]);
+        assert_eq!(
+            grouped.reveal_chain("/pics/m.png"),
+            vec!["/pics/a.png", "group:/pics/a.png|/pics/b.png"]
+        );
+        assert_eq!(
+            grouped.descendants(["/pics/a.png"]),
+            vec!["/pics/c.png", "/pics/m.png"]
+        );
+    }
+
+    #[test]
+    fn cycles_fall_back_to_flat_and_directories_cannot_be_parents() {
+        let listing = vec![file("a.png"), file("b.png"), dir("sub")];
+        let mut parents = BTreeMap::new();
+        parents.insert("/pics/a.png".into(), vec![entry_parent("b.png")]);
+        parents.insert("/pics/b.png".into(), vec![entry_parent("a.png")]);
+        let cycle = EntryLineage {
+            revision: "1".into(),
+            parents,
+            labels: None,
+        };
+        assert_eq!(
+            project_lineage(&listing, &cycle, false),
+            LineageProjection::Flat(FlatReason::Cycle)
+        );
+
+        let mut dir_parents = BTreeMap::new();
+        dir_parents.insert("/pics/a.png".into(), vec![entry_parent("sub")]);
+        let ignored = EntryLineage {
+            revision: "2".into(),
+            parents: dir_parents,
+            labels: None,
+        };
+        assert_eq!(
+            project_lineage(&listing, &ignored, false),
+            LineageProjection::Flat(FlatReason::Empty)
+        );
+    }
+
+    #[test]
+    fn caretless_toggle_invariant_and_prompt_labels() {
+        // Every peekable row in caret-less mode gets exactly one pointer affordance (#1448).
+        assert!(!row_shows_peek_toggle(true, false, true));
+        assert!(!row_shows_peek_toggle(false, true, true));
+        assert!(!row_shows_peek_toggle(false, false, false));
+        assert!(row_shows_peek_toggle(false, false, true));
+
+        let mut raw = BTreeMap::new();
+        raw.insert(
+            "/pics/b.png".into(),
+            RawLineageLabel {
+                prompt: Some("make it\n  dramatic".into()),
+                title: Some("Dramatic edit".into()),
+            },
+        );
+        let labels = LineageLabels::normalize(Some(&raw), false).unwrap();
+        assert_eq!(labels.prompt("/pics/b.png"), Some("make it dramatic"));
+        assert_eq!(labels.label("/pics/b.png"), Some("Dramatic edit"));
+        assert!(labels.matches("/pics/b.png", "dramatic"));
+        assert!(!labels.matches("/pics/b.png", "missing"));
+    }
+
+    #[test]
+    fn occurrence_key_round_trips_path() {
+        let key = occurrence_key("/pics/a.png", "group:/pics/a.png|/pics/b.png");
+        assert_eq!(occurrence_path(&key), "group:/pics/a.png|/pics/b.png");
+        assert_eq!(occurrence_path("/pics/a.png"), "/pics/a.png");
+    }
+}

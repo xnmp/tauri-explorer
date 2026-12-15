@@ -76,3 +76,74 @@ pub fn semantic(value: &Value) -> Result<String, AppError> {
     let bytes = serde_json::to_vec(&semantic).map_err(|_| reject())?;
     Ok(hex::encode(Sha256::digest(bytes)))
 }
+#[cfg(test)]
+mod option_passthrough_tests {
+    use serde_json::json;
+    fn start(options: serde_json::Value) -> serde_json::Value {
+        json!({"operationId":"op-1","connectionId":"conn-1","expectedConnectionRevision":"rev-1","model":"gemini-nano-banana-3","prompt":"A lighthouse","inputs":[{"handle":"h1","sha256":"a".repeat(64),"byteLength":10,"mediaType":"image/png"}],"options":options,"preparationToken":"tok","effectiveRecipeDigest":"b".repeat(64)})
+    }
+    const V1: fn() -> serde_json::Value = || json!({"size":"auto","resolution":"2k","aspectRatio":"16:9","quality":"auto","background":"opaque"});
+
+    #[test]
+    fn a_v1_request_keeps_its_exact_semantic_digest() {
+        // Recorded from the host before provider options were passed through:
+        // operations admitted by an older host stay recognisable after upgrade.
+        assert_eq!(
+            super::semantic(&start(V1())).unwrap(),
+            "4b04bfe10cef7cce705a584cb11071a8d21865f699ad42299dceab120df5f698"
+        );
+    }
+
+    #[test]
+    fn a_provider_option_the_host_does_not_know_is_accepted_and_fingerprinted() {
+        let mut options = V1();
+        options["durationSeconds"] = json!(8);
+        let eight = super::semantic(&start(options.clone())).unwrap();
+        options["durationSeconds"] = json!(15);
+        let fifteen = super::semantic(&start(options)).unwrap();
+        assert_ne!(
+            eight, fifteen,
+            "a different paid choice is a different request"
+        );
+        assert_ne!(eight, super::semantic(&start(V1())).unwrap());
+    }
+
+    #[test]
+    fn unknown_options_stay_bounded_and_v1_fields_are_still_checked() {
+        let with = |key: &str, value: serde_json::Value| {
+            let mut o = V1();
+            o[key] = value;
+            super::semantic(&start(o))
+        };
+        assert!(
+            with("durationSeconds", json!({"nested": 1})).is_err(),
+            "only scalar values"
+        );
+        assert!(with("durationSeconds", json!([1])).is_err());
+        assert!(
+            with("note", json!("x".repeat(65))).is_err(),
+            "bounded strings"
+        );
+        assert!(
+            with("note", json!("a\u{0}b")).is_err(),
+            "no control characters"
+        );
+        assert!(
+            with("Bad-Key", json!(1)).is_err(),
+            "camelCase identifiers only"
+        );
+        let mut many = V1();
+        for i in 0..9 {
+            many[format!("extra{i}")] = json!(i);
+        }
+        assert!(
+            super::semantic(&start(many)).is_err(),
+            "at most 8 extra options"
+        );
+        assert!(
+            with("quality", json!("ultra")).is_err(),
+            "v1 values are validated as before"
+        );
+        assert!(with("aspectRatio", json!("7:5")).is_err());
+    }
+}

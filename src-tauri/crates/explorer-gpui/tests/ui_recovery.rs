@@ -235,3 +235,178 @@ fn the_recovery_notice_is_a_tab_stop_that_enter_opens(cx: &mut TestAppContext) {
         "Enter opens File recovery"
     );
 }
+
+/// LN:move-retirement + prereq #8 (`e2e-tauri/specs/move-retirement.spec.ts`):
+/// with `--features durable-recovery`, a cross-volume replacing move publishes
+/// a durable recovery record with two retained roots (parked source + displaced
+/// target); Reclaim measures without deleting user data, editing the published
+/// destination refuses Restore and offers Discard, and Discard removes both
+/// retained roots while preserving the user's edit.
+#[cfg(feature = "durable-recovery")]
+#[gpui_kit::test]
+fn cross_volume_durable_move_retirement_and_edited_discard(cx: &mut TestAppContext) {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let src_dir = tempfile::tempdir().unwrap();
+    let src_root = fs::canonicalize(src_dir.path()).unwrap();
+    let Ok(dst_dir) = tempfile::tempdir_in("/dev/shm") else {
+        eprintln!("skipped: no /dev/shm");
+        return;
+    };
+    let dst_root = fs::canonicalize(dst_dir.path()).unwrap();
+    if fs::metadata(&src_root).unwrap().dev() == fs::metadata(&dst_root).unwrap().dev() {
+        eprintln!("skipped: /dev/shm is on the same filesystem");
+        return;
+    }
+
+    let source = src_root.join("photo.txt");
+    let target = dst_root.join("photo.txt");
+    fs::write(&source, "published move bytes\n").unwrap();
+    fs::write(&target, "displaced original bytes\n").unwrap();
+
+    cx.executor().allow_parking();
+    let start = explorer_gpui::domain::wire::to_wire(&src_root);
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1200.), px(900.)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: src_dir,
+        target: target.clone(),
+        handle,
+        _ws: ws.clone(),
+    };
+    settle(cx, &fx);
+
+    let pane = ws.read_with(cx, |ws, _| ws.active_pane());
+    cx.update_window(fx.handle, |_, w, cx| {
+        pane.update(cx, |p, cx| {
+            p.transfer(
+                vec![source.clone()],
+                dst_root.clone(),
+                explorer_gpui::model::mutations::TransferMode::Move,
+                w,
+                cx,
+            )
+        })
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(
+        shown(cx, &fx, "conflict-replace"),
+        "existing target prompts before replacing"
+    );
+    click(cx, &fx, "conflict-replace");
+    // Wait for background transfer + recovery subscription snapshot.
+    for _ in 0..20 {
+        settle(cx, &fx);
+        if !source.exists() && shown(cx, &fx, "file-recovery-notice") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(!source.exists(), "completed move removes public source");
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        "published move bytes\n"
+    );
+
+    let recovery_roots = |dir: &Path| -> Vec<PathBuf> {
+        fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(".tauri-explorer-recovery-"))
+            })
+            .collect()
+    };
+    let retained: Vec<PathBuf> = recovery_roots(&src_root)
+        .into_iter()
+        .chain(recovery_roots(&dst_root))
+        .collect();
+    assert_eq!(
+        retained.len(),
+        2,
+        "both parked source and displaced target retained: {retained:?}"
+    );
+
+    // Edit the published destination: Undo/Restore must not overwrite user edits.
+    fs::write(&target, "external changed publication\n").unwrap();
+
+    click(cx, &fx, "file-recovery-notice");
+    assert!(shown(cx, &fx, "file-recovery"));
+    click(cx, &fx, ("recovery-inspect", 0usize));
+    let inspected = texts(cx, &fx);
+    assert!(
+        inspected
+            .iter()
+            .any(|t| t.contains("changed after the move")),
+        "inspection explains edited destination refusal: {inspected:?}"
+    );
+    assert!(
+        !shown(cx, &fx, ("recovery-restore", 0usize)),
+        "Restore must not be offered for an edited destination"
+    );
+    assert!(
+        shown(cx, &fx, ("recovery-discard", 0usize)),
+        "Discard is offered"
+    );
+
+    // Reclaim measures without deleting retained originals.
+    click(cx, &fx, "recovery-reclaim");
+    for root in &retained {
+        assert!(root.exists(), "reclaim preserves retained root {root:?}");
+    }
+
+    // Explicit Discard removes both retained roots while keeping the edit.
+    click(cx, &fx, ("recovery-inspect", 0usize));
+    click(cx, &fx, ("recovery-discard", 0usize));
+    assert!(
+        texts(cx, &fx).iter().any(|t| t.contains(
+            "Files at their visible locations, including any you changed since, are kept as they are."
+        )),
+        "discard confirmation explains user edits are kept"
+    );
+    click(cx, &fx, "recovery-confirm");
+    for _ in 0..20 {
+        settle(cx, &fx);
+        if retained.iter().all(|r| !r.exists()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    for root in &retained {
+        assert!(!root.exists(), "discard removes retained root {root:?}");
+    }
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        "external changed publication\n",
+        "discard preserves the user's edited file"
+    );
+    assert!(
+        texts(cx, &fx)
+            .iter()
+            .any(|t| t == "No file recovery actions are pending."),
+        "dialog shows empty state after retirement"
+    );
+}

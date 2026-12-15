@@ -109,7 +109,7 @@ pub(super) fn persisted(value: &Admission) -> Result<()> {
     }
     if let Some(output) = &value.output {
         descriptor(output)?;
-        if output.media_type != "image/png" {
+        if !matches!(output.media_type.as_str(), "image/png" | "video/mp4") {
             return Err(reject("durable output format is invalid"));
         }
     }

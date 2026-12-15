@@ -71,6 +71,11 @@ gate per layer, and a hook build sets both (#884):
 - Rust: the `e2e-hooks` Cargo feature. It honours test-only environment
   overrides such as `TAURI_EXPLORER_E2E_PLUGIN_JOB_TIMEOUT_MS`; without it
   `external-job-timeout.spec.ts` waits for the ten-minute production timeout.
+  The GitHub services read `TAURI_EXPLORER_E2E_GITHUB_API` (API base URL),
+  `TAURI_EXPLORER_E2E_GH` (the `gh` executable), `TAURI_EXPLORER_E2E_AVATAR_BASE`
+  (both avatar hosts) and `TAURI_EXPLORER_E2E_CACHE_ROOT` (avatar cache root),
+  so a run can serve PR badges and avatars from a loopback stub
+  (`explorer-platform/src/service_endpoints.rs`, #2097).
 
 `TAURI_EXPLORER_REPORT_URL` is not a test hook: release builds honour it for
 the alpha smoke's controlled relay, but only for `https://` or loopback

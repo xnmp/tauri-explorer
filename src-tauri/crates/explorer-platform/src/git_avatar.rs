@@ -216,8 +216,12 @@ fn fetch_avatar(url: &str) -> Result<Vec<u8>, ()> {
 fn lookup(email: &str, gravatar_enabled: bool) -> Option<Vec<u8>> {
     static FETCH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     let _guard = FETCH_LOCK.get_or_init(|| Mutex::new(())).lock().ok()?;
-    let cache_dir = dirs::cache_dir()?.join("tauri-explorer").join("avatars");
-    load_or_fetch(&cache_dir, email, gravatar_enabled, fetch_avatar)
+    let cache_dir = crate::service_endpoints::cache_root()?
+        .join("tauri-explorer")
+        .join("avatars");
+    load_or_fetch(&cache_dir, email, gravatar_enabled, |url| {
+        fetch_avatar(&crate::service_endpoints::avatar_fetch_url(url))
+    })
 }
 pub async fn git_author_avatar(email: String, gravatar_enabled: bool) -> Option<String> {
     static ACTIVE_FETCHES: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();

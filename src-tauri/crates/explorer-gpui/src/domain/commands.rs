@@ -141,6 +141,7 @@ pub enum CommandId {
     ShortcutCheatsheet,
     FileRecovery,
     About,
+    CheckForUpdates,
     ReportIssue,
     OpenLogs,
     OpenJobsPanel,
@@ -1167,6 +1168,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         ["teplugin", "package", "extension"]
     ),
     cmd!(About, "help.about", "About", General, None, []),
+    cmd!(
+        CheckForUpdates,
+        "help.checkForUpdates",
+        "Check for Updates",
+        General,
+        None,
+        ["update", "upgrade", "version", "release"]
+    ),
     cmd!(
         OpenSettings,
         "general.openSettings",

@@ -477,17 +477,17 @@ layout_scene("default-main", "Default layout (geometry reference)", {"layoutThem
 
 
 # Batch DV (Details, List and Tiles residuals). The background menu opens
-# with a right-click in the empty folder (the same spot in both apps); its
-# first row, Paste, has the keyboard, so Down reaches the View rows and Right
-# opens a row's submenu.
+# with a right-click in the empty folder (the same spot in both apps); WebView
+# opens submenus on hover (`ContextMenu.svelte` `onmouseenter`), not ArrowRight
+# (DV-P5), so hovering the List / Tiles row centers opens the submenu in both.
 BACKGROUND_MENU = [("pointer", "move", 900, 420, "click", "right"), ("wait", 1.0)]
 scene("menu-list-columns", "Background menu: List's Columns submenu (Folder Peek off)",
       path="Empty folder",
-      steps=BACKGROUND_MENU + [("key", "Down")] * 5 + [("key", "Right"), ("wait", 0.8)],
+      steps=BACKGROUND_MENU + [("pointer", "move", 1053, 750), ("wait", 0.8)],
       notes="RM-34: View section rows with their submenu arrows; COLUMNS, Auto (checked), 1, 2, 3 beside List.")
 scene("menu-tile-size", "Background menu: Tiles' Icon Size submenu",
       path="Empty folder",
-      steps=BACKGROUND_MENU + [("key", "Down")] * 6 + [("key", "Right"), ("wait", 0.8)],
+      steps=BACKGROUND_MENU + [("pointer", "move", 1053, 798), ("wait", 0.8)],
       notes="RM-34: ICON SIZE, Small (checked), Medium, Large, Extra Large beside Tiles.")
 scene("picker-tile-size", "Tile View: Set Size option picker",
       steps=palette("Tile View: Set Size"),

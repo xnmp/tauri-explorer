@@ -69,7 +69,7 @@
    }
   ],
   "title": "Tiles over an images folder, narrow",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "peek-tiles-stacked",
@@ -141,7 +141,7 @@
    }
   ],
   "title": "Folder Peek, Tiles, a stacked panel's ribbon",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "context-menu-shift-f10",
@@ -213,7 +213,7 @@
    }
   ],
   "title": "File context menu from the keyboard (Menu key)",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "cheatsheet",
@@ -285,7 +285,7 @@
    }
   ],
   "title": "Shortcut cheatsheet",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "report-small-zoom125",
@@ -357,7 +357,7 @@
    }
   ],
   "title": "Report Issue in a 480x360 window at 125%",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "short-folder-preview",
@@ -429,7 +429,7 @@
    }
   ],
   "title": "Short window: a folder preview overflowing",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-top",
@@ -501,7 +501,7 @@
    }
   ],
   "title": "Preview docked top: image",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "islands-narrow-dark",
@@ -573,7 +573,7 @@
    }
   ],
   "title": "Floating Islands, narrow window, Dark",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "ledger-tabs-3",
@@ -645,7 +645,7 @@
    }
   ],
   "title": "Hairline Ledger, three tabs",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "details-hscroll-end",
@@ -717,7 +717,7 @@
    }
   ],
   "title": "Details wider than a narrow pane, scrolled to the end (130%)",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "git-graph-narrow",
@@ -789,7 +789,7 @@
    }
   ],
   "title": "Git graph, narrow window",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "ledger-main",
@@ -861,7 +861,7 @@
    }
   ],
   "title": "Hairline Ledger, the user's theme",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "crop-editor-narrow",
@@ -933,7 +933,7 @@
    }
   ],
   "title": "Image editor, narrow window",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "peek-tiles",
@@ -1005,7 +1005,7 @@
    }
   ],
   "title": "Folder Peek, Tiles view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "islands-preview",
@@ -1077,7 +1077,7 @@
    }
   ],
   "title": "Floating Islands, preview island",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "short-sidebar-miller",
@@ -1149,7 +1149,7 @@
    }
   ],
   "title": "Short window: sidebar and Miller column overflowing",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-image",
@@ -1221,7 +1221,7 @@
    }
   ],
   "title": "Preview pane: image",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-csv",
@@ -1293,7 +1293,7 @@
    }
   ],
   "title": "Preview pane: CSV",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "tabs-overflow-fade-start",
@@ -1365,7 +1365,7 @@
    }
   ],
   "title": "Overflowing tab strip scrolled to its newest tab",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "report-field-focused",
@@ -1437,7 +1437,7 @@
    }
   ],
   "title": "Report Issue: the focused title field",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "tabs-crowded",
@@ -1509,7 +1509,7 @@
    }
   ],
   "title": "Tab strip crowded in a narrow window",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "islands-tabs-3",
@@ -1581,7 +1581,7 @@
    }
   ],
   "title": "Floating Islands, three tabs",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "islands-narrow",
@@ -1653,7 +1653,7 @@
    }
   ],
   "title": "Floating Islands, narrow window",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "compact-tabs-3",
@@ -1725,7 +1725,7 @@
    }
   ],
   "title": "Default layout, Compact density, three tabs",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "settings-terminal-shortcuts",
@@ -1797,7 +1797,7 @@
    }
   ],
   "title": "Settings: terminal line-editing shortcuts",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "placeholder-keybindings",
@@ -1869,7 +1869,7 @@
    }
   ],
   "title": "Keyboard Shortcuts: the empty prompt",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "islands-split",
@@ -1941,7 +1941,7 @@
    }
   ],
   "title": "Floating Islands, split panes",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "crop-editor",
@@ -2013,7 +2013,7 @@
    }
   ],
   "title": "Image editor (Crop Image\u2026)",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "narrow-tiles",
@@ -2085,7 +2085,7 @@
    }
   ],
   "title": "Narrow window (900x700), Tiles view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-markdown",
@@ -2157,7 +2157,7 @@
    }
   ],
   "title": "Preview pane: Markdown",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "split-panes",
@@ -2229,7 +2229,7 @@
    }
   ],
   "title": "Split panes: per-pane bars, split tab title, active pane",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-right-minimum-zoom150",
@@ -2301,7 +2301,7 @@
    }
   ],
   "title": "Preview docked right at its minimum, 150%",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "softcards-split",
@@ -2373,7 +2373,7 @@
    }
   ],
   "title": "Soft Cards, split panes",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-bottom-zoom150",
@@ -2445,7 +2445,7 @@
    }
   ],
   "title": "Preview docked bottom, 600px at 150% (#699)",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "placeholder-plugins-dialog",
@@ -2517,7 +2517,7 @@
    }
   ],
   "title": "Plugins: the empty prompt",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-tiles-image",
@@ -2589,7 +2589,7 @@
    }
   ],
   "title": "Tiles beside an image preview",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "tabs-overflow-fade-end",
@@ -2661,7 +2661,7 @@
    }
   ],
   "title": "Overflowing tab strip back at its first tab",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "softcards-compact-tabs-3",
@@ -2733,7 +2733,7 @@
    }
   ],
   "title": "Soft Cards, Compact density, three tabs",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-html",
@@ -2805,7 +2805,7 @@
    }
   ],
   "title": "Preview pane: HTML at Fit",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "split-pane-hover",
@@ -2877,7 +2877,7 @@
    }
   ],
   "title": "Split panes: the pointer over the inactive pane",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "focus-ring-pane-switch",
@@ -2949,7 +2949,7 @@
    }
   ],
   "title": "Focus ring after a keyboard pane switch",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "softcards-main",
@@ -3021,7 +3021,7 @@
    }
   ],
   "title": "Soft Cards, the user's theme",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-right-minimum",
@@ -3093,7 +3093,7 @@
    }
   ],
   "title": "Preview docked right at its minimum (160px)",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-bottom",
@@ -3165,7 +3165,7 @@
    }
   ],
   "title": "Preview docked bottom: Markdown",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "git-graph-detail",
@@ -3237,7 +3237,7 @@
    }
   ],
   "title": "Git graph: inline commit detail",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "drag-ghost-single",
@@ -3309,7 +3309,7 @@
    }
   ],
   "title": "Drag ghost: one image tile",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-markdown-math",
@@ -3381,7 +3381,7 @@
    }
   ],
   "title": "Preview pane: Markdown math",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "narrow-details",
@@ -3453,7 +3453,7 @@
    }
   ],
   "title": "Narrow window (900x700), Details view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "scm-not-repo",
@@ -3525,7 +3525,7 @@
    }
   ],
   "title": "Source Control panel outside a repository",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "rename-tiles-typed-zoomed",
@@ -3597,7 +3597,7 @@
    }
   ],
   "title": "Tiles rename mid-edit at 150%",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "narrow-list",
@@ -3669,7 +3669,7 @@
    }
   ],
   "title": "Narrow window (900x700), List view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-code",
@@ -3741,7 +3741,7 @@
    }
   ],
   "title": "Preview pane: code",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "drag-ghost-multi",
@@ -3813,7 +3813,7 @@
    }
   ],
   "title": "Drag ghost: every image tile",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "islands-main",
@@ -3885,7 +3885,7 @@
    }
   ],
   "title": "Floating Islands, the user's theme",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "softcards-tabs-3",
@@ -3957,7 +3957,7 @@
    }
   ],
   "title": "Soft Cards, three tabs",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-pdf-minimal",
@@ -4029,7 +4029,7 @@
    }
   ],
   "title": "Preview pane: PDF at the 160px minimum (minimal toolbar)",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "palette-toggles",
@@ -4101,7 +4101,7 @@
    }
   ],
   "title": "Command palette, toggle commands",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "islands-miller",
@@ -4173,7 +4173,7 @@
    }
   ],
   "title": "Floating Islands, Miller columns hoisted",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "tabs-3",
@@ -4245,7 +4245,7 @@
    }
   ],
   "title": "Tab strip with three tabs",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "default-tabs-3",
@@ -4317,7 +4317,7 @@
    }
   ],
   "title": "Default layout, three tabs",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "islands-dark-flat",
@@ -4389,7 +4389,7 @@
    }
   ],
   "title": "Floating Islands, Dark, premium off",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "picker-tile-size-zoomed",
@@ -4461,7 +4461,7 @@
    }
   ],
   "title": "Tile View: Set Size option picker at 125%",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "islands-light-flat",
@@ -4533,7 +4533,7 @@
    }
   ],
   "title": "Floating Islands, Light, premium off",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "islands-dark",
@@ -4605,7 +4605,7 @@
    }
   ],
   "title": "Floating Islands, Dark, premium on",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "islands-light",
@@ -4677,7 +4677,7 @@
    }
   ],
   "title": "Floating Islands, Light, premium on",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "quick-open",
@@ -4749,7 +4749,7 @@
    }
   ],
   "title": "Quick Open",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "compact-main",
@@ -4821,7 +4821,7 @@
    }
   ],
   "title": "Default layout, Compact density",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "images-tiles",
@@ -4893,7 +4893,7 @@
    }
   ],
   "title": "Tiles over an images folder",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "scm",
@@ -4965,7 +4965,7 @@
    }
   ],
   "title": "Source Control panel",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "scm-tree",
@@ -5037,7 +5037,7 @@
    }
   ],
   "title": "Source Control panel, tree view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "git-graph-column-menu",
@@ -5109,7 +5109,7 @@
    }
   ],
   "title": "Git graph: column menu with avatar and Gravatar options",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "progress-failed-copy",
@@ -5181,7 +5181,7 @@
    }
   ],
   "title": "Progress panel with a failed copy",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "workspaces-dialog",
@@ -5253,7 +5253,7 @@
    }
   ],
   "title": "Workspaces: Manage...",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "dialog-conflict",
@@ -5325,7 +5325,7 @@
    }
   ],
   "title": "Paste conflict prompt",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "tab-menu",
@@ -5397,7 +5397,7 @@
    }
   ],
   "title": "Tab context menu",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "context-menu-zoom-edge",
@@ -5469,7 +5469,7 @@
    }
   ],
   "title": "Menu clamped at the bottom-right edge, 120%",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "details-header-menu",
@@ -5541,7 +5541,7 @@
    }
   ],
   "title": "Details column header menu",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-pdf-compact",
@@ -5613,7 +5613,7 @@
    }
   ],
   "title": "Preview pane: PDF at the 280px default (compact toolbar)",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "rename-long-details",
@@ -5685,79 +5685,7 @@
    }
   ],
   "title": "Inline rename with a long draft, Details view",
-  "theme": "rapture"
- },
- {
-  "scene": "menu-tile-size",
-  "ssim": 0.9625,
-  "changed_pct": 1.19,
-  "shift": [
-   0,
-   0
-  ],
-  "raw_ssim": 0.9625,
-  "raw_changed_pct": 1.19,
-  "mean_delta": 2.46,
-  "regions": [
-   {
-    "x": 1264,
-    "y": 976,
-    "w": 304,
-    "h": 16,
-    "changed_px": 1381
-   },
-   {
-    "x": 352,
-    "y": 16,
-    "w": 112,
-    "h": 32,
-    "changed_px": 964
-   },
-   {
-    "x": 192,
-    "y": 16,
-    "w": 112,
-    "h": 16,
-    "changed_px": 520
-   },
-   {
-    "x": 720,
-    "y": 512,
-    "w": 80,
-    "h": 16,
-    "changed_px": 406
-   },
-   {
-    "x": 1232,
-    "y": 608,
-    "w": 64,
-    "h": 16,
-    "changed_px": 333
-   },
-   {
-    "x": 816,
-    "y": 512,
-    "w": 64,
-    "h": 16,
-    "changed_px": 325
-   },
-   {
-    "x": 1184,
-    "y": 976,
-    "w": 64,
-    "h": 16,
-    "changed_px": 261
-   },
-   {
-    "x": 1184,
-    "y": 768,
-    "w": 16,
-    "h": 48,
-    "changed_px": 198
-   }
-  ],
-  "title": "Background menu: Tiles' Icon Size submenu",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "miller",
@@ -5829,7 +5757,7 @@
    }
   ],
   "title": "Miller columns (2 layers)",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "new-folder-list-peek",
@@ -5901,7 +5829,7 @@
    }
   ],
   "title": "Inline new folder, List view, row thumbnails, Folder Peek on",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "copied-details",
@@ -5973,7 +5901,7 @@
    }
   ],
   "title": "A copied entry's mark, Details view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "new-folder-list-classic",
@@ -6045,7 +5973,7 @@
    }
   ],
   "title": "Inline new folder, List view, row thumbnails, Folder Peek off",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "quick-open-no-recents",
@@ -6117,7 +6045,7 @@
    }
   ],
   "title": "Quick Open, no recent entries",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "palette",
@@ -6189,7 +6117,7 @@
    }
   ],
   "title": "Command palette",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "miller-focus",
@@ -6261,7 +6189,7 @@
    }
   ],
   "title": "Miller column entry with keyboard focus",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "placeholder-content-search",
@@ -6333,7 +6261,7 @@
    }
   ],
   "title": "Search in Files: the empty prompt",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "peek-details",
@@ -6405,7 +6333,7 @@
    }
   ],
   "title": "Folder Peek, Details view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "quick-open-empty",
@@ -6477,7 +6405,7 @@
    }
   ],
   "title": "Quick Open, empty prompt",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-pdf",
@@ -6549,79 +6477,7 @@
    }
   ],
   "title": "Preview pane: PDF",
-  "theme": "rapture"
- },
- {
-  "scene": "menu-list-columns",
-  "ssim": 0.9643,
-  "changed_pct": 1.13,
-  "shift": [
-   0,
-   0
-  ],
-  "raw_ssim": 0.9643,
-  "raw_changed_pct": 1.13,
-  "mean_delta": 2.39,
-  "regions": [
-   {
-    "x": 1264,
-    "y": 976,
-    "w": 304,
-    "h": 16,
-    "changed_px": 1381
-   },
-   {
-    "x": 352,
-    "y": 16,
-    "w": 112,
-    "h": 32,
-    "changed_px": 964
-   },
-   {
-    "x": 192,
-    "y": 16,
-    "w": 112,
-    "h": 16,
-    "changed_px": 520
-   },
-   {
-    "x": 1232,
-    "y": 560,
-    "w": 80,
-    "h": 16,
-    "changed_px": 422
-   },
-   {
-    "x": 720,
-    "y": 512,
-    "w": 80,
-    "h": 16,
-    "changed_px": 406
-   },
-   {
-    "x": 816,
-    "y": 512,
-    "w": 64,
-    "h": 16,
-    "changed_px": 325
-   },
-   {
-    "x": 1184,
-    "y": 976,
-    "w": 64,
-    "h": 16,
-    "changed_px": 261
-   },
-   {
-    "x": 1184,
-    "y": 720,
-    "w": 16,
-    "h": 48,
-    "changed_px": 204
-   }
-  ],
-  "title": "Background menu: List's Columns submenu (Folder Peek off)",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-video-unsupported",
@@ -6693,7 +6549,7 @@
    }
   ],
   "title": "Video preview: a file it cannot play",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "context-menu-submenu-flip",
@@ -6765,7 +6621,7 @@
    }
   ],
   "title": "View submenu flipped left and up, 120%",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "rename-long-tiles",
@@ -6837,7 +6693,7 @@
    }
   ],
   "title": "Inline rename with a long draft, Tiles view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "placeholder-theme-picker",
@@ -6909,7 +6765,7 @@
    }
   ],
   "title": "Switch Theme...: the empty prompt",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "copied-tiles",
@@ -6981,7 +6837,7 @@
    }
   ],
   "title": "A copied entry's mark, Tiles view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "sidebar-row-menu",
@@ -7053,7 +6909,7 @@
    }
   ],
   "title": "Sidebar: a Bookmarks row's menu",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "rename-tiles",
@@ -7125,7 +6981,7 @@
    }
   ],
   "title": "Inline rename, Tiles view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "settings-slider",
@@ -7197,7 +7053,7 @@
    }
   ],
   "title": "Settings: Preview font size slider",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "rename-tiles-hanging-spaces",
@@ -7269,7 +7125,7 @@
    }
   ],
   "title": "Tiles rename with spaces at a full row",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "git-repo-tiles",
@@ -7341,7 +7197,7 @@
    }
   ],
   "title": "Repository folder icon, Tiles view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "main-details",
@@ -7413,7 +7269,7 @@
    }
   ],
   "title": "Main window, Details view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-pdf-bottom",
@@ -7485,7 +7341,7 @@
    }
   ],
   "title": "Preview docked bottom: PDF",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "git-repo-details",
@@ -7557,7 +7413,7 @@
    }
   ],
   "title": "Repository folder icon, Details view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "context-menu-zoom120",
@@ -7629,7 +7485,7 @@
    }
   ],
   "title": "Background menu at the pointer, Tiles at 120%",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "bin-row-shift-f10",
@@ -7701,7 +7557,7 @@
    }
   ],
   "title": "Recycle Bin: Shift+F10 on a row",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "rename-tiles-typed",
@@ -7773,7 +7629,7 @@
    }
   ],
   "title": "Tiles rename mid-edit, 'hylian-crest.md'",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "scm-setting",
@@ -7845,7 +7701,7 @@
    }
   ],
   "title": "Source Control panel from the showScmPanel setting",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "tab-rename",
@@ -7917,7 +7773,7 @@
    }
   ],
   "title": "Window tab being renamed",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "new-folder-details-peek",
@@ -7989,7 +7845,7 @@
    }
   ],
   "title": "Inline new folder, Details view, row thumbnails, Folder Peek on",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "new-folder-details",
@@ -8061,7 +7917,7 @@
    }
   ],
   "title": "Inline new folder, Details view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "new-folder-tiles",
@@ -8133,7 +7989,7 @@
    }
   ],
   "title": "Inline new folder, Tiles view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "sidebar-menu",
@@ -8205,7 +8061,7 @@
    }
   ],
   "title": "Sidebar: Bookmarks header menu",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "rename-tiles-typing",
@@ -8277,7 +8133,7 @@
    }
   ],
   "title": "Tiles rename mid-edit, 'hyl.md'",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "main-tiles",
@@ -8349,7 +8205,7 @@
    }
   ],
   "title": "Main window, Tiles view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "peek-list",
@@ -8421,7 +8277,7 @@
    }
   ],
   "title": "Folder Peek, List view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "settings",
@@ -8493,7 +8349,7 @@
    }
   ],
   "title": "Settings dialog",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "settings-language-models",
@@ -8565,7 +8421,7 @@
    }
   ],
   "title": "Settings: language models section",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "rename-long-list",
@@ -8637,7 +8493,7 @@
    }
   ],
   "title": "Inline rename with a long draft, List view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "islands-zoom100",
@@ -8709,7 +8565,7 @@
    }
   ],
   "title": "Floating Islands at 100% zoom",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "address-edit",
@@ -8781,7 +8637,7 @@
    }
   ],
   "title": "Address bar in edit mode",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "rename-details",
@@ -8853,7 +8709,7 @@
    }
   ],
   "title": "Inline rename, Details view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "images-list",
@@ -8925,7 +8781,7 @@
    }
   ],
   "title": "List over an images folder",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "islands-terminal",
@@ -8997,7 +8853,7 @@
    }
   ],
   "title": "Floating Islands, terminal island",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "new-folder-details-classic",
@@ -9069,7 +8925,7 @@
    }
   ],
   "title": "Inline new folder, Details view, row thumbnails, Folder Peek off",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "tooltip-hover",
@@ -9141,7 +8997,7 @@
    }
   ],
   "title": "Toolbar tooltip on the Up button",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "islands-context-menu",
@@ -9213,7 +9069,7 @@
    }
   ],
   "title": "Floating Islands, context menu",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "dialog-delete-multi",
@@ -9285,7 +9141,7 @@
    }
   ],
   "title": "Multiple delete confirmation",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "picker-list-columns",
@@ -9357,7 +9213,7 @@
    }
   ],
   "title": "Set List View Column Count option picker",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "focus-ring-tab-in",
@@ -9429,7 +9285,7 @@
    }
   ],
   "title": "Focus ring after Tab into the list",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "default-main",
@@ -9501,7 +9357,7 @@
    }
   ],
   "title": "Default layout (geometry reference)",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "dialog-delete",
@@ -9573,7 +9429,7 @@
    }
   ],
   "title": "Delete confirmation",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "picker-tile-size",
@@ -9645,7 +9501,7 @@
    }
   ],
   "title": "Tile View: Set Size option picker",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "git-status-details",
@@ -9717,7 +9573,7 @@
    }
   ],
   "title": "Git status chips and names, Details view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "context-menu",
@@ -9789,7 +9645,7 @@
    }
   ],
   "title": "File context menu",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "git-graph",
@@ -9861,7 +9717,7 @@
    }
   ],
   "title": "Git graph",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "dialog-delete-permanent",
@@ -9933,7 +9789,7 @@
    }
   ],
   "title": "Permanent delete confirmation",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "terminal",
@@ -10005,7 +9861,7 @@
    }
   ],
   "title": "Terminal panel",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "git-status-list",
@@ -10077,7 +9933,7 @@
    }
   ],
   "title": "Git status chips and names, List view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "git-repo-list",
@@ -10149,7 +10005,7 @@
    }
   ],
   "title": "Repository folder icon, List view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "sidebar-zoom150",
@@ -10221,7 +10077,7 @@
    }
   ],
   "title": "Sidebar at 150% zoom",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "copied-list",
@@ -10293,7 +10149,7 @@
    }
   ],
   "title": "A copied entry's mark, List view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "git-graph-uncommitted",
@@ -10365,7 +10221,7 @@
    }
   ],
   "title": "Git graph: uncommitted commit panel",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "tiles-video",
@@ -10437,7 +10293,7 @@
    }
   ],
   "title": "Tiles over videos and audio",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "git-status-tiles",
@@ -10509,7 +10365,7 @@
    }
   ],
   "title": "Git status chips and names, Tiles view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "rename-list-typed",
@@ -10581,7 +10437,7 @@
    }
   ],
   "title": "List rename mid-edit",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "rename-list",
@@ -10653,7 +10509,7 @@
    }
   ],
   "title": "Inline rename, List view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "main-list",
@@ -10725,7 +10581,7 @@
    }
   ],
   "title": "Main window, List view",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-bottom-minimum-zoom150",
@@ -10797,7 +10653,7 @@
    }
   ],
   "title": "Preview docked bottom at its minimum (120px), 150%",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "filter-focused",
@@ -10869,7 +10725,7 @@
    }
   ],
   "title": "Pane filter focused with text",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-video-narrow",
@@ -10941,7 +10797,79 @@
    }
   ],
   "title": "Video preview at the 160px minimum, 150%",
-  "theme": "rapture"
+  "theme": "flexoki-light"
+ },
+ {
+  "scene": "menu-tile-size",
+  "ssim": 0.9831,
+  "changed_pct": 0.7,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9831,
+  "raw_changed_pct": 0.7,
+  "mean_delta": 0.64,
+  "regions": [
+   {
+    "x": 1280,
+    "y": 976,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1319
+   },
+   {
+    "x": 720,
+    "y": 480,
+    "w": 160,
+    "h": 16,
+    "changed_px": 886
+   },
+   {
+    "x": 1232,
+    "y": 608,
+    "w": 80,
+    "h": 16,
+    "changed_px": 533
+   },
+   {
+    "x": 1232,
+    "y": 688,
+    "w": 64,
+    "h": 32,
+    "changed_px": 493
+   },
+   {
+    "x": 1184,
+    "y": 976,
+    "w": 80,
+    "h": 16,
+    "changed_px": 342
+   },
+   {
+    "x": 1232,
+    "y": 640,
+    "w": 32,
+    "h": 32,
+    "changed_px": 228
+   },
+   {
+    "x": 1232,
+    "y": 752,
+    "w": 48,
+    "h": 16,
+    "changed_px": 187
+   },
+   {
+    "x": 1136,
+    "y": 448,
+    "w": 48,
+    "h": 16,
+    "changed_px": 175
+   }
+  ],
+  "title": "Background menu: Tiles' Icon Size submenu",
+  "theme": "flexoki-light"
  },
  {
   "scene": "bin-background-menu",
@@ -11013,7 +10941,7 @@
    }
   ],
   "title": "Recycle Bin: background menu",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "empty-folder",
@@ -11085,7 +11013,79 @@
    }
   ],
   "title": "Empty folder state",
-  "theme": "rapture"
+  "theme": "flexoki-light"
+ },
+ {
+  "scene": "menu-list-columns",
+  "ssim": 0.9847,
+  "changed_pct": 0.6,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9847,
+  "raw_changed_pct": 0.6,
+  "mean_delta": 0.54,
+  "regions": [
+   {
+    "x": 1280,
+    "y": 976,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1319
+   },
+   {
+    "x": 720,
+    "y": 480,
+    "w": 160,
+    "h": 16,
+    "changed_px": 886
+   },
+   {
+    "x": 1232,
+    "y": 560,
+    "w": 80,
+    "h": 16,
+    "changed_px": 502
+   },
+   {
+    "x": 1184,
+    "y": 976,
+    "w": 80,
+    "h": 16,
+    "changed_px": 342
+   },
+   {
+    "x": 1136,
+    "y": 448,
+    "w": 48,
+    "h": 16,
+    "changed_px": 175
+   },
+   {
+    "x": 1232,
+    "y": 608,
+    "w": 32,
+    "h": 16,
+    "changed_px": 131
+   },
+   {
+    "x": 976,
+    "y": 704,
+    "w": 32,
+    "h": 16,
+    "changed_px": 130
+   },
+   {
+    "x": 928,
+    "y": 784,
+    "w": 16,
+    "h": 32,
+    "changed_px": 114
+   }
+  ],
+  "title": "Background menu: List's Columns submenu (Folder Peek off)",
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-video-fullscreen",
@@ -11143,7 +11143,7 @@
    }
   ],
   "title": "Video preview, fullscreen",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "dialog-empty-bin",
@@ -11215,7 +11215,7 @@
    }
   ],
   "title": "Recycle Bin: permanent delete confirmation",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "preview-video",
@@ -11287,7 +11287,7 @@
    }
   ],
   "title": "Preview pane: video, paused on its first frame",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "image-fullscreen-bottom",
@@ -11310,7 +11310,7 @@
    }
   ],
   "title": "Image preview fullscreen from the bottom dock",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  },
  {
   "scene": "image-fullscreen",
@@ -11333,6 +11333,6 @@
    }
   ],
   "title": "Image preview, fullscreen",
-  "theme": "rapture"
+  "theme": "flexoki-light"
  }
 ]

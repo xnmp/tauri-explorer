@@ -26,6 +26,14 @@ pub const MAX_FRECENCY_ENTRIES: usize = 200;
 pub const MAX_ACCESSES_PER_ENTRY: usize = 10;
 /// `recent-files.svelte.ts` `MAX_ENTRIES`.
 pub const MAX_RECENT_ENTRIES: usize = 50;
+/// Once-a-day update check throttle (`update-throttle.ts`, #185).
+pub const UPDATE_CHECK_INTERVAL_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// True when no update check has run yet or at least [`UPDATE_CHECK_INTERVAL_MS`]
+/// has elapsed since `last_ms`.
+pub fn should_check_for_update(last_ms: Option<u64>, now_ms: u64) -> bool {
+    last_ms.is_none_or(|last| now_ms.saturating_sub(last) >= UPDATE_CHECK_INTERVAL_MS)
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FrecencyEntry {
@@ -119,6 +127,13 @@ pub struct Store {
     /// (`explorer-file-picker-prefs`, a `localStorage` key in the WebView,
     /// so per shell), lenient field by field.
     pub file_picker: crate::domain::file_picker::PickerPrefs,
+    /// Epoch milliseconds of the last update check (`updateCheck.lastCheckedAt`, #185).
+    #[serde(
+        default,
+        deserialize_with = "lenient_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub last_update_check_ms: Option<u64>,
     /// Top-level fields this build does not know (a newer build's), kept
     /// so a save here does not drop them.
     #[serde(flatten)]

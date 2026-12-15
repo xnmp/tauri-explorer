@@ -7,7 +7,46 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use futures::future::LocalBoxFuture;
 use gpui_kit::{App, BackgroundExecutor, Global, Task};
+
+/// Checks for a newer release (`prepare_update`, #185, #1679). Receives
+/// `settings.auto_update`.
+pub type UpdateChecker = Rc<
+    dyn Fn(
+        bool,
+    ) -> LocalBoxFuture<
+        'static,
+        Result<Option<explorer_platform::update_check::UpdateOffer>, String>,
+    >,
+>;
+
+/// Applies a prepared self-update and relaunches (`install_update`, #1679).
+pub type UpdateInstaller = Rc<dyn Fn() -> LocalBoxFuture<'static, Result<(), String>>>;
+
+/// Default outside the app and in tests: never hits the network.
+pub fn no_update_checker() -> UpdateChecker {
+    Rc::new(|_| Box::pin(async { Ok(None) }))
+}
+
+/// Default outside the app: self-update is not wired in this build.
+pub fn refusing_update_installer() -> UpdateInstaller {
+    Rc::new(|| Box::pin(async { Err("Self-update is not available in this build".into()) }))
+}
+
+/// App wiring: checks the shared update channel (`latest_release_notice`) for
+/// a newer release than this shell's version.
+pub fn app_update_checker() -> UpdateChecker {
+    Rc::new(|_auto_update| {
+        Box::pin(async {
+            crate::model::platform::spawn(explorer_platform::update_check::latest_release_notice(
+                crate::ui::about::VERSION,
+            ))
+            .await
+            .map_err(|e| e.to_string())
+        })
+    })
+}
 
 use crate::domain::coalesce::Coalesce;
 use crate::domain::keybindings::Overrides;
@@ -191,6 +230,10 @@ pub struct AppState {
     pub report_sender: crate::ui::report::ReportSender,
     /// Opens the GitHub fallback in a browser.
     pub url_opener: crate::ui::report::UrlOpener,
+    /// Checks for a newer release (`prepare_update`, #185, #1679).
+    pub update_checker: UpdateChecker,
+    /// Installs a downloaded update and relaunches (`install_update`, #1679).
+    pub update_installer: UpdateInstaller,
     /// The recent-errors excerpt the dialog offers.
     pub recent_errors: crate::ui::report::ErrorsSource,
     /// The recent-actions trail the dialog offers.
@@ -654,6 +697,8 @@ impl AppState {
             report_writer: Default::default(),
             report_sender: crate::ui::report::refusing_sender(),
             url_opener: crate::ui::report::refusing_opener(),
+            update_checker: no_update_checker(),
+            update_installer: refusing_update_installer(),
             recent_errors: crate::ui::report::no_errors(),
             recent_actions: crate::ui::report::process_actions(),
             report_clipboard: crate::ui::report::no_clipboard(),
@@ -1018,6 +1063,10 @@ impl AppState {
 
     /// Writes the whole store now, on this thread. It carries the latest
     /// session too, so a deferred session write is no longer needed.
+    pub fn flush_session_now(cx: &mut App) {
+        cx.global_mut::<AppState>().save_store_now();
+    }
+
     fn save_store_now(&mut self) {
         let Some(path) = self.store_path.clone() else {
             return;

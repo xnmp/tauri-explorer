@@ -15,7 +15,9 @@ use super::WorkspaceView;
 use crate::domain::toast::{self, ToastKind};
 use crate::model::crash::Offered;
 use crate::ui::app_state::AppState;
+use crate::ui::button::Unavailable as _;
 use crate::ui::icons::{artwork_image, glyph};
+use crate::ui::modal::{dialog_button, ButtonSize, Card as ModalCard, Kind as ModalKind};
 use crate::ui::theme::{hsla, Tokens};
 
 /// Shows a toast in the window that handles it (for code with a `Window`
@@ -26,6 +28,15 @@ pub struct ShowToast(pub ToastKind, pub String);
 
 /// `toastIn`: 200ms, `cubic-bezier(0, 0, 0, 1)`.
 const ENTRANCE: Duration = Duration::from_millis(200);
+/// Startup delay before the daily update check runs (`UpdateCheck.svelte`, #185).
+pub const UPDATE_STARTUP_DELAY: Duration = Duration::from_secs(5);
+
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
 
 impl WorkspaceView {
     /// Shows `message`, replacing a toast of its type, and retires it after
@@ -126,6 +137,228 @@ impl WorkspaceView {
             .ok();
         })
         .detach();
+    }
+
+    /// Schedules the once-a-day update check after startup settles (#185).
+    pub(super) fn schedule_update_check(&mut self, cx: &mut Context<Self>) {
+        self._update_startup = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(UPDATE_STARTUP_DELAY).await;
+            this.update(cx, |this, cx| {
+                let last = AppState::get(cx).store.last_update_check_ms;
+                if crate::model::store::should_check_for_update(last, now_epoch_ms()) {
+                    this.check_for_updates(false, cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Runs the update check now: `manual` (palette "Check for Updates", #1901)
+    /// bypasses the daily throttle and reports "up to date" and errors via
+    /// toasts, while the daily check stays silent on both.
+    pub fn check_for_updates(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if self.update_checking {
+            return;
+        }
+        self.update_checking = true;
+        if manual {
+            self.show_toast(ToastKind::Info, "Checking for updates\u{2026}".into(), cx);
+        }
+        let stamped = now_epoch_ms();
+        AppState::update_store(cx, |store| {
+            store.last_update_check_ms = Some(stamped);
+        });
+        let auto_update = AppState::get(cx).settings.auto_update;
+        let check = (AppState::get(cx).update_checker)(auto_update);
+        cx.spawn(async move |this, cx| {
+            let result = check.await;
+            this.update(cx, |this, cx| {
+                this.update_checking = false;
+                match result {
+                    Ok(offer) => {
+                        let empty = offer.is_none();
+                        this.update_offer = offer;
+                        if manual && empty {
+                            this.show_toast(
+                                ToastKind::Success,
+                                "Tauri Explorer is up to date".into(),
+                                cx,
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        if manual {
+                            this.show_toast(
+                                ToastKind::Error,
+                                format!("Could not check for updates: {err}"),
+                                cx,
+                            );
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The update offer currently shown on screen (tests).
+    pub fn update_offer(&self) -> Option<&explorer_platform::update_check::UpdateOffer> {
+        self.update_offer.as_ref()
+    }
+
+    fn restart_for_update(&mut self, cx: &mut Context<Self>) {
+        if self.update_installing {
+            return;
+        }
+        self.update_installing = true;
+        // A restart skips window close handlers: persist the open session now.
+        self.persist_session(cx);
+        AppState::flush_session_now(cx);
+        let install = (AppState::get(cx).update_installer)();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = install.await;
+            this.update(cx, |this, cx| {
+                if let Err(err) = result {
+                    this.update_installing = false;
+                    this.show_toast(
+                        ToastKind::Error,
+                        format!("Could not install the update: {err}"),
+                        cx,
+                    );
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The update notice banner (`UpdateNotice.svelte`, #185, #650, #1679):
+    /// bottom-right `.modal-card` participating in the active theme's opaque
+    /// acrylic surface and Primary/Secondary dialog buttons.
+    pub(super) fn render_update_notice(
+        &self,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let offer = self.update_offer.clone()?;
+        let installing = self.update_installing;
+        let text = if offer.ready {
+            format!("Tauri Explorer {} is ready to install.", offer.version)
+        } else {
+            format!("Tauri Explorer {} is available.", offer.version)
+        };
+        let actions = if offer.ready {
+            let restart_label = if installing {
+                "Restarting\u{2026}"
+            } else {
+                "Restart now"
+            };
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(tk.px(8.))
+                .child(
+                    dialog_button(
+                        "update-notice-restart",
+                        ModalKind::Primary,
+                        ButtonSize::Regular,
+                        tk,
+                    )
+                    .test_support()
+                    .unavailable(installing, 0.5)
+                    .child(restart_label.test_text(if installing {
+                        format!("{restart_label} (disabled)")
+                    } else {
+                        restart_label.to_string()
+                    }))
+                    .when(!installing, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| this.restart_for_update(cx)))
+                    }),
+                )
+                .child(
+                    dialog_button(
+                        "update-notice-later",
+                        ModalKind::Secondary,
+                        ButtonSize::Regular,
+                        tk,
+                    )
+                    .test_support()
+                    .unavailable(installing, 0.5)
+                    .child("Later".test_text("Later"))
+                    .when(!installing, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| {
+                            this.update_offer = None;
+                            cx.notify();
+                        }))
+                    }),
+                )
+        } else {
+            let url = offer.url.clone();
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(tk.px(8.))
+                .child(
+                    dialog_button(
+                        "update-notice-view",
+                        ModalKind::Primary,
+                        ButtonSize::Regular,
+                        tk,
+                    )
+                    .test_support()
+                    .child("View release".test_text("View release"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let opener = AppState::get(cx).url_opener.clone();
+                        let _ = opener(&url, cx);
+                        this.update_offer = None;
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    dialog_button(
+                        "update-notice-dismiss",
+                        ModalKind::Secondary,
+                        ButtonSize::Regular,
+                        tk,
+                    )
+                    .test_support()
+                    .child("Dismiss".test_text("Dismiss"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.update_offer = None;
+                        cx.notify();
+                    })),
+                )
+        };
+        let card = crate::ui::modal::paint(
+            div()
+                .id("update-notice")
+                .test_support()
+                .occlude()
+                .flex()
+                .items_center()
+                .gap(tk.px(16.))
+                .p(tk.px(24.))
+                .text_size(tk.text_px(13.))
+                .text_color(tk.c(|t| t.text_primary))
+                .child(div().child(text.clone().test_text(text)))
+                .child(actions),
+            ModalCard::Modal,
+            tk,
+        );
+        Some(
+            div()
+                .absolute()
+                .bottom(tk.px(40.))
+                .right(tk.px(16.))
+                .child(card)
+                .into_any_element(),
+        )
     }
 
     pub(super) fn render_toasts(

@@ -830,6 +830,7 @@ pub fn run(launch: Launch) {
         let (events_tx, events_rx) = futures::channel::mpsc::unbounded();
         state.plugin_events = Some(events_rx);
         state.url_opener = report::app_opener();
+        state.update_checker = app_state::app_update_checker();
         state.pdf_links = crate::model::pdf::platform_links();
         state.entry_lineage =
             std::sync::Arc::new(crate::model::entry_lineage::PlatformEntryLineage);

@@ -269,6 +269,11 @@ pub struct WorkspaceView {
     toasts: Toasts,
     /// The crash report the notice banner offers.
     notice: Option<crate::model::crash::Offered>,
+    /// The update offer shown by the update notice banner (#185, #1679).
+    update_offer: Option<explorer_platform::update_check::UpdateOffer>,
+    update_checking: bool,
+    update_installing: bool,
+    _update_startup: Option<Task<()>>,
     /// This window was built with the macOS integrated title bar (traffic
     /// lights over the title row): fixed for its life, as the native
     /// title bar style is (`domain::titlebar::integrated_title_bar`).
@@ -477,6 +482,10 @@ impl WorkspaceView {
             caret: caret_picker::CaretPicker::new(cx),
             viewport: window.viewport_size(),
             notice: None,
+            update_offer: None,
+            update_checking: false,
+            update_installing: false,
+            _update_startup: None,
             integrated_title_bar,
             terminal: terminal_dock::TerminalDock::default(),
             theme_picker: None,
@@ -495,6 +504,7 @@ impl WorkspaceView {
             view.start_picker(start.clone(), request, prefs, answer, window, cx);
         } else {
             view.load_crash_notice(cx);
+            view.schedule_update_check(cx);
             // An unreadable gpui-state.json was kept aside at start (W-R1).
             if let Some(notice) = cx.global_mut::<AppState>().store_notice.take() {
                 view.show_toast(crate::domain::toast::ToastKind::Error, notice, cx);
@@ -1861,6 +1871,7 @@ impl WorkspaceView {
                 }
             }
             About => self.open_overlay(OverlayKind::About, window, cx),
+            CheckForUpdates => self.check_for_updates(true, cx),
             ReportIssue => self.open_overlay(OverlayKind::Report, window, cx),
             OpenLogs => {
                 if let Some(dir) = AppState::get(cx).log_dir.clone() {
@@ -4256,6 +4267,7 @@ impl Render for WorkspaceView {
         let overlay = self.overlay.as_ref().map(|(o, _)| o.view());
         let confirm = crate::ui::modal::top(self.client, cx);
         let notice = self.render_notice(&tk, cx);
+        let update_notice = self.render_update_notice(&tk, cx);
         let toasts = self.render_toasts(&tk, window, cx);
         let history_menu = self.render_history_menu(&tk, window, cx);
         let jobs = crate::ui::jobs::render(
@@ -4500,6 +4512,7 @@ impl Render for WorkspaceView {
             // progress panel and toasts (`--z-modal` < `--z-progress`).
             .children(confirm.map(|m| modal_layer("confirm", m, 3)))
             .children(notice.map(|n| deferred(n).with_priority(3)))
+            .children(update_notice.map(|u| deferred(u).with_priority(3)))
             .children(jobs.map(|j| deferred(j).with_priority(3)))
             .children(toasts.map(|t| deferred(t).with_priority(4)))
             .children(history_menu)

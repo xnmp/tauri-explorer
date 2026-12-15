@@ -1490,6 +1490,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/src/load_diagnostics/filesystem.rs` — filesystem type/category for a path from the mount table (Linux mountinfo, macOS `getfsstat(MNT_NOWAIT)`, Windows UNC/`GetDriveTypeW`), after resolving symlinks that live on local mounts only; never stats the possibly hung directory.
 - `src-tauri/crates/explorer-platform/src/load_diagnostics/store.rs` — bounded rotating JSON records under `<app log dir>/slow-loads/` (newest 20, replace by trace ID).
 - `src-tauri/crates/explorer-platform/src/load_diagnostics/persist.rs` — record precedence (frontend beats native fallback; within a source settled beats late pending; re-checked against the file on disk), bounded in-memory session records, and one dedicated writer thread that also fills in the filesystem (time-bounded probe); `recent_slow_loads` reads disk on one reusable reader thread with a timeout.
+- `src-tauri/crates/explorer-platform/src/load_diagnostics/report.rs` — slow-load culprit diagnosis, reportable record selection, trace-ID formatting, and UTF-16-bounded report formatting shared with native shells (#1022, #2188).
 
 ## src-tauri/crates/explorer-platform/test_support/ — unit-test bodies included by `#[path]` from the platform crate
 - `copy_session.rs`, `session_cancellation.rs`, `move_session.rs`, `file_entry_execution.rs`, `file_move_recovery.rs` — ordered copy/move session, cancellation, entry execution and cross-device move recovery contracts through the recovery runtime (#2043).

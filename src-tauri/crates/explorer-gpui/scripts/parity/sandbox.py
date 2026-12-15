@@ -363,11 +363,13 @@ class Sandbox:
             GDK_DEBUG="no-portals",
             TZ="UTC",
             # Keep parity captures offline so WebView's daily GitHub update
-            # check never pops a release toast into diff screenshots.
+            # check never pops a release toast into diff screenshots, while
+            # exempting localhost/.localhost for Tauri's local stream protocol.
             HTTP_PROXY="http://127.0.0.1:1",
             HTTPS_PROXY="http://127.0.0.1:1",
             ALL_PROXY="http://127.0.0.1:1",
-            NO_PROXY="",
+            NO_PROXY="localhost,127.0.0.1,.localhost",
+            no_proxy="localhost,127.0.0.1,.localhost",
         )
         env["PARITY_HARNESS"] = self.token
         if launch is not None:

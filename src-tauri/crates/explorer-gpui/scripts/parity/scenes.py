@@ -388,8 +388,9 @@ for mode in ("details", "list", "tiles"):
 scene("terminal", "Terminal panel", steps=palette("Toggle Terminal") + [("wait", 2.5)])
 # Batch TM (RM-2): Settings filtered to the Terminal section's line-editing
 # recorders: eight rows, a 160px recorder each, "unbound" on Linux.
+# "readline" avoids subsequence-matching Appearance/Behavior descriptions (PX-S3).
 scene("settings-terminal-shortcuts", "Settings: terminal line-editing shortcuts",
-      steps=[("key", "ctrl+comma"), ("wait", 1.5), ("type", "line editing"), ("wait", 1.5)],
+      steps=[("key", "ctrl+comma"), ("wait", 1.5), ("type", "readline"), ("wait", 1.5)],
       notes="TerminalShortcutSettings.svelte: label, recorder button (mono, centred), no reset without a user entry.")
 
 
@@ -720,6 +721,10 @@ scene("bin-row-shift-f10", "Recycle Bin: Shift+F10 on a row", settings=KIT_B,
             "menu at WebKit's keyboard anchor for the focused row (its left edge, 1px above its bottom). "
             "PIX-4(q): the Menu key, GTK's other `popup-menu` binding: Shift+F10 opened nothing in "
             "WebKitGTK in the cage (runs 3 and 4).")
+scene("dialog-empty-bin", "Empty Recycle Bin confirmation", settings=KIT_B,
+      trash=["old-draft.txt"],
+      steps=palette("Empty Recycle Bin") + [("wait", 1.0)],
+      notes="DLG-11: private XDG_DATA_HOME/Trash seeded with one fixture file; opens the Empty Recycle Bin confirmation without confirming.")
 scene("settings-slider", "Settings: Preview font size slider",
       steps=[("key", "ctrl+comma"), ("wait", 1.5), ("type", "preview font"), ("wait", 1.5)],
       notes="KIT-8: the 140px .range-input as WebKitGTK draws it: 20px white thumb with a 1px ring, "

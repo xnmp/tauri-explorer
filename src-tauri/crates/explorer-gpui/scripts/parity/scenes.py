@@ -36,6 +36,7 @@ BASE_OVERRIDES = {
     "autoUpdate": False,
     "warmWindow": False,
     "yaziNavigation": False,
+    "layoutTheme": "default",
     "showStatusBar": True,
     "showPreviewPane": False,
     "folderPeek": False,

@@ -362,6 +362,12 @@ class Sandbox:
             GTK_USE_PORTAL="0",
             GDK_DEBUG="no-portals",
             TZ="UTC",
+            # Keep parity captures offline so WebView's daily GitHub update
+            # check never pops a release toast into diff screenshots.
+            HTTP_PROXY="http://127.0.0.1:1",
+            HTTPS_PROXY="http://127.0.0.1:1",
+            ALL_PROXY="http://127.0.0.1:1",
+            NO_PROXY="",
         )
         env["PARITY_HARNESS"] = self.token
         if launch is not None:

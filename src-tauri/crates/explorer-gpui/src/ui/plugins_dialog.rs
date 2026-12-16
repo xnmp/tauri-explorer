@@ -194,10 +194,11 @@ impl PluginsView {
 
     /// Install plugin…: the app's own file picker over package files
     /// (`installed.ts`: `pick_file` with `extensions: ["teplugin"]`), then
-    /// the shared installer.
-    pub fn install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// the shared installer. Returns the picker error when opening the picker
+    /// itself failed so palette invocations can also surface a toast.
+    pub fn install(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<String> {
         if self.busy {
-            return;
+            return None;
         }
         let request = crate::domain::file_picker::PickerRequest {
             title: "Install plugin package".into(),
@@ -207,8 +208,9 @@ impl PluginsView {
         let picked = match crate::ui::open_file_picker(request, Some(window.bounds()), cx) {
             Ok((picked, _)) => picked,
             Err(error) => {
-                self.error = Some(error);
-                return cx.notify();
+                self.error = Some(error.clone());
+                cx.notify();
+                return Some(error);
             }
         };
         cx.spawn(async move |this, cx| {
@@ -220,6 +222,7 @@ impl PluginsView {
             }
         })
         .detach();
+        None
     }
 
     /// Installs the package file at `path`.
@@ -293,7 +296,9 @@ impl PluginsView {
             text_button("install-plugin", "Install plugin\u{2026}", tk)
                 .test_support()
                 .unavailable(busy, 0.5)
-                .on_click(cx.listener(|this, _, w, cx| this.install(w, cx))),
+                .on_click(cx.listener(|this, _, w, cx| {
+                    this.install(w, cx);
+                })),
         )
         .into_any_element()];
         if let Some(e) = &self.error {

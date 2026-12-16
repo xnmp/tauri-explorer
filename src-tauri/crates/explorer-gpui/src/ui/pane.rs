@@ -1649,6 +1649,7 @@ impl PaneView {
             NewFile => self.begin_create(false, window, cx),
             Copy | Cut => self.copy_to_clipboard(id == Cut, cx),
             Paste => self.paste(window, cx),
+            PasteAsTextFile => self.paste_as_text_file(cx),
             PasteImage => self.paste_image(window, cx),
             Delete => self.request_delete(false, window, cx),
             PermanentDelete => self.request_delete(true, window, cx),
@@ -1959,6 +1960,40 @@ impl PaneView {
                 }
             })
             .detach();
+    }
+
+    /// Paste Clipboard as Text File (`edit.pasteAsTextFile`, #296): reads the
+    /// clipboard's plain text and writes `pasted-YYYY-MM-DDTHH-MM-SS.txt`
+    /// into the current folder through the platform mutation layer.
+    fn paste_as_text_file(&mut self, cx: &mut Context<Self>) {
+        let dest = self.state.path().to_string();
+        if dest.contains("://") {
+            return;
+        }
+        let Some(text) = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .filter(|t| !t.is_empty())
+        else {
+            return;
+        };
+        let ts = chrono::DateTime::from_timestamp_millis(AppState::clock_ms(cx) as i64)
+            .unwrap_or_else(chrono::Utc::now)
+            .format("%Y-%m-%dT%H-%M-%S");
+        let path = wire::to_wire(&wire::native(&dest).join(format!("pasted-{ts}.txt")));
+        let Ok(plan) = explorer_platform::files::entry_plan::EntryPlan::write_text(path, text)
+        else {
+            return;
+        };
+        let work =
+            crate::ui::mutations::tracked(AppState::get(cx).mutations.entry(self.client, plan), cx);
+        cx.spawn(async move |_, cx| {
+            let outcome = work.await;
+            cx.update(|cx| {
+                AppState::dirs_changed(cx, outcome.affected);
+            });
+        })
+        .detach();
     }
 
     /// Paste Image (Ctrl+Shift+V, `pasteImage`): the clipboard image only,
@@ -3375,6 +3410,22 @@ impl PaneView {
             }
             Ok(None) => self.finish_edit(None, window, cx),
             Err(message) => self.fail_edit(message, window, cx),
+        }
+        cx.notify();
+    }
+
+    /// Navigates to `path`'s parent directory (if not already there) and
+    /// selects `path` once listed (`jobRevealController.show`).
+    pub fn reveal_entry(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(parent) = crate::domain::paths::parent(&path) else {
+            return;
+        };
+        self.pending_select = vec![path.clone()];
+        if self.state.path() == parent {
+            self.state.selection.select_only(path);
+            self.refresh(cx);
+        } else {
+            self.navigate(&parent, cx);
         }
         cx.notify();
     }

@@ -841,6 +841,8 @@ pub fn run(launch: Launch) {
         state.recent_errors = report::app_errors();
         state.report_clipboard = report::app_clipboard();
         state.report_token = report::app_token();
+        state.report_token_save = report::app_token_saver();
+        state.report_token_clear = report::app_token_clearer();
         state.log_dir = crate::model::app_log::default_dir();
         state.wallpaper = file_actions::app_wallpaper();
         state.terminal = file_actions::app_terminal();

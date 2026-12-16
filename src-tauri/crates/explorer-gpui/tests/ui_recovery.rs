@@ -410,3 +410,38 @@ fn cross_volume_durable_move_retirement_and_edited_discard(cx: &mut TestAppConte
         "dialog shows empty state after retirement"
     );
 }
+
+/// `LB:file-recovery` (`FileRecoveryDialog.svelte:96-101`): when recovery
+/// discovery fails, the error panel shows a Retry button that re-runs list and
+/// clears the error once discovery succeeds.
+#[gpui_kit::test]
+fn failed_recovery_discovery_offers_retry_button(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().recovery.error =
+            Some("Could not inspect recovery storage".into());
+    });
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::FileRecovery));
+    settle(cx, &fx);
+    assert!(shown(cx, &fx, "file-recovery"));
+    assert!(
+        shown(cx, &fx, "recovery-retry"),
+        "error panel must offer Retry"
+    );
+    assert!(texts(cx, &fx)
+        .iter()
+        .any(|t| t == "Could not inspect recovery storage"));
+    click(cx, &fx, "recovery-retry");
+    for _ in 0..20 {
+        settle(cx, &fx);
+        if cx.read(|cx| AppState::get(cx).recovery.error.is_none()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    assert!(
+        cx.read(|cx| AppState::get(cx).recovery.error.is_none()),
+        "Retry must clear error after successful refresh"
+    );
+    assert!(!shown(cx, &fx, "recovery-retry"));
+}

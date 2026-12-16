@@ -1898,8 +1898,13 @@ impl WorkspaceView {
             CropImage => self.open_image_editor(window, cx),
             InstallPlugin => {
                 self.open_overlay(OverlayKind::Plugins, window, cx);
-                if let Some((Overlay::Plugins(v), _)) = &self.overlay {
-                    v.update(cx, |v, cx| v.install(window, cx));
+                let err = if let Some((Overlay::Plugins(v), _)) = &self.overlay {
+                    v.update(cx, |v, cx| v.install(window, cx))
+                } else {
+                    None
+                };
+                if let Some(error) = err {
+                    self.show_toast(crate::ui::pane::ToastKind::Error, error, cx);
                 }
             }
             ShortcutCheatsheet => self.open_overlay(OverlayKind::Cheatsheet, window, cx),
@@ -4613,13 +4618,25 @@ impl WorkspaceView {
     pub fn job_rows(&self, cx: &App) -> Vec<crate::model::background_jobs::Row> {
         self.jobs.model.rows(AppState::clock_ms(cx))
     }
+
+    /// Closes the Jobs dialog (if open) and reveals `path` in the active pane
+    /// (`JobsPanel.svelte:115`, "Show image").
+    pub fn reveal_job_output(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.overlay, Some((Overlay::Jobs(_), _))) {
+            self.overlay = None;
+            self.focus_active(window, cx);
+        }
+        let pane = self.active_pane();
+        pane.update(cx, |p, cx| p.reveal_entry(path, cx));
+        cx.notify();
+    }
 }
 
 /// A navigation button's tooltip (`NavigationBar.svelte`'s titles): its
 /// name and the effective, possibly rebound, shortcut as the WebView shows
-/// it ("Back (Ctrl+Alt+\u{2190})"), or the name alone when unbound. The
-/// WebView's "— right-click for history" suffix waits on that menu
-/// (backlog `ST-R4`).
+/// it ("Back (Ctrl+Alt+\u{2190}) — right-click for history"), or the name
+/// alone when unbound. Back and Forward carry the history-menu suffix
+/// (`ST-R4`).
 pub fn nav_tooltip(cx: &App, id: CommandId) -> String {
     let label = match id {
         CommandId::GoBack => "Back",
@@ -4628,12 +4645,16 @@ pub fn nav_tooltip(cx: &App, id: CommandId) -> String {
         CommandId::Refresh => "Refresh",
         other => crate::domain::commands::spec(other).label,
     };
+    let suffix = match id {
+        CommandId::GoBack | CommandId::GoForward => " \u{2014} right-click for history",
+        _ => "",
+    };
     match actions::shortcut(cx, id) {
         Some(keys) => format!(
-            "{label} ({})",
+            "{label} ({}){suffix}",
             crate::domain::commands::shortcut_label(&keys)
         ),
-        None => label.to_string(),
+        None => format!("{label}{suffix}"),
     }
 }
 

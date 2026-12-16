@@ -179,8 +179,8 @@ impl PaneView {
             Delete | PermanentDelete => self.request_purge(window, cx),
             OpenSelected => self.explain_trashed_open(cx),
             // Nothing can be created in, pasted into or renamed in the trash.
-            Rename | NewFolder | NewFile | Copy | Cut | Paste | PasteImage | CopyToOtherPane
-            | MoveToOtherPane | GoUp | SortByType | SortByLength => {}
+            Rename | NewFolder | NewFile | Copy | Cut | Paste | PasteAsTextFile | PasteImage
+            | CopyToOtherPane | MoveToOtherPane | GoUp | SortByType | SortByLength => {}
             _ => return false,
         }
         cx.notify();

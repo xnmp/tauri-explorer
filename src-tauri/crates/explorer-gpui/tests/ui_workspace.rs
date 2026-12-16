@@ -5168,10 +5168,13 @@ fn nav_tip(cx: &mut TestAppContext, id: CommandId) -> String {
 #[gpui_kit::test]
 fn nav_tooltips_name_the_effective_shortcut(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    assert_eq!(nav_tip(cx, CommandId::GoBack), "Back (Ctrl+Alt+\u{2190})");
+    assert_eq!(
+        nav_tip(cx, CommandId::GoBack),
+        "Back (Ctrl+Alt+\u{2190}) \u{2014} right-click for history"
+    );
     assert_eq!(
         nav_tip(cx, CommandId::GoForward),
-        "Forward (Ctrl+Alt+\u{2192})"
+        "Forward (Ctrl+Alt+\u{2192}) \u{2014} right-click for history"
     );
 
     let set = |cx: &mut TestAppContext, pairs: &[(&str, Option<&str>)]| {
@@ -5189,8 +5192,14 @@ fn nav_tooltips_name_the_effective_shortcut(cx: &mut TestAppContext) {
             ("navigation.goForward", Some("Ctrl+Shift+J")),
         ],
     );
-    assert_eq!(nav_tip(cx, CommandId::GoBack), "Back (Ctrl+Shift+B)");
-    assert_eq!(nav_tip(cx, CommandId::GoForward), "Forward (Ctrl+Shift+J)");
+    assert_eq!(
+        nav_tip(cx, CommandId::GoBack),
+        "Back (Ctrl+Shift+B) \u{2014} right-click for history"
+    );
+    assert_eq!(
+        nav_tip(cx, CommandId::GoForward),
+        "Forward (Ctrl+Shift+J) \u{2014} right-click for history"
+    );
     let start = path(cx, &fx);
     keys(cx, &fx, "ctrl-l");
     type_text(cx, &fx, &s(&fx.root.join("alpha")));
@@ -5209,8 +5218,14 @@ fn nav_tooltips_name_the_effective_shortcut(cx: &mut TestAppContext) {
         cx,
         &[("navigation.goBack", None), ("navigation.goForward", None)],
     );
-    assert_eq!(nav_tip(cx, CommandId::GoBack), "Back");
-    assert_eq!(nav_tip(cx, CommandId::GoForward), "Forward");
+    assert_eq!(
+        nav_tip(cx, CommandId::GoBack),
+        "Back \u{2014} right-click for history"
+    );
+    assert_eq!(
+        nav_tip(cx, CommandId::GoForward),
+        "Forward \u{2014} right-click for history"
+    );
 }
 
 /// LN:smoke (`e2e-tauri/specs/smoke.spec.ts`): a fresh window shows its

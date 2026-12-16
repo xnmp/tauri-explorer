@@ -146,6 +146,11 @@ pub struct SettingsView {
     /// interceptor that takes the next press before any binding.
     line_recording: Option<&'static str>,
     line_intercept: Option<Subscription>,
+    /// Settings → Issue Reports → GitHub Token for Reports (`ST-R1`, #1455).
+    report_token_input: Entity<InputState>,
+    report_token_state: explorer_platform::user_report_github::ReportTokenState,
+    report_token_busy: bool,
+    report_token_error: Option<String>,
     _controls: Vec<Subscription>,
 }
 
@@ -241,6 +246,29 @@ impl SettingsView {
                 this.stop_line_recording(cx);
             }
         }));
+        let report_token_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("github_pat_\u{2026} or ghp_\u{2026}")
+        });
+        controls.push(cx.subscribe_in(
+            &report_token_input,
+            window,
+            |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => this.save_report_token(window, cx),
+                _ => {}
+            },
+        ));
+        let token_probe = (AppState::get(cx).report_token)();
+        cx.spawn_in(window, async move |this, cx| {
+            let state = token_probe.await;
+            this.update_in(cx, |this, window, cx| {
+                this.set_report_token_state(state, window, cx);
+            })
+            .ok();
+        })
+        .detach();
         let probe = crate::model::platform::spawn(
             explorer_platform::files::external_apps::list_installed_terminals(),
         );
@@ -268,6 +296,10 @@ impl SettingsView {
             shown: current,
             line_recording: None,
             line_intercept: None,
+            report_token_input,
+            report_token_state: explorer_platform::user_report_github::ReportTokenState::Absent,
+            report_token_busy: false,
+            report_token_error: None,
             _controls: controls,
         }
     }
@@ -745,6 +777,212 @@ impl SettingsView {
             .into_any_element()
     }
 
+    fn set_report_token_state(
+        &mut self,
+        state: explorer_platform::user_report_github::ReportTokenState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.report_token_state = state;
+        let placeholder =
+            if state == explorer_platform::user_report_github::ReportTokenState::Configured {
+                "Paste a new token to replace it"
+            } else {
+                "github_pat_\u{2026} or ghp_\u{2026}"
+            };
+        self.report_token_input
+            .update(cx, |st, cx| st.set_placeholder(placeholder, window, cx));
+        cx.notify();
+    }
+
+    fn save_report_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.report_token_busy {
+            return;
+        }
+        let draft = self.report_token_input.read(cx).value().trim().to_string();
+        if draft.is_empty() {
+            return;
+        }
+        self.report_token_busy = true;
+        self.report_token_error = None;
+        cx.notify();
+        let save = (AppState::get(cx).report_token_save)(draft);
+        let probe = AppState::get(cx).report_token.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let res = save.await;
+            let next_state = match &res {
+                Ok(()) => Some((probe)().await),
+                Err(_) => None,
+            };
+            this.update_in(cx, |this, window, cx| {
+                this.report_token_busy = false;
+                match res {
+                    Ok(()) => {
+                        this.report_token_input
+                            .update(cx, |st, cx| st.set_value("", window, cx));
+                        if let Some(state) = next_state {
+                            this.set_report_token_state(state, window, cx);
+                        }
+                    }
+                    Err(error) => {
+                        this.report_token_error = Some(error);
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn clear_report_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.report_token_busy
+            || self.report_token_state
+                != explorer_platform::user_report_github::ReportTokenState::Configured
+        {
+            return;
+        }
+        self.report_token_input
+            .update(cx, |st, cx| st.set_value("", window, cx));
+        self.report_token_busy = true;
+        self.report_token_error = None;
+        cx.notify();
+        let clear = (AppState::get(cx).report_token_clear)();
+        let probe = AppState::get(cx).report_token.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let res = clear.await;
+            let next_state = match &res {
+                Ok(()) => Some((probe)().await),
+                Err(_) => None,
+            };
+            this.update_in(cx, |this, window, cx| {
+                this.report_token_busy = false;
+                match res {
+                    Ok(()) => {
+                        if let Some(state) = next_state {
+                            this.set_report_token_state(state, window, cx);
+                        }
+                    }
+                    Err(error) => {
+                        this.report_token_error = Some(error);
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `GitHubReportTokenSetting.svelte` (`ST-R1`, #1455): status line, masked
+    /// token input, Save/Replace and Remove buttons, and error banner.
+    fn render_report_token(
+        &self,
+        tk: &Tokens,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use explorer_platform::user_report_github::ReportTokenState as S;
+        let configured = self.report_token_state == S::Configured;
+        let status = match self.report_token_state {
+            S::Configured => {
+                "A token is saved. Text-only reports are created by your GitHub account."
+            }
+            S::Unavailable => {
+                "OS credential storage is unavailable or locked, so reports are sent anonymously."
+            }
+            S::Absent => {
+                "No token saved. Reports are sent anonymously through the Tauri Explorer report service."
+            }
+        };
+        let has_draft = !self.report_token_input.read(cx).value().trim().is_empty();
+        let can_save = !self.report_token_busy && has_draft;
+        let can_remove = !self.report_token_busy && configured;
+        let focused = self
+            .report_token_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window);
+        let save_label = if configured { "Replace" } else { "Save" };
+        let field = div()
+            .id("setting-github-report-token-input")
+            .test_support()
+            .cursor_text()
+            .flex_1()
+            .min_w_0()
+            .px(tk.px(10.))
+            .py(tk.px(6.))
+            .rounded(tk.px(RADIUS_SM))
+            .border_1()
+            .border_color(if focused {
+                tk.c(|t| t.accent)
+            } else {
+                tk.c(|t| t.surface_stroke.over(t.background))
+            })
+            .bg(tk.c(|t| t.control_fill.over(t.background)))
+            .child(Styled::h(
+                Input::new(&self.report_token_input)
+                    .appearance(false)
+                    .px(px(0.))
+                    .py(px(0.))
+                    .text_size(tk.text_px(13.)),
+                tk.px(13. * crate::ui::field::NORMAL_LINE),
+            ));
+        let save_btn = text_button("setting-github-report-token-save", save_label, tk)
+            .test_support()
+            .px(tk.px(12.))
+            .py(tk.px(6.))
+            .font_weight(FontWeight::NORMAL)
+            .when(!can_save, |d| d.opacity(0.5).cursor_default())
+            .when(can_save, |d| {
+                d.on_click(cx.listener(|this, _, window, cx| this.save_report_token(window, cx)))
+            });
+        let remove_btn = text_button("setting-github-report-token-remove", "Remove", tk)
+            .test_support()
+            .px(tk.px(12.))
+            .py(tk.px(6.))
+            .font_weight(FontWeight::NORMAL)
+            .when(!can_remove, |d| d.opacity(0.5).cursor_default())
+            .when(can_remove, |d| {
+                d.on_click(cx.listener(|this, _, window, cx| this.clear_report_token(window, cx)))
+            });
+        div()
+            .id("setting-github-report-token-controls")
+            .test_support()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(tk.px(8.))
+            .mt(tk.px(8.))
+            .child(
+                div()
+                    .id("setting-github-report-token-status")
+                    .test_support()
+                    .text_size(tk.text_px(12.))
+                    .text_color(tk.c(|t| t.text_secondary))
+                    .child(status.test_text(status)),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(tk.px(8.))
+                    .child(field)
+                    .child(save_btn)
+                    .child(remove_btn),
+            )
+            .children(self.report_token_error.clone().map(|error| {
+                div()
+                    .id("setting-github-report-token-error")
+                    .test_support()
+                    .text_size(tk.text_px(12.))
+                    .text_color(tk.c(|t| t.critical))
+                    .child(error.clone().test_text(error))
+            }))
+            .into_any_element()
+    }
+
     /// Escape clears the filter first, then closes (`SettingsDialog.svelte`).
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if e.keystroke.key != "escape" {
@@ -925,6 +1163,18 @@ impl SettingsView {
                 last,
                 tk,
                 Some(self.render_line_shortcuts(tk, cx)),
+            )
+            .test_support()
+            .into_any_element();
+        }
+        if row.control == Control::ReportToken {
+            return setting_row_with(
+                SharedString::from(format!("setting-{id}")),
+                row.label,
+                description,
+                last,
+                tk,
+                Some(self.render_report_token(tk, window, cx)),
             )
             .test_support()
             .into_any_element();

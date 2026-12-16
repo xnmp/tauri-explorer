@@ -53,6 +53,10 @@ pub type ErrorsSource = Rc<dyn Fn() -> LocalBoxFuture<'static, String>>;
 
 /// Whether a GitHub report token is stored (`user_report_token_state`).
 pub type TokenSource = Rc<dyn Fn() -> LocalBoxFuture<'static, ReportTokenState>>;
+/// Stores a GitHub report token in the OS credential store (`save_user_report_token`).
+pub type TokenSaver = Rc<dyn Fn(String) -> LocalBoxFuture<'static, Result<(), String>>>;
+/// Removes the stored GitHub report token (`clear_user_report_token`).
+pub type TokenClearer = Rc<dyn Fn() -> LocalBoxFuture<'static, Result<(), String>>>;
 
 /// The recent-actions trail (`recent_actions::render`).
 pub type ActionsSource = Rc<dyn Fn() -> String>;
@@ -131,6 +135,16 @@ pub fn no_token() -> TokenSource {
     Rc::new(|| Box::pin(async { ReportTokenState::Absent }))
 }
 
+pub fn no_token_saver() -> TokenSaver {
+    Rc::new(|_| {
+        Box::pin(async { Err("OS credential storage is unavailable in this build".into()) })
+    })
+}
+
+pub fn no_token_clearer() -> TokenClearer {
+    Rc::new(|| Box::pin(async { Ok(()) }))
+}
+
 /// The app's wiring: checks the OS credential store off the UI thread.
 pub fn app_token() -> TokenSource {
     Rc::new(|| {
@@ -140,6 +154,30 @@ pub fn app_token() -> TokenSource {
             )
             .await
             .unwrap_or(ReportTokenState::Unavailable)
+        })
+    })
+}
+
+pub fn app_token_saver() -> TokenSaver {
+    Rc::new(|token| {
+        Box::pin(async move {
+            crate::model::platform::spawn(
+                explorer_platform::user_report_github::save_user_report_token(token),
+            )
+            .await
+            .map_err(|e| e.message)
+        })
+    })
+}
+
+pub fn app_token_clearer() -> TokenClearer {
+    Rc::new(|| {
+        Box::pin(async {
+            crate::model::platform::spawn(
+                explorer_platform::user_report_github::clear_user_report_token(),
+            )
+            .await
+            .map_err(|e| e.message)
         })
     })
 }

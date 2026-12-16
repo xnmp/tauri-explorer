@@ -3997,3 +3997,106 @@ fn an_unstamped_keybindings_json_gets_the_webviews_pins(cx: &mut TestAppContext)
         "not rewritten"
     );
 }
+
+/// `ST-R1` (`GitHubReportTokenSetting.svelte`, #1455): Settings → Issue Reports
+/// shows whether a GitHub report token is stored, saves and replaces via the
+/// credential store, surfaces errors, and removes a saved token.
+#[gpui_kit::test]
+fn issue_reports_github_token_saves_replaces_and_removes(cx: &mut TestAppContext) {
+    use explorer_platform::user_report_github::ReportTokenState;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let fx = fixture(cx);
+    let stored: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    let fail_next: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    cx.update(|cx| {
+        let state = cx.global_mut::<AppState>();
+        let s = stored.clone();
+        state.report_token = Rc::new(move || {
+            let s = s.clone();
+            Box::pin(async move {
+                if s.borrow().is_some() {
+                    ReportTokenState::Configured
+                } else {
+                    ReportTokenState::Absent
+                }
+            })
+        });
+        let s = stored.clone();
+        let f = fail_next.clone();
+        state.report_token_save = Rc::new(move |token| {
+            let s = s.clone();
+            let f = f.clone();
+            Box::pin(async move {
+                if let Some(err) = f.borrow_mut().take() {
+                    return Err(err);
+                }
+                *s.borrow_mut() = Some(token);
+                Ok(())
+            })
+        });
+        let s = stored.clone();
+        state.report_token_clear = Rc::new(move || {
+            let s = s.clone();
+            Box::pin(async move {
+                *s.borrow_mut() = None;
+                Ok(())
+            })
+        });
+    });
+
+    run(cx, &fx, CommandId::OpenSettings);
+    type_text(cx, &fx, "github token");
+    assert!(
+        texts_in(cx, &fx, "setting-github-report-token-status")
+            .iter()
+            .any(|t| t.contains("No token saved")),
+        "absent status shown"
+    );
+    assert!(
+        texts_in(cx, &fx, "setting-github-report-token-save")
+            .iter()
+            .any(|t| t == "Save"),
+        "Save button shown when absent"
+    );
+
+    // Failure surfaces inline error without clearing draft.
+    *fail_next.borrow_mut() = Some("Keyring locked".into());
+    click(cx, &fx, "setting-github-report-token-input");
+    type_text(cx, &fx, "ghp_secret_123");
+    click(cx, &fx, "setting-github-report-token-save");
+    assert!(
+        texts_in(cx, &fx, "setting-github-report-token-error")
+            .iter()
+            .any(|t| t == "Keyring locked"),
+        "save error shown inline"
+    );
+    assert_eq!(stored.borrow().as_deref(), None);
+
+    // Retry succeeds -> Configured state, button switches to Replace, token never drawn.
+    click(cx, &fx, "setting-github-report-token-save");
+    assert_eq!(stored.borrow().as_deref(), Some("ghp_secret_123"));
+    assert!(
+        texts_in(cx, &fx, "setting-github-report-token-status")
+            .iter()
+            .any(|t| t.contains("A token is saved")),
+        "configured status shown"
+    );
+    assert!(
+        texts_in(cx, &fx, "setting-github-report-token-save")
+            .iter()
+            .any(|t| t == "Replace"),
+        "Replace button shown when configured"
+    );
+
+    // Remove clears credential store back to Absent.
+    click(cx, &fx, "setting-github-report-token-remove");
+    assert_eq!(stored.borrow().as_deref(), None);
+    assert!(
+        texts_in(cx, &fx, "setting-github-report-token-status")
+            .iter()
+            .any(|t| t.contains("No token saved")),
+        "absent status restored after Remove"
+    );
+}

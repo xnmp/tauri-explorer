@@ -469,6 +469,10 @@ pub struct Row {
     pub timing: Option<String>,
     /// The finished output's file name.
     pub output: Option<String>,
+    /// The finished output's full wire path when the job produced a file
+    /// that can be revealed in the active pane ("Show image",
+    /// `JobsPanel.svelte:115`).
+    pub reveal: Option<String>,
     /// Cancel is offered: `Some(enabled)`.
     pub cancel: Option<bool>,
     pub cancel_requested: bool,
@@ -502,15 +506,16 @@ impl BackgroundJobs {
         let built_in = self.built_in.iter().map(|j| {
             let t = Self::timing_of_built_in(j);
             let running = j.state == BuiltInState::Running;
-            let (icon, status, output) = match &j.state {
-                BuiltInState::Running => (RowIcon::Running, String::new(), None),
+            let (icon, status, output, reveal) = match &j.state {
+                BuiltInState::Running => (RowIcon::Running, String::new(), None, None),
                 BuiltInState::Completed { output_path } => (
                     RowIcon::Complete,
                     "Complete".to_string(),
                     Some(basename(output_path).to_string()),
+                    Some(output_path.clone()),
                 ),
-                BuiltInState::Failed { error } => (RowIcon::Failed, error.clone(), None),
-                BuiltInState::Cancelled => (RowIcon::Settled, "Cancelled".to_string(), None),
+                BuiltInState::Failed { error } => (RowIcon::Failed, error.clone(), None, None),
+                BuiltInState::Cancelled => (RowIcon::Settled, "Cancelled".to_string(), None, None),
             };
             let failed = matches!(j.state, BuiltInState::Failed { .. });
             Row {
@@ -526,6 +531,7 @@ impl BackgroundJobs {
                 control_error: None,
                 timing: elapsed(&t, ""),
                 output,
+                reveal,
                 cancel: running.then_some(!j.cancel_requested),
                 cancel_requested: j.cancel_requested,
                 retry: failed.then_some(!j.retrying),
@@ -581,6 +587,7 @@ impl BackgroundJobs {
                 output: completed
                     .then(|| r.output_path.as_deref().map(|p| basename(p).to_string()))
                     .flatten(),
+                reveal: completed.then(|| r.output_path.clone()).flatten(),
                 cancel: r
                     .state
                     .cancellable()

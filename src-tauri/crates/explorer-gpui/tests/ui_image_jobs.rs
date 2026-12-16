@@ -942,3 +942,68 @@ fn a_stored_key_is_never_drawn(cx: &mut TestAppContext) {
     let key = futures::executor::block_on(f.keys.key(ImageKind::NanoBanana.into())).unwrap();
     assert_eq!(format!("{key:?}"), "Some(Secret(..))");
 }
+
+/// `LB:jobs-panel` & `LB:native-ai-presentation` (`JobsPanel.svelte:115`):
+/// a completed image job exposes "Show image", which closes the Jobs dialog
+/// and navigates/selects the generated output in the active pane.
+#[gpui_kit::test]
+fn show_image_button_closes_jobs_panel_and_reveals_output(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    let fx = &f.fx;
+    let out_dir = fx.root.join("generated");
+    std::fs::create_dir(&out_dir).unwrap();
+    let out_file = out_dir.join("image_edit_2.png");
+    std::fs::write(&out_file, b"\x89PNG\r\n\x1a\n").unwrap();
+    let out_wire = explorer_gpui::domain::wire::to_wire(&out_file);
+
+    generate(cx, fx, "Make it daytime");
+    f.jobs.send(JobEvent::Complete {
+        kind: ImageKind::NanoBanana,
+        job_id: 101,
+        output_path: out_wire.clone(),
+        warning: None,
+    });
+    fx.settle(cx);
+
+    fx.keys(cx, "ctrl-j");
+    assert!(
+        fx.texts_in(cx, "background-jobs")
+            .contains(&"Show image".to_string()),
+        "completed image job must offer Show image"
+    );
+    click(cx, fx, ("job-row-reveal", 0usize));
+    for _ in 0..20 {
+        fx.settle(cx);
+        let selected: Vec<String> = fx.ws.read_with(cx, |ws, cx| {
+            ws.active_pane()
+                .read(cx)
+                .state
+                .selected_entries()
+                .into_iter()
+                .map(|(p, _)| p)
+                .collect()
+        });
+        if selected == [out_wire.clone()] {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    let (current_dir, selected) = fx.ws.read_with(cx, |ws, cx| {
+        let p = ws.active_pane();
+        let p = p.read(cx);
+        (
+            p.state.path().to_string(),
+            p.state
+                .selected_entries()
+                .into_iter()
+                .map(|(p, _)| p)
+                .collect::<Vec<_>>(),
+        )
+    });
+    assert_eq!(
+        current_dir,
+        explorer_gpui::domain::wire::to_wire(&out_dir),
+        "pane navigated to generated image folder"
+    );
+    assert_eq!(selected, [out_wire], "generated image selected");
+}

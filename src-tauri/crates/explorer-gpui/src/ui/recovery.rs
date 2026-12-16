@@ -138,6 +138,7 @@ impl RecoveryView {
         label: &str,
         danger: bool,
         enabled: bool,
+        focus: FocusHandle,
         tk: &Tokens,
         on_click: impl Fn(&mut App) + 'static,
     ) -> AnyElement {
@@ -159,7 +160,12 @@ impl RecoveryView {
             })
             .when(!enabled, |d| d.opacity(0.5))
             .when(enabled, |d| {
-                d.cursor_pointer().on_click(move |_, _, cx| on_click(cx))
+                d.cursor_pointer().on_click(move |_, window, cx| {
+                    // Keep focus inside the modal when an accepted action disables or
+                    // removes its trigger (`FileRecoveryDialog.svelte::runItemAction`).
+                    focus.focus(window, cx);
+                    on_click(cx);
+                })
             })
             .child(label.clone().test_text(label))
             .into_any_element()
@@ -232,6 +238,7 @@ impl RecoveryView {
                             "Cancel",
                             false,
                             true,
+                            self.focus.clone(),
                             tk,
                             |cx| cx.global_mut::<AppState>().recovery.cancel_request(),
                         ))
@@ -240,6 +247,7 @@ impl RecoveryView {
                             c.confirm,
                             true,
                             idle,
+                            self.focus.clone(),
                             tk,
                             move |cx| resolve(&confirm_item, choice, cx),
                         )),
@@ -257,6 +265,7 @@ impl RecoveryView {
             },
             false,
             idle,
+            self.focus.clone(),
             tk,
             move |cx| inspect(id.clone(), cx),
         ));
@@ -284,6 +293,7 @@ impl RecoveryView {
                 label,
                 danger,
                 idle,
+                self.focus.clone(),
                 tk,
                 move |cx| {
                     if choice == RecoveryChoice::Restore {
@@ -350,9 +360,29 @@ impl Render for RecoveryView {
                             )
                             .children(error.map(|e| {
                                 div()
-                                    .text_size(tk.text_px(12.))
-                                    .text_color(tk.c(|t| t.critical))
-                                    .child(e.clone().test_text(e))
+                                    .id("recovery-error-panel")
+                                    .test_support()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(tk.px(12.))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_size(tk.text_px(12.))
+                                            .text_color(tk.c(|t| t.critical))
+                                            .child(e.clone().test_text(e)),
+                                    )
+                                    .child(Self::button(
+                                        "recovery-retry",
+                                        "Retry",
+                                        false,
+                                        idle,
+                                        self.focus.clone(),
+                                        &tk,
+                                        |cx| refresh(false, cx),
+                                    ))
                             }))
                             .child(
                                 div()
@@ -363,6 +393,7 @@ impl Render for RecoveryView {
                                         "Reclaim space",
                                         false,
                                         idle,
+                                        self.focus.clone(),
                                         &tk,
                                         |cx| refresh(true, cx),
                                     ))
@@ -371,6 +402,7 @@ impl Render for RecoveryView {
                                         "Refresh",
                                         false,
                                         idle,
+                                        self.focus.clone(),
                                         &tk,
                                         |cx| refresh(false, cx),
                                     )),

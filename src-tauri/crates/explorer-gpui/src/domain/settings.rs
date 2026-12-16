@@ -713,6 +713,8 @@ impl Settings {
             ExplorerFollowsTerminal => Bool(self.explorer_follows_terminal),
             // The bindings are edited per action (`with_terminal_shortcut`).
             TerminalShortcuts => Text(String::new()),
+            // Stored in the OS credential store, never in settings.json (`ST-R1`).
+            GitHubReportToken => Text(String::new()),
             IconTheme => Choice(self.icon_theme.clone()),
             AutoEnterSingleSubdir => Bool(self.auto_enter_single_subdir),
             AutoUpdate => Bool(self.auto_update),
@@ -897,6 +899,7 @@ pub enum SettingKey {
     TerminalFollowsExplorer,
     ExplorerFollowsTerminal,
     TerminalShortcuts,
+    GitHubReportToken,
     IconTheme,
     AutoEnterSingleSubdir,
     AutoUpdate,
@@ -947,6 +950,9 @@ pub enum Control {
     /// The terminal's line-editing bindings, one recorder per action
     /// under the description (`TerminalShortcutSettings.svelte`).
     LineShortcuts,
+    /// Write-only GitHub personal access token for Report Issue
+    /// (`GitHubReportTokenSetting.svelte`, `ST-R1`).
+    ReportToken,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -961,6 +967,8 @@ pub enum Section {
     Behavior,
     Terminal,
     Experimental,
+    /// Optional GitHub personal access token for Report Issue (`ST-R1`, #1455).
+    IssueReports,
     /// The Plugins link: its own section, shown for its own terms and the
     /// plugins' names, descriptions and settings rows (`SettingsDialog.svelte`).
     Plugins,
@@ -968,13 +976,14 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 8] = [
+    pub const ALL: [Section; 9] = [
         Section::Ai,
         Section::Appearance,
         Section::NavBar,
         Section::Behavior,
         Section::Terminal,
         Section::Experimental,
+        Section::IssueReports,
         Section::Plugins,
         Section::Shortcuts,
     ];
@@ -987,6 +996,7 @@ impl Section {
             Section::Behavior => "Behavior",
             Section::Terminal => "Terminal",
             Section::Experimental => "Experimental",
+            Section::IssueReports => "Issue Reports",
             Section::Plugins => "Plugins",
             Section::Shortcuts => "Keyboard Shortcuts",
         }
@@ -1000,6 +1010,7 @@ impl Section {
             Section::Behavior => "behavior",
             Section::Terminal => "terminal",
             Section::Experimental => "experimental",
+            Section::IssueReports => "issue-reports",
             Section::Plugins => "plugins",
             Section::Shortcuts => "shortcuts",
         }
@@ -1082,6 +1093,7 @@ impl SettingRow {
             TerminalFollowsExplorer => "terminal-follows-explorer",
             ExplorerFollowsTerminal => "explorer-follows-terminal",
             TerminalShortcuts => "terminal-shortcuts",
+            GitHubReportToken => "github-report-token",
             IconTheme => "icon-theme",
             AutoEnterSingleSubdir => "auto-enter-single-subdir",
             AutoUpdate => "auto-update",
@@ -1620,6 +1632,15 @@ pub const ROWS: &[SettingRow] = &[
         ["experimental", "feature flag", "git graph"],
         TOGGLE
     ),
+    row!(
+        GitHubReportToken,
+        IssueReports,
+        "GitHub Token for Reports",
+        "Optional. Paste a GitHub personal access token to file Report Issue submissions as yourself in xnmp/tauri-explorer instead of anonymously. A fine-grained token needs public repository access with Issues: write; a classic token needs public_repo. Reports with images or videos still go through the anonymous report service. The token is kept in your OS credential store and never shown again.",
+        search: "Optional GitHub personal access token to file Report Issue submissions as yourself",
+        ["issue reports", "report issue", "bug report", "github", "token", "pat"],
+        Control::ReportToken
+    ),
 ];
 
 /// `TEXT_SETTINGS_SEARCH_TERMS` (`text-connections.ts`): what finds the AI
@@ -1849,6 +1870,7 @@ mod tests {
                 Section::Experimental,
                 vec!["Integrated Terminal", "Git Commit Graph"],
             ),
+            (Section::IssueReports, vec!["GitHub Token for Reports"]),
         ];
         assert_eq!(labels, expected);
     }

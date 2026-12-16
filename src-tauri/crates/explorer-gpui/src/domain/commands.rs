@@ -27,6 +27,7 @@ pub enum CommandId {
     Copy,
     Cut,
     Paste,
+    PasteAsTextFile,
     PasteImage,
     Undo,
     Redo,
@@ -366,6 +367,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Redo (Alt)",
         Edit,
         Some("ctrl-shift-z"),
+        []
+    ),
+    cmd!(
+        PasteAsTextFile,
+        "edit.pasteAsTextFile",
+        "Paste Clipboard as Text File",
+        Edit,
+        None,
         []
     ),
     cmd!(

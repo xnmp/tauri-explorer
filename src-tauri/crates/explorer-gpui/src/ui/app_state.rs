@@ -266,6 +266,10 @@ pub struct AppState {
     pub report_clipboard: crate::ui::report::ReportClipboard,
     /// Whether a GitHub report token is stored (`user_report_token_state`).
     pub report_token: crate::ui::report::TokenSource,
+    /// Saves a GitHub report token (`save_user_report_token`, `ST-R1`).
+    pub report_token_save: crate::ui::report::TokenSaver,
+    /// Clears the saved GitHub report token (`clear_user_report_token`, `ST-R1`).
+    pub report_token_clear: crate::ui::report::TokenClearer,
     /// Where the shell writes its log files (`OpenLogs`, `help.openLogs`).
     pub log_dir: Option<PathBuf>,
     /// Recent slow directory-load records from this session (#1022), capped at 20.
@@ -729,6 +733,8 @@ impl AppState {
             recent_actions: crate::ui::report::process_actions(),
             report_clipboard: crate::ui::report::no_clipboard(),
             report_token: crate::ui::report::no_token(),
+            report_token_save: crate::ui::report::no_token_saver(),
+            report_token_clear: crate::ui::report::no_token_clearer(),
             log_dir: None,
             slow_loads: Vec::new(),
             attached_crash: None,

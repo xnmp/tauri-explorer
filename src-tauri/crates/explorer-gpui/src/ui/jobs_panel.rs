@@ -24,13 +24,14 @@ pub enum JobAction {
     Cancel(JobRef),
     Retry(JobRef),
     Dismiss(JobRef),
+    Reveal(String),
 }
 
 pub type OnAction = Rc<dyn Fn(JobAction, &mut Window, &mut App)>;
 
 /// Runs `action` on `ws`'s jobs.
 pub fn on_action(ws: WeakEntity<WorkspaceView>) -> OnAction {
-    Rc::new(move |action, _, cx| {
+    Rc::new(move |action, window, cx| {
         ws.update(cx, |ws, cx| match action {
             JobAction::Cancel(JobRef::Native(key)) => {
                 crate::ui::background_jobs::control(ws, key, Control::Cancel, cx)
@@ -44,6 +45,7 @@ pub fn on_action(ws: WeakEntity<WorkspaceView>) -> OnAction {
             JobAction::Cancel(JobRef::File(id)) => crate::ui::jobs::cancel(id, cx),
             JobAction::Retry(JobRef::Native(_) | JobRef::File(_)) => {}
             JobAction::Dismiss(job) => crate::ui::background_jobs::dismiss(ws, &job, cx),
+            JobAction::Reveal(path) => ws.reveal_job_output(path, window, cx),
         })
         .ok();
     })
@@ -202,6 +204,16 @@ pub fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, on: &OnAction) -> AnyE
                 icon_button((slot, ix), glyph, colors, enabled, tk, click)
             }
         };
+        if let (Some(path), true) = (&r.reveal, dialog) {
+            b.push(button(
+                "job-row-reveal",
+                "Show image",
+                "operation-complete",
+                cross,
+                true,
+                JobAction::Reveal(path.clone()),
+            ));
+        }
         if let Some(enabled) = r.cancel {
             let label = if r.cancel_requested {
                 "Cancel requested"

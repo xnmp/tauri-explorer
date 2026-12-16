@@ -552,3 +552,41 @@ fn a_failed_image_probe_is_reported_and_ends_the_progress(cx: &mut TestAppContex
         )]
     );
 }
+
+/// `LB:clipboard-paste` (`e2e/clipboard-paste.spec.ts`, #296): "Paste Clipboard
+/// as Text File" (`edit.pasteAsTextFile`) creates a timestamped `pasted-*.txt`
+/// containing the clipboard's plain text and no-ops when the clipboard is empty.
+#[gpui_kit::test]
+fn paste_clipboard_as_text_file_writes_timestamped_txt(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // Empty clipboard -> no file created.
+    cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new())));
+    run(cx, &fx, CommandId::PasteAsTextFile);
+    assert!(
+        !fs::read_dir(&fx.root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().starts_with("pasted-")),
+        "empty clipboard must not create a file"
+    );
+
+    let payload = "hello from the clipboard 12345";
+    cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(payload.into())));
+    run(cx, &fx, CommandId::PasteAsTextFile);
+    let created = (0..30).find_map(|_| {
+        settle(cx, &fx);
+        let found = fs::read_dir(&fx.root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .find(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.starts_with("pasted-") && name.ends_with(".txt")
+            });
+        if found.is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        found
+    });
+    let created = created.expect("pasted-*.txt created");
+    assert_eq!(fs::read_to_string(created.path()).unwrap(), payload);
+}

@@ -138,9 +138,8 @@ fn webview_defaults_are_the_webviews_default_settings() {
 }
 
 /// Every `SETTINGS_ROWS` entry with a row here searches by the same terms:
-/// its label, description and extra keywords. The GitHub report token
-/// (`ST-R1`) has no row yet, and the Keyboard Shortcuts terms find a
-/// section, not a row.
+/// its label, description and extra keywords. The Keyboard Shortcuts terms
+/// find a section, not a row.
 #[test]
 fn settings_rows_search_by_the_webviews_terms() {
     let source = webview_source("src/lib/domain/settings-rows.ts");
@@ -150,7 +149,7 @@ fn settings_rows_search_by_the_webviews_terms() {
         let Some((id, rest)) = line.trim().split_once(": [") else {
             continue;
         };
-        if matches!(id, "githubReportToken" | "keyboardShortcuts") {
+        if id == "keyboardShortcuts" {
             continue;
         }
         let terms: Vec<String> = serde_json::from_str(&format!("[{}", rest.trim_end_matches(',')))

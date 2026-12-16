@@ -87,6 +87,7 @@ impl Job {
             control_error: None,
             timing: None,
             output: None,
+            reveal: None,
             cancel: (running && self.cancellable).then_some(true),
             cancel_requested: false,
             retry: None,

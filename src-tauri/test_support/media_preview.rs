@@ -37,9 +37,7 @@ impl Fixture {
         let token = server.service.begin(owner.clone()).unwrap();
         server
             .service
-            .prepare(&token, &owner, path.to_string_lossy().into_owned(), |_| {
-                true
-            })
+            .prepare(&token, &owner, path.to_string_lossy().into_owned())
             .await
             .unwrap();
         Self {
@@ -373,7 +371,7 @@ async fn busy_file_admission_is_retryable_using_the_same_capability() {
     let error = fixture
         .server
         .service
-        .prepare(&token, &fixture.owner, path.clone(), |_| true)
+        .prepare(&token, &fixture.owner, path.clone())
         .await
         .unwrap_err();
     assert!(error.to_string().contains("busy"), "{error}");
@@ -385,7 +383,7 @@ async fn busy_file_admission_is_retryable_using_the_same_capability() {
     fixture
         .server
         .service
-        .prepare(&token, &fixture.owner, path, |_| true)
+        .prepare(&token, &fixture.owner, path)
         .await
         .unwrap();
     assert_bytes(
@@ -429,7 +427,7 @@ async fn wrong_renderer_cannot_prepare_or_release_another_renderers_capability()
     assert!(fixture
         .server
         .service
-        .prepare(&provisional, &other, path, |_| true)
+        .prepare(&provisional, &other, path)
         .await
         .is_err());
     fixture.server.service.release(&fixture.token, &other);
@@ -462,7 +460,6 @@ async fn renderer_retirement_invalidates_every_url_and_rejects_late_begin() {
                 .join("clip.mp4")
                 .to_string_lossy()
                 .into_owned(),
-            |_| true,
         )
         .await
         .unwrap();
@@ -501,25 +498,8 @@ fn owner_and_global_capability_bounds_recover_after_release_and_retirement() {
 }
 
 #[tokio::test]
-async fn denied_scope_non_video_and_directory_admission_never_publish_a_url() {
+async fn non_video_and_directory_admission_never_publish_a_url() {
     let fixture = Fixture::new(b"good").await;
-    let denied = fixture.server.service.begin(fixture.owner.clone()).unwrap();
-    let path = fixture
-        .root
-        .path()
-        .join("clip.mp4")
-        .to_string_lossy()
-        .into_owned();
-    assert!(fixture
-        .server
-        .service
-        .prepare(&denied, &fixture.owner, path, |_| false)
-        .await
-        .is_err());
-    assert_eq!(
-        request(&fixture.server, &denied, "GET", "").await.status,
-        404
-    );
     let text = fixture.root.path().join("clip.txt");
     fs::write(&text, b"not a video").unwrap();
     let directory = fixture.root.path().join("directory.mp4");
@@ -529,12 +509,7 @@ async fn denied_scope_non_video_and_directory_admission_never_publish_a_url() {
         assert!(fixture
             .server
             .service
-            .prepare(
-                &token,
-                &fixture.owner,
-                path.to_string_lossy().into_owned(),
-                |_| true
-            )
+            .prepare(&token, &fixture.owner, path.to_string_lossy().into_owned())
             .await
             .is_err());
         assert_eq!(
@@ -544,32 +519,36 @@ async fn denied_scope_non_video_and_directory_admission_never_publish_a_url() {
     }
 }
 
+/// #2195: `~/Videos` symlinked to another drive, and videos under hidden
+/// folders, were refused by the asset-protocol scope. Admission is the
+/// renderer's capability token alone, as for every other preview read.
 #[cfg(unix)]
 #[tokio::test]
-async fn an_allowed_symlink_cannot_admit_a_denied_canonical_target() {
+async fn videos_behind_a_symlinked_folder_or_in_a_hidden_folder_are_served() {
     use std::os::unix::fs::symlink;
     let fixture = Fixture::new(b"good").await;
-    let target = fixture.root.path().join("private.mp4");
-    fs::write(&target, b"private").unwrap();
-    let denied_target = target.canonicalize().unwrap();
-    let alias = fixture.root.path().join("allowed.mp4");
-    symlink(&target, &alias).unwrap();
-    let token = fixture.server.service.begin(fixture.owner.clone()).unwrap();
-    assert!(fixture
-        .server
-        .service
-        .prepare(
-            &token,
-            &fixture.owner,
-            alias.to_string_lossy().into_owned(),
-            move |path| path != denied_target.as_path()
-        )
-        .await
-        .is_err());
-    assert_eq!(
-        request(&fixture.server, &token, "GET", "").await.status,
-        404
-    );
+    let elsewhere = tempfile::tempdir().unwrap();
+    fs::write(elsewhere.path().join("trip.mp4"), b"other drive").unwrap();
+    let videos = fixture.root.path().join("Videos");
+    symlink(elsewhere.path(), &videos).unwrap();
+    let hidden = fixture.root.path().join(".local/share");
+    fs::create_dir_all(&hidden).unwrap();
+    fs::write(hidden.join("cached.mp4"), b"hidden").unwrap();
+    for (path, body) in [
+        (videos.join("trip.mp4"), &b"other drive"[..]),
+        (hidden.join("cached.mp4"), &b"hidden"[..]),
+    ] {
+        let token = fixture.server.service.begin(fixture.owner.clone()).unwrap();
+        fixture
+            .server
+            .service
+            .prepare(&token, &fixture.owner, path.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+        let reply = request(&fixture.server, &token, "GET", "").await;
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.body, body);
+    }
 }
 
 #[cfg(unix)]
@@ -584,12 +563,10 @@ async fn named_pipe_admission_finishes_with_an_error_without_waiting_for_a_write
     let token = fixture.server.service.begin(fixture.owner.clone()).unwrap();
     let result = tokio::time::timeout(
         Duration::from_secs(2),
-        fixture.server.service.prepare(
-            &token,
-            &fixture.owner,
-            pipe.to_string_lossy().into_owned(),
-            |_| true,
-        ),
+        fixture
+            .server
+            .service
+            .prepare(&token, &fixture.owner, pipe.to_string_lossy().into_owned()),
     )
     .await
     .unwrap();
@@ -685,28 +662,20 @@ async fn released_preparation_retains_admission_until_the_actual_worker_returns(
     let (unblock, blocked) = std::sync::mpsc::channel();
     let blocked = std::sync::Mutex::new(blocked);
     let service = fixture.server.service.clone();
-    let owner = fixture.owner.clone();
     let preparing_token = token.clone();
-    let path = fixture
-        .root
-        .path()
-        .join("clip.mp4")
-        .to_string_lossy()
-        .into_owned();
     let preparing = tokio::spawn(async move {
-        service
-            .prepare(&preparing_token, &owner, path, move |_| {
-                if let Some(started) = started.lock().unwrap().take() {
-                    started.send(()).unwrap();
-                    blocked
-                        .lock()
-                        .unwrap()
-                        .recv_timeout(Duration::from_secs(5))
-                        .unwrap();
-                }
-                true
-            })
-            .await
+        let lease = service.lookup(&preparing_token).unwrap();
+        let permit = service.opens.clone().try_acquire_owned().unwrap();
+        Service::publish(lease, permit, move |_| {
+            started.lock().unwrap().take().unwrap().send(()).unwrap();
+            blocked
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            Ok(None)
+        })
+        .await
     });
     tokio::time::timeout(Duration::from_secs(2), observed)
         .await
@@ -781,12 +750,7 @@ async fn retirement_closes_a_genuinely_stalled_socket_and_releases_stream_admiss
         fixture
             .server
             .service
-            .prepare(
-                &token,
-                &fixture.owner,
-                path.to_string_lossy().into_owned(),
-                |_| true,
-            )
+            .prepare(&token, &fixture.owner, path.to_string_lossy().into_owned())
             .await
             .unwrap();
         let client = stalled_client(&fixture.server, &token).await;
@@ -917,7 +881,7 @@ mod companion_audio {
                 stem: self.token.clone(),
             }
         }
-        async fn prepare(&self, allowed: bool) -> Result<bool, crate::error::AppError> {
+        async fn prepare(&self) -> Result<bool, crate::error::AppError> {
             let path = self
                 .fixture
                 .root
@@ -928,13 +892,7 @@ mod companion_audio {
             self.fixture
                 .server
                 .service
-                .prepare_audio(
-                    &self.token,
-                    &self.fixture.owner,
-                    path,
-                    move |_| allowed,
-                    self.extractor(),
-                )
+                .prepare_audio(&self.token, &self.fixture.owner, path, self.extractor())
                 .await
         }
         async fn get(&self) -> Reply {
@@ -958,7 +916,7 @@ mod companion_audio {
     #[tokio::test]
     async fn decoded_audio_is_served_as_its_own_capability_and_deleted_on_release() {
         let audio = Audio::new(VIDEO_AND_AAC, "printf 'OPUS-AUDIO' > \"$out\"").await;
-        assert!(audio.prepare(true).await.unwrap());
+        assert!(audio.prepare().await.unwrap());
         let reply = audio.get().await;
         assert_eq!(reply.status, 200, "{reply:?}");
         assert_eq!(reply.body, b"OPUS-AUDIO");
@@ -993,7 +951,7 @@ mod companion_audio {
             VIDEO_AND_AAC,
             "case \"$*\" in *libopus*) echo 'Unknown encoder libopus' >&2; printf partial > \"$out\"; exit 1 ;; esac; printf 'FLAC-AUDIO' > \"$out\"",
         ).await;
-        assert!(audio.prepare(true).await.unwrap());
+        assert!(audio.prepare().await.unwrap());
         let reply = audio.get().await;
         assert_eq!(reply.body, b"FLAC-AUDIO");
         assert_eq!(
@@ -1023,7 +981,7 @@ mod companion_audio {
             })
             .collect();
         assert_eq!(writers.len(), 1);
-        assert!(audio.prepare(true).await.unwrap());
+        assert!(audio.prepare().await.unwrap());
         let reply = audio.get().await;
         assert_eq!(reply.status, 200);
         assert_eq!(reply.body, b"OPUS-AUDIO");
@@ -1034,7 +992,7 @@ mod companion_audio {
     #[tokio::test]
     async fn a_video_without_audio_publishes_nothing_and_never_decodes() {
         let audio = Audio::new(VIDEO_ONLY, "printf 'X' > \"$out\"").await;
-        assert!(!audio.prepare(true).await.unwrap());
+        assert!(!audio.prepare().await.unwrap());
         assert_eq!(audio.get().await.status, 404);
         assert!(!audio.calls().contains("-map"), "{}", audio.calls());
         assert!(audio.derived().is_empty());
@@ -1047,18 +1005,10 @@ mod companion_audio {
             "printf partial > \"$out\"; echo 'Invalid data found' >&2; exit 1",
         )
         .await;
-        let error = audio.prepare(true).await.unwrap_err().to_string();
+        let error = audio.prepare().await.unwrap_err().to_string();
         assert!(error.contains("Invalid data found"), "{error}");
         assert_eq!(audio.get().await.status, 404);
         assert!(audio.derived().is_empty(), "{:?}", audio.derived());
-    }
-
-    #[tokio::test]
-    async fn denied_scope_never_runs_ffmpeg() {
-        let audio = Audio::new(VIDEO_AND_AAC, "printf 'X' > \"$out\"").await;
-        assert!(audio.prepare(false).await.is_err());
-        assert_eq!(audio.calls(), "");
-        assert_eq!(audio.get().await.status, 404);
     }
 
     #[tokio::test]
@@ -1066,7 +1016,7 @@ mod companion_audio {
         let audio =
             Arc::new(Audio::new(VIDEO_AND_AAC, "printf partial > \"$out\"; sleep 30").await);
         let running = audio.clone();
-        let prepared = tokio::spawn(async move { running.prepare(true).await });
+        let prepared = tokio::spawn(async move { running.prepare().await });
         let started = std::time::Instant::now();
         while audio.derived().is_empty() {
             assert!(

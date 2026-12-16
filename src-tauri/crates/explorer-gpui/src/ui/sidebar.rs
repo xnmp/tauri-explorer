@@ -595,17 +595,7 @@ pub fn render(
     // the resize handle (`Sidebar.svelte`, `ResizeHandle.svelte`).
     // The menu host sits under the action listener, as its menus dispatch
     // the rows' actions.
-    let body = div()
-        .size_full()
-        .on_action(cx.listener(|_, a: &SidebarAction, window, cx| {
-            match a {
-                SidebarAction::MountDrive(device) => crate::ui::drives::mount(device, window, cx),
-                _ => handle(a, cx),
-            }
-            cx.notify();
-        }))
-        .child(body)
-        .child(menu_host);
+    let body = div().size_full().child(body).child(menu_host);
     let container = div()
         .id("sidebar-container")
         .test_support()

@@ -402,6 +402,7 @@ impl WorkspaceView {
                 .children(items.iter().rev().map(|t| {
                     let (text, border) = toast::colors(t.kind, &tk.t);
                     let message = t.text();
+                    let max_toast_w = (window.viewport_size().width - tk.px(32.)).max(px(0.));
                     let pill = div()
                         .id(("toast", t.id as usize))
                         .test_support()
@@ -409,6 +410,7 @@ impl WorkspaceView {
                         .flex()
                         .items_center()
                         .gap(tk.px(8.))
+                        .max_w(max_toast_w)
                         .px(tk.px(16.))
                         .py(tk.px(8.))
                         .rounded_full()
@@ -419,12 +421,11 @@ impl WorkspaceView {
                         .text_size(tk.text_px(11.))
                         .line_height(relative(1.5))
                         .text_color(hsla(text))
-                        .whitespace_nowrap()
-                        .child(artwork_image(
+                        .child(div().flex_none().child(artwork_image(
                             glyph(t.kind.glyph(), text),
                             f32::from(tk.px(16.)),
-                        ))
-                        .child(message.clone().test_text(message))
+                        )))
+                        .child(div().min_w_0().child(message.clone().test_text(message)))
                         // `.toast a`: the toast's colour, 600, underlined;
                         // a click opens it in the browser.
                         .children(t.link.clone().map(|link| {

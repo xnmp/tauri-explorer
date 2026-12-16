@@ -4431,6 +4431,17 @@ impl Render for WorkspaceView {
             .on_action(
                 cx.listener(|this, a: &ShowToast, _, cx| this.show_toast(a.0, a.1.clone(), cx)),
             )
+            .on_action(
+                cx.listener(|_, a: &crate::ui::sidebar::SidebarAction, window, cx| {
+                    match a {
+                        crate::ui::sidebar::SidebarAction::MountDrive(device) => {
+                            crate::ui::drives::mount(device, window, cx)
+                        }
+                        _ => crate::ui::sidebar::handle(a, cx),
+                    }
+                    cx.notify();
+                }),
+            )
             .on_action(cx.listener(|this, a: &crate::ui::menus::RunPlugin, w, cx| {
                 this.run_plugin(&a.0, w, cx)
             }))

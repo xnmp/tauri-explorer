@@ -23,6 +23,7 @@ pub fn start(cx: &mut App) {
     let changed = follow(cx, poll, || {
         platform::spawn(explorer_platform::files::drives::list())
     });
+    cx.global_mut::<AppState>().drives_refresh = Some(changed.clone());
     #[cfg(target_os = "linux")]
     {
         platform::install();
@@ -88,18 +89,38 @@ where
 /// Mounts a discovered volume, then opens it in the active pane.
 pub fn mount(device: &str, window: &mut Window, cx: &mut App) {
     let device = device.to_string();
+    let work = (AppState::get(cx).drive_mounter)(device.clone());
     window
         .spawn(cx, async move |cx| {
-            let mounted = platform::spawn(explorer_platform::files::drives::mount(device)).await;
+            let mounted = work.await;
             cx.update(|window, cx| match mounted {
-                Ok(path) => window.dispatch_action(Box::new(NavigateTo(path)), cx),
-                Err(e) => window.dispatch_action(
-                    Box::new(crate::ui::workspace::ShowToast(
-                        crate::ui::pane::ToastKind::Error,
-                        format!("Could not mount the drive: {e}"),
-                    )),
-                    cx,
-                ),
+                Ok(path) => {
+                    let state = cx.global_mut::<AppState>();
+                    if let Some(drive) = state
+                        .drives
+                        .iter_mut()
+                        .find(|d| d.device_id.as_deref() == Some(device.as_str()))
+                    {
+                        drive.path = Some(path.clone());
+                    }
+                    if let Some(refresh) = state.drives_refresh.clone() {
+                        let _ = refresh.unbounded_send(());
+                    }
+                    cx.refresh_windows();
+                    window.dispatch_action(Box::new(NavigateTo(path)), cx);
+                }
+                Err(e) => {
+                    if let Some(refresh) = AppState::get(cx).drives_refresh.clone() {
+                        let _ = refresh.unbounded_send(());
+                    }
+                    window.dispatch_action(
+                        Box::new(crate::ui::workspace::ShowToast(
+                            crate::ui::pane::ToastKind::Error,
+                            format!("Could not mount the drive: {e}"),
+                        )),
+                        cx,
+                    );
+                }
             })
             .ok();
         })

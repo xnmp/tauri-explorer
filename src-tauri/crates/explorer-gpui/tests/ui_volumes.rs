@@ -1,0 +1,455 @@
+//! Removable volumes, UDisks mount/polkit error feedback, Google Drive
+//! sidebar refresh, and Recycle Bin amber icon (#660, #677, #1660, #2056).
+//! Mirrors `e2e/linux-removable-volumes.spec.ts`,
+//! `e2e/linux-volume-review-evidence.spec.ts`,
+//! `e2e/google-drive-sidebar.spec.ts`, and `e2e/recycle-bin-feedback.spec.ts`.
+
+mod common;
+
+use std::cell::RefCell;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use explorer_gpui::domain::toast::ToastKind;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::app_state::{AppState, BlockingPool};
+use explorer_gpui::ui::workspace::WorkspaceView;
+use explorer_platform::files::drives::{CloudProvider, Drive, DriveKind};
+use futures::StreamExt as _;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{
+    px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Point, SharedString,
+    TestAppContext, WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    usb_mount: PathBuf,
+    gdrive_mount: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+    mount_calls: Rc<RefCell<Vec<String>>>,
+    mount_error: Rc<RefCell<Option<String>>>,
+}
+
+fn fixture(
+    cx: &mut TestAppContext,
+    window_size: (f32, f32),
+    initial_drives: Vec<Drive>,
+) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let home = root.join("home");
+    let docs = home.join("Documents");
+    let usb_mount = root.join("mnt-usb");
+    let gdrive_mount = root.join("mnt-gdrive");
+    fs::create_dir_all(&docs).unwrap();
+    fs::create_dir_all(&usb_mount).unwrap();
+    fs::write(usb_mount.join("photo.jpg"), "jpg").unwrap();
+    fs::create_dir_all(gdrive_mount.join("My Drive")).unwrap();
+
+    let start = explorer_gpui::domain::wire::to_wire(&home);
+    let usb_wire = explorer_gpui::domain::wire::to_wire(&usb_mount);
+    let mount_calls: Rc<RefCell<Vec<String>>> = Rc::default();
+    let mount_error: Rc<RefCell<Option<String>>> = Rc::default();
+
+    cx.executor().allow_parking();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        state.drives = initial_drives;
+
+        let calls = mount_calls.clone();
+        let err = mount_error.clone();
+        let target = usb_wire.clone();
+        state.drive_mounter = Rc::new(move |device| {
+            calls.borrow_mut().push(device);
+            let err = err.borrow().clone();
+            let target = target.clone();
+            Box::pin(async move {
+                match err {
+                    Some(msg) => Err(msg),
+                    None => Ok(target),
+                }
+            })
+        });
+
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(window_size.0), px(window_size.1)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        usb_mount,
+        gdrive_mount,
+        handle,
+        ws,
+        mount_calls,
+        mount_error,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    common::settle(cx, fx.handle, 3);
+}
+
+fn texts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+    .unwrap()
+}
+
+fn click(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) {
+    let id = id.into();
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click(id, cx)
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+fn unmounted(name: &str, device_id: &str) -> Drive {
+    Drive {
+        name: name.into(),
+        path: None,
+        kind: DriveKind::Removable,
+        provider: None,
+        device_id: Some(device_id.into()),
+        detail: None,
+    }
+}
+
+fn cloud_gdrive(path: &str) -> Drive {
+    Drive {
+        name: "Google Drive".into(),
+        path: Some(path.into()),
+        kind: DriveKind::Cloud,
+        provider: Some(CloudProvider::GoogleDrive),
+        device_id: None,
+        detail: None,
+    }
+}
+
+#[gpui_kit::test]
+fn linux_volume_sidebar_discovers_mounts_reports_errors_and_removes_volumes(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(
+        cx,
+        (1200., 800.),
+        vec![unmounted(
+            "USB Backup",
+            "/org/freedesktop/UDisks2/block_devices/sdb1",
+        )],
+    );
+    let gdrive_wire = explorer_gpui::domain::wire::to_wire(&fx.gdrive_mount);
+    cx.update(|cx| {
+        cx.global_mut::<AppState>()
+            .drives
+            .push(cloud_gdrive(&gdrive_wire));
+        cx.refresh_windows();
+    });
+    settle(cx, &fx);
+
+    // Discovered unmounted drive shows "Not mounted"; hot-inserted SD Card appears.
+    let visible = texts(cx, &fx);
+    assert!(visible.iter().any(|t| t == "USB Backup"));
+    assert!(visible.iter().any(|t| t == "Not mounted"));
+
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().drives.push(unmounted(
+            "SD Card",
+            "/org/freedesktop/UDisks2/block_devices/sdc1",
+        ));
+        cx.refresh_windows();
+    });
+    settle(cx, &fx);
+    assert!(texts(cx, &fx).iter().any(|t| t == "SD Card"));
+
+    // Mount error surfaces in a toast, keeps "Not mounted" and current directory.
+    *fx.mount_error.borrow_mut() = Some("Not authorized to mount USB Backup".into());
+    click(cx, &fx, SharedString::from("side-Removable Drives-0"));
+    let toasts = fx.ws.read_with(cx, |ws, _| ws.toasts());
+    assert!(
+        toasts
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Error && m.contains("Not authorized")),
+        "expected mount error toast, got: {toasts:?}"
+    );
+    assert!(texts(cx, &fx).iter().any(|t| t == "Documents"));
+    assert_eq!(fx.mount_calls.borrow().len(), 1);
+
+    // Successful mount navigates to the volume and clears "Not mounted".
+    *fx.mount_error.borrow_mut() = None;
+    click(cx, &fx, SharedString::from("side-Removable Drives-0"));
+    assert!(texts(cx, &fx).iter().any(|t| t == "photo.jpg"));
+    assert_eq!(fx.mount_calls.borrow().len(), 2);
+
+    // Clicking the now-mounted volume navigates directly without calling mount again.
+    click(cx, &fx, SharedString::from("side-Removable Drives-0"));
+    assert_eq!(
+        fx.mount_calls.borrow().len(),
+        2,
+        "mounted volume must not call drive_mounter again"
+    );
+
+    // Removing the mounted volume shows the drive-gone state while keeping Google Drive.
+    cx.update(|cx| {
+        cx.global_mut::<AppState>()
+            .drives
+            .retain(|d| d.name != "USB Backup");
+        cx.refresh_windows();
+    });
+    settle(cx, &fx);
+    let visible = texts(cx, &fx);
+    assert!(!visible.iter().any(|t| t == "USB Backup"));
+    assert!(
+        visible
+            .iter()
+            .any(|t| t.contains("This drive was removed or ejected")),
+        "expected drive-gone state, got: {visible:?}"
+    );
+    assert!(visible.iter().any(|t| t == "Google Drive"));
+}
+
+/// #1660 (`L:1660-udisks-auth-message`): the long polkit-missing error toast
+/// wraps cleanly inside the viewport so the `udisksctl` remedy is never clipped.
+#[gpui_kit::test]
+fn mount_refused_without_polkit_agent_shows_full_remedy_inside_viewport(cx: &mut TestAppContext) {
+    let fx = fixture(
+        cx,
+        (900., 640.),
+        vec![unmounted(
+            "USB Backup",
+            "/org/freedesktop/UDisks2/block_devices/sdb1",
+        )],
+    );
+    let message = "Mounting this drive needs authentication, but no authentication agent answered. \
+        Start your desktop's polkit agent (for example polkit-gnome-authentication-agent-1, lxpolkit \
+        or polkit-kde-authentication-agent-1) and try again, or run `udisksctl mount -b /dev/sdb1` in a terminal.";
+    *fx.mount_error.borrow_mut() = Some(message.into());
+
+    click(cx, &fx, SharedString::from("side-Removable Drives-0"));
+    let visible = texts(cx, &fx);
+    assert!(
+        visible
+            .iter()
+            .any(|t| t.contains("no authentication agent answered")
+                && t.contains("udisksctl mount -b /dev/sdb1")),
+        "polkit remedy toast must carry full command: {visible:?}"
+    );
+
+    let bounds = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.try_find("toasts").map(|el| el.bounds())
+        })
+        .unwrap()
+        .expect("toasts container bounds");
+    assert!(
+        bounds.origin.x >= px(0.)
+            && bounds.right() <= px(900.)
+            && bounds.origin.y >= px(0.)
+            && bounds.bottom() <= px(640.),
+        "long polkit toast must wrap inside viewport 900x640, got {bounds:?}"
+    );
+}
+
+/// `e2e/linux-volume-review-evidence.spec.ts`: literal escape labels stay
+/// literal, and a UDisks outage refreshes away unmounted rows while keeping
+/// mounted and cloud drives clickable without calling mount_drive.
+#[gpui_kit::test]
+fn literal_escape_labels_and_udisks_outage_keep_mounted_and_cloud_rows(cx: &mut TestAppContext) {
+    let fx = fixture(
+        cx,
+        (1200., 800.),
+        vec![
+            unmounted("USB Backup", "/org/freedesktop/UDisks2/block_devices/sdb1"),
+            unmounted("Raw\\x20", "/org/freedesktop/UDisks2/block_devices/sdd1"),
+            unmounted("SD Card", "/org/freedesktop/UDisks2/block_devices/sdc1"),
+        ],
+    );
+    let gdrive_wire = explorer_gpui::domain::wire::to_wire(&fx.gdrive_mount);
+    let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+    let udisks_gone = Rc::new(RefCell::new(false));
+    let gone_for_task = udisks_gone.clone();
+    cx.update(|cx| {
+        let state = cx.global_mut::<AppState>();
+        state.drives.push(cloud_gdrive(&gdrive_wire));
+        state.drives_refresh = Some(tx);
+        cx.spawn(async move |cx| {
+            while rx.next().await.is_some() {
+                if *gone_for_task.borrow() {
+                    cx.update(|cx| {
+                        cx.global_mut::<AppState>()
+                            .drives
+                            .retain(|d| d.path.is_some());
+                        cx.refresh_windows();
+                    });
+                }
+            }
+        })
+        .detach();
+        cx.refresh_windows();
+    });
+    settle(cx, &fx);
+
+    let visible = texts(cx, &fx);
+    assert!(visible.iter().any(|t| t == "Raw\\x20"));
+    assert_eq!(fx.mount_calls.borrow().len(), 0);
+
+    // Mount USB Backup cleanly.
+    click(cx, &fx, SharedString::from("side-Removable Drives-0"));
+    assert!(texts(cx, &fx).iter().any(|t| t == "photo.jpg"));
+    let mounts_after_usb = fx.mount_calls.borrow().len();
+
+    // UDisks disappears when clicking SD Card -> error toast + refresh drops unmounted rows.
+    *udisks_gone.borrow_mut() = true;
+    *fx.mount_error.borrow_mut() = Some("Linux storage service (UDisks2) unavailable".into());
+    click(cx, &fx, SharedString::from("side-Removable Drives-2"));
+
+    let toasts = fx.ws.read_with(cx, |ws, _| ws.toasts());
+    assert!(
+        toasts
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Error && m.contains("UDisks2")),
+        "expected UDisks unavailable toast, got: {toasts:?}"
+    );
+    let visible = texts(cx, &fx);
+    assert!(!visible.iter().any(|t| t == "SD Card"));
+    assert!(visible.iter().any(|t| t == "USB Backup"));
+    assert!(visible.iter().any(|t| t == "Google Drive"));
+
+    let mounts_before_reclick = fx.mount_calls.borrow().len();
+    assert!(mounts_before_reclick > mounts_after_usb);
+    click(cx, &fx, SharedString::from("side-Removable Drives-0"));
+    assert_eq!(
+        fx.mount_calls.borrow().len(),
+        mounts_before_reclick,
+        "mounted USB Backup stays navigable during UDisks outage without mount_drive"
+    );
+}
+
+/// `e2e/google-drive-sidebar.spec.ts` (#2056): Cloud & Remote lists Google
+/// Drive, opens its mount root, survives discovery refreshes, and renders even
+/// when Google Drive is the only cloud drive.
+#[gpui_kit::test]
+fn google_drive_sidebar_lists_opens_and_survives_refresh(cx: &mut TestAppContext) {
+    let fx = fixture(cx, (1200., 800.), vec![]);
+    let gdrive_wire = explorer_gpui::domain::wire::to_wire(&fx.gdrive_mount);
+    let remote_dir = fx.root.join("remote-sftp");
+    fs::create_dir_all(&remote_dir).unwrap();
+    let remote_wire = explorer_gpui::domain::wire::to_wire(&remote_dir);
+    let usb_wire = explorer_gpui::domain::wire::to_wire(&fx.usb_mount);
+
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().drives = vec![
+            cloud_gdrive(&gdrive_wire),
+            Drive {
+                name: "USB Backup".into(),
+                path: Some(usb_wire.clone()),
+                kind: DriveKind::Removable,
+                provider: None,
+                device_id: None,
+                detail: None,
+            },
+            Drive {
+                name: "Remote".into(),
+                path: Some(remote_wire.clone()),
+                kind: DriveKind::Cloud,
+                provider: None,
+                device_id: None,
+                detail: None,
+            },
+        ];
+        cx.refresh_windows();
+    });
+    settle(cx, &fx);
+
+    let visible = texts(cx, &fx);
+    assert!(visible.iter().any(|t| t == "CLOUD & REMOTE"));
+    assert!(visible.iter().any(|t| t == "Google Drive"));
+    assert!(visible.iter().any(|t| t == "USB Backup"));
+
+    // Clicking Google Drive opens its root ("My Drive" visible).
+    click(cx, &fx, SharedString::from("side-Cloud & Remote-0"));
+    assert!(texts(cx, &fx).iter().any(|t| t == "My Drive"));
+
+    // Discovery refresh keeps Google Drive alongside refreshed remote.
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().drives = vec![
+            cloud_gdrive(&gdrive_wire),
+            Drive {
+                name: "Remote refreshed".into(),
+                path: Some(remote_wire.clone()),
+                kind: DriveKind::Cloud,
+                provider: None,
+                device_id: None,
+                detail: None,
+            },
+        ];
+        cx.refresh_windows();
+    });
+    settle(cx, &fx);
+    let visible = texts(cx, &fx);
+    assert!(visible.iter().any(|t| t == "Remote refreshed"));
+    assert!(visible.iter().any(|t| t == "Google Drive"));
+
+    // Google Drive alone still gets the Cloud & Remote section.
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().drives = vec![cloud_gdrive(&gdrive_wire)];
+        cx.refresh_windows();
+    });
+    settle(cx, &fx);
+    let visible = texts(cx, &fx);
+    assert!(visible.iter().any(|t| t == "CLOUD & REMOTE"));
+    assert!(visible.iter().any(|t| t == "Google Drive"));
+}
+
+/// `e2e/recycle-bin-feedback.spec.ts` (#660): Recycle Bin carries the distinct
+/// amber `#d97706` (`rgb(217, 119, 6)`) icon colour in the sidebar.
+#[gpui_kit::test]
+fn recycle_bin_sidebar_row_uses_amber_icon(cx: &mut TestAppContext) {
+    let _fx = fixture(cx, (1200., 800.), vec![]);
+    let bin_color = cx.read(|cx| {
+        let state = AppState::get(cx);
+        let sections = explorer_gpui::ui::sidebar::sections(state, 0);
+        sections
+            .into_iter()
+            .flat_map(|s| s.rows)
+            .find(|r| r.label == "Recycle Bin")
+            .and_then(|r| r.color)
+    });
+    assert_eq!(
+        bin_color,
+        Some(explorer_gpui::domain::theme::Rgba::hex(0xd97706)),
+        "Recycle Bin must use #d97706 amber"
+    );
+}

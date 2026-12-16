@@ -24,6 +24,26 @@ pub type UpdateChecker = Rc<
 /// Applies a prepared self-update and relaunches (`install_update`, #1679).
 pub type UpdateInstaller = Rc<dyn Fn() -> LocalBoxFuture<'static, Result<(), String>>>;
 
+/// Mounts a discovered unmounted removable drive by device id and returns its
+/// mount path (`drives::mount`, #677, #1660).
+pub type DriveMounter = Rc<dyn Fn(String) -> LocalBoxFuture<'static, Result<String, String>>>;
+
+/// Default outside the app and in tests: never touches D-Bus/UDisks.
+pub fn refusing_drive_mounter() -> DriveMounter {
+    Rc::new(|_| Box::pin(async { Err("Drive mounting is not available in this build".into()) }))
+}
+
+/// App wiring: mounts through `explorer_platform::files::drives::mount`.
+pub fn app_drive_mounter() -> DriveMounter {
+    Rc::new(|device| {
+        Box::pin(async move {
+            crate::model::platform::spawn(explorer_platform::files::drives::mount(device))
+                .await
+                .map_err(|e| e.to_string())
+        })
+    })
+}
+
 /// Default outside the app and in tests: never hits the network.
 pub fn no_update_checker() -> UpdateChecker {
     Rc::new(|_| Box::pin(async { Ok(None) }))
@@ -183,6 +203,10 @@ pub struct AppState {
     pub dir_changes: Vec<(u64, String)>,
     /// The platform's drive list (`ui::drives` keeps it current).
     pub drives: Vec<explorer_platform::files::drives::Drive>,
+    /// Mounts a discovered unmounted volume (`ui::drives::mount`, #677, #1660).
+    pub drive_mounter: DriveMounter,
+    /// Pokes `ui::drives::follow` to re-list volumes after a mount attempt.
+    pub drives_refresh: Option<futures::channel::mpsc::UnboundedSender<()>>,
     /// The caret-less double-click notice's window-wide rate limit (#1307).
     pub peek_notice: crate::domain::folder_peek::NoticeCooldown,
     /// Where crash reports are written and offered from (`model::crash`);
@@ -686,6 +710,8 @@ impl AppState {
             trash_revision: 0,
             dir_changes: Vec::new(),
             drives: Vec::new(),
+            drive_mounter: refusing_drive_mounter(),
+            drives_refresh: None,
             peek_notice: Default::default(),
             crash_dir: None,
             mutations: crate::model::mutations::Mutations::new(runtime),

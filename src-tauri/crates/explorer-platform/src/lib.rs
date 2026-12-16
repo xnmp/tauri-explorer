@@ -57,6 +57,7 @@ mod test_sandbox;
 pub mod image_crop;
 pub mod image_operation;
 pub mod installed_plugins;
+pub mod launch_args;
 pub mod lifetime;
 pub mod load_diagnostics;
 // Video length probes reuse the thumbnail module's video detection and

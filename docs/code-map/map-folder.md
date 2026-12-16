@@ -1459,6 +1459,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/src/files/anchored_copy.rs` — descriptor-relative tree copy with streaming enumeration, shared buffer, source version checks and progress/cancellation; native content, link, permission, substitution and interruption contracts in `src-tauri/crates/explorer-platform/test_support/anchored_copy.rs`.
 - `src-tauri/crates/explorer-platform/src/progress.rs` — byte-level progress + cooperative cancellation for streaming file ops; global events go through the shell's `ProgressSink`.
 - `src-tauri/crates/explorer-platform/src/settings.rs` — the settings port: `Settings` and `SettingsFile`, the `settings.json` reader recovery budgets use (#2043).
+- `src-tauri/crates/explorer-platform/src/launch_args.rs` — `[--new-tab] [PATH]` CLI argument parsing and launcher-artifact / AppImage CWD detection (`is_launcher_artifact_cwd`, `is_inside_appimage_mount`), shared across shells (#408, #1478, #1691, #2192).
 - `src-tauri/crates/explorer-platform/src/lifetime.rs` — `Owner`, the cancellation token for a renderer, window or request lifetime; the app retires it from `renderer_owner`.
 - `src-tauri/crates/explorer-platform/src/file_mutation.rs` — receipt and inverse projection for native mutations: delete/restore/rename forward effects, affected parents and the ordinary-copy/replacement inverse (`copy_inverse`).
 - `src-tauri/crates/explorer-platform/src/file_history/action.rs` — action shape/capability admission and affected-parent projection.

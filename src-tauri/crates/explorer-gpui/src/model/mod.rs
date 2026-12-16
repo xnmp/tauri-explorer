@@ -24,11 +24,7 @@ pub mod image_jobs;
 pub mod jobs;
 pub mod keybindings_file;
 pub mod launch;
-/// The Tauri shell's own command-line parser (#1478), compiled here from its
-/// source: it is pure `std`, and both shells must read `[--new-tab] [PATH]`
-/// identically. Retire-when: it moves into `explorer-platform` (#2023).
-#[path = "../../../../src/launch_args.rs"]
-pub mod launch_args;
+pub use explorer_platform::launch_args;
 pub mod math_raster;
 pub mod miller;
 pub mod mutations;

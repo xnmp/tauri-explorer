@@ -8,9 +8,8 @@
 //! #408) or anywhere inside an AppImage mount, whose AppRun changes into
 //! `$APPDIR/usr` before starting the binary (#1691).
 //!
-//! [`is_launcher_artifact_cwd`] ports `src-tauri/src/system.rs`'s predicate
-//! of the same name. Retire-when: it moves into `explorer-platform` (#2023)
-//! and this module calls that one.
+//! Launcher-artifact detection delegates to
+//! [`explorer_platform::launch_args::is_launcher_artifact_cwd_with_appdir`].
 
 use std::path::{Path, PathBuf};
 
@@ -159,42 +158,10 @@ where
 }
 
 /// Whether the launch cwd is a launcher artifact rather than a place the
-/// user meant (`system::is_launcher_artifact_cwd`): the root, the
-/// executable's own folder, or inside an AppImage mount.
+/// user meant: the root, the executable's own folder, or inside an AppImage
+/// mount.
 pub fn is_launcher_artifact_cwd(cwd: &Path, exe_dir: Option<&Path>, appdir: Option<&Path>) -> bool {
-    if cwd == Path::new("/") {
-        return true;
-    }
-    if is_inside_appimage_mount(cwd, appdir) {
-        return true;
-    }
-    let Some(exe_dir) = exe_dir else {
-        return false;
-    };
-    match (cwd.canonicalize(), exe_dir.canonicalize()) {
-        (Ok(c), Ok(e)) => c == e,
-        _ => cwd == exe_dir,
-    }
-}
-
-/// Inside this process's `$APPDIR`, or (for a second instance handing over
-/// its cwd) any `.mount_*` folder whose root holds an `AppRun` (#1691).
-fn is_inside_appimage_mount(cwd: &Path, appdir: Option<&Path>) -> bool {
-    let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-    if let Some(appdir) = appdir.filter(|dir| dir.is_absolute()) {
-        let appdir = appdir
-            .canonicalize()
-            .unwrap_or_else(|_| appdir.to_path_buf());
-        if appdir != Path::new("/") && cwd.starts_with(&appdir) {
-            return true;
-        }
-    }
-    cwd.ancestors().any(|dir| {
-        dir.file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with(".mount_"))
-            && dir.join("AppRun").exists()
-    })
+    explorer_platform::launch_args::is_launcher_artifact_cwd_with_appdir(cwd, exe_dir, appdir)
 }
 
 #[cfg(test)]

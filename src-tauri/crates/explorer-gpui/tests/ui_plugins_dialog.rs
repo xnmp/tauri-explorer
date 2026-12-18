@@ -867,3 +867,130 @@ fn an_overflowing_plugin_list_reserves_its_gutter_in_its_first_frame(cx: &mut Te
         assert!(dialog(cx, &fx).is_none());
     }
 }
+
+/// `plugin-system.spec.ts` "Install Plugin command runs without an
+/// installed plugin and reports picker failures": with the file picker
+/// unable to open (the app's cap of 8 open pickers), the palette's Install
+/// Plugin reports it as a toast, and the dialog's own Install button shows
+/// the same reason in its `#package-error`.
+#[gpui_kit::test]
+fn a_picker_that_cannot_open_is_a_toast_from_the_palette_and_an_error_in_the_dialog(
+    cx: &mut TestAppContext,
+) {
+    let fx = with_packages(cx, Memory::default());
+    // Eight pickers open (each Install Plugin opens one), so the ninth fails.
+    for _ in 0..8 {
+        fx.palette(cx, "Install Plugin");
+        fx.keys(cx, "enter");
+        fx.keys(cx, "escape");
+    }
+    assert!(
+        fx.toasts(cx).is_empty(),
+        "no failure yet: {:?}",
+        fx.toasts(cx)
+    );
+    fx.palette(cx, "Install Plugin");
+    fx.keys(cx, "enter");
+    let failure = "Too many file pickers are open";
+    assert!(
+        fx.toasts(cx).iter().any(|(_, m)| m.contains(failure)),
+        "the palette command's toast: {:?}",
+        fx.toasts(cx)
+    );
+    assert!(dialog(cx, &fx).is_some(), "the Plugins dialog is open");
+    assert!(
+        !fx.texts_in(cx, "package-error")
+            .contains(&failure.to_string()),
+        "the palette's failure is a toast, not the dialog's error"
+    );
+    click(cx, &fx, "install-plugin");
+    assert_eq!(
+        fx.texts_in(cx, "package-error"),
+        [failure],
+        "the dialog's Install button shows it in place"
+    );
+}
+
+/// The names of the installed packages in the order the dialog lists them.
+fn listed_packages(cx: &mut TestAppContext, fx: &Fixture, names: &[&str]) -> Vec<String> {
+    fx.texts_in(cx, "plugins-body")
+        .into_iter()
+        .filter(|t| names.contains(&t.as_str()))
+        .collect()
+}
+
+/// `plugin-system.spec.ts` "installed settings retain list order through
+/// activation and re-enabling": enabling, disabling and re-enabling a
+/// package, and removing some and installing another, never reorder the
+/// dialog's list: the rest keep their places and a new package goes last.
+#[gpui_kit::test]
+fn installed_packages_keep_their_list_order_through_enabling_and_reenabling(
+    cx: &mut TestAppContext,
+) {
+    let packages = Memory::default();
+    packages.0.lock().unwrap().packages = vec![
+        package("installed.alpha", "Installed Alpha", "1.0.0", false),
+        package("installed.beta", "Installed Beta", "1.0.0", false),
+        package("installed.gamma", "Installed Gamma", "1.0.0", false),
+    ];
+    let fx = with_packages(cx, packages.clone());
+    let names = [
+        "Installed Alpha",
+        "Installed Beta",
+        "Installed Gamma",
+        "Installed Delta",
+    ];
+    open(cx, &fx);
+    let original = ["Installed Alpha", "Installed Beta", "Installed Gamma"];
+    assert_eq!(listed_packages(cx, &fx, &names), original);
+
+    // Activate all three, in an order other than the list's.
+    for i in [2usize, 0, 1] {
+        click(cx, &fx, format!("package-toggle-{i}"));
+    }
+    assert_eq!(
+        listed_packages(cx, &fx, &names),
+        original,
+        "after activation"
+    );
+
+    // Re-enable the first: off and on again.
+    for _ in 0..2 {
+        click(cx, &fx, "package-toggle-0");
+    }
+    assert!(packages.0.lock().unwrap().packages[0].enabled);
+    assert_eq!(
+        listed_packages(cx, &fx, &names),
+        original,
+        "after re-enabling"
+    );
+
+    // Remove Alpha and Beta (a package is switched off first), install
+    // Delta: Gamma keeps its place ahead of it.
+    for i in [0usize, 1] {
+        click(cx, &fx, format!("package-toggle-{i}"));
+    }
+    for _ in 0..2 {
+        click(cx, &fx, ("package-remove", 0usize));
+    }
+    let file = fx.root.join("delta.teplugin");
+    std::fs::write(&file, "package").unwrap();
+    packages.0.lock().unwrap().installable.push((
+        explorer_gpui::domain::wire::to_wire(&file),
+        package("installed.delta", "Installed Delta", "1.0.0", true),
+    ));
+    dialog(cx, &fx)
+        .unwrap()
+        .update(cx, |v, cx| v.install_path(file, cx));
+    fx.settle(cx);
+    let remaining = ["Installed Gamma", "Installed Delta"];
+    assert_eq!(listed_packages(cx, &fx, &names), remaining, "after install");
+    for _ in 0..2 {
+        click(cx, &fx, "package-toggle-0");
+    }
+    assert_eq!(
+        listed_packages(cx, &fx, &names),
+        remaining,
+        "after toggling Gamma"
+    );
+}

@@ -21,6 +21,7 @@ use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::workspace::WorkspaceView;
 use gpui_kit::test::TestWindowExt;
+use gpui_kit::InputEvent as _;
 use gpui_kit::{
     point, px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Pixels, Point,
     SharedString, TestAppContext, WindowBounds, WindowOptions,
@@ -683,6 +684,52 @@ fn dragging_the_edge_resizes_within_bounds_and_persists(cx: &mut TestAppContext)
     let wide = drag_by(cx, px(1190.));
     assert_eq!(wide.size.width, px(600.), "capped at the maximum");
     assert_eq!(stored(cx), 600.);
+}
+
+/// LB:resize-handle: the Miller edge handle shows its accent bar only after
+/// the 250ms hover delay, as the sidebar's does, and drops it at once.
+#[gpui_kit::test]
+fn the_edge_handle_lights_after_the_hover_delay(cx: &mut TestAppContext) {
+    use common::paint::band_paints;
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers2);
+    let pane = pane_id(cx, &fx);
+    let accent = cx.read(|cx| ui::theme::Tokens::get(cx).t.accent);
+    let accent = gpui_kit::Rgba {
+        r: accent.0 as f32 / 255.0,
+        g: accent.1 as f32 / 255.0,
+        b: accent.2 as f32 / 255.0,
+        a: accent.3 as f32 / 255.0,
+    }
+    .into();
+    let band = find(cx, &fx, id(format!("miller-resize-{pane}"))).expect("handle");
+    let away = point(px(5.), px(5.));
+    let move_to = |cx: &mut TestAppContext, at: Point<Pixels>| {
+        with_window(cx, &fx, |w, cx| {
+            w.dispatch_event(
+                gpui_kit::MouseMoveEvent {
+                    position: at,
+                    pressed_button: None,
+                    modifiers: gpui_kit::Modifiers::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+        settle(cx, &fx);
+    };
+    move_to(cx, away);
+    assert!(!band_paints(cx, fx.handle, band, accent), "at rest");
+    move_to(cx, band.center());
+    assert!(
+        !band_paints(cx, fx.handle, band, accent),
+        "not before the delay"
+    );
+    cx.executor().advance_clock(Duration::from_millis(300));
+    settle(cx, &fx);
+    assert!(band_paints(cx, fx.handle, band, accent), "lit after it");
+    move_to(cx, away);
+    assert!(!band_paints(cx, fx.handle, band, accent), "dropped at once");
 }
 
 /// `.col-chevron`: each entry ends in the WebView's 7px chevron, centred

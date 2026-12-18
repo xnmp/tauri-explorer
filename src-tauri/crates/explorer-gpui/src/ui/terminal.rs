@@ -115,6 +115,8 @@ pub struct TerminalPanel {
     /// The top edge's separator (`role="separator"`, a Tab stop): its
     /// arrows step the height.
     separator: FocusHandle,
+    /// The pointer has rested on the handle for the delay.
+    resize_hover: crate::ui::layout::DelayedHover,
     /// A PTY resize is running; another is due when it ends.
     resizing: bool,
     resize_again: bool,
@@ -201,6 +203,7 @@ impl TerminalPanel {
             resize: DockResize::default(),
             resize_viewport: None,
             separator: cx.focus_handle().tab_stop(true),
+            resize_hover: Default::default(),
             resizing: false,
             resize_again: false,
             _intercept: intercept,
@@ -1356,7 +1359,11 @@ impl Render for TerminalPanel {
                         &lt.resize,
                         &tk,
                         crate::ui::pane::FocusRing::focus_visible(&self.separator, window, cx),
+                        self.resize_hover.lit(),
                     ))
+                    .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                        this.resize_hover.set(*over, |p| &mut p.resize_hover, cx)
+                    }))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, e: &MouseDownEvent, window, cx| {

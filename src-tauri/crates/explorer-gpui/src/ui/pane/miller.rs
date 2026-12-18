@@ -43,6 +43,8 @@ pub(super) struct PaneMiller {
     /// The separator's Tab stop (`ResizeHandle.svelte`: `role="separator"
     /// tabindex="0"`, after the columns).
     resize_focus: FocusHandle,
+    /// The pointer has rested on the handle for the delay.
+    resize_hover: crate::ui::layout::DelayedHover,
 }
 
 impl PaneMiller {
@@ -55,6 +57,7 @@ impl PaneMiller {
             scrolls: Default::default(),
             keys: ButtonKeys::default(),
             resize_focus: cx.focus_handle().tab_stop(true),
+            resize_hover: Default::default(),
         }
     }
 
@@ -318,6 +321,7 @@ impl PaneView {
         let id = self.id;
         let ringed =
             crate::ui::pane::FocusRing::focus_visible(&self.miller.resize_focus, window, cx);
+        let hover_lit = self.miller.resize_hover.lit();
         Some(
             div()
                 .id(SharedString::from(format!("miller-{id}")))
@@ -383,9 +387,14 @@ impl PaneView {
                         Axis::Horizontal,
                     )
                     .inside(HandleEdge::Trailing)
-                    .when(ringed, |h| {
-                        h.with_appearance(crate::ui::layout::edge_handle(&lt.resize, tk, true))
-                    })
+                    .with_appearance(crate::ui::layout::edge_handle(
+                        &lt.resize, tk, ringed, hover_lit,
+                    ))
+                    .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                        this.miller
+                            .resize_hover
+                            .set(*over, |p| &mut p.miller.resize_hover, cx)
+                    }))
                     .on_drag(MillerResize, |_, _, _, cx| cx.new(|_| EmptyDrag)),
                 )
                 .on_drag_move::<MillerResize>(cx.listener(

@@ -12,7 +12,7 @@ use gpui_kit::{
 
 use crate::domain::file_icons::{pack_for, IconPack};
 use crate::domain::settings::Settings;
-use crate::domain::theme::{Rgba, ThemeTokens};
+use crate::domain::theme::{ui_font, Rgba, ThemeTokens, UiFont};
 use crate::ui::app_state::AppState;
 
 pub fn hsla(c: Rgba) -> Hsla {
@@ -165,9 +165,21 @@ impl Tokens {
 #[derive(Clone, Default)]
 pub struct ActiveTheme {
     pub id: String,
+    /// The family the UI draws in: the theme's `--font-family` walked as
+    /// WebKit does (`hacker.css` is monospace), empty for [`UI_FONT`].
+    pub font: SharedString,
 }
 
 impl Global for ActiveTheme {}
+
+/// The family the UI text draws in: the active theme's `--font-family`
+/// ([`ActiveTheme::font`]), else [`UI_FONT`].
+pub fn ui_font_family(cx: &App) -> SharedString {
+    cx.try_global::<ActiveTheme>()
+        .map(|t| t.font.clone())
+        .filter(|f| !f.is_empty())
+        .unwrap_or_else(|| UI_FONT.into())
+}
 
 /// Whether the window's appearance is dark (the `system` theme).
 pub fn system_dark(window: &Window) -> bool {
@@ -350,7 +362,27 @@ pub fn fc_family(output: &str) -> Option<String> {
 
 /// Draws tokens `t` (theme `id`) at `zoom`.
 pub fn apply(t: ThemeTokens, id: &str, zoom: f32, cx: &mut App) {
-    cx.set_global(ActiveTheme { id: id.to_string() });
+    let state = AppState::get(cx);
+    let font = state
+        .themes
+        .lookup_for(
+            state.themes.resolve(id, false),
+            "font-family",
+            state.settings.premium_theme,
+        )
+        .map_or(UiFont::Default, |v| {
+            let names = cx.text_system().all_font_names();
+            ui_font(Some(&v), |f| names.iter().any(|n| n == f))
+        });
+    let font: SharedString = match font {
+        UiFont::Default => UI_FONT.into(),
+        UiFont::Named(name) => name.into(),
+        UiFont::Monospace => css_monospace(cx),
+    };
+    cx.set_global(ActiveTheme {
+        id: id.to_string(),
+        font: font.clone(),
+    });
     cx.set_global(Tokens {
         t,
         scale: zoom / 100.0,
@@ -396,7 +428,7 @@ pub fn apply(t: ThemeTokens, id: &str, zoom: f32, cx: &mut App) {
         theme.colors.table_head_foreground = c(t.text_primary);
         theme.colors.table_hover = c(t.hover.over(t.background));
         theme.colors.table_row_border = c(t.divider.over(t.background));
-        theme.font_family = UI_FONT.into();
+        theme.font_family = font;
         // gpui-component dialogs (delete, conflict) dim the window like
         // the shell's own modals.
         theme.overlay = modal_backdrop(t.dark);

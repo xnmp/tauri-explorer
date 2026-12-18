@@ -709,7 +709,7 @@ fn render_tasks(list: &TaskList, font: f32, window: &Window, cx: &App) -> AnyEle
     let ts = window.text_system();
     let space = ts
         .advance(
-            ts.resolve_font(&gpui_kit::font(crate::ui::theme::UI_FONT)),
+            ts.resolve_font(&gpui_kit::font(crate::ui::theme::ui_font_family(cx))),
             size,
             ' ',
         )

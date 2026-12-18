@@ -1046,7 +1046,7 @@ impl WorkspaceView {
                             } else {
                                 vec![flyout(8., 24., 0.12), flyout(2., 8., 0.06)]
                             })
-                            .font_family(crate::ui::theme::UI_FONT)
+                            .font_family(crate::ui::theme::ui_font_family(cx))
                             .children(rows),
                     ),
             )

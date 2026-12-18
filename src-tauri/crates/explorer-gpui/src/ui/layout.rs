@@ -364,6 +364,48 @@ pub fn split_handle(d: &SplitDivider, tk: &Tokens) -> ResizeHandleRenderer {
     })
 }
 
+/// `--resize-hover-delay`: a resize handle's bar waits this long under the
+/// pointer (or the keyboard's focus) before it grows (`ResizeHandle.svelte`).
+const RESIZE_HOVER_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// A light that comes on after [`RESIZE_HOVER_DELAY`] and goes out at once:
+/// the one implementation behind every resize handle's hover (and the
+/// sidebar's keyboard focus). It lives in a field of its owning view, which
+/// names it to [`Self::set`] so the timer can find it again.
+#[derive(Default)]
+pub struct DelayedHover {
+    lit: bool,
+    pending: Option<Task<()>>,
+}
+
+impl DelayedHover {
+    pub fn lit(&self) -> bool {
+        self.lit
+    }
+
+    /// Starts the delay (`on`), or puts the light out at once, dropping a
+    /// pending delay.
+    pub fn set<V: 'static>(
+        &mut self,
+        on: bool,
+        slot: fn(&mut V) -> &mut Self,
+        cx: &mut Context<V>,
+    ) {
+        let executor = cx.background_executor().clone();
+        self.lit = false;
+        self.pending = on.then(|| {
+            cx.spawn(async move |this, cx| {
+                executor.timer(RESIZE_HOVER_DELAY).await;
+                let _ = this.update(cx, |this, cx| {
+                    slot(this).lit = true;
+                    cx.notify();
+                });
+            })
+        });
+        cx.notify();
+    }
+}
+
 /// `--resize-hit`: a resize handle's strip, across.
 pub const RESIZE_HIT: f32 = 10.0;
 
@@ -375,19 +417,29 @@ pub const RESIZE_HIT: f32 = 10.0;
 /// sidebar's handle reaches into the gutter (`ui::sidebar::resize`); these
 /// stay inside their panel, which clips them.
 ///
+/// `hover_lit`: the pointer has been on the handle for
+/// [`RESIZE_HOVER_DELAY`].
+///
 /// `ringed`: the keyboard focused the handle (`:focus-visible`), which makes
 /// it hot and draws `.resize-handle:focus-visible`'s ring (a 2px
 /// `--focus-stroke-outer` outline at offset -2px) on the part of its
 /// `--resize-hit` strip inside the panel, the rest reaching `outward` past
 /// the panel's clip (NV2-PR1-1).
-pub fn edge_handle(r: &ResizeHandle, tk: &Tokens, ringed: bool) -> ResizeHandleRenderer {
+pub fn edge_handle(
+    r: &ResizeHandle,
+    tk: &Tokens,
+    ringed: bool,
+    hover_lit: bool,
+) -> ResizeHandleRenderer {
     let r = r.clone();
     let scale = tk.scale;
     let ring_colour = tk.c(|t| t.focus_stroke);
     Rc::new(move |handle: &ResizeHandleContext, _, _| {
         let state = handle.state();
-        let hot = ringed || state != ResizeHandleState::Idle;
         let held = state.is_active();
+        // The bar grows once the pointer has rested on the handle for the
+        // delay ([`DelayedHover`]), at once for a press or the keyboard.
+        let hot = ringed || held || hover_lit;
         let across = handle.axis() == Axis::Horizontal;
         let colour = if held {
             r.dragging

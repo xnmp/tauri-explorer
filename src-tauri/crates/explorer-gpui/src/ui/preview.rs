@@ -144,6 +144,8 @@ pub struct PreviewView {
     resize: DockResize,
     /// The separator's keyboard focus (`role="separator" tabindex="0"`).
     resize_focus: FocusHandle,
+    /// The pointer has rested on the handle for the delay.
+    resize_hover: crate::ui::layout::DelayedHover,
     /// The content region's Tab stop (`role="region" tabindex="0"`, a
     /// scroller the keyboard scrolls, WCAG 2.1.1, #797).
     region_focus: FocusHandle,
@@ -262,6 +264,7 @@ impl PreviewView {
             folder_scroll: UniformListScrollHandle::new(),
             resize: DockResize::default(),
             resize_focus: cx.focus_handle().tab_stop(true),
+            resize_hover: Default::default(),
             region_focus: cx.focus_handle().tab_stop(true),
             link_clicked: Arc::default(),
             document: None,
@@ -2452,7 +2455,11 @@ impl PreviewView {
                         &lt.resize,
                         &tk,
                         crate::ui::pane::FocusRing::focus_visible(&self.resize_focus, window, cx),
+                        self.resize_hover.lit(),
                     ))
+                    .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                        this.resize_hover.set(*over, |p| &mut p.resize_hover, cx)
+                    }))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, e: &MouseDownEvent, window, cx| {

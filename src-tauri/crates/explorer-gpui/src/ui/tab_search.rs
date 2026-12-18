@@ -130,7 +130,7 @@ impl Render for TabSearch {
             .border_1()
             .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
             .shadow(vec![flyout])
-            .font_family(crate::ui::theme::UI_FONT)
+            .font_family(crate::ui::theme::ui_font_family(cx))
             .line_height(relative(1.25))
             .text_color(tk.c(|t| t.text_primary))
             .capture_key_down(cx.listener(Self::key))

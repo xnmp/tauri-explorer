@@ -3786,15 +3786,24 @@ impl WorkspaceView {
                                         }
                                     }))
                                     // `.chevron-icon`: the WebView's own path
-                                    // (PIX-4(i)).
-                                    .child(
-                                        svg()
-                                            .data(CRUMB_CHEVRON.as_bytes())
-                                            .flex_none()
-                                            .size(tk.px(12.))
-                                            .text_color(if open { caret_text } else { crumb_sep })
-                                            .group_hover(group, move |s| s.text_color(caret_text)),
-                                    );
+                                    // (PIX-4(i)); `display: none` under a powerline
+                                    // theme (`--breadcrumb-chevron-display`).
+                                    .when(ab.chevron, |d| {
+                                        d.child(
+                                            svg()
+                                                .data(CRUMB_CHEVRON.as_bytes())
+                                                .flex_none()
+                                                .size(tk.px(12.))
+                                                .text_color(if open {
+                                                    caret_text
+                                                } else {
+                                                    crumb_sep
+                                                })
+                                                .group_hover(group, move |s| {
+                                                    s.text_color(caret_text)
+                                                }),
+                                        )
+                                    });
                                 let press = keyed::press(cx, move |this, w, cx| {
                                     if let Some(at) = bounds.get() {
                                         this.open_caret_picker(pane_id, parent.clone(), at, w, cx);
@@ -4375,7 +4384,7 @@ impl Render for WorkspaceView {
             .child(self.backdrop.clone())
             .children(backdrop)
             .text_color(tk.c(|t| t.text_primary))
-            .font_family(theme::UI_FONT)
+            .font_family(theme::ui_font_family(cx))
             // `body`: 1.5 line height (GPUI's default is 1.618, which made
             // every unstyled line 1.6px taller than the WebView's).
             .line_height(relative(1.5))

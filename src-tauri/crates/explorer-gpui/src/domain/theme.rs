@@ -552,6 +552,43 @@ impl ThemeCatalog {
     }
 }
 
+/// The typeface a theme's `--font-family` asks the UI to draw in
+/// (`hacker.css` sets a monospace stack; every other theme leaves the
+/// bundled Inter).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UiFont {
+    /// The theme sets no font, or none of its families is installed and it
+    /// names no monospace fallback.
+    Default,
+    /// The first installed family of the stack.
+    Named(String),
+    /// None of the named families is installed but the stack ends in CSS's
+    /// generic `monospace`.
+    Monospace,
+}
+
+/// Walks a `--font-family` list as WebKit does: the first installed family,
+/// else the generic `monospace` if the list names it.
+pub fn ui_font(value: Option<&str>, installed: impl Fn(&str) -> bool) -> UiFont {
+    let Some(value) = value else {
+        return UiFont::Default;
+    };
+    if let Some(name) = crate::domain::layout::font_stack(value)
+        .into_iter()
+        .find(|f| installed(f))
+    {
+        return UiFont::Named(name);
+    }
+    if value
+        .split(',')
+        .any(|f| f.trim().eq_ignore_ascii_case("monospace"))
+    {
+        UiFont::Monospace
+    } else {
+        UiFont::Default
+    }
+}
+
 impl ThemeTokens {
     /// Resolves a theme's variables; any it leaves unset or unparseable
     /// (a gradient) come from [`LIGHT`] or [`DARK`] by its scheme.
@@ -675,6 +712,39 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_hacker_theme_draws_in_its_first_installed_monospace_family() {
+        let c = ThemeCatalog::default();
+        let hacker = c.resolve("hacker", false);
+        let value = c.lookup_for(hacker, "font-family", true);
+        let has = |f: &'static str| move |name: &str| name == f;
+        assert_eq!(
+            ui_font(value.as_deref(), has("Fira Code")),
+            UiFont::Named("Fira Code".into()),
+            "JetBrains Mono is missing, so the next family in the stack wins"
+        );
+        assert_eq!(
+            ui_font(value.as_deref(), |_| false),
+            UiFont::Monospace,
+            "nothing installed falls to the generic monospace"
+        );
+        let light = c.resolve("light", false);
+        assert_eq!(
+            ui_font(c.lookup_for(light, "font-family", true).as_deref(), |_| {
+                true
+            }),
+            UiFont::Default,
+            "a theme that sets no font keeps the UI font"
+        );
+    }
+
+    #[test]
+    fn a_font_stack_without_monospace_falls_back_to_the_ui_font() {
+        assert_eq!(ui_font(Some("\"Nope\", serif"), |_| false), UiFont::Default);
+        assert_eq!(ui_font(Some(""), |_| true), UiFont::Default);
+        assert_eq!(ui_font(None, |_| true), UiFont::Default);
+    }
 
     #[test]
     fn theme_ids_resolve_to_light_or_dark() {

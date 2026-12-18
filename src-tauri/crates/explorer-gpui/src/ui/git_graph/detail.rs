@@ -989,7 +989,7 @@ impl GitGraphView {
 /// by the part of its line under the baseline (PIX-3(e)).
 fn status_drop(cx: &App) -> f32 {
     let ts = cx.text_system();
-    let id = ts.resolve_font(&gpui_kit::font(crate::ui::theme::UI_FONT));
+    let id = ts.resolve_font(&gpui_kit::font(crate::ui::theme::ui_font_family(cx)));
     let size = px(DETAIL_TEXT);
     let (ascent, descent) = (
         f32::from(ts.ascent(id, size)).abs(),

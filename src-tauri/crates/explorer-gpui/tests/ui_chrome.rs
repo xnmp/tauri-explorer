@@ -12,7 +12,9 @@ use std::fs;
 use std::rc::Rc;
 use std::time::Duration;
 
-use common::paint::{f32_bounds, paint_at, painted_quads, pixels, same, Paint};
+use common::paint::{
+    band_paints as paints_in, f32_bounds, paint_at, painted_quads, pixels, same, Paint,
+};
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::theme::ThemeTokens;
 use explorer_gpui::model::watch::ManualWatcher;
@@ -3108,6 +3110,40 @@ fn status_bar_details_take_the_tertiary_colour_beside_their_head(cx: &mut TestAp
             (f32::from(detail.left()) - f32::from(head.right())).abs() <= 0.5
                 && (f32::from(detail.top()) - f32::from(head.top())).abs() <= 0.5,
             "{what}: the detail runs on from its head: {head:?} {detail:?}"
+        );
+    }
+}
+
+/// LB:resize-handle: the Preview and Terminal handles wait the same 250ms
+/// as the sidebar's before their accent bar grows, and drop it at once.
+#[gpui_kit::test]
+fn the_preview_and_terminal_handles_light_after_the_hover_delay(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |_| {});
+    let t = tokens(cx);
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    run(cx, &fx, CommandId::ToggleTerminal);
+    for id in ["preview-resize", "terminal-resize"] {
+        let band = get(cx, &fx, id);
+        mouse_move(cx, &fx, point(px(1.), px(1.)), false);
+        assert!(
+            !paints_in(cx, fx.handle, band, c(t.accent)),
+            "{id}: at rest"
+        );
+        mouse_move(cx, &fx, band.center(), false);
+        assert!(
+            !paints_in(cx, fx.handle, band, c(t.accent)),
+            "{id}: not before the delay"
+        );
+        cx.executor().advance_clock(Duration::from_millis(300));
+        settle(cx, &fx);
+        assert!(
+            paints_in(cx, fx.handle, band, c(t.accent)),
+            "{id}: lit after the delay"
+        );
+        mouse_move(cx, &fx, point(px(1.), px(1.)), false);
+        assert!(
+            !paints_in(cx, fx.handle, band, c(t.accent)),
+            "{id}: dropped at once"
         );
     }
 }

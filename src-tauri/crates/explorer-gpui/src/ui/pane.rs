@@ -2553,7 +2553,7 @@ impl PaneView {
         // subscription's window text style does not carry).
         let run = TextRun {
             len: text.len(),
-            font: font(crate::ui::theme::UI_FONT),
+            font: font(crate::ui::theme::ui_font_family(cx)),
             color: black(),
             background_color: None,
             underline: None,

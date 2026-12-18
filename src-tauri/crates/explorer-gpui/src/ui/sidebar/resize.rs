@@ -14,17 +14,13 @@
 //! with `:focus-visible`'s ring; a press leaves the keyboard where it was
 //! (`startResize` prevents the pointerdown's default, NV2-PR1-1).
 
-use std::time::Duration;
-
 use gpui_kit::*;
 
 use crate::domain::panel_resize::{ResizeKey, SIDEBAR};
 use crate::ui::app_state::AppState;
+use crate::ui::layout::DelayedHover;
 use crate::ui::theme::Tokens;
 use crate::ui::workspace::WorkspaceView;
-
-/// `--resize-hover-delay`.
-const HOVER_DELAY: Duration = Duration::from_millis(250);
 
 /// The drag payload.
 #[derive(Clone, Copy)]
@@ -44,38 +40,10 @@ pub struct SidebarResize {
     /// The width while a drag is under way; saved when it ends.
     draft: Option<f32>,
     /// Hovered for the delay.
-    hovered: bool,
-    hover_task: Option<Task<()>>,
+    hover: DelayedHover,
     /// Focused for the delay (`:focus-visible`'s bar waits as hover's does).
-    focus_lit: bool,
-    focus_task: Option<Task<()>>,
+    focus_lit: DelayedHover,
     _focus_subs: [Subscription; 2],
-}
-
-/// A delayed light on the handle: hover's, or keyboard focus's.
-#[derive(Clone, Copy)]
-enum Light {
-    Hover,
-    Focus,
-}
-
-/// Lights `which` after the hover delay, or (`on` false) puts it out at
-/// once, dropping a pending delay.
-fn light(this: &mut WorkspaceView, which: Light, on: bool, cx: &mut Context<WorkspaceView>) {
-    let executor = cx.background_executor().clone();
-    let task = on.then(|| {
-        cx.spawn(async move |this, cx| {
-            executor.timer(HOVER_DELAY).await;
-            let _ = this.update(cx, |this, cx| {
-                *this.sidebar_resize.slot(which).0 = true;
-                cx.notify();
-            });
-        })
-    });
-    let (lit, pending) = this.sidebar_resize.slot(which);
-    *lit = false;
-    *pending = task;
-    cx.notify();
 }
 
 impl SidebarResize {
@@ -84,28 +52,23 @@ impl SidebarResize {
         let focus = cx.focus_handle().tab_stop(true);
         let focus_subs = [
             cx.on_focus(&focus, window, |this, _, cx| {
-                light(this, Light::Focus, true, cx)
+                this.sidebar_resize
+                    .focus_lit
+                    .set(true, |ws| &mut ws.sidebar_resize.focus_lit, cx)
             }),
             cx.on_blur(&focus, window, |this, _, cx| {
-                light(this, Light::Focus, false, cx)
+                this.sidebar_resize
+                    .focus_lit
+                    .set(false, |ws| &mut ws.sidebar_resize.focus_lit, cx)
             }),
         ];
         Self {
             focus,
             origin: None,
             draft: None,
-            hovered: false,
-            hover_task: None,
-            focus_lit: false,
-            focus_task: None,
+            hover: DelayedHover::default(),
+            focus_lit: DelayedHover::default(),
             _focus_subs: focus_subs,
-        }
-    }
-
-    fn slot(&mut self, which: Light) -> (&mut bool, &mut Option<Task<()>>) {
-        match which {
-            Light::Hover => (&mut self.hovered, &mut self.hover_task),
-            Light::Focus => (&mut self.focus_lit, &mut self.focus_task),
         }
     }
 
@@ -129,7 +92,7 @@ impl SidebarResize {
     }
 
     fn hot(&self, window: &Window, cx: &App) -> bool {
-        self.dragging() || self.hovered || (self.focus_lit && self.ringed(window, cx))
+        self.dragging() || self.hover.lit() || (self.focus_lit.lit() && self.ringed(window, cx))
     }
 
     /// The handle's Tab stop, then the handle. The handle paints above
@@ -234,7 +197,11 @@ impl SidebarResize {
             .cursor(CursorStyle::ResizeColumn)
             .child(line.id("sidebar-resize-line").test_support())
             .children(ring)
-            .on_hover(cx.listener(|this, over: &bool, _, cx| light(this, Light::Hover, *over, cx)))
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                this.sidebar_resize
+                    .hover
+                    .set(*over, |ws| &mut ws.sidebar_resize.hover, cx)
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {

@@ -174,7 +174,7 @@ impl WorkspaceView {
                         .border_1()
                         .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
                         .shadow(crate::ui::menus::flyout_shadow(tk))
-                        .font_family(crate::ui::theme::UI_FONT)
+                        .font_family(crate::ui::theme::ui_font_family(cx))
                         // `.history-label`: 10px semibold tertiary capitals.
                         .child(
                             div()

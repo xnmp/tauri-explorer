@@ -222,3 +222,25 @@ pub fn pixels(b: Bounds<f32>) -> impl Iterator<Item = Point<f32>> {
     let (x1, y1) = (b.right().floor() as i32, b.bottom().floor() as i32);
     (y0..y1).flat_map(move |y| (x0..x1).map(move |x| point(x as f32 + 0.5, y as f32 + 0.5)))
 }
+
+/// Whether `colour` is the topmost paint at any sampled point of `band`
+/// (a resize handle's mark has no element id of its own).
+pub fn band_paints(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    band: Bounds<Pixels>,
+    colour: Hsla,
+) -> bool {
+    let (quads, scale) = painted_quads(cx, handle);
+    let (w, h) = (f32::from(band.size.width), f32::from(band.size.height));
+    let (x0, y0) = (f32::from(band.left()), f32::from(band.top()));
+    let steps = |len: f32| (len as i32).clamp(1, 40);
+    let (nx, ny) = (steps(w), steps(h));
+    (0..=nx)
+        .flat_map(|i| (0..=ny).map(move |j| (i, j)))
+        .any(|(i, j)| {
+            let p = point(x0 + i as f32 * w / nx as f32, y0 + j as f32 * h / ny as f32);
+            let top = quads.iter().rev().find_map(|q| paint_at(q, scale, p));
+            matches!(top, Some(Paint::Solid(c)) if same(c, colour))
+        })
+}

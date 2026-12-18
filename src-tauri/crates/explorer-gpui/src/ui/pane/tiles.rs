@@ -1657,7 +1657,7 @@ fn label_lines(name: &str, width: f32, tk: &Tokens, bold: bool, cx: &App) -> Vec
         return hit;
     }
     let system = WindowTextSystem::new(cx.text_system().clone());
-    let mut face = font(crate::ui::theme::UI_FONT);
+    let mut face = font(crate::ui::theme::ui_font_family(cx));
     if bold {
         face.weight = FontWeight::SEMIBOLD;
     }

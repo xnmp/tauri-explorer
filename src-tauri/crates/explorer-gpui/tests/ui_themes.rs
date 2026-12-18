@@ -1346,3 +1346,31 @@ fn hovering_a_theme_row_selects_and_previews_it_after_the_mouse_moves(cx: &mut T
     assert_eq!(accent(cx), saved_accent);
     assert_ne!(saved_theme(&fx).as_deref(), Some(a_id.as_str()));
 }
+
+/// ST-R3: `hacker.css` sets `--font-family` to a monospace stack, so the
+/// shell draws its UI in monospace there and in Inter on every other theme.
+#[gpui_kit::test]
+fn the_hacker_theme_draws_the_ui_in_monospace_and_others_in_inter(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let family = |cx: &mut TestAppContext| {
+        cx.read(|cx| explorer_gpui::ui::theme::ui_font_family(cx).to_string())
+    };
+    assert_eq!(family(cx), explorer_gpui::ui::theme::UI_FONT);
+    open_picker(cx, &fx);
+    type_text(cx, &fx, "hacker");
+    keys(cx, &fx, "enter");
+    assert_eq!(saved_theme(&fx).as_deref(), Some("hacker"));
+    let hacker = family(cx);
+    assert_ne!(hacker, explorer_gpui::ui::theme::UI_FONT, "hacker is mono");
+    assert_eq!(
+        cx.read(|cx| gpui_kit::component::Theme::global(cx)
+            .font_family
+            .to_string()),
+        hacker,
+        "the shared widgets take it too"
+    );
+    open_picker(cx, &fx);
+    type_text(cx, &fx, "aurora");
+    keys(cx, &fx, "enter");
+    assert_eq!(family(cx), explorer_gpui::ui::theme::UI_FONT);
+}

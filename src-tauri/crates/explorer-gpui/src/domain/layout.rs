@@ -815,6 +815,10 @@ pub struct AddressBar {
     pub crumb_radius: f32,
     pub crumb_gap: f32,
     pub crumb_font_size: f32,
+    /// Whether the `›` chevron draws between crumbs. A theme that sets
+    /// `--breadcrumb-chevron-display: none` (hacker's powerline segments)
+    /// leaves the carets as bare, still clickable, boxes.
+    pub chevron: bool,
     pub mono: bool,
     /// The 1px line along the pill's inside top edge, the colour of its
     /// `box-shadow: inset 0 1px 0 <colour>` (`--address-bar-highlight`);
@@ -1510,7 +1514,7 @@ pub fn px(value: &str) -> Option<f32> {
 /// The family names of a CSS `font-family` list, unquoted, without the
 /// generic keywords (`monospace`, `ui-monospace`, ...), which name no
 /// installed family.
-fn font_stack(value: &str) -> Vec<String> {
+pub(crate) fn font_stack(value: &str) -> Vec<String> {
     const GENERIC: &[&str] = &[
         "serif",
         "sans-serif",
@@ -2201,6 +2205,9 @@ impl LayoutTokens {
                     .value(btn, "font-size")
                     .and_then(|v| px(&v))
                     .unwrap_or(13.0),
+                chevron: !r
+                    .var("breadcrumb-chevron-display")
+                    .is_some_and(|v| v.trim().eq_ignore_ascii_case("none")),
                 mono: chrome_mono || r.is_mono(bar),
                 highlight: match r.shadows(bar).as_slice() {
                     [s] if s.inset && (s.x, s.y, s.blur, s.spread) == (0.0, 1.0, 0.0, 0.0) => {
@@ -3625,6 +3632,27 @@ mod tests {
         let ledger = tokens_premium("hairline-ledger", "light", true).address_bar;
         assert_eq!(ledger.crumb_radius, 0.0);
         assert_eq!(ledger.crumb_bg, Some(Rgba(0, 102, 204, 13)));
+    }
+
+    /// ST-R3: hacker's `--breadcrumb-chevron-display: none` replaces the
+    /// chevrons with its powerline segments; every other theme keeps them.
+    #[test]
+    fn the_hacker_theme_drops_the_breadcrumb_chevron() {
+        assert!(
+            !tokens_premium(DEFAULT_ID, "hacker", true)
+                .address_bar
+                .chevron
+        );
+        assert!(
+            tokens_premium(DEFAULT_ID, "light", true)
+                .address_bar
+                .chevron
+        );
+        assert!(
+            tokens_premium(DEFAULT_ID, "dark", false)
+                .address_bar
+                .chevron
+        );
     }
 
     /// KIT-A-R4: `.breadcrumbs-container`'s `box-shadow: inset 0 1px 0

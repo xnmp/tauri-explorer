@@ -353,6 +353,56 @@ mod tests {
             );
         }
 
+        /// `LN:search-watch-isolation`: a recursive search registration stuck
+        /// in the kernel holds up no pane. While Quick Open's watch of one
+        /// root is blocked mid-registration, another folder still registers
+        /// with the panes' watcher and hears an external write, and the
+        /// cache lists another root at once.
+        #[test]
+        fn a_blocked_search_registration_delays_no_other_folder() {
+            use crate::model::watch::{DirWatcher as _, NotifyWatcher};
+            let searched = tempfile::tempdir().unwrap();
+            let other = tempfile::tempdir().unwrap();
+            std::fs::write(other.path().join("seen.txt"), "").unwrap();
+            let (coverage, cache, native) = coverage();
+            let coverage = Arc::new(coverage);
+            let (entered, release) = native.block_successful_watch_once(searched.path());
+            let blocked = std::thread::spawn({
+                let (coverage, root) = (coverage.clone(), searched.path().to_path_buf());
+                move || coverage.ensure_watched(&root)
+            });
+            entered
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("the registration started and is held");
+
+            let (tx, rx) = std::sync::mpsc::channel();
+            let dir = other.path().to_path_buf();
+            std::thread::spawn(move || {
+                let started = std::time::Instant::now();
+                let watched = NotifyWatcher.watch(&dir);
+                let listed = std::fs::read_dir(&dir).map(|d| d.count());
+                let _ = tx.send((watched, listed, started.elapsed()));
+            });
+            let landed = rx.recv_timeout(std::time::Duration::from_secs(5));
+            let walks = Cell::new(0);
+            let names = listing(&cache, other.path(), &walks);
+            release.send(()).unwrap();
+            blocked.join().unwrap();
+
+            let (watched, listed, took) =
+                landed.expect("another folder registers while one is held");
+            assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+            assert_eq!(listed.unwrap(), 1);
+            assert_eq!(names, ["seen.txt"], "the cache lists another root");
+            let (_guard, mut changes) = watched.expect("the other folder is watched");
+            std::fs::write(other.path().join("new.txt"), "x").unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while changes.try_recv().is_err() {
+                assert!(std::time::Instant::now() < deadline, "no change heard");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+
         /// Searching another root releases the previous one: its watch ends
         /// and its listings are dropped, so at most one recursive watch is
         /// held. Searching the same root again keeps it.

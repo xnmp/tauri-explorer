@@ -6226,3 +6226,39 @@ fn dark_task_boxes_are_webkits_dark_native_controls(cx: &mut TestAppContext) {
         near(at(probe(0.5)), edge, "edge");
     }
 }
+
+/// `LB:preview-content-regressions`: the preview font size setting is the
+/// one base size of plain text, code and Markdown alike. Doubling it
+/// doubles each kind's drawn line (a kind that read its own constant would
+/// stay at 12px).
+#[gpui_kit::test]
+fn the_preview_font_size_scales_text_code_and_markdown_together(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    let measure = |cx: &mut TestAppContext, name: &str, needle: &str| -> Bounds<gpui_kit::Pixels> {
+        select(cx, &fx, name);
+        let doc = bounds(cx, &fx, "preview-pane");
+        with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.visible() && doc.intersects(&t.bounds()))
+                .find(|t| t.text().contains(needle))
+                .map(|t| t.bounds())
+        })
+        .unwrap_or_else(|| panic!("{needle:?} drawn for {name}"))
+    };
+    let kinds = [("notes", "hello"), ("long", "fn x()"), ("readme", "Body")];
+    let at = |cx: &mut TestAppContext, size: f32| {
+        update_settings(cx, &fx, |s| s.preview_font_size = size);
+        kinds.map(|(name, needle)| measure(cx, name, needle))
+    };
+    let small = at(cx, 12.);
+    let large = at(cx, 24.);
+    for ((name, _), (a, b)) in kinds.iter().zip(small.iter().zip(large.iter())) {
+        let ratio = f32::from(b.size.height) / f32::from(a.size.height);
+        assert!(
+            (ratio - 2.).abs() < 0.1,
+            "{name}: 24px text is twice as tall as 12px: {a:?} -> {b:?}"
+        );
+    }
+}

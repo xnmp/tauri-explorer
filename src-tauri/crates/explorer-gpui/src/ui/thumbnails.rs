@@ -15,6 +15,9 @@ use crate::model::thumbnails::Bitmap;
 #[derive(Default)]
 pub struct Thumbnails {
     cache: ThumbCache<Landed, EntityId>,
+    /// How many times each key's load was started (tests: a key must load
+    /// once however often it is scrolled away and back).
+    started: std::collections::HashMap<ThumbKey, usize>,
 }
 
 /// A bitmap and when it landed, on the executor's clock (the test clock
@@ -68,6 +71,13 @@ pub fn ready_for_path(path: &str, cx: &App) -> Vec<Arc<RenderImage>> {
         .unwrap_or_default()
 }
 
+/// Each key's load starts so far (tests).
+pub fn loads_started(cx: &App) -> Vec<(ThumbKey, usize)> {
+    cx.try_global::<Thumbnails>()
+        .map(|t| t.started.iter().map(|(k, n)| (k.clone(), *n)).collect())
+        .unwrap_or_default()
+}
+
 fn render_image(bitmap: Bitmap) -> Option<Arc<RenderImage>> {
     let buffer = image::ImageBuffer::from_raw(bitmap.width, bitmap.height, bitmap.bgra)?;
     Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
@@ -77,6 +87,10 @@ fn render_image(bitmap: Bitmap) -> Option<Arc<RenderImage>> {
 fn pump(cx: &mut App) {
     let started = cx.default_global::<Thumbnails>().cache.start_loads();
     for key in started {
+        *cx.default_global::<Thumbnails>()
+            .started
+            .entry(key.clone())
+            .or_default() += 1;
         let load = crate::model::thumbnails::load(key.path.clone(), key.size, key.form);
         cx.spawn(async move |cx| {
             let image = load.await.and_then(render_image);

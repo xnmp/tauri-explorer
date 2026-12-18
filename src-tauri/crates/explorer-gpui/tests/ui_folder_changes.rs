@@ -873,3 +873,58 @@ fn the_folder_spinner_turns_only_for_a_slow_first_visit(cx: &mut TestAppContext)
     fx.watcher.release(&gamma);
     common::settle(cx, second, 3);
 }
+
+/// `LN:local-mutation-lifetime`: a folder created in A while the pane is
+/// already heading for B settles with A (it exists, and A lists it when
+/// revisited), never in B's listing or selection, and B's own watch still
+/// hears external writes.
+#[gpui_kit::test]
+fn a_create_settling_after_leaving_its_folder_stays_with_that_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx, &[]);
+    let (a, b) = (fx.root.join("start"), fx.root.join("beta"));
+    fs::create_dir(&b).unwrap();
+    fs::write(b.join("b.txt"), "x").unwrap();
+
+    run(cx, &fx, CommandId::NewFolder);
+    common::settle(cx, fx.handle, 3);
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.input("made", cx);
+        w.press("enter", cx);
+    })
+    .unwrap();
+    // Away at once: the create has not settled yet.
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&s(&b), cx));
+    for _ in 0..500 {
+        common::settle(cx, fx.handle, 3);
+        if a.join("made").is_dir() && shows(cx, &fx, &s(&b)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(a.join("made").is_dir(), "the folder was created in A");
+    assert!(!b.join("made").exists());
+    assert_eq!(names(cx, &fx), ["b.txt"], "B's listing is B's own");
+    let selected = pane(cx, &fx).read_with(cx, |p, _| p.state.selected_entries());
+    assert!(
+        selected.iter().all(|(path, _)| !path.ends_with("/made")),
+        "A's new folder is not selected in B: {selected:?}"
+    );
+
+    fs::write(b.join("c.txt"), "x").unwrap();
+    fx.watcher.changed(&b);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    common::settle(cx, fx.handle, 3);
+    assert_eq!(
+        names(cx, &fx),
+        ["b.txt", "c.txt"],
+        "B still hears external writes"
+    );
+
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&s(&a), cx));
+    common::settle(cx, fx.handle, 3);
+    assert!(
+        names(cx, &fx).contains(&"made".to_string()),
+        "A lists what was created in it: {:?}",
+        names(cx, &fx)
+    );
+}

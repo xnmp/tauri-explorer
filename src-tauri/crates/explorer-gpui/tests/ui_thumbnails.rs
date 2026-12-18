@@ -681,3 +681,70 @@ fn wait_drawn(cx: &mut TestAppContext, fx: &Fixture, path: &str) -> Arc<RenderIm
     }
     panic!("the cover never drew");
 }
+
+/// Scrolls the Tiles list by `dy` pixels (down when positive) at the pane's
+/// centre, with no wait for loads.
+fn scroll_by(cx: &mut TestAppContext, fx: &Fixture, dy: f32) {
+    let pane = bounds(cx, fx, "explorer-pane").expect("the pane is drawn");
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_event(gpui_kit::ScrollEvent {
+        position: pane.center(),
+        delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-dy))),
+        modifiers: gpui_kit::Modifiers::default(),
+        touch_phase: gpui_kit::TouchPhase::Moved,
+        source: Default::default(),
+    });
+    settle(cx, fx);
+}
+
+/// `LB:thumbnail-loads`: scrolling a tile away and back while its load is
+/// in flight, and closing and reopening a Folder Peek panel over the same
+/// images, never starts a second load for any thumbnail key.
+#[gpui_kit::test]
+fn scrolling_away_and_back_mid_load_loads_each_thumbnail_once(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for i in 0..120 {
+        png(&fx.root.join(format!("p{i:03}.png")), 8, [0, 0, 255]);
+    }
+    let sub = fx.root.join("zsub");
+    fs::create_dir(&sub).unwrap();
+    for i in 0..4 {
+        png(&sub.join(format!("q{i}.png")), 8, [0, 255, 0]);
+    }
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(250));
+    settle(cx, &fx);
+    let first = wire(&fx.root.join("p000.png"));
+    // Away and back with no wait: the first screenful's loads are in flight.
+    scroll_by(cx, &fx, 3000.);
+    scroll_by(cx, &fx, -6000.);
+    // Open the peek panel, close it, open it again, all mid-load.
+    let panel = wire(&sub);
+    for _ in 0..3 {
+        fx.ws.update(cx, |ws, cx| {
+            ws.active_pane()
+                .update(cx, |p, cx| p.toggle_peek(&panel, cx))
+        });
+        settle(cx, &fx);
+    }
+    wait_for(cx, &fx, "the first tile's thumbnail", |cx| {
+        !thumbs(cx, &first).is_empty()
+    });
+    for _ in 0..50 {
+        settle(cx, &fx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let started = cx.update(|cx| ui::thumbnails::loads_started(cx));
+    assert!(
+        started.iter().any(|(k, _)| k.path == first),
+        "the first tile loaded"
+    );
+    assert!(
+        started
+            .iter()
+            .any(|(k, _)| k.path.starts_with(&panel) && k.path != panel),
+        "the panel's images loaded"
+    );
+    let twice: Vec<_> = started.iter().filter(|(_, n)| *n != 1).collect();
+    assert!(twice.is_empty(), "loaded more than once: {twice:?}");
+}

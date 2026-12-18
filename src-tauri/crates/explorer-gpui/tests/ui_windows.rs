@@ -3385,3 +3385,141 @@ fn reopen_restores_the_last_closed_session_window_and_never_duplicates_an_open_o
     settle(cx, reopened_handle);
     assert_eq!(path_of(cx, &reopened_ws), s(&alpha));
 }
+
+/// Every listed name in each pane of the active tab, in pane order.
+fn names_per_pane(cx: &mut TestAppContext, ws: &Entity<WorkspaceView>) -> Vec<Vec<String>> {
+    ws.read_with(cx, |ws, cx| {
+        ws.workspace()
+            .active_tab()
+            .panes()
+            .iter()
+            .map(|id| {
+                let st = &ws.pane(*id).expect("pane").read(cx).state;
+                (0..st.len())
+                    .map(|i| explorer_gpui::domain::paths::basename(&st.path_at(i)).to_string())
+                    .collect()
+            })
+            .collect()
+    })
+}
+
+/// The paths the active pane's Source Control panel lists, or `None` while
+/// the panel is not shown.
+fn scm_paths(cx: &mut TestAppContext, ws: &Entity<WorkspaceView>) -> Option<Vec<String>> {
+    use explorer_gpui::domain::git::Section;
+    ws.read_with(cx, |ws, cx| {
+        let panel = ws.active_pane().read(cx).scm_panel(cx)?;
+        Some(panel.read_with(cx, |p, _| {
+            Section::ALL
+                .iter()
+                .flat_map(|s| p.state().rows(*s).into_iter().map(|r| r.path.clone()))
+                .collect()
+        }))
+    })
+}
+
+/// `LN:pane-lifetime` (`pane-session-lifecycle.spec.ts`): closing a split
+/// pane and restoring it re-attaches its watches. An external change in
+/// either pane's folder lists in that pane, and the restored pane's Source
+/// Control panel sees a live git change.
+#[gpui_kit::test]
+fn a_restored_pane_and_its_sibling_still_see_external_changes(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |state| state.settings.show_git_status = true);
+    let repo = fx.root.join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("tracked.txt"), "x").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
+    );
+
+    run(cx, fx.handle, CommandId::NewPane);
+    navigate(cx, fx.handle, &fx.ws, &repo);
+    keys(cx, fx.handle, "ctrl-shift-g");
+    assert!(scm_paths(cx, &fx.ws).is_some(), "the panel opened");
+    keys(cx, fx.handle, "ctrl-w");
+    keys(cx, fx.handle, "ctrl-shift-t");
+    assert_eq!(path_of(cx, &fx.ws), s(&repo), "the pane came back");
+    if scm_paths(cx, &fx.ws).is_none() {
+        keys(cx, fx.handle, "ctrl-shift-g");
+    }
+    assert_eq!(scm_paths(cx, &fx.ws), Some(vec![]), "a clean repository");
+
+    fs::write(repo.join("fresh.txt"), "new").unwrap();
+    fs::write(fx.root.join("outside.txt"), "new").unwrap();
+    fx.watcher.changed(&repo);
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx, fx.handle);
+    settle(cx, fx.handle);
+
+    let panes = names_per_pane(cx, &fx.ws);
+    assert_eq!(panes.len(), 2);
+    assert!(
+        panes.iter().any(|n| n == &["fresh.txt", "tracked.txt"]),
+        "the restored pane lists the new file: {panes:?}"
+    );
+    assert!(
+        panes.iter().any(|n| n.contains(&"outside.txt".to_string())),
+        "the sibling pane lists its folder's new file: {panes:?}"
+    );
+    assert_eq!(
+        scm_paths(cx, &fx.ws),
+        Some(vec!["fresh.txt".to_string()]),
+        "the restored Source Control view saw the git change"
+    );
+}
+
+/// `LB:compress-refresh`: an archive made in one window shows in another
+/// window listing the same folder, with no watcher event (the platform's
+/// affected-folders publication is app-wide, not the originating pane's).
+#[gpui_kit::test]
+fn a_zip_made_in_one_window_appears_in_another_on_the_same_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, fx.handle, "ctrl-n");
+    let (other, other_ws) = new_window(cx, &[fx.handle]);
+    settle(cx, other);
+    assert_eq!(path_of(cx, &other_ws), s(&fx.root));
+    assert!(!names_in(cx, &other_ws).contains(&"notes.zip".to_string()));
+
+    let id = format!("entry-{}", s(&fx.root.join("notes.txt")));
+    cx.update_window(fx.handle, |_, w, cx| w.right_click(id.clone(), cx))
+        .unwrap();
+    settle(cx, fx.handle);
+    // Open, Open with…, ─, Cut, Copy, Copy Path, ─, Rename, Delete, Hide,
+    // ─, Compress to ZIP.
+    cx.update_window(fx.handle, |_, w, cx| w.within("popup-menu").click(11, cx))
+        .unwrap();
+    for _ in 0..1000 {
+        settle(cx, fx.handle);
+        settle(cx, other);
+        if names_in(cx, &fx.ws).contains(&"notes.zip".to_string()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(fx.root.join("notes.zip").is_file());
+    for _ in 0..100 {
+        settle(cx, other);
+        if names_in(cx, &other_ws).contains(&"notes.zip".to_string()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        names_in(cx, &other_ws).contains(&"notes.zip".to_string()),
+        "the other window lists the archive: {:?}",
+        names_in(cx, &other_ws)
+    );
+}

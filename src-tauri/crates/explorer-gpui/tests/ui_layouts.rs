@@ -2115,10 +2115,10 @@ fn expect_outline(cx: &mut TestAppContext, fx: &Fixture, active: usize, what: &s
 }
 
 /// The matrix's cells on Linux, where no material shows: Default and
-/// Hairline Ledger in both themes, and at compact density Default in both
-/// themes, Floating Islands light and Hairline Ledger dark. Floating
-/// Islands at the regular density is RN-2's (`hovering_a_tab_leaves_...`).
-const OUTLINE_CELLS: [OutlineCell; 8] = [
+/// Hairline Ledger in both themes, Floating Islands in both themes, and at
+/// compact density Default in both themes, Floating Islands light and
+/// Hairline Ledger dark (RN-2 closed: regular-density Floating Islands).
+const OUTLINE_CELLS: [OutlineCell; 10] = [
     outline_cell(DEFAULT_ID, "light", false),
     outline_cell(DEFAULT_ID, "dark", false),
     outline_cell("hairline-ledger", "light", false),
@@ -2127,6 +2127,8 @@ const OUTLINE_CELLS: [OutlineCell; 8] = [
     outline_cell(DEFAULT_ID, "dark", true),
     outline_cell(FLOATING_ISLANDS_ID, "light", true),
     outline_cell("hairline-ledger", "dark", true),
+    outline_cell(FLOATING_ISLANDS_ID, "light", false),
+    outline_cell(FLOATING_ISLANDS_ID, "dark", false),
 ];
 
 /// `tab-outline-matrix-default.spec.ts` / `-compact.spec.ts`

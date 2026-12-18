@@ -886,6 +886,59 @@ fn a_move_across_filesystems_is_undone(cx: &mut TestAppContext) {
     assert!(!other_root.join("notes.txt").exists());
 }
 
+/// `LN:cross-device-move-history`: the directory case. A folder tree moved
+/// to another filesystem is undone: every nested file is back with its
+/// bytes and nothing is left on the other volume.
+#[gpui_kit::test]
+fn a_folder_moved_across_filesystems_is_undone(cx: &mut TestAppContext) {
+    use std::os::unix::fs::MetadataExt as _;
+    let fx = fixture(cx);
+    let Ok(other) = tempfile::tempdir_in("/dev/shm") else {
+        eprintln!("skipped: no /dev/shm");
+        return;
+    };
+    let other_root = fs::canonicalize(other.path()).unwrap();
+    if fs::metadata(&other_root).unwrap().dev() == fs::metadata(&fx.root).unwrap().dev() {
+        eprintln!("skipped: /dev/shm is on the same filesystem");
+        return;
+    }
+    let source = fx.root.join("alpha");
+    fs::create_dir(source.join("deep")).unwrap();
+    fs::write(source.join("one.txt"), "one").unwrap();
+    fs::write(source.join("deep/two.txt"), "two").unwrap();
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let dest = other_root.clone();
+    cx.update_window(fx.handle, |_, w, cx| {
+        pane.update(cx, |p, cx| {
+            p.transfer(
+                vec![source.clone()],
+                dest,
+                explorer_gpui::model::mutations::TransferMode::Move,
+                w,
+                cx,
+            )
+        })
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        fs::read_to_string(other_root.join("alpha/deep/two.txt")).unwrap(),
+        "two"
+    );
+    assert!(!source.exists(), "moved off this volume");
+    keys(cx, &fx, "ctrl-z");
+    assert_eq!(fs::read_to_string(source.join("one.txt")).unwrap(), "one");
+    assert_eq!(
+        fs::read_to_string(source.join("deep/two.txt")).unwrap(),
+        "two",
+        "the nested file came back too"
+    );
+    assert!(
+        !other_root.join("alpha").exists(),
+        "nothing is left on the other volume"
+    );
+}
+
 /// Work outlives the window that started it (native
 /// `file-history-lifetime.spec.ts`): a transfer paused on its prompt when
 /// its window closes still settles, another window showing the folder
@@ -1360,4 +1413,132 @@ fn the_jobs_panel_rises_into_place(cx: &mut TestAppContext) {
     cx.update_window(fx.handle, |_, w, cx| w.click("conflict-replace", cx))
         .unwrap();
     settle(cx, &fx);
+}
+
+/// `LN:file-forward-history`: committing a rename to the exact same name is
+/// no operation, so it leaves an existing Redo stack alone (a real new
+/// operation discards it: `a_new_operation_discards_redo`).
+#[gpui_kit::test]
+fn an_exact_same_name_rename_preserves_the_redo_stack(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    rename(cx, &fx, &fx.root.join("notes.txt"), "renamed");
+    keys(cx, &fx, "ctrl-z");
+    assert!(fx.root.join("notes.txt").is_file());
+
+    // F2 on another file, retype its own stem, Enter: the same name.
+    rename(cx, &fx, &fx.root.join("zeta.md"), "zeta");
+    assert!(fx.root.join("zeta.md").is_file(), "nothing was renamed");
+
+    keys(cx, &fx, "ctrl-y");
+    assert!(
+        fx.root.join("renamed.txt").is_file() && !fx.root.join("notes.txt").exists(),
+        "the earlier rename was still there to redo"
+    );
+    assert!(
+        !has_toast(cx, &fx.ws, ToastKind::Error, "Nothing to redo"),
+        "{:?}",
+        toasts(cx, &fx.ws)
+    );
+}
+
+/// `LN:file-batch-outcome`: one item of a moved batch cannot be put back
+/// (its old name is taken again). Undo stops there, keeps what it already
+/// put back, leaves the blocker and the blocked item as they are and reports
+/// the error; once the blocker is gone, the next Undo finishes the batch.
+#[gpui_kit::test]
+fn an_undo_blocked_on_one_item_reports_and_finishes_on_retry(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    click(cx, &fx, &fx.root.join("a.md"));
+    keys(cx, &fx, "ctrl-a");
+    let (from, to) = (
+        entry_id(&fx.root.join("notes.txt")),
+        entry_id(&fx.root.join("alpha")),
+    );
+    cx.update_window(fx.handle, |_, w, cx| w.drag_to(from, to, cx))
+        .unwrap();
+    settle(cx, &fx);
+    for moved in ["beta", "a.md", "notes.txt", "zeta.md"] {
+        assert!(fx.root.join("alpha").join(moved).exists(), "{moved} moved");
+    }
+    // Someone else takes one old name.
+    fs::write(fx.root.join("notes.txt"), "someone else's").unwrap();
+
+    keys(cx, &fx, "ctrl-z");
+    assert!(
+        toasts(cx, &fx.ws)
+            .iter()
+            .any(|(k, _)| *k == ToastKind::Error),
+        "the partial failure is reported: {:?}",
+        toasts(cx, &fx.ws)
+    );
+    assert_eq!(
+        fs::read_to_string(fx.root.join("notes.txt")).unwrap(),
+        "someone else's",
+        "the blocker is untouched"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.root.join("alpha/notes.txt")).unwrap(),
+        "notes",
+        "the blocked item stays where it is"
+    );
+    assert!(
+        fx.root.join("zeta.md").is_file(),
+        "what was undone before the failure stays undone"
+    );
+
+    // The blocker goes away: the next Undo finishes the same batch.
+    fs::remove_file(fx.root.join("notes.txt")).unwrap();
+    keys(cx, &fx, "ctrl-z");
+    for back in ["a.md", "notes.txt", "zeta.md"] {
+        assert!(fx.root.join(back).is_file(), "{back} is back");
+    }
+    assert!(fx.root.join("beta").is_dir(), "beta is back");
+    assert_eq!(
+        fs::read_to_string(fx.root.join("notes.txt")).unwrap(),
+        "notes"
+    );
+    assert!(
+        fs::read_dir(fx.root.join("alpha"))
+            .unwrap()
+            .next()
+            .is_none(),
+        "nothing of the batch is left in alpha"
+    );
+}
+
+/// `LN:file-batch-outcome`: undoing a delete whose original folder was
+/// removed since recreates the missing parents and restores the file.
+#[gpui_kit::test]
+fn undoing_a_delete_recreates_the_missing_parent_folders(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let deep = fx.root.join("alpha/one/two");
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("f.txt"), "payload").unwrap();
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&s(&deep), cx));
+    settle(cx, &fx);
+    click(cx, &fx, &deep.join("f.txt"));
+    keys(cx, &fx, "delete");
+    if cx
+        .update_window(fx.handle, |_, w, cx| {
+            explorer_gpui::ui::modal::is_open(w, cx)
+        })
+        .unwrap()
+    {
+        press(cx, &fx, "enter");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        settle(cx, &fx);
+    }
+    assert!(!deep.join("f.txt").exists(), "trashed");
+    fx.ws
+        .update(cx, |ws, cx| ws.navigate_active(&s(&fx.root), cx));
+    settle(cx, &fx);
+    fs::remove_dir_all(fx.root.join("alpha/one")).unwrap();
+
+    keys(cx, &fx, "ctrl-z");
+    assert_eq!(
+        fs::read_to_string(deep.join("f.txt")).unwrap(),
+        "payload",
+        "restored through the recreated folders"
+    );
 }

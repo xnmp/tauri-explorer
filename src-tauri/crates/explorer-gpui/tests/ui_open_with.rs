@@ -8,6 +8,8 @@
 
 mod common;
 
+use common::layout::{self, Axis, Role};
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -467,4 +469,73 @@ fn an_empty_catalogue_says_so_and_cancel_launches_nothing(cx: &mut TestAppContex
     keys(cx, &fx, "enter");
     assert!(!chooser_open(cx, &fx), "Enter on Cancel closes");
     assert!(fx.launches.lock().unwrap().is_empty());
+}
+
+/// `LB:open-with` layout: at narrow and wide windows, at 100% and 150%
+/// zoom and in a light and a dark theme, the chooser's card stays inside
+/// the window, its application rows sit inside its body without
+/// overlapping, and each row spans the list's width.
+#[gpui_kit::test]
+fn the_chooser_stays_laid_out_when_narrow_scaled_or_themed(cx: &mut TestAppContext) {
+    let fx = fixture(cx, Ok(()), |_| {});
+    open_chooser(cx, &fx, "notes.txt");
+    settle(cx, &fx);
+    for (width, zoom, theme) in [
+        (1200., 100., "dark"),
+        (420., 100., "light"),
+        (420., 150., "dark"),
+        (320., 100., "light"),
+    ] {
+        cx.update(|cx| {
+            AppState::update_settings(cx, |s| {
+                s.zoom_level = zoom;
+                s.theme = theme.into();
+            })
+        });
+        let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+        vcx.simulate_resize(size(px(width), px(800.)));
+        settle(cx, &fx);
+        let at = format!("{width}px at {zoom}% ({theme})");
+        let (card, apps, s) = with_window(cx, &fx, |w, _| {
+            let body = w.find("open-with").bounds();
+            let s = layout::collect(
+                w,
+                "open-with",
+                &["open-with"],
+                layout::Rect::of(body),
+                Axis::Y,
+                |id| {
+                    if id.starts_with("open-with-app-") {
+                        Some(Role::Item)
+                    } else {
+                        None
+                    }
+                },
+            );
+            (
+                w.find("open-with").bounds(),
+                w.find("open-with-apps").bounds(),
+                s,
+            )
+        });
+        let win = Bounds {
+            origin: Point::default(),
+            size: size(px(width), px(800.)),
+        };
+        assert!(
+            card.left() >= win.left() && card.right() <= win.right(),
+            "{at}: the card {card:?} is inside the window"
+        );
+        let rows = listed(cx, &fx).len();
+        assert!(rows > 0, "{at}: the fixture application is listed");
+        for ix in 0..rows {
+            let row = with_window(cx, &fx, |w, _| w.find(("open-with-app", ix)).bounds());
+            assert!(
+                (row.size.width - apps.size.width).abs() < px(1.),
+                "{at}: row {ix} {row:?} spans the list {apps:?}"
+            );
+        }
+        layout::assert_clean(&s, &format!("open with at {at}"));
+        assert!(chooser_open(cx, &fx), "{at}: still open");
+    }
 }

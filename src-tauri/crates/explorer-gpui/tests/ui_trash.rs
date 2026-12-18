@@ -1527,3 +1527,99 @@ fn the_sandbox_lists_only_its_private_trash() {
         "an emptied private trash lists nothing"
     );
 }
+
+/// `trash-view` (#1554): Enter on a trashed folder is no open. The bin is
+/// not a folder to enter, so the pane stays in `trash://`, the folder's
+/// payload stays in the trash, and a toast says how to get it back.
+#[gpui_kit::test]
+fn enter_on_a_trashed_folder_explains_restore_and_stays_in_the_bin(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    trash(cx, &fx, &alpha);
+    open_bin(cx, &fx, 1);
+    let entry = bin_entries(cx, &fx).remove(0);
+    assert_eq!(entry.name, "alpha");
+    click(cx, &fx, bin_row(&entry));
+    press(cx, &fx, "enter");
+    let want = "Restore alpha to open it. Right-click it and choose Restore.";
+    assert!(
+        ws_toasts(cx, &fx)
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Info && m == want),
+        "{:?}",
+        ws_toasts(cx, &fx)
+    );
+    let in_bin = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).in_bin());
+    assert!(in_bin, "Enter did not leave the bin");
+    assert_eq!(names_in_bin(cx, &fx), vec!["alpha".to_string()]);
+    assert!(!alpha.exists(), "nothing was restored by opening");
+    assert!(
+        rendered(cx, &fx, &bin_row(&entry)),
+        "the row is still listed"
+    );
+}
+
+/// The id of the sidebar's Bookmarks row labelled `label`.
+fn bookmark_row(cx: &mut TestAppContext, fx: &Fixture, label: &str) -> String {
+    (0..12)
+        .map(|i| format!("side-Bookmarks-{i}"))
+        .find(|id| {
+            let id = gpui_kit::ElementId::from(gpui_kit::SharedString::from(id.clone()));
+            cx.update_window(fx.handle, |_, w, _| {
+                gpui_kit::base::test_support::texts(w)
+                    .into_iter()
+                    .any(|t| t.path().contains(&id) && t.text() == label)
+            })
+            .unwrap()
+        })
+        .unwrap_or_else(|| panic!("a {label} bookmark row"))
+}
+
+/// `trash-drag-restore` (#1554) onto the sidebar: a bin row dropped on a
+/// bookmark row restores into that bookmark's folder, for a file and for a
+/// folder alike. A trashed folder is not pinned the way a live one is.
+#[gpui_kit::test]
+fn bin_rows_dropped_on_a_bookmark_restore_into_it_and_pin_nothing(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let dest = fx.root.join("dest");
+    fs::create_dir(&dest).unwrap();
+    let dest_wire = s(&dest);
+    cx.update(|cx| {
+        AppState::update_store(cx, |st| {
+            st.add_bookmark(&dest_wire);
+        });
+    });
+    settle(cx, &fx);
+    let bookmarks_before = cx.update(|cx| AppState::get(cx).store.bookmarks.clone());
+    trash(cx, &fx, &fx.root.join("notes.txt"));
+    trash(cx, &fx, &fx.root.join("alpha"));
+    open_bin(cx, &fx, 2);
+    let entries = bin_entries(cx, &fx);
+    let by_name = |n: &str| entries.iter().find(|e| e.name == n).unwrap().clone();
+    let row = bookmark_row(cx, &fx, "dest");
+
+    drag_row(cx, &fx, bin_row(&by_name("notes.txt")), row.clone());
+    wait_for(cx, &fx, "the file to be restored", |_, _| {
+        dest.join("notes.txt").is_file()
+    });
+    assert!(
+        !fx.root.join("notes.txt").exists(),
+        "restored into the bookmark, not its origin"
+    );
+
+    drag_row(cx, &fx, bin_row(&by_name("alpha")), row);
+    wait_for(cx, &fx, "the folder to be restored", |_, _| {
+        dest.join("alpha/inner.txt").is_file()
+    });
+    assert!(!fx.root.join("alpha").exists());
+    wait_for(cx, &fx, "the bin to empty", |cx, fx| {
+        bin_entries(cx, fx).is_empty()
+    });
+    assert_eq!(
+        cx.update(|cx| AppState::get(cx).store.bookmarks.clone()),
+        bookmarks_before,
+        "a restore pins nothing"
+    );
+}

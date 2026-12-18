@@ -12,7 +12,7 @@ pub use explorer_platform::files::batch;
 pub(crate) mod copy_session;
 pub mod dir_listing;
 mod directory_cache;
-mod directory_identity;
+pub(crate) use explorer_platform::files::directory_identity;
 mod directory_watches;
 mod directory_wire;
 pub mod drives;

@@ -23,6 +23,8 @@ type Properties = HashMap<String, OwnedValue>;
 pub struct Volume {
     pub drive: Drive,
     source: Option<String>,
+    /// UDisks `IdType` (`ntfs`, `exfat`, …), for explaining mount failures.
+    fstype: Option<String>,
 }
 
 fn string<'a>(properties: &'a Properties, key: &str) -> Option<&'a str> {
@@ -108,6 +110,7 @@ pub fn volumes(objects: &ManagedObjects) -> Vec<Volume> {
                 provider: None,
             },
             source: bytes_string(block, "Device"),
+            fstype: string(block, "IdType").map(str::to_owned),
         });
     }
     found.sort_by(|a, b| a.drive.device_id.cmp(&b.drive.device_id));
@@ -298,7 +301,11 @@ const UDISKS_ERROR: &str = "org.freedesktop.UDisks2.Error.";
 /// usual on desktops that do not start a polkit agent (many tiling window
 /// managers), or for disks UDisks treats as system disks (`HintSystem`), which
 /// need administrator authentication.
-fn mount_failure_message(error: &zbus::Error, device: Option<&str>) -> String {
+fn mount_failure_message(
+    error: &zbus::Error,
+    device: Option<&str>,
+    fstype: Option<&str>,
+) -> String {
     let name = match error {
         zbus::Error::MethodError(name, _, _) => name.as_str(),
         _ => "",
@@ -319,7 +326,119 @@ fn mount_failure_message(error: &zbus::Error, device: Option<&str>) -> String {
         Some("NotAuthorized") => {
             "You are not allowed to mount this drive: the system's polkit policy denied it.".into()
         }
-        _ => format!("Cannot mount removable volume: {error}"),
+        _ => {
+            let raw = format!("Cannot mount removable volume: {error}");
+            let driver = fstype.is_some_and(kernel_or_helper_supports);
+            wrong_fs_type_hint(fstype, &raw, driver, device).unwrap_or(raw)
+        }
+    }
+}
+
+/// The kernel's catch-all mount(2) failure, which UDisks passes on verbatim.
+const WRONG_FS_TYPE: &str = "wrong fs type, bad option, bad superblock";
+
+/// An actionable message for the kernel's catch-all "wrong fs type" failure
+/// (#2208), from the volume's filesystem type and whether this system has a
+/// driver for it. `None` keeps the raw message: the error is another one, or
+/// the filesystem gives no better guess.
+///
+/// With a driver present, an NTFS volume that still fails is almost always
+/// marked dirty by Windows (unsafe removal, Fast Startup, hibernation), which
+/// the `ntfs3` driver refuses without `force` (#2085). Reading the dirty flag
+/// would need the raw device, which an unprivileged process cannot open.
+pub(crate) fn wrong_fs_type_hint(
+    fstype: Option<&str>,
+    raw: &str,
+    driver_available: bool,
+    device: Option<&str>,
+) -> Option<String> {
+    if !raw.contains(WRONG_FS_TYPE) {
+        return None;
+    }
+    let device = device.unwrap_or("<device>");
+    match (fstype?, driver_available) {
+        ("ntfs", true) => Some(format!(
+            "This NTFS drive was not safely removed from Windows, so it is marked dirty and \
+             Linux will not mount it. Eject it properly in Windows (or run `chkdsk /f` there), \
+             or on Linux run `sudo ntfsfix -d {device}`, then try again."
+        )),
+        ("ntfs", false) => Some(
+            "This drive uses NTFS, which this system cannot mount: install the ntfs-3g package \
+             (or load the kernel's ntfs3 driver), then try again."
+                .into(),
+        ),
+        ("exfat", false) => Some(
+            "This drive uses exFAT, which this system cannot mount: install the exfatprogs \
+             package (or exfat-fuse on older systems), then try again."
+                .into(),
+        ),
+        _ => None,
+    }
+}
+
+/// Whether the kernel lists a driver for `fstype` or a `mount.<type>` helper
+/// is installed. A failed mount has already autoloaded any available module.
+fn kernel_or_helper_supports(fstype: &str) -> bool {
+    let (kernel, helpers): (&[&str], &[&str]) = match fstype {
+        "ntfs" => (
+            &["ntfs3", "ntfs"],
+            &["mount.ntfs", "mount.ntfs-3g", "mount.ntfs3"],
+        ),
+        "exfat" => (&["exfat"], &["mount.exfat", "mount.exfat-fuse"]),
+        _ => return true,
+    };
+    let listed = std::fs::read_to_string("/proc/filesystems").is_ok_and(|table| {
+        table
+            .lines()
+            .filter_map(|line| line.split_whitespace().last())
+            .any(|name| kernel.contains(&name))
+    });
+    listed
+        || ["/usr/sbin", "/sbin", "/usr/bin", "/bin"]
+            .iter()
+            .any(|dir| {
+                helpers
+                    .iter()
+                    .any(|helper| Path::new(dir).join(helper).exists())
+            })
+}
+
+#[cfg(test)]
+mod mount_hint_tests {
+    use super::wrong_fs_type_hint;
+
+    const RAW: &str = "Cannot mount removable volume: org.freedesktop.UDisks2.Error.Failed: \
+        Error mounting /dev/sda1 at /run/media/u/TOURO: wrong fs type, bad option, bad superblock \
+        on /dev/sda1, missing codepage or helper program, or other error";
+
+    #[test]
+    fn dirty_ntfs_names_the_cause_and_the_fix() {
+        let message = wrong_fs_type_hint(Some("ntfs"), RAW, true, Some("/dev/sda1")).unwrap();
+        assert!(
+            message.contains("not safely removed from Windows"),
+            "{message}"
+        );
+        assert!(message.contains("chkdsk /f"), "{message}");
+        assert!(message.contains("sudo ntfsfix -d /dev/sda1"), "{message}");
+        assert!(!message.contains("wrong fs type"), "{message}");
+    }
+
+    #[test]
+    fn missing_driver_names_the_package() {
+        let ntfs = wrong_fs_type_hint(Some("ntfs"), RAW, false, Some("/dev/sda1")).unwrap();
+        assert!(ntfs.contains("ntfs-3g"), "{ntfs}");
+        let exfat = wrong_fs_type_hint(Some("exfat"), RAW, false, Some("/dev/sda1")).unwrap();
+        assert!(exfat.contains("exfatprogs"), "{exfat}");
+    }
+
+    #[test]
+    fn other_filesystems_and_errors_keep_the_raw_message() {
+        assert_eq!(wrong_fs_type_hint(Some("ext4"), RAW, true, None), None);
+        assert_eq!(wrong_fs_type_hint(Some("exfat"), RAW, true, None), None);
+        assert_eq!(wrong_fs_type_hint(None, RAW, true, None), None);
+        let other =
+            "Cannot mount removable volume: org.freedesktop.UDisks2.Error.Failed: device busy";
+        assert_eq!(wrong_fs_type_hint(Some("ntfs"), other, true, None), None);
     }
 }
 
@@ -368,6 +487,7 @@ async fn mount_with_connection(
             return Err(AppError::Other(mount_failure_message(
                 &error,
                 volume.source.as_deref(),
+                volume.fstype.as_deref(),
             )));
         }
     };

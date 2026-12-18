@@ -566,7 +566,10 @@ fn paste_clipboard_as_text_file_writes_timestamped_txt(cx: &mut TestAppContext) 
         !fs::read_dir(&fx.root)
             .unwrap()
             .filter_map(Result::ok)
-            .any(|e| e.file_name().to_string_lossy().starts_with("pasted-")),
+            .any(|e| e
+                .file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with("pasted-"))),
         "empty clipboard must not create a file"
     );
 
@@ -579,8 +582,9 @@ fn paste_clipboard_as_text_file_writes_timestamped_txt(cx: &mut TestAppContext) 
             .unwrap()
             .filter_map(Result::ok)
             .find(|e| {
-                let name = e.file_name().to_string_lossy().into_owned();
-                name.starts_with("pasted-") && name.ends_with(".txt")
+                e.file_name()
+                    .to_str()
+                    .is_some_and(|n| n.starts_with("pasted-") && n.ends_with(".txt"))
             });
         if found.is_none() {
             std::thread::sleep(std::time::Duration::from_millis(15));

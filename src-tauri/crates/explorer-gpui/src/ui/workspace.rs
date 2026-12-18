@@ -3352,6 +3352,7 @@ impl WorkspaceView {
         let chip =
             filter.and_then(|_| ai_filter::Chip::of(self.active_pane().read(cx).state.ai_filter()));
         let filter_pill: Option<AnyElement> = filter.map(|(input, _)| {
+            let status = self.ai_filter_line(cx);
             let focused = input.read(cx).focus_handle(cx).is_focused(window);
             let has_text = !input.read(cx).value().is_empty();
             let chrome =
@@ -3443,27 +3444,38 @@ impl WorkspaceView {
                     });
                     d.child(keyed::control(clear, stop, close, tk, window, cx))
                 })
+                // `.filter-ai-status`: floats 6px below the box, right
+                // aligned, so showing it never shifts the toolbar or list;
+                // an opaque card (#1789), critical text on `.ai-error`.
+                .children(status.map(|line| {
+                    let color = if matches!(chip, Some(ai_filter::Chip::Error)) {
+                        tk.c(|t| t.critical)
+                    } else {
+                        tk.c(|t| t.text_secondary)
+                    };
+                    div().absolute().top_full().right_0().child(deferred(
+                        div()
+                            .id("filter-ai-status")
+                            .test_support()
+                            .mt(tk.px(6.))
+                            .max_w(tk.px(320.))
+                            .px(tk.px(8.))
+                            .py(tk.px(4.))
+                            .border_1()
+                            .border_color(tk.c(|t| t.divider))
+                            .rounded(tk.px(4.))
+                            .bg(tk.c(|t| t.card.over(t.background)))
+                            .shadow_md()
+                            .text_size(tk.text_px(12.))
+                            .line_height(relative(1.35))
+                            .text_color(color)
+                            .child(line.clone().test_text(line)),
+                    ))
+                }))
                 .test_support();
             // `filterIn` (AUD-7).
             crate::ui::motion::fade_in(filter_pill, "filter-bar-in", crate::ui::motion::FILTER_FADE)
                 .into_any_element()
-        });
-        // The AI filter's status line, beside the pill.
-        let filter_status = filter.and_then(|_| {
-            self.ai_filter_line(cx).map(|line| {
-                div()
-                    .id("filter-ai-status")
-                    .test_support()
-                    .flex_none()
-                    .max_w(tk.px(320.))
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .text_size(tk.text_px(12.))
-                    .text_color(tk.c(|t| t.text_tertiary))
-                    .child(line.clone().test_text(line))
-                    .into_any_element()
-            })
         });
         let center: AnyElement = if let Some((input, _)) = address {
             // `.breadcrumbs-container.editing`: the address bar's own pill
@@ -3642,10 +3654,11 @@ impl WorkspaceView {
                 keyed::control(el, crumb_stop(&id, crumb_radius), press, tk, window, cx)
             };
             // `.crumb.root`: a 14px home outline, or the root folder.
-            let anchor_icon = if anchor.label == "~" {
-                "anchor-home"
-            } else {
-                "anchor-root"
+            // The Recycle Bin's anchor is the sidebar's bin at 16px.
+            let (anchor_icon, anchor_px) = match anchor.label.as_str() {
+                "~" => ("anchor-home", 14.),
+                paths::TRASH_ANCHOR => ("recycle-bin", 16.),
+                _ => ("anchor-root", 14.),
             };
             let anchor_target = anchor.path.clone();
             let last = crumbs.len().saturating_sub(1);
@@ -3725,7 +3738,7 @@ impl WorkspaceView {
                         .hover(move |s| s.bg(hover))
                         .child(crate::ui::icons::artwork_image(
                             crate::ui::icons::glyph(anchor_icon, tk.t.text_tertiary),
-                            f32::from(tk.px(14.)),
+                            f32::from(tk.px(anchor_px)),
                         ));
                     let press = open_crumb(anchor_target, cx);
                     keyed::control(
@@ -3886,7 +3899,6 @@ impl WorkspaceView {
             })
             .child(center)
             .children(filter_pill)
-            .children(filter_status)
             .into_any_element()
     }
 

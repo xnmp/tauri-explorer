@@ -375,21 +375,25 @@ impl CsvPreview {
 
 /// `.preview-image-container`'s checkerboard: `repeating-conic-gradient(
 /// white 3% 0 25%, transparent 0 50%) 50% / 12px 12px`. Each 12px tile
-/// fills its top-right and bottom-left 6px quarters, and the tiles are
-/// centred in the area (`50%`). Returns the filled squares as `(x, y)`
-/// origins within a `width` x `height` area (design px; squares cut at the
-/// edges are included and clipped by the caller).
+/// fills its top-right and bottom-left quarters, and the tiles are centred
+/// in the area (`50%`). WebKit snaps the tile to whole device pixels (17px
+/// at 140%, its quarters 9 and 8), so a tile does not drift against the
+/// WebView's across the stage. Returns the filled squares as `[x, y, w, h]`
+/// within a `width` x `height` area in device px at page `scale` (squares
+/// cut at the edges are included and clipped by the caller).
 pub const CHECKER_TILE: f32 = 12.0;
 
-pub fn checker_squares(width: f32, height: f32) -> Vec<(f32, f32)> {
+pub fn checker_squares(width: f32, height: f32, scale: f32) -> Vec<[f32; 4]> {
     if !(width > 0.0 && height > 0.0) || !width.is_finite() || !height.is_finite() {
         return Vec::new();
     }
-    let half = CHECKER_TILE / 2.0;
+    let tile = (CHECKER_TILE * scale).round().max(2.0);
+    let near = (tile / 2.0).round();
+    let far = tile - near;
     // The tile grid's origin: one tile centred, then repeated outward.
     let start = |len: f32| {
-        let origin = (len - CHECKER_TILE) / 2.0;
-        origin - (origin / CHECKER_TILE).ceil() * CHECKER_TILE
+        let origin = ((len - tile) / 2.0).round();
+        origin - (origin / tile).ceil() * tile
     };
     let (x0, y0) = (start(width), start(height));
     let mut out = Vec::new();
@@ -397,14 +401,14 @@ pub fn checker_squares(width: f32, height: f32) -> Vec<(f32, f32)> {
     while y < height {
         let mut x = x0;
         while x < width {
-            for (sx, sy) in [(x + half, y), (x, y + half)] {
-                if sx < width && sx + half > 0.0 && sy < height && sy + half > 0.0 {
-                    out.push((sx, sy));
+            for sq in [[x + near, y, far, near], [x, y + near, near, far]] {
+                if sq[0] < width && sq[0] + sq[2] > 0.0 && sq[1] < height && sq[1] + sq[3] > 0.0 {
+                    out.push(sq);
                 }
             }
-            x += CHECKER_TILE;
+            x += tile;
         }
-        y += CHECKER_TILE;
+        y += tile;
     }
     out
 }
@@ -1023,17 +1027,44 @@ mod tests {
     #[test]
     fn the_checkerboard_fills_alternate_quarters_centred_in_the_area() {
         // A 12x12 area: one tile exactly, its top-right and bottom-left.
-        assert_eq!(checker_squares(12.0, 12.0), [(6.0, 0.0), (0.0, 6.0)]);
+        assert_eq!(
+            checker_squares(12.0, 12.0, 1.0),
+            [[6.0, 0.0, 6.0, 6.0], [0.0, 6.0, 6.0, 6.0]]
+        );
         // `50%`: in a 24px-wide area the tile is centred at 6..18, with a
         // half tile either side; squares wholly outside are dropped.
-        let sq = checker_squares(24.0, 12.0);
-        assert_eq!(sq, [(0.0, 0.0), (12.0, 0.0), (6.0, 6.0), (18.0, 6.0)]);
-        // No two squares touch along an edge: a checkerboard.
-        for (a, b) in sq.iter().zip(sq.iter().skip(1)) {
-            assert!(a != b);
-        }
-        assert!(checker_squares(0.0, 10.0).is_empty());
-        assert!(checker_squares(f32::NAN, 10.0).is_empty());
+        let sq = checker_squares(24.0, 12.0, 1.0);
+        assert_eq!(
+            sq,
+            [
+                [0.0, 0.0, 6.0, 6.0],
+                [12.0, 0.0, 6.0, 6.0],
+                [6.0, 6.0, 6.0, 6.0],
+                [18.0, 6.0, 6.0, 6.0]
+            ]
+        );
+        assert!(checker_squares(0.0, 10.0, 1.0).is_empty());
+        assert!(checker_squares(f32::NAN, 10.0, 1.0).is_empty());
+    }
+
+    #[test]
+    fn the_checkerboard_tile_snaps_to_whole_device_pixels() {
+        // 12px at 140% is 16.8 device px; WebKit paints 17, its quarters 9
+        // and 8, so the pattern repeats every 17px rather than 16.8.
+        let sq = checker_squares(400.0, 100.0, 1.4);
+        assert!(
+            sq.iter().all(|s| s.iter().all(|v| v.fract() == 0.0)),
+            "{sq:?}"
+        );
+        assert!(sq
+            .iter()
+            .all(|s| matches!(s[2], 8.0 | 9.0) && matches!(s[3], 8.0 | 9.0)));
+        let row: Vec<f32> = sq
+            .iter()
+            .filter(|s| s[1] == sq[0][1])
+            .map(|s| s[0])
+            .collect();
+        assert!(row.windows(2).all(|w| w[1] - w[0] == 17.0), "{row:?}");
     }
 
     #[test]

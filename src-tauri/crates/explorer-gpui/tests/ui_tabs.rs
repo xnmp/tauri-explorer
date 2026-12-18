@@ -1974,6 +1974,25 @@ fn workspaces_surface(cx: &mut TestAppContext, fx: &Fixture, context: &str) {
     .unwrap();
 }
 
+/// PIX-3(n): `.close-btn` is a `<button>`, so its 20px "×" takes the font's
+/// `line-height: normal`, not the dialog's 1.5, and the header (and every row
+/// under it) is as tall as that button's 4px padding allows.
+#[gpui_kit::test]
+fn the_workspaces_close_button_takes_a_buttons_normal_line_height(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    run(cx, &fx, CommandId::ManageWorkspaces);
+    let close = find(cx, &fx, "workspaces-close").expect("the close button");
+    let line = explorer_gpui::domain::dialog::webkit_normal_line(20., 1.0);
+    assert!(
+        (f32::from(close.size.height) - (line + 8.)).abs() <= 1.0,
+        "{close:?}: a {line}px line and 4px padding"
+    );
+    assert!(
+        close.size.height < px(20. * 1.5 + 8.),
+        "not the inherited 1.5 line height: {close:?}"
+    );
+}
+
 /// `WorkspaceDialog.svelte`: "Workspaces: Manage..." lists the saved
 /// layouts; "+ Save Current Layout" saves this window's tabs under a typed
 /// name (the same name updates it), the pencil renames a row, the cross

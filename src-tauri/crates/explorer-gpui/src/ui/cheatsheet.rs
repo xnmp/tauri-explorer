@@ -10,6 +10,7 @@ use gpui_kit::*;
 
 use crate::domain::commands::{available, Availability};
 use crate::domain::keybindings::{cheatsheet, CheatGroup};
+use crate::domain::row_window::Rows;
 use crate::ui::app_state::AppState;
 use crate::ui::settings::{backdrop, card, DialogEvent};
 use crate::ui::theme::Tokens;
@@ -60,6 +61,11 @@ impl CheatsheetView {
 
     fn render_group(&self, ix: usize, group: &CheatGroup, tk: &Tokens) -> AnyElement {
         let upper = group.label.to_uppercase();
+        // `li`: 3px padding round the `kbd` chip (18.5px of line and padding,
+        // zoomed, between two 1px device-pixel borders): 36.3px at 140%,
+        // laid at WebKit's fractional steps (`frac_rows`), not rounded per
+        // row.
+        let rows = Rows::new(&vec![24.5 + 2. / tk.scale; group.entries.len()]);
         div()
             .id(SharedString::from(format!("cheat-group-{ix}")))
             .test_support()
@@ -78,48 +84,55 @@ impl CheatsheetView {
                     .text_color(tk.c(|t| t.text_secondary))
                     .child(upper.test_text(group.label)),
             )
-            .children(group.entries.iter().enumerate().map(|(i, (label, keys))| {
-                // `li` + `kbd`
-                div()
-                    .id(SharedString::from(format!("cheat-{}-{i}", group.label)))
-                    .test_support()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(tk.px(12.))
-                    .py(tk.px(3.))
-                    .text_size(tk.text_px(13.))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_color(tk.c(|t| t.text_primary))
-                            .child(label.clone().test_text(label.clone())),
-                    )
-                    .child(
-                        // `kbd`: 1px borders, which WebKit snaps to the
-                        // device pixel, round 1px padding and the li's
-                        // 16.5px line, both zoomed unrounded (27.9px at
-                        // 140%, where rounding the padding stepped rows
-                        // 35px against 36.3, PIX-2(i)).
-                        div()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .h(px(2. + 18.5 * tk.scale))
-                            .px(tk.px(6.))
-                            .rounded(tk.px(4.))
-                            .border_1()
-                            .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-                            .bg(tk.c(|t| t.pressed.over(t.background)))
-                            .text_size(tk.text_px(11.))
-                            .text_color(tk.c(|t| t.text_secondary))
-                            .child(keys.clone().test_text(keys.clone())),
-                    )
-            }))
+            .child(crate::ui::frac_rows::column(
+                &rows,
+                0..rows.len(),
+                tk,
+                |i, height| {
+                    let (label, keys) = &group.entries[i];
+                    // `li` + `kbd`
+                    div()
+                        .id(SharedString::from(format!("cheat-{}-{i}", group.label)))
+                        .test_support()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(tk.px(12.))
+                        .h(height)
+                        .text_size(tk.text_px(13.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_color(tk.c(|t| t.text_primary))
+                                .child(label.clone().test_text(label.clone())),
+                        )
+                        .child(
+                            // `kbd`: 1px borders, which WebKit snaps to the
+                            // device pixel, round 1px padding and the li's
+                            // 16.5px line, both zoomed unrounded (27.9px at
+                            // 140%, where rounding the padding stepped rows
+                            // 35px against 36.3, PIX-2(i)).
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .h(px(2. + 18.5 * tk.scale))
+                                .px(tk.px(6.))
+                                .rounded(tk.px(4.))
+                                .border_1()
+                                .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+                                .bg(tk.c(|t| t.pressed.over(t.background)))
+                                .text_size(tk.text_px(11.))
+                                .text_color(tk.c(|t| t.text_secondary))
+                                .child(keys.clone().test_text(keys.clone())),
+                        )
+                        .into_any_element()
+                },
+            ))
             .into_any_element()
     }
 }
@@ -157,6 +170,72 @@ impl Render for CheatsheetView {
         let columns = (((inner + 28.) / (COLUMN_WIDTH + 28.)).floor() as usize).max(1);
         let stacks = balance(&self.groups, columns);
         let hover = tk.c(|t| t.text_primary);
+        let gutter = tk.t.scrollbar().gutter;
+        let body = |extra_right: f32| {
+            div()
+                .id("cheatsheet-body")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .pl(tk.px(24.))
+                .pr(tk.px(24. + extra_right))
+                .py(tk.px(20.))
+                .child(
+                    // `header`: h2 16px and the editor link
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(tk.px(12.))
+                        .mb(tk.px(14.))
+                        .child(
+                            div()
+                                .text_size(tk.text_px(16.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(tk.c(|t| t.text_primary))
+                                .child("Keyboard Shortcuts".test_text("Keyboard Shortcuts")),
+                        )
+                        .child(
+                            div()
+                                .id("cheatsheet-edit")
+                                .test_support()
+                                .text_size(tk.text_px(12.))
+                                .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
+                                .text_color(tk.c(|t| t.text_secondary))
+                                .cursor_pointer()
+                                .hover(move |s| s.text_color(hover))
+                                .on_click(
+                                    cx.listener(|_, _, _, cx| {
+                                        cx.emit(DialogEvent::OpenKeybindings)
+                                    }),
+                                )
+                                .child(
+                                    "Edit Keyboard Shortcuts".test_text("Edit Keyboard Shortcuts"),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_start()
+                        .gap(tk.px(28.))
+                        .children(stacks.iter().enumerate().map(|(c, ixs)| {
+                            div()
+                                .id(SharedString::from(format!("cheat-column-{c}")))
+                                .test_support()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .children(
+                                    ixs.iter()
+                                        .map(|&i| self.render_group(i, &self.groups[i], &tk)),
+                                )
+                        })),
+                )
+        };
+        let (plain, guttered) = (body(0.), body(gutter));
         backdrop("cheatsheet-backdrop", cx, |_, cx| {
             cx.emit(DialogEvent::Close)
         })
@@ -181,76 +260,11 @@ impl Render for CheatsheetView {
                         .min_h_0()
                         .flex()
                         .flex_col()
-                        .child(
-                            div()
-                                .id("cheatsheet-body")
-                                .flex_1()
-                                .min_h_0()
-                                .overflow_y_scroll()
-                                .track_scroll(&self.scroll)
-                                .px(tk.px(24.))
-                                .py(tk.px(20.))
-                                .child(
-                                    // `header`: h2 16px and the editor link
-                                    div()
-                                        .flex()
-                                        .items_baseline()
-                                        .gap(tk.px(12.))
-                                        .mb(tk.px(14.))
-                                        .child(
-                                            div()
-                                                .text_size(tk.text_px(16.))
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(tk.c(|t| t.text_primary))
-                                                .child(
-                                                    "Keyboard Shortcuts"
-                                                        .test_text("Keyboard Shortcuts"),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("cheatsheet-edit")
-                                                .test_support()
-                                                .text_size(tk.text_px(12.))
-                                                .letter_spacing(
-                                                    crate::ui::theme::FORM_CONTROL_TRACKING,
-                                                )
-                                                .text_color(tk.c(|t| t.text_secondary))
-                                                .cursor_pointer()
-                                                .hover(move |s| s.text_color(hover))
-                                                .on_click(cx.listener(|_, _, _, cx| {
-                                                    cx.emit(DialogEvent::OpenKeybindings)
-                                                }))
-                                                .child(
-                                                    "Edit Keyboard Shortcuts"
-                                                        .test_text("Edit Keyboard Shortcuts"),
-                                                ),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .flex()
-                                        .items_start()
-                                        .gap(tk.px(28.))
-                                        .children(stacks.into_iter().enumerate().map(
-                                            |(c, ixs)| {
-                                                div()
-                                                    .id(SharedString::from(format!(
-                                                        "cheat-column-{c}"
-                                                    )))
-                                                    .test_support()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .children(ixs.into_iter().map(|i| {
-                                                        self.render_group(i, &self.groups[i], &tk)
-                                                    }))
-                                            },
-                                        )),
-                                ),
-                        )
+                        .child(crate::ui::scrollbar::auto_gutter(
+                            &self.scroll,
+                            plain,
+                            guttered,
+                        ))
                         .child(crate::ui::scrollbar::vertical(
                             "cheatsheet-vbar",
                             &self.scroll,

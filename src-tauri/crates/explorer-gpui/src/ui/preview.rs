@@ -991,68 +991,63 @@ impl PreviewView {
         tk: &Tokens,
     ) -> AnyElement {
         let inset = tk.px(info_inset(vertical));
-        div()
-            .id("preview-sections")
-            .test_support()
-            .map(|d| {
-                if vertical {
-                    d.flex_shrink(1.)
-                } else {
-                    d.flex_basis(relative(SECTIONS_SHARE))
-                        .max_h(tk.px(SECTIONS_MAX))
-                        .flex_shrink(1.)
-                }
-            })
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.sections_scroll)
-            .border_t_1()
-            .border_color(tk.c(|t| t.divider))
-            .child(
-                div()
-                    .id("preview-sections-content")
-                    .test_support()
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .children(sections.into_iter().map(|(key, section)| {
-                        // `DemoPreviewInfo.svelte`: 10px by the inset, a 13px
-                        // semibold heading, 12px paragraphs and a 6rem label
-                        // column.
-                        let id = |part: String| {
-                            SharedString::from(format!("preview-section-{key}{part}"))
-                        };
-                        div()
-                            .id(id(String::new()))
-                            .test_support()
-                            .flex()
-                            .flex_col()
-                            .py(tk.px(10.))
-                            .px(inset)
-                            .text_size(tk.text_px(12.))
-                            .text_color(tk.c(|t| t.text_secondary))
-                            .child(
-                                div()
-                                    .id(id("-heading".into()))
-                                    .test_support()
-                                    .mb(tk.px(6.))
-                                    .text_size(tk.text_px(13.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(tk.c(|t| t.text_primary))
-                                    .child(section.heading),
-                            )
-                            .children(section.paragraphs.into_iter().enumerate().map(
-                                |(i, text)| {
+        let gutter = tk.t.scrollbar().gutter;
+        // `overflow: auto` lays the content out beside the bar once it
+        // overflows, so the region is drawn plain and guttered and
+        // `auto_gutter` keeps the one that fits.
+        let scroller = |extra_right: f32| {
+            div()
+                .id("preview-sections")
+                .test_support()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.sections_scroll)
+                .pr(tk.px(extra_right))
+                .child(
+                    div()
+                        .id("preview-sections-content")
+                        .test_support()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .children(sections.iter().cloned().map(|(key, section)| {
+                            // `DemoPreviewInfo.svelte`: 10px by the inset, a 13px
+                            // semibold heading, 12px paragraphs and a 6rem label
+                            // column.
+                            let id = |part: String| {
+                                SharedString::from(format!("preview-section-{key}{part}"))
+                            };
+                            div()
+                                .id(id(String::new()))
+                                .test_support()
+                                .flex()
+                                .flex_col()
+                                .py(tk.px(10.))
+                                .px(inset)
+                                .text_size(tk.text_px(12.))
+                                .text_color(tk.c(|t| t.text_secondary))
+                                .child(
                                     div()
-                                        .id(id(format!("-text-{i}")))
+                                        .id(id("-heading".into()))
                                         .test_support()
-                                        .aria_label(text.clone())
                                         .mb(tk.px(6.))
-                                        .child(text)
-                                },
-                            ))
-                            .child(
-                                div().flex().flex_col().gap(tk.px(4.)).children(
+                                        .text_size(tk.text_px(13.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(tk.c(|t| t.text_primary))
+                                        .child(section.heading),
+                                )
+                                .children(section.paragraphs.into_iter().enumerate().map(
+                                    |(i, text)| {
+                                        div()
+                                            .id(id(format!("-text-{i}")))
+                                            .test_support()
+                                            .aria_label(text.clone())
+                                            .mb(tk.px(6.))
+                                            .child(text)
+                                    },
+                                ))
+                                .child(div().flex().flex_col().gap(tk.px(4.)).children(
                                     section.rows.into_iter().enumerate().map(
                                         |(i, (label, value))| {
                                             div()
@@ -1072,10 +1067,36 @@ impl PreviewView {
                                                 .child(div().flex_1().min_w_0().child(value))
                                         },
                                     ),
-                                ),
-                            )
-                    })),
-            )
+                                ))
+                        })),
+                )
+        };
+        div()
+            .relative()
+            .map(|d| {
+                if vertical {
+                    d.flex_shrink(1.)
+                } else {
+                    d.flex_basis(relative(SECTIONS_SHARE))
+                        .max_h(tk.px(SECTIONS_MAX))
+                        .flex_shrink(1.)
+                }
+            })
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .border_t_1()
+            .border_color(tk.c(|t| t.divider))
+            .child(crate::ui::scrollbar::auto_gutter(
+                &self.sections_scroll,
+                scroller(0.),
+                scroller(gutter),
+            ))
+            .child(crate::ui::scrollbar::vertical(
+                "preview-sections-vbar",
+                &self.sections_scroll,
+                tk,
+            ))
             .into_any_element()
     }
 
@@ -1208,7 +1229,7 @@ impl PreviewView {
             .line_height(relative(markdown::LINE_HEIGHT))
             .border_1()
             .border_color(tk.c(|t| t.divider))
-            .rounded(tk.px(4.))
+            .rounded(tk.px(8.))
             .bg(tk.c(|t| t.hover))
             .min_h(card)
             .flex()
@@ -1227,7 +1248,7 @@ impl PreviewView {
                         .gap(tk.px(4.))
                         .children(values.iter().map(|v| {
                             div()
-                                .px(tk.px(5.))
+                                .px(px(5. * z))
                                 .py(px(z))
                                 .rounded_full()
                                 .bg(tk.c(|t| t.pressed))
@@ -1402,12 +1423,20 @@ impl PreviewView {
                                             Some(w) => d.w(w),
                                             None => d.w_full(),
                                         })
-                                        .h(tk_rows.px(FOLDER_ROW))
+                                        .h(px(FOLDER_ROW * tk_rows.scale))
                                         .flex()
                                         .items_center()
-                                        .gap(tk_rows.px(6.))
-                                        .px(tk_rows.px(12.))
-                                        .text_size(tk_rows.text_px(12.))
+                                        .gap(tk_rows.px(8.))
+                                        .px(tk_rows.px(16.))
+                                        .text_size(tk_rows.text_px(13.))
+                                        .map(|d| {
+                                            if *is_dir {
+                                                d.font_weight(FontWeight::MEDIUM)
+                                                    .text_color(tk_rows.c(|t| t.text_primary))
+                                            } else {
+                                                d.text_color(tk_rows.c(|t| t.text_secondary))
+                                            }
+                                        })
                                         .child(entry_icon(
                                             &tk_rows, name, *is_dir, false, false, 16., cx,
                                         ))
@@ -1422,6 +1451,7 @@ impl PreviewView {
                                 })
                                 .collect()
                         })
+                        .item_pitch(px(0.), px(FOLDER_ROW * tk.scale))
                         .size_full()
                         .track_scroll(&self.folder_scroll),
                         "preview-folder-vbar",
@@ -1561,18 +1591,11 @@ impl PreviewView {
                     a: 0.03,
                 }
                 .into();
-                let (w, h) = (
-                    f32::from(bounds.size.width) / s,
-                    f32::from(bounds.size.height) / s,
-                );
+                let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    for (x, y) in preview::checker_squares(w, h) {
-                        let side = preview::CHECKER_TILE / 2.0;
+                    for [x, y, w, h] in preview::checker_squares(bw, bh, s) {
                         window.paint_quad(gpui_kit::fill(
-                            Bounds::new(
-                                bounds.origin + point(px(x * s), px(y * s)),
-                                size(px(side * s), px(side * s)),
-                            ),
+                            Bounds::new(bounds.origin + point(px(x), px(y)), size(px(w), px(h))),
                             fill,
                         ));
                     }

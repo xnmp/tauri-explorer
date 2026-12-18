@@ -184,6 +184,9 @@ impl Grammar {
     /// the anchor (labelled "~"); otherwise the anchor is "/", opening a
     /// Windows path's drive or share, which is its first crumb.
     pub fn breadcrumbs(self, path: &str, home: Option<&str>) -> (Crumb, Vec<Crumb>) {
+        if let Some(rest) = path.strip_prefix(TRASH_ROOT) {
+            return trash_breadcrumbs(rest);
+        }
         let Some(root) = self.root(path) else {
             return posix_breadcrumbs(path, home);
         };
@@ -259,6 +262,36 @@ pub struct Crumb {
 /// Leading anchor plus crumbs (`Grammar::breadcrumbs`).
 pub fn breadcrumbs(path: &str, home: Option<&str>) -> (Crumb, Vec<Crumb>) {
     Grammar::HOST.breadcrumbs(path, home)
+}
+
+/// The Recycle Bin location (`model::trash::LOCATION`).
+const TRASH_ROOT: &str = "trash://";
+
+/// The address bar's anchor label for the Recycle Bin: the `trash://` root
+/// collapses into a bin icon, as a home prefix collapses into the home icon
+/// (`trashBreadcrumbAnchor`, #2018), instead of a root folder and the raw
+/// scheme.
+pub const TRASH_ANCHOR: &str = "trash";
+
+fn trash_breadcrumbs(rest: &str) -> (Crumb, Vec<Crumb>) {
+    let mut current = TRASH_ROOT.to_string();
+    let crumbs = segments(rest)
+        .into_iter()
+        .map(|seg| {
+            current = format!("{}/{seg}", current.trim_end_matches('/'));
+            Crumb {
+                label: seg.to_string(),
+                path: current.clone(),
+            }
+        })
+        .collect();
+    (
+        Crumb {
+            label: TRASH_ANCHOR.into(),
+            path: TRASH_ROOT.into(),
+        },
+        crumbs,
+    )
 }
 
 /// POSIX crumbs: under `home` the home prefix collapses into the anchor
@@ -537,6 +570,21 @@ mod tests {
         assert_eq!(parent("/"), None);
         assert_eq!(basename("/a/b/"), "b");
         assert_eq!(basename("/"), "/");
+    }
+
+    #[test]
+    fn the_recycle_bin_is_an_anchor_with_no_crumbs() {
+        let (anchor, crumbs) = breadcrumbs("trash://", Some("/home/u"));
+        assert_eq!(
+            (anchor.label.as_str(), anchor.path.as_str()),
+            (TRASH_ANCHOR, "trash://")
+        );
+        assert!(crumbs.is_empty(), "no `trash:` crumb after the bin icon");
+        let (_, crumbs) = breadcrumbs("/srv/trash:/x", None);
+        assert_eq!(
+            crumbs[0].label, "srv",
+            "a folder named trash: is just a folder"
+        );
     }
 
     #[test]

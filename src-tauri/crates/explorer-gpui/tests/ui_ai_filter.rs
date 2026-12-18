@@ -129,6 +129,30 @@ fn filter(cx: &mut TestAppContext, fx: &Fixture, query: &str) {
     settle(cx, fx);
 }
 
+/// KIT-A-R3 (`.filter-ai-status`): the hint floats 6px below the filter box,
+/// right-aligned with it, so showing it never moves the box or the toolbar.
+#[gpui_kit::test]
+fn the_ai_status_floats_under_the_filter_box(cx: &mut TestAppContext) {
+    let fx = fixture(cx, Scripted::available());
+    use gpui_kit::test::TestWindowExt as _;
+    let rect = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+            .unwrap()
+    };
+    keys(cx, &fx, "ctrl-f");
+    settle(cx, &fx);
+    let bar = rect(cx, "filter-bar").expect("the filter box");
+    let hint = rect(cx, "filter-ai-status").expect("the hint");
+    assert!(
+        (hint.top() - bar.bottom() - px(6.)).abs() <= px(1.5),
+        "6px below: {hint:?} under {bar:?}"
+    );
+    assert!(
+        (hint.right() - bar.right()).abs() <= px(1.5),
+        "{hint:?} {bar:?}"
+    );
+}
+
 #[gpui_kit::test]
 fn alt_enter_shows_only_the_models_matches_and_escape_restores_the_folder(cx: &mut TestAppContext) {
     let ai = Scripted::available();

@@ -416,8 +416,9 @@ impl LineWrapper {
             )),
             TruncateFrom::End => SharedString::from(format!(
                 "{}{truncation_affix}",
-                line[..truncate_ix]
-                    .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation())
+                // WebKit's `text-overflow: ellipsis` keeps whatever fits, a
+                // trailing space or punctuation mark included (PIX-3(i)).
+                &line[..truncate_ix]
             )),
             TruncateFrom::Middle => unreachable!("Middle truncation is handled by its caller"),
         };

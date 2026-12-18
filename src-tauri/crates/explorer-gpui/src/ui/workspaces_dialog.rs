@@ -175,19 +175,19 @@ impl WorkspacesView {
         }
     }
 
-    /// `.btn` (8px 16px, the caption size), `.btn-primary` in the accent.
+    /// `.btn` (8px 16px, the caption size 11px), `.btn-primary` in the accent.
     fn button(
         id: &'static str,
         label: &'static str,
         primary: bool,
         tk: &Tokens,
     ) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
-        let line = crate::domain::dialog::webkit_normal_line(12., tk.scale);
+        let line = crate::domain::dialog::webkit_normal_line(11., tk.scale);
         text_button(id, label, tk)
             .test_support()
             .px(tk.px(16.))
             .py(tk.px(8.))
-            .text_size(tk.text_px(12.))
+            .text_size(tk.text_px(11.))
             .line_height(tk.px(line))
             .font_weight(FontWeight::NORMAL)
             .when(primary, |b| {
@@ -237,7 +237,7 @@ impl WorkspacesView {
                 .p(tk.px(24.))
                 .flex()
                 .justify_center()
-                .text_size(tk.text_px(12.))
+                .text_size(tk.text_px(11.))
                 .text_color(tk.c(|t| t.text_tertiary))
                 .child(empty.test_text(empty))
                 .into_any_element();
@@ -424,7 +424,7 @@ impl Render for WorkspacesView {
                             .child(title.test_text(title)),
                     )
                     .child(
-                        // `.close-btn`: a 20px "×", 4px 8px.
+                        // `.close-btn`: a 20px "×", 4px 8px, native button line height.
                         div()
                             .id("workspaces-close")
                             .test_support()
@@ -432,6 +432,9 @@ impl Render for WorkspacesView {
                             .py(tk.px(4.))
                             .rounded(tk.px(RADIUS_SM))
                             .text_size(tk.text_px(20.))
+                            .line_height(
+                                tk.px(crate::domain::dialog::webkit_normal_line(20., tk.scale)),
+                            )
                             .text_color(tk.c(|t| t.text_tertiary))
                             .cursor_pointer()
                             .hover(move |s| s.bg(close_hover).text_color(primary))

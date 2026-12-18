@@ -134,7 +134,7 @@ for mode in ("details", "list", "tiles"):
 # joins the tile's highlight through a ribbon round the first panel.
 scene("peek-tiles-stacked", "Folder Peek, Tiles, a stacked panel's ribbon", settings=PEEK,
       steps=focus_list() + view("tiles")
-      + select_clicked("An even") + palette("Peek into Folder")
+      + select("An even") + palette("Peek into Folder")
       + select("Empty folder") + palette("Peek into Folder")
       + select("explorer") + palette("Peek into Folder")
       + [("pointer", "move", 5, 5), ("wait", 1.0)],
@@ -147,12 +147,14 @@ scene("peek-tiles-stacked", "Folder Peek, Tiles, a stacked panel's ribbon", sett
 # at the name's end in List (no 4px margin as in Details, #1359).
 # PIX-4(q): the launch type-ahead went to the page in the WebView (run 4
 # peeked the first folder). A left click on the selected row, as
-# `select_clicked` gives the list the keyboard, would peek that folder here,
-# so a right click (no peek) and Escape give it the keyboard instead.
+# `select_clicked` gives the list the keyboard, would peek that folder here.
+# Run 6's probe showed the old right click + Escape left no row selected in
+# the WebView, so the keyboard comes from an arrow key after the view switch
+# (VIS1; pixel check pending: coordinator).
 scene("peek-list-caretless", "Folder Peek without carets, List view, hovered open folder",
       settings={"folderPeek": True, "folderPeekCarets": False},
-      steps=[("click_selected", "right"), ("wait", 0.8), ("key", "Escape"), ("wait", 0.6)]
-      + select("explorer") + view("list") + [("click_selected", "left"), ("wait", 1.5)],
+      steps=view("list") + [("key", "Down"), ("wait", 0.6)]
+      + select("explorer") + [("click_selected", "left"), ("wait", 1.5)],
       notes="The card under the header and the Open action right after the folder's name.")
 scene("tabs-3", "Tab strip with three tabs", steps=[("key", "ctrl+t"), ("wait", 1.0), ("key", "ctrl+t"), ("wait", 1.0)],
       notes="Three tabs, the last active, and the New-tab button.")
@@ -496,7 +498,11 @@ scene("picker-list-columns", "Set List View Column Count option picker",
       steps=palette("Set List View Column Count"),
       notes="The option picker over Auto and 1-4 columns, Auto tagged CURRENT.")
 scene("details-hscroll-end", "Details wider than a narrow pane, scrolled to the end (130%)",
-      size=NARROW, settings={"zoomLevel": 130},
+      size=NARROW,
+      # The user's columns (Name, Resolution) fit 900px at 130%: add Size and
+      # Modified so the table overflows sideways and the bar exists.
+      settings={"zoomLevel": 130, "columnVisibility": {"size": True, "date": True, "type": True,
+                                                       "resolution": True, "length": True}},
       steps=[("key", "ctrl+End"), ("wait", 1.0)],
       notes="PS-35c: the last row ends above the horizontal scrollbar, never half under it.")
 for _mode in ("details", "list", "tiles"):
@@ -811,7 +817,8 @@ scene("sidebar-zoom150", "Sidebar at 150% zoom", settings={**KIT_B, "zoomLevel":
 # draws the thin bar in its 8px gutter.
 SHORT = (1200, 520)
 scene("short-sidebar-miller", "Short window: sidebar and Miller column overflowing", size=SHORT,
-      path="Photography Archive 2026", settings={"millerLayers": 2, "millerLayersPreferred": 2},
+      path="Photography Archive 2026",
+      settings={"showSidebar": True, "millerLayers": 2, "millerLayersPreferred": 2},
       notes="PS-23: the sidebar (.sidebar-view) and the root's Miller column (.col-entries) overflow: "
             "the thin bar in an 8px gutter, rows stopping short of it.")
 scene("short-folder-preview", "Short window: a folder preview overflowing", size=SHORT,

@@ -389,6 +389,27 @@ fn truncation_keeps_the_longest_prefix_that_fits_when_shaped() {
     );
 }
 
+/// PIX-3(i): `text-overflow: ellipsis` cuts at the last glyph that fits, so
+/// "An even" in a room for "An " keeps the space: "An …", not "An…".
+#[test]
+fn truncation_keeps_the_space_before_the_ellipsis() {
+    let ts = text_system();
+    let text = SharedString::from("An even longer folder name");
+    let (size, spacing) = (13., 0.);
+    let room = px(width(&ts, "An …", size, spacing) + 0.5);
+    let mut wrapper = ts.line_wrapper(font("Inter"), px(size));
+    let kept = wrapper
+        .truncate_line_shaped(
+            text.clone(),
+            room,
+            "…",
+            &[run(text.len())],
+            &ts.layout_line_with_spacing(&text, px(size), &[run(text.len())], None, px(spacing)),
+        )
+        .0;
+    assert_eq!(kept, "An …");
+}
+
 /// CSS hangs the space at a line's end: it never pushes the word before it
 /// down. Both at 140% (12px is 16.8, the body's tracking -0.196), from
 /// parity run 2026-12-13-093229 (PIX-1213b):

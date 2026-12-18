@@ -1774,6 +1774,32 @@ fn the_editor_search_filters_and_reports_no_results(cx: &mut TestAppContext) {
     assert_eq!(texts_in(cx, &fx, "kb-no-results"), ["No shortcuts found"]);
 }
 
+/// PIX-3(q): `.keybindings-list { overflow-y: auto }` lays its rows out
+/// beside the bar once the list overflows, so every chip sits 8px left of
+/// where an unguttered list put it (`placeholder-keybindings`, run 6); a
+/// search that leaves a few rows has no bar and no gutter.
+#[gpui_kit::test]
+fn the_shortcut_list_keeps_its_rows_clear_of_the_thin_bar(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenKeybindings);
+    let right = |cx: &mut TestAppContext| {
+        let list = bounds(cx, &fx, "kb-list").expect("list");
+        let row = bounds(cx, &fx, "kb-row-file.newFolder").expect("row");
+        (list.right() - row.right(), list)
+    };
+    let (gap, list) = right(cx);
+    assert!(
+        (gap - px(8.)).abs() < px(0.5),
+        "8px gutter: {gap:?} in {list:?}"
+    );
+    type_text(cx, &fx, "new folder");
+    let (gap, list) = right(cx);
+    assert!(
+        gap.abs() < px(0.5),
+        "no bar, no gutter: {gap:?} in {list:?}"
+    );
+}
+
 #[gpui_kit::test]
 fn settings_links_to_the_editor_and_editor_rows_align(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -2080,10 +2106,31 @@ fn cheatsheet_rows_span_their_group(cx: &mut TestAppContext) {
         let pitch = pair[1].top() - pair[0].top();
         assert!((pitch - px(26.5)).abs() <= px(0.25), "pitch {pitch:?}");
     }
+    // The sheet overflows its 80vh card, so `overflow: auto` takes the 8px
+    // scrollbar gutter from the column (PIX-2(i)): the chips sit 8px left of
+    // where an unguttered sheet put them.
     assert!(
-        (columns[0].size.width - (card.size.width - px(50.))).abs() < px(1.),
-        "the column spans the card inside 24px padding and the 1px stroke: {columns:?}"
+        (columns[0].size.width - (card.size.width - px(50. + 8.))).abs() < px(1.),
+        "the column spans the card inside 24px padding, the 1px stroke and the 8px gutter: \
+         {columns:?}"
     );
+}
+
+/// PIX-2(i) (`cheatsheet`, run 6): `li` padding is `3px` unrounded, so over
+/// many rows the pitch holds the WebView's 36.3px at 140% instead of
+/// drifting 0.4px a row (8px by `New Tab`).
+#[gpui_kit::test]
+fn cheatsheet_rows_hold_their_fractional_pitch_over_many_rows(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, Some(r#"{"zoomLevel": 140}"#));
+    run(cx, &fx, CommandId::ShortcutCheatsheet);
+    let label = texts_in(cx, &fx, "cheat-group-0")[0].clone();
+    let rows: Vec<Bounds<Pixels>> = (0..40)
+        .map_while(|i| bounds(cx, &fx, &format!("cheat-{label}-{i}")))
+        .collect();
+    assert!(rows.len() >= 6, "{} rows", rows.len());
+    let span = f32::from(rows[rows.len() - 1].top() - rows[0].top());
+    let pitch = span / (rows.len() - 1) as f32;
+    assert!((pitch - 36.3).abs() <= 0.1, "pitch {pitch} (WebView 36.3)");
 }
 
 /// PIX-2(i): at 140% the WebView's rows step 36.3px (parity

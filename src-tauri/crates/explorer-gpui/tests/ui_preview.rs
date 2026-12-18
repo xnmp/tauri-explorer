@@ -1841,12 +1841,13 @@ fn an_image_preview_sits_on_a_checkerboard(cx: &mut TestAppContext) {
     let squares = explorer_gpui::domain::preview::checker_squares(
         f32::from(area.size.width),
         f32::from(area.size.height),
+        1.0,
     );
     assert!(!squares.is_empty());
-    let (x, y) = squares
+    let [x, y, _, _] = squares
         .iter()
         .copied()
-        .find(|(x, y)| *x >= 0. && *y >= 0.)
+        .find(|s| s[0] >= 0. && s[1] >= 0.)
         .unwrap();
     let (ox, oy) = (f32::from(area.left()), f32::from(area.top()));
     assert!(checker_at(ox + x + 3., oy + y + 3.), "a filled square");
@@ -5080,6 +5081,72 @@ fn tall_plugin_info_scrolls_in_its_own_region_and_never_moves_the_picture(cx: &m
         short,
         "only the section scrolled"
     );
+}
+
+/// PS-23 (`.preview-sections { overflow-y: auto }`): a region whose sections
+/// overflow draws the thin bar and lays its content out beside it, in the 8px
+/// gutter; one that fits has neither.
+#[gpui_kit::test]
+fn an_overflowing_sections_region_keeps_its_content_clear_of_the_thin_bar(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    update_settings(cx, &fx, |s| s.preview_pane_width = 380.);
+    show_preview(cx, &fx);
+    demo_plugin(cx, &fx, true);
+    select(cx, &fx, "pic1");
+    let strip = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, cx| {
+            w.render_frame(cx);
+            w.try_find("preview-sections-vbar")
+                .and_then(|_| {
+                    w.within("preview-sections-vbar")
+                        .try_find("scrollbar-strip")
+                })
+                .map(|e| e.bounds())
+        })
+    };
+    let (region, content) = (
+        bounds(cx, &fx, "preview-sections"),
+        bounds(cx, &fx, "preview-sections-content"),
+    );
+    assert_eq!(strip(cx), None, "the demo section fits: no bar");
+    assert_eq!(content.size.width, region.size.width, "and no gutter");
+    tall_section(cx, &fx);
+    let strip = strip(cx).expect("the tall section shows the bar");
+    let content = bounds(cx, &fx, "preview-sections-content");
+    assert_eq!(strip.size.width, px(8.), "{strip:?}");
+    assert_eq!(
+        content.right(),
+        strip.left(),
+        "{content:?} beside {strip:?}"
+    );
+}
+
+/// `PreviewFolderList.svelte` at 140%: rows 24px (33.6 zoomed), not the
+/// 34px a rounded height steps (`short-folder-preview` drifted 3px by row 10).
+#[gpui_kit::test]
+fn folder_preview_rows_step_the_webviews_fractional_pitch(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let dir = fx.root.join("zz-long");
+    fs::create_dir(&dir).unwrap();
+    for i in 0..60 {
+        fs::write(dir.join(format!("child{i:03}.txt")), "").unwrap();
+    }
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    update_settings(cx, &fx, |s| s.zoom_level = 140.);
+    show_preview(cx, &fx);
+    select(cx, &fx, "zz-l");
+    let tops: Vec<f32> = with_window(cx, &fx, |w, cx| {
+        w.render_frame(cx);
+        (0..60usize)
+            .map_while(|i| w.try_find(("preview-folder-row", i)))
+            .map(|e| f32::from(e.bounds().top()))
+            .collect()
+    });
+    assert!(tops.len() >= 6, "{} rows in view", tops.len());
+    let step = (tops[tops.len() - 1] - tops[0]) / (tops.len() - 1) as f32;
+    assert!((step - 33.6).abs() <= 0.1, "row pitch {step} (WebKit 33.6)");
 }
 
 /// The chrome above a vertical dock's picture: the name row and the

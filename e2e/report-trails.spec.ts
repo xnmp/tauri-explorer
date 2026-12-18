@@ -43,6 +43,8 @@ test("recent errors are previewed, off by default, and sent only when ticked", a
   const dialog = await openDialog(page);
   const section = dialog.getByRole("region", { name: "Recent errors" });
   await expect(section.getByLabel("Include recent errors")).not.toBeChecked();
+  // #2207: the checkbox and the preview speak for themselves; no reminder paragraph.
+  await expect(section.locator("p")).toHaveCount(0);
   await section.getByText("Show what will be sent").click();
   await expect(section.locator(".diagnostics-preview")).toContainText("cannot read ~/Documents/plans");
   await section.locator(".diagnostics-preview").scrollIntoViewIfNeeded();

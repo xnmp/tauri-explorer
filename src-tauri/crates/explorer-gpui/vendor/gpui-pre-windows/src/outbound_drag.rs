@@ -25,7 +25,10 @@ use windows::{
             Ole::*,
             SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS},
         },
-        UI::{Input::KeyboardAndMouse::ReleaseCapture, Shell::*},
+        UI::{
+            Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, VK_LBUTTON},
+            Shell::*,
+        },
     },
     core::*,
 };
@@ -358,6 +361,12 @@ fn set_drag_image(data: &IDataObject, image: &DragImage) {
 /// Runs the modal drag; returns when the button is released or Escape ends it.
 /// `None` when no data object could be built (nothing started).
 pub(crate) fn run(paths: &[PathBuf], image: Option<&DragImage>) -> Option<DragOutcome> {
+    // Released before this posted message ran: no drag, so nothing drops
+    // under the pointer by surprise.
+    // SAFETY: reads the async key state only.
+    if unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } >= 0 {
+        return None;
+    }
     let data = data_object(paths)?;
     if let Some(image) = image {
         set_drag_image(&data, image);
@@ -371,7 +380,10 @@ pub(crate) fn run(paths: &[PathBuf], image: Option<&DragImage>) -> Option<DragOu
         DoDragDrop(
             &data,
             &source,
-            DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK,
+            // Copy only, as the Tauri app's `drag::Options::default()`
+            // (`DragMode::Copy`): a target's default must never move the
+            // user's files.
+            DROPEFFECT_COPY,
             &mut effect,
         )
     };

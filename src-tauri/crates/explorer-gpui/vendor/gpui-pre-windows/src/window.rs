@@ -1068,7 +1068,7 @@ impl PlatformWindow for WindowsWindow {
         // Deferred: this runs inside the input callback, and `DoDragDrop`
         // pumps messages (foreground tasks would re-borrow the app).
         self.state.pending_outbound_drag.set(Some(files.clone()));
-        unsafe {
+        let posted = unsafe {
             PostMessageW(
                 Some(self.0.hwnd),
                 WM_GPUI_START_OUTBOUND_DRAG,
@@ -1077,7 +1077,11 @@ impl PlatformWindow for WindowsWindow {
             )
         }
         .log_err()
-        .is_some()
+        .is_some();
+        if !posted {
+            self.state.pending_outbound_drag.take();
+        }
+        posted
     }
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {

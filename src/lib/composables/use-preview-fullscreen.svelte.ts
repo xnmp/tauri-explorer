@@ -6,8 +6,9 @@
  * fit zoom, toggles it; Esc exits; +/- and 0 zoom; Ctrl+wheel zooms at the
  * cursor; drag and the arrow keys pan while zoomed. At the base zoom,
  * Left/Right call `navigate` (file sibling stepping), and do nothing without it.
- * A text subject (#1039) zooms with the plain wheel too, never pans, always
- * steps with Left/Right and scrolls with Up/Down.
+ * A text subject (#1039) zooms with Ctrl+wheel only: its plain wheel scrolls
+ * natively (#2198). It never pans, always steps with Left/Right and scrolls
+ * with Up/Down.
  * The math lives in `domain/image-viewer-zoom.ts`.
  *
  * `createPreviewFullscreen` is the state and event handling, with no effects,
@@ -34,7 +35,7 @@ import { windowTabsManager } from "$lib/state/window-tabs.svelte";
 
 /** The parts of a DOM event the handlers read, so tests can pass plain objects. */
 type KeyInput = Pick<KeyboardEvent, "key" | "preventDefault" | "stopImmediatePropagation">;
-type WheelInput = Pick<WheelEvent, "deltaY" | "clientX" | "clientY" | "preventDefault">;
+type WheelInput = Pick<WheelEvent, "deltaY" | "clientX" | "clientY" | "ctrlKey" | "preventDefault">;
 type PointerInput = Pick<PointerEvent, "button" | "clientX" | "clientY" | "pointerId" | "currentTarget">;
 type ClickInput = Pick<MouseEvent, "stopPropagation">;
 
@@ -45,7 +46,7 @@ export interface PreviewFullscreenOptions {
   navigate?(delta: -1 | 1): void;
   /** True while the subject handles its own keys (PDF, video): only Esc stays ours. */
   subjectOwnsKeys?(): boolean;
-  /** True while the subject is reflowing text: wheel and +/- zoom it, Up/Down scroll it. */
+  /** True while the subject is reflowing text: Ctrl+wheel and +/- zoom it, the wheel and Up/Down scroll it. */
   subjectZoomsText?(): boolean;
   /** Scrolls the text subject by `dy` pixels (Up/Down while `subjectZoomsText`). */
   scrollSubject?(dy: number): void;
@@ -106,6 +107,8 @@ export function createPreviewFullscreen(options: PreviewFullscreenOptions = {}) 
 
   function wheel(event: WheelInput): void {
     if (!active) return;
+    // Long text scrolls with the plain wheel (#2198); Ctrl+wheel zooms it.
+    if (options.subjectZoomsText?.() && !event.ctrlKey) return;
     event.preventDefault();
     zoomAt(wheelZoom(view.zoom, event.deltaY), event.clientX, event.clientY);
   }

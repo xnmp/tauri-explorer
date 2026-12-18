@@ -114,7 +114,7 @@ impl Render for DragGhost {
             .gap(tk.px(geometry::GAP))
             .p(tk.px(geometry::PADDING))
             .max_w(tk.px(geometry::MAX_WIDTH))
-            .font_family(crate::ui::theme::UI_FONT)
+            .font_family(crate::ui::theme::ui_font_family(cx))
             .line_height(relative(1.5))
             .letter_spacing(tk.body_tracking())
             .text_size(tk.text_px(geometry::FONT))
@@ -337,10 +337,11 @@ fn os_image(
     let tk = Tokens::in_window(window, cx);
     let scale = tk.scale * window.scale_factor();
     let art = picture.and_then(|p| picture_art(p, scale, viewer, &tk, cx));
+    let family = crate::ui::theme::ui_font_family(cx);
     let renderer = cx.svg_renderer();
     let measure = |text: &str, size: f32, weight: &str| {
         let font = SvgTextFont {
-            family: crate::ui::theme::UI_FONT,
+            family: &family,
             size,
             weight,
             style: "normal",
@@ -357,7 +358,7 @@ fn os_image(
         measure(&label, geometry::FONT, "400"),
         measure(&badge, geometry::BADGE_FONT, "600"),
     );
-    let svg = sheet_svg(&sheet, &label, &badge, art.as_ref(), &tk, scale);
+    let svg = sheet_svg(&sheet, &label, &badge, art.as_ref(), &tk, scale, &family);
     let parsed = renderer.parse_svg(svg.as_bytes()).ok()?;
     let device = |v: f32| DevicePixels((v * scale).round().max(1.0) as i32);
     let image = renderer
@@ -435,6 +436,7 @@ fn sheet_svg(
     art: Option<&Art>,
     tk: &Tokens,
     scale: f32,
+    family: &str,
 ) -> String {
     use std::fmt::Write as _;
     let (w, h) = (sheet.width, sheet.height);
@@ -469,7 +471,7 @@ fn sheet_svg(
             art.href
         );
     }
-    let font = file_icons::xml_escape(crate::ui::theme::UI_FONT);
+    let font = file_icons::xml_escape(family);
     if let Some((x, y, bw)) = sheet.badge {
         let r = geometry::BADGE / 2.0;
         let _ = write!(

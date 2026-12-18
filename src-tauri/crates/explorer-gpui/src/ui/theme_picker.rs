@@ -55,9 +55,9 @@ pub struct ThemePicker {
     /// Reveal the selection at the next frame (opening, a filter).
     scroll_pending: bool,
     /// How many lines each description wraps to, at `wrap_at` (its text
-    /// width and type size in window px; a change clears it).
+    /// width and type size in window px, and its family; a change clears it).
     wraps: std::collections::HashMap<String, usize>,
-    wrap_at: (Pixels, Pixels),
+    wrap_at: (Pixels, Pixels, SharedString),
     /// Hover selects (and so previews) only once the pointer has moved
     /// since the picker opened or the keyboard last moved the selection
     /// (`mouseMoved`, `ThemePicker.svelte:41`, `:167`, `:203`; FRAC-R5), as
@@ -227,6 +227,7 @@ impl ThemePicker {
     /// as the row draws it: an `<li>`, so in the body's letter spacing.
     fn wrapped_lines(
         text: &str,
+        family: &SharedString,
         width: Pixels,
         size: Pixels,
         spacing: Pixels,
@@ -234,7 +235,7 @@ impl ThemePicker {
     ) -> usize {
         let run = TextRun {
             len: text.len(),
-            font: font(theme::UI_FONT),
+            font: font(family.clone()),
             color: black(),
             background_color: None,
             underline: None,
@@ -272,14 +273,15 @@ impl ThemePicker {
         };
         // The card's 1px border each side, as `theme-picker` draws it.
         let inner = Self::card_width(window, &tk) - px(2.);
+        let family = crate::ui::theme::ui_font_family(cx);
         let mut measure = |gutter: f32| -> Vec<f32> {
             let width = inner
                 - tk.px(LIST_PADDING)
                 - tk.px(LIST_PADDING + gutter)
                 - tk.px(12.) * 2.
                 - swatch;
-            if self.wrap_at != (width, size) {
-                self.wrap_at = (width, size);
+            if self.wrap_at != (width, size, family.clone()) {
+                self.wrap_at = (width, size, family.clone());
                 self.wraps.clear();
             }
             let wraps = &mut self.wraps;
@@ -291,7 +293,14 @@ impl ThemePicker {
                         0
                     } else {
                         *wraps.entry(c.description.clone()).or_insert_with(|| {
-                            Self::wrapped_lines(&c.description, width, size, spacing, window)
+                            Self::wrapped_lines(
+                                &c.description,
+                                &family,
+                                width,
+                                size,
+                                spacing,
+                                window,
+                            )
                         })
                     };
                     row_height(lines)

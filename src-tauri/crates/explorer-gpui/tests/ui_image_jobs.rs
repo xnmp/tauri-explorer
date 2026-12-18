@@ -1007,3 +1007,271 @@ fn show_image_button_closes_jobs_panel_and_reveals_output(cx: &mut TestAppContex
     );
     assert_eq!(selected, [out_wire], "generated image selected");
 }
+
+/// Waits for the active pane to select exactly `want` (the reveal's
+/// navigation finishes on a background load).
+fn wait_selected(cx: &mut TestAppContext, fx: &Fixture, want: &str) {
+    for _ in 0..40 {
+        fx.settle(cx);
+        let selected: Vec<String> = fx.ws.read_with(cx, |ws, cx| {
+            ws.active_pane()
+                .read(cx)
+                .state
+                .selected_entries()
+                .into_iter()
+                .map(|(p, _)| p)
+                .collect()
+        });
+        if selected == [want.to_string()] {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+/// `jobs-panel.spec.ts` "Show image recovers a folder listing hidden by a
+/// failed navigation": the pane shows "Path not found" for a deleted folder,
+/// and Show image replaces that with the output's folder and selects it.
+#[gpui_kit::test]
+fn show_image_recovers_a_folder_listing_hidden_by_a_failed_navigation(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    let fx = &f.fx;
+    let out_dir = fx.root.join("generated");
+    std::fs::create_dir(&out_dir).unwrap();
+    let out_file = out_dir.join("image_edit_2.png");
+    std::fs::write(&out_file, b"\x89PNG\r\n\x1a\n").unwrap();
+    let out_wire = explorer_gpui::domain::wire::to_wire(&out_file);
+    generate(cx, fx, "Make it daytime");
+    f.jobs.send(JobEvent::Complete {
+        kind: ImageKind::NanoBanana,
+        job_id: 101,
+        output_path: out_wire.clone(),
+        warning: None,
+    });
+    fx.settle(cx);
+
+    let gone = fx.path("deleted");
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&gone, cx));
+    fx.settle(cx);
+    let failed = fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).state.error().is_some()
+    });
+    assert!(failed, "the navigation to a deleted folder failed");
+
+    fx.keys(cx, "ctrl-j");
+    click(cx, fx, ("job-row-reveal", 0usize));
+    wait_selected(cx, fx, &out_wire);
+    let (path, failed) = fx.ws.read_with(cx, |ws, cx| {
+        let p = ws.active_pane();
+        let p = p.read(cx);
+        (p.state.path().to_string(), p.state.error().is_some())
+    });
+    assert_eq!(path, explorer_gpui::domain::wire::to_wire(&out_dir));
+    assert!(!failed, "the listing is back, not the failure");
+}
+
+/// `native-ai-presentation.spec.ts` "Show image refreshes a native job whose
+/// output has since been saved": a completed package job with no output
+/// offers no Show image; once a newer record carries the saved file, Show
+/// image reveals it. (The spec's unsaved plugin *view* target is a web view
+/// the shell never opens, ADR 0033: only the file reveal exists here.)
+#[gpui_kit::test]
+fn show_image_follows_a_native_job_whose_output_has_since_been_saved(cx: &mut TestAppContext) {
+    let out_dir_name = "Pictures";
+    let bridge = Bridge::default();
+    {
+        let mut b = bridge.0.lock().unwrap();
+        b.jobs = vec![record(1, "completed")];
+        b.watermark = 1;
+    }
+    let f = setup(cx, true, bridge);
+    let fx = &f.fx;
+    let out_dir = fx.root.join(out_dir_name);
+    std::fs::create_dir(&out_dir).unwrap();
+    let out_file = out_dir.join("screenshot.png");
+    std::fs::write(&out_file, b"\x89PNG\r\n\x1a\n").unwrap();
+    let out_wire = explorer_gpui::domain::wire::to_wire(&out_file);
+    assert_eq!(rows(cx, fx)[0].reveal, None, "no saved output yet");
+    fx.keys(cx, "ctrl-j");
+    assert!(!fx
+        .texts_in(cx, "background-jobs")
+        .contains(&"Show image".to_string()));
+
+    let mut saved = record(2, "completed");
+    saved["outputPath"] = json!(out_wire);
+    cx.update(|cx| {
+        explorer_gpui::ui::background_jobs::package_event(
+            &json!({"type": "updated", "job": saved}),
+            cx,
+        )
+    });
+    fx.settle(cx);
+    assert!(fx
+        .texts_in(cx, "background-jobs")
+        .contains(&"Show image".to_string()));
+    click(cx, fx, ("job-row-reveal", 0usize));
+    wait_selected(cx, fx, &out_wire);
+    let path = fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).state.path().to_string()
+    });
+    assert_eq!(path, explorer_gpui::domain::wire::to_wire(&out_dir));
+}
+
+/// `jobs-panel.spec.ts` "large valid costs remain inside both job panels on
+/// a narrow viewport": the largest cost the host accepts (12 whole digits)
+/// stays inside the progress panel and the Jobs dialog at 320px.
+#[gpui_kit::test]
+fn a_large_cost_stays_inside_both_job_surfaces_on_a_narrow_window(cx: &mut TestAppContext) {
+    let mut done = record(1, "completed");
+    done["outputPath"] = json!("/home/user/Pictures/screenshot.png");
+    done["cost"] = json!({"amount": "999999999999.995", "currency": "USD",
+        "estimated": false, "source": "fixture"});
+    let bridge = Bridge::default();
+    {
+        let mut b = bridge.0.lock().unwrap();
+        b.jobs = vec![done];
+        b.watermark = 1;
+    }
+    let f = setup(cx, true, bridge);
+    let fx = &f.fx;
+    let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_resize(gpui_kit::size(gpui_kit::px(320.), gpui_kit::px(800.)));
+    fx.settle(cx);
+    let cost = "US$1000000000000.00";
+    let panel = fx.texts_in(cx, "jobs-panel");
+    assert!(
+        panel.iter().any(|t| t.contains(cost)),
+        "the cost is shown, rounded: {panel:?}"
+    );
+    let classify = |id: &str| {
+        (id.starts_with("job-row") || id.starts_with("background-jobs-item")).then_some(Role::Item)
+    };
+    let s = fx.with_window(cx, |w, _| {
+        let content = layout::Rect::of(w.find("jobs-panel").bounds());
+        layout::collect(
+            w,
+            "progress panel",
+            &["jobs-panel"],
+            content,
+            Axis::Y,
+            classify,
+        )
+    });
+    assert!(!s.texts.is_empty(), "progress panel: nothing collected");
+    layout::assert_clean(&s, "progress panel at 320px");
+    fx.keys(cx, "ctrl-j");
+    assert!(fx
+        .texts_in(cx, "background-jobs-body")
+        .iter()
+        .any(|t| t.contains(cost)));
+    let s = fx.with_window(cx, |w, _| {
+        let content = layout::Rect::of(w.find("background-jobs-body").bounds());
+        layout::collect(
+            w,
+            "jobs dialog",
+            &["background-jobs-body"],
+            content,
+            Axis::Y,
+            classify,
+        )
+    });
+    assert!(!s.texts.is_empty(), "jobs dialog: nothing collected");
+    layout::assert_clean(&s, "jobs dialog at 320px");
+}
+
+/// `native-ai-presentation.spec.ts` "Plugins has no unresolved operations
+/// entry": the Plugins dialog lists plugins and their settings, with no
+/// entry for unresolved AI operations (those live in the jobs panel).
+#[gpui_kit::test]
+fn the_plugins_dialog_has_no_unresolved_operations_entry(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    let fx = &f.fx;
+    fx.palette(cx, "Plugins");
+    fx.keys(cx, "enter");
+    assert!(fx.ws.read_with(cx, |ws, _| matches!(
+        ws.overlay(),
+        Some(Overlay::Plugins(_))
+    )));
+    let shown: Vec<String> = fx.with_window(cx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .map(|t| t.text().to_string())
+            .collect()
+    });
+    assert!(
+        shown.iter().any(|t| t == "Plugins"),
+        "the dialog is open: {shown:?}"
+    );
+    assert!(
+        !shown
+            .iter()
+            .any(|t| t.to_lowercase().contains("unresolved")),
+        "no unresolved operations entry: {shown:?}"
+    );
+}
+
+/// `native-ai-presentation.spec.ts` "automatically settled jobs show their
+/// reason once without resolution controls": a job the host discarded reads
+/// "Discarded" with its recorded reason once in the progress panel and once
+/// in the Jobs dialog, offers no resume or inspect control at 320px and
+/// 1024px, and its Dismiss goes through the bridge and nothing else. (The
+/// reason is the host record's `error`: the shell holds no operations
+/// ledger of its own.)
+#[gpui_kit::test]
+fn a_discarded_job_shows_its_reason_once_without_resolution_controls(cx: &mut TestAppContext) {
+    let reason = "Provider connection closed before its outcome was known";
+    let mut stopped = record(1, "discarded");
+    stopped["error"] = json!(reason);
+    stopped["settledAtMs"] = json!(2000);
+    let bridge = Bridge::default();
+    {
+        let mut b = bridge.0.lock().unwrap();
+        b.jobs = vec![stopped];
+        b.watermark = 1;
+    }
+    let f = setup(cx, true, bridge);
+    let fx = &f.fx;
+    let classify = |id: &str| {
+        (id.starts_with("job-row") || id.starts_with("background-jobs-item")).then_some(Role::Item)
+    };
+    for width in [320.0f32, 1024.] {
+        let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+        vcx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(800.)));
+        fx.settle(cx);
+        let count = |texts: &[String]| texts.iter().filter(|t| t.contains(reason)).count();
+        let panel = fx.texts_in(cx, "jobs-panel");
+        assert!(panel.contains(&"Discarded".to_string()), "{panel:?}");
+        assert_eq!(count(&panel), 1, "the reason once in the panel: {panel:?}");
+        let s = fx.with_window(cx, |w, _| {
+            let content = layout::Rect::of(w.find("jobs-panel").bounds());
+            layout::collect(
+                w,
+                "progress panel",
+                &["jobs-panel"],
+                content,
+                Axis::Y,
+                classify,
+            )
+        });
+        layout::assert_clean(&s, &format!("progress panel at {width}px"));
+        fx.keys(cx, "ctrl-j");
+        let dialog = fx.texts_in(cx, "background-jobs");
+        assert_eq!(
+            count(&dialog),
+            1,
+            "the reason once in the dialog: {dialog:?}"
+        );
+        for texts in [&panel, &dialog] {
+            assert!(
+                !texts.iter().any(|t| {
+                    let t = t.to_lowercase();
+                    t.contains("unresolved") || t.contains("inspect") || t.contains("resume")
+                }),
+                "no resolution controls: {texts:?}"
+            );
+        }
+        fx.keys(cx, "escape");
+    }
+    click(cx, fx, ("job-row-dismiss", 0usize));
+    assert_eq!(f.bridge.0.lock().unwrap().calls, ["Dismiss:aaaa"]);
+}

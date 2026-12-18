@@ -95,6 +95,7 @@ impl WindowsWindowInner {
             // So, let's eagerly activate the window.
             WM_MOUSEACTIVATE => Some(MA_ACTIVATE as isize),
             WM_ACTIVATE => self.handle_activate_msg(wparam),
+            WM_NCACTIVATE => self.handle_nc_activate_msg(handle, lparam),
             WM_CREATE => self.handle_create_msg(handle),
             WM_MOVE => self.handle_move_msg(handle, lparam),
             WM_SIZE => self.handle_size_msg(wparam, lparam),
@@ -861,6 +862,21 @@ impl WindowsWindowInner {
         // `WM_GETOBJECT` back into this window procedure.
         let lresult: accesskit_windows::LRESULT = result.into();
         Some(lresult.0)
+    }
+
+    /// Keeps the frame active for DWM while the window is inactive (#1903):
+    /// DWM draws Mica and system-backdrop acrylic only on an active frame, the
+    /// state of the last `WM_NCACTIVATE` `DefWindowProc` handled, and paints a
+    /// solid fallback otherwise. Focus comes from `WM_ACTIVATE`
+    /// (`handle_activate_msg`), not from this message, so the window still
+    /// learns it lost focus. Only for a window with no native caption: an
+    /// active frame changes nothing else there but DWM's border and shadow.
+    /// The answer is `DefWindowProc`'s own, TRUE, so the deactivation goes on.
+    fn handle_nc_activate_msg(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
+        if !self.hide_title_bar {
+            return None;
+        }
+        Some(unsafe { DefWindowProcW(handle, WM_NCACTIVATE, WPARAM(1), lparam) }.0)
     }
 
     fn handle_create_msg(&self, handle: HWND) -> Option<isize> {

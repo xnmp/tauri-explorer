@@ -917,26 +917,18 @@ impl PlatformWindow for WindowsWindow {
         self.state.background_appearance.set(background_appearance);
         let hwnd = self.0.hwnd;
 
-        // using Dwm APIs for Mica and MicaAlt backdrops.
-        // others follow the set_window_composition_attribute approach
-        match background_appearance {
-            WindowBackgroundAppearance::Opaque => {
-                set_window_composition_attribute(hwnd, None, 0);
-            }
-            WindowBackgroundAppearance::Transparent => {
-                set_window_composition_attribute(hwnd, None, 2);
-            }
-            WindowBackgroundAppearance::Blurred => {
-                set_window_composition_attribute(hwnd, Some((0, 0, 0, 0)), 4);
-            }
-            WindowBackgroundAppearance::MicaBackdrop => {
-                // DWMSBT_MAINWINDOW => MicaBase
-                dwm_set_window_composition_attribute(hwnd, 2);
-            }
-            WindowBackgroundAppearance::MicaAltBackdrop => {
-                // DWMSBT_TABBEDWINDOW => MicaAlt
-                dwm_set_window_composition_attribute(hwnd, 4);
-            }
+        let Some(build) = windows_build() else {
+            return;
+        };
+        let plan = BackdropPlan::for_build(background_appearance, build);
+        // Every channel is written, so the previous appearance's backdrop
+        // goes when this one does not use it.
+        set_window_composition_attribute(hwnd, plan.accent_color, plan.accent_state, build);
+        if let Some(backdrop_type) = plan.system_backdrop {
+            dwm_set_u32_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, backdrop_type);
+        }
+        if let Some(on) = plan.mica_effect {
+            dwm_set_u32_attribute(hwnd, DWMWINDOWATTRIBUTE(DWMWA_MICA_EFFECT), on as u32);
         }
     }
 
@@ -1601,35 +1593,83 @@ fn retrieve_window_placement(
     Ok(placement)
 }
 
-fn dwm_set_window_composition_attribute(hwnd: HWND, backdrop_type: u32) {
+/// The Windows build, from `RtlGetVersion` (which no manifest shims).
+fn windows_build() -> Option<u32> {
     let mut version = unsafe { std::mem::zeroed() };
     let status = unsafe { windows::Wdk::System::SystemServices::RtlGetVersion(&mut version) };
+    status.is_ok().then_some(version.dwBuildNumber)
+}
 
-    // DWMWA_SYSTEMBACKDROP_TYPE is available only on version 22621 or later
-    // using SetWindowCompositionAttributeType as a fallback
-    if !status.is_ok() || version.dwBuildNumber < 22621 {
-        return;
-    }
+/// First build whose `DWMWA_SYSTEMBACKDROP_TYPE` draws system backdrops.
+const SYSTEM_BACKDROP_BUILD: u32 = 22523;
+/// First Windows 11 build: Mica through the undocumented `DWMWA_MICA_EFFECT`.
+const MICA_EFFECT_BUILD: u32 = 22000;
+/// First build with `SetWindowCompositionAttribute` accents.
+const ACCENT_BUILD: u32 = 17763;
+const DWMWA_MICA_EFFECT: i32 = 1029;
+const DWMSBT_NONE: u32 = 1;
+const DWMSBT_MAINWINDOW: u32 = 2;
+const DWMSBT_TRANSIENTWINDOW: u32 = 3;
+const DWMSBT_TABBEDWINDOW: u32 = 4;
+const ACCENT_DISABLED: u32 = 0;
+const ACCENT_ENABLE_TRANSPARENTGRADIENT: u32 = 2;
+const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
 
-    unsafe {
-        let result = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_SYSTEMBACKDROP_TYPE,
-            &backdrop_type as *const _ as *const _,
-            std::mem::size_of_val(&backdrop_type) as u32,
-        );
+/// What DWM is told for a background appearance on a Windows build: the
+/// calls `window-vibrancy` makes (`apply_acrylic`, `apply_mica`,
+/// `apply_tabbed`), which the WebView app uses. System acrylic and Mica take
+/// `DWMWA_SYSTEMBACKDROP_TYPE` from build 22523; Mica before that is
+/// `DWMWA_MICA_EFFECT` (from 22000) and acrylic the accent. `None` for a
+/// channel the build does not have.
+#[derive(Debug, PartialEq, Eq)]
+struct BackdropPlan {
+    accent_state: u32,
+    accent_color: Option<Color>,
+    system_backdrop: Option<u32>,
+    mica_effect: Option<bool>,
+}
 
-        if !result.is_ok() {
-            return;
+impl BackdropPlan {
+    fn for_build(appearance: WindowBackgroundAppearance, build: u32) -> Self {
+        use WindowBackgroundAppearance as A;
+        let system = build >= SYSTEM_BACKDROP_BUILD;
+        let (accent_state, accent_color, backdrop, mica) = match appearance {
+            A::Opaque => (ACCENT_DISABLED, None, DWMSBT_NONE, false),
+            A::Transparent => (ACCENT_ENABLE_TRANSPARENTGRADIENT, None, DWMSBT_NONE, false),
+            A::Blurred if system => (ACCENT_DISABLED, None, DWMSBT_TRANSIENTWINDOW, false),
+            A::Blurred => (
+                ACCENT_ENABLE_ACRYLICBLURBEHIND,
+                Some((0, 0, 0, 0)),
+                DWMSBT_NONE,
+                false,
+            ),
+            A::MicaBackdrop => (ACCENT_DISABLED, None, DWMSBT_MAINWINDOW, true),
+            // `apply_tabbed` has no fallback before system backdrops.
+            A::MicaAltBackdrop => (ACCENT_DISABLED, None, DWMSBT_TABBEDWINDOW, false),
+        };
+        Self {
+            accent_state,
+            accent_color,
+            system_backdrop: system.then_some(backdrop),
+            mica_effect: (!system && build >= MICA_EFFECT_BUILD).then_some(mica),
         }
     }
 }
 
-fn set_window_composition_attribute(hwnd: HWND, color: Option<Color>, state: u32) {
-    let mut version = unsafe { std::mem::zeroed() };
-    let status = unsafe { windows::Wdk::System::SystemServices::RtlGetVersion(&mut version) };
+fn dwm_set_u32_attribute(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, value: u32) {
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            attribute,
+            &value as *const _ as *const _,
+            std::mem::size_of_val(&value) as u32,
+        )
+    }
+    .log_err();
+}
 
-    if !status.is_ok() || version.dwBuildNumber < 17763 {
+fn set_window_composition_attribute(hwnd: HWND, color: Option<Color>, state: u32, build: u32) {
+    if build < ACCENT_BUILD {
         return;
     }
 
@@ -1756,5 +1796,67 @@ mod tests {
             state.update(MouseButton::Right, point(DevicePixels(10), DevicePixels(0))),
             1
         );
+    }
+
+    mod backdrop_plan {
+        use super::super::{
+            ACCENT_DISABLED, ACCENT_ENABLE_ACRYLICBLURBEHIND, BackdropPlan, DWMSBT_MAINWINDOW,
+            DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
+        };
+        use gpui::WindowBackgroundAppearance as A;
+
+        fn plan(a: A, build: u32) -> BackdropPlan {
+            BackdropPlan::for_build(a, build)
+        }
+
+        #[test]
+        fn windows_11_22h2_takes_system_acrylic_and_mica_as_window_vibrancy_does() {
+            let blurred = plan(A::Blurred, 22621);
+            assert_eq!(blurred.system_backdrop, Some(DWMSBT_TRANSIENTWINDOW));
+            assert_eq!(
+                blurred.accent_state, ACCENT_DISABLED,
+                "not the legacy accent"
+            );
+            assert_eq!(
+                plan(A::MicaBackdrop, 22523).system_backdrop,
+                Some(DWMSBT_MAINWINDOW)
+            );
+            assert_eq!(plan(A::MicaBackdrop, 26100).mica_effect, None);
+        }
+
+        #[test]
+        fn windows_11_21h2_draws_mica_through_the_undocumented_attribute() {
+            let mica = plan(A::MicaBackdrop, 22000);
+            assert_eq!(mica.mica_effect, Some(true));
+            assert_eq!(
+                mica.system_backdrop, None,
+                "no system backdrops before 22523"
+            );
+            assert_eq!(
+                plan(A::Blurred, 22000).accent_state,
+                ACCENT_ENABLE_ACRYLICBLURBEHIND
+            );
+        }
+
+        #[test]
+        fn windows_10_blurs_with_the_accent_and_has_no_mica() {
+            let blurred = plan(A::Blurred, 19045);
+            assert_eq!(blurred.accent_state, ACCENT_ENABLE_ACRYLICBLURBEHIND);
+            assert_eq!((blurred.system_backdrop, blurred.mica_effect), (None, None));
+            let mica = plan(A::MicaBackdrop, 19045);
+            assert_eq!((mica.system_backdrop, mica.mica_effect), (None, None));
+        }
+
+        #[test]
+        fn leaving_a_backdrop_clears_every_channel_it_used() {
+            for build in [19045, 22000, 22621] {
+                let opaque = plan(A::Opaque, build);
+                assert_eq!(opaque.accent_state, ACCENT_DISABLED, "{build}");
+                assert_ne!(opaque.system_backdrop, Some(DWMSBT_MAINWINDOW), "{build}");
+                assert_ne!(opaque.mica_effect, Some(true), "{build}");
+            }
+            assert_eq!(plan(A::Opaque, 22621).system_backdrop, Some(DWMSBT_NONE));
+            assert_eq!(plan(A::Opaque, 22000).mica_effect, Some(false));
+        }
     }
 }

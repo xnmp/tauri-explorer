@@ -436,7 +436,10 @@ fn parse_linux_rclone_mount(line: &str) -> Option<Drive> {
         },
         path: Some(path),
         kind: DriveKind::Cloud,
-        detail: (!remote_name.is_empty()).then(|| remote_name.to_string()),
+        // A remote named after the service ("gdrive") only repeats the name
+        // beside it (#2206); keep one that tells accounts apart ("work").
+        detail: (!remote_name.is_empty() && !(is_google && looks_like_google_drive(remote_name)))
+            .then(|| remote_name.to_string()),
         provider: is_google.then_some(CloudProvider::GoogleDrive),
         device_id: None,
     })
@@ -912,9 +915,23 @@ mod linux_tests {
         assert_eq!(drives.len(), 1);
         assert_eq!(drives[0].name, "Google Drive");
         assert_eq!(drives[0].path.as_deref(), Some("/home/user/GDrive"));
-        assert_eq!(drives[0].detail.as_deref(), Some("gdrive"));
+        assert_eq!(
+            drives[0].detail, None,
+            "#2206: \"gdrive\" only repeats the name"
+        );
         assert_eq!(drives[0].provider, Some(CloudProvider::GoogleDrive));
         assert!(matches!(drives[0].kind, DriveKind::Cloud));
+    }
+
+    #[test]
+    fn google_drive_rclone_mount_keeps_an_account_distinguishing_remote_name() {
+        let mountinfo =
+            "123 45 0:99 / /home/user/GoogleDrive rw,nosuid,nodev - fuse.rclone work: rw,user_id=1000";
+
+        let drives = parse_linux_rclone_mounts(mountinfo);
+
+        assert_eq!(drives[0].name, "Google Drive");
+        assert_eq!(drives[0].detail.as_deref(), Some("work"));
     }
 
     #[test]

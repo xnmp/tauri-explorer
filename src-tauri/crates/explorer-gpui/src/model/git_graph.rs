@@ -394,13 +394,10 @@ fn log_options(filter: &GraphFilter, refs: &Refs) -> GitLogOptions {
 /// seconds on a big repository where the revwalk costs milliseconds, so the
 /// graph paints [`load_history`] first and adds these after (A:013).
 pub fn load_working(root: &str) -> Vec<ChangedFile> {
-    let Ok(repo) = open_repo_at(root) else {
-        return Vec::new();
-    };
-    let Ok(summary) = git_scm::collect_status(&repo) else {
-        return Vec::new();
-    };
-    working_files(&summary)
+    match crate::model::git::status_summary(root) {
+        Ok(summary) => working_files(&summary),
+        Err(_) => Vec::new(),
+    }
 }
 
 /// Blocking: [`load_working`] through the scan it shares with the Source

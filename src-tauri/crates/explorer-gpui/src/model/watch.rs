@@ -183,16 +183,27 @@ fn resolve(path: &Path) -> Option<(PathBuf, DeviceId)> {
 }
 
 /// Windows spells a canonical path verbatim (`\\?\C:\…`), and `notify`
-/// would report changes under that spelling, so the path is kept as given.
+/// would report changes under that spelling, so the path is not canonicalised
+/// but converged by the platform's directory identity (L:799).
 #[cfg(not(unix))]
 fn resolve(path: &Path) -> Option<(PathBuf, DeviceId)> {
+    resolve_with(path, explorer_platform::files::directory_identity::resolve)
+}
+
+/// [`resolve`] with the identity function supplied. Spellings of one
+/// directory (separators, drive or component case, trailing separator)
+/// converge on one path, so they share one lease and one registry key
+/// instead of owning one OS watch twice (`docs/lessons/799-...`).
+#[cfg(any(not(unix), test))]
+fn resolve_with(path: &Path, identity: impl Fn(&str) -> String) -> Option<(PathBuf, DeviceId)> {
     use std::hash::{Hash as _, Hasher as _};
+    let path = crate::domain::wire::native(&identity(&crate::domain::wire::to_wire(path)));
     if !path.is_dir() {
         return None;
     }
     let mut volume = std::collections::hash_map::DefaultHasher::new();
     path.components().next().hash(&mut volume);
-    Some((path.to_path_buf(), volume.finish()))
+    Some((path, volume.finish()))
 }
 
 struct Shared {
@@ -891,6 +902,33 @@ impl ManualWatcher {
 
 #[cfg(test)]
 mod tests {
+
+    /// L:799: case-only spellings of one directory share one watch identity.
+    /// The fold stands in for the platform's Windows identity (tested there
+    /// with Windows-shaped paths); a directory that is not there has none.
+    #[test]
+    fn spellings_of_one_directory_resolve_to_one_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("Docs");
+        std::fs::create_dir(&real).unwrap();
+        let real_wire = crate::domain::wire::to_wire(&real);
+        let fold = |spelling: &str| {
+            if spelling.eq_ignore_ascii_case(&real_wire) {
+                real_wire.clone()
+            } else {
+                spelling.to_owned()
+            }
+        };
+        let upper = std::path::PathBuf::from(real_wire.to_uppercase());
+        let lower = std::path::PathBuf::from(real_wire.to_lowercase());
+        let a = super::resolve_with(&upper, fold).unwrap();
+        let b = super::resolve_with(&lower, fold).unwrap();
+        let c = super::resolve_with(&real, fold).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(b, c);
+        assert_eq!(c.0, real);
+        assert!(super::resolve_with(&dir.path().join("gone"), fold).is_none());
+    }
     use super::{repo_change_is_relevant, DirWatcher, ManualWatcher, NotifyWatcher};
     use std::path::PathBuf;
     use std::time::{Duration, Instant};

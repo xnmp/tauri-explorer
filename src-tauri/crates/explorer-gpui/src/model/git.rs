@@ -5,18 +5,16 @@
 //! `explorer_platform` git modules the Tauri shell also uses.
 
 use std::collections::HashMap;
-use std::path::Component;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use explorer_platform::git_badge_status::get_git_status_sync;
-use explorer_platform::git_common::{open_repo, open_repo_at, workdir_key};
+use explorer_platform::git_common::open_repo_at;
 use explorer_platform::git_scm;
 
 use crate::domain::git::{
     from_badge, rows_in_dir, CommitRequest, GitFileEntry, GitStatusCode, GitStatusSummary, Section,
 };
-use crate::domain::wire;
 
 /// Latest-wins request numbering: only the most recently issued ticket is
 /// accepted, once.
@@ -58,25 +56,14 @@ pub struct RepoScope {
 
 /// The repository containing `dir` (wire). The relative directory is
 /// resolved on the filesystem, so a symlinked path into a repo still scopes
-/// correctly (`git_directory_scope`).
+/// correctly. This is the platform's `git_directory_scope`, so a
+/// `\\wsl.localhost` folder is resolved by the distro's native git rather
+/// than a libgit2 walk over 9P (A:002).
 pub fn scope(dir: &str) -> Option<RepoScope> {
-    let native = wire::native(dir);
-    let repo = open_repo(&native).ok()?;
-    let root = workdir_key(&repo)?;
-    let resolved = std::fs::canonicalize(&native).ok()?;
-    let resolved_root = std::fs::canonicalize(repo.workdir()?).ok()?;
-    let relative = resolved.strip_prefix(resolved_root).ok()?;
-    let mut parts = Vec::new();
-    for component in relative.components() {
-        match component {
-            Component::Normal(part) => parts.push(wire::name_to_wire(part)),
-            Component::CurDir => {}
-            _ => return None,
-        }
-    }
+    let found = explorer_platform::git::directory_scope(dir)?;
     Some(RepoScope {
-        root,
-        relative_dir: parts.join("/"),
+        root: found.repo_root,
+        relative_dir: found.relative_directory,
     })
 }
 
@@ -301,6 +288,12 @@ impl PeekDir {
     }
 }
 
+/// Blocking: the working-tree status of the repository at `root`, through
+/// the platform's WSL-delegating entry (A:002), never libgit2 on a UNC mount.
+pub fn status_summary(root: &str) -> Result<GitStatusSummary, explorer_platform::error::AppError> {
+    explorer_platform::git::status_summary(root, &AtomicBool::new(false))
+}
+
 /// The SCM panel's data for one folder.
 #[derive(Debug, Clone)]
 pub struct ScmSnapshot {
@@ -317,8 +310,7 @@ pub fn load_scm(dir: &str) -> Result<ScmSnapshot, String> {
             relative_dir: String::new(),
         });
     };
-    let repo = open_repo_at(&scope.root).map_err(|e| e.to_string())?;
-    let summary = git_scm::collect_status(&repo).map_err(|e| e.to_string())?;
+    let summary = status_summary(&scope.root).map_err(|e| e.to_string())?;
     Ok(ScmSnapshot {
         summary,
         relative_dir: scope.relative_dir,
@@ -920,6 +912,7 @@ mod peek_badge_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::wire;
     use std::fs;
     use std::path::Path;
     use std::process::Command;

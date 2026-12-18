@@ -21,8 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
-use explorer_platform::git_common::open_repo_at;
-use explorer_platform::git_scm::{self, GitStatusSummary};
+use explorer_platform::git_scm::GitStatusSummary;
 
 /// A scan's outcome, shared by everyone who waited for it.
 pub type ScanResult = Arc<Result<GitStatusSummary, String>>;
@@ -114,8 +113,7 @@ impl StatusScans {
     /// from a scan that started at or after `floor`.
     pub fn scan(&self, root: &str, floor: Instant) -> ScanResult {
         self.scan_with(root, floor, || {
-            let repo = open_repo_at(root).map_err(|e| e.to_string())?;
-            git_scm::collect_status(&repo).map_err(|e| e.to_string())
+            crate::model::git::status_summary(root).map_err(|e| e.to_string())
         })
     }
 

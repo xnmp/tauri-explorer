@@ -12,6 +12,8 @@ A scene is a dict:
   steps       input for both apps, or per-app lists under "webview"/"gpui";
               None for an app means "not reachable" (why_<app> says why)
   notes       what to look at
+  dom_probes  [(name, "boot"|"capture")]: WebView DOM reads (`domprobe.py`),
+              recorded in runs.json as dom[when][name]; the GPUI run ignores them
 
 Steps: ("key", chord...) through wtype ("ctrl+shift+p", "Return");
 ("type", text); ("wait", s); ("settle", timeout) waits for two identical
@@ -107,7 +109,8 @@ for mode in ("details", "list", "tiles"):
     scene(f"main-{mode}", f"Main window, {mode.title()} view", steps=focus_list() + view(mode),
           notes="Sidebar, address bar, tab strip (as the user's settings show it), status bar, the fixture root.")
     scene(f"narrow-{mode}", f"Narrow window (900x700), {mode.title()} view", size=NARROW,
-          steps=focus_list() + view(mode), notes="Overflow and clipping at a small window.")
+          steps=focus_list() + view(mode), notes="Overflow and clipping at a small window.",
+          dom_probes=[("tile-track", "capture")] if mode == "tiles" else [])
 
 scene("images-tiles", "Tiles over an images folder", path="Photography Archive 2026",
       steps=focus_list() + view("tiles"), final_wait=3.0,
@@ -177,7 +180,7 @@ scene("tabs-overflow-fade-end", "Overflowing tab strip back at its first tab", s
 
 PREVIEW = {"showPreviewPane": True, "previewPanePosition": "right"}
 scene("preview-image", "Preview pane: image", settings=PREVIEW, steps=select_clicked("landscape"), final_wait=2.0,
-             expect={"regions": ["sidebar", "pane", "preview"]})
+             dom_probes=[("checker-origin", "capture")], expect={"regions": ["sidebar", "pane", "preview"]})
 scene("preview-markdown", "Preview pane: Markdown", settings=PREVIEW, steps=select_clicked("notes"), final_wait=2.0)
 scene("preview-markdown-math", "Preview pane: Markdown math", settings=PREVIEW, steps=select_clicked("math"), final_wait=3.0,
       notes="markdown-math.spec.ts: KaTeX inline and display formulas; prices and code stay text.")
@@ -214,7 +217,8 @@ scene("preview-bottom-minimum-zoom150", "Preview docked bottom at its minimum (1
       notes="preview-containment.spec.ts: the header row and at least two lines of content fit.")
 scene("preview-tiles-image", "Tiles beside an image preview", path="Photography Archive 2026",
       settings=PREVIEW, steps=view("tiles") + [("wait", 1.0), ("key", "Right"), ("wait", 1.5)],
-      final_wait=3.0, notes="Tile tracks fill the narrowed surface; the image fits the dock.")
+      final_wait=3.0, notes="Tile tracks fill the narrowed surface; the image fits the dock.",
+      dom_probes=[("tile-track", "capture"), ("checker-origin", "capture")])
 
 # Batch PV-a: the PDF viewer (fixtures.py's one-page report.pdf). Its
 # toolbar at the regular, compact (#1583: under 331px) and minimal (under
@@ -529,7 +533,7 @@ scene("picker-tile-size-zoomed", "Tile View: Set Size option picker at 125%",
       settings={"zoomLevel": 125}, steps=palette("Tile View: Set Size"),
       notes="DV-P1: the picker's top at the palette's offset (15vh scaled by the zoom); the CURRENT pill.")
 scene("empty-folder", "Empty folder state", path="Empty folder",
-      steps=[("wait", 0.8)],
+      steps=[("wait", 0.8)], dom_probes=[("focus", "boot"), ("focus", "capture")],
       notes="DV-P4: the 48px folder-with-dash glyph, 'This folder is empty', the Go back pill with its chevron.")
 # RM-17: Shift+Tab from the list's selected row reaches the last Miller
 # column's last folder, which shows the 2px inset focus-stroke ring.

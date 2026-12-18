@@ -30,6 +30,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import domprobe  # noqa: E402
 import fixtures  # noqa: E402
 import locate  # noqa: E402
 import scenes as scene_defs  # noqa: E402
@@ -373,6 +374,18 @@ def theme_of(settings: dict, sb: Sandbox) -> tuple[str, dict[str, str] | None]:
     return name, (locate.theme_vars(css, name) if css else None)
 
 
+def read_dom(result: dict, port: int, probes: list[tuple[str, str]], when: str) -> None:
+    """Read the scene's DOM probes due at `when` into `result["dom"][when][name]`
+    and log one line each. A failed read is recorded, never raised."""
+    names = [name for name, at in probes if at == when]
+    if not names:
+        return
+    got = domprobe.read(port, names)
+    result.setdefault("dom", {})[when] = got
+    for name in names:
+        print(f"[{result['scene']}] {when} {domprobe.summary(name, got[name])}", flush=True)
+
+
 def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path, fixture_root: Path,
               out_dir: Path, base: dict, monitor: LeakMonitor) -> dict:
     w, h = scene.get("size", (1600, 1000))
@@ -389,6 +402,9 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
     scratch = sb.root / "scratch"
     scratch.mkdir(exist_ok=True)
     theme, theme_vars = theme_of(settings, sb)
+    # PARITY-DOM: the WebView's own DOM through its loopback inspector.
+    probes = scene.get("dom_probes", []) if app == "webview" else []
+    inspector = domprobe.free_port() if probes else 0
     colours = [c for c in (locate.hex_rgb((theme_vars or {}).get(k, "")) for k in ("--accent", "--focus-stroke-outer")) if c]
     targets = Targets(colours, out_dir.parent / f"{scene['name']}--{app}--probe-failed.png")
     with Compositor(sb, parityctl, w, h) as comp:
@@ -399,6 +415,8 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
         # gets keyboard focus as it maps, so the WebView's load-time script
         # focus is `:focus` at once and records its ring (PIX-1213b).
         comp.hold_input(launch)
+        if inspector:
+            extra = {**extra, "WEBKIT_INSPECTOR_HTTP_SERVER": f"127.0.0.1:{inspector}"}
         proc = sb.spawn(argv, comp.env(extra, launch), f"{app}-{scene['name']}.log")
         try:
             boot, booted = wait_stable(comp, scratch, scene.get("boot_wait", 3.0), 45)
@@ -411,6 +429,7 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
                 theme_ok, theme_detail = locate.check_theme(load(boot), theme, theme_vars)
             result["theme"] = theme_detail
             result["theme_name"] = theme
+            read_dom(result, inspector, probes, "boot")
             for step in steps:
                 run_step(comp, step, scratch, targets)
             shot, settled = wait_stable(comp, scratch, scene.get("final_wait", 1.0), 12, mask=scene.get("mask", ()))
@@ -419,6 +438,7 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
             monitor.check()
             if scene.get("verify") == "selected-row":
                 targets.verify_selected_row(shot)
+            read_dom(result, inspector, probes, "capture")
             if targets.found:
                 result["targets"] = targets.found
             # dbus-run-session outlives a crashed app (its shell waits on a

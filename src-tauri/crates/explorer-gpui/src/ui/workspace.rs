@@ -3142,11 +3142,7 @@ impl WorkspaceView {
         cx: &App,
     ) -> (AnyElement, Option<AnyElement>) {
         let handle = self.panes[&id].read(cx).section_stop().clone();
-        let ring = (crate::ui::pane::FocusRing::script_focus_visible(&handle, window, cx)
-            || self.panes[&id]
-                .read(cx)
-                .section_ring_while_listing_empty(window, cx))
-        .then(|| {
+        let ring = crate::ui::pane::FocusRing::focus_visible(&handle, window, cx).then(|| {
             div()
                 .id("pane-section-ring")
                 .test_support()

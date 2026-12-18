@@ -6314,10 +6314,12 @@ fn a_failed_listing_offers_the_go_up_pill(cx: &mut TestAppContext) {
 
 /// `ExplorerPane.svelte`'s `prepareNavigationFocus`: a listing with no
 /// cursor entry (an empty folder, a filter matching nothing) puts the page's
-/// focus on the pane section, and with no pointer press yet its
-/// `:focus-visible` ring shows (measured in the WebView). Here the keyboard
-/// stays on the list, so its keys work, and the section's ring is drawn.
-mod empty_listing_ring {
+/// focus on the pane section. Its `:focus-visible` outline is computed but
+/// never seen: the section's own children cover the 2px inset (DOM probe
+/// run `2026-12-19-022458`; pixel run `2026-12-19-030333` shows no ring
+/// at any pane edge). The visible outcome is no ring, the pane's keys still
+/// working, and nothing else losing the keyboard; here the list keeps it.
+mod empty_listing_focus {
     use super::*;
 
     fn empty_dir(fx: &Fixture) -> std::path::PathBuf {
@@ -6339,40 +6341,21 @@ mod empty_listing_ring {
     }
 
     #[gpui_kit::test]
-    fn an_empty_folder_reached_by_keyboard_shows_the_section_ring(cx: &mut TestAppContext) {
+    fn an_empty_listing_draws_no_section_ring_as_the_webviews_covered_outline(
+        cx: &mut TestAppContext,
+    ) {
         let fx = fixture(cx);
         let empty = empty_dir(&fx);
         keys(cx, &fx, "down");
-        assert!(!ringed(cx, &fx), "a folder with rows: no section ring");
         go(cx, &fx, &empty);
-        assert!(ringed(cx, &fx));
-    }
-
-    #[gpui_kit::test]
-    fn a_filter_matching_nothing_shows_the_section_ring(cx: &mut TestAppContext) {
-        let fx = fixture(cx);
-        keys(cx, &fx, "down");
+        assert!(!ringed(cx, &fx), "an empty folder reached by keyboard");
+        go(cx, &fx, &fx.root.clone());
         fx.ws.update(cx, |ws, cx| {
             ws.active_pane()
                 .update(cx, |p, cx| p.set_filter("no-such-entry-zzz", cx))
         });
         settle(cx, &fx);
-        assert!(ringed(cx, &fx));
-    }
-
-    #[gpui_kit::test]
-    fn after_a_pointer_click_the_ring_stays_off(cx: &mut TestAppContext) {
-        let fx = fixture(cx);
-        let empty = empty_dir(&fx);
-        go(cx, &fx, &empty);
-        assert!(ringed(cx, &fx), "no pointer press yet");
-        cx.update_window(fx.handle, |_, w, cx| w.click("empty-state", cx))
-            .unwrap();
-        settle(cx, &fx);
-        assert!(!ringed(cx, &fx), "a pointer press drops :focus-visible");
-        go(cx, &fx, &fx.root.clone());
-        go(cx, &fx, &empty);
-        assert!(!ringed(cx, &fx), "and the next empty folder stays off");
+        assert!(!ringed(cx, &fx), "a filter matching nothing");
     }
 
     #[gpui_kit::test]

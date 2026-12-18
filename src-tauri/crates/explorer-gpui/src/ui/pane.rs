@@ -399,14 +399,6 @@ impl FocusRing {
     /// window's last key press came after its last pointer press. The one
     /// rule for every keyboard ring outside the rows (navigation buttons,
     /// separators).
-    /// [`focus_visible`](Self::focus_visible) for an element the page focuses
-    /// by script (the pane section): WebKit shows its ring until a pointer
-    /// press too, not only after a key.
-    pub fn script_focus_visible(handle: &FocusHandle, window: &Window, cx: &App) -> bool {
-        let client = window.window_handle().window_id().as_u64();
-        handle.is_focused(window) && Self::get(client, cx).script_focus_visible()
-    }
-
     pub fn focus_visible(handle: &FocusHandle, window: &Window, cx: &App) -> bool {
         let client = window.window_handle().window_id().as_u64();
         handle.is_focused(window) && Self::get(client, cx).keyboard_modality()
@@ -425,7 +417,6 @@ impl FocusRing {
             cx.default_global::<FocusRing>().0.insert(client, after);
             if after.shown() != before.shown()
                 || after.keyboard_modality() != before.keyboard_modality()
-                || after.script_focus_visible() != before.script_focus_visible()
             {
                 cx.refresh_windows();
             }
@@ -1078,18 +1069,6 @@ impl PaneView {
             .as_ref()
             .filter(|(dir, _)| Some(dir.as_str()) == self.state.listing().map(|l| l.path_wire()))
             .map(|(_, root)| root.as_str())
-    }
-
-    /// Whether the pane section draws its ring while the list holds the
-    /// keyboard: `ExplorerPane.svelte` focuses the section when a listing has
-    /// no cursor entry (an empty folder, or a filter matching nothing), and
-    /// WebKit shows `:focus-visible` on that script focus until a pointer
-    /// press. The keyboard stays on the list here, so its keys keep working.
-    pub fn section_ring_while_listing_empty(&self, window: &Window, cx: &App) -> bool {
-        self.state.is_empty()
-            && self.state.edit.is_none()
-            && self.focus.is_focused(window)
-            && FocusRing::script_focus_visible(&self.focus, window, cx)
     }
 
     pub fn focus_handle_ref(&self) -> &FocusHandle {

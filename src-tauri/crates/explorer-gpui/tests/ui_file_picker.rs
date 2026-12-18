@@ -8,6 +8,7 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use common::layout::{self, Axis, Rect, Role};
 use explorer_gpui::domain::file_picker::{PickerMode, PickerPrefs, PickerRequest};
@@ -1189,6 +1190,150 @@ fn at_125_percent_zoom_the_footer_stays_in_the_window(cx: &mut TestAppContext) {
         assert!(
             f32::from(b.bottom()) <= 560.5 && f32::from(b.right()) <= 900.5,
             "the {what} ends inside the window: {b:?}"
+        );
+    }
+}
+
+fn type_text(cx: &mut TestAppContext, p: &Picker, text: &str) {
+    cx.update_window(p.handle, |_, w, cx| w.input(text, cx))
+        .unwrap();
+    settle(cx, p);
+}
+
+fn suggestions(cx: &mut TestAppContext, p: &Picker) -> Vec<String> {
+    p.ws.read_with(cx, |ws, _| ws.address_suggestions().to_vec())
+}
+
+fn address(cx: &mut TestAppContext, p: &Picker) -> Option<String> {
+    p.ws.read_with(cx, |ws, cx| ws.address_field(cx).map(|(v, _)| v))
+}
+
+/// Opens the address field, types `text` and lets the suggestions land.
+fn type_address(cx: &mut TestAppContext, p: &Picker, text: &str) {
+    keys(cx, p, "ctrl-l");
+    type_text(cx, p, text);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, p);
+}
+
+/// `address bar supports BreadcrumbAutocomplete when typing`: the picker's
+/// address bar suggests folders as a partial path is typed, Tab completes
+/// the suggestion and Enter opens it.
+#[gpui_kit::test]
+fn the_pickers_address_bar_suggests_folders_and_tab_completes(cx: &mut TestAppContext) {
+    let home = app(cx);
+    let p = open(cx, request_in(&home.root));
+    let root = wire::to_wire(&home.root);
+    type_address(cx, &p, &format!("{root}/Doc"));
+    assert_eq!(suggestions(cx, &p), [home.path("Documents")]);
+    keys(cx, &p, "tab");
+    assert_eq!(
+        address(cx, &p),
+        Some(format!("{}/", home.path("Documents")))
+    );
+    keys(cx, &p, "enter");
+    assert_eq!(folder(cx, &p), home.path("Documents"));
+    assert!(listed(cx, &p).contains(&home.path("Documents/inner.md")));
+    assert!(address(cx, &p).is_none(), "the field closed");
+}
+
+/// `Escape in address bar closes autocomplete before cancelling the
+/// picker`: the first Escape closes the suggestions, the second leaves the
+/// field, and the picker stays open and unanswered throughout.
+#[gpui_kit::test]
+fn escape_in_the_pickers_address_bar_closes_suggestions_first(cx: &mut TestAppContext) {
+    let home = app(cx);
+    let mut p = open(cx, request_in(&home.root));
+    let root = wire::to_wire(&home.root);
+    type_address(cx, &p, &format!("{root}/Doc"));
+    assert!(!suggestions(cx, &p).is_empty(), "suggestions are showing");
+    keys(cx, &p, "escape");
+    assert!(
+        suggestions(cx, &p).is_empty(),
+        "the first Escape closes them"
+    );
+    assert!(address(cx, &p).is_some(), "the field is still open");
+    keys(cx, &p, "escape");
+    assert!(
+        address(cx, &p).is_none(),
+        "the second Escape leaves the field"
+    );
+    assert!(is_open(cx, &p), "the picker is still open");
+    assert_eq!(answered(&mut p), None, "and nothing was answered");
+}
+
+/// `package matches survive more unrelated hits than the search limit`:
+/// with a `.teplugin` filter, 150 unrelated `plugin-N.txt` files do not
+/// crowd the package out of Quick Open, and the package is the answer.
+#[gpui_kit::test]
+fn a_package_survives_more_unrelated_hits_than_the_search_limit(cx: &mut TestAppContext) {
+    let home = app(cx);
+    for i in 0..150 {
+        std::fs::write(home.root.join(format!("plugin-{i}.txt")), "x").unwrap();
+    }
+    std::fs::remove_file(home.root.join("demo.teplugin")).unwrap();
+    std::fs::write(
+        home.root.join("Documents/TraceExplorer.TEPLUGIN"),
+        "package",
+    )
+    .unwrap();
+    let mut p = open(
+        cx,
+        PickerRequest {
+            extensions: vec!["teplugin".into()],
+            ..request_in(&home.root)
+        },
+    );
+    keys(cx, &p, "ctrl-p");
+    quick_open_query(cx, &p, "plugin");
+    let rows = quick_open_rows(cx, &p);
+    assert!(
+        rows.contains(&home.path("Documents/TraceExplorer.TEPLUGIN")),
+        "{} rows, the package missing",
+        rows.len()
+    );
+    assert!(
+        !rows.iter().any(|r| r.ends_with(".txt")),
+        "unrelated files are filtered out first"
+    );
+    keys(cx, &p, "enter");
+    assert_eq!(
+        answered(&mut p),
+        Some(Some(vec![home.path("Documents/TraceExplorer.TEPLUGIN")]))
+    );
+}
+
+/// `Ctrl+P refreshes history written by another window and preserves it on
+/// pick`: a file another picker window answered with is offered in this
+/// one's Quick Open, and answering here keeps both in the history.
+#[gpui_kit::test]
+fn quick_open_offers_a_pick_another_window_recorded_and_keeps_it(cx: &mut TestAppContext) {
+    let home = app(cx);
+    let mut reader = open(cx, request_in(&home.root));
+    let mut writer = open(cx, request_in(&home.root));
+    double_click(cx, &writer, &home.path("notes.md"));
+    assert_eq!(
+        answered(&mut writer),
+        Some(Some(vec![home.path("notes.md")]))
+    );
+    keys(cx, &reader, "ctrl-p");
+    assert!(
+        quick_open_rows(cx, &reader).contains(&home.path("notes.md")),
+        "the other window's pick is offered: {:?}",
+        quick_open_rows(cx, &reader)
+    );
+    keys(cx, &reader, "escape");
+    assert!(is_open(cx, &reader), "Escape closes Quick Open only");
+    double_click(cx, &reader, &home.path("readme.txt"));
+    assert_eq!(
+        answered(&mut reader),
+        Some(Some(vec![home.path("readme.txt")]))
+    );
+    let recent = cx.update(|cx| AppState::get(cx).store.recent.clone());
+    for kept in ["notes.md", "readme.txt"] {
+        assert!(
+            recent.iter().any(|e| e.path == home.path(kept)),
+            "{kept} stays in the history: {recent:?}"
         );
     }
 }

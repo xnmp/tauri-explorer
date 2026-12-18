@@ -4401,6 +4401,7 @@ fn a_copied_entry_keeps_its_mark_and_selection_across_views(cx: &mut TestAppCont
 
 /// `linked-folder-tile-size.spec` (#1044): a symlinked folder's tile icon
 /// is a real folder's size at every tile size (48, 64, 96, 128px).
+#[cfg(unix)]
 #[gpui_kit::test]
 fn a_linked_folders_tile_icon_matches_a_real_folders_at_every_size(cx: &mut TestAppContext) {
     use explorer_gpui::domain::thumbnails::ThumbnailSize;

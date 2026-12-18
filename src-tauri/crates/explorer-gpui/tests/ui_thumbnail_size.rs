@@ -630,6 +630,7 @@ fn holds(cx: &mut TestAppContext, fx: &Fixture, scope: &str, id: &str) -> usize 
 /// outline for Minimal and Catppuccin, `.outlined-folder`), and a repository's or a link's
 /// preview keeps its emblem or arrow (`FolderDecoration`, thumbnail
 /// surface), as its plain icon does.
+#[cfg(unix)]
 #[gpui_kit::test]
 fn folder_previews_follow_the_icon_pack_and_keep_their_decoration(cx: &mut TestAppContext) {
     let fx = fixture_with(

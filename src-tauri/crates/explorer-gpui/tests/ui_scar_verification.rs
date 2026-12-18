@@ -2,6 +2,9 @@
 //! - `LN:directory-listing-errors` (`e2e-tauri/specs/directory-listing-errors.spec.ts`)
 //! - `LN:hostile-filenames` (`e2e-tauri/specs/hostile-filenames.spec.ts`, #198)
 
+// Both suites need Unix permissions and filenames (chmod, hostile bytes).
+#![cfg(target_os = "linux")]
+
 mod common;
 
 use std::fs;

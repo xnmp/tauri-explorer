@@ -381,6 +381,7 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 /// The window-local centre of `id` in window `handle`.
+#[cfg(target_os = "linux")]
 fn centre(cx: &mut TestAppContext, handle: AnyWindowHandle, id: String) -> Point<Pixels> {
     cx.update_window(handle, |_, w, cx| {
         w.render_frame(cx);
@@ -395,6 +396,7 @@ fn entry_id(p: &Path) -> String {
 
 /// Starts a row drag in window `from` (press and move past the threshold)
 /// and releases it over `target` in window `to`.
+#[cfg(target_os = "linux")]
 fn drag_across(
     cx: &mut TestAppContext,
     from: AnyWindowHandle,
@@ -559,6 +561,7 @@ fn an_os_drop_of_our_own_drag_is_shared_with_its_window(cx: &mut TestAppContext)
 
 /// Starts a row drag of `source` in window `from` and lets GPUI hand it to
 /// the OS (see `an_os_drop_of_our_own_drag_is_shared_with_its_window`).
+#[cfg(target_os = "linux")]
 fn drag_out(cx: &mut TestAppContext, from: AnyWindowHandle, source: &Path) {
     use gpui_kit::{FileDropEvent, PlatformInput};
     let start = centre(cx, from, entry_id(source));
@@ -576,6 +579,7 @@ fn drag_out(cx: &mut TestAppContext, from: AnyWindowHandle, source: &Path) {
 }
 
 /// Drops `files` from the OS at `target` in window `to`.
+#[cfg(target_os = "linux")]
 fn os_drop(
     cx: &mut TestAppContext,
     to: AnyWindowHandle,

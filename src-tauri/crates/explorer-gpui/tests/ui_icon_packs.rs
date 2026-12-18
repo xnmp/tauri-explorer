@@ -357,6 +357,7 @@ fn git(dir: &Path, args: &[&str]) {
 /// repository's folder carries the Git folder and emblem, and a linked
 /// folder its arrow, in every pack, as in the file list. The flags are the
 /// listing's own (`is_git_repo`, `is_symlink`).
+#[cfg(unix)]
 #[gpui_kit::test]
 fn miller_entries_draw_repository_and_linked_folders(cx: &mut TestAppContext) {
     let fx = fixture_in(cx, &[], |root| {

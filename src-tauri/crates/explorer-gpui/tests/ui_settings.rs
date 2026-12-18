@@ -695,6 +695,7 @@ fn the_webview_settings_file_is_shared_and_its_other_keys_survive(cx: &mut TestA
 
 /// Runs the app (and its 150 ms reload debounce) in real time until
 /// `done`, for tests on the platform's real config watcher.
+#[cfg(target_os = "linux")]
 fn wait_until(
     cx: &mut TestAppContext,
     fx: &Fixture,

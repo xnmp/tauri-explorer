@@ -183,6 +183,7 @@ fn assert_hotspot(ghost: Bounds<Pixels>, pointer: Point<Pixels>, zoom: f32, ctx:
 }
 
 /// Every icon painted inside the ghost, by element id.
+#[cfg(unix)]
 fn ghost_icons(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
     let ghost = ElementId::from("drag-ghost");
     cx.update_window(fx.handle, move |_, w, _| {

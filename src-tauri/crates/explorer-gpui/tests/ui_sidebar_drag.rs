@@ -20,7 +20,9 @@ use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::pane::ToastKind;
 use explorer_gpui::ui::theme::Tokens;
 use explorer_gpui::ui::workspace::WorkspaceView;
-use gpui_kit::test::{TestEventExt as _, TestWindowExt};
+#[cfg(target_os = "linux")]
+use gpui_kit::test::TestEventExt as _;
+use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     px, size, AnyWindowHandle, AppContext as _, Bounds, CursorStyle, ElementId, Entity,
     InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,

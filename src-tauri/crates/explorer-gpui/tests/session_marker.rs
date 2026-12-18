@@ -109,6 +109,7 @@ fn a_killed_shell_is_reported_once_at_the_next_launch() {
     assert!(markers(&data.path().join("tauri-explorer-gpui")).is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_stop_signal_is_an_orderly_exit() {
     let data = tempfile::tempdir().unwrap();

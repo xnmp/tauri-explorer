@@ -1430,43 +1430,43 @@ The code honours each rule, but no test would catch a regression. Done means a n
 | `C:04b784b31` | HONOURED-UNTESTED | selection | fix: remove slow-click-to-rename behavior (#fix/disable-slow-click-rename) |
 | `C:218f24210` | HONOURED-UNTESTED | selection | fix: use tick + rAF for type-ahead scroll timing |
 | `R:comp-06` | HONOURED-UNTESTED | selection | File-list views and panes: - ExplorerPane owns window-level file-list shortcuts, but FileList owns each virtua |
-| `A:007` | HONOURED-UNTESTED | file-ops | 2026-07-14 fix/copy-paste-snappier: never gate an operation's start on its progress-bar prerequisites |
-| `A:044` | HONOURED-UNTESTED | file-ops | fix/delete-confirm-reads-cleared-dialog-state (#80): Fire-and-forget needs captured args |
-| `A:045` | HONOURED-UNTESTED | file-ops | fix/delete-modal-lingers-move-progress-to-toast: Confirm closes the modal, work runs in background |
-| `A:079` | HONOURED-UNTESTED | file-ops | fix/disable-slow-click-rename: Remove Slow-Click-to-Rename |
-| `A:088` | HONOURED-UNTESTED | file-ops | fix/new-folder-empty-dir: New Folder in Empty Directory |
-| `A:136` | HONOURED-UNTESTED | file-ops | tauri-qz5t: Copy/Paste Folder with Files Not Working |
-| `A:151` | HONOURED-UNTESTED | file-ops | Mock `create_directory` Missing Duplicate Check |
-| `A:175` | HONOURED-UNTESTED | file-ops | fix/context-menu-close-on-cut-copy: Context menu not closing after Cut/Copy |
-| `C:1d503adc1` | HONOURED-UNTESTED | file-ops | fix: directory-into-itself guard fails closed when canonicalization fails |
-| `C:44d53520e` | HONOURED-UNTESTED | file-ops | fix: bind permanent deletion to the selected object (#739) (#762) |
-| `C:48a999321` | HONOURED-UNTESTED | file-ops | fix: pass entries to confirmDelete after dialog closes |
-| `C:48ea0feac` | HONOURED-UNTESTED | file-ops | fix: inline new-folder editor renders inside the virtual list (#257) |
-| `C:4d9895cc3` | HONOURED-UNTESTED | file-ops | fix: allow new folder creation in empty directories (#fix/new-folder-empty-dir) |
-| `C:644c8390e` | HONOURED-UNTESTED | file-ops | fix: convert blocking Rust commands to async to prevent UI freezes (#fix/blocking-rust-commands) |
-| `C:7fb49e5f0` | HONOURED-UNTESTED | file-ops | fix: add inline rename to list and tiles views |
-| `C:9294fd112` | HONOURED-UNTESTED | file-ops | fix: inline rename is pane-owned, so other panes never cancel it (#1960) (#1962) |
-| `C:a7a5bdc13` | HONOURED-UNTESTED | file-ops | fix: delete confirmation is pane-owned, so it never opens in a hidden tab (#1956) (#1958) |
-| `C:b9765cd60` | HONOURED-UNTESTED | file-ops | fix: Use content_only mode for recursive directory copy/move |
-| `C:f47f110a1` | HONOURED-UNTESTED | file-ops | fix: dismiss delete modal immediately, move progress to toast |
+| `A:007` | SHARED-BACKEND (batch SCAR1: copy session inspection (`explorer-platform` `copy_session/worker.rs`), tested there) | file-ops | 2026-07-14 fix/copy-paste-snappier: never gate an operation's start on its progress-bar prerequisites |
+| `A:044` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_trash.rs::a_confirmed_delete_closes_at_once_and_trashes_what_it_asked_about`) | file-ops | fix/delete-confirm-reads-cleared-dialog-state (#80): Fire-and-forget needs captured args |
+| `A:045` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_trash.rs::a_confirmed_delete_closes_at_once_and_trashes_what_it_asked_about`) | file-ops | fix/delete-modal-lingers-move-progress-to-toast: Confirm closes the modal, work runs in background |
+| `A:079` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_workspace.rs::a_slow_second_click_on_a_selected_row_does_not_rename`) | file-ops | fix/disable-slow-click-rename: Remove Slow-Click-to-Rename |
+| `A:088` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_workspace.rs::rename_and_create_are_inline_in_every_view_even_in_an_empty_folder`) | file-ops | fix/new-folder-empty-dir: New Folder in Empty Directory |
+| `A:136` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_workspace.rs::a_folder_pasted_beside_itself_is_one_full_copy`) | file-ops | tauri-qz5t: Copy/Paste Folder with Files Not Working |
+| `A:151` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_workspace.rs::enter_then_blur_commits_an_inline_edit_once`) | file-ops | Mock `create_directory` Missing Duplicate Check |
+| `A:175` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_workspace.rs::the_context_menu_closes_after_cut_and_copy`) | file-ops | fix/context-menu-close-on-cut-copy: Context menu not closing after Cut/Copy |
+| `C:1d503adc1` | SHARED-BACKEND (batch SCAR1: `explorer-platform` `file_ops::reject_dir_into_itself`, tested there) | file-ops | fix: directory-into-itself guard fails closed when canonicalization fails |
+| `C:44d53520e` | SHARED-BACKEND (batch SCAR1: `explorer-platform` `files::trash::delete(permanent)`, tested there) | file-ops | fix: bind permanent deletion to the selected object (#739) (#762) |
+| `C:48a999321` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_trash.rs::a_confirmed_delete_closes_at_once_and_trashes_what_it_asked_about`) | file-ops | fix: pass entries to confirmDelete after dialog closes |
+| `C:48ea0feac` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_workspace.rs::rename_and_create_are_inline_in_every_view_even_in_an_empty_folder`) | file-ops | fix: inline new-folder editor renders inside the virtual list (#257) |
+| `C:4d9895cc3` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_workspace.rs::rename_and_create_are_inline_in_every_view_even_in_an_empty_folder`) | file-ops | fix: allow new folder creation in empty directories (#fix/new-folder-empty-dir) |
+| `C:644c8390e` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_trash.rs::a_delete_runs_off_the_ui_thread` and `tests/ui_workspace.rs::rename_and_create_run_off_the_ui_thread`) | file-ops | fix: convert blocking Rust commands to async to prevent UI freezes (#fix/blocking-rust-commands) |
+| `C:7fb49e5f0` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_workspace.rs::rename_and_create_are_inline_in_every_view_even_in_an_empty_folder`) | file-ops | fix: add inline rename to list and tiles views |
+| `C:9294fd112` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_file_views.rs::f2_renames_in_the_split_pane_that_asked`) | file-ops | fix: inline rename is pane-owned, so other panes never cancel it (#1960) (#1962) |
+| `C:a7a5bdc13` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_windows.rs::a_confirmation_stays_in_the_tab_that_asked`) | file-ops | fix: delete confirmation is pane-owned, so it never opens in a hidden tab (#1956) (#1958) |
+| `C:b9765cd60` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_workspace.rs::a_folder_pasted_beside_itself_is_one_full_copy`) | file-ops | fix: Use content_only mode for recursive directory copy/move |
+| `C:f47f110a1` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_trash.rs::a_confirmed_delete_closes_at_once_and_trashes_what_it_asked_about`) | file-ops | fix: dismiss delete modal immediately, move progress to toast |
 
 ### Batch T3 (23 rows)
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `L:1594-symlink-into-own-target` | HONOURED-UNTESTED | file-ops | Moving a symlink into its own target is not "into itself" (#1594) |
-| `L:1956-delete-dialog-per-pane` | HONOURED-UNTESTED | file-ops | #1956 — Delete confirmation opened in a hidden tab and soft-locked all shortcuts |
-| `L:1960-rename-per-pane` | HONOURED-UNTESTED | file-ops | #1960 — Inline rename was window-global and matched by path in every pane |
-| `L:739-permanent-delete-identity` | HONOURED-UNTESTED | file-ops | #739 — permanent deletion must bind to the selected object |
+| `L:1594-symlink-into-own-target` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_workspace.rs::a_link_to_a_folder_drops_into_that_folder`) | file-ops | Moving a symlink into its own target is not "into itself" (#1594) |
+| `L:1956-delete-dialog-per-pane` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_windows.rs::a_confirmation_stays_in_the_tab_that_asked`) | file-ops | #1956 — Delete confirmation opened in a hidden tab and soft-locked all shortcuts |
+| `L:1960-rename-per-pane` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_file_views.rs::f2_renames_in_the_split_pane_that_asked`) | file-ops | #1960 — Inline rename was window-global and matched by path in every pane |
+| `L:739-permanent-delete-identity` | SHARED-BACKEND (batch SCAR1: `explorer-platform` `files::trash::delete(permanent)`, tested there) | file-ops | #739 — permanent deletion must bind to the selected object |
 | `C:23cb322ef` | HONOURED-UNTESTED | listing-backend | fix: windows-directory-reopen-by-id fails on FAT32 volumes (#1181) |
-| `C:c52d99173` | HONOURED-UNTESTED | trash | fix: call the trash "Recycle Bin" on Windows (#1919) (#1928) |
-| `L:1919-recycle-bin-label` | HONOURED-UNTESTED | trash | #1919 — "Trash" shown on Windows instead of "Recycle Bin" |
-| `L:660-linux-recycle-bin-launcher-fallback` | HONOURED-UNTESTED | trash | Linux Recycle Bin launcher fallback |
-| `L:757-linux-trash-directory-terminal-handler` | HONOURED-UNTESTED | trash | Linux Trash can open a terminal through the directory MIME default (#757) |
-| `C:6f8b86fde` | HONOURED-UNTESTED | undo-redo | fix: share entry admission with native rename inverses (#751) |
-| `C:db0bf7ac5` | HONOURED-UNTESTED | undo-redo | fix: admit exact native Trash Undo and Redo effects (#750) |
-| `L:740-inverse-trash-admission` | HONOURED-UNTESTED | undo-redo | #740: Native history ownership does not exclude filesystem mutations |
-| `L:749-inverse-rename-admission` | HONOURED-UNTESTED | undo-redo | #749: Rename history needs filesystem admission too |
+| `C:c52d99173` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_trash.rs::a_confirmed_delete_closes_at_once_and_trashes_what_it_asked_about`, `tests/ui_trash.rs::an_empty_bin_shows_the_trash_empty_state_and_goes_back`) | trash | fix: call the trash "Recycle Bin" on Windows (#1919) (#1928) |
+| `L:1919-recycle-bin-label` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_trash.rs::a_confirmed_delete_closes_at_once_and_trashes_what_it_asked_about`, `tests/ui_trash.rs::an_empty_bin_shows_the_trash_empty_state_and_goes_back`) | trash | #1919 — "Trash" shown on Windows instead of "Recycle Bin" |
+| `L:660-linux-recycle-bin-launcher-fallback` | SHARED-BACKEND (batch SCAR1: `explorer-platform` `recycle_bin::open_recycle_bin`, tested there) | trash | Linux Recycle Bin launcher fallback |
+| `L:757-linux-trash-directory-terminal-handler` | SHARED-BACKEND (batch SCAR1: `explorer-platform` `recycle_bin::open_recycle_bin`, tested there) | trash | Linux Trash can open a terminal through the directory MIME default (#757) |
+| `C:6f8b86fde` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_history.rs::a_rename_undo_and_redo_wait_for_a_claim_another_operation_holds`) | undo-redo | fix: share entry admission with native rename inverses (#751) |
+| `C:db0bf7ac5` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_history.rs::a_trash_undo_and_redo_wait_for_a_claim_another_operation_holds` and `tests/ui_history.rs::a_paste_undo_waits_for_a_claim_another_operation_holds`) | undo-redo | fix: admit exact native Trash Undo and Redo effects (#750) |
+| `L:740-inverse-trash-admission` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_history.rs::a_trash_undo_and_redo_wait_for_a_claim_another_operation_holds` and `tests/ui_history.rs::a_paste_undo_waits_for_a_claim_another_operation_holds`) | undo-redo | #740: Native history ownership does not exclude filesystem mutations |
+| `L:749-inverse-rename-admission` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_history.rs::a_rename_undo_and_redo_wait_for_a_claim_another_operation_holds`) | undo-redo | #749: Rename history needs filesystem admission too |
 | `A:046` | HONOURED-UNTESTED | watcher-refresh | fix/cut-indicator-persists-after-cross-tab-paste: Refresh broadcasts must reach inactive tabs |
 | `A:149` | HONOURED-UNTESTED | watcher-refresh | tauri-nweq: Cross-Window Drag Doesn't Refresh Source Window |
 | `C:1b8c576d0` | HONOURED-UNTESTED | watcher-refresh | fix: avoid UI flash on refresh when nothing changed |

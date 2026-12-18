@@ -26,12 +26,14 @@ impl Keys {
         b64(&self.pk.to_box().unwrap().to_string())
     }
     fn sign(&self, data: &[u8], version: &str) -> String {
-        let comment = format!("timestamp:1\tfile:app\tversion:{version}");
+        self.sign_with(data, &format!("timestamp:1\tfile:app\tversion:{version}"))
+    }
+    fn sign_with(&self, data: &[u8], comment: &str) -> String {
         let sig = minisign::sign(
             Some(&self.pk),
             &self.sk,
             Cursor::new(data),
-            Some(&comment),
+            Some(comment),
             None,
         )
         .unwrap();
@@ -103,6 +105,17 @@ fn updater(
     payload: Vec<u8>,
     spawner: RecSpawner,
 ) -> (Updater, Arc<AtomicUsize>) {
+    updater_with(keys, env, manifest, payload, Box::new(spawner), false)
+}
+
+fn updater_with(
+    keys: &Keys,
+    env: Env,
+    manifest: ChannelManifest,
+    payload: Vec<u8>,
+    spawner: Box<dyn Spawner>,
+    require_signed_version: bool,
+) -> (Updater, Arc<AtomicUsize>) {
     let downloads = Arc::new(AtomicUsize::new(0));
     let transport = FakeTransport {
         manifest: Some(manifest),
@@ -112,10 +125,10 @@ fn updater(
     let config = Config {
         manifest_url: "https://example.test/m.json".into(),
         pubkey: keys.pubkey_b64(),
-        require_signed_version: false,
+        require_signed_version,
     };
     (
-        Updater::new(config, env, Box::new(transport), Box::new(spawner)),
+        Updater::new(config, env, Box::new(transport), spawner),
         downloads,
     )
 }
@@ -128,6 +141,7 @@ fn linux_env(dir: &Path, appimage: bool) -> Env {
         exe: PathBuf::from("/tmp/.mount_App/usr/bin/app"),
         appdir: appimage.then(|| PathBuf::from("/tmp/.mount_App")),
         appimage: appimage.then_some(image),
+        windows_nsis: false,
     }
 }
 
@@ -356,7 +370,7 @@ fn unwritable_directory_errors_and_leaves_the_original() {
 fn non_appimage_linux_install_defers_to_the_package_manager_without_downloading() {
     let keys = Keys::new();
     let (dir, image) = setup_appimage();
-    let m = manifest("0.29.0", "linux-x86_64", keys.sign(NEW, "0.29.0"));
+    let m = manifest("0.29.0", "linux-x86_64-deb", keys.sign(NEW, "0.29.0"));
     let (u, downloads) = updater(
         &keys,
         linux_env(dir.path(), false),
@@ -370,7 +384,7 @@ fn non_appimage_linux_install_defers_to_the_package_manager_without_downloading(
         .unwrap()
         .download_and_install(|_, _| {})
         .unwrap();
-    assert_eq!(outcome, InstallOutcome::UsePackageManager);
+    assert_eq!(outcome, InstallOutcome::ManagedExternally);
     assert_eq!(downloads.load(Ordering::SeqCst), 0);
     assert_untouched(dir.path(), &image);
 }
@@ -381,7 +395,7 @@ fn inherited_appimage_variable_from_another_app_is_not_trusted() {
     let (dir, image) = setup_appimage();
     let mut env = linux_env(dir.path(), true);
     env.exe = PathBuf::from("/usr/bin/app"); // not inside $APPDIR
-    let m = manifest("0.29.0", "linux-x86_64", keys.sign(NEW, "0.29.0"));
+    let m = manifest("0.29.0", "linux-x86_64-deb", keys.sign(NEW, "0.29.0"));
     let (u, _) = updater(&keys, env, m, NEW.to_vec(), RecSpawner::default());
     let outcome = u
         .check("0.28.0")
@@ -389,7 +403,7 @@ fn inherited_appimage_variable_from_another_app_is_not_trusted() {
         .unwrap()
         .download_and_install(|_, _| {})
         .unwrap();
-    assert_eq!(outcome, InstallOutcome::UsePackageManager);
+    assert_eq!(outcome, InstallOutcome::ManagedExternally);
     assert_untouched(dir.path(), &image);
 }
 
@@ -416,6 +430,7 @@ fn mac_env(bundle: &Path) -> Env {
         exe: bundle.join("Contents/MacOS/app"),
         appdir: None,
         appimage: None,
+        windows_nsis: true,
     }
 }
 
@@ -485,6 +500,7 @@ fn windows_installer_is_started_passively_after_verification() {
         exe: PathBuf::from("C:/app.exe"),
         appdir: None,
         appimage: None,
+        windows_nsis: true,
     };
     let spawner = RecSpawner::default();
     let (u, _) = updater(&keys, env, m, exe.to_vec(), spawner.clone());
@@ -517,6 +533,7 @@ fn windows_installer_is_not_started_for_a_bad_signature() {
         exe: PathBuf::from("C:/app.exe"),
         appdir: None,
         appimage: None,
+        windows_nsis: true,
     };
     let spawner = RecSpawner::default();
     let (u, _) = updater(&trusted, env, m, exe.to_vec(), spawner.clone());
@@ -536,4 +553,201 @@ fn production_pins_match_tauri_conf() {
     let updater = &conf["plugins"]["updater"];
     assert_eq!(updater["pubkey"], PRODUCTION_PUBKEY);
     assert_eq!(updater["endpoints"][0], CHANNEL_MANIFEST_URL);
+}
+
+fn link_archive(entries: &[(&str, tar::EntryType, &str)]) -> Vec<u8> {
+    let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut tar = tar::Builder::new(gz);
+    for (path, kind, target) in entries {
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(*kind);
+        h.set_size(0);
+        h.set_mode(0o755);
+        h.set_path(path).unwrap();
+        if !target.is_empty() {
+            h.set_link_name(target).unwrap();
+        }
+        h.set_cksum();
+        tar.append(&h, std::io::empty()).unwrap();
+    }
+    tar.into_inner().unwrap().finish().unwrap()
+}
+
+fn macos_install(
+    payload: Vec<u8>,
+) -> (
+    tempfile::TempDir,
+    PathBuf,
+    Result<InstallOutcome, UpdateError>,
+) {
+    let keys = Keys::new();
+    let (dir, bundle) = setup_bundle();
+    let m = manifest(
+        "0.29.0",
+        "darwin-aarch64-app",
+        keys.sign(&payload, "0.29.0"),
+    );
+    let (u, _) = updater(&keys, mac_env(&bundle), m, payload, RecSpawner::default());
+    let r = u
+        .check("0.28.0")
+        .unwrap()
+        .unwrap()
+        .download_and_install(|_, _| {});
+    (dir, bundle, r)
+}
+
+#[test]
+fn macos_symlink_entries_are_rejected_even_when_a_file_follows_them() {
+    use tar::EntryType::{Directory, Regular, Symlink};
+    let outside = tempfile::tempdir().unwrap();
+    let payload = link_archive(&[
+        ("Explorer.app/", Directory, ""),
+        (
+            "Explorer.app/Contents",
+            Symlink,
+            outside.path().to_str().unwrap(),
+        ),
+        ("Explorer.app/Contents/pwned", Regular, ""),
+    ]);
+    let (dir, bundle, r) = macos_install(payload);
+    assert!(matches!(r, Err(UpdateError::InvalidPayload(_))), "{r:?}");
+    assert!(
+        dir_entries(outside.path()).is_empty(),
+        "nothing written through the link"
+    );
+    assert_eq!(fs::read(bundle.join("Contents/MacOS/app")).unwrap(), b"old");
+    assert_eq!(dir_entries(dir.path()), vec!["Explorer.app"]);
+}
+
+#[test]
+fn macos_hardlink_entries_are_rejected() {
+    use tar::EntryType::{Link, Regular};
+    let payload = link_archive(&[
+        ("Explorer.app/a", Regular, ""),
+        ("Explorer.app/b", Link, "/etc/passwd"),
+    ]);
+    let (dir, bundle, r) = macos_install(payload);
+    assert!(matches!(r, Err(UpdateError::InvalidPayload(_))), "{r:?}");
+    assert_eq!(fs::read(bundle.join("Contents/MacOS/app")).unwrap(), b"old");
+    assert_eq!(dir_entries(dir.path()), vec!["Explorer.app"]);
+}
+
+#[test]
+fn decompressed_archive_beyond_the_cap_is_rejected() {
+    let big = vec![0u8; 1 << 20]; // compresses to ~1 KiB
+    let payload = app_archive(&[("Explorer.app/Contents/big", &big)]);
+    let dest = tempfile::tempdir().unwrap();
+    let r = install::extract_bundle(&payload, dest.path(), 64 * 1024);
+    assert!(matches!(r, Err(UpdateError::Archive(_))), "{r:?}");
+    // The same archive passes under a larger cap.
+    let ok = tempfile::tempdir().unwrap();
+    install::extract_bundle(&payload, ok.path(), 4 << 20).unwrap();
+}
+
+#[test]
+fn macos_bundle_is_the_outermost_app_ancestor() {
+    let mut env = mac_env(Path::new("/Applications/Outer.app"));
+    env.exe =
+        PathBuf::from("/Applications/Outer.app/Contents/Frameworks/Helper.app/Contents/MacOS/h");
+    match env.plan().unwrap() {
+        Plan::MacApp(b) => assert_eq!(b, Path::new("/Applications/Outer.app")),
+        _ => panic!("expected a bundle plan"),
+    }
+}
+
+#[test]
+fn download_reader_enforces_the_cap_and_the_declared_length() {
+    let body = vec![7u8; 1000];
+    let mut seen = Vec::new();
+    let ok = read_capped(&body[..], Some(1000), 2000, &mut |n, t| seen.push((n, t))).unwrap();
+    assert_eq!(ok, body);
+    assert_eq!(seen.last(), Some(&(1000, Some(1000))));
+    // Declared over the cap: refused before reading.
+    let r = read_capped(&body[..], Some(5000), 2000, &mut |_, _| {});
+    assert!(matches!(r, Err(UpdateError::Network(m)) if m.contains("too large")));
+    // Undeclared body that outgrows the cap.
+    let r = read_capped(&body[..], None, 999, &mut |_, _| {});
+    assert!(matches!(r, Err(UpdateError::Network(m)) if m.contains("too large")));
+    // Body shorter than declared.
+    let r = read_capped(&body[..900], Some(1000), 2000, &mut |_, _| {});
+    assert!(matches!(r, Err(UpdateError::Network(m)) if m.contains("truncated")));
+}
+
+#[test]
+fn unversioned_signature_is_accepted_by_default_and_refused_when_required() {
+    let keys = Keys::new();
+    let unversioned = keys.sign_with(NEW, "timestamp:1\tfile:app");
+    let run = |require| {
+        let (dir, image) = setup_appimage();
+        let m = manifest("0.29.0", "linux-x86_64-appimage", unversioned.clone());
+        let (u, _) = updater_with(
+            &keys,
+            linux_env(dir.path(), true),
+            m,
+            NEW.to_vec(),
+            Box::new(RecSpawner::default()),
+            require,
+        );
+        let r = u
+            .check("0.28.0")
+            .unwrap()
+            .unwrap()
+            .download_and_install(|_, _| {});
+        (dir, image, r)
+    };
+    let (_dir, image, r) = run(false);
+    assert!(r.is_ok());
+    assert_eq!(fs::read(image).unwrap(), NEW);
+    let (dir, image, r) = run(true);
+    assert!(matches!(r, Err(UpdateError::Signature(_))), "{r:?}");
+    assert_untouched(dir.path(), &image);
+}
+
+#[test]
+fn windows_non_nsis_install_is_left_to_its_owner_without_downloading() {
+    let keys = Keys::new();
+    let m = manifest("0.29.0", "windows-x86_64-msi", keys.sign(b"MZ", "0.29.0"));
+    let env = Env {
+        os: Os::Windows,
+        arch: "x86_64".into(),
+        exe: PathBuf::from("C:/app.exe"),
+        appdir: None,
+        appimage: None,
+        windows_nsis: false,
+    };
+    let spawner = RecSpawner::default();
+    let (u, downloads) = updater(&keys, env, m, b"MZ".to_vec(), spawner.clone());
+    let r = u
+        .check("0.28.0")
+        .unwrap()
+        .unwrap()
+        .download_and_install(|_, _| {})
+        .unwrap();
+    assert_eq!(r, InstallOutcome::ManagedExternally);
+    assert_eq!(downloads.load(Ordering::SeqCst), 0);
+    assert!(spawner.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn failed_installer_launch_removes_the_staged_installer() {
+    struct Failing(Arc<Mutex<Option<PathBuf>>>);
+    impl Spawner for Failing {
+        fn spawn(&self, program: &Path, _: &[&str]) -> std::io::Result<()> {
+            *self.0.lock().unwrap() = Some(program.to_path_buf());
+            Err(std::io::Error::other("UAC declined"))
+        }
+    }
+    let seen = Arc::new(Mutex::new(None));
+    let r = install::install_nsis(b"MZ-installer", "9.9.9", &Failing(seen.clone()));
+    assert!(matches!(r, Err(UpdateError::Io(_))), "{r:?}");
+    let program = seen.lock().unwrap().clone().unwrap();
+    assert!(!program.exists());
+    assert!(!program.parent().unwrap().exists());
+}
+
+#[test]
+fn installer_launch_requires_the_caller_to_exit() {
+    assert!(InstallOutcome::InstallerLaunched.requires_exit());
+    assert!(!InstallOutcome::ManagedExternally.requires_exit());
+    assert!(!InstallOutcome::Replaced(PathBuf::new()).requires_exit());
 }

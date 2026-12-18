@@ -10,6 +10,15 @@
 //! verify the signature over the downloaded bytes, and only then write
 //! anything. Any failure aborts; there is no unverified fallback.
 //!
+//! Rollback: the manifest is not signed, only the payload is. A signature
+//! that names its version (`version:` in the trusted comment) pins the payload
+//! to the announced version, which stops a tampered manifest pairing a new
+//! version with an older release. The tauri-cli that signs our releases
+//! (2.10.1) writes only `timestamp:` and `file:`, so `require_signed_version`
+//! defaults to false, as in the plugin; until releases are signed with a
+//! version, an attacker who controls the manifest can offer an older, validly
+//! signed release (a downgrade, never an unsigned payload).
+//!
 //! Seams: `Transport` (network), `Spawner` (installer process), `Env` (OS,
 //! executable and `$APPIMAGE` locations). The filesystem target is the path
 //! `Env` names, so tests install into temp dirs.
@@ -30,7 +39,9 @@ use std::time::Duration;
 pub const PRODUCTION_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDEwOERFQ0RCMDdBRDlDNUQKUldSZG5LMEgyK3lORUhwM2RNTGFYZVZyRTRWMEJyU2FLN2E2QkJrTFlTWWdEd3Vhdk5aOUxHb24K";
 
 /// An AppImage is over 100 MB; nothing legitimate approaches this.
-const MAX_DOWNLOAD_BYTES: u64 = 1 << 30;
+const MAX_DOWNLOAD_BYTES: u64 = 512 << 20;
+/// Decompressed size cap for the macOS bundle archive (a gzip bomb guard).
+const MAX_EXTRACTED_BYTES: u64 = 2 << 30;
 
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
@@ -58,11 +69,21 @@ pub enum InstallOutcome {
     /// The AppImage or `.app` at this path now holds the new version; the
     /// caller relaunches it.
     Replaced(PathBuf),
-    /// Windows: the passive installer was started; the caller must exit now.
+    /// Windows: the passive installer was started. The caller MUST exit the
+    /// process immediately (`requires_exit`) so the installer can replace the
+    /// running files; nothing has been replaced yet.
     InstallerLaunched,
-    /// A deb/rpm/pacman install: the package manager owns the files, so
-    /// nothing was downloaded or written.
-    UsePackageManager,
+    /// Not self-updatable: a Linux deb/rpm/pacman install or a Windows MSI /
+    /// portable install. The system owns the files, so nothing was
+    /// downloaded or written; tell the user to update that way.
+    ManagedExternally,
+}
+
+impl InstallOutcome {
+    /// True when the caller must exit now (see `InstallerLaunched`).
+    pub fn requires_exit(&self) -> bool {
+        matches!(self, Self::InstallerLaunched)
+    }
 }
 
 /// Network seam.
@@ -102,26 +123,44 @@ impl Transport for UreqTransport {
             .call()
             .map_err(net)?;
         let total = response.body().content_length();
-        let mut reader = response
+        let reader = response
             .into_body()
             .into_with_config()
             .limit(MAX_DOWNLOAD_BYTES)
             .reader();
-        let mut bytes = Vec::new();
-        let mut chunk = [0u8; 64 * 1024];
-        loop {
-            let n = reader.read(&mut chunk)?;
-            if n == 0 {
-                break;
-            }
-            bytes.extend_from_slice(&chunk[..n]);
-            progress(bytes.len() as u64, total);
-        }
-        if total.is_some_and(|t| t != bytes.len() as u64) {
-            return Err(UpdateError::Network("the download was truncated".into()));
-        }
-        Ok(bytes)
+        read_capped(reader, total, MAX_DOWNLOAD_BYTES, progress)
     }
+}
+
+/// Read a whole body of at most `cap` bytes. A declared length over the cap
+/// is refused before reading, the buffer is reserved from it (no regrowth
+/// doubling), and a body that ends short of it is a truncated download.
+fn read_capped(
+    mut reader: impl Read,
+    declared: Option<u64>,
+    cap: u64,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<Vec<u8>, UpdateError> {
+    if declared.is_some_and(|d| d > cap) {
+        return Err(UpdateError::Network("the download is too large".into()));
+    }
+    let mut bytes = Vec::with_capacity(declared.unwrap_or(0) as usize);
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        if bytes.len() as u64 + n as u64 > cap {
+            return Err(UpdateError::Network("the download is too large".into()));
+        }
+        bytes.extend_from_slice(&chunk[..n]);
+        progress(bytes.len() as u64, declared);
+    }
+    if declared.is_some_and(|d| d != bytes.len() as u64) {
+        return Err(UpdateError::Network("the download was truncated".into()));
+    }
+    Ok(bytes)
 }
 
 /// Where and what this process is.
@@ -134,6 +173,9 @@ pub struct Env {
     /// `$APPDIR` / `$APPIMAGE`, set by the AppImage runtime.
     pub appdir: Option<PathBuf>,
     pub appimage: Option<PathBuf>,
+    /// Windows: installed by the NSIS installer (its `uninstall.exe` sits
+    /// beside the exe). MSI and portable installs are not self-updated.
+    pub windows_nsis: bool,
 }
 
 impl Env {
@@ -143,6 +185,7 @@ impl Env {
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
         };
+        let exe = std::env::current_exe()?;
         Ok(Self {
             os: Os::current(),
             arch: match std::env::consts::ARCH {
@@ -151,7 +194,10 @@ impl Env {
                 other => other,
             }
             .to_string(),
-            exe: std::env::current_exe()?,
+            windows_nsis: exe
+                .parent()
+                .is_some_and(|dir| dir.join("uninstall.exe").is_file()),
+            exe,
             appdir: var("APPDIR"),
             appimage: var("APPIMAGE"),
         })
@@ -166,7 +212,7 @@ impl Env {
                 (Some(dir), Some(image)) if image.is_absolute() && self.exe.starts_with(dir) => {
                     Plan::AppImage(image.clone())
                 }
-                _ => Plan::PackageManager,
+                _ => Plan::External,
             }),
             Os::Mac => {
                 if !crate::update_check::eligibility::is_installed_macos_app(&self.exe) {
@@ -177,11 +223,13 @@ impl Env {
                 let bundle = self
                     .exe
                     .ancestors()
-                    .find(|p| p.extension().is_some_and(|e| e == "app"))
+                    .filter(|p| p.extension().is_some_and(|e| e == "app"))
+                    .last()
                     .ok_or_else(|| UpdateError::Unsupported("no .app bundle found".into()))?;
                 Ok(Plan::MacApp(bundle.to_path_buf()))
             }
-            Os::Windows => Ok(Plan::Nsis),
+            Os::Windows if self.windows_nsis => Ok(Plan::Nsis),
+            Os::Windows => Ok(Plan::External),
             Os::Other => Err(UpdateError::Unsupported("this OS".into())),
         }
     }
@@ -191,23 +239,26 @@ enum Plan {
     AppImage(PathBuf),
     MacApp(PathBuf),
     Nsis,
-    PackageManager,
+    External,
 }
 
 impl Plan {
     /// Manifest keys to try, most specific first (the plugin's order).
     fn keys(&self, env: &Env) -> Vec<String> {
-        let (os, bundle) = match self {
-            Plan::AppImage(_) => ("linux", Some("appimage")),
-            Plan::PackageManager => ("linux", None),
-            Plan::MacApp(_) => ("darwin", Some("app")),
-            Plan::Nsis => ("windows", Some("nsis")),
+        let (os, bundles): (&str, &[&str]) = match self {
+            Plan::AppImage(_) => ("linux", &["appimage"]),
+            Plan::MacApp(_) => ("darwin", &["app"]),
+            Plan::Nsis => ("windows", &["nsis"]),
+            // Only existence matters: any newer entry means "update it the
+            // way you installed it". The manifest publishes `-deb`/`-rpm`.
+            Plan::External if env.os == Os::Windows => ("windows", &["nsis", "msi"]),
+            Plan::External => ("linux", &["appimage", "deb", "rpm"]),
         };
         let base = format!("{os}-{}", env.arch);
-        bundle
+        bundles
+            .iter()
             .map(|b| format!("{base}-{b}"))
-            .into_iter()
-            .chain([base])
+            .chain([base.clone()])
             .collect()
     }
 }
@@ -324,8 +375,8 @@ impl Update {
         mut progress: impl FnMut(u64, Option<u64>),
     ) -> Result<InstallOutcome, UpdateError> {
         let inner = &self.updater.0;
-        if matches!(self.plan, Plan::PackageManager) {
-            return Ok(InstallOutcome::UsePackageManager);
+        if matches!(self.plan, Plan::External) {
+            return Ok(InstallOutcome::ManagedExternally);
         }
         let bytes = inner.transport.download(&self.url, &mut progress)?;
         verify::verify(
@@ -339,7 +390,7 @@ impl Update {
             Plan::AppImage(path) => install::install_appimage(path, &bytes),
             Plan::MacApp(bundle) => install::install_app_bundle(bundle, &bytes),
             Plan::Nsis => install::install_nsis(&bytes, &self.version, &*inner.spawner),
-            Plan::PackageManager => Ok(InstallOutcome::UsePackageManager),
+            Plan::External => Ok(InstallOutcome::ManagedExternally),
         }
     }
 }

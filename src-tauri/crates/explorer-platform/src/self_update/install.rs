@@ -3,9 +3,9 @@
 //! `verify` has accepted the bytes. Paths and the process spawn are
 //! injected, so every OS's steps run (against temp dirs) on any host.
 
-use super::{InstallOutcome, UpdateError};
+use super::{InstallOutcome, UpdateError, MAX_EXTRACTED_BYTES};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 /// Starts the Windows installer. Injected so tests never run one.
@@ -16,6 +16,28 @@ pub trait Spawner: Send + Sync {
 pub struct ProcessSpawner;
 
 impl Spawner for ProcessSpawner {
+    /// Windows: `ShellExecuteW` "open", as `tauri-plugin-updater` does, so
+    /// the installer can raise a UAC prompt; arguments are space-joined.
+    #[cfg(windows)]
+    fn spawn(&self, program: &Path, args: &[&str]) -> std::io::Result<()> {
+        use windows::core::{w, HSTRING};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOW;
+        let file = HSTRING::from(program.as_os_str());
+        let parameters = HSTRING::from(args.join(" "));
+        // SAFETY: the HSTRINGs outlive the call; null window and directory.
+        let result = unsafe { ShellExecuteW(None, w!("open"), &file, &parameters, None, SW_SHOW) };
+        // Values up to 32 are error codes.
+        if result.0 as isize <= 32 {
+            return Err(std::io::Error::other(format!(
+                "ShellExecuteW failed with code {}",
+                result.0 as isize
+            )));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
     fn spawn(&self, program: &Path, args: &[&str]) -> std::io::Result<()> {
         // The installer outlives this process; the child is not waited on.
         std::process::Command::new(program)
@@ -65,7 +87,7 @@ pub fn install_app_bundle(bundle: &Path, bytes: &[u8]) -> Result<InstallOutcome,
     let backup = tempfile::Builder::new()
         .prefix(".tauri_current_app")
         .tempdir_in(parent)?;
-    extract_bundle(bytes, staged.path())?;
+    extract_bundle(bytes, staged.path(), MAX_EXTRACTED_BYTES)?;
     // tempfile makes the root 0700, which would stop other users launching it.
     #[cfg(unix)]
     {
@@ -82,15 +104,25 @@ pub fn install_app_bundle(bundle: &Path, bytes: &[u8]) -> Result<InstallOutcome,
 }
 
 /// Unpack a gzip tar whose single top-level directory is the bundle, dropping
-/// that directory's name (as the plugin does). Entries may not leave `dest`.
-fn extract_bundle(bytes: &[u8], dest: &Path) -> Result<(), UpdateError> {
+/// that directory's name (as the plugin does). Only regular files and
+/// directories are extracted: a link entry could redirect later entries (or
+/// resolve a hardlink target) outside `dest`, and the app's bundle holds none
+/// (`tauri.conf.json` bundles no frameworks). Entry paths may not leave
+/// `dest`, and the decompressed stream is capped at `max_bytes`.
+pub(super) fn extract_bundle(bytes: &[u8], dest: &Path, max_bytes: u64) -> Result<(), UpdateError> {
     if !bytes.starts_with(&[0x1f, 0x8b]) {
         return Err(UpdateError::InvalidPayload("not a gzip archive"));
     }
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes).take(max_bytes));
     let mut any = false;
     for entry in archive.entries().map_err(archive_err)? {
         let mut entry = entry.map_err(archive_err)?;
+        let kind = entry.header().entry_type();
+        if !kind.is_file() && !kind.is_dir() {
+            return Err(UpdateError::InvalidPayload(
+                "archive holds an entry that is neither a file nor a directory",
+            ));
+        }
         let path = entry.path().map_err(archive_err)?.into_owned();
         let mut inner = PathBuf::new();
         for part in path.components().skip(1) {
@@ -164,8 +196,9 @@ fn replace(target: &Path, staged: &Path, backup: &Path) -> Result<(), UpdateErro
 
 /// Windows NSIS: write the installer to a temp dir and start it in passive
 /// mode (`/P`, `tauri.conf.json` `windows.installMode`) as an update (`/UPDATE`)
-/// that restarts the app (`/R`). The caller then exits so the installer can
-/// replace the running files.
+/// that restarts the app (`/R`). On success the caller MUST exit at once so
+/// the installer can replace the running files (`InstallerLaunched`); the
+/// temp dir is then left for the installer. A failed launch removes it.
 pub fn install_nsis(
     bytes: &[u8],
     version: &str,
@@ -176,13 +209,13 @@ pub fn install_nsis(
     }
     let dir = tempfile::Builder::new()
         .prefix(&format!("tauri-explorer-{version}-updater-"))
-        .tempdir()?
-        .keep();
-    let installer = dir.join("tauri-explorer-setup.exe");
+        .tempdir()?;
+    let installer = dir.path().join("tauri-explorer-setup.exe");
     let mut file = fs::File::create(&installer)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
     spawner.spawn(&installer, &["/P", "/UPDATE", "/R"])?;
+    let _installer_dir = dir.keep();
     Ok(InstallOutcome::InstallerLaunched)
 }

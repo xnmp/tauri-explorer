@@ -39,9 +39,22 @@ pub struct UpdateOffer {
     pub ready: bool,
 }
 
-#[derive(Deserialize)]
-struct ChannelManifest {
-    version: String,
+/// The signed updater manifest (`latest-alpha.json`, Tauri's static format).
+/// The notice reads only `version`; `self_update` reads the platform entries.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChannelManifest {
+    pub version: String,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub platforms: std::collections::HashMap<String, PlatformEntry>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PlatformEntry {
+    pub url: String,
+    /// Base64 of the minisign signature file.
+    pub signature: String,
 }
 
 /// The notice for the channel's `version`, if it was released after
@@ -49,12 +62,7 @@ struct ChannelManifest {
 /// anything but a plain SemVer string is rejected.
 fn channel_notice(version: &str, current: &str) -> Result<Option<UpdateOffer>, AppError> {
     let version = version.trim_start_matches('v');
-    let plain = !version.is_empty()
-        && version.starts_with(|c: char| c.is_ascii_digit())
-        && version
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
-    if !plain {
+    if !is_plain_version(version) {
         return Err(AppError::Other(format!(
             "Update channel reported an invalid version: {version:?}"
         )));
@@ -64,6 +72,15 @@ fn channel_notice(version: &str, current: &str) -> Result<Option<UpdateOffer>, A
         url: format!("{RELEASE_TAG_URL}{version}"),
         ready: false,
     }))
+}
+
+/// A plain SemVer-shaped string: safe in a URL or a file name.
+pub fn is_plain_version(version: &str) -> bool {
+    !version.is_empty()
+        && version.starts_with(|c: char| c.is_ascii_digit())
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
 }
 
 /// True only for URLs on github.com itself (the release page we may open in
@@ -86,7 +103,7 @@ pub async fn latest_release_notice(
     .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
 }
 
-fn fetch_manifest(agent: &ureq::Agent, url: &str) -> Result<ChannelManifest, AppError> {
+pub(crate) fn fetch_manifest(agent: &ureq::Agent, url: &str) -> Result<ChannelManifest, AppError> {
     agent
         .get(url)
         .header("User-Agent", "tauri-explorer-update-check")

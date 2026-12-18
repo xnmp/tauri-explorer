@@ -66,6 +66,8 @@ struct Options {
     crash_dir: Option<PathBuf>,
     draft_file: Option<PathBuf>,
     window: (f32, f32),
+    /// Extra files in the opened folder, so rows fill a short window.
+    files: usize,
 }
 
 impl Default for Options {
@@ -78,6 +80,7 @@ impl Default for Options {
             crash_dir: None,
             draft_file: None,
             window: (1200., 900.),
+            files: 0,
         }
     }
 }
@@ -90,6 +93,9 @@ fn fixture_with(cx: &mut TestAppContext, options: Options) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
     fs::write(root.join("notes.txt"), "notes").unwrap();
+    for i in 0..options.files {
+        fs::write(root.join(format!("file-{i:02}.txt")), "x").unwrap();
+    }
     let start = explorer_gpui::domain::wire::to_wire(&root);
     let relay = Rc::new(Relay::default());
     *relay.reply.borrow_mut() = Some(Reply::Issue(5470));
@@ -941,6 +947,190 @@ fn the_crash_banner_reports_through_report_issue(cx: &mut TestAppContext) {
     );
 }
 
+/// Waits for the crash banner the launch offers.
+fn await_banner(cx: &mut TestAppContext, fx: &Fixture) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while cx
+        .update_window(fx.handle, |_, w, _| w.try_find("crash-notice").is_none())
+        .unwrap()
+    {
+        assert!(std::time::Instant::now() < deadline, "no banner");
+        std::thread::sleep(Duration::from_millis(10));
+        settle(cx, fx);
+    }
+}
+
+fn banner_shown(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    cx.update_window(fx.handle, |_, w, _| w.try_find("crash-notice").is_some())
+        .unwrap()
+}
+
+/// `crash-notice.spec.ts` (#1686): an unclean exit is offered once, worded
+/// as "did not exit cleanly" (not a crash), and Report… attaches it with the
+/// previous session's errors as an opt-in section that is sent verbatim
+/// only once ticked.
+#[gpui_kit::test]
+fn an_unclean_exit_is_offered_once_with_the_previous_sessions_errors_opt_in(
+    cx: &mut TestAppContext,
+) {
+    let crashes = tempfile::tempdir().unwrap();
+    let dir = crashes.path().to_path_buf();
+    let report =
+        explorer_platform::crash_report::unclean_exit_report("0", "os: test", 1_700_000_500, 1);
+    explorer_platform::crash_report::publish_report(&dir, 1_700_000_500, report.as_bytes())
+        .unwrap();
+    let previous = "Previous session:\n[ERROR] web process terminated: crashed";
+    let options = |dir: PathBuf| Options {
+        crash_dir: Some(dir),
+        errors: previous.into(),
+        window: (1200., 1500.),
+        ..Default::default()
+    };
+    let fx = fixture_with(cx, options(dir.clone()));
+    await_banner(cx, &fx);
+    let shown = texts(cx, &fx);
+    assert!(shown
+        .iter()
+        .any(|t| t.contains("did not exit cleanly last time")));
+    assert!(shown.iter().any(|t| t.contains("crash-1700000500.txt")));
+    assert!(shown
+        .iter()
+        .any(|t| t.contains("nothing was sent anywhere")));
+    assert!(!shown.iter().any(|t| t.contains("crashed")), "{shown:?}");
+
+    click(cx, &fx, "crash-report");
+    assert_eq!(
+        values(cx, &fx).0,
+        "Crash: Tauri Explorer did not exit cleanly"
+    );
+    let shown = texts(cx, &fx);
+    assert!(shown.contains(&"Include the crash report".to_string()));
+    assert!(shown.contains(&"Include recent errors".to_string()));
+    click(cx, &fx, "report-section-recent-errors-show");
+    assert!(texts(cx, &fx)
+        .iter()
+        .any(|t| t.contains("web process terminated: crashed")));
+    click(cx, &fx, "report-include-recent-errors");
+    keys(cx, &fx, "ctrl-enter");
+    let diagnostics = sent(&fx)[0].diagnostics.clone().unwrap();
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    assert!(diagnostics[0].text.contains("source: unclean exit"));
+    assert_eq!(diagnostics[1].text, previous);
+
+    // Offered once: the next launch is quiet.
+    let again = fixture_with(cx, options(dir));
+    std::thread::sleep(Duration::from_millis(200));
+    settle(cx, &again);
+    assert!(!banner_shown(cx, &again));
+}
+
+/// `crash-notice.spec.ts` (#1684): a crash that does not fit beside a long
+/// description is left out of the report, and stays saved: the next report
+/// offers it again.
+#[gpui_kit::test]
+fn a_crash_too_large_for_the_description_is_kept_for_the_next_report(cx: &mut TestAppContext) {
+    let crashes = tempfile::tempdir().unwrap();
+    let dir = crashes.path().to_path_buf();
+    let report = explorer_gpui::model::crash::panic_report(
+        "0",
+        "os: test",
+        1,
+        "boom",
+        "a:1:1",
+        &"frame\n".repeat(400),
+    );
+    explorer_platform::crash_report::publish_report(&dir, 1, report.as_bytes()).unwrap();
+    let fx = fixture_with(
+        cx,
+        Options {
+            crash_dir: Some(dir),
+            window: (1200., 1500.),
+            ..Default::default()
+        },
+    );
+    await_banner(cx, &fx);
+    click(cx, &fx, "crash-report");
+    assert!(texts(cx, &fx).contains(&"Include the crash report".to_string()));
+
+    fill(cx, &fx, Field::Description, &"x".repeat(7700));
+    let shown = texts(cx, &fx);
+    assert!(shown
+        .iter()
+        .any(|t| t.contains("does not fit alongside this description")));
+    assert!(!shown.contains(&"Include the crash report".to_string()));
+    keys(cx, &fx, "ctrl-enter");
+    assert!(sent(&fx)[0].diagnostics.is_none(), "the crash was not sent");
+
+    open(cx, &fx);
+    assert!(
+        texts(cx, &fx).contains(&"Include the crash report".to_string()),
+        "never shown, so not consumed"
+    );
+}
+
+/// `report-fallback-opacity.spec.ts` (#555): the fallback toast stays solid
+/// over a selected row in a short window: whatever is painted at the toast
+/// is its own opaque fill, never the selection or metadata behind it.
+#[gpui_kit::test]
+fn the_report_fallback_toast_is_opaque_over_selected_rows(cx: &mut TestAppContext) {
+    use common::paint::{f32_bounds, paint_at, painted_quads, pixels, same, Paint};
+    let fx = fixture_with(
+        cx,
+        Options {
+            window: (1200., 420.),
+            files: 30,
+            ..Default::default()
+        },
+    );
+    keys(cx, &fx, "ctrl-a");
+    fail_with(&fx, "network_unreachable");
+    open(cx, &fx);
+    fill(cx, &fx, Field::Title, "Opaque fallback toast");
+    keys(cx, &fx, "ctrl-enter");
+    assert!(has_toast(
+        cx,
+        &fx,
+        ToastKind::Error,
+        "nothing was sent. Opening GitHub instead"
+    ));
+    let toast = cx
+        .update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.find("toasts").bounds()
+        })
+        .unwrap();
+    let toast = f32_bounds(toast);
+    let (quads, scale) = painted_quads(cx, fx.handle);
+    // The inner third keeps clear of the pill's rounded ends and border.
+    let core = gpui_kit::Bounds::new(
+        gpui_kit::point(
+            toast.left() + toast.size.width / 3.,
+            toast.top() + toast.size.height / 3.,
+        ),
+        gpui_kit::size(toast.size.width / 3., toast.size.height / 3.),
+    );
+    let (mut covered, mut contrast) = (0, 0);
+    for p in pixels(core) {
+        let mut stack = quads.iter().rev().filter_map(|q| paint_at(q, scale, p));
+        let Some(Paint::Solid(top)) = stack.next() else {
+            panic!("nothing solid painted at the toast {p:?}");
+        };
+        assert!(top.a > 0.999, "the toast is translucent at {p:?}: {top:?}");
+        covered += 1;
+        contrast += stack
+            .find_map(|under| match under {
+                Paint::Solid(c) if c.a > 0.5 => Some(c),
+                _ => None,
+            })
+            .is_some_and(|c| !same(c, top)) as usize;
+    }
+    assert!(covered > 0);
+    assert!(
+        contrast > 0,
+        "the rows behind the toast differ from it, or the check is vacuous"
+    );
+}
+
 /// `crash-notice-rejection.spec.ts`: a failure the app recovers from (here
 /// an error toast from a missing folder) records no crash, so the next
 /// launch shows no banner.
@@ -1158,6 +1348,59 @@ fn closing_during_an_attachment_read_keeps_submit_working(cx: &mut TestAppContex
     keys(cx, &fx, "ctrl-enter");
     assert_eq!(sent(&fx).len(), 1);
     assert_eq!(sent(&fx)[0].attachments.clone().unwrap().len(), 1);
+}
+
+/// `user-report-draft-persistence.spec.ts`: selected image reads keep Submit
+/// disabled across closing and reopening. A refused Ctrl+Enter sends
+/// nothing; once the read lands, the image is listed and Submit sends it.
+#[gpui_kit::test]
+fn attachment_reads_keep_submit_disabled_across_close_and_reopen(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let view = open(cx, &fx);
+    fill(cx, &fx, Field::Title, "Report the selected image");
+    let png = write(&fx, "delayed-proof.png", PNG);
+    // Updates flush effects but never run the executor, so the read is
+    // still in flight when the dialog closes and reopens.
+    cx.update_window(fx.handle, |_, w, cx| {
+        view.update(cx, |v, cx| v.add_files(vec![png.clone()], cx));
+        w.press("escape", cx);
+    })
+    .unwrap();
+    let ws = fx.ws.clone();
+    let snapshot = cx
+        .update_window(fx.handle, |_, w, cx| {
+            w.press("alt-i", cx);
+            w.render_frame(cx);
+            let shown: Vec<String> = gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .map(|t| t.text().to_string())
+                .collect();
+            // Submit (Ctrl+Enter) while the read is still running.
+            let Some(Overlay::Report(reopened)) = ws.read(cx).overlay().cloned() else {
+                panic!("Alt+I reopens Report Issue");
+            };
+            reopened.update(cx, |v, cx| v.submit(w, cx));
+            (shown, AppState::get(cx).report.reading())
+        })
+        .unwrap();
+    drop(view);
+    assert!(snapshot.1, "the read outlived the dialog");
+    assert!(
+        snapshot
+            .0
+            .iter()
+            .any(|t| t.starts_with("Reading attachments")),
+        "Submit is disabled while it runs: {:?}",
+        snapshot.0
+    );
+    settle(cx, &fx);
+    assert!(sent(&fx).is_empty(), "Ctrl+Enter was refused mid-read");
+    assert!(dialog(cx, &fx).is_some(), "and the dialog stayed open");
+    assert!(texts(cx, &fx).contains(&"delayed-proof.png".to_string()));
+    keys(cx, &fx, "ctrl-enter");
+    let report = sent(&fx);
+    assert_eq!(report.len(), 1);
+    assert_eq!(report[0].attachments.clone().unwrap().len(), 1);
 }
 
 /// A command refused by an open dialog is not run, so it is not recorded

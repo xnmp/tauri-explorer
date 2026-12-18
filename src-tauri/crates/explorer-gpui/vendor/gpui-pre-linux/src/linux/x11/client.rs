@@ -1771,8 +1771,13 @@ impl X11Client {
             state.xdnd_drag = Some(drag);
             return;
         }
-        if let Some(token) = self.0.borrow_mut().xdnd_timeout.take() {
-            self.0.borrow().loop_handle.remove(token);
+        {
+            // One borrow: a `borrow_mut()` in the `if let` lives through its
+            // body, so a second `borrow()` there panics.
+            let mut state = self.0.borrow_mut();
+            if let Some(token) = state.xdnd_timeout.take() {
+                state.loop_handle.remove(token);
+            }
         }
         if let Some(window) = self.get_window(drag.window) {
             window.handle_input(PlatformInput::FileDrop(FileDropEvent::Ended));

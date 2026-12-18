@@ -236,6 +236,174 @@ fn the_recovery_notice_is_a_tab_stop_that_enter_opens(cx: &mut TestAppContext) {
     );
 }
 
+fn bounds(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Bounds<gpui_kit::Pixels> {
+    let id = id.to_string();
+    cx.update_window(fx.handle, |_, w, _| w.find(id).bounds())
+        .unwrap()
+}
+
+/// Whether the keyboard ring is on the status notice, the sign that focus
+/// returned to it.
+fn notice_ringed(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    cx.update_window(fx.handle, |_, w, _| {
+        w.within("file-recovery-notice")
+            .try_find("control-ring")
+            .is_some()
+    })
+    .unwrap()
+}
+
+/// The recovery dialog holds the window's focus.
+fn dialog_focused(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    use gpui_kit::Focusable as _;
+    cx.update_window(fx.handle, |_, w, cx| {
+        fx._ws.read(cx).overlay().is_some_and(|o| match o {
+            explorer_gpui::ui::workspace::Overlay::Recovery(v) => {
+                v.read(cx).focus_handle(cx).contains_focused(w, cx)
+            }
+            _ => false,
+        })
+    })
+    .unwrap()
+}
+
+/// `file-recovery.spec.ts` "recovery inspection and restore preserve outcome
+/// and keyboard focus at {320, 768, 1024, 1440}px": the dialog stays inside
+/// the window, Restore settles into the restored message, focus stays in the
+/// dialog through Inspect and Restore, and Escape hands it back to the
+/// notice that opened it.
+#[gpui_kit::test]
+fn restore_keeps_focus_and_the_dialog_inside_the_window_at_every_width(cx: &mut TestAppContext) {
+    for width in [320., 768., 1024., 1440.] {
+        let fx = fixture(cx);
+        let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+        vcx.simulate_resize(size(px(width), px(900.)));
+        settle(cx, &fx);
+        // Open it from the keyboard so Escape has a notice to return to.
+        cx.update_window(fx.handle, |_, w, _| w.activate_window())
+            .unwrap();
+        let mut reached = false;
+        for _ in 0..80 {
+            cx.simulate_keystrokes(fx.handle, "shift-tab");
+            settle(cx, &fx);
+            if notice_ringed(cx, &fx) {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "{width}px: Shift+Tab reaches the notice");
+        cx.simulate_keystrokes(fx.handle, "enter");
+        settle(cx, &fx);
+        assert!(shown(cx, &fx, "file-recovery"), "{width}px: opened");
+        assert!(dialog_focused(cx, &fx), "{width}px: focus is in the dialog");
+
+        click(cx, &fx, ("recovery-inspect", 0usize));
+        assert!(dialog_focused(cx, &fx), "{width}px: Inspect keeps focus");
+        click(cx, &fx, ("recovery-restore", 0usize));
+        assert_eq!(
+            fs::read_to_string(&fx.target).unwrap(),
+            "native original payload\n",
+            "{width}px: restored"
+        );
+        assert!(!shown(cx, &fx, ("recovery-restore", 0usize)));
+        assert!(dialog_focused(cx, &fx), "{width}px: Restore keeps focus");
+        let card = bounds(cx, &fx, "file-recovery");
+        assert!(
+            card.left() >= px(0.) && card.right() <= px(width) + px(1.),
+            "{width}px: the dialog {card:?} is inside the window"
+        );
+
+        cx.simulate_keystrokes(fx.handle, "escape");
+        settle(cx, &fx);
+        assert!(!shown(cx, &fx, "file-recovery"), "{width}px: closed");
+        assert!(
+            notice_ringed(cx, &fx),
+            "{width}px: Escape returns focus to the notice that opened it"
+        );
+    }
+}
+
+/// `file-recovery.spec.ts` "a delayed action keeps focus safe and cannot
+/// steal it from a reopened dialog": Restore is clicked, the dialog closed
+/// and reopened before the action finishes; when it does, the reopened
+/// dialog still holds focus and shows the outcome.
+#[gpui_kit::test]
+fn a_delayed_restore_cannot_steal_focus_from_a_reopened_dialog(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    click(cx, &fx, "file-recovery-notice");
+    click(cx, &fx, ("recovery-inspect", 0usize));
+    // Updates flush effects but never run the executor: the restore is
+    // still pending while the dialog closes and reopens.
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click(("recovery-restore", 0usize), cx)
+    })
+    .unwrap();
+    cx.update_window(fx.handle, |_, w, cx| w.press("escape", cx))
+        .unwrap();
+    assert!(!shown(cx, &fx, "file-recovery"), "closed mid-action");
+    cx.update_window(fx.handle, |_, w, cx| w.click("file-recovery-notice", cx))
+        .unwrap();
+    assert!(shown(cx, &fx, "file-recovery"), "reopened mid-action");
+    assert!(dialog_focused(cx, &fx), "the reopened dialog has focus");
+    settle(cx, &fx);
+    assert_eq!(
+        fs::read_to_string(&fx.target).unwrap(),
+        "native original payload\n",
+        "the action finished"
+    );
+    assert!(!shown(cx, &fx, ("recovery-restore", 0usize)));
+    assert!(
+        dialog_focused(cx, &fx),
+        "finishing did not move focus out of the reopened dialog"
+    );
+}
+
+/// `file-recovery.spec.ts` "recovery remains visible and reachable with the
+/// status bar hidden": the notice moves into its own strip under the content
+/// and still opens an inspectable dialog.
+#[gpui_kit::test]
+fn recovery_stays_reachable_with_the_status_bar_hidden(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_status_bar = false));
+    settle(cx, &fx);
+    assert!(!shown(cx, &fx, "status-bar"), "the status bar is hidden");
+    assert!(shown(cx, &fx, "file-recovery-notice"), "the notice remains");
+    let notice = bounds(cx, &fx, "file-recovery-notice");
+    let window = cx
+        .update_window(fx.handle, |_, w, _| w.viewport_size())
+        .unwrap();
+    assert!(
+        notice.bottom() <= window.height && notice.right() <= window.width,
+        "the notice {notice:?} is inside the window {window:?}"
+    );
+    assert!(
+        notice.top() > window.height - px(60.),
+        "the notice sits in a strip at the bottom: {notice:?}"
+    );
+    click(cx, &fx, "file-recovery-notice");
+    assert!(shown(cx, &fx, "file-recovery"));
+    click(cx, &fx, ("recovery-inspect", 0usize));
+    assert!(shown(cx, &fx, ("recovery-restore", 0usize)));
+}
+
+/// `file-recovery.spec.ts` "recovery notice opens actionable inspection from
+/// {details, list, tiles} view".
+#[gpui_kit::test]
+fn the_notice_opens_actionable_inspection_from_every_view_mode(cx: &mut TestAppContext) {
+    for mode in ["details", "list", "tiles"] {
+        let fx = fixture(cx);
+        cx.update(|cx| AppState::update_settings(cx, |s| s.view_mode = mode.into()));
+        settle(cx, &fx);
+        click(cx, &fx, "file-recovery-notice");
+        assert!(shown(cx, &fx, "file-recovery"), "{mode}: opened");
+        click(cx, &fx, ("recovery-inspect", 0usize));
+        assert!(
+            shown(cx, &fx, ("recovery-restore", 0usize)),
+            "{mode}: Restore is offered"
+        );
+    }
+}
+
 /// LN:move-retirement + prereq #8 (`e2e-tauri/specs/move-retirement.spec.ts`):
 /// with `--features durable-recovery`, a cross-volume replacing move publishes
 /// a durable recovery record with two retained roots (parked source + displaced

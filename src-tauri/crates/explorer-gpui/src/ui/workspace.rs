@@ -269,6 +269,9 @@ pub struct WorkspaceView {
     toasts: Toasts,
     /// The crash report the notice banner offers.
     notice: Option<crate::model::crash::Offered>,
+    /// What held focus when File recovery opened: Escape hands it back
+    /// (`FileRecoveryDialog.svelte`).
+    recovery_opener: Option<gpui_kit::WeakFocusHandle>,
     /// The update offer shown by the update notice banner (#185, #1679).
     update_offer: Option<explorer_platform::update_check::UpdateOffer>,
     update_checking: bool,
@@ -483,6 +486,7 @@ impl WorkspaceView {
             caret: caret_picker::CaretPicker::new(cx),
             viewport: window.viewport_size(),
             notice: None,
+            recovery_opener: None,
             update_offer: None,
             update_checking: false,
             update_installing: false,
@@ -2291,6 +2295,9 @@ impl WorkspaceView {
 
     fn open_overlay(&mut self, kind: OverlayKind, window: &mut Window, cx: &mut Context<Self>) {
         let available = self.availability(cx);
+        self.recovery_opener = (kind == OverlayKind::Recovery)
+            .then(|| window.focused(cx).map(|h| h.downgrade()))
+            .flatten();
         let overlay = match kind {
             OverlayKind::Settings => Overlay::Settings(cx.new(|cx| SettingsView::new(window, cx))),
             OverlayKind::Keybindings => {
@@ -2333,8 +2340,12 @@ impl WorkspaceView {
                         window: &mut Window,
                         cx: &mut Context<Self>| {
             this.overlay = None;
+            let opener = this.recovery_opener.take().and_then(|h| h.upgrade());
             match ev {
-                DialogEvent::Close => this.focus_active(window, cx),
+                DialogEvent::Close => match opener {
+                    Some(opener) => opener.focus(window, cx),
+                    None => this.focus_active(window, cx),
+                },
                 DialogEvent::OpenKeybindings => {
                     this.open_overlay(OverlayKind::Keybindings, window, cx)
                 }
@@ -3922,6 +3933,64 @@ impl WorkspaceView {
             .into_any_element()
     }
 
+    /// `FileRecoveryNotice.svelte`: a `<button>` that opens File recovery,
+    /// in the status bar or, with the bar hidden, in its own strip.
+    fn recovery_notice(
+        &self,
+        notice: String,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let el = div()
+            .id("file-recovery-notice")
+            .test_support()
+            .relative()
+            .cursor_pointer()
+            // A <button>: letter-spacing: normal (UA stylesheet).
+            .letter_spacing(theme::FORM_CONTROL_TRACKING)
+            .text_color(tk.c(|t| t.caution))
+            .child(notice.clone().test_text(notice));
+        let stop = keyed::Stop {
+            id: "file-recovery-notice".into(),
+            radius: tk.px(4.),
+            keys: keyed::Keys::Button,
+            click: true,
+        };
+        let open = keyed::press(cx, |this, window, cx| {
+            this.run(CommandId::FileRecovery, window, cx)
+        });
+        keyed::control(el, stop, open, tk, window, cx)
+    }
+
+    /// `.recovery-attention` (`+page.svelte`): with the status bar hidden,
+    /// recovery that needs attention keeps its notice in a right-aligned
+    /// strip under the content, 3px 12px, on the card fill over a hairline.
+    fn render_recovery_attention(
+        &self,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let notice = AppState::get(cx).recovery.notice()?;
+        Some(
+            div()
+                .id("recovery-attention")
+                .test_support()
+                .flex()
+                .flex_none()
+                .justify_end()
+                .px(tk.px(12.))
+                .py(tk.px(3.))
+                .bg(tk.c(|t| t.card_secondary.over(t.background)))
+                .border_t_1()
+                .border_color(tk.c(|t| t.divider.over(t.background)))
+                .text_size(tk.text_px(12.))
+                .child(self.recovery_notice(notice, tk, window, cx))
+                .into_any_element(),
+        )
+    }
+
     fn render_status(
         &self,
         tk: &Tokens,
@@ -3937,7 +4006,6 @@ impl WorkspaceView {
         let selected = selection_summary(&chosen);
         let path = s.path().to_string();
         let recovery = AppState::get(cx).recovery.notice();
-        let caution = tk.c(|t| t.caution);
         let status_mono = lt
             .status_bar
             .mono
@@ -4000,27 +4068,7 @@ impl WorkspaceView {
                     }))
                     // `FileRecoveryNotice.svelte`: a `<button>` that opens
                     // File recovery.
-                    .children(recovery.map(|notice| {
-                        let el = div()
-                            .id("file-recovery-notice")
-                            .test_support()
-                            .relative()
-                            .cursor_pointer()
-                            // A <button>: letter-spacing: normal (UA stylesheet).
-                            .letter_spacing(theme::FORM_CONTROL_TRACKING)
-                            .text_color(caution)
-                            .child(notice.clone().test_text(notice));
-                        let stop = keyed::Stop {
-                            id: "file-recovery-notice".into(),
-                            radius: tk.px(4.),
-                            keys: keyed::Keys::Button,
-                            click: true,
-                        };
-                        let open = keyed::press(cx, |this, window, cx| {
-                            this.run(CommandId::FileRecovery, window, cx)
-                        });
-                        keyed::control(el, stop, open, tk, window, cx)
-                    })),
+                    .children(recovery.map(|notice| self.recovery_notice(notice, tk, window, cx))),
             )
             // The path keeps its tail: it truncates at the start
             // (`direction: rtl` in the WebView).
@@ -4290,9 +4338,11 @@ impl Render for WorkspaceView {
                 .child(columns)
                 .into_any_element()
         });
-        let status = settings
-            .show_status_bar
-            .then(|| self.render_status(&tk, &lt, window, cx));
+        let status = if settings.show_status_bar {
+            Some(self.render_status(&tk, &lt, window, cx))
+        } else {
+            self.render_recovery_attention(&tk, window, cx)
+        };
         let tabs = match self.render_picker_header(&tk, window, cx) {
             Some(header) => Some(header),
             None => self.render_title_bar(&tk, window, cx),

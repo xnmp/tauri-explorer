@@ -170,6 +170,7 @@ fn sync(cx: &mut App) {
             label: column.label.clone(),
             kind: Kind::Column {
                 width: COLUMN_WIDTH,
+                fixed: None,
             },
             handler: Rc::new(|_, _, _| Ok(())),
         });

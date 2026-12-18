@@ -24,6 +24,7 @@ use crate::domain::bookmark_drop::Source;
 use crate::domain::clipboard::{self, Op as ClipOp, PasteSource};
 use crate::domain::commands::CommandId;
 use crate::domain::details_columns::{width_from_key, OptionalColumn, COLUMN_MAX_WIDTH};
+use crate::domain::diagnostics;
 use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow};
 use crate::domain::format::{compact_relative_time, format_size};
@@ -69,6 +70,7 @@ mod spring;
 mod thumbnail;
 mod tile_motion;
 mod tiles;
+mod virtual_folder;
 
 pub use bin::BinAction;
 pub(crate) use bin::TrashDrag;
@@ -243,6 +245,8 @@ pub struct PluginColumn {
     pub key: String,
     pub label: String,
     pub width: f32,
+    /// Cell text the plugin states itself (see `Kind::Column`).
+    pub fixed: Option<crate::domain::contributions::FixedCells>,
 }
 
 impl Column {
@@ -1143,6 +1147,11 @@ impl PaneView {
         }
         let capability = self.wanted_capability(cx);
         self.state.set_capability(capability);
+        if let Some(entries) = crate::domain::virtual_folder::demo_listing(&request.path) {
+            self.lineage_task = None;
+            self.load_virtual(request.ticket, &request.path, entries, cx);
+            return;
+        }
         if trash::is_location(&request.path) {
             self.lineage_task = None;
             self.load_bin(request.ticket, cx);
@@ -1231,9 +1240,28 @@ impl PaneView {
             // (`repoRootCache`); each load re-resolves it, so a watcher
             // reload after `git init` or a removed `.git` updates the tab.
             let root = crate::model::git::scope(&scan_path).map(|s| s.root);
+            // A navigation's request and outcome are logged (L:497); the
+            // watcher's and refresh's re-reads are not navigation.
+            let started = std::time::Instant::now();
+            if !fall_back {
+                log::info!("{}", diagnostics::navigation_requested(&scan_path));
+            }
             let listing = crate::model::pane::read_listing(&scan_path)
                 .map(std::sync::Arc::new)
                 .map_err(load_error);
+            if !fall_back {
+                let elapsed = started.elapsed();
+                match &listing {
+                    Ok(l) => log::info!(
+                        "{}",
+                        diagnostics::navigation_completed(&scan_path, l.len(), elapsed)
+                    ),
+                    Err(e) => log::warn!(
+                        "{}",
+                        diagnostics::navigation_failed(&scan_path, &format!("{e:?}"), elapsed)
+                    ),
+                }
+            }
             // A refresh or history step to a folder that is gone moves to
             // its nearest existing ancestor (A:153); a typed path does not.
             let ancestor = match &listing {
@@ -2847,20 +2875,36 @@ impl PaneView {
     /// registered one, unless the folder is virtual or the Trash (the AI
     /// columns' `applies`: real files and folders only).
     fn offered_plugin_columns(&self, cx: &App) -> Vec<PluginColumn> {
-        if self.state.path().contains("://") || self.in_bin() {
-            return Vec::new();
-        }
+        let barred = self.state.path().contains("://") || self.in_bin();
+        // Early exit: a render asks this for every fixed column.
+        let lists = |f: &crate::domain::contributions::FixedCells| {
+            self.state.listing().is_some_and(|l| {
+                let arena = l.arena();
+                (0..arena.len() as u32)
+                    .filter_map(|i| arena.row(i))
+                    .any(|r| f.applies(&wire::display(&r.name_wire())))
+            })
+        };
         AppState::get(cx)
             .plugins
             .registry
             .columns()
             .into_iter()
-            .filter_map(|c| match c.kind {
-                crate::domain::contributions::Kind::Column { width } => Some(PluginColumn {
-                    key: c.key.clone(),
-                    label: c.label.clone(),
-                    width: width.clamp(PLUGIN_COLUMN_MIN, COLUMN_MAX_WIDTH),
-                }),
+            .filter_map(|c| match &c.kind {
+                crate::domain::contributions::Kind::Column { width, fixed } => {
+                    // A plugin's own cells: offered while a file they apply
+                    // to is listed; the AI columns: real folders only.
+                    let offered = match fixed {
+                        Some(f) => lists(f),
+                        None => !barred,
+                    };
+                    offered.then(|| PluginColumn {
+                        key: c.key.clone(),
+                        label: c.label.clone(),
+                        width: width.clamp(PLUGIN_COLUMN_MIN, COLUMN_MAX_WIDTH),
+                        fixed: fixed.clone(),
+                    })
+                }
                 _ => None,
             })
             .collect()
@@ -5547,7 +5591,12 @@ impl PaneView {
                 ViewRow::LineageGroup { .. } | ViewRow::State { .. } => None,
             })
             .collect();
-        let keys: Vec<String> = ks
+        // A plugin's own cells need no job; the rest are AI columns'.
+        let (own, ai): (Vec<usize>, Vec<usize>) = ks
+            .iter()
+            .copied()
+            .partition(|&k| self.plugin_columns[k].fixed.is_some());
+        let keys: Vec<String> = ai
             .iter()
             .map(|&k| self.plugin_columns[k].key.clone())
             .collect();
@@ -5568,10 +5617,22 @@ impl PaneView {
             listing: &listing,
             window: window.window_handle(),
         };
-        let values = crate::ui::ai::columns::cells(&request, cx);
+        let values = if ai.is_empty() {
+            vec![Vec::new(); rows.len()]
+        } else {
+            crate::ui::ai::columns::cells(&request, cx)
+        };
         rows.iter()
             .zip(values)
-            .map(|(row, values)| (row.path.clone(), ks.iter().copied().zip(values).collect()))
+            .map(|(row, values)| {
+                let mut cells: std::collections::HashMap<usize, Option<String>> =
+                    ai.iter().copied().zip(values).collect();
+                for &k in &own {
+                    let fixed = self.plugin_columns[k].fixed.as_ref();
+                    cells.insert(k, fixed.and_then(|f| f.cell(&row.name).map(str::to_string)));
+                }
+                (row.path.clone(), cells)
+            })
             .collect()
     }
 

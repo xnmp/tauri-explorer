@@ -137,7 +137,13 @@ pub enum Kind {
     MenuAction { group: MenuGroup, applies: Applies },
     /// A Details column (`registerDetailColumns`): its key is the column's
     /// id (settings and width key), its label the header.
-    Column { width: f32 },
+    Column {
+        width: f32,
+        /// Values the plugin states itself, for files with one extension
+        /// (`registerDetailColumns`' `applies` + `resolve`). The column is
+        /// offered only while such a file is listed.
+        fixed: Option<FixedCells>,
+    },
     /// An action in the Details header's column menu
     /// (`registerDetailColumnMenuItem`, #1884), after the column toggles.
     /// With `needs_column` it is disabled until its plugin has a column.
@@ -152,6 +158,27 @@ pub enum Kind {
     /// that wins over every icon pack, and the Type column's text. It runs
     /// nothing.
     FileIcon(FileIcon),
+}
+
+/// A column's own cell text by file name, for files ending in `.extension`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixedCells {
+    pub extension: String,
+    pub cells: Vec<(String, String)>,
+}
+
+impl FixedCells {
+    pub fn applies(&self, name: &str) -> bool {
+        name.rsplit_once('.')
+            .is_some_and(|(_, e)| e.eq_ignore_ascii_case(&self.extension))
+    }
+
+    pub fn cell(&self, name: &str) -> Option<&str> {
+        self.cells
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+    }
 }
 
 /// A validated file-icon contribution (`normalizeFileIcon`).

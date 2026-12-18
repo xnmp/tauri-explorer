@@ -325,6 +325,24 @@ async fn load_audio_cover(subject: &PreviewSubject) -> PreviewContent {
 /// Reads what the preview shows for `subject`. Audio cover art waits on the
 /// platform's ffmpeg, so [`Native`] loads it ([`audio_cover`]), not this.
 pub fn load(subject: &PreviewSubject) -> PreviewContent {
+    let started = std::time::Instant::now();
+    let content = read_content(subject);
+    if let PreviewContent::Error(error) = &content {
+        // L:497: a failed preview leaves path, operation, error and time.
+        log::warn!(
+            "{}",
+            crate::domain::diagnostics::preview_failed(
+                &format!("{:?}", subject.kind()).to_lowercase(),
+                &subject.path,
+                error,
+                started.elapsed(),
+            )
+        );
+    }
+    content
+}
+
+fn read_content(subject: &PreviewSubject) -> PreviewContent {
     let path = wire::native(&subject.path);
     match subject.kind() {
         PreviewKind::Directory => load_folder(&path),

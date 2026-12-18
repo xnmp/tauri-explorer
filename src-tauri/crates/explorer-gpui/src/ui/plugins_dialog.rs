@@ -195,7 +195,8 @@ impl PluginsView {
     /// Install plugin…: the app's own file picker over package files
     /// (`installed.ts`: `pick_file` with `extensions: ["teplugin"]`), then
     /// the shared installer. Returns the picker error when opening the picker
-    /// itself failed so palette invocations can also surface a toast.
+    /// itself failed; the dialog's button shows it in `#package-error`, the
+    /// palette command (outside the dialog) as a toast.
     pub fn install(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<String> {
         if self.busy {
             return None;
@@ -207,11 +208,9 @@ impl PluginsView {
         };
         let picked = match crate::ui::open_file_picker(request, Some(window.bounds()), cx) {
             Ok((picked, _)) => picked,
-            Err(error) => {
-                self.error = Some(error.clone());
-                cx.notify();
-                return Some(error);
-            }
+            // The caller reports it: the dialog's own button in
+            // `#package-error`, the palette command as a toast.
+            Err(error) => return Some(error),
         };
         cx.spawn(async move |this, cx| {
             if let Ok(Some(mut paths)) = picked.await {
@@ -297,7 +296,10 @@ impl PluginsView {
                 .test_support()
                 .unavailable(busy, 0.5)
                 .on_click(cx.listener(|this, _, w, cx| {
-                    this.install(w, cx);
+                    if let Some(error) = this.install(w, cx) {
+                        this.error = Some(error);
+                        cx.notify();
+                    }
                 })),
         )
         .into_any_element()];

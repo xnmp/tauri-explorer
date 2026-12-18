@@ -440,6 +440,21 @@ fn activate_demo(r: &mut Registry<Handler>, owner: &str) {
         Ok(())
     });
     let _ = r.register(command(owner, "plugin.demo.hello", "Demo: Hello", hello));
+    // `ctx.workspace.navigate("demo://")`: the active pane lists the
+    // plugin's fixed tree.
+    let open: Handler = Rc::new(|inv, _, cx| {
+        let ws = inv.workspace.upgrade().ok_or("The window is gone")?;
+        ws.update(cx, |ws, cx| {
+            ws.navigate_active(crate::domain::virtual_folder::DEMO_ROOT, cx)
+        });
+        Ok(())
+    });
+    let _ = r.register(command(
+        owner,
+        "plugin.demo.open",
+        "Demo: Open Virtual Folder",
+        open,
+    ));
     let _ = r.register(command(
         owner,
         "plugin.demo.greet",
@@ -489,6 +504,31 @@ fn activate_demo(r: &mut Registry<Handler>, owner: &str) {
     });
     if let Some(icon) = icon {
         let _ = r.register(file_icon(owner, "demo.recording", icon));
+    }
+    // Its recordings' Matchup and Map columns (`registerDetailColumns`).
+    use crate::domain::virtual_folder::{recording, RECORDING_EXTENSION};
+    let names = ["final-game.demorec", "practice.demorec"];
+    for (key, label, width, pick) in [("matchup", "Matchup", 90.0, 0), ("map", "Map", 160.0, 1)] {
+        let cells = names
+            .iter()
+            .filter_map(|n| {
+                let (matchup, map, _) = recording(n)?;
+                Some((n.to_string(), [matchup, map][pick].to_string()))
+            })
+            .collect();
+        let _ = r.register(Contribution {
+            key: format!("demo.recording-header:{key}"),
+            owner: owner.into(),
+            label: label.into(),
+            kind: Kind::Column {
+                width,
+                fixed: Some(contributions::FixedCells {
+                    extension: RECORDING_EXTENSION.into(),
+                    cells,
+                }),
+            },
+            handler: Rc::new(|_, _, _| Ok(())),
+        });
     }
 }
 

@@ -254,7 +254,7 @@ L:482-adaptive-watcher-refresh-backoff	lesson	#482: adaptive watcher refresh bac
 L:493-macos-context-menu-zoom	lesson	Context-menu coordinates under macOS zoom	CSS zoom fixed-position coordinate conversion	context menu,zoom,macos,position	N/A-WEBVIEW	-	-	themes-zoom
 L:495-preview-image-fit	lesson	Preview image flex sizing (#495)	flex min-height on tall image	image,tall,overflow,preview scroll	N/A-WEBVIEW	-	-	preview
 L:496-terminal-app-keybindings	lesson	#496: Terminal applications own non-core Explorer shortcuts	terminal key ownership allowlist	terminal,shortcut,keys swallowed	RULE	HONOURED-TESTED	-	terminal
-L:497-preview-navigation-diagnostics	lesson	Preview and navigation diagnostics	log failures with path/op/error/elapsed	logging,diagnostics,navigation failure	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
+L:497-preview-navigation-diagnostics	lesson	Preview and navigation diagnostics	log failures with path/op/error/elapsed	logging,diagnostics,navigation failure	RULE	HONOURED-TESTED	-	reports-diagnostics
 L:502-crash-report-popup-opaque	lesson	Issue 502: Keep crash notices readable	translucent token on crash notice	crash notice,unreadable,translucent	N/A-WEBVIEW	-	-	reports-diagnostics
 L:503-hover-feedback-latency	lesson	#503: CSS transition time is hover latency	80-150ms CSS hover transitions	hover,lag,transition,sluggish	N/A-WEBVIEW	-	-	file-list-views
 L:505-git-graph-tab-cache-capacity	lesson	Git graph tab cache capacity	remount reloads graph, cache too small	git graph,tab switch,reload,slow	RULE	HONOURED-TESTED	-	git-graph

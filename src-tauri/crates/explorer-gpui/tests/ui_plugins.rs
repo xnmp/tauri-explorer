@@ -525,3 +525,56 @@ fn shortcut_help_blocks_file_navigation_and_app_shortcuts_until_closed(cx: &mut 
     )));
     input_is_blocked_then_resumes(cx, &fx);
 }
+
+/// The demo's "Open Virtual Folder" lists its fixed tree in the active
+/// pane, and its Matchup and Map columns show the recordings' values for
+/// `.demorec` rows only; none is offered where no recording is listed.
+#[gpui_kit::test]
+fn the_demo_opens_its_virtual_folder_with_recording_columns(cx: &mut TestAppContext) {
+    let fx = notes(cx, Scripted::available());
+    set_enabled(cx, &fx, "demo", true);
+    assert!(
+        fx.ws.read_with(cx, |ws, cx| ws
+            .active_pane()
+            .read(cx)
+            .plugin_columns()
+            .is_empty()),
+        "no recording listed, no column offered"
+    );
+    fx.palette(cx, "Demo: Open Virtual Folder");
+    fx.keys(cx, "enter");
+    let (path, names, columns) = fx.ws.read_with(cx, |ws, cx| {
+        let pane = ws.active_pane().read(cx);
+        let state = &pane.state;
+        (
+            state.path().to_string(),
+            (0..state.len())
+                .map(|i| state.path_at(i))
+                .collect::<Vec<_>>(),
+            pane.plugin_columns()
+                .iter()
+                .map(|c| c.label.clone())
+                .collect::<Vec<_>>(),
+        )
+    });
+    assert_eq!(path, "demo://");
+    assert_eq!(names.len(), 6);
+    assert!(names.contains(&"demo://final-game.demorec".to_string()));
+    let mut columns = columns;
+    columns.sort();
+    assert_eq!(columns, ["Map", "Matchup"]);
+    for (row, cells) in [
+        ("final-game.demorec", ["PvZ", "Fighting Spirit"]),
+        ("practice.demorec", ["TvT", "Circuit Breaker"]),
+    ] {
+        let shown = fx.texts_in(cx, format!("entry-demo://{row}"));
+        for cell in cells {
+            assert!(
+                shown.contains(&cell.to_string()),
+                "{row}: {cell} in {shown:?}"
+            );
+        }
+    }
+    let plain = fx.texts_in(cx, "entry-demo://hello.txt");
+    assert!(!plain.iter().any(|t| t == "PvZ" || t == "TvT"));
+}

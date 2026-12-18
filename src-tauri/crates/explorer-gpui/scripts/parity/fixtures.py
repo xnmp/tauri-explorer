@@ -7,8 +7,10 @@ same entries with the same dates, sizes and git states.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import zlib
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -27,7 +29,17 @@ LONG_NAMES = (
     "An even longer folder name that should be truncated somewhere in every view",
 )
 # Names the leak monitor looks for in window titles (long, distinctive).
-TITLE_MARKERS = [ROOT_NAME, REPO_NAME, IMAGES_NAME, VIDEO_NAME, *LONG_NAMES]
+# The git scenes' repositories (`_make_git_lab`): a hidden folder in the home,
+# beside the fixture root, so no existing scene lists it and `explorer-demo-repo`
+# (and every capture of it) is unchanged. Scenes reach it by a path relative to
+# the fixture root.
+LAB_DIR = ".parity-git-lab"
+LAB_REPO = "explorer-git-lab"  # lanes, merges, 38 references on one commit, a 30-file commit, a stash, SCM changes
+CONFLICT_REPO = "explorer-git-conflict"  # a merge stopped on a conflict
+NET_REPO = "explorer-git-net"  # origin is a local bare remote whose upload-pack never answers
+SYNC_REPO = "explorer-git-sync"  # origin answers; `behind` is behind its upstream
+TITLE_MARKERS = [ROOT_NAME, REPO_NAME, IMAGES_NAME, VIDEO_NAME, *LONG_NAMES,
+                 LAB_REPO, CONFLICT_REPO, NET_REPO, SYNC_REPO]
 
 BASE_MTIME = 1795176000  # 2026-11-20 10:00:00 UTC
 GIT_DATE = "2026-11-18T09:00:00+00:00"
@@ -323,6 +335,10 @@ def build(home: Path) -> Path:
     _fix_mtimes(home)
     # Last: its mtime set, nothing more is written into it.
     (home / READ_ONLY_NAME).chmod(0o555)
+    # After every mtime slot is assigned, so the lab (hidden, outside the
+    # fixture root) shifts no other path's date; the home's own is restored.
+    _make_git_lab(home / LAB_DIR, home)
+    os.utime(home, (BASE_MTIME, BASE_MTIME))
     return root
 
 
@@ -348,3 +364,173 @@ def _fix_mtimes(home: Path) -> None:
         t = VIDEO_MTIME - i * 3600
         os.utime(p, (t, t), follow_symlinks=False)
     os.utime(home, (BASE_MTIME, BASE_MTIME))
+
+
+# ---------------------------------------------------------------------------
+# The git lab: repositories for the graph / SCM / network scenes. No network:
+# every remote is a bare repository on disk, reached over file://.
+# ---------------------------------------------------------------------------
+
+LAB_MANY_FILES = 30  # files in the "Import generated modules" commit
+LAB_MANY_REFS = 14  # local branches on the release commit (plus its tags)
+LAB_MANY_TAGS = 24
+LAB_STASH = "wip: parity stash"
+LAB_CONFLICT_FILE = "settings.conf"
+
+
+class _Git:
+    """One repository with a fixed identity and a clock that moves an hour per
+    git command, so every object id is the same on every machine."""
+
+    def __init__(self, repo: Path, home: Path, start: str = "2026-11-01T09:00:00+00:00") -> None:
+        self.repo = repo
+        self.tick = 0
+        self.start = datetime.fromisoformat(start)
+        self.env = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(home),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_AUTHOR_NAME": "Parity Bot",
+            "GIT_AUTHOR_EMAIL": "parity@example.invalid",
+            "GIT_COMMITTER_NAME": "Parity Bot",
+            "GIT_COMMITTER_EMAIL": "parity@example.invalid",
+            "LANG": "C",
+        }
+
+    def run(self, *args: str, check: bool = True, cwd: Path | None = None) -> str:
+        self.tick += 1
+        when = (self.start + timedelta(hours=self.tick)).isoformat()
+        env = {**self.env, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
+        done = subprocess.run(["git", *args], cwd=cwd or self.repo, env=env, check=check,
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        return done.stdout
+
+    def write(self, rel: str, text: str) -> None:
+        path = self.repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def commit(self, msg: str, files: dict[str, str]) -> None:
+        for rel, text in files.items():
+            self.write(rel, text)
+        self.run("add", "-A")
+        self.run("commit", "-q", "-m", msg)
+
+    def init(self) -> None:
+        self.repo.mkdir(parents=True)
+        self.run("init", "-q", "-b", "main")
+
+
+def _make_git_lab(lab: Path, home: Path) -> None:
+    lab.mkdir()
+    _lab_repo(_Git(lab / LAB_REPO, home))
+    _conflict_repo(_Git(lab / CONFLICT_REPO, home))
+    _remote_repo(lab, home, NET_REPO, hangs=True)
+    _remote_repo(lab, home, SYNC_REPO, hangs=False)
+    os.utime(lab, (BASE_MTIME, BASE_MTIME))
+
+
+def _lab_repo(g: _Git) -> None:
+    """History with lanes: two feature branches merged back (a merge base),
+    a branch that stays unmerged, one commit touching 30 files, a release
+    commit carrying 14 branches and 24 tags, a stash, then staged, unstaged
+    and untracked changes. No remote is configured: the `origin/*` refs are
+    written by hand, so nothing can fetch."""
+    g.init()
+    g.commit("Initial commit", {"README.md": "# explorer-git-lab\n", "src/app.rs": "fn main() {}\n"})
+    g.commit("Add the config loader", {"src/config.rs": "pub fn load() {}\n"})
+    g.run("branch", "feature/alpha")
+    g.run("branch", "experiment")
+    g.commit("Add the parser", {"src/parser.rs": "pub fn parse() {}\n"})
+    g.run("branch", "feature/beta")
+    g.run("branch", "hotfix")
+    g.run("checkout", "-q", "feature/alpha")
+    g.commit("Alpha: first step", {"src/alpha.rs": "pub fn a1() {}\n"})
+    g.commit("Alpha: second step", {"src/alpha.rs": "pub fn a1() {}\npub fn a2() {}\n"})
+    g.run("checkout", "-q", "experiment")
+    g.commit("Experiment: try a cache", {"src/cache.rs": "pub struct Cache;\n"})
+    g.run("checkout", "-q", "feature/beta")
+    g.commit("Beta: new view", {"src/beta.rs": "pub fn view() {}\n"})
+    g.run("checkout", "-q", "main")
+    g.run("merge", "-q", "--no-ff", "-m", "Merge branch 'feature/alpha' into main", "feature/alpha")
+    g.commit("Fix the parser edge case", {"src/parser.rs": "pub fn parse() {}\n// edge case\n"})
+    g.run("merge", "-q", "--no-ff", "-m", "Merge branch 'feature/beta' into main", "feature/beta")
+    g.commit(f"Import {LAB_MANY_FILES} generated modules",
+             {f"modules/module-{n:02d}.rs": f"pub const ID: u32 = {n};\n" for n in range(1, LAB_MANY_FILES + 1)})
+    # The release commit: a long reference list (14 branches, 24 tags) on one row.
+    g.commit("Release candidate", {"CHANGELOG.md": "# Changelog\n\n- first candidate\n"})
+    for n in range(1, LAB_MANY_REFS + 1):
+        g.run("branch", f"release/rc-{n:02d}")
+    for n in range(1, LAB_MANY_TAGS + 1):
+        g.run("tag", f"v1.{n}")
+    # Remote-tracking refs without a remote: `origin/legacy-import` forks from
+    # the initial commit, a second operand for the merge-base picker.
+    root = g.run("rev-list", "--max-parents=0", "HEAD").split()[0]
+    g.run("update-ref", "refs/remotes/origin/main", "main")
+    g.run("update-ref", "refs/remotes/origin/legacy-import", root)
+    # A stash, then the working tree: staged, unstaged, deleted and untracked.
+    g.write("src/config.rs", "pub fn load() {}\npub fn reload() {}\n")
+    g.run("stash", "push", "-q", "-m", LAB_STASH)
+    g.write("README.md", "# explorer-git-lab\n\nAn unstaged edit.\n")
+    g.write("src/app.rs", 'fn main() {\n    println!("staged");\n}\n')
+    g.run("add", "src/app.rs")
+    g.write("src/parser.rs", "pub fn parse() {}\n// edge case\n// another unstaged edit\n")
+    for n in range(1, 9):  # enough changed paths for the SCM filter field to show
+        g.write(f"modules/module-{n:02d}.rs", f"pub const ID: u32 = {n + 100};\n")
+        if n <= 3:
+            g.run("add", f"modules/module-{n:02d}.rs")
+    (g.repo / "src/alpha.rs").unlink()
+    g.write("notes-untracked.txt", "not yet tracked\n")
+    g.write("scratch/draft-untracked.md", "# Draft\n")
+
+
+def _conflict_repo(g: _Git) -> None:
+    """A merge of `topic` stopped on a conflict in settings.conf: the SCM
+    panel's merge banner (Abort) above a conflicted row."""
+    g.init()
+    g.commit("Initial settings", {LAB_CONFLICT_FILE: "mode=basic\ncolour=blue\nsize=10\n", "README.md": "# conflict\n"})
+    g.run("checkout", "-q", "-b", "topic")
+    g.commit("Topic: advanced mode", {LAB_CONFLICT_FILE: "mode=advanced\ncolour=blue\nsize=10\n"})
+    g.run("checkout", "-q", "main")
+    g.commit("Main: expert mode", {LAB_CONFLICT_FILE: "mode=expert\ncolour=blue\nsize=12\n"})
+    g.run("merge", "topic", check=False)  # exits 1: the conflict is the fixture
+
+
+# `remote.origin.uploadpack` / `receivepack` for NET_REPO: the remote accepts
+# the connection and never answers, so a fetch or pull stays at its running
+# banner until the scene ends (every process of the launch is killed then).
+HANG_SCRIPT = "#!/bin/sh\nexec sleep 3600\n"
+
+
+def _remote_repo(lab: Path, home: Path, name: str, hangs: bool) -> None:
+    """`name`: main plus a `behind` branch whose upstream is ahead of it, with
+    origin a bare repository next door, over file://. With `hangs`, origin's
+    upload-pack and receive-pack never answer."""
+    bare = lab / f"{name}-origin.git"
+    seed = _Git(lab / f"{name}-seed", home, "2026-11-05T09:00:00+00:00")
+    seed.init()
+    seed.commit("Initial commit", {"README.md": f"# {name}\n"})
+    seed.run("branch", "behind")
+    seed.commit("Add a feature", {"feature.txt": "feature\n"})
+    seed.run("init", "-q", "--bare", "-b", "main", str(bare), cwd=lab)
+    seed.run("remote", "add", "origin", f"file://{bare}")
+    seed.run("push", "-q", "origin", "main", "behind")
+    seed.run("checkout", "-q", "behind")
+    seed.commit("Behind: upstream-only work", {"upstream.txt": "only on origin\n"})
+    seed.run("push", "-q", "origin", "behind")
+    # The scene's repository: a clone with `behind` one commit behind origin.
+    repo = lab / name
+    seed.run("clone", "-q", f"file://{bare}", str(repo), cwd=lab)
+    g = _Git(repo, home, "2026-11-06T09:00:00+00:00")
+    g.run("checkout", "-q", "-B", "behind", "--track", "origin/behind")
+    g.run("reset", "-q", "--hard", "origin/behind~1")
+    g.run("checkout", "-q", "main")
+    g.write("local-note.txt", "an untracked file\n")
+    shutil.rmtree(seed.repo)
+    if hangs:
+        hang = lab / "hang-upload-pack.sh"
+        hang.write_text(HANG_SCRIPT)
+        hang.chmod(0o755)
+        for key in ("uploadpack", "receivepack"):
+            g.run("config", f"remote.origin.{key}", f"sh {hang}")

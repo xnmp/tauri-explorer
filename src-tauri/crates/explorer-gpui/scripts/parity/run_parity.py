@@ -393,7 +393,7 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
     sb.reset_profile()
     write_profile(sb, settings, fixture_root)
     seed_trash(sb, scene.get("trash", []), fixture_root)
-    start = fixture_root / scene.get("path", ".")
+    start = Path(os.path.normpath(fixture_root / scene.get("path", ".")))  # a path may climb to the git lab
     steps = scene.get(app, scene.get("steps", []))
     result = {"scene": scene["name"], "app": app, "size": [w, h]}
     if steps is None:

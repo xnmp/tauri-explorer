@@ -226,6 +226,31 @@ fn launch_linux_trash_with_graphical_handler(directory: &std::path::Path) -> Res
     )))
 }
 
+/// Linux's two ways in, with the launchers injected so the choice between
+/// them is testable without a session bus or a desktop: FileManager1's
+/// answer decides. Only a definite "service unavailable" falls back to the
+/// graphical handler on `directory`; an uncertain answer is an error, never
+/// a second launch (it may have opened).
+#[cfg(target_os = "linux")]
+async fn open_linux_trash(
+    directory: PathBuf,
+    file_manager1: impl std::future::Future<Output = Result<(), FileManager1Failure>>,
+    graphical_handler: impl FnOnce(&std::path::Path) -> Result<(), AppError> + Send + 'static,
+) -> Result<(), AppError> {
+    match file_manager1.await {
+        Ok(()) => Ok(()),
+        Err(FileManager1Failure::Unavailable(reason)) => {
+            log::warn!(
+                "Recycle Bin: FileManager1 unavailable ({reason}); trying graphical handler"
+            );
+            super::run_blocking(move || graphical_handler(&directory)).await
+        }
+        Err(FileManager1Failure::Uncertain(reason)) => Err(AppError::Other(format!(
+            "Could not confirm whether Recycle Bin opened: {reason}"
+        ))),
+    }
+}
+
 /// Open the operating system's recycle-bin UI rather than treating the bin as
 /// an ordinary directory. Windows exposes it as a shell namespace, while
 /// Linux and macOS provide a desktop-visible trash location. Blocking work
@@ -233,20 +258,12 @@ fn launch_linux_trash_with_graphical_handler(directory: &std::path::Path) -> Res
 pub async fn open_recycle_bin() -> Result<(), AppError> {
     #[cfg(target_os = "linux")]
     {
-        let directory = linux_trash_files_directory()?;
-        match show_linux_trash_with_file_manager1().await {
-            Ok(()) => Ok(()),
-            Err(FileManager1Failure::Unavailable(reason)) => {
-                log::warn!(
-                    "Recycle Bin: FileManager1 unavailable ({reason}); trying graphical handler"
-                );
-                super::run_blocking(move || launch_linux_trash_with_graphical_handler(&directory))
-                    .await
-            }
-            Err(FileManager1Failure::Uncertain(reason)) => Err(AppError::Other(format!(
-                "Could not confirm whether Recycle Bin opened: {reason}"
-            ))),
-        }
+        open_linux_trash(
+            linux_trash_files_directory()?,
+            show_linux_trash_with_file_manager1(),
+            launch_linux_trash_with_graphical_handler,
+        )
+        .await
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -317,6 +334,93 @@ mod tests {
                 .join(".Trash")
                 .into_os_string()]
         );
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_opener {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    type Launches = Arc<Mutex<Vec<PathBuf>>>;
+
+    fn launcher(
+        launches: &Launches,
+        answer: Result<(), String>,
+    ) -> impl FnOnce(&std::path::Path) -> Result<(), AppError> + Send + 'static {
+        let launches = launches.clone();
+        move |dir| {
+            launches.lock().unwrap().push(dir.to_path_buf());
+            answer.map_err(AppError::Other)
+        }
+    }
+
+    /// #660: FileManager1 answering means the graphical handler is never
+    /// started (a second window would open beside the first).
+    #[tokio::test]
+    async fn file_manager1_opening_the_trash_launches_no_handler() {
+        let launches = Launches::default();
+        let result = open_linux_trash(
+            PathBuf::from("/data/Trash/files"),
+            async { Ok(()) },
+            launcher(&launches, Ok(())),
+        )
+        .await;
+        assert!(result.is_ok());
+        assert!(launches.lock().unwrap().is_empty());
+    }
+
+    /// #757: a definitely-absent FileManager1 falls back to the graphical
+    /// handler on the absolute Trash/files directory, and its failure is
+    /// reported. A Trash that was never created (nothing trashed yet, so no
+    /// directory) is still launched on, from the XDG data home alone.
+    #[tokio::test]
+    async fn an_unavailable_file_manager1_falls_back_to_the_graphical_handler() {
+        let data = tempfile::tempdir().unwrap();
+        let directory = linux_trash_files_directory_from(Some(data.path().into()), None).unwrap();
+        assert!(!directory.exists(), "an empty, never-created Trash");
+        let launches = Launches::default();
+        let result = open_linux_trash(
+            directory.clone(),
+            async { Err(FileManager1Failure::Unavailable("no service".into())) },
+            launcher(&launches, Ok(())),
+        )
+        .await;
+        assert!(result.is_ok());
+        assert_eq!(
+            launches.lock().unwrap().as_slice(),
+            std::slice::from_ref(&directory)
+        );
+
+        let launches = Launches::default();
+        let failed = open_linux_trash(
+            directory,
+            async { Err(FileManager1Failure::Unavailable("no service".into())) },
+            launcher(&launches, Err("No graphical file manager".into())),
+        )
+        .await;
+        assert!(failed
+            .unwrap_err()
+            .to_string()
+            .contains("No graphical file manager"));
+    }
+
+    /// An uncertain FileManager1 answer (timeout) may have opened a window:
+    /// the opener reports it and launches nothing else.
+    #[tokio::test]
+    async fn an_uncertain_file_manager1_answer_never_falls_back() {
+        let launches = Launches::default();
+        let result = open_linux_trash(
+            PathBuf::from("/data/Trash/files"),
+            async { Err(FileManager1Failure::Uncertain("timed out".into())) },
+            launcher(&launches, Ok(())),
+        )
+        .await;
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("Could not confirm whether Recycle Bin opened: timed out"));
+        assert!(launches.lock().unwrap().is_empty());
     }
 }
 

@@ -807,7 +807,9 @@ impl WaylandClientStatePtr {
         let source =
             data_device_manager.create_data_source(&state.globals.qh, DataSourceKind::Drag);
         source.offer(FILE_LIST_MIME_TYPE.to_string());
-        source.set_actions(DndAction::Copy | DndAction::Move);
+        // Copy only, as the Tauri app's native handoffs (lesson 29): a
+        // target's preferred Move must never take the user's files.
+        source.set_actions(DndAction::Copy);
         let icon = paths
             .image()
             .and_then(|image| DragIcon::new(&state.globals, image, scale));

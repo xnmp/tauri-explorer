@@ -96,6 +96,17 @@ pub struct Section {
     pub rows: Vec<Row>,
 }
 
+/// A row glyph's slot in design px: the `width` of its `<svg>`
+/// (`FilesSidebarView.svelte`). Documents is 15px, so its label starts a
+/// pixel sooner than the other rows'.
+fn glyph_slot(name: &str) -> f32 {
+    if name == "document" {
+        15.
+    } else {
+        16.
+    }
+}
+
 /// Recycle Bin glyph colour (`FilesSidebarView.svelte`).
 const RECYCLE_BIN: Rgba = Rgba::hex(0xd97706);
 /// Removable drive glyph colour.
@@ -685,7 +696,11 @@ fn render_row(
         // folder takes the icon pack's own special folder.
         crate::ui::icons::entry_icon(tk, &row.label, true, false, false, 16., cx).into_any_element()
     } else {
-        artwork_image(glyph(row.glyph, color), f32::from(tk.px(16.))).into_any_element()
+        artwork_image(
+            glyph(row.glyph, color),
+            f32::from(tk.px(glyph_slot(row.glyph))),
+        )
+        .into_any_element()
     };
     let radius = style.item_radius;
     let dragged = (row.drag, row.path.clone(), row.label.clone());
@@ -926,7 +941,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{bookmarks_menu, recent_menu, row_menu};
+    use super::{bookmarks_menu, glyph_slot, recent_menu, row_menu};
     use super::{sections, AppState, Drive, DriveKind, SidebarAction};
     use crate::domain::menu::MenuEntry;
     use crate::ui::menus::{Dispatch, MenuCommand};
@@ -1060,6 +1075,22 @@ mod tests {
         );
         assert!(crate::ui::icons::glyph_svg("google-drive").is_some());
         assert!(crate::ui::icons::glyph_svg("tux").is_some());
+    }
+
+    #[test]
+    fn only_the_documents_glyph_has_a_narrower_slot_and_draws_unscaled() {
+        for name in [
+            "download",
+            "document",
+            "picture",
+            "video",
+            "music",
+            "recycle-bin",
+        ] {
+            let svg = crate::ui::icons::glyph_svg(name).expect(name);
+            assert!(!svg.contains("transform="), "{name} scales inside its slot");
+            assert_eq!(glyph_slot(name), if name == "document" { 15. } else { 16. });
+        }
     }
 
     #[test]

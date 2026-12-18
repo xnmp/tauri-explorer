@@ -117,7 +117,14 @@ fn status(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
             .into_iter()
             .filter(|t| t.path().contains(&want))
             .map(|t| t.text().to_string())
-            .collect()
+            .collect::<Vec<_>>()
+    })
+    .map(|parts| {
+        if parts.is_empty() {
+            parts
+        } else {
+            vec![parts.concat()]
+        }
     })
     .unwrap()
 }
@@ -433,4 +440,36 @@ fn a_keyboard_pane_switch_ends_the_ai_filter_of_the_pane_it_leaves(cx: &mut Test
     settle(cx, &fx);
     assert_eq!(left.read_with(cx, |p, _| p.state.len()), 6);
     assert!(status(cx, &fx).is_empty(), "the bar closed with its pane");
+}
+
+/// KIT-A-R3 (`FilterBar.svelte`: `status && (focused || state != applied)`,
+/// the hint only while focused): the popup follows the box's focus. The hint
+/// and a settled result go when focus leaves; a request still running (or
+/// failed) keeps its line.
+#[gpui_kit::test]
+fn the_status_popup_follows_the_boxs_focus(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.reply(r#"{"names":["Invoice-0142.pdf"]}"#);
+    let fx = fixture(cx, ai);
+    let blur = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, cx| w.blur(cx)).unwrap();
+        settle(cx, &fx);
+    };
+    filter(cx, &fx, "invoices");
+    assert_eq!(status(cx, &fx), ["Alt+Enter AI filter"]);
+    blur(cx);
+    assert!(status(cx, &fx).is_empty(), "the hint needs focus");
+
+    let ai = Scripted::available();
+    ai.reply(r#"{"names":["Invoice-0142.pdf"]}"#);
+    let fx = fixture(cx, ai);
+    filter(cx, &fx, "invoices");
+    keys(cx, &fx, "alt-enter");
+    assert_eq!(status(cx, &fx), ["1 item matches \u{b7} Esc to clear"]);
+    cx.update_window(fx.handle, |_, w, cx| w.blur(cx)).unwrap();
+    settle(cx, &fx);
+    assert!(
+        status(cx, &fx).is_empty(),
+        "an applied result hides when focus leaves"
+    );
 }

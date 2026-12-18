@@ -3374,8 +3374,8 @@ impl WorkspaceView {
         let chip =
             filter.and_then(|_| ai_filter::Chip::of(self.active_pane().read(cx).state.ai_filter()));
         let filter_pill: Option<AnyElement> = filter.map(|(input, _)| {
-            let status = self.ai_filter_line(cx);
             let focused = input.read(cx).focus_handle(cx).is_focused(window);
+            let status = self.ai_filter_line(focused, cx);
             let has_text = !input.read(cx).value().is_empty();
             let chrome =
                 field::pill_chrome((tk.t.address_bar, tk.t.address_bar_stroke), focused, &tk.t);
@@ -3475,6 +3475,33 @@ impl WorkspaceView {
                     } else {
                         tk.c(|t| t.text_secondary)
                     };
+                    let body = match line {
+                        ai_filter::AiLine::Status(text) => {
+                            div().child(text.clone().test_text(text)).into_any_element()
+                        }
+                        // `.filter-ai-status kbd`: 11px, hairline-bordered.
+                        ai_filter::AiLine::Hint => {
+                            let key = crate::domain::ai_filter::HINT_KEY;
+                            let rest = crate::domain::ai_filter::HINT
+                                .strip_prefix(key)
+                                .unwrap_or_default();
+                            div()
+                                .flex()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .px(tk.px(4.))
+                                        .border_1()
+                                        .border_color(tk.c(|t| t.divider))
+                                        .rounded(tk.px(3.))
+                                        .text_size(tk.text_px(11.))
+                                        .text_color(tk.c(|t| t.text_primary))
+                                        .child(key.test_text(key)),
+                                )
+                                .child(rest.test_text(rest))
+                                .into_any_element()
+                        }
+                    };
                     div().absolute().top_full().right_0().child(deferred(
                         div()
                             .id("filter-ai-status")
@@ -3491,7 +3518,7 @@ impl WorkspaceView {
                             .text_size(tk.text_px(12.))
                             .line_height(relative(1.35))
                             .text_color(color)
-                            .child(line.clone().test_text(line)),
+                            .child(body),
                     ))
                 }))
                 .test_support();

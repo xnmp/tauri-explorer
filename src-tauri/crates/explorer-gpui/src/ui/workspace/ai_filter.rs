@@ -90,6 +90,13 @@ impl Chip {
     }
 }
 
+/// The line under the filter box.
+pub(super) enum AiLine {
+    Status(String),
+    /// `<kbd>Alt+Enter</kbd> AI filter`.
+    Hint,
+}
+
 /// One window's AI identity: its caller name and lifetime.
 pub(crate) struct WindowAi {
     pub client: u64,
@@ -172,13 +179,17 @@ impl WorkspaceView {
         .detach();
     }
 
-    /// The box's line under the input: the AI status, or the Alt+Enter hint
-    /// while idle with a model available.
-    pub(super) fn ai_filter_line(&self, cx: &App) -> Option<String> {
+    /// The box's line under the input (`FilterBar.svelte`): the AI status
+    /// while the box is focused or the filter is not settled (an applied
+    /// one hides when focus leaves), else the Alt+Enter hint for a focused
+    /// idle box with a model available.
+    pub(super) fn ai_filter_line(&self, focused: bool, cx: &App) -> Option<AiLine> {
         let state = self.active_pane().read(cx).state.ai_filter().clone();
-        state
-            .status()
-            .or_else(|| self.ai_available.then(|| ai_filter::HINT.to_string()))
+        match state.status() {
+            Some(text) => (focused || !matches!(state, ai_filter::State::Applied { .. }))
+                .then_some(AiLine::Status(text)),
+            None => (focused && self.ai_available).then_some(AiLine::Hint),
+        }
     }
 
     /// Ends the active pane's AI filter, cancelling a request in flight.

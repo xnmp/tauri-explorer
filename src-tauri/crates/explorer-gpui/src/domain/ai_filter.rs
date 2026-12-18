@@ -19,6 +19,8 @@ pub const EMPTY_QUERY: &str =
     "Type what you are looking for, then press Alt+Enter for an AI filter.";
 pub const MALFORMED: &str = "The language model did not return a list of matching items.";
 /// The box's hint while it is focused and a model is available.
+/// The hint's `<kbd>`, the start of [`HINT`].
+pub const HINT_KEY: &str = "Alt+Enter";
 pub const HINT: &str = "Alt+Enter AI filter";
 
 pub const INSTRUCTIONS: &str = "You filter a file manager's folder listing for a user.\n\

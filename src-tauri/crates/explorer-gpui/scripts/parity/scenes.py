@@ -405,6 +405,78 @@ scene("settings-terminal-shortcuts", "Settings: terminal line-editing shortcuts"
       steps=[("key", "ctrl+comma"), ("wait", 1.5), ("type", "terminal editing readline"), ("wait", 1.5)],
       notes="TerminalShortcutSettings.svelte: label, recorder button (mono, centred), no reset without a user entry.")
 
+# The git lab (`fixtures._make_git_lab`): repositories that sit in a hidden
+# folder beside the fixture root, so the demo repository and every capture of
+# it stay as they were. Every remote is a bare repository on disk (file://),
+# nothing reaches the network.
+#   explorer-git-lab       rows (newest first): Uncommitted, the stash, "Release
+#                          candidate" (HEAD: 14 branches and 24 tags on one row),
+#                          "Import 30 generated modules", merges of feature/alpha
+#                          and feature/beta, experiment, hotfix; origin/legacy-import
+#                          forks from the initial commit; 14 changed paths for SCM
+#   explorer-git-conflict  `git merge topic` stopped on settings.conf
+#   explorer-git-net       origin's upload-pack never answers: a fetch or pull
+#                          stays at its running banner
+#   explorer-git-sync      origin answers; `behind` is one commit behind origin/behind
+LAB = "../.parity-git-lab/"
+GG_ROW = 38  # one graph row pitch; row 0 (Uncommitted Changes) is centred at y=56
+GG = {"enableGitGraph": True}
+
+
+def gg_row(n: int) -> int:
+    return 56 + GG_ROW * n
+
+
+scene("git-lab-graph", "Git graph over the git lab: stash row, merges, a long reference list",
+      path=LAB + "explorer-git-lab", settings=GG, steps=GG_OPEN,
+      notes="GG3-9: the stash row's mark (2px ring round an r=2 dot). Also the lanes of two merged feature "
+            "branches, and LB:git-graph-reference-scroll's state: the HEAD row carries 14 branches and 24 tags "
+            "(the '+N' overflow chip; the menu itself needs a pointer target, not driven). "
+            "Scene git-lab-graph added (capture pending: coordinator).")
+scene("git-lab-changed-files", "Git graph: a commit that changed 30 files",
+      path=LAB + "explorer-git-lab", settings=GG, steps=GG_OPEN + gg_click(480, gg_row(3)),
+      notes="LB:git-graph-changed-files-overflow: row 3 is 'Import 30 generated modules' (rows: Uncommitted, "
+            "stash, Release candidate, this). Its inline detail lists 30 files: the list stays bounded and scrolls. "
+            "Scene git-lab-changed-files added (capture pending: coordinator).")
+scene("git-lab-branch-line-jump", "Git graph: Ctrl+Down along the selected branch line",
+      path=LAB + "explorer-git-lab", settings=GG,
+      steps=GG_OPEN + gg_click(480, gg_row(3)) + [("key", "ctrl+Down"), ("wait", 1.0), ("key", "ctrl+Down"), ("wait", 1.5)],
+      notes="LB:git-graph-branch-line-jump: select the 30-file commit (row 3), then two Ctrl+Down jumps "
+            "(first-parent line to the older commit). Scene git-lab-branch-line-jump added (capture pending: coordinator).")
+# PROVISIONAL: the branch filter button sits 6px inside the header's left edge, which is the graph pane's
+# left edge; the pane's offset from the window (sidebar width) was not measured, so (272, 20) is an
+# estimate. Check the capture and move it.
+FILTER_BTN = (272, 20)
+scene("git-lab-filter-popover", "Git graph: branch filter popover (merge-base pickers, authors)",
+      path=LAB + "explorer-git-lab", settings=GG, steps=GG_OPEN + gg_click(*FILTER_BTN),
+      notes="RM-7 and LB:git-graph-merge-base: the popover with branch search, authors, file-path filter and the "
+            "two merge-base selects (origin/legacy-import and experiment fork from different commits). "
+            "PROVISIONAL click at (272, 20): verify in the capture. Choosing the selects and Jump needs more "
+            "targets (not driven). Scene git-lab-filter-popover added (capture pending: coordinator).")
+scene("git-lab-scm", "Source Control panel over the git lab: staged, unstaged, untracked, deleted",
+      path=LAB + "explorer-git-lab", settings={"showGitStatus": True}, steps=focus_list() + SCM_OPEN,
+      notes="State for LB:scm-diff-view, LB:scm-filter, PS-42c, RM-9, RM-10, DLG-4: 14 changed paths, so the filter "
+            "field shows; 3 staged, modified, one deleted, 2 untracked. Selecting a row, opening a diff, typing "
+            "a filter and the discard dialog need pointer targets on SCM rows (not driven). "
+            "Scene git-lab-scm added (capture pending: coordinator).")
+scene("git-lab-scm-conflict", "Source Control panel mid-merge with a conflict",
+      path=LAB + "explorer-git-conflict", settings={"showGitStatus": True}, steps=focus_list() + SCM_OPEN,
+      notes="LB:scm-merge-conflict: the merge banner (Abort; no Continue for a merge) above settings.conf marked "
+            "conflicted. Scene git-lab-scm-conflict added (capture pending: coordinator).")
+scene("git-lab-fetch-banner", "Git graph: a fetch that never finishes",
+      path=LAB + "explorer-git-net", settings=GG,
+      steps=GG_OPEN + palette("Git Graph: Refresh (fetch from remotes)") + [("wait", 2.5)],
+      notes="GG2-R3, LB:git-network-cancellation, RM-8, LN:git-graph-pull: origin's upload-pack sleeps, so the "
+            "graph shows its running banner with Cancel. The pull banner and the Delete + remote "
+            "confirmation need a branch-chip menu (not driven). Scene git-lab-fetch-banner added "
+            "(capture pending: coordinator).")
+scene("git-lab-f5-sync", "Git graph: F5 fetch with local-branch sync",
+      path=LAB + "explorer-git-sync", settings={**GG, "f5SyncsLocalBranches": True},
+      steps=GG_OPEN + palette("Git Graph: Refresh (fetch from remotes)") + [("wait", 4.0)],
+      notes="RM-5: origin answers; `behind` is fast-forwarded to origin/behind after the fetch (its chip moves "
+            "level with origin/behind). Scene git-lab-f5-sync added (capture pending: coordinator).")
+
+
 
 # Layout themes (#2022). Each scene forces the layout through settings.json's
 # `layoutTheme` key in both apps' private profiles. Island mode comes in the

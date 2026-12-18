@@ -989,7 +989,7 @@ fn a_long_name_or_an_open_rename_box_moves_no_list_column(cx: &mut TestAppContex
         );
         select_name(cx, &fx, &format!("a-{LONG_NAME}"));
         keys(cx, &fx, "f2");
-        keys(cx, &fx, "ctrl-a");
+        keys(cx, &fx, &common::field_chord("ctrl-a"));
         type_text(cx, &fx, &format!("{LONG_NAME}-{LONG_NAME}"));
         let p = pane(cx, &fx);
         assert!(draft(cx, &p).is_some(), "{case}: the box is open");
@@ -1583,7 +1583,7 @@ fn a_tiles_rename_box_is_centred_and_wraps_past_200px(cx: &mut TestAppContext) {
     // A pasted break joins the name (one line).
     let p = pane(cx, &fx);
     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("-x\ny".into()));
-    keys(cx, &fx, "ctrl-v");
+    keys(cx, &fx, &common::field_chord("ctrl-v"));
     let typed = draft(cx, &p).unwrap();
     assert!(!typed.contains('\n'), "one line: {typed:?}");
     assert!(typed.contains("lines-xy"), "{typed:?}");
@@ -1890,7 +1890,7 @@ fn a_long_tiles_rename_wraps_between_words(cx: &mut TestAppContext) {
         // A draft past the longest name a file can have (255 bytes; it is
         // refused on commit), in wide letters: every line shows, the box
         // never scrolls (no row cap short of it).
-        keys(cx, &fx, "ctrl-a");
+        keys(cx, &fx, &common::field_chord("ctrl-a"));
         type_text(cx, &fx, &format!("{}.png", "W".repeat(400)));
         let lines = edit_lines(cx, &p);
         let tall = find(cx, &fx, "rename-editor").unwrap();
@@ -1960,7 +1960,7 @@ fn a_tiles_rename_centres_every_line_and_a_click_lands_on_its_glyph(cx: &mut Tes
             spans
         };
         assert_eq!(centred(cx, "one line").len(), 1);
-        keys(cx, &fx, "ctrl-a");
+        keys(cx, &fx, &common::field_chord("ctrl-a"));
         type_text(cx, &fx, "summer holiday photos from the old lake house.png");
         let spans = centred(cx, "wrapped");
         assert!(spans.len() >= 2, "it wraps: {spans:?}");
@@ -2000,7 +2000,7 @@ fn a_space_typed_at_a_full_tiles_rename_row_hangs(cx: &mut TestAppContext) {
         select_name(cx, &fx, "hylian-crest.png");
         keys(cx, &fx, "f2");
         let p = pane(cx, &fx);
-        keys(cx, &fx, "ctrl-a");
+        keys(cx, &fx, &common::field_chord("ctrl-a"));
         type_text(cx, &fx, "summer ");
         // A word of narrow glyphs grows until it no longer fits beside
         // "summer ", then gives one back: the row is full to within one
@@ -2095,7 +2095,7 @@ fn the_caret_after_hung_spaces_stays_at_the_rows_edge(cx: &mut TestAppContext) {
         select_name(cx, &fx, "hylian-crest.png");
         keys(cx, &fx, "f2");
         let p = pane(cx, &fx);
-        keys(cx, &fx, "ctrl-a");
+        keys(cx, &fx, &common::field_chord("ctrl-a"));
         type_text(cx, &fx, "summer ");
         let mut full = String::from("summer ");
         loop {
@@ -2432,7 +2432,7 @@ fn the_tiles_rename_box_has_the_webviews_height_ring_and_pitch(cx: &mut TestAppC
             select_name(cx, &fx, "hylian-crest.png");
             keys(cx, &fx, "f2");
             let p = pane(cx, &fx);
-            keys(cx, &fx, "ctrl-a");
+            keys(cx, &fx, &common::field_chord("ctrl-a"));
             type_text(cx, &fx, "crest");
             assert_eq!(edit_lines(cx, &p).len(), 1, "{zoom}%: one row");
             let box_ = find(cx, &fx, "rename-editor").expect("the box");
@@ -2532,7 +2532,7 @@ fn a_press_in_the_rename_boxs_padding_places_the_caret(cx: &mut TestAppContext) 
         select_name(cx, &fx, "hylian-crest.png");
         keys(cx, &fx, "f2");
         let p = pane(cx, &fx);
-        keys(cx, &fx, "ctrl-a");
+        keys(cx, &fx, &common::field_chord("ctrl-a"));
         let text = "summer holiday photos from the old lake house.png";
         type_text(cx, &fx, text);
         let lines = edit_lines(cx, &p);
@@ -2614,7 +2614,7 @@ fn a_tiles_rename_caret_follows_its_rows_at_fractional_zooms(cx: &mut TestAppCon
         select_name(cx, &fx, "hylian-crest.png");
         keys(cx, &fx, "f2");
         let p = pane(cx, &fx);
-        keys(cx, &fx, "ctrl-a");
+        keys(cx, &fx, &common::field_chord("ctrl-a"));
         let text = "summer holiday photos from the old lake house by the quiet northern shore.png";
         type_text(cx, &fx, text);
         let lines = edit_lines(cx, &p);
@@ -3005,7 +3005,7 @@ fn a_failed_rename_keeps_the_editor_usable(cx: &mut TestAppContext) {
         });
         assert!(error.is_some(), "{view:?}: the failure shows on the box");
         assert!(editor_focused(cx, &fx, &p), "{view:?}: still focused");
-        keys(cx, &fx, "ctrl-a");
+        keys(cx, &fx, &common::field_chord("ctrl-a"));
         type_text(cx, &fx, "retry.md");
         assert_eq!(draft(cx, &p).as_deref(), Some("retry.md"), "{view:?}");
         keys(cx, &fx, "enter");
@@ -3065,7 +3065,7 @@ fn a_rename_commits_on_enter_and_on_a_press_elsewhere(cx: &mut TestAppContext) {
         assert!(draft(cx, &p).is_none(), "{view:?}: closed");
         select_name(cx, &fx, "draft-name.md");
         keys(cx, &fx, "f2");
-        keys(cx, &fx, "ctrl-a");
+        keys(cx, &fx, &common::field_chord("ctrl-a"));
         type_text(cx, &fx, "click-away.md");
         select_name(cx, &fx, &name(3));
         assert!(
@@ -4294,7 +4294,7 @@ fn a_rename_that_reorders_the_list_moves_the_keys_with_it(cx: &mut TestAppContex
     run(cx, &fx, CommandId::ViewList);
     select_name(cx, &fx, &name(0));
     keys(cx, &fx, "f2");
-    keys(cx, &fx, "ctrl-a");
+    keys(cx, &fx, &common::field_chord("ctrl-a"));
     type_text(cx, &fx, "zzz.md");
     keys(cx, &fx, "enter");
     assert!(fx.root.join("zzz.md").exists());
@@ -4612,7 +4612,17 @@ fn the_flow_follows_the_lists_height_in_shown_and_hidden_tabs(cx: &mut TestAppCo
     keys(cx, &fx, "ctrl-t");
     run(cx, &fx, CommandId::TogglePreviewPane);
     keys(cx, &fx, "ctrl-shift-tab");
-    assert_eq!(drawn_rows(cx, &fx, 600), short, "the live rows on return");
+    // macOS draws the tab strip once a second tab exists: the list is
+    // shorter by it, so up to two rows fewer fit.
+    let live = drawn_rows(cx, &fx, 600);
+    if cfg!(target_os = "macos") {
+        assert!(
+            (short.saturating_sub(2)..=short).contains(&live),
+            "the live rows on return: {live} of {short}"
+        );
+    } else {
+        assert_eq!(live, short, "the live rows on return");
+    }
     assert!(flow_offset(cx, &fx) > 2000., "the manual scroll kept");
     assert!(entry(cx, &fx, &name(0)).is_none(), "still scrolled away");
 }
@@ -5367,7 +5377,8 @@ fn submenus_flip_on_the_webviews_allowance_at_zoom(cx: &mut TestAppContext) {
     // The background of the Tiles grid: right of and below its two tiles.
     let probe = point(list.left() + px(400.), list.bottom() - px(560.));
     right_click_at(cx, &fx, probe);
-    let width = f32::from(menu_box(cx, &fx).size.width);
+    let menu = menu_box(cx, &fx);
+    let (width, height) = (f32::from(menu.size.width), f32::from(menu.size.height));
     keys(cx, &fx, "escape");
     let edge = f32::from(window.width) - 8. * zoom - width - 200. * zoom;
     let list_row = |cx: &mut TestAppContext| {
@@ -5403,7 +5414,10 @@ fn submenus_flip_on_the_webviews_allowance_at_zoom(cx: &mut TestAppContext) {
     }
     // Low enough that menu bottom + 280*zoom passes the window, high
     // enough that the submenu would still fit below its row.
-    let at = point(list.left() + px(400.), y + px(260.));
+    // The menu's height follows the platform's text metrics, so the row
+    // is placed from it: its bottom 20px past the flip-up threshold.
+    let flip_bottom = f32::from(window.height) - 8. * zoom - 280. * zoom + 20.;
+    let at = point(list.left() + px(400.), px(flip_bottom - height));
     right_click_at(cx, &fx, at);
     let menu = menu_box(cx, &fx);
     assert!(
@@ -5787,9 +5801,23 @@ fn switching_tabs_keeps_the_rows_scroll_and_listing_of_a_tab(cx: &mut TestAppCon
     );
     wheel_px(cx, &fx, 0., 12_000.);
     let first_tab = pane(cx, &fx);
+    // From the list's own corner: a second tab brings the tab strip in
+    // (macOS keeps a lone tab in its native title bar), which moves the
+    // whole list down.
     let drawn = |cx: &mut TestAppContext| -> Vec<(usize, Bounds<Pixels>)> {
+        let corner = list_box(cx, &fx).origin;
         (0..2000)
-            .filter_map(|i| entry(cx, &fx, &name(i)).map(|b| (i, b)))
+            .filter_map(|i| {
+                entry(cx, &fx, &name(i)).map(|b| {
+                    (
+                        i,
+                        Bounds {
+                            origin: b.origin - corner,
+                            ..b
+                        },
+                    )
+                })
+            })
             .collect()
     };
     let before = drawn(cx);
@@ -6653,17 +6681,17 @@ fn rename_word_motion_stops_at_every_punctuation_character(cx: &mut TestAppConte
         keys(cx, &fx, "end");
         assert_eq!(selection(cx), Some(12..12), "{view:?}");
         for stop in [9, 8, 7, 6] {
-            keys(cx, &fx, "ctrl-left");
+            keys(cx, &fx, &common::word_chord("ctrl-left"));
             assert_eq!(selection(cx), Some(stop..stop), "{view:?}: ctrl-left");
         }
-        keys(cx, &fx, "ctrl-backspace");
+        keys(cx, &fx, &common::word_chord("ctrl-backspace"));
         assert_eq!(draft(cx, &p).as_deref(), Some("notesv2.txt"), "{view:?}");
         assert_eq!(selection(cx), Some(5..5));
-        keys(cx, &fx, "ctrl-shift-right");
+        keys(cx, &fx, &common::word_chord("ctrl-shift-right"));
         assert_eq!(selection(cx), Some(5..6), "{view:?}: shift extends");
-        keys(cx, &fx, "ctrl-right");
+        keys(cx, &fx, &common::word_chord("ctrl-right"));
         assert_eq!(selection(cx), Some(7..7), "{view:?}: past the digit");
-        keys(cx, &fx, "ctrl-delete");
+        keys(cx, &fx, &common::word_chord("ctrl-delete"));
         assert_eq!(draft(cx, &p).as_deref(), Some("notesv2txt"), "{view:?}");
     }
 }

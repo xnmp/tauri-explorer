@@ -305,7 +305,10 @@ fn special_folders_follow_the_pack_in_miller_and_the_tab_bar(cx: &mut TestAppCon
                     .count()
             })
             .unwrap();
-        assert_eq!(tabs, 1, "{want:?}: the tab's special folder");
+        // macOS keeps a lone tab in its native title bar: no tab to draw on.
+        if !cfg!(target_os = "macos") {
+            assert_eq!(tabs, 1, "{want:?}: the tab's special folder");
+        }
     }
     // Bookmarked and recent special folders, and only they, take the pack's
     // icon in the sidebar (`NamedFolderIcon.svelte`). Recent lists only

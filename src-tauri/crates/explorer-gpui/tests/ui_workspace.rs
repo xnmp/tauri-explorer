@@ -1224,11 +1224,11 @@ fn shift_f10_opens_the_menu_under_the_cursor_row_and_the_keyboard_drives_it(
         "opens under the selected row, not the pane corner: {menu:?} vs {row:?}"
     );
     // The first item is lit: Down passes Open with… and skips the
-    // separator, so four steps reach Copy Path.
-    keys(cx, &fx, "down");
-    keys(cx, &fx, "down");
-    keys(cx, &fx, "down");
-    keys(cx, &fx, "down");
+    // separator, so four steps reach Copy Path. Open with… is disabled off
+    // Linux, which Down skips too: three steps there.
+    for _ in 0..if cfg!(target_os = "linux") { 4 } else { 3 } {
+        keys(cx, &fx, "down");
+    }
     press(cx, &fx, "enter");
     assert!(
         with_window(cx, &fx, |w, _| w.try_find("popup-menu").is_none()),
@@ -1388,7 +1388,8 @@ fn the_menu_focuses_open_and_rings_it_as_the_webview_does(cx: &mut TestAppContex
     press(cx, &fx, "escape");
 
     // After a click, a right-click focuses Open without the ring; Down
-    // shows it on the next item (Open with…).
+    // shows it on the next item (Open with…; off Linux that is disabled
+    // and Down skips it and the separator after it, to item 3).
     with_window(cx, &fx, |w, cx| w.click(id.clone(), cx));
     settle(cx, &fx);
     with_window(cx, &fx, |w, cx| w.right_click(id.clone(), cx));
@@ -1396,7 +1397,8 @@ fn the_menu_focuses_open_and_rings_it_as_the_webview_does(cx: &mut TestAppContex
     assert!(ring_on(cx).is_none(), "no visible focus after a click");
     keys(cx, &fx, "down");
     assert_eq!(selected(cx, &fx), ["notes.txt"], "the menu has the keys");
-    let second = with_window(cx, &fx, |w, _| w.within("popup-menu").find(1usize).bounds());
+    let next = if cfg!(target_os = "linux") { 1usize } else { 3 };
+    let second = with_window(cx, &fx, |w, _| w.within("popup-menu").find(next).bounds());
     assert_eq!(ring_on(cx), Some(second), "Down moves from Open");
 }
 
@@ -2627,13 +2629,13 @@ fn the_filter_and_address_bars_keep_delete_backspace_and_select_all(cx: &mut Tes
                 .unwrap_or_else(|| panic!("{field}: the field is open"))
             })
         };
-        keys(cx, &fx, "ctrl-a");
+        keys(cx, &fx, &common::field_chord("ctrl-a"));
         type_text(cx, &fx, "notesq");
         keys(cx, &fx, "backspace");
         assert_eq!(value(cx), "notes", "{field}: Backspace edits");
         keys(cx, &fx, "left delete");
         assert_eq!(value(cx), "note", "{field}: Delete edits");
-        keys(cx, &fx, "ctrl-a");
+        keys(cx, &fx, &common::field_chord("ctrl-a"));
         type_text(cx, &fx, "notes");
         assert_eq!(value(cx), "notes", "{field}: Ctrl+A selected the text");
         // Keys a field does not bind fall to nothing, not to the pane's
@@ -3344,7 +3346,8 @@ fn close_surface_closes_pane_then_tab(cx: &mut TestAppContext) {
     assert_eq!(tab_count(cx, &fx), 1, "then the tab");
 }
 
-#[cfg(unix)]
+// APFS rejects non-UTF-8 names (EILSEQ), so there is no such file.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[gpui_kit::test]
 fn non_utf8_names_keep_their_identity_through_copy_and_delete(cx: &mut TestAppContext) {
     use std::ffi::OsStr;
@@ -5234,9 +5237,13 @@ fn nav_tooltips_name_the_effective_shortcut(cx: &mut TestAppContext) {
 fn a_fresh_window_shows_its_title_bar_and_ctrl_shift_p_opens_the_palette(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let bar = with_window(cx, &fx, |w, _| w.try_find("title-bar").map(|e| e.bounds()));
-    let bar = bar.expect("the title bar");
-    assert!(bar.size.width > px(0.) && bar.size.height > px(0.));
-    assert_eq!(bar.top(), px(0.));
+    // macOS keeps its native title bar: the app draws no row of its own
+    // without the integrated setting.
+    if !cfg!(target_os = "macos") {
+        let bar = bar.expect("the title bar");
+        assert!(bar.size.width > px(0.) && bar.size.height > px(0.));
+        assert_eq!(bar.top(), px(0.));
+    }
     keys(cx, &fx, "ctrl-shift-p");
     let kind = fx
         .ws
@@ -8206,35 +8213,41 @@ fn tab_walks_the_windows_regions_in_the_pages_order(cx: &mut TestAppContext) {
     }
     let want: Vec<_> = walked[1..].iter().rev().cloned().collect();
     assert_eq!(back, want, "Shift+Tab walks the cycle back");
+    // macOS keeps a lone tab in its native title bar: the cycle starts at
+    // the sidebar there.
+    let first = if cfg!(target_os = "macos") {
+        "sidebar"
+    } else {
+        "tabs"
+    };
     let start = cycle
         .iter()
-        .position(|(_, r)| *r == "tabs")
-        .expect("title bar stops");
+        .position(|(_, r)| *r == first)
+        .expect("the first region's stops");
     cycle.rotate_left(start);
     let mut runs: Vec<&str> = cycle.iter().map(|(_, r)| *r).collect();
     runs.dedup();
-    assert_eq!(
-        runs,
-        [
-            "tabs",
-            "sidebar",
-            "pane",
-            "address-bar",
-            "file-list",
-            "preview"
-        ],
-        "{cycle:?}"
-    );
+    let regions = [
+        "tabs",
+        "sidebar",
+        "pane",
+        "address-bar",
+        "file-list",
+        "preview",
+    ];
+    assert_eq!(runs, &regions[regions.len() - runs.len()..], "{cycle:?}");
     let order = |id: &str| {
         cycle
             .iter()
             .position(|(at, _)| at.contains(id))
             .unwrap_or_else(|| panic!("{id} is a stop: {cycle:?}"))
     };
-    assert!(
-        order("\"tab\"") < order(r#"Name("new-tab")"#),
-        "the window tab, then New tab"
-    );
+    if !cfg!(target_os = "macos") {
+        assert!(
+            order("\"tab\"") < order(r#"Name("new-tab")"#),
+            "the window tab, then New tab"
+        );
+    }
     assert!(
         order("\"up\"") < order(r#"Name("crumb-anchor")"#),
         "the buttons, then the crumbs"
@@ -8277,6 +8290,9 @@ fn the_new_stops_take_enter_and_space(cx: &mut TestAppContext) {
         before,
         "Enter sorts by Name, descending now"
     );
+    if cfg!(target_os = "macos") {
+        return; // a lone tab is in the native title bar there: no New tab stop
+    }
     assert!(
         tab_to(cx, &fx, "tab", r#"Name("new-tab")"#),
         "Tab reaches New tab"
@@ -8443,17 +8459,21 @@ fn a_right_press_outside_a_section_menu_only_closes_it(cx: &mut TestAppContext) 
     assert!(!menu_open(cx, &fx), "closed, and no file menu opened");
 }
 
-/// Each entry's painted top-left in pane `pane`, by element id.
+/// Each entry's painted top-left in pane `pane`, by element id, down from
+/// the sidebar's top: where a split brings the tab strip in (macOS keeps a
+/// lone tab in its native title bar), the whole window content shifts down
+/// by it.
 fn entry_places(
     cx: &mut TestAppContext,
     fx: &Fixture,
     pane: &str,
 ) -> std::collections::HashMap<String, (f32, f32)> {
     with_window(cx, fx, |w, _| {
+        let top: f32 = w.find("sidebar".to_string()).bounds().origin.y.into();
         common::layout::observed(w, pane)
             .into_iter()
             .filter(|o| o.id().starts_with("entry-"))
-            .map(|o| (o.id().to_string(), (o.rect.x0, o.rect.y0)))
+            .map(|o| (o.id().to_string(), (o.rect.x0, o.rect.y0 - top)))
             .collect()
     })
 }

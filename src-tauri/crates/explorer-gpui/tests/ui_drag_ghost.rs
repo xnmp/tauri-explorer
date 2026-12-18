@@ -173,12 +173,18 @@ fn close(a: Pixels, b: Pixels) -> bool {
 }
 
 /// The pointer is on the ghost's hotspot: (30, 30) design px from its
-/// top-left, scaled by `zoom`.
+/// top-left, scaled by `zoom`; where the WebView centres the ghost on a
+/// pointer drag (macOS, Windows), on its centre.
 fn assert_hotspot(ghost: Bounds<Pixels>, pointer: Point<Pixels>, zoom: f32, ctx: &str) {
+    use explorer_gpui::domain::drag_ghost::Placement;
     let off = pointer - ghost.origin;
+    let (x, y) = match Placement::NATIVE {
+        Placement::Hotspot => (px(30. * zoom), px(30. * zoom)),
+        Placement::Centred => (ghost.size.width / 2., ghost.size.height / 2.),
+    };
     assert!(
-        close(off.x, px(30. * zoom)) && close(off.y, px(30. * zoom)),
-        "{ctx}: pointer at {off:?} of the ghost, want 30×{zoom}"
+        close(off.x, x) && close(off.y, y),
+        "{ctx}: pointer at {off:?} of the ghost, want {x:?}x{y:?}"
     );
 }
 

@@ -1385,9 +1385,13 @@ fn tab_walks_the_separators_and_reaches_the_rows(cx: &mut TestAppContext) {
     }
     let items = forward.iter().filter(|s| **s == Stop::SidebarItem).count();
     assert!(items > 0, "the sidebar's stops: {forward:?}");
-    // The title bar's controls come before the sidebar.
+    // The title bar's controls come before the sidebar (macOS keeps its
+    // native title bar, with no app controls to stop on).
     let chrome = forward.iter().take_while(|s| **s == Stop::Control).count();
-    assert!(chrome > 0, "the title bar's stops: {forward:?}");
+    assert!(
+        chrome > 0 || cfg!(target_os = "macos"),
+        "the title bar's stops: {forward:?}"
+    );
     // Type and Resolution are no buttons (`<div class="column-header">`).
     let sorts: Vec<bool> = (0..separators)
         .map(|i| {

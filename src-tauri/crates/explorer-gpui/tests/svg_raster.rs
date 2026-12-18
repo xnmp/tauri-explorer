@@ -12,7 +12,9 @@ use explorer_gpui::model::picture::NoPicture;
 #[cfg(unix)]
 use explorer_gpui::model::svg_raster::{self, PARENT_ENV};
 use explorer_gpui::model::svg_raster::{Helper, FAULTS_ENV, MARKER};
-use explorer_gpui::model::svg_worker::{Outcome, SvgWorker, SIDES};
+#[cfg(any(target_os = "linux", windows))]
+use explorer_gpui::model::svg_worker::SIDES;
+use explorer_gpui::model::svg_worker::{Outcome, SvgWorker};
 
 /// The shell's binary as the rasteriser, its faults armed with `scratch`
 /// as their folder.

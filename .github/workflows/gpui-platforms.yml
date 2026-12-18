@@ -55,14 +55,15 @@ jobs:
       # reports every platform's errors, which no local cross-check can
       # (Metal shaders, the native codecs' CMake builds).
       - name: Clippy
+        id: clippy
         run: cargo clippy --all-targets --keep-going -- -D warnings
 
       - name: Tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' }}
         run: cargo test --no-fail-fast
 
       # The vendored platform crate's own tests (gpui-pre-windows'
       # BackdropPlan, #1903).
       - name: Vendored Windows platform tests
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && runner.os == 'Windows' }}
         run: cargo test -p gpui-pre-windows --lib

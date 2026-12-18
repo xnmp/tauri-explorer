@@ -23,9 +23,13 @@ use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::{AppState, BlockingPool};
 use explorer_gpui::ui::pane::ToastKind;
 use explorer_gpui::ui::workspace::WorkspaceView;
-use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
+#[cfg(target_os = "linux")]
+use gpui_kit::test::TestEventExt as _;
+use gpui_kit::test::TestWindowExt as _;
+#[cfg(target_os = "linux")]
+use gpui_kit::Point;
 use gpui_kit::{
-    point, px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, MouseButton, Pixels, Point,
+    point, px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, MouseButton, Pixels,
     TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;

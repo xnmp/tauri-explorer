@@ -23,8 +23,6 @@ export interface OptInSectionSpec {
   label: string;
   /** Checkbox text. */
   toggle: string;
-  /** What the section contains and what stays out, shown above the preview. */
-  hint: string;
 }
 
 export const OPT_IN_SECTIONS: readonly OptInSectionSpec[] = [
@@ -32,18 +30,11 @@ export const OPT_IN_SECTIONS: readonly OptInSectionSpec[] = [
     kind: "recent-errors",
     label: "Recent errors",
     toggle: "Include recent errors",
-    hint:
-      "Warning and error lines from this session and the previous one, as Tauri Explorer logged them. " +
-      "Your home folder is shown as ~, but lines can still mention other folder or file names; " +
-      "they will be public in the issue.",
   },
   {
     kind: "recent-actions",
     label: "Recent actions",
     toggle: "Include my recent actions",
-    hint:
-      "The last commands, view changes and navigation steps of this session, by name only. " +
-      "No folder paths, file names or typed text are recorded.",
   },
 ];
 

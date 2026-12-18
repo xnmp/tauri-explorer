@@ -48,6 +48,9 @@ x11rb::atom_manager! {
         XdndFinished,
         XdndTypeList,
         XdndActionCopy,
+        XdndActionMove,
+        XdndActionList,
+        TARGETS,
         TextUriList: b"text/uri-list",
         UTF8_STRING,
         TEXT,
@@ -1858,6 +1861,17 @@ impl PlatformWindow for X11Window {
             ),
         )
         .log_err();
+    }
+
+    fn can_start_external_drag(&self) -> bool {
+        true
+    }
+
+    fn start_external_drag(&self, payload: &gpui::ExternalDragPayload) -> bool {
+        let client = self.0.state.borrow().client.clone();
+        client
+            .get_client()
+            .is_some_and(|client| client.start_xdnd_drag(self.0.x_window, payload))
     }
 
     fn start_window_move(&self) {

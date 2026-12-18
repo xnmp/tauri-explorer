@@ -88,6 +88,10 @@ flate2 = "1"
 # Fenced code blocks: Sublime syntaxes with the pure-Rust regex engine,
 # coloured with the WebView's highlight.js GitHub palettes (`syntax.css`).
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
+# The grammars syntect's defaults lack (Kotlin, Swift, SCSS, INI/TOML:
+# highlight.js registers them), bat's set, loaded on first use only
+# (`domain::syntax::extra_syntaxes`). No second regex engine.
+two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
 # Tile thumbnails arrive from explorer-platform as JPEG data URIs.
 base64 = "0.23"
 # The terminal panel's grid and escape-sequence parser (the emulator Zed

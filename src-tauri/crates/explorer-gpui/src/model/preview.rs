@@ -764,6 +764,36 @@ mod tests {
         );
     }
 
+    /// `LB:code-preview-font`: Kotlin, Swift, SCSS, INI and TOML files
+    /// preview highlighted, not as plain text.
+    #[test]
+    fn kotlin_swift_scss_ini_and_toml_files_preview_highlighted() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, body) in [
+            ("a.kt", "fun main() {}"),
+            ("a.swift", "func main() {}"),
+            ("a.scss", "$a: 1; // c"),
+            ("a.ini", "[s]\n# c\nk = 1"),
+            ("a.toml", "[s]\n# c\nk = 1"),
+        ] {
+            let path = dir.path().join(name);
+            fs::write(&path, body).unwrap();
+            match load(&subject(&path, false)) {
+                PreviewContent::Code { tokens, .. } => {
+                    let tokens = tokens.unwrap_or_else(|| panic!("{name} has a grammar"));
+                    assert!(
+                        tokens
+                            .iter()
+                            .flatten()
+                            .any(|(_, k)| *k != crate::domain::syntax::TokenKind::Plain),
+                        "{name} draws more than plain text: {tokens:?}"
+                    );
+                }
+                other => panic!("{name}: {other:?}"),
+            }
+        }
+    }
+
     #[test]
     fn text_over_the_read_limit_is_refused_and_long_text_is_cut() {
         let dir = tempfile::tempdir().unwrap();

@@ -136,10 +136,18 @@ fn syntaxes() -> &'static SyntaxSet {
     SET.get_or_init(SyntaxSet::load_defaults_newlines)
 }
 
-/// The grammar for a fence's info string. hljs aliases that syntect's
-/// default set lacks fall back to their nearest grammar (TypeScript to
-/// JavaScript).
-fn syntax_for(lang: &str) -> Option<&'static SyntaxReference> {
+/// Grammars syntect's default set lacks and highlight.js registers (Kotlin,
+/// Swift, SCSS, INI and TOML), from bat's set. Loaded the first time a
+/// block asks for one of them, never at startup.
+fn extra_syntaxes() -> &'static SyntaxSet {
+    static SET: OnceLock<SyntaxSet> = OnceLock::new();
+    SET.get_or_init(two_face::syntax::extra_newlines)
+}
+
+/// The grammar for a fence's info string, with the set it belongs to.
+/// hljs aliases that syntect's default set lacks fall back to their nearest
+/// grammar (TypeScript to JavaScript), or to bat's extra set.
+fn syntax_for(lang: &str) -> Option<(&'static SyntaxSet, &'static SyntaxReference)> {
     let lang = lang.trim().to_ascii_lowercase();
     if lang.is_empty() {
         return None;
@@ -156,9 +164,20 @@ fn syntax_for(lang: &str) -> Option<&'static SyntaxReference> {
         "md" => "markdown",
         "c++" => "cpp",
         "golang" => "go",
+        // hljs's `ini` grammar also takes TOML, and `scss` takes Sass.
+        "toml" | "cfg" | "conf" | "env" | "properties" => "ini",
+        "sass" => "scss",
+        "kt" | "kts" => "kotlin",
         other => other,
     };
-    syntaxes().find_syntax_by_token(alias)
+    let defaults = syntaxes();
+    match defaults.find_syntax_by_token(alias) {
+        Some(syntax) => Some((defaults, syntax)),
+        None => {
+            let extra = extra_syntaxes();
+            extra.find_syntax_by_token(alias).map(|s| (extra, s))
+        }
+    }
 }
 
 /// The highlight.js language a preview highlights `name` in
@@ -211,8 +230,7 @@ pub type LineTokens = Vec<(Range<usize>, TokenKind)>;
 /// it). `None` when the language is missing or unknown: the WebView then
 /// shows the block unhighlighted.
 pub fn highlight(code: &str, lang: Option<&str>) -> Option<Vec<LineTokens>> {
-    let syntax = syntax_for(lang?)?;
-    let set = syntaxes();
+    let (set, syntax) = syntax_for(lang?)?;
     let mut state = ParseState::new(syntax);
     let mut stack = ScopeStack::new();
     let mut out = Vec::new();
@@ -368,6 +386,43 @@ mod tests {
             .find(|(t, _)| t.contains(text))
             .unwrap_or_else(|| panic!("{text} in {tokens:?}"))
             .1
+    }
+
+    /// `LB:code-preview-font`: highlight.js registers Kotlin, Swift, SCSS and
+    /// INI (which also takes TOML); syntect's default set has none of them,
+    /// so each came out plain until bat's grammars were added.
+    #[test]
+    fn kotlin_swift_scss_and_ini_are_highlighted() {
+        let kt = kinds_of("fun main() {\n    val x = \"hi\" // note\n}", "kotlin");
+        assert_eq!(kind(&kt, "fun"), TokenKind::Keyword, "{kt:?}");
+        assert_eq!(kind(&kt, "\"hi\""), TokenKind::String);
+        assert_eq!(kind(&kt, "// note"), TokenKind::Comment);
+        let sw = kinds_of("func greet() -> String {\n    let n = 42 // c\n}", "swift");
+        assert_eq!(kind(&sw, "func"), TokenKind::Keyword, "{sw:?}");
+        assert_eq!(kind(&sw, "42"), TokenKind::Literal);
+        assert_eq!(kind(&sw, "// c"), TokenKind::Comment);
+        let scss = kinds_of("$gap: 4px;\n.a { color: red; // x\n}", "scss");
+        assert_eq!(kind(&scss, "// x"), TokenKind::Comment, "{scss:?}");
+        assert!(
+            scss.iter().any(|(_, k)| *k != TokenKind::Plain),
+            "scss draws more than plain text: {scss:?}"
+        );
+        for lang in ["ini", "toml"] {
+            let ini = kinds_of("[server]\n# note\nport = 8080", lang);
+            assert_ne!(kind(&ini, "port"), TokenKind::Plain, "{lang}: {ini:?}");
+            assert_eq!(kind(&ini, "# note"), TokenKind::Comment, "{lang}: {ini:?}");
+        }
+        // Files take them by extension, and the defaults keep their own.
+        for name in [
+            "a.kt", "a.kts", "a.swift", "a.scss", "a.sass", "a.toml", "a.ini",
+        ] {
+            let lang = language_for_file(name).expect(name);
+            assert!(highlight("x", Some(lang)).is_some(), "{name}: {lang}");
+        }
+        assert_eq!(
+            kind(&kinds_of("fn a() {}", "rust"), "fn"),
+            TokenKind::Keyword
+        );
     }
 
     #[test]

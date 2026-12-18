@@ -1929,14 +1929,17 @@ fn folders_and_zips_list_children_under_a_collapsed_root(cx: &mut TestAppContext
     assert!(labelled(cx, &fx, "No preview available"), "an empty folder");
 }
 
-/// #1040 (`3ebfba579`): previewing a folder of thousands of files draws
-/// only the child rows in view, so selecting it does not stall the UI.
+/// #1040 (`3ebfba579`, `folder-preview-virtualization.spec.ts`): previewing
+/// a 5000-entry folder draws only the child rows in view, the first children
+/// show at once, and scrolling to the end reaches the last entry with the
+/// drawn slice still small.
 #[gpui_kit::test]
 fn a_huge_folders_preview_draws_only_the_rows_in_view(cx: &mut TestAppContext) {
+    const CHILDREN: usize = 5000;
     let fx = fixture(cx);
     let huge = fx.root.join("zz-huge");
     fs::create_dir(&huge).unwrap();
-    for i in 0..3000 {
+    for i in 0..CHILDREN {
         fs::write(huge.join(format!("child{i:04}.txt")), "").unwrap();
     }
     fx.watcher.changed(&fx.root);
@@ -1945,16 +1948,36 @@ fn a_huge_folders_preview_draws_only_the_rows_in_view(cx: &mut TestAppContext) {
     show_preview(cx, &fx);
     select(cx, &fx, "zz");
     match content(cx, &fx) {
-        PreviewContent::Folder { children, .. } => assert_eq!(children.len(), 3000),
+        PreviewContent::Folder { children, .. } => assert_eq!(children.len(), CHILDREN),
         other => panic!("{other:?}"),
     }
-    let drawn = with_window(cx, &fx, |w, cx| {
-        w.render_frame(cx);
-        (0..3000usize)
-            .filter(|i| w.try_find(("preview-folder-row", *i)).is_some())
-            .count()
-    });
-    assert!(drawn > 0 && drawn < 300, "{drawn} child rows drawn");
+    let drawn = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, cx| {
+            w.render_frame(cx);
+            (0..CHILDREN)
+                .filter(|i| w.try_find(("preview-folder-row", *i)).is_some())
+                .collect::<Vec<_>>()
+        })
+    };
+    let first = drawn(cx);
+    assert!(
+        !first.is_empty() && first.len() < 200,
+        "{} child rows drawn",
+        first.len()
+    );
+    assert_eq!(first[0], 0, "the first children show at once");
+
+    // Every child stays reachable: scrolled to the end, the last entry is
+    // drawn and the slice is still small.
+    let at = with_window(cx, &fx, |w, _| w.find("preview-content").bounds().center());
+    input(cx, &fx, scroll(at, -10_000_000., Default::default()));
+    let last = drawn(cx);
+    assert!(
+        last.contains(&(CHILDREN - 1)) && last.len() < 200,
+        "scrolled to the end: {} rows from {:?}",
+        last.len(),
+        last.first()
+    );
 }
 
 /// PS-23 (`PreviewFolderList.svelte` over `VirtualList`'s `overflow-y:

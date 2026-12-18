@@ -298,3 +298,102 @@ async fn list_view_and_caretless_mode_render_lineage_peeks_and_late_reveal(
     );
     assert_eq!(fx.lineage.call_count(), 1);
 }
+
+/// `PR1-R3` (`explorer.svelte.ts` `showLineageGroupPreview`): clicking a
+/// lineage group row opens it and the Preview shows the group's parents and
+/// size in place of a file, until a file is selected.
+#[gpui_kit::test]
+async fn clicking_a_lineage_group_row_previews_the_group_until_a_file_is_selected(
+    cx: &mut TestAppContext,
+) {
+    let fx = open_fixture(
+        cx,
+        &["a.png", "b.png", "m.png", "n.png"],
+        |root| {
+            let both = |_: ()| {
+                vec![
+                    LineageParent::Entry {
+                        path: s(&root.join("a.png")),
+                    },
+                    LineageParent::Entry {
+                        path: s(&root.join("b.png")),
+                    },
+                ]
+            };
+            let mut parents = BTreeMap::new();
+            parents.insert(s(&root.join("m.png")), both(()));
+            parents.insert(s(&root.join("n.png")), both(()));
+            EntryLineage {
+                revision: "1".into(),
+                parents,
+                labels: None,
+            }
+        },
+        |s| s.show_preview_pane = true,
+    );
+    let pane = fx.pane(cx);
+    let a_path = s(&fx.root.join("a.png"));
+    pane.update(cx, |p, cx| {
+        p.state.toggle_peek(&a_path);
+        cx.notify();
+    });
+    fx.texts(cx);
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, cx| ws.preview().read(cx).header()),
+        Some(("a.png".into(), "PNG Image".into())),
+        "the first file before the click"
+    );
+    let key = format!("{a_path}\0group:{a_path}|{}", s(&fx.root.join("b.png")));
+    let row = gpui_kit::SharedString::from(format!("details-lineage-group-{key}"));
+    cx.update_window(fx.handle, |_, w, cx| w.click(row, cx))
+        .unwrap();
+    let texts = fx.texts(cx);
+    let (header, info) = fx.ws.read_with(cx, |ws, cx| {
+        let p = ws.preview().read(cx);
+        (
+            p.header(),
+            p.info()
+                .into_iter()
+                .map(|r| (r.label, r.value))
+                .collect::<Vec<_>>(),
+        )
+    });
+    assert_eq!(
+        header,
+        Some(("a.png with b.png".into(), "Lineage group".into()))
+    );
+    assert_eq!(
+        info,
+        [
+            ("Parents", "a.png, b.png".to_string()),
+            ("Files", "2".to_string())
+        ]
+    );
+    for want in ["a.png, b.png", "2"] {
+        assert!(
+            texts.iter().any(|t| t == want),
+            "the group preview draws {want:?}: {texts:?}"
+        );
+    }
+    // A file selection takes the Preview back, and the target does not
+    // return when the selection clears.
+    let b = gpui_kit::SharedString::from(format!("entry-{}", s(&fx.root.join("b.png"))));
+    cx.update_window(fx.handle, |_, w, cx| w.click(b, cx))
+        .unwrap();
+    fx.texts(cx);
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, cx| ws.preview().read(cx).header()),
+        Some(("b.png".into(), "PNG Image".into())),
+        "a file selection replaces the group"
+    );
+    pane.update(cx, |p, cx| {
+        p.state.selection.clear();
+        cx.notify();
+    });
+    fx.texts(cx);
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, cx| ws.preview().read(cx).header()),
+        None,
+        "clearing the selection does not bring the group back"
+    );
+}

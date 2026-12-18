@@ -22,8 +22,8 @@ use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::workspace::WorkspaceView;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Point, SharedString,
-    TestAppContext, WindowBounds, WindowOptions,
+    point, px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Pixels, Point,
+    SharedString, TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;
 
@@ -1567,4 +1567,113 @@ fn enter_in_the_message_box_never_opens_the_lists_selection(cx: &mut TestAppCont
         ws.active_pane().read(cx).state.path().to_string()
     });
     assert_eq!(path, s(&fx.root), "the selected folder was not opened");
+}
+
+// ── The SCM panel's width (`panel-resize-contract.spec.ts`) ────────────────
+
+fn bounds_of(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) -> Bounds<Pixels> {
+    let id = id.into();
+    cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+        .unwrap()
+        .expect("drawn")
+}
+
+fn active_pane_id(cx: &mut TestAppContext, fx: &Fixture) -> u64 {
+    fx.ws.read_with(cx, |ws, cx| ws.active_pane().read(cx).id)
+}
+
+fn scm_width_setting(cx: &mut TestAppContext) -> f32 {
+    cx.read(|cx| AppState::get(cx).settings.scm_panel_width)
+}
+
+/// `ResizeHandle` on the SCM panel (`ScmPanel.svelte`): the right edge
+/// drags in design pixels within 200..500 and the width is saved on
+/// release; the separator is a Tab stop that steps by 10 and jumps to the
+/// bounds with Home and End.
+#[gpui_kit::test]
+fn the_scm_panel_edge_resizes_within_bounds_and_saves_the_width(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_scm(cx, &fx);
+    let pane = active_pane_id(cx, &fx);
+    let handle = format!("scm-resize-{pane}");
+    assert_eq!(bounds_of(cx, &fx, "scm-panel").size.width, px(280.));
+    let drag_by = |cx: &mut TestAppContext, dx: f32| {
+        let at = bounds_of(cx, &fx, SharedString::from(handle.clone())).center();
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.drag(at, point(at.x + px(dx), at.y), cx)
+        })
+        .unwrap();
+        settle(cx, &fx);
+        bounds_of(cx, &fx, "scm-panel").size.width
+    };
+    let moved = drag_by(cx, 100.);
+    assert!(
+        (f32::from(moved) - 380.0).abs() < 4.0,
+        "follows the pointer: {moved:?} handle {:?} panel {:?}",
+        bounds_of(cx, &fx, SharedString::from(handle.clone())),
+        bounds_of(cx, &fx, "scm-panel")
+    );
+    assert!(
+        (scm_width_setting(cx) - 380.0).abs() < 4.0,
+        "saved on release"
+    );
+    assert_eq!(drag_by(cx, -900.), px(200.), "held at the minimum");
+    assert_eq!(scm_width_setting(cx), 200.0);
+    assert_eq!(drag_by(cx, 900.), px(500.), "capped at the maximum");
+    assert_eq!(scm_width_setting(cx), 500.0);
+    // From the keyboard: the stop takes focus, the file selection stays.
+    let focus = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).scm_resize_focus());
+    cx.update_window(fx.handle, |_, w, cx| focus.focus(w, cx))
+        .unwrap();
+    settle(cx, &fx);
+    press(cx, &fx, "home");
+    assert_eq!(scm_width_setting(cx), 200.0);
+    press(cx, &fx, "right");
+    assert_eq!(scm_width_setting(cx), 210.0);
+    assert_eq!(bounds_of(cx, &fx, "scm-panel").size.width, px(210.));
+    press(cx, &fx, "end");
+    assert_eq!(scm_width_setting(cx), 500.0);
+}
+
+/// `inline-panels.ts`: in a narrow pane the list keeps min(96px, half)
+/// while Miller columns and the SCM panel squeeze below their own
+/// minimums, in proportion to them; nothing overflows the pane. A wide
+/// pane leaves both at their preference.
+#[gpui_kit::test]
+fn a_narrow_panes_list_keeps_its_reserve_while_the_panels_squeeze(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_scm(cx, &fx);
+    run(cx, &fx, CommandId::MillerLayers1);
+    let pane = active_pane_id(cx, &fx);
+    let width = |cx: &mut TestAppContext, id: SharedString| bounds_of(cx, &fx, id).size.width;
+    let (miller, list) = (
+        SharedString::from(format!("miller-{pane}")),
+        SharedString::from(format!("pane-{pane}")),
+    );
+    assert_eq!(width(cx, miller.clone()), px(200.), "preferences when wide");
+    assert_eq!(width(cx, "scm-panel".into()), px(280.));
+    let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_resize(gpui_kit::size(px(560.), px(900.)));
+    settle(cx, &fx);
+    let (m, s, l) = (
+        f32::from(width(cx, miller.clone())),
+        f32::from(width(cx, "scm-panel".into())),
+        f32::from(width(cx, list.clone())),
+    );
+    assert!(
+        (95.0..=97.0).contains(&l),
+        "the list holds its 96px reserve: {l}"
+    );
+    assert!(m < 120.0 && s < 200.0, "below their minimums: {m} {s}");
+    assert!(
+        (m / s - 120.0 / 200.0).abs() < 0.02,
+        "in proportion to them: {m} {s}"
+    );
+    let pane_box = bounds_of(cx, &fx, SharedString::from(format!("pane-frame-{pane}")));
+    assert!(
+        (m + s + l - f32::from(pane_box.size.width)).abs() < 3.0,
+        "the row fills the pane without overflow: {m}+{s}+{l} in {pane_box:?}"
+    );
 }

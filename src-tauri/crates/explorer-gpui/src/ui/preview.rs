@@ -196,6 +196,9 @@ pub struct PreviewView {
     /// cache keys by path, so a kept entry would show an edited image's
     /// old pixels, and every image ever previewed would stay decoded.
     evictions: Vec<String>,
+    /// A lineage group row shown in place of a file (`PluginPreviewTarget`):
+    /// set by the workspace while nothing is selected.
+    target: Option<crate::domain::entry_lineage::LineagePreviewTarget>,
     /// The SCM diff shown in place of the file (`preview/diff.rs`).
     diff: crate::model::git::WorkingDiff,
     diff_task: Option<Task<()>>,
@@ -285,6 +288,7 @@ impl PreviewView {
             images: PreviewImageCache::default(),
             drawn: Vec::new(),
             evictions: Vec::new(),
+            target: None,
             diff: Default::default(),
             diff_task: None,
             pdf: None,
@@ -388,6 +392,9 @@ impl PreviewView {
 
     /// Name and type badge of the header.
     pub fn header(&self) -> Option<(String, String)> {
+        if let Some(t) = self.target() {
+            return Some((t.title.clone(), t.type_label.to_string()));
+        }
         self.subject().map(|s| {
             (
                 wire::display(&s.name),
@@ -398,6 +405,16 @@ impl PreviewView {
 
     /// The info rows under the content (Size, Pixels, Modified).
     pub fn info(&self) -> Vec<InfoRow> {
+        if let Some(t) = self.target() {
+            return t
+                .details
+                .iter()
+                .map(|(label, value)| InfoRow {
+                    label,
+                    value: value.clone(),
+                })
+                .collect();
+        }
         let Some(s) = self.subject() else {
             return Vec::new();
         };
@@ -411,6 +428,23 @@ impl PreviewView {
             .map(|secs| compact_relative_time(AppState::now_ms() - secs * 1000))
             .unwrap_or_default();
         info_rows(s.kind(), s.size, pixels, picture, modified)
+    }
+
+    /// The lineage group the pane shows, when no file is.
+    pub fn target(&self) -> Option<&crate::domain::entry_lineage::LineagePreviewTarget> {
+        self.target.as_ref().filter(|_| self.subject().is_none())
+    }
+
+    /// Shows a lineage group (`None`: the file or the empty state).
+    pub fn show_target(
+        &mut self,
+        target: Option<crate::domain::entry_lineage::LineagePreviewTarget>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.target != target {
+            self.target = target;
+            cx.notify();
+        }
     }
 
     /// Shows `subject` (None for the empty state), loading it if needed.
@@ -837,6 +871,7 @@ impl PreviewView {
         let path: SharedString = self
             .subject()
             .map(|s| wire::display(&s.path))
+            .or_else(|| self.target().map(|t| t.title.clone()))
             .unwrap_or_default()
             .into();
         let accent = tk.t.accent;
@@ -2244,7 +2279,9 @@ impl PreviewView {
         let vertical = position.is_vertical() && !self.fullscreen;
         // Fullscreen hides the header and info rows so the content fills
         // the window (`.preview-pane.fullscreen .preview-header`).
-        let show_info = settings.show_preview_info && self.subject().is_some() && !self.fullscreen;
+        let show_info = settings.show_preview_info
+            && (self.subject().is_some() || self.target().is_some())
+            && !self.fullscreen;
         let row_limit = vertical.then(|| {
             let frame = self
                 .frame_bounds
@@ -2267,7 +2304,11 @@ impl PreviewView {
             })
             .filter(|sections| !sections.is_empty())
             .map(|sections| self.render_sections(sections, vertical, &tk));
-        let body = self.render_body(&settings, &tk, window, cx);
+        let body = match self.target().and_then(|t| t.image_path.clone()) {
+            Some(path) => self.render_image(&path, None, false, &tk, cx),
+            None if self.target().is_some() => self.render_empty("No preview available", &tk),
+            None => self.render_body(&settings, &tk, window, cx),
+        };
         // Beside sections, a top or bottom dock's content keeps a floor of
         // min(96px, 40%) of the dock's preferred height.
         let body = if vertical && sections.is_some() {

@@ -49,14 +49,17 @@ use crate::ui::menus::{
     self, CompressSelection, CopyPath, CreateSymlink, ExtractArchive, FileMenu, HideSelection,
     MenuModel, OpenInTerminal, SetWallpaper, ToggleBookmark, ToggleColumn,
 };
+use crate::ui::scm::ScmPanel;
 use crate::ui::theme::{hsla, Tokens};
 use gpui_kit::base::TestTextExt as _;
+use inline_panel::{Panel, ScmResize};
 
 mod bin;
 mod columns;
 pub mod drag_ghost;
 mod edit_field;
 mod git;
+mod inline_panel;
 mod list;
 mod marquee;
 mod miller;
@@ -609,6 +612,8 @@ pub struct PaneView {
     /// The workspace draws this pane's Miller columns in its left island
     /// (set each frame by `hoisted_miller`).
     miller_hoisted: bool,
+    /// The SCM panel's separator (`ScmPanel.svelte`).
+    scm_resize: inline_panel::PanelResize,
     /// In-flight declarative `entryLineage` query for the current folder (#1431).
     lineage_task: Option<Task<()>>,
     /// The Miller entry showing the keyboard focus ring, this frame.
@@ -948,6 +953,7 @@ impl PaneView {
             gutter: Tokens::get(cx).t.scrollbar().gutter,
             layout: None,
             miller_hoisted: false,
+            scm_resize: inline_panel::PanelResize::new(cx),
             lineage_task: None,
             miller_ring: None,
             column_widths: Column::ALL.map(Column::default_width),
@@ -2780,6 +2786,7 @@ impl PaneView {
         regions.extend(self.nav_focus.iter().cloned());
         regions.extend(self.miller.focus_handles());
         regions.extend(self.scm_panel(cx).map(|p| p.read(cx).focus_handle(cx)));
+        regions.extend(self.scm_panel(cx).map(|_| self.scm_resize_focus()));
         regions.extend(self.graph().map(|g| g.read(cx).focus_handle(cx)));
         regions
     }
@@ -6869,11 +6876,56 @@ impl Render for PaneView {
             None => list.into_any_element(),
         };
         // Miller columns, then the SCM panel, then the list (#227); hoisted
-        // to the workspace's left island, the columns are drawn there.
+        // to the workspace's left island, the columns are drawn there. The
+        // panels' widths come from the row's own width, so a narrow pane
+        // shrinks them in the contract's order (`domain::inline_panels`).
+        let this = cx.entity();
+        container_query(move |size, window, cx| {
+            this.update(cx, |this, cx| {
+                this.render_row(size.width, scm, main, window, cx)
+            })
+        })
+    }
+}
+
+impl PaneView {
+    /// The pane's row: the panels beside the main view, `width` wide.
+    fn render_row(
+        &mut self,
+        width: Pixels,
+        scm: Option<Entity<ScmPanel>>,
+        main: AnyElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let tk = Tokens::get(cx);
+        let miller_shown = match self.layout.as_ref() {
+            Some(_) if !self.miller_hoisted => !self.miller_specs(cx).is_empty(),
+            _ => false,
+        };
+        let miller_pref = miller_shown.then(|| self.panel_width(Panel::Miller, cx));
+        let scm_pref = scm.is_some().then(|| self.panel_width(Panel::Scm, cx));
+        let widths = crate::domain::inline_panels::widths(
+            f32::from(width) / tk.scale,
+            miller_pref,
+            scm_pref,
+        );
         let miller = match self.layout.clone() {
-            Some(lt) if !self.miller_hoisted => self.render_miller(&tk, &lt, window, cx),
+            Some(lt) if !self.miller_hoisted => {
+                self.render_miller(&tk, &lt, window, widths.miller, cx)
+            }
             _ => None,
         };
+        let scm = scm.zip(self.layout.clone()).map(|(panel, lt)| {
+            let wrap = div()
+                .id(SharedString::from(format!("scm-wrap-{}", self.id)))
+                .relative()
+                .flex_none()
+                .h_full()
+                .w(tk.px(widths.scm.unwrap_or(0.0)))
+                .child(panel);
+            self.with_panel_handle(wrap, Panel::Scm, ScmResize, &tk, &lt, window, cx)
+        });
         div()
             .size_full()
             .flex()

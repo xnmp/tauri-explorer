@@ -7,16 +7,15 @@ use std::collections::HashMap;
 
 use crate::ui::tooltip::TooltipExt as _;
 use explorer_platform::files::emptiness::directory_is_empty;
-use gpui_kit::base::{HandleEdge, TestTextExt as _};
-use gpui_kit::component::resize_handle;
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{EmptyDrag, EntryDrag, PaneEvent, PaneView};
+use super::inline_panel::Panel;
+use super::{EntryDrag, PaneEvent, PaneView};
 use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
 use crate::domain::commands::CommandId;
 use crate::domain::miller::{self, ColumnEntry, ColumnSpec};
-use crate::domain::panel_resize::ResizeKey;
 use crate::domain::wire::native;
 use crate::model::miller::{MillerListings, Probe};
 use crate::ui::app_state::AppState;
@@ -31,8 +30,6 @@ pub(super) struct PaneMiller {
     pub listings: MillerListings,
     /// The last [`AppState::dir_changes`] entry this pane applied.
     changes_seen: u64,
-    /// The panel width while its edge is dragged (saved on release).
-    draft: Option<f32>,
     /// Each shown entry's focus, a Tab stop as the WebView's `<button
     /// class="col-entry">` is.
     focus: std::cell::RefCell<HashMap<String, FocusHandle>>,
@@ -40,11 +37,8 @@ pub(super) struct PaneMiller {
     scrolls: std::cell::RefCell<HashMap<String, ScrollHandle>>,
     /// Enter and Space on a focused entry, as on a `<button>`.
     keys: ButtonKeys<String>,
-    /// The separator's Tab stop (`ResizeHandle.svelte`: `role="separator"
-    /// tabindex="0"`, after the columns).
-    resize_focus: FocusHandle,
-    /// The pointer has rested on the handle for the delay.
-    resize_hover: crate::ui::layout::DelayedHover,
+    /// The separator after the columns (`ResizeHandle.svelte`).
+    pub(super) resize: super::inline_panel::PanelResize,
 }
 
 impl PaneMiller {
@@ -52,12 +46,10 @@ impl PaneMiller {
         Self {
             listings: MillerListings::default(),
             changes_seen,
-            draft: None,
             focus: Default::default(),
             scrolls: Default::default(),
             keys: ButtonKeys::default(),
-            resize_focus: cx.focus_handle().tab_stop(true),
-            resize_hover: Default::default(),
+            resize: super::inline_panel::PanelResize::new(cx),
         }
     }
 
@@ -76,7 +68,7 @@ impl PaneMiller {
         let entries = self.focus.borrow().values().cloned().collect::<Vec<_>>();
         entries
             .into_iter()
-            .chain([self.resize_focus.clone()])
+            .chain([self.resize.focus.clone()])
             .collect()
     }
 }
@@ -122,7 +114,7 @@ impl PaneView {
     }
 
     /// The columns to show: none while the commit graph replaces the list.
-    fn miller_specs(&self, cx: &App) -> Vec<ColumnSpec> {
+    pub(super) fn miller_specs(&self, cx: &App) -> Vec<ColumnSpec> {
         if self.graph().is_some() {
             return Vec::new();
         }
@@ -249,27 +241,13 @@ impl PaneView {
         }
     }
 
-    /// The panel's width in design pixels: a drag in progress, else the
-    /// saved preference.
-    fn miller_width(&self, cx: &App) -> f32 {
-        self.miller
-            .draft
-            .unwrap_or(AppState::get(cx).settings.miller_width)
-    }
-
-    fn commit_miller_width(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(width) = self.miller.draft.take() {
-            AppState::update_settings(cx, |s| s.miller_width = miller::WIDTH.clamp(width));
-            cx.notify();
-        }
-    }
-
     /// The panel, or `None` when the pane shows no columns.
     pub(super) fn render_miller(
         &mut self,
         tk: &Tokens,
         lt: &crate::domain::layout::LayoutTokens,
         window: &Window,
+        rendered: Option<f32>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.sync_miller(cx);
@@ -317,95 +295,45 @@ impl PaneView {
                 .retain(|p, _| columns.iter().any(|c| &c.spec.path == p));
         }
         let count = columns.len();
-        let scale = tk.scale;
         let id = self.id;
-        let ringed =
-            crate::ui::pane::FocusRing::focus_visible(&self.miller.resize_focus, window, cx);
-        let hover_lit = self.miller.resize_hover.lit();
+        // Inline, the pane's row resolved the width (a narrow pane shrinks
+        // it, `domain::inline_panels`); in the island it is the preference.
+        let width = rendered.unwrap_or_else(|| self.panel_width(Panel::Miller, cx));
+        let panel = div()
+            .id(SharedString::from(format!("miller-{id}")))
+            .flex()
+            .flex_none()
+            .w(tk.px(width))
+            .h_full()
+            .relative()
+            .overflow_hidden()
+            // `[data-region="miller"]`'s fill (`--miller-bg`); a
+            // transparent one shows the pane or island under it.
+            .when(lt.miller_fill.3 > 0, |d| {
+                d.bg(tk.c(|t| lt.miller_fill.over(t.card.over(t.background))))
+            })
+            // Inline, a hairline parts the columns from the list; in
+            // its own island the gap does (and a line would paint into
+            // the island's rounded corners).
+            .when(!self.miller_hoisted, |d| {
+                d.border_r_1().border_color(tk.c(|t| t.divider))
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, w, cx| {
+                    this.focus.focus(w, cx);
+                    cx.emit(PaneEvent::Activated);
+                }),
+            )
+            .children(
+                columns
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, c)| self.render_miller_column(i, i + 1 == count, c, tk, cx)),
+            );
         Some(
-            div()
-                .id(SharedString::from(format!("miller-{id}")))
+            self.with_panel_handle(panel, Panel::Miller, MillerResize, tk, lt, window, cx)
                 .test_support()
-                .flex()
-                .flex_shrink(1.)
-                .w(tk.px(self.miller_width(cx)))
-                .min_w(tk.px(miller::WIDTH.min))
-                .h_full()
-                .relative()
-                .overflow_hidden()
-                // `[data-region="miller"]`'s fill (`--miller-bg`); a
-                // transparent one shows the pane or island under it.
-                .when(lt.miller_fill.3 > 0, |d| {
-                    d.bg(tk.c(|t| lt.miller_fill.over(t.card.over(t.background))))
-                })
-                // Inline, a hairline parts the columns from the list; in
-                // its own island the gap does (and a line would paint into
-                // the island's rounded corners).
-                .when(!self.miller_hoisted, |d| {
-                    d.border_r_1().border_color(tk.c(|t| t.divider))
-                })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &MouseDownEvent, w, cx| {
-                        this.focus.focus(w, cx);
-                        cx.emit(PaneEvent::Activated);
-                    }),
-                )
-                .children(
-                    columns
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, c)| self.render_miller_column(i, i + 1 == count, c, tk, cx)),
-                )
-                // The separator's Tab stop after the columns: Left and
-                // Right step 10px, Home and End jump to the bounds
-                // (`resizeSizeFromKey`); its ring and hot bar under it.
-                .child(
-                    div()
-                        .id(SharedString::from(format!("miller-resize-stop-{id}")))
-                        .absolute()
-                        .size_0()
-                        .track_focus(&self.miller.resize_focus)
-                        .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                            let m = &e.keystroke.modifiers;
-                            if m.control || m.alt || m.platform {
-                                return;
-                            }
-                            let Some(key) = ResizeKey::from_key(&e.keystroke.key) else {
-                                return;
-                            };
-                            let next = miller::WIDTH.after_key(this.miller_width(cx), key);
-                            this.miller.draft = None;
-                            AppState::update_settings(cx, |s| s.miller_width = next);
-                            cx.stop_propagation();
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    resize_handle::<MillerResize, EmptyDrag>(
-                        SharedString::from(format!("miller-resize-{id}")),
-                        Axis::Horizontal,
-                    )
-                    .inside(HandleEdge::Trailing)
-                    .with_appearance(crate::ui::layout::edge_handle(
-                        &lt.resize, tk, ringed, hover_lit,
-                    ))
-                    .on_hover(cx.listener(|this, over: &bool, _, cx| {
-                        this.miller
-                            .resize_hover
-                            .set(*over, |p| &mut p.miller.resize_hover, cx)
-                    }))
-                    .on_drag(MillerResize, |_, _, _, cx| cx.new(|_| EmptyDrag)),
-                )
-                .on_drag_move::<MillerResize>(cx.listener(
-                    move |this, e: &DragMoveEvent<MillerResize>, _, cx| {
-                        let width = f32::from(e.event.position.x - e.bounds.left()) / scale;
-                        this.miller.draft = Some(miller::WIDTH.clamp(width));
-                        cx.notify();
-                    },
-                ))
-                .on_mouse_up(MouseButton::Left, cx.listener(Self::commit_miller_width))
-                .on_mouse_up_out(MouseButton::Left, cx.listener(Self::commit_miller_width))
                 .into_any_element(),
         )
     }
@@ -738,7 +666,7 @@ impl PaneView {
     ) -> Option<AnyElement> {
         self.miller_hoisted = hoist;
         if hoist {
-            self.render_miller(tk, lt, window, cx)
+            self.render_miller(tk, lt, window, None, cx)
         } else {
             None
         }

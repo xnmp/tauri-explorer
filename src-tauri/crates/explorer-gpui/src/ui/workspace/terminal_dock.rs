@@ -164,6 +164,16 @@ impl WorkspaceView {
         )
     }
 
+    /// Ends the sidebar's drag and every pane's inline-panel drag where
+    /// they are (`blur`, a zoom change: `owner.cancel`).
+    pub(super) fn end_panel_resizes(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_resize.retire(cx);
+        let panes: Vec<_> = self.panes.values().cloned().collect();
+        for pane in panes {
+            pane.update(cx, |p, cx| p.end_panel_resizes(cx));
+        }
+    }
+
     /// Ends the panel's resize gesture, saving a moved draft (a window blur
     /// or resize, a zoom change, hiding, the feature turned off).
     pub(super) fn end_terminal_resize(&self, cx: &mut Context<Self>) {

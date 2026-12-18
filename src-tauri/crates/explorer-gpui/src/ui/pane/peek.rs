@@ -409,6 +409,16 @@ impl PaneView {
         cx.notify();
     }
 
+    /// A click on a lineage group row: opens or closes the group and
+    /// previews it (`LineageGroupRow.svelte`: `togglePeek`, then
+    /// `showLineageGroupPreview`).
+    pub fn toggle_lineage_group(&mut self, key: &str, cx: &mut Context<Self>) {
+        cx.emit(PaneEvent::Activated);
+        self.toggle_peek(key, cx);
+        self.state.show_lineage_group_preview(key);
+        cx.notify();
+    }
+
     pub fn collapse_all_peeks(&mut self, cx: &mut Context<Self>) {
         self.before_peek_change();
         self.state.collapse_all_peeks();
@@ -686,7 +696,7 @@ impl PaneView {
             .child(self.caret(key, expanded, CaretGeometry::DETAILS, tk, cx))
             .child(text.clone().test_text(text))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.toggle_peek(&toggle_key, cx);
+                this.toggle_lineage_group(&toggle_key, cx);
             }));
         crate::ui::a11y_probe::probe(row).into_any_element()
     }

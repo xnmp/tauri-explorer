@@ -239,9 +239,15 @@ impl SidebarResize {
         _: &mut Window,
         cx: &mut Context<WorkspaceView>,
     ) {
-        let r = &mut this.sidebar_resize;
-        r.origin = None;
-        if let Some(width) = r.draft.take() {
+        this.sidebar_resize.retire(cx);
+    }
+
+    /// Ends the gesture where it is, saving a moved width (`owner.cancel`):
+    /// the release, a window blur or a zoom change (whose pixels per design
+    /// pixel the drag's origin no longer matches).
+    pub fn retire(&mut self, cx: &mut Context<WorkspaceView>) {
+        self.origin = None;
+        if let Some(width) = self.draft.take() {
             AppState::update_settings(cx, |s| s.sidebar_width = width);
             cx.notify();
         }

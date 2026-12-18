@@ -3147,3 +3147,45 @@ fn the_preview_and_terminal_handles_light_after_the_hover_delay(cx: &mut TestApp
         );
     }
 }
+
+/// `panel-resize-contract.spec.ts` "blur retires a panel drag before later
+/// pointer movement" and "zoom change retires old-scale pointer work": the
+/// sidebar keeps the width it had when the window lost focus, or the zoom
+/// changed, however the pointer moves after.
+#[gpui_kit::test]
+fn blur_or_a_zoom_change_retires_a_sidebar_drag(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |_| {});
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    settle(cx, &fx);
+    for retire in ["blur", "zoom"] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.sidebar_width = 240.0));
+        settle(cx, &fx);
+        let from = get(cx, &fx, "sidebar-resize").center();
+        let to = point(from.x + px(60.), from.y);
+        press_and_move(cx, &fx, from, to);
+        match retire {
+            "blur" => gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window(),
+            _ => set_zoom(cx, &fx, 150),
+        }
+        settle(cx, &fx);
+        let kept = get(cx, &fx, "sidebar-container").size.width;
+        mouse_move(cx, &fx, point(to.x + px(100.), to.y), true);
+        release(cx, &fx, point(to.x + px(100.), to.y));
+        settle(cx, &fx);
+        assert_eq!(
+            get(cx, &fx, "sidebar-container").size.width,
+            kept,
+            "{retire}: later movement is ignored"
+        );
+        assert!(
+            (sidebar_width_setting(cx) - 300.0).abs() < 1.0,
+            "{retire}: the moved width was saved: {}",
+            sidebar_width_setting(cx)
+        );
+        set_zoom(cx, &fx, 100);
+        cx.update_window(fx.handle, |_, w, _| w.activate_window())
+            .unwrap();
+        settle(cx, &fx);
+    }
+}

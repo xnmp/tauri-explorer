@@ -411,6 +411,7 @@ impl WorkspaceView {
                     }
                     this.preview.update(cx, |p, cx| p.end_resize(cx));
                     this.end_terminal_resize(cx);
+                    this.end_panel_resizes(cx);
                     // A split divider drag ends where it started.
                     this.split_epoch += 1;
                     cx.notify();
@@ -971,6 +972,7 @@ impl WorkspaceView {
             // it was (the WebView's root-style observer).
             self.preview.update(cx, |p, cx| p.end_resize(cx));
             self.end_terminal_resize(cx);
+            self.end_panel_resizes(cx);
         }
         if before.theme != now.theme
             || before.zoom_level != now.zoom_level
@@ -1051,7 +1053,16 @@ impl WorkspaceView {
             });
             None
         };
-        self.preview.update(cx, |p, cx| p.show(subject, cx));
+        // A lineage group row stands in for the file while none is selected;
+        // asking ends it once a file is (also with the preview hidden).
+        let target = self
+            .active_pane()
+            .update(cx, |p, _| p.state.preview_target())
+            .filter(|_| subject.is_none() && self.effective_settings(cx).show_preview_pane);
+        self.preview.update(cx, |p, cx| {
+            p.show(subject, cx);
+            p.show_target(target, cx);
+        });
         self.follow_terminal(cx);
     }
 

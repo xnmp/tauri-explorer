@@ -1121,7 +1121,7 @@ impl PaneView {
             .child(self.caret(key, expanded, CaretGeometry::LIST, tk, cx))
             .child(text.clone().test_text(text))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.toggle_peek(&toggle_key, cx);
+                this.toggle_lineage_group(&toggle_key, cx);
             }));
         probe(row).into_any_element()
     }

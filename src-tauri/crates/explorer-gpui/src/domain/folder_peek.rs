@@ -369,6 +369,8 @@ pub enum PeekRow<I> {
         expanded: bool,
         label: String,
         thumbnail_path: Option<String>,
+        /// The other parents the group's files are made from (`S \ P`).
+        co_parents: Vec<crate::domain::entry_lineage::LineageCoParent>,
         count: usize,
     },
     /// Loading / Empty / Error / No matching items: not selectable.
@@ -464,6 +466,7 @@ pub fn flatten_with_lineage<I: Clone>(
             key: String,
             label: String,
             thumbnail_path: Option<String>,
+            co_parents: Vec<crate::domain::entry_lineage::LineageCoParent>,
             members: Vec<usize>,
         },
     }
@@ -530,6 +533,7 @@ pub fn flatten_with_lineage<I: Clone>(
                 key,
                 label,
                 thumbnail_path,
+                co_parents,
                 members,
             } => {
                 if !seen.insert(key.clone()) {
@@ -546,6 +550,7 @@ pub fn flatten_with_lineage<I: Clone>(
                     expanded: is_open,
                     label,
                     thumbnail_path,
+                    co_parents,
                     count,
                 });
                 if !is_open {
@@ -630,6 +635,7 @@ pub fn flatten_with_lineage<I: Clone>(
                             key: occurrence_key(&key, &g.id),
                             label: g.label.clone(),
                             thumbnail_path: g.thumbnail_path.clone(),
+                            co_parents: g.co_parents.clone(),
                             members: g.members.clone(),
                         });
                     }

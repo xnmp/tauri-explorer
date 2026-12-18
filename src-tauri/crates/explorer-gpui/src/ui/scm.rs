@@ -39,9 +39,6 @@ use crate::ui::pane::{FocusRing, ToastKind};
 use crate::ui::theme::{hsla, Tokens};
 use crate::ui::tooltip::TooltipExt as _;
 
-/// Default panel width (`SCM_PANEL_WIDTH.default`).
-pub const SCM_PANEL_WIDTH: f32 = 280.0;
-
 /// `.commit-message { min-height: 52px; resize: vertical }`.
 pub const MESSAGE_MIN_HEIGHT: f32 = 52.0;
 /// `.commit-message { font-size: 13px }`.
@@ -2045,8 +2042,8 @@ impl Render for ScmPanel {
             .id("scm-panel")
             .test_support()
             .relative()
-            .w(tk.px(SCM_PANEL_WIDTH))
-            .flex_none()
+            // The pane's row sizes it (`domain::inline_panels`).
+            .w_full()
             .h_full()
             .flex()
             .flex_col()

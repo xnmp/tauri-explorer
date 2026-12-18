@@ -46,6 +46,7 @@ pub mod image_budget;
 pub mod image_crop;
 pub mod image_resolution;
 pub mod image_zoom;
+pub mod inline_panels;
 pub mod island_seam;
 pub mod keybinding_migration;
 pub mod keybindings;

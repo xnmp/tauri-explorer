@@ -116,6 +116,49 @@ pub struct LineageGroup {
     pub members: Vec<usize>,
 }
 
+/// What the Preview pane shows for a clicked lineage group row
+/// (`lineageGroupPreviewTarget`): the group's parents and its size, with the
+/// first co-parent's thumbnail. A host-made target, not a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineagePreviewTarget {
+    pub id: String,
+    /// `"<peeked file> with B, C"`.
+    pub title: String,
+    pub type_label: &'static str,
+    pub image_path: Option<String>,
+    /// `Parents`, then `Files`.
+    pub details: Vec<(&'static str, String)>,
+}
+
+/// The Preview target of the group row `key` (the occurrence key of its
+/// peeked file, then the group id).
+pub fn lineage_group_preview_target(
+    id: &str,
+    key: &str,
+    label: &str,
+    thumbnail_path: Option<&str>,
+    co_parents: &[LineageCoParent],
+    files: usize,
+) -> LineagePreviewTarget {
+    let peeked = key.rsplit_once(OCCURRENCE_SEPARATOR).map_or("", |(k, _)| k);
+    let owner = crate::domain::paths::basename(occurrence_path(peeked)).to_string();
+    let names = co_parents.iter().map(|p| match p {
+        LineageCoParent::Entry { name, .. } => name.clone(),
+        LineageCoParent::External { label, .. } => format!("{label} (outside this folder)"),
+    });
+    let parents: Vec<String> = std::iter::once(owner.clone()).chain(names).collect();
+    LineagePreviewTarget {
+        id: id.to_string(),
+        title: format!("{owner} {label}"),
+        type_label: "Lineage group",
+        image_path: thumbnail_path.map(str::to_string),
+        details: vec![
+            ("Parents", parents.join(", ")),
+            ("Files", files.to_string()),
+        ],
+    }
+}
+
 /// Direct and grouped lineage children of a listed file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineageChildren {
@@ -705,6 +748,46 @@ mod tests {
             project_lineage(&listing, &ignored, false),
             LineageProjection::Flat(FlatReason::Empty)
         );
+    }
+
+    #[test]
+    fn a_lineage_group_previews_its_parents_and_size() {
+        let co = [
+            LineageCoParent::Entry {
+                path: "/d/b.png".into(),
+                name: "b.png".into(),
+            },
+            LineageCoParent::External {
+                key: "ext".into(),
+                label: "ref.png".into(),
+                thumbnail_path: None,
+            },
+        ];
+        let t = lineage_group_preview_target(
+            "group:/d/a.png|b",
+            "/d/a.png\0group:/d/a.png|b",
+            "with b.png, ref.png",
+            Some("/t/b.png"),
+            &co,
+            3,
+        );
+        assert_eq!(t.title, "a.png with b.png, ref.png");
+        assert_eq!(t.type_label, "Lineage group");
+        assert_eq!(t.image_path.as_deref(), Some("/t/b.png"));
+        assert_eq!(
+            t.details,
+            [
+                (
+                    "Parents",
+                    "a.png, b.png, ref.png (outside this folder)".to_string()
+                ),
+                ("Files", "3".to_string())
+            ]
+        );
+        // Under an occurrence key the owner is still the file's own name.
+        let nested = lineage_group_preview_target("g", "/d/x\0/d/a.png\0g", "with b", None, &co, 1);
+        assert_eq!(nested.title, "a.png with b");
+        assert_eq!(nested.image_path, None);
     }
 
     #[test]

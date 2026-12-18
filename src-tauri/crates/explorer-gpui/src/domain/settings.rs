@@ -145,6 +145,9 @@ pub struct Settings {
     /// This shell only: the Miller panel's width (the WebView keeps it in
     /// local storage).
     pub miller_width: f32,
+    /// This shell only: the SCM panel's width (the WebView keeps it in
+    /// local storage).
+    pub scm_panel_width: f32,
     /// Feature flag: the commit graph and its palette command (default off,
     /// #1675).
     pub enable_git_graph: bool,
@@ -258,6 +261,7 @@ impl Default for Settings {
             miller_layers_preferred: 2,
             miller_hide_empty: false,
             miller_width: crate::domain::miller::WIDTH.default,
+            scm_panel_width: crate::domain::inline_panels::SCM_WIDTH.default,
             enable_git_graph: false,
             f5_syncs_local_branches: false,
             quick_open_debug: false,
@@ -572,6 +576,7 @@ impl Settings {
         self.miller_layers = miller::clamp_layers(self.miller_layers as i64);
         self.miller_layers_preferred = self.miller_layers_preferred.clamp(1, miller::MAX_LAYERS);
         self.miller_width = miller::WIDTH.clamp(self.miller_width);
+        self.scm_panel_width = crate::domain::inline_panels::SCM_WIDTH.clamp(self.scm_panel_width);
         self.list_column_max_width = if self.list_column_max_width.is_finite() {
             self.list_column_max_width.clamp(100.0, 600.0)
         } else {
@@ -2381,5 +2386,31 @@ mod tests {
         assert_eq!((s.miller_layers, s.miller_layers_preferred), (0, 2));
         let hide = s.with(SettingKey::MillerHideEmpty, SettingValue::Bool(true));
         assert!(hide.miller_hide_empty);
+    }
+
+    #[test]
+    fn the_scm_panel_width_keeps_its_bounds_and_round_trips() {
+        assert_eq!(Settings::default().scm_panel_width, 280.0);
+        for (stored, kept) in [
+            (5.0, 200.0),
+            (9999.0, 500.0),
+            (f32::NAN, 280.0),
+            (320.0, 320.0),
+        ] {
+            let mut s = Settings {
+                scm_panel_width: stored,
+                ..Settings::default()
+            };
+            s.sanitize();
+            assert_eq!(s.scm_panel_width, kept, "stored {stored}");
+        }
+        let saved = serde_json::to_value(Settings {
+            scm_panel_width: 333.0,
+            ..Settings::default()
+        })
+        .unwrap();
+        assert_eq!(saved["scmPanelWidth"], serde_json::json!(333.0));
+        let loaded: Settings = serde_json::from_value(saved).unwrap();
+        assert_eq!(loaded.scm_panel_width, 333.0);
     }
 }

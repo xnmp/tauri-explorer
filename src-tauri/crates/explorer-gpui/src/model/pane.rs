@@ -268,6 +268,10 @@ pub struct PaneState {
     pub peek: PeekSession,
     /// Declarative entry lineage providers, user toggles, and loaded graph (#1431).
     pub lineage: crate::model::entry_lineage::PaneLineage,
+    /// The lineage group row last clicked, which the Preview shows in place
+    /// of a file (`previewTarget`): the folder it was clicked in, so a
+    /// navigation drops it.
+    preview_target: Option<(String, crate::domain::entry_lineage::LineagePreviewTarget)>,
     /// Path explicitly revealed while waiting for lineage grouping (#1443).
     pub revealed_path: Option<String>,
     /// Bumped by every navigation: spring delays armed before it are void.
@@ -324,6 +328,7 @@ impl PaneState {
             type_ahead_at: None,
             peek: PeekSession::default(),
             lineage: crate::model::entry_lineage::PaneLineage::default(),
+            preview_target: None,
             revealed_path: None,
             spring_epoch: 0,
             capability: PeekCapability::None,
@@ -1108,6 +1113,51 @@ impl PaneState {
             self.capability = capability;
             self.rebuild_tree();
         }
+    }
+
+    /// Clicking lineage group row `key` previews it (`showLineageGroupPreview`):
+    /// the selection clears and the Preview shows the group's parents and
+    /// size until a file is selected.
+    pub fn show_lineage_group_preview(&mut self, key: &str) {
+        let Some(tree) = &self.tree else { return };
+        let Some(target) = tree.rows.rows.iter().find_map(|row| match row {
+            PeekRow::LineageGroup {
+                id,
+                key: k,
+                label,
+                thumbnail_path,
+                co_parents,
+                count,
+                ..
+            } if k == key => Some(crate::domain::entry_lineage::lineage_group_preview_target(
+                id,
+                k,
+                label,
+                thumbnail_path.as_deref(),
+                co_parents,
+                *count,
+            )),
+            _ => None,
+        }) else {
+            return;
+        };
+        self.selection.clear();
+        self.preview_target = Some((self.path().to_string(), target));
+    }
+
+    /// The target the Preview shows now. A file selection takes precedence
+    /// and ends it for good, as does leaving the folder.
+    pub fn preview_target(&mut self) -> Option<crate::domain::entry_lineage::LineagePreviewTarget> {
+        let here = self.path().to_string();
+        if self.selection.count() > 0
+            || self
+                .preview_target
+                .as_ref()
+                .is_some_and(|(dir, _)| *dir != here)
+        {
+            self.preview_target = None;
+        }
+        self.preview_target.as_ref().map(|(_, t)| t.clone())
     }
 
     pub fn tree(&self) -> Option<&Tree> {

@@ -12,6 +12,7 @@ mod dispatcher;
 mod display;
 mod events;
 mod keyboard;
+mod outbound_drag;
 mod platform;
 mod system_notifications;
 mod system_settings;

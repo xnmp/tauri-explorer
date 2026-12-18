@@ -91,6 +91,8 @@ pub struct WindowsWindowState {
     hwnd: HWND,
     pub(crate) a11y: RefCell<Option<A11yState>>,
     pub mouse_position: Cell<Point<Pixels>>,
+    /// The paths (and ghost) of an outbound OS drag waiting for the message loop.
+    pending_outbound_drag: Cell<Option<FileDragPaths>>,
 }
 
 pub(crate) struct WindowsWindowInner {
@@ -193,6 +195,7 @@ impl WindowsWindowState {
             direct_manipulation,
             a11y: RefCell::new(None),
             mouse_position: Cell::new(Point::default()),
+            pending_outbound_drag: Cell::new(None),
         })
     }
 
@@ -1049,6 +1052,34 @@ impl PlatformWindow for WindowsWindow {
         self.0.hwnd
     }
 
+    fn can_start_external_drag(&self) -> bool {
+        true
+    }
+
+    fn can_show_external_drag_image(&self) -> bool {
+        true
+    }
+
+    fn start_external_drag(&self, payload: &ExternalDragPayload) -> bool {
+        let ExternalDragPayload::Files(files) = payload;
+        if files.entries().is_empty() {
+            return false;
+        }
+        // Deferred: this runs inside the input callback, and `DoDragDrop`
+        // pumps messages (foreground tasks would re-borrow the app).
+        self.state.pending_outbound_drag.set(Some(files.clone()));
+        unsafe {
+            PostMessageW(
+                Some(self.0.hwnd),
+                WM_GPUI_START_OUTBOUND_DRAG,
+                WPARAM(0),
+                LPARAM(0),
+            )
+        }
+        .log_err()
+        .is_some()
+    }
+
     fn gpu_specs(&self) -> Option<GpuSpecs> {
         self.state.renderer.borrow().gpu_specs().log_err()
     }
@@ -1130,6 +1161,26 @@ struct A11yActionHandler(Box<dyn Fn(accesskit::ActionRequest) + Send + 'static>)
 impl accesskit::ActionHandler for A11yActionHandler {
     fn do_action(&mut self, request: accesskit::ActionRequest) {
         (self.0)(request);
+    }
+}
+
+impl WindowsWindowInner {
+    /// Runs the drag `start_external_drag` queued, then tells the app it ended
+    /// (dropped elsewhere, refused or cancelled), as the Wayland backend does.
+    pub(crate) fn run_outbound_drag(&self) -> Option<isize> {
+        let files = self.state.pending_outbound_drag.take()?;
+        let paths: Vec<PathBuf> = files
+            .entries()
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect();
+        let outcome = crate::outbound_drag::run(&paths, files.image());
+        log::debug!("outbound drag ended: {outcome:?}");
+        if let Some(mut func) = self.state.callbacks.input.take() {
+            func(PlatformInput::FileDrop(FileDropEvent::Ended));
+            self.state.callbacks.input.set(Some(func));
+        }
+        Some(0)
     }
 }
 

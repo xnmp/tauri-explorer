@@ -46,7 +46,7 @@ use super::{
     clipboard::{self, Clipboard},
     get_reply, get_valuator_axis_index, handle_connection_error, modifiers_from_state,
     pressed_button_from_mask, xcb_flush,
-    xdnd_source::{DROP_TIMEOUT, Outcome, XdndSource},
+    xdnd_source::{self, Outcome, SharedSlot, XdndSource},
 };
 
 use crate::linux::{
@@ -241,8 +241,7 @@ pub struct X11ClientState {
     pub(crate) clipboard_item: Option<ClipboardItem>,
     pub(crate) xdnd_state: Xdnd,
     /// explorer-gpui patch (AUD-5b): the outbound file drag in flight.
-    xdnd_drag: Option<XdndSource>,
-    xdnd_timeout: Option<RegistrationToken>,
+    xdnd: SharedSlot,
 }
 
 #[derive(Clone)]
@@ -276,16 +275,10 @@ impl X11ClientStatePtr {
             state.cursor_hidden_window = None;
         }
         state.cursor_styles.remove(&x_window);
-        if state
-            .xdnd_drag
-            .as_ref()
-            .is_some_and(|drag| drag.window == x_window)
-        {
-            state.xdnd_drag = None;
-            if let Some(token) = state.xdnd_timeout.take() {
-                state.loop_handle.remove(token);
-            }
-        }
+        state
+            .xdnd
+            .borrow_mut()
+            .window_closed(&state.loop_handle, x_window);
     }
 
     pub fn update_ime_position(&self, bounds: Bounds<Pixels>) {
@@ -568,8 +561,17 @@ impl X11Connection {
                 clipboard,
                 clipboard_item: None,
                 xdnd_state: Xdnd::default(),
-                xdnd_drag: None,
-                xdnd_timeout: None,
+                xdnd: xdnd_source::Slot::new({
+                    let this = X11ClientStatePtr(this.clone());
+                    Rc::new(move |x_window| {
+                        let window = this
+                            .get_client()
+                            .and_then(|client| client.get_window(x_window));
+                        if let Some(window) = window {
+                            window.handle_input(PlatformInput::FileDrop(FileDropEvent::Ended));
+                        }
+                    })
+                }),
             })
         })));
         // From here on, `Drop` removes whatever was registered if a later step fails.
@@ -936,17 +938,16 @@ impl X11Client {
                     return Some(());
                 }
 
-                let is_xdnd_reply = {
-                    let state = self.0.borrow();
-                    state.xdnd_drag.is_some()
-                        && (event.type_ == state.atoms.XdndStatus
-                            || event.type_ == state.atoms.XdndFinished)
-                };
-                if is_xdnd_reply {
-                    self.xdnd_step(&mut |drag, conn, atoms| {
-                        drag.client_message(conn, atoms, &event)
+                if self.xdnd_active() {
+                    let mut handled = false;
+                    self.xdnd_drive(&mut |drag, conn, atoms| {
+                        let outcome = drag.client_message(conn, atoms, &event);
+                        handled = outcome.is_some();
+                        outcome
                     });
-                    return Some(());
+                    if handled {
+                        return Some(());
+                    }
                 }
 
                 let mut state = self.0.borrow_mut();
@@ -1104,6 +1105,10 @@ impl X11Client {
                 self.enable_ime();
             }
             Event::FocusOut(event) => {
+                // Focus loss mid-drag: no Escape or release will reach us.
+                if self.xdnd_active() {
+                    self.xdnd_drive(&mut |drag, conn, atoms| Some(drag.cancelled(conn, atoms)));
+                }
                 let window = self.get_window(event.event)?;
                 window.set_active(false);
                 let mut state = self.0.borrow_mut();
@@ -1176,6 +1181,9 @@ impl X11Client {
                 if new_layout != old_layout {
                     self.handle_keyboard_layout_change();
                 }
+            }
+            Event::KeyPress(event) if self.xdnd_active() && self.is_escape(&event) => {
+                self.xdnd_drive(&mut |drag, conn, atoms| Some(drag.cancelled(conn, atoms)));
             }
             Event::KeyPress(event) => {
                 let window = self.get_window(event.event)?;
@@ -1342,8 +1350,23 @@ impl X11Client {
                     }
                 }
             }
-            Event::XinputButtonRelease(event) if event.detail == 1 && self.xdnd_active() => {
-                self.xdnd_step(&mut |drag, conn, atoms| Some(drag.released(conn, atoms)));
+            // Any button's release ends the drag: the left one drops, another
+            // one (or a release we never see) must not strand the pointer.
+            Event::XinputButtonRelease(event) if self.xdnd_active() => {
+                let left = event.detail == 1;
+                self.xdnd_drive(&mut |drag, conn, atoms| {
+                    Some(if left {
+                        drag.released(conn, atoms, event.time)
+                    } else {
+                        drag.cancelled(conn, atoms)
+                    })
+                });
+            }
+            // Someone else took the pointer grab: no release will come.
+            Event::XinputLeave(event)
+                if event.mode == xinput::NotifyMode::GRAB && self.xdnd_active() =>
+            {
+                self.xdnd_drive(&mut |drag, conn, atoms| Some(drag.cancelled(conn, atoms)));
             }
             Event::XinputButtonRelease(event) => {
                 let window = self.get_window(event.event)?;
@@ -1372,17 +1395,17 @@ impl X11Client {
             }
             Event::XinputMotion(event) if self.xdnd_active() => {
                 let at = ((event.root_x >> 16) as i16, (event.root_y >> 16) as i16);
-                let copy = modifiers_from_xinput_info(event.mods).control;
-                self.xdnd_step(&mut |drag, conn, atoms| {
-                    Some(drag.pointer_moved(conn, atoms, at, copy))
+                self.xdnd_drive(&mut |drag, conn, atoms| {
+                    Some(drag.pointer_moved(conn, atoms, at, event.time))
                 });
             }
             Event::SelectionRequest(request) => {
                 let state = self.0.borrow();
-                if let Some(drag) = state.xdnd_drag.as_ref() {
-                    drag.serve_selection_request(&*state.xcb_connection, &state.atoms, &request)
-                        .log_err();
-                }
+                state.xdnd.borrow().serve_selection_request(
+                    &*state.xcb_connection,
+                    &state.atoms,
+                    &request,
+                );
             }
             Event::XinputMotion(event) => {
                 let window = self.get_window(event.event)?;
@@ -1694,94 +1717,45 @@ impl X11Client {
         if uri_list.is_empty() {
             return false;
         }
-        let mut state = self.0.borrow_mut();
-        let root = state.xcb_connection.setup().roots[state.x_root_index].root;
-        match XdndSource::start(
-            &*state.xcb_connection,
-            &state.atoms,
-            x_window,
-            root,
-            uri_list,
-        ) {
-            Ok(drag) => {
-                state.xdnd_drag = Some(drag);
-                true
-            }
-            Err(error) => {
-                log::warn!("start_external_drag declined: {error:#}");
-                false
-            }
-        }
+        let (slot, handle, conn, atoms, root) = {
+            let state = self.0.borrow();
+            (
+                state.xdnd.clone(),
+                state.loop_handle.clone(),
+                state.xcb_connection.clone(),
+                state.atoms,
+                state.xcb_connection.setup().roots[state.x_root_index].root,
+            )
+        };
+        xdnd_source::begin(&slot, &handle, &conn, &atoms, x_window, root, uri_list)
     }
 
     fn xdnd_active(&self) -> bool {
-        self.0.borrow().xdnd_drag.is_some()
+        self.0.borrow().xdnd.borrow().is_active()
     }
 
-    /// Feeds the drag in flight one event; when it ends, the source window
-    /// is told so (as Wayland's `DndFinished` does).
-    fn xdnd_step(
+    fn is_escape(&self, event: &xproto::KeyPressEvent) -> bool {
+        let state = self.0.borrow();
+        let key_state = xkb_state_for_key_event(&state.xkb, event.state);
+        key_state.key_get_one_sym(event.detail.into()).raw() == xkbc::keysyms::KEY_Escape
+    }
+
+    /// Feeds the drag in flight one event (`None`: it was not for the drag);
+    /// the source window is told when it ends, as Wayland's `DndFinished` does.
+    fn xdnd_drive(
         &self,
-        feed: &mut dyn FnMut(
-            &mut XdndSource,
-            &XCBConnection,
-            &XcbAtoms,
-        ) -> Option<anyhow::Result<Outcome>>,
+        feed: &mut dyn FnMut(&mut XdndSource, &XCBConnection, &XcbAtoms) -> Option<Outcome>,
     ) {
-        let (mut drag, connection, atoms) = {
-            let mut state = self.0.borrow_mut();
-            let Some(drag) = state.xdnd_drag.take() else {
-                return;
-            };
-            (drag, state.xcb_connection.clone(), state.atoms)
+        let (slot, handle, conn, atoms) = {
+            let state = self.0.borrow();
+            (
+                state.xdnd.clone(),
+                state.loop_handle.clone(),
+                state.xcb_connection.clone(),
+                state.atoms,
+            )
         };
-        let outcome = feed(&mut drag, &connection, &atoms);
-        let outcome = match outcome {
-            None => {
-                self.0.borrow_mut().xdnd_drag = Some(drag);
-                return;
-            }
-            Some(Ok(outcome)) => outcome,
-            Some(Err(error)) => {
-                log::warn!("XDND drag failed: {error:#}");
-                Outcome {
-                    arm_timeout: false,
-                    done: Some(false),
-                }
-            }
-        };
-        if outcome.done.is_none() {
-            let mut state = self.0.borrow_mut();
-            if outcome.arm_timeout {
-                let this = state.this.clone();
-                let timer = calloop::timer::Timer::from_duration(DROP_TIMEOUT);
-                state.xdnd_timeout = state
-                    .loop_handle
-                    .insert_source(timer, move |_, (), _| {
-                        if let Some(client) = this.get_client() {
-                            client.0.borrow_mut().xdnd_timeout = None;
-                            client.xdnd_step(&mut |drag, conn, atoms| {
-                                Some(drag.timed_out(conn, atoms))
-                            });
-                        }
-                        calloop::timer::TimeoutAction::Drop
-                    })
-                    .log_err();
-            }
-            state.xdnd_drag = Some(drag);
-            return;
-        }
-        {
-            // One borrow: a `borrow_mut()` in the `if let` lives through its
-            // body, so a second `borrow()` there panics.
-            let mut state = self.0.borrow_mut();
-            if let Some(token) = state.xdnd_timeout.take() {
-                state.loop_handle.remove(token);
-            }
-        }
-        if let Some(window) = self.get_window(drag.window) {
-            window.handle_input(PlatformInput::FileDrop(FileDropEvent::Ended));
-        }
+        xdnd_source::drive(&slot, &handle, &conn, &atoms, feed);
     }
 
     pub(crate) fn compositor_name(&self) -> &'static str {

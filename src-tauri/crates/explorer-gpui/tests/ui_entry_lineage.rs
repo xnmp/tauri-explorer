@@ -584,3 +584,48 @@ async fn caretless_lineage_parents_have_a_pointer_toggle(cx: &mut TestAppContext
         "the toggle opens the parent: {texts:?}"
     );
 }
+
+/// `L:1431`: the keyboard ring follows the occurrence the cursor reached, so
+/// a merge output listed under two parents draws it on one row only.
+#[gpui_kit::test]
+async fn the_cursor_ring_sits_on_one_occurrence_of_a_repeated_merge_output(
+    cx: &mut TestAppContext,
+) {
+    let fx = merge_fixture(cx, |_| {});
+    let pane = fx.pane(cx);
+    let (a, b) = (s(&fx.root.join("a.png")), s(&fx.root.join("b.png")));
+    pane.update(cx, |p, cx| {
+        p.state.toggle_peek(&a);
+        p.state.toggle_peek(&b);
+        p.state.toggle_peek(&format!("{a}\0group:{a}|{b}"));
+        p.state.toggle_peek(&format!("{b}\0group:{b}|{a}"));
+        cx.notify();
+    });
+    fx.texts(cx);
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click(gpui_kit::SharedString::from(format!("entry-{a}")), cx)
+    })
+    .unwrap();
+    let find = |cx: &mut TestAppContext, id: gpui_kit::SharedString| {
+        cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+            .unwrap()
+    };
+    let m = gpui_kit::SharedString::from(format!("entry-{}", s(&fx.root.join("m.png"))));
+    let mut ring_y = Vec::new();
+    for _ in 0..4 {
+        cx.simulate_keystrokes(fx.handle, "down");
+        common::settle(cx, fx.handle, 2);
+        let cursor = pane.read_with(cx, |p, _| p.state.cursor().unwrap());
+        let ring = find(cx, "focus-ring".into()).expect("a ring");
+        ring_y.push((cursor, ring.origin.y));
+    }
+    // `entry-m.png` names the last of the two rows.
+    let second_m = find(cx, m).expect("m row").origin.y;
+    // Rows: a, m, c, b, m. Down visits 1, 2, 3, 4.
+    assert_eq!(ring_y.iter().map(|r| r.0).collect::<Vec<_>>(), [1, 2, 3, 4]);
+    assert!(
+        ring_y[0].1 < second_m,
+        "on the first m.png the ring is on that row, not the second"
+    );
+    assert_eq!(ring_y[3].1, second_m, "then it moves to the second");
+}

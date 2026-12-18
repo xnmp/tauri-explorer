@@ -700,7 +700,7 @@ pub struct PaneView {
     pending_select: Vec<String>,
     /// The row drawing the keyboard focus ring this frame: the cursor's,
     /// while this pane has focus and the ring shows ([`FocusRing`]).
-    ring_row: Option<String>,
+    ring_row: Option<usize>,
     load_task: Option<Task<()>>,
     /// Slow-load watchdog for the in-flight `load_task` (#1022).
     slow_load: Option<(Task<()>, Rc<RefCell<LoadWatch>>)>,
@@ -4511,6 +4511,15 @@ impl PaneView {
         }
     }
 
+    /// The row the cursor is on: the occurrence it reached, when its path is
+    /// listed under several lineage parents (#1431).
+    fn cursor_pos(&self) -> Option<usize> {
+        self.state
+            .selection
+            .cursor()
+            .and_then(|_| self.state.cursor())
+    }
+
     fn row_shell(
         &self,
         pos: usize,
@@ -4618,7 +4627,7 @@ impl PaneView {
         // and Hairline Ledger); at rest every corner takes `row_style.radius`.
         // A List entry keeps its corners, so its bar's ends curve
         // (`.list-item:where(.selected)`, PIX-4(m)).
-        let ring = self.ring_row.as_deref() == Some(path.as_str());
+        let ring = self.ring_row == Some(pos);
         let row_radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
         let row_rule = self
             .layout
@@ -4698,7 +4707,7 @@ impl PaneView {
         el = el.on_prepaint(move |bounds, window, _| {
             Self::record_hit(&hits, hit_path, bounds, window)
         });
-        if self.state.selection.cursor() == Some(path.as_str()) {
+        if self.cursor_pos() == Some(pos) {
             let slot = self.cursor_row.clone();
             el = el.on_prepaint(move |bounds, _, _| slot.set(Some(bounds)));
         }
@@ -4932,7 +4941,7 @@ impl PaneView {
                 };
                 let selected = self.state.selection.is_selected(&texts.path);
                 let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
-                let ring = self.ring_row.as_deref() == Some(texts.path.as_str());
+                let ring = self.ring_row == Some(pos);
                 let mut deco = self.peek_deco(
                     &texts.path,
                     depth,
@@ -6583,7 +6592,7 @@ impl Render for PaneView {
             self.reveal_cursor();
         }
         self.ring_row = (self.focus.is_focused(window) && FocusRing::shown(self.client, cx))
-            .then(|| self.state.selection.cursor().map(str::to_string))
+            .then(|| self.cursor_pos())
             .flatten();
         self.marquee.hits.borrow_mut().clear();
         self.marquee.header.set(None);

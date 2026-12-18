@@ -6312,39 +6312,96 @@ fn a_failed_listing_offers_the_go_up_pill(cx: &mut TestAppContext) {
     );
 }
 
-/// `ExplorerPane.svelte`'s `prepareNavigationFocus`: a folder that lists
-/// empty has no cursor row to take the keyboard, so the pane section does
-/// (`paneRef.focus()`), and with no pointer press yet its `:focus-visible`
-/// ring shows (measured in the WebView: `section.explorer-pane`, ring on).
-/// After a pointer press the same navigation draws no ring.
-#[gpui_kit::test]
-fn an_empty_folder_gives_the_keyboard_to_the_pane_section(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
-    let empty = fx.root.join("empty");
-    fs::create_dir(&empty).unwrap();
-    let open = |cx: &mut TestAppContext, path: &std::path::Path| {
+/// `ExplorerPane.svelte`'s `prepareNavigationFocus`: a listing with no
+/// cursor entry (an empty folder, a filter matching nothing) puts the page's
+/// focus on the pane section, and with no pointer press yet its
+/// `:focus-visible` ring shows (measured in the WebView). Here the keyboard
+/// stays on the list, so its keys work, and the section's ring is drawn.
+mod empty_listing_ring {
+    use super::*;
+
+    fn empty_dir(fx: &Fixture) -> std::path::PathBuf {
+        let empty = fx.root.join("empty");
+        fs::create_dir(&empty).unwrap();
+        empty
+    }
+
+    fn go(cx: &mut TestAppContext, fx: &Fixture, path: &std::path::Path) {
         fx.ws.update(cx, |ws, cx| {
             ws.active_pane()
                 .update(cx, |p, cx| p.navigate(&s(path), cx))
         });
+        settle(cx, fx);
+    }
+
+    fn ringed(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+        found(cx, fx, "pane-section-ring").is_some()
+    }
+
+    #[gpui_kit::test]
+    fn an_empty_folder_reached_by_keyboard_shows_the_section_ring(cx: &mut TestAppContext) {
+        let fx = fixture(cx);
+        let empty = empty_dir(&fx);
+        keys(cx, &fx, "down");
+        assert!(!ringed(cx, &fx), "a folder with rows: no section ring");
+        go(cx, &fx, &empty);
+        assert!(ringed(cx, &fx));
+    }
+
+    #[gpui_kit::test]
+    fn a_filter_matching_nothing_shows_the_section_ring(cx: &mut TestAppContext) {
+        let fx = fixture(cx);
+        keys(cx, &fx, "down");
+        fx.ws.update(cx, |ws, cx| {
+            ws.active_pane()
+                .update(cx, |p, cx| p.set_filter("no-such-entry-zzz", cx))
+        });
         settle(cx, &fx);
-    };
-    let ringed = |cx: &mut TestAppContext| found(cx, &fx, "pane-section-ring").is_some();
-    assert!(
-        !ringed(cx),
-        "a folder with rows keeps the keyboard on the list"
-    );
-    open(cx, &empty);
-    assert!(
-        ringed(cx),
-        "empty folder, no pointer press yet: the section's ring"
-    );
-    // A pointer press, then the same navigation again: not `:focus-visible`.
-    cx.update_window(fx.handle, |_, w, cx| w.click("empty-state", cx))
-        .unwrap();
-    open(cx, &fx.root);
-    open(cx, &empty);
-    assert!(!ringed(cx), "after a pointer press the ring stays off");
+        assert!(ringed(cx, &fx));
+    }
+
+    #[gpui_kit::test]
+    fn after_a_pointer_click_the_ring_stays_off(cx: &mut TestAppContext) {
+        let fx = fixture(cx);
+        let empty = empty_dir(&fx);
+        go(cx, &fx, &empty);
+        assert!(ringed(cx, &fx), "no pointer press yet");
+        cx.update_window(fx.handle, |_, w, cx| w.click("empty-state", cx))
+            .unwrap();
+        settle(cx, &fx);
+        assert!(!ringed(cx, &fx), "a pointer press drops :focus-visible");
+        go(cx, &fx, &fx.root.clone());
+        go(cx, &fx, &empty);
+        assert!(!ringed(cx, &fx), "and the next empty folder stays off");
+    }
+
+    #[gpui_kit::test]
+    fn keys_still_run_once_in_an_empty_folder(cx: &mut TestAppContext) {
+        let fx = fixture(cx);
+        let empty = empty_dir(&fx);
+        go(cx, &fx, &empty);
+        // A list-only key (yazi Left): it works only while the list holds
+        // the keyboard, and goes up once, not twice.
+        keys(cx, &fx, "left");
+        assert_eq!(path(cx, &fx), s(&fx.root), "Left went up once");
+    }
+
+    #[gpui_kit::test]
+    fn a_focused_input_keeps_the_keyboard_when_an_empty_folder_opens(cx: &mut TestAppContext) {
+        let fx = fixture(cx);
+        let empty = empty_dir(&fx);
+        keys(cx, &fx, "ctrl-l");
+        assert!(fx.ws.read_with(cx, |ws, cx| ws.address_field(cx).is_some()));
+        go(cx, &fx, &empty);
+        assert!(!ringed(cx, &fx), "the address bar holds the keyboard");
+        type_text(cx, &fx, "x");
+        assert!(
+            fx.ws
+                .read_with(cx, |ws, cx| ws.address_field(cx))
+                .is_some_and(|(text, _)| text.contains('x')),
+            "typing still reaches the field"
+        );
+    }
 }
 
 /// KIT-B-R5: the Go back pill is a `<button>`: a Tab stop in the pane's

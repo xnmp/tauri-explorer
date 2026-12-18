@@ -3142,43 +3142,29 @@ impl WorkspaceView {
         cx: &App,
     ) -> (AnyElement, Option<AnyElement>) {
         let handle = self.panes[&id].read(cx).section_stop().clone();
-        let ring =
-            crate::ui::pane::FocusRing::script_focus_visible(&handle, window, cx).then(|| {
-                div()
-                    .id("pane-section-ring")
-                    .test_support()
-                    .absolute()
-                    .top(-layout::len(tk, edge))
-                    .left(-layout::len(tk, edge))
-                    .right(-layout::len(tk, edge))
-                    .bottom(-layout::len(tk, edge))
-                    .rounded(layout::len(tk, radius))
-                    .border(tk.px(2.))
-                    .border_color(tk.c(|t| t.focus_stroke))
-                    .into_any_element()
-            });
-        // The WebView's pane keydown handler takes `.explorer-pane` as a
-        // target too (`ExplorerPane.svelte` `handleKeydown`), so the list's
-        // keys work while the section holds focus (an empty folder): the
-        // list takes the keyboard and the key is delivered again. Tab
-        // keeps its sequential navigation.
-        let list = self.panes[&id].read(cx).focus_handle_ref().clone();
+        let ring = (crate::ui::pane::FocusRing::script_focus_visible(&handle, window, cx)
+            || self.panes[&id]
+                .read(cx)
+                .section_ring_while_listing_empty(window, cx))
+        .then(|| {
+            div()
+                .id("pane-section-ring")
+                .test_support()
+                .absolute()
+                .top(-layout::len(tk, edge))
+                .left(-layout::len(tk, edge))
+                .right(-layout::len(tk, edge))
+                .bottom(-layout::len(tk, edge))
+                .rounded(layout::len(tk, radius))
+                .border(tk.px(2.))
+                .border_color(tk.c(|t| t.focus_stroke))
+                .into_any_element()
+        });
         let stop = div()
             .id(SharedString::from(format!("pane-section-{id}")))
             .absolute()
             .size_0()
             .track_focus(&handle)
-            .on_key_down(move |e, window, cx| {
-                if e.keystroke.key == "tab" {
-                    return;
-                }
-                list.focus(window, cx);
-                let key = e.keystroke.clone();
-                window.defer(cx, move |window, cx| {
-                    window.dispatch_keystroke(key, cx);
-                });
-                cx.stop_propagation();
-            })
             .into_any_element();
         (stop, ring)
     }

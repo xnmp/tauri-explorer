@@ -671,8 +671,6 @@ pub struct PaneView {
     /// Whether the Go back pill draws its `:focus-visible` ring, set each
     /// frame.
     go_back_ring: bool,
-    /// The empty listing the pane section last took the keyboard for.
-    empty_seated: Option<String>,
     /// Set while the Enter that pressed the Go back pill is still held
     /// (`swallow_held_enter`).
     held_enter: Option<(Subscription, Subscription)>,
@@ -987,7 +985,6 @@ impl PaneView {
             go_back_keys: Default::default(),
             held_enter: None,
             go_back_ring: false,
-            empty_seated: None,
             details_hscroll: ScrollHandle::new(),
             resize_origin: None,
             edit_input: None,
@@ -1083,27 +1080,16 @@ impl PaneView {
             .map(|(_, root)| root.as_str())
     }
 
-    /// `ExplorerPane.svelte`'s `prepareNavigationFocus`: once a navigation
-    /// lands with no cursor entry (an empty folder), focus the pane section
-    /// (`paneRef.focus()`) when the list still held the keyboard. Once per
-    /// empty listing, so a later click or Tab is not undone.
-    fn seat_empty_listing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let empty =
-            (self.state.is_empty() && self.state.edit.is_none() && self.state.filter().is_empty())
-                .then(|| self.state.listing().map(|l| l.path_wire().to_string()))
-                .flatten();
-        if empty == self.empty_seated {
-            return;
-        }
-        if empty.is_some() && self.focus.is_focused(window) {
-            self.section_stop.focus(window, cx);
-        } else if empty.is_none() && self.section_stop.is_focused(window) {
-            // The navigation that left the empty folder lands on rows: the
-            // cursor row takes the keyboard back (`complete()`'s
-            // `fileListScrollToEntry`).
-            self.focus.focus(window, cx);
-        }
-        self.empty_seated = empty;
+    /// Whether the pane section draws its ring while the list holds the
+    /// keyboard: `ExplorerPane.svelte` focuses the section when a listing has
+    /// no cursor entry (an empty folder, or a filter matching nothing), and
+    /// WebKit shows `:focus-visible` on that script focus until a pointer
+    /// press. The keyboard stays on the list here, so its keys keep working.
+    pub fn section_ring_while_listing_empty(&self, window: &Window, cx: &App) -> bool {
+        self.state.is_empty()
+            && self.state.edit.is_none()
+            && self.focus.is_focused(window)
+            && FocusRing::script_focus_visible(&self.focus, window, cx)
     }
 
     pub fn focus_handle_ref(&self) -> &FocusHandle {
@@ -6620,7 +6606,6 @@ impl Render for PaneView {
                 pill_focused
             });
         self.go_back_ring = FocusRing::focus_visible(&self.go_back_focus, window, cx);
-        self.seat_empty_listing(window, cx);
         // A folder's own Icon Size applies once the pane lists it.
         let tiles = self.wanted_tile_layout(cx);
         if tiles != self.state.tile_layout {

@@ -1398,38 +1398,38 @@ The code honours each rule, but no test would catch a regression. Done means a n
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `C:beeb9d157` | HONOURED-UNTESTED | clipboard | fix(clipboard): await native copy before closing menu |
-| `L:927-wayland-cut-per-write-identity` | HONOURED-UNTESTED | clipboard | #927 — Wayland Cut needs per-write identity, not matching bytes |
-| `A:061` | HONOURED-UNTESTED | dnd | fix/reenable-native-drag-drop: External drops need Tauri's native handler |
-| `A:123` | HONOURED-UNTESTED | dnd | fix/multi-file-drag-drop: Multi-File Drag and Drop |
-| `A:148` | HONOURED-UNTESTED | dnd | tauri-gkwz: Can't Drag Folders in Tiles View |
-| `A:196` | HONOURED-UNTESTED | dnd | 2026-07-10 fix/drag-hover-folder-blink (#242): drop-target highlight blinked during hover |
-| `A:200` | HONOURED-UNTESTED | dnd | 2026-07-10 fix/multi-file-dnd (#253): multi-file drag arrived as one concatenated path |
-| `C:781670d86` | HONOURED-UNTESTED | dnd | fix: suppress drop-target highlight when dragging to same folder |
-| `C:a2d7f5d3a` | HONOURED-UNTESTED | dnd | fix: fix multi-file drag and drop (#fix/multi-file-drag-drop) |
-| `C:bd4ada48b` | HONOURED-UNTESTED | dnd | fix(views): double-drop, rename guards, progressive rendering, view parity |
-| `A:146` | HONOURED-UNTESTED | file-list-views | tauri-8ytw / tauri-j9aa: Context Menu Not Appearing on Second Click / Missing for Files |
-| `A:210` | HONOURED-UNTESTED | file-list-views | chore/file-list-scroll-jank-investigation (#469): residual scroll jank = Details view rendered EVERY row (virt |
-| `C:0feffaecc` | HONOURED-UNTESTED | file-list-views | fix: Details view scroll jank — flex min-height:auto defeated virtualization, all rows rendered (#469) |
-| `C:57b78535b` | HONOURED-UNTESTED | file-list-views | fix: label every media-thumbnail extension as media (#1597) (#1908) |
-| `C:6949f9ac6` | HONOURED-UNTESTED | file-list-views | fix: correct context menu position with CSS zoom and viewport clamping |
-| `C:9ce5e90bc` | HONOURED-UNTESTED | file-list-views | fix bugs |
-| `L:1597-media-extension-tables` | HONOURED-UNTESTED | file-list-views | Media extension tables disagreed (#1597) |
+| `C:beeb9d157` | N/A-WEBVIEW (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | clipboard | fix(clipboard): await native copy before closing menu |
+| `L:927-wayland-cut-per-write-identity` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | clipboard | #927 — Wayland Cut needs per-write identity, not matching bytes |
+| `A:061` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | dnd | fix/reenable-native-drag-drop: External drops need Tauri's native handler |
+| `A:123` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | dnd | fix/multi-file-drag-drop: Multi-File Drag and Drop |
+| `A:148` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | dnd | tauri-gkwz: Can't Drag Folders in Tiles View |
+| `A:196` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | dnd | 2026-07-10 fix/drag-hover-folder-blink (#242): drop-target highlight blinked during hover |
+| `A:200` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | dnd | 2026-07-10 fix/multi-file-dnd (#253): multi-file drag arrived as one concatenated path |
+| `C:781670d86` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | dnd | fix: suppress drop-target highlight when dragging to same folder |
+| `C:a2d7f5d3a` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | dnd | fix: fix multi-file drag and drop (#fix/multi-file-drag-drop) |
+| `C:bd4ada48b` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | dnd | fix(views): double-drop, rename guards, progressive rendering, view parity |
+| `A:146` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | file-list-views | tauri-8ytw / tauri-j9aa: Context Menu Not Appearing on Second Click / Missing for Files |
+| `A:210` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | file-list-views | chore/file-list-scroll-jank-investigation (#469): residual scroll jank = Details view rendered EVERY row (virt |
+| `C:0feffaecc` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | file-list-views | fix: Details view scroll jank — flex min-height:auto defeated virtualization, all rows rendered (#469) |
+| `C:57b78535b` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | file-list-views | fix: label every media-thumbnail extension as media (#1597) (#1908) |
+| `C:6949f9ac6` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | file-list-views | fix: correct context menu position with CSS zoom and viewport clamping |
+| `C:9ce5e90bc` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | file-list-views | fix bugs |
+| `L:1597-media-extension-tables` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | file-list-views | Media extension tables disagreed (#1597) |
 | `L:821-html-web-document-icon` | HONOURED-TESTED | file-list-views | HTML web-document icons |
-| `R:comp-03` | HONOURED-UNTESTED | file-list-views | File-list views and panes: - Keep high-frequency hover feedback on file entries, sidebar navigation, and tabs  |
-| `C:4422cd756` | HONOURED-UNTESTED | marquee | fix: remove 32px marquee boundary in list/tiles views |
-| `L:1387-marquee-drag-end-initial-time` | HONOURED-UNTESTED | marquee | #1387 — first clicks after page load read as a marquee drag release |
-| `R:comp-09` | HONOURED-UNTESTED | marquee | File-list views and panes: - The marquee band is five container-sized layers that only ever change `transform` |
-| `A:086` | HONOURED-UNTESTED | miller-columns | feat/miller-arrow-nav: Miller View Arrow Key Navigation |
+| `R:comp-03` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | file-list-views | File-list views and panes: - Keep high-frequency hover feedback on file entries, sidebar navigation, and tabs  |
+| `C:4422cd756` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | marquee | fix: remove 32px marquee boundary in list/tiles views |
+| `L:1387-marquee-drag-end-initial-time` | N/A-WEBVIEW (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | marquee | #1387 — first clicks after page load read as a marquee drag release |
+| `R:comp-09` | N/A-WEBVIEW (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | marquee | File-list views and panes: - The marquee band is five container-sized layers that only ever change `transform` |
+| `A:086` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | miller-columns | feat/miller-arrow-nav: Miller View Arrow Key Navigation |
 
 ### Batch T2 (23 rows)
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `C:6e7012013` | HONOURED-UNTESTED | miller-columns | fix: arrow select-first works with miller view (#fix/arrow-select-first-v2) |
-| `C:04b784b31` | HONOURED-UNTESTED | selection | fix: remove slow-click-to-rename behavior (#fix/disable-slow-click-rename) |
-| `C:218f24210` | HONOURED-UNTESTED | selection | fix: use tick + rAF for type-ahead scroll timing |
-| `R:comp-06` | HONOURED-UNTESTED | selection | File-list views and panes: - ExplorerPane owns window-level file-list shortcuts, but FileList owns each virtua |
+| `C:6e7012013` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | miller-columns | fix: arrow select-first works with miller view (#fix/arrow-select-first-v2) |
+| `C:04b784b31` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | selection | fix: remove slow-click-to-rename behavior (#fix/disable-slow-click-rename) |
+| `C:218f24210` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | selection | fix: use tick + rAF for type-ahead scroll timing |
+| `R:comp-06` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | selection | File-list views and panes: - ExplorerPane owns window-level file-list shortcuts, but FileList owns each virtua |
 | `A:007` | SHARED-BACKEND (batch SCAR1: copy session inspection (`explorer-platform` `copy_session/worker.rs`), tested there) | file-ops | 2026-07-14 fix/copy-paste-snappier: never gate an operation's start on its progress-bar prerequisites |
 | `A:044` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_trash.rs::a_confirmed_delete_closes_at_once_and_trashes_what_it_asked_about`) | file-ops | fix/delete-confirm-reads-cleared-dialog-state (#80): Fire-and-forget needs captured args |
 | `A:045` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_trash.rs::a_confirmed_delete_closes_at_once_and_trashes_what_it_asked_about`) | file-ops | fix/delete-modal-lingers-move-progress-to-toast: Confirm closes the modal, work runs in background |
@@ -1458,7 +1458,7 @@ The code honours each rule, but no test would catch a regression. Done means a n
 | `L:1956-delete-dialog-per-pane` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_windows.rs::a_confirmation_stays_in_the_tab_that_asked`) | file-ops | #1956 — Delete confirmation opened in a hidden tab and soft-locked all shortcuts |
 | `L:1960-rename-per-pane` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_file_views.rs::f2_renames_in_the_split_pane_that_asked`) | file-ops | #1960 — Inline rename was window-global and matched by path in every pane |
 | `L:739-permanent-delete-identity` | SHARED-BACKEND (batch SCAR1: `explorer-platform` `files::trash::delete(permanent)`, tested there) | file-ops | #739 — permanent deletion must bind to the selected object |
-| `C:23cb322ef` | HONOURED-UNTESTED | listing-backend | fix: windows-directory-reopen-by-id fails on FAT32 volumes (#1181) |
+| `C:23cb322ef` | N/A-WEBVIEW (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | listing-backend | fix: windows-directory-reopen-by-id fails on FAT32 volumes (#1181) |
 | `C:c52d99173` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_trash.rs::a_confirmed_delete_closes_at_once_and_trashes_what_it_asked_about`, `tests/ui_trash.rs::an_empty_bin_shows_the_trash_empty_state_and_goes_back`) | trash | fix: call the trash "Recycle Bin" on Windows (#1919) (#1928) |
 | `L:1919-recycle-bin-label` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_trash.rs::a_confirmed_delete_closes_at_once_and_trashes_what_it_asked_about`, `tests/ui_trash.rs::an_empty_bin_shows_the_trash_empty_state_and_goes_back`) | trash | #1919 — "Trash" shown on Windows instead of "Recycle Bin" |
 | `L:660-linux-recycle-bin-launcher-fallback` | SHARED-BACKEND (batch SCAR1: `explorer-platform` `recycle_bin::open_recycle_bin`, tested there) | trash | Linux Recycle Bin launcher fallback |
@@ -1467,157 +1467,157 @@ The code honours each rule, but no test would catch a regression. Done means a n
 | `C:db0bf7ac5` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_history.rs::a_trash_undo_and_redo_wait_for_a_claim_another_operation_holds` and `tests/ui_history.rs::a_paste_undo_waits_for_a_claim_another_operation_holds`) | undo-redo | fix: admit exact native Trash Undo and Redo effects (#750) |
 | `L:740-inverse-trash-admission` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_history.rs::a_trash_undo_and_redo_wait_for_a_claim_another_operation_holds` and `tests/ui_history.rs::a_paste_undo_waits_for_a_claim_another_operation_holds`) | undo-redo | #740: Native history ownership does not exclude filesystem mutations |
 | `L:749-inverse-rename-admission` | HONOURED-TESTED (batch SCAR1/SCAR2: `tests/ui_history.rs::a_rename_undo_and_redo_wait_for_a_claim_another_operation_holds`) | undo-redo | #749: Rename history needs filesystem admission too |
-| `A:046` | HONOURED-UNTESTED | watcher-refresh | fix/cut-indicator-persists-after-cross-tab-paste: Refresh broadcasts must reach inactive tabs |
-| `A:149` | HONOURED-UNTESTED | watcher-refresh | tauri-nweq: Cross-Window Drag Doesn't Refresh Source Window |
-| `C:1b8c576d0` | HONOURED-UNTESTED | watcher-refresh | fix: avoid UI flash on refresh when nothing changed |
-| `C:882263e1c` | HONOURED-UNTESTED | watcher-refresh | fix: isolate recursive search watches from navigation; release v1.11.6 (#1028) |
-| `C:b8a536be2` | HONOURED-UNTESTED | watcher-refresh | fix: quick-open-watch-navigation-stall — directories can remain Loading for ~30 seconds (#1157) |
-| `L:1028-recursive-watch-navigation-isolation` | HONOURED-UNTESTED | watcher-refresh | Recursive search watching must not own the navigation lock (#1028) |
-| `L:1593-watcher-debounce-starvation` | HONOURED-UNTESTED | watcher-refresh | Watcher debounce needs a maximum wait (#1593) |
-| `R:state-07` | HONOURED-UNTESTED | watcher-refresh | Watchers and listings: - Watcher callbacks are delayed work: capture the explorer path when queuing a refresh  |
-| `C:1a1503a20` | HONOURED-UNTESTED | folder-peek | fix: seamless selected tab and grid-sized tiles in Tiles peek panels (#1294) (#1296) |
-| `C:5ea389e46` | HONOURED-UNTESTED | folder-peek | fix: add hover navigation to caretless folder peeks (#1316) (#1321) |
+| `A:046` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | watcher-refresh | fix/cut-indicator-persists-after-cross-tab-paste: Refresh broadcasts must reach inactive tabs |
+| `A:149` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | watcher-refresh | tauri-nweq: Cross-Window Drag Doesn't Refresh Source Window |
+| `C:1b8c576d0` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | watcher-refresh | fix: avoid UI flash on refresh when nothing changed |
+| `C:882263e1c` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | watcher-refresh | fix: isolate recursive search watches from navigation; release v1.11.6 (#1028) |
+| `C:b8a536be2` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | watcher-refresh | fix: quick-open-watch-navigation-stall — directories can remain Loading for ~30 seconds (#1157) |
+| `L:1028-recursive-watch-navigation-isolation` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | watcher-refresh | Recursive search watching must not own the navigation lock (#1028) |
+| `L:1593-watcher-debounce-starvation` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | watcher-refresh | Watcher debounce needs a maximum wait (#1593) |
+| `R:state-07` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | watcher-refresh | Watchers and listings: - Watcher callbacks are delayed work: capture the explorer path when queuing a refresh  |
+| `C:1a1503a20` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | folder-peek | fix: seamless selected tab and grid-sized tiles in Tiles peek panels (#1294) (#1296) |
+| `C:5ea389e46` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | folder-peek | fix: add hover navigation to caretless folder peeks (#1316) (#1321) |
 
 ### Batch T4 (23 rows)
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `L:1240-folder-peek-list` | HONOURED-UNTESTED | folder-peek | List cards (#1240, folder peek phase 3) |
-| `L:1294-tiles-peek-tab-and-tile-size` | HONOURED-UNTESTED | folder-peek | #1294 Tiles Folder Peek: seamless selected tab, grid-sized panel tiles |
-| `L:1316-caretless-folder-open` | HONOURED-UNTESTED | folder-peek | #1316 — Mouse navigation with peek carets hidden |
-| `L:1323-permanent-peek-drop` | HONOURED-UNTESTED | folder-peek | Permanent peek drop destinations |
+| `L:1240-folder-peek-list` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | folder-peek | List cards (#1240, folder peek phase 3) |
+| `L:1294-tiles-peek-tab-and-tile-size` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | folder-peek | #1294 Tiles Folder Peek: seamless selected tab, grid-sized panel tiles |
+| `L:1316-caretless-folder-open` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | folder-peek | #1316 — Mouse navigation with peek carets hidden |
+| `L:1323-permanent-peek-drop` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | folder-peek | Permanent peek drop destinations |
 | `L:1330-list-peek-lineage` | HONOURED-TESTED (batch LINEAGE1: `tests/ui_entry_lineage.rs::list_view_and_caretless_mode_render_lineage_peeks_and_late_reveal`) | folder-peek | List peek lineage |
-| `A:202` | HONOURED-UNTESTED | git-graph | fix/git-graph-refresh-and-remotes (#432): Graph refresh race, F5 ownership, remote checkout |
-| `A:219` | HONOURED-UNTESTED | git-graph | fix/500 long changed-file names: `word-break: break-all` is not a truncation strategy, and `flex-shrink` weigh |
-| `C:9e95a6f6a` | HONOURED-UNTESTED | themes-zoom | fix: theme Git repository badge colour (#646) |
-| `A:062` | HONOURED-UNTESTED | breadcrumbs-address | fix/address-bar-hides-nav-buttons: Hide the whole navigation bar, not just the address portion |
-| `C:178784539` | HONOURED-UNTESTED | breadcrumbs-address | fix: address bar autocomplete shows only folders (#fix/addressbar-folder-only) |
-| `C:280173c3b` | HONOURED-UNTESTED | breadcrumbs-address | fix: auto-select first suggestion in address bar autocomplete |
-| `C:652c88d0b` | HONOURED-UNTESTED | breadcrumbs-address | fix: hide nav buttons when address bar is hidden (#37 follow-up) |
-| `L:711-address-bar-enter-prefers-typed-path` | HONOURED-UNTESTED | breadcrumbs-address | 711: Enter must confirm the typed address-bar path |
-| `A:091` | HONOURED-UNTESTED | keyboard-focus | fix/chord-key-leak: Chord Suffix Keys Leaking to Type-Ahead |
-| `A:137` | HONOURED-UNTESTED | keyboard-focus | tauri-6yzm / tauri-o5ny: Paste Duplicates 3 Times |
-| `A:152` | HONOURED-UNTESTED | keyboard-focus | Enter Key Leaking Through Modal Dialogs to Global Command Handler |
+| `A:202` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | git-graph | fix/git-graph-refresh-and-remotes (#432): Graph refresh race, F5 ownership, remote checkout |
+| `A:219` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | git-graph | fix/500 long changed-file names: `word-break: break-all` is not a truncation strategy, and `flex-shrink` weigh |
+| `C:9e95a6f6a` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | themes-zoom | fix: theme Git repository badge colour (#646) |
+| `A:062` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | breadcrumbs-address | fix/address-bar-hides-nav-buttons: Hide the whole navigation bar, not just the address portion |
+| `C:178784539` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | breadcrumbs-address | fix: address bar autocomplete shows only folders (#fix/addressbar-folder-only) |
+| `C:280173c3b` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | breadcrumbs-address | fix: auto-select first suggestion in address bar autocomplete |
+| `C:652c88d0b` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | breadcrumbs-address | fix: hide nav buttons when address bar is hidden (#37 follow-up) |
+| `L:711-address-bar-enter-prefers-typed-path` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | breadcrumbs-address | 711: Enter must confirm the typed address-bar path |
+| `A:091` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keyboard-focus | fix/chord-key-leak: Chord Suffix Keys Leaking to Type-Ahead |
+| `A:137` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keyboard-focus | tauri-6yzm / tauri-o5ny: Paste Duplicates 3 Times |
+| `A:152` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keyboard-focus | Enter Key Leaking Through Modal Dialogs to Global Command Handler |
 | `C:0fb88710d` | HONOURED-TESTED | keyboard-focus | fix: a window Modal in a hidden tab never owns input (#1959) (#1961) |
-| `C:29091632a` | HONOURED-UNTESTED | keyboard-focus | fix: ignore keyboard events from inputs in ExplorerPane handler |
-| `C:31fa14a9f` | HONOURED-UNTESTED | keyboard-focus | fix: window shortcuts from text fields and Option+punctuation on macOS (#1741) |
-| `C:76ceaea96` | HONOURED-UNTESTED | keyboard-focus | fix: PageUp/Down skips file nav when any modifier held, add Ctrl+PgUp/Down bindings |
-| `C:909e1528c` | HONOURED-UNTESTED | keyboard-focus | fix: close context menu after Cut/Copy actions |
-| `C:a3d087e8d` | HONOURED-UNTESTED | keyboard-focus | fix: prevent type-ahead from hijacking keystrokes during inline rename |
-| `C:e925fe206` | HONOURED-UNTESTED | keyboard-focus | fix: prevent chord suffix keys from triggering type-ahead navigation (#fix/chord-key-leak) |
+| `C:29091632a` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keyboard-focus | fix: ignore keyboard events from inputs in ExplorerPane handler |
+| `C:31fa14a9f` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keyboard-focus | fix: window shortcuts from text fields and Option+punctuation on macOS (#1741) |
+| `C:76ceaea96` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keyboard-focus | fix: PageUp/Down skips file nav when any modifier held, add Ctrl+PgUp/Down bindings |
+| `C:909e1528c` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keyboard-focus | fix: close context menu after Cut/Copy actions |
+| `C:a3d087e8d` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keyboard-focus | fix: prevent type-ahead from hijacking keystrokes during inline rename |
+| `C:e925fe206` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keyboard-focus | fix: prevent chord suffix keys from triggering type-ahead navigation (#fix/chord-key-leak) |
 
 ### Batch T5 (23 rows)
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `C:ed8b42f8e` | HONOURED-UNTESTED | keyboard-focus | fix: focus selected item after navigation for arrow key support |
-| `C:ffbe23a46` | HONOURED-UNTESTED | keyboard-focus | fix: ArrowLeft goes up even in empty folders in miller+details (#fix/arrow-select-first-v2) |
-| `L:1730-field-shortcuts` | HONOURED-UNTESTED | keyboard-focus | #1730 — Window shortcuts from text fields; Option+punctuation on macOS |
+| `C:ed8b42f8e` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keyboard-focus | fix: focus selected item after navigation for arrow key support |
+| `C:ffbe23a46` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keyboard-focus | fix: ArrowLeft goes up even in empty folders in miller+details (#fix/arrow-select-first-v2) |
+| `L:1730-field-shortcuts` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keyboard-focus | #1730 — Window shortcuts from text fields; Option+punctuation on macOS |
 | `L:1959-modal-hidden-tab-ownership` | HONOURED-TESTED | keyboard-focus | #1959 — A window Modal inside a hidden tab owned input and locked every shortcut |
 | `L:29-pane-dialog-lifetimes` | HONOURED-TESTED | keyboard-focus | TraceExplorer #29: pane dialog lifetime and input ownership |
-| `L:624-file-list-boundary-shortcuts` | HONOURED-UNTESTED | keyboard-focus | #624: Boundary shortcuts must own selection and virtualization together |
+| `L:624-file-list-boundary-shortcuts` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keyboard-focus | #624: Boundary shortcuts must own selection and virtualization together |
 | `C:f08a28e79` | HONOURED-TESTED | navigation-history | fix: change empty folder button from "Go up" to "Go back" |
-| `C:57613bf34` | HONOURED-UNTESTED | other | fix: no panics on poisoned mutexes (#110) |
-| `A:017` | HONOURED-UNTESTED | sidebar-bookmarks | fix/sidebar-ux-polish (#101): Sidebar toggle, activity bar removal, X button styling |
-| `A:052` | HONOURED-UNTESTED | sidebar-bookmarks | fix/sidebar-removable-drives-update-on-eject: Watch the mount-base, not just poll |
-| `C:7f11b38d6` | HONOURED-UNTESTED | sidebar-bookmarks | fix: include recycle bin in sidebar (#616) |
-| `C:a44bdfc30` | HONOURED-UNTESTED | sidebar-bookmarks | fix: refresh drives sidebar on mount-base fs events |
-| `C:c0ea4a86a` | HONOURED-UNTESTED | sidebar-bookmarks | fix: enumerate Linux removable drives from mount table (#630) |
-| `L:546-linux-mount-table-drive-enumeration` | HONOURED-UNTESTED | sidebar-bookmarks | Linux mount-table drive enumeration (#546) |
-| `R:files-11` | HONOURED-UNTESTED | sidebar-bookmarks | Linux volumes (#677, #888; ADR 0025): Linux removable-volume discovery combines a single mount-table snapshot  |
-| `C:3c3860740` | HONOURED-UNTESTED | tabs-panes | fix: refresh inactive-tab explorers on directory-changed |
-| `C:4c7370e92` | HONOURED-UNTESTED | tabs-panes | fix: split panes shrink to fit; the workspace never scrolls (#2005) (#2006) |
-| `C:e3b736a5e` | HONOURED-UNTESTED | tabs-panes | fix: clicking a pane no longer scrolls an overflowing workspace (#1983) (#1984) |
+| `C:57613bf34` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | other | fix: no panics on poisoned mutexes (#110) |
+| `A:017` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | sidebar-bookmarks | fix/sidebar-ux-polish (#101): Sidebar toggle, activity bar removal, X button styling |
+| `A:052` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | sidebar-bookmarks | fix/sidebar-removable-drives-update-on-eject: Watch the mount-base, not just poll |
+| `C:7f11b38d6` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | sidebar-bookmarks | fix: include recycle bin in sidebar (#616) |
+| `C:a44bdfc30` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | sidebar-bookmarks | fix: refresh drives sidebar on mount-base fs events |
+| `C:c0ea4a86a` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | sidebar-bookmarks | fix: enumerate Linux removable drives from mount table (#630) |
+| `L:546-linux-mount-table-drive-enumeration` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | sidebar-bookmarks | Linux mount-table drive enumeration (#546) |
+| `R:files-11` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | sidebar-bookmarks | Linux volumes (#677, #888; ADR 0025): Linux removable-volume discovery combines a single mount-table snapshot  |
+| `C:3c3860740` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | tabs-panes | fix: refresh inactive-tab explorers on directory-changed |
+| `C:4c7370e92` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | tabs-panes | fix: split panes shrink to fit; the workspace never scrolls (#2005) (#2006) |
+| `C:e3b736a5e` | N/A-WEBVIEW (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | tabs-panes | fix: clicking a pane no longer scrolls an overflowing workspace (#1983) (#1984) |
 | `L:1729-new-tab-selection-flash` | HONOURED-TESTED (batch NV2: the seeded tab selects the row its listing picks at creation and the preview holds it in the first frame, in all three views; ui_workspace::ctrl_t_draws_the_rows_selection_and_preview_from_its_first_frame and a_click_before_the_new_tabs_listing_lands_keeps_its_row fail when the new tab starts unseeded) | tabs-panes | #1729 — Ctrl+T dropped the selection highlight and preview for a frame |
-| `L:1983-pane-click-reveal-scroll` | HONOURED-UNTESTED | tabs-panes | #1983 — clicking a pane scrolled an overflowing workspace |
-| `L:2005-split-panes-shrink-to-fit` | HONOURED-UNTESTED | tabs-panes | #2005 — Split panes shrink to fit; the workspace never scrolls |
-| `A:071` | HONOURED-UNTESTED | linux-desktop-integration | feat/sidebar-removable-drives: Platform-specific volume enumeration |
-| `C:e2ed5bb44` | HONOURED-UNTESTED | linux-desktop-integration | fix: resolve correct xdg handler for files by extension, not content |
+| `L:1983-pane-click-reveal-scroll` | N/A-WEBVIEW (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | tabs-panes | #1983 — clicking a pane scrolled an overflowing workspace |
+| `L:2005-split-panes-shrink-to-fit` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | tabs-panes | #2005 — Split panes shrink to fit; the workspace never scrolls |
+| `A:071` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | linux-desktop-integration | feat/sidebar-removable-drives: Platform-specific volume enumeration |
+| `C:e2ed5bb44` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | linux-desktop-integration | fix: resolve correct xdg handler for files by extension, not content |
 
 ### Batch T6 (23 rows)
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `C:377cdd833` | HONOURED-UNTESTED | ai | fix: security audit Tier 2 — nano-banana injection surface, asset denies, plugin docs (#209) |
-| `C:7ae5a921f` | HONOURED-UNTESTED | plugins | fix: apply pending plugin queue when profile ownership is acquired late (#1528) (#1540) |
-| `C:e1d4b8ad3` | HONOURED-UNTESTED | plugins | fix(plugins): release profile ownership with inherited descriptors (#1037) (#1038) |
-| `C:f57df1adb` | HONOURED-UNTESTED | plugins | fix: plugin enable/disable race leaving a disabled plugin active (#151) |
-| `L:1037-plugin-profile-lock-release` | HONOURED-UNTESTED | plugins | Plugin profile ownership must release the lock explicitly |
-| `L:1433-plugin-profile-owner` | HONOURED-UNTESTED | plugins | Naming the plugin profile owner |
-| `L:1528-pending-plugin-queue-late-ownership` | HONOURED-UNTESTED | plugins | Queued plugin installs wait for ownership, not for startup |
-| `A:048` | HONOURED-UNTESTED | preview | fix/cached-previews-update-when-file-changes: Bust mtime through both layers |
-| `C:3ebfba579` | HONOURED-UNTESTED | preview | fix: virtualize the Preview pane folder list for huge folders (#1040) (#1043) |
-| `L:1040-preview-large-folder-lag` | HONOURED-UNTESTED | preview | #1040 — Previewing a huge folder lagged the UI |
+| `C:377cdd833` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | ai | fix: security audit Tier 2 — nano-banana injection surface, asset denies, plugin docs (#209) |
+| `C:7ae5a921f` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | plugins | fix: apply pending plugin queue when profile ownership is acquired late (#1528) (#1540) |
+| `C:e1d4b8ad3` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | plugins | fix(plugins): release profile ownership with inherited descriptors (#1037) (#1038) |
+| `C:f57df1adb` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | plugins | fix: plugin enable/disable race leaving a disabled plugin active (#151) |
+| `L:1037-plugin-profile-lock-release` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | plugins | Plugin profile ownership must release the lock explicitly |
+| `L:1433-plugin-profile-owner` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | plugins | Naming the plugin profile owner |
+| `L:1528-pending-plugin-queue-late-ownership` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | plugins | Queued plugin installs wait for ownership, not for startup |
+| `A:048` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | preview | fix/cached-previews-update-when-file-changes: Bust mtime through both layers |
+| `C:3ebfba579` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | preview | fix: virtualize the Preview pane folder list for huge folders (#1040) (#1043) |
+| `L:1040-preview-large-folder-lag` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | preview | #1040 — Previewing a huge folder lagged the UI |
 | `L:1332-html-preview` | HONOURED-TESTED | preview | HTML preview needs a document boundary |
 | `R:comp-32` | HONOURED-TESTED (batch PV-a2: `model::html_raster::tests::the_sandbox_answers_only_data_pictures_and_fonts`, `only_data_pictures_and_inline_styles_load`; whole document: `tests/ui_html_preview.rs::html_renders_as_a_document_and_text_files_stay_source`) | preview | Previews: HTML previews use a sandboxed `srcdoc` iframe in `HtmlPreview.svelte`, with no script or same-origin |
-| `R:state-14` | HONOURED-UNTESTED | preview | Previews: Preview file-kind precedence lives only in `domain/preview-kind.ts`. File loaders, image holds/cache |
-| `A:025` | HONOURED-UNTESTED | thumbnails | fix/thumbnails-reload-on-folder-change (#90): Watcher-triggered thumbnail reload |
-| `A:135` | HONOURED-UNTESTED | thumbnails | tauri-1rzt: Laggy Image Previews |
-| `C:2390084e4` | HONOURED-UNTESTED | thumbnails | fix: set mutation cooldown before async backend calls to prevent thumbnail reload on Linux |
-| `C:91d49e193` | HONOURED-UNTESTED | thumbnails | fix: suppress watcher refresh after local mutations to prevent thumbnail reload (#90) |
-| `C:d66fce459` | HONOURED-UNTESTED | thumbnails | fix: loaded thumbnails survive layout shifts; remounts hydrate from cache (#247, #248) |
-| `C:1bc42db42` | HONOURED-UNTESTED | git-status | fix: git status loading flag stays set until all pane fetches settle |
-| `C:35c642de2` | HONOURED-UNTESTED | git-status | fix: delegate all WSL git to native git, dedup fetches, hold loading state (#425, #426) |
-| `L:426-git-status-cancellation` | HONOURED-UNTESTED | git-status | Issue 426: cancelling abandoned Git status scans |
-| `A:019` | HONOURED-UNTESTED | scm | feat/git-scm-tree-depth-lines (#97): SCM tree view depth guides and folder actions |
-| `A:030` | HONOURED-UNTESTED | scm | fix/disable-git-source-control-option (#92): Fully disable git SCM |
+| `R:state-14` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | preview | Previews: Preview file-kind precedence lives only in `domain/preview-kind.ts`. File loaders, image holds/cache |
+| `A:025` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | thumbnails | fix/thumbnails-reload-on-folder-change (#90): Watcher-triggered thumbnail reload |
+| `A:135` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | thumbnails | tauri-1rzt: Laggy Image Previews |
+| `C:2390084e4` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | thumbnails | fix: set mutation cooldown before async backend calls to prevent thumbnail reload on Linux |
+| `C:91d49e193` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | thumbnails | fix: suppress watcher refresh after local mutations to prevent thumbnail reload (#90) |
+| `C:d66fce459` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | thumbnails | fix: loaded thumbnails survive layout shifts; remounts hydrate from cache (#247, #248) |
+| `C:1bc42db42` | N/A-WEBVIEW (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | git-status | fix: git status loading flag stays set until all pane fetches settle |
+| `C:35c642de2` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | git-status | fix: delegate all WSL git to native git, dedup fetches, hold loading state (#425, #426) |
+| `L:426-git-status-cancellation` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | git-status | Issue 426: cancelling abandoned Git status scans |
+| `A:019` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | scm | feat/git-scm-tree-depth-lines (#97): SCM tree view depth guides and folder actions |
+| `A:030` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | scm | fix/disable-git-source-control-option (#92): Fully disable git SCM |
 
 ### Batch T7 (23 rows)
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `A:038` | HONOURED-UNTESTED | scm | feat/scm-commit-button-enabled-with-empty-message (#79): Affordance follow-up |
-| `C:1d76df8bd` | HONOURED-UNTESTED | scm | fix: prevent stale watcher refresh from overwriting SCM state on navigation |
-| `C:399f18757` | HONOURED-UNTESTED | scm | fix: audit-frontend-batch frontend leads (#1823) (#1828) |
-| `C:97e3383cc` | HONOURED-UNTESTED | scm | fix(git-graph): un-defeatable in-flight commit guard + stale count on partial stage (#466) |
-| `C:a51964d28` | HONOURED-UNTESTED | scm | fix: add stopPropagation to SCM commit Enter handler |
-| `L:1823-audit-frontend-batch` | HONOURED-UNTESTED | scm | #1823 audit-frontend-batch |
-| `C:5ed3e1224` | HONOURED-UNTESTED | content-search | fix: Eliminate content search lag with virtual scrolling and time-based batching |
-| `C:75a4b74d7` | HONOURED-UNTESTED | content-search | fix: suppress autocomplete pill on content search inputs |
-| `A:035` | HONOURED-UNTESTED | keybindings | refactor/scm-as-its-own-activity-bar-panel-under-alt-m-g (#74): Two new chorded view-focus commands |
-| `C:08e3d437d` | HONOURED-UNTESTED | keybindings | fix: Capture keyboard events during shortcut recording |
-| `C:1ac6b0172` | HONOURED-UNTESTED | keybindings | fix: change Ctrl+M chords back to Alt+M (#fix/revert-chord-prefix) |
-| `C:57d91c031` | HONOURED-UNTESTED | keybindings | fix: directional pane split defaults move to Cmd/Super+Alt+P/L/;/' (#239) |
-| `C:5ce57099c` | HONOURED-UNTESTED | keybindings | fix: migrate obsolete sidebar chord without losing rebindings (#1309, #1310) (#1313) |
-| `C:d2e47c3bf` | HONOURED-UNTESTED | keybindings | fix: show effective navigation shortcuts in tooltips (#997) |
-| `C:fdf7d29b2` | HONOURED-UNTESTED | keybindings | fix: Super+Alt pane-split hotkeys work on Linux/WebKitGTK (#244) |
-| `L:1174-keydown-availability-cost` | HONOURED-UNTESTED | keybindings | Keydown routing must match keys before evaluating availability (#1174) |
-| `L:1309-legacy-sidebar-binding` | HONOURED-UNTESTED | keybindings | #1309 — Old Files Sidebar binding conflicts with Terminal |
-| `L:848-navigation-shortcut-tooltips` | HONOURED-UNTESTED | keybindings | Navigation shortcut tooltips must use effective bindings |
-| `R:comp-20` | HONOURED-UNTESTED | keybindings | Overlays, menus and dialogs: - Shortcut hints in command-owned UI must come from `getCommandShortcut(commandId |
-| `A:050` | HONOURED-UNTESTED | palette-commands | feat/command-palette-sort-modifiers: piggyback existing toggle semantics |
-| `A:191` | HONOURED-UNTESTED | palette-commands | 2026-07-10 fix/command-palette-lag (#234): palette felt ~150ms slow to open |
-| `C:5892db517` | HONOURED-UNTESTED | palette-commands | fix: separate file and background context menus |
+| `A:038` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | scm | feat/scm-commit-button-enabled-with-empty-message (#79): Affordance follow-up |
+| `C:1d76df8bd` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | scm | fix: prevent stale watcher refresh from overwriting SCM state on navigation |
+| `C:399f18757` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | scm | fix: audit-frontend-batch frontend leads (#1823) (#1828) |
+| `C:97e3383cc` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | scm | fix(git-graph): un-defeatable in-flight commit guard + stale count on partial stage (#466) |
+| `C:a51964d28` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | scm | fix: add stopPropagation to SCM commit Enter handler |
+| `L:1823-audit-frontend-batch` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | scm | #1823 audit-frontend-batch |
+| `C:5ed3e1224` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | content-search | fix: Eliminate content search lag with virtual scrolling and time-based batching |
+| `C:75a4b74d7` | N/A-WEBVIEW (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | content-search | fix: suppress autocomplete pill on content search inputs |
+| `A:035` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keybindings | refactor/scm-as-its-own-activity-bar-panel-under-alt-m-g (#74): Two new chorded view-focus commands |
+| `C:08e3d437d` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keybindings | fix: Capture keyboard events during shortcut recording |
+| `C:1ac6b0172` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keybindings | fix: change Ctrl+M chords back to Alt+M (#fix/revert-chord-prefix) |
+| `C:57d91c031` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keybindings | fix: directional pane split defaults move to Cmd/Super+Alt+P/L/;/' (#239) |
+| `C:5ce57099c` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keybindings | fix: migrate obsolete sidebar chord without losing rebindings (#1309, #1310) (#1313) |
+| `C:d2e47c3bf` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keybindings | fix: show effective navigation shortcuts in tooltips (#997) |
+| `C:fdf7d29b2` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keybindings | fix: Super+Alt pane-split hotkeys work on Linux/WebKitGTK (#244) |
+| `L:1174-keydown-availability-cost` | N/A-WEBVIEW (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keybindings | Keydown routing must match keys before evaluating availability (#1174) |
+| `L:1309-legacy-sidebar-binding` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keybindings | #1309 — Old Files Sidebar binding conflicts with Terminal |
+| `L:848-navigation-shortcut-tooltips` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keybindings | Navigation shortcut tooltips must use effective bindings |
+| `R:comp-20` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | keybindings | Overlays, menus and dialogs: - Shortcut hints in command-owned UI must come from `getCommandShortcut(commandId |
+| `A:050` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | palette-commands | feat/command-palette-sort-modifiers: piggyback existing toggle semantics |
+| `A:191` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | palette-commands | 2026-07-10 fix/command-palette-lag (#234): palette felt ~150ms slow to open |
+| `C:5892db517` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | palette-commands | fix: separate file and background context menus |
 | `C:9482140ed` | HONOURED-TESTED (batch PICK2: `ui_chrome::palette_hover_selects_only_after_a_deliberate_move`; revert-checked with the pointer-intent gate removed) | palette-commands | fix: prevent spurious selection jump in QuickOpen/CommandPalette on open |
 
 ### Batch T8 (24 rows)
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `A:004` | HONOURED-UNTESTED | quick-open | 2026-07-18 fix/quickfind-deferred-exact-match: penalties must not apply to exact matches |
+| `A:004` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | quick-open | 2026-07-18 fix/quickfind-deferred-exact-match: penalties must not apply to exact matches |
 | `A:072` | HONOURED-TESTED (batch PICK2: `ui_chrome::palette_hover_selects_only_after_a_deliberate_move, ui_chrome::quick_open_hover_selects_on_a_deliberate_move_only`; revert-checked with the pointer-intent gate removed) | quick-open | fix/quickopen-hover-selection: Don't let initial hover override keyboard selection |
-| `C:3da123d53` | HONOURED-UNTESTED | quick-open | fix: add safety cap for non-streaming search, keep streaming uncapped |
-| `C:411486345` | HONOURED-UNTESTED | quick-open | fix: exempt exact name matches from the quickfind deferred penalty (#427) |
+| `C:3da123d53` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | quick-open | fix: add safety cap for non-streaming search, keep streaming uncapped |
+| `C:411486345` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | quick-open | fix: exempt exact name matches from the quickfind deferred penalty (#427) |
 | `C:55913e428` | HONOURED-TESTED (batch PICK2: `ui_chrome::palette_hover_selects_only_after_a_deliberate_move, ui_chrome::quick_open_hover_selects_on_a_deliberate_move_only`; revert-checked with the pointer-intent gate removed) | quick-open | fix: QuickOpen/CommandPalette mouseMoved guard fails on macOS |
-| `C:68973e310` | HONOURED-UNTESTED | quick-open | fix: remove arbitrary walk entry limit from search |
-| `C:6a9033b32` | HONOURED-UNTESTED | quick-open | fix: speed up Quick Open in large directories (#653) |
+| `C:68973e310` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | quick-open | fix: remove arbitrary walk entry limit from search |
+| `C:6a9033b32` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | quick-open | fix: speed up Quick Open in large directories (#653) |
 | `C:b3d087495` | HONOURED-TESTED (batch PICK2: `ui_chrome::quick_open_hover_selects_on_a_deliberate_move_only, ui_chrome::palette_hover_selects_only_after_a_deliberate_move`; revert-checked with the pointer-intent gate removed) | quick-open | fix(quick-open): stop selection jumping to the cursor on results re-render |
-| `C:b59c7c76c` | HONOURED-UNTESTED | quick-open | fix: debounce recursive Quick Open searches (#615) |
-| `C:c44d33e22` | HONOURED-UNTESTED | quick-open | fix: keep dev builds in foreground and search from CWD in QuickOpen |
-| `C:fa156dcc4` | HONOURED-UNTESTED | quick-open | fix: improve Ctrl+P search to find items in large directory trees |
-| `A:066` | HONOURED-UNTESTED | settings | feat/allow-hiding-address-bar: New setting + command |
-| `A:216` | HONOURED-UNTESTED | settings | fix/506-git-repo-folder-icon (#506): flipping a default is a no-op for every existing install |
-| `C:02b181f3f` | HONOURED-UNTESTED | settings | fix(backend): harden aux modules; enable CSP and trim capabilities |
-| `L:605-config-autoreload-writer-ownership` | HONOURED-UNTESTED | settings | #605: config autoreload needs end-to-end ownership and watcher coverage |
-| `A:014` | HONOURED-UNTESTED | terminal | 2026-07-05 fix/terminal-output-race: reserve event ids before spawning emitters |
-| `C:efe4dbeff` | HONOURED-UNTESTED | terminal | fix: use correct terminal-specific args for open in terminal |
-| `A:215` | HONOURED-UNTESTED | startup-session | fix/481 debounce-tab-state-persistence: `localStorage.setItem` is a UI-thread fsync under WebKitGTK, and the f |
-| `C:1bcd5dd4c` | HONOURED-UNTESTED | startup-session | fix: navigate to launch cwd even when restoring saved state |
-| `C:7a8649c1b` | HONOURED-UNTESTED | startup-session | fix: skip cwd override when launched from desktop (cwd=/ or $HOME) |
-| `C:b0908b763` | HONOURED-UNTESTED | startup-session | fix: capture cwd in main() before Tauri changes it, support CLI arg |
-| `C:f46ac7c66` | HONOURED-UNTESTED | startup-session | fix: ignore launcher-artifact cwd on startup (#408) |
-| `C:25dbea7d0` | HONOURED-UNTESTED | window-chrome | fix: stack toast notifications instead of overlapping |
-| `R:state-11` | HONOURED-UNTESTED | window-chrome | Windows: titles, launch and startup: - Native window titles have two phases: every creation path (Rust main, f |
+| `C:b59c7c76c` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | quick-open | fix: debounce recursive Quick Open searches (#615) |
+| `C:c44d33e22` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | quick-open | fix: keep dev builds in foreground and search from CWD in QuickOpen |
+| `C:fa156dcc4` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | quick-open | fix: improve Ctrl+P search to find items in large directory trees |
+| `A:066` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | settings | feat/allow-hiding-address-bar: New setting + command |
+| `A:216` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | settings | fix/506-git-repo-folder-icon (#506): flipping a default is a no-op for every existing install |
+| `C:02b181f3f` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | settings | fix(backend): harden aux modules; enable CSP and trim capabilities |
+| `L:605-config-autoreload-writer-ownership` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | settings | #605: config autoreload needs end-to-end ownership and watcher coverage |
+| `A:014` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | terminal | 2026-07-05 fix/terminal-output-race: reserve event ids before spawning emitters |
+| `C:efe4dbeff` | SHARED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | terminal | fix: use correct terminal-specific args for open in terminal |
+| `A:215` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | startup-session | fix/481 debounce-tab-state-persistence: `localStorage.setItem` is a UI-thread fsync under WebKitGTK, and the f |
+| `C:1bcd5dd4c` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | startup-session | fix: navigate to launch cwd even when restoring saved state |
+| `C:7a8649c1b` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | startup-session | fix: skip cwd override when launched from desktop (cwd=/ or $HOME) |
+| `C:b0908b763` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | startup-session | fix: capture cwd in main() before Tauri changes it, support CLI arg |
+| `C:f46ac7c66` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | startup-session | fix: ignore launcher-artifact cwd on startup (#408) |
+| `C:25dbea7d0` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | window-chrome | fix: stack toast notifications instead of overlapping |
+| `R:state-11` | HONOURED-TESTED (synced from scar ledger 2026-12-18; was HONOURED-UNTESTED) | window-chrome | Windows: titles, launch and startup: - Native window titles have two phases: every creation path (Rust main, f |
 
 ## 5. Shared-crate prerequisites
 

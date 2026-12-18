@@ -1542,3 +1542,125 @@ fn undoing_a_delete_recreates_the_missing_parent_folders(cx: &mut TestAppContext
         "restored through the recreated folders"
     );
 }
+
+/// Another managed operation's read claim on `root`'s whole subtree, held
+/// until the returned admission is finished: what a running copy out of the
+/// folder holds (#740, #749).
+fn hold_claim_on(
+    cx: &mut TestAppContext,
+    root: &Path,
+) -> explorer_platform::files::recovery::context::MutationAdmission {
+    use explorer_platform::files::recovery::resources::{Access, Request, Scope};
+    let mutations = cx.update(|cx| AppState::get(cx).mutations.clone());
+    futures::executor::block_on(mutations.runtime().admit(vec![Request {
+        path: root.to_path_buf(),
+        access: Access::Read,
+        scope: Scope::Subtree,
+    }]))
+    .expect("the claim is free")
+}
+
+fn delete_selected(cx: &mut TestAppContext, fx: &Fixture) {
+    keys(cx, fx, "delete");
+    press(cx, fx, "enter");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    settle(cx, fx);
+}
+
+fn error_toasts(cx: &mut TestAppContext, fx: &Fixture) -> usize {
+    toasts(cx, &fx.ws)
+        .iter()
+        .filter(|(k, _)| *k == ToastKind::Error)
+        .count()
+}
+
+/// #749 (`6f8b86fde`, `L:749-inverse-rename-admission`): Undo and Redo of a
+/// rename go through the same filesystem admission as the rename itself, so
+/// while another managed operation holds the folder neither renames
+/// anything. Once the claim is released the same Undo, still in history,
+/// goes through.
+#[gpui_kit::test]
+fn a_rename_undo_and_redo_wait_for_a_claim_another_operation_holds(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    rename(cx, &fx, &fx.root.join("notes.txt"), "renamed");
+    assert!(fx.root.join("renamed.txt").is_file());
+
+    let claim = hold_claim_on(cx, &fx.root);
+    keys(cx, &fx, "ctrl-z");
+    assert!(
+        fx.root.join("renamed.txt").is_file() && !fx.root.join("notes.txt").exists(),
+        "Undo renamed under another operation's claim"
+    );
+    assert_eq!(error_toasts(cx, &fx), 1, "{:?}", toasts(cx, &fx.ws));
+    claim.finish().unwrap();
+
+    keys(cx, &fx, "ctrl-z");
+    assert!(fx.root.join("notes.txt").is_file(), "Undo goes through");
+
+    let claim = hold_claim_on(cx, &fx.root);
+    keys(cx, &fx, "ctrl-y");
+    assert!(
+        fx.root.join("notes.txt").is_file() && !fx.root.join("renamed.txt").exists(),
+        "Redo renamed under another operation's claim"
+    );
+    claim.finish().unwrap();
+    keys(cx, &fx, "ctrl-y");
+    assert!(fx.root.join("renamed.txt").is_file(), "Redo goes through");
+}
+
+/// #740 (`db0bf7ac5`, `L:740-inverse-trash-admission`): Undo of a delete
+/// (restoring from the trash) and Redo (trashing again) are admitted like
+/// the delete, so neither touches a folder another managed operation holds.
+#[gpui_kit::test]
+fn a_trash_undo_and_redo_wait_for_a_claim_another_operation_holds(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    click(cx, &fx, &fx.root.join("zeta.md"));
+    delete_selected(cx, &fx);
+    assert!(!fx.root.join("zeta.md").exists(), "trashed");
+
+    let claim = hold_claim_on(cx, &fx.root);
+    keys(cx, &fx, "ctrl-z");
+    assert!(
+        !fx.root.join("zeta.md").exists(),
+        "Undo restored into a folder another operation holds"
+    );
+    assert_eq!(error_toasts(cx, &fx), 1, "{:?}", toasts(cx, &fx.ws));
+    claim.finish().unwrap();
+
+    keys(cx, &fx, "ctrl-z");
+    assert_eq!(
+        fs::read_to_string(fx.root.join("zeta.md")).unwrap(),
+        "# zeta"
+    );
+
+    let claim = hold_claim_on(cx, &fx.root);
+    keys(cx, &fx, "ctrl-y");
+    assert!(
+        fx.root.join("zeta.md").is_file(),
+        "Redo trashed a file in a folder another operation holds"
+    );
+    claim.finish().unwrap();
+    keys(cx, &fx, "ctrl-y");
+    assert!(!fx.root.join("zeta.md").exists(), "Redo goes through");
+}
+
+/// #740: Undo of a paste (trashing the copy it made) is admitted too.
+#[gpui_kit::test]
+fn a_paste_undo_waits_for_a_claim_another_operation_holds(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    click(cx, &fx, &fx.root.join("notes.txt"));
+    keys(cx, &fx, "ctrl-c");
+    click(cx, &fx, &fx.root.join("alpha"));
+    keys(cx, &fx, "enter");
+    keys(cx, &fx, "ctrl-v");
+    let copy = fx.root.join("alpha/notes.txt");
+    assert!(copy.is_file());
+
+    let claim = hold_claim_on(cx, &fx.root);
+    keys(cx, &fx, "ctrl-z");
+    assert!(copy.is_file(), "Undo trashed the copy under another claim");
+    claim.finish().unwrap();
+    keys(cx, &fx, "ctrl-z");
+    assert!(!copy.exists(), "Undo goes through");
+}

@@ -455,6 +455,20 @@ pub fn apply(t: ThemeTokens, id: &str, zoom: f32, cx: &mut App) {
 mod tests {
     use super::fc_family;
 
+    /// WebKit lays a line out at its font's ascent and descent each rounded
+    /// to a device pixel; painted unrounded, the baseline of 13px type at
+    /// 140% sat 0.4px above the WebView's (sidebar rows, breadcrumb: Run 7).
+    #[test]
+    fn glyphs_are_placed_on_webkits_whole_pixel_ascent_and_descent() {
+        let (ascent, descent) =
+            gpui_kit::whole_pixel_metrics(gpui_kit::px(17.63 / 1.4), gpui_kit::px(4.39 / 1.4), 1.4);
+        assert!((f32::from(ascent) * 1.4 - 18.0).abs() < 1e-3);
+        assert!((f32::from(descent) * 1.4 - 4.0).abs() < 1e-3);
+        // At 100% a whole-pixel font is unchanged.
+        let (ascent, _) = gpui_kit::whole_pixel_metrics(gpui_kit::px(12.0), gpui_kit::px(4.0), 1.0);
+        assert_eq!(f32::from(ascent), 12.0);
+    }
+
     #[test]
     fn fc_match_output_gives_its_first_family() {
         assert_eq!(

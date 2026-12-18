@@ -531,6 +531,16 @@ impl WrappedLine {
     }
 }
 
+/// The line's ascent and descent each rounded to whole device pixels, as
+/// WebKit's `FontMetrics` does before it centres a line in its box: 13px Inter
+/// at 140% has a 17.63px ascent that WebKit lays out as 18, so unrounded the
+/// baseline sat up to half a pixel high and a text row was a pixel above the
+/// WebView's (the sidebar rows and breadcrumb, parity Run 7).
+pub fn whole_pixel_metrics(ascent: Pixels, descent: Pixels, scale: f32) -> (Pixels, Pixels) {
+    let round = |p: Pixels| px((p.0 * scale).round() / scale);
+    (round(ascent), round(descent))
+}
+
 fn paint_line(
     origin: Point<Pixels>,
     layout: &LineLayout,
@@ -550,10 +560,12 @@ fn paint_line(
         &mut Window,
     ),
 ) -> Result<()> {
+    let (ascent, descent) =
+        whole_pixel_metrics(layout.ascent, layout.descent, window.scale_factor());
     window.paint_layer(|window| {
-        let padding_top = (line_height - layout.ascent - layout.descent) / 2.;
-        let baseline_offset = point(px(0.), padding_top + layout.ascent);
-        let underline_y_offset = underline_y_offset(line_height, layout.ascent, layout.descent);
+        let padding_top = (line_height - ascent - descent) / 2.;
+        let baseline_offset = point(px(0.), padding_top + ascent);
+        let underline_y_offset = underline_y_offset(line_height, ascent, descent);
         let mut decoration_runs = decoration_runs.iter();
         let mut wraps = wrap_boundaries.iter().peekable();
         let mut run_end = 0;

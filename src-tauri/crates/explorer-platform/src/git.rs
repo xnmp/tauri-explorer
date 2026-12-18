@@ -1204,12 +1204,12 @@ mod tests {
     #[test]
     fn wsl_unc_status_is_served_by_the_delegate_not_libgit2() {
         let cancelled = AtomicBool::new(false);
-        let mut seen = None;
         for path in [
             r"\\wsl.localhost\Ubuntu\home\me\repo\",
             r"\\wsl$\Ubuntu\home\me\repo",
             "//wsl.localhost/Ubuntu/home/me/repo",
         ] {
+            let mut seen = None;
             let summary = status_summary_with(path, &cancelled, |distro, linux, root, _| {
                 seen = Some((distro.to_string(), linux.to_string(), root.to_string()));
                 let mut summary = map_non_repo();
@@ -1218,15 +1218,14 @@ mod tests {
             })
             .unwrap();
             assert!(summary.is_repo, "{path} not delegated");
+            // Native git runs in the path's distro and directory; the root
+            // keeps the caller's spelling (it keys the caller's caches)
+            // without a trailing separator.
+            let (distro, linux, root) = seen.expect("delegate called");
+            assert_eq!(distro, "Ubuntu", "{path}");
+            assert_eq!(linux.trim_end_matches('/'), "/home/me/repo", "{path}");
+            assert_eq!(root, path.trim_end_matches(['/', '\\']), "{path}");
         }
-        assert_eq!(
-            seen,
-            Some((
-                "Ubuntu".into(),
-                "/home/me/repo".into(),
-                "//wsl.localhost/Ubuntu/home/me/repo".into()
-            ))
-        );
     }
 
     #[test]

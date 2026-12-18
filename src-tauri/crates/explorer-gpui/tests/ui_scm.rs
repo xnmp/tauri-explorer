@@ -202,7 +202,7 @@ fn filter(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
     let id = p.read_with(cx, |p, _| p.filter_input().entity_id());
     click(cx, fx, ElementId::from(("input", id)));
     cx.update_window(fx.handle, |_, w, cx| {
-        w.press("ctrl-a", cx);
+        w.press(&common::field_chord("ctrl-a"), cx);
         w.press("backspace", cx);
         if !text.is_empty() {
             w.input(text, cx);

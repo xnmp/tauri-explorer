@@ -15,6 +15,28 @@ pub mod textarea;
 
 use std::time::Duration;
 
+/// `chord` (written Ctrl+key) as a text field takes it: macOS binds the
+/// clipboard, select-all and undo keys on Cmd there (Ctrl+A is "start of
+/// line"); elsewhere they are Ctrl. A list's select-all answers to both.
+#[allow(dead_code)] // Not every suite types into a field.
+pub fn field_chord(chord: &str) -> String {
+    swap_ctrl(chord, "cmd-")
+}
+
+/// `chord` (written Ctrl+key) as a text field's word motion takes it:
+/// Option on macOS (`alt-left`, `alt-backspace`), Ctrl elsewhere.
+#[allow(dead_code)] // Not every suite types into a field.
+pub fn word_chord(chord: &str) -> String {
+    swap_ctrl(chord, "alt-")
+}
+
+fn swap_ctrl(chord: &str, mac: &str) -> String {
+    match chord.strip_prefix("ctrl-") {
+        Some(rest) if cfg!(target_os = "macos") => format!("{mac}{rest}"),
+        _ => chord.to_string(),
+    }
+}
+
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, TestAppContext};
 

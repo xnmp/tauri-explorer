@@ -52,7 +52,7 @@ fn fill(
 ) {
     let id = lm.read_with(cx, |v, _| v.field_input(field).entity_id());
     click(cx, fx, gpui_kit::ElementId::from(("input", id)));
-    fx.keys(cx, "ctrl-a backspace");
+    fx.keys(cx, &format!("{} backspace", common::field_chord("ctrl-a")));
     cx.simulate_input(fx.handle, text);
     fx.settle(cx);
 }

@@ -637,7 +637,7 @@ fn ctrl_v_pastes_clipboard_text_into_the_shell_not_files(cx: &mut TestAppContext
     cx.update(|cx| {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("echo pasted-ok".into()))
     });
-    keys(cx, &fx, "ctrl-v");
+    keys(cx, &fx, &common::field_chord("ctrl-v"));
     wait_until(cx, &fx, "the pasted line", |cx| {
         painted(cx, &fx)
             .iter()
@@ -1022,7 +1022,7 @@ fn the_pointer_selects_shell_output_and_ctrl_c_copies_it(cx: &mut TestAppContext
     assert_eq!(selection(cx, &fx).as_deref(), Some("abc"));
     assert!(terminal_focused(cx, &fx), "a press focuses the shell");
     let prompts_before = prompts(cx, &fx);
-    keys(cx, &fx, "ctrl-c");
+    keys(cx, &fx, &common::field_chord("ctrl-c"));
     assert_eq!(clipboard_text(cx).as_deref(), Some("abc"), "copied");
     assert_eq!(selection(cx, &fx), None, "and the selection cleared");
     // A double click selects the word; '-' belongs to it.
@@ -1032,7 +1032,7 @@ fn the_pointer_selects_shell_output_and_ctrl_c_copies_it(cx: &mut TestAppContext
     input(cx, &fx, mouse_down(word, 2));
     input(cx, &fx, mouse_up(word, 2));
     assert_eq!(selection(cx, &fx).as_deref(), Some("abc-123"));
-    keys(cx, &fx, "ctrl-c");
+    keys(cx, &fx, &common::field_chord("ctrl-c"));
     assert_eq!(clipboard_text(cx).as_deref(), Some("abc-123"));
     // A triple click selects the line.
     input(cx, &fx, mouse_down(word, 3));
@@ -1052,7 +1052,7 @@ fn the_pointer_selects_shell_output_and_ctrl_c_copies_it(cx: &mut TestAppContext
     // Nothing was copied into the folder.
     assert_eq!(fs::read_dir(&fx.root).unwrap().count(), 2);
     // The copied word pastes back into the shell.
-    keys(cx, &fx, "ctrl-v");
+    keys(cx, &fx, &common::field_chord("ctrl-v"));
     wait_until(cx, &fx, "the pasted word", |cx| {
         painted(cx, &fx)
             .last()
@@ -1917,26 +1917,29 @@ fn an_application_tracking_the_mouse_hears_clicks_and_shift_drag_selects(cx: &mu
     );
     let row = row_of(cx, &fx, "ARMED");
     // Shift-drag over ARMED selects it, and the program hears nothing (its
-    // first bytes below are the click's).
-    let (from, to) = (cell(cx, &fx, row, 0, false), cell(cx, &fx, row, 4, true));
-    let shift_down = gpui_kit::MouseDownEvent {
-        button: gpui_kit::MouseButton::Left,
-        position: from,
-        modifiers: shifted(),
-        click_count: 1,
-        first_mouse: false,
-    };
-    input(cx, &fx, shift_down.to_platform_input());
-    for _ in 0..2 {
-        let drag = gpui_kit::MouseMoveEvent {
-            position: to,
-            pressed_button: Some(gpui_kit::MouseButton::Left),
+    // first bytes below are the click's). Off macOS only: there Shift does
+    // not force selection (xterm.js `macOptionClickForcesSelection` is off).
+    if !cfg!(target_os = "macos") {
+        let (from, to) = (cell(cx, &fx, row, 0, false), cell(cx, &fx, row, 4, true));
+        let shift_down = gpui_kit::MouseDownEvent {
+            button: gpui_kit::MouseButton::Left,
+            position: from,
             modifiers: shifted(),
+            click_count: 1,
+            first_mouse: false,
         };
-        input(cx, &fx, drag.to_platform_input());
+        input(cx, &fx, shift_down.to_platform_input());
+        for _ in 0..2 {
+            let drag = gpui_kit::MouseMoveEvent {
+                position: to,
+                pressed_button: Some(gpui_kit::MouseButton::Left),
+                modifiers: shifted(),
+            };
+            input(cx, &fx, drag.to_platform_input());
+        }
+        input(cx, &fx, mouse_up(to, 1));
+        assert_eq!(selection(cx, &fx).as_deref(), Some("ARMED"));
     }
-    input(cx, &fx, mouse_up(to, 1));
-    assert_eq!(selection(cx, &fx).as_deref(), Some("ARMED"));
     // A click on row 0, column 2: SGR press and release at 3;1, and the
     // click selects nothing.
     let at = cell(cx, &fx, 0, 2, false);
@@ -2050,7 +2053,7 @@ fn ctrl_c_on_a_blank_selection_copies_it_and_keeps_the_line(cx: &mut TestAppCont
         input(cx, &fx, mouse_move(to));
     }
     input(cx, &fx, mouse_up(to, 1));
-    keys(cx, &fx, "ctrl-c");
+    keys(cx, &fx, &common::field_chord("ctrl-c"));
     assert_ne!(clipboard_text(cx).as_deref(), Some("before"), "copied");
     assert_eq!(selection(cx, &fx), None, "cleared");
     run_text(cx, &fx, "", "kept");

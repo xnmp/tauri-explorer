@@ -340,7 +340,7 @@ fn save_mode_answers_with_the_typed_name_in_the_current_folder(cx: &mut TestAppC
     let field =
         p.ws.read_with(cx, |ws, _| ws.picker_name_field().unwrap().entity_id());
     click(cx, &p, ElementId::from(("input", field)));
-    keys(cx, &p, "ctrl-a");
+    keys(cx, &p, &common::field_chord("ctrl-a"));
     cx.update_window(p.handle, |_, w, cx| w.input("renamed.bin", cx))
         .unwrap();
     settle(cx, &p);

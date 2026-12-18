@@ -791,7 +791,7 @@ fn the_filter_narrows_the_plugin_sections_and_a_disabled_plugin_has_none(cx: &mu
         "a section with no matching row hides its title"
     );
     // A row's own label matches; its section shows with only that row.
-    fx.keys(cx, "ctrl-a backspace");
+    fx.keys(cx, &format!("{} backspace", common::field_chord("ctrl-a")));
     cx.simulate_input(fx.handle, "how many names");
     fx.settle(cx);
     assert!(shown(cx, "ai-rename-count-value"));
@@ -801,7 +801,7 @@ fn the_filter_narrows_the_plugin_sections_and_a_disabled_plugin_has_none(cx: &mu
         .texts_in(cx, "plugins-body")
         .contains(&"AI / Rename Suggestions".to_string()));
     // The section title matches every row in it.
-    fx.keys(cx, "ctrl-a backspace");
+    fx.keys(cx, &format!("{} backspace", common::field_chord("ctrl-a")));
     cx.simulate_input(fx.handle, "rename suggestions");
     fx.settle(cx);
     for id in rename {
@@ -809,7 +809,7 @@ fn the_filter_narrows_the_plugin_sections_and_a_disabled_plugin_has_none(cx: &mu
     }
     assert!(!shown(cx, "plugin-key-upscale"));
     // Off: its section goes.
-    fx.keys(cx, "ctrl-a backspace");
+    fx.keys(cx, &format!("{} backspace", common::field_chord("ctrl-a")));
     fx.settle(cx);
     assert!(shown(cx, "plugin-key-ai-organize"));
     click(cx, &fx, "plugin-toggle-ai-organize");

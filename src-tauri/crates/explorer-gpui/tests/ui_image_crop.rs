@@ -327,7 +327,11 @@ fn pixel_at(image: Bounds<Pixels>, p: Point<Pixels>) -> (u32, u32) {
 /// Types `text` into the pixel field for `edge` and presses `commit`.
 fn type_field(cx: &mut TestAppContext, fx: &Fixture, edge: Edge, text: &str, commit: &str) {
     click(cx, fx, &format!("crop-field-{}", edge.name()));
-    keys(cx, fx, "ctrl-a backspace");
+    keys(
+        cx,
+        fx,
+        &format!("{} backspace", common::field_chord("ctrl-a")),
+    );
     if !text.is_empty() {
         cx.simulate_input(fx.handle, text);
     }
@@ -585,7 +589,11 @@ fn pixel_positions_commit_on_blur_or_enter(cx: &mut TestAppContext) {
     assert_eq!(edges(cx, &fx)[0], 32);
     // Mid-typing text belongs to the field until it commits.
     click(cx, &fx, "crop-field-right");
-    keys(cx, &fx, "ctrl-a backspace");
+    keys(
+        cx,
+        &fx,
+        &format!("{} backspace", common::field_chord("ctrl-a")),
+    );
     cx.simulate_input(fx.handle, "48");
     settle(cx, &fx);
     assert_eq!(field(cx, &fx, Edge::Right), "48");
@@ -624,7 +632,11 @@ fn pixel_fields_step_with_arrows_and_spin_buttons(cx: &mut TestAppContext) {
     assert_eq!(edges(cx, &fx)[0], 0, "never below the image");
     assert_eq!(field(cx, &fx, Edge::Left), "0");
     // Typed text is the step's start, and the step commits it.
-    keys(cx, &fx, "ctrl-a backspace");
+    keys(
+        cx,
+        &fx,
+        &format!("{} backspace", common::field_chord("ctrl-a")),
+    );
     cx.simulate_input(fx.handle, "40");
     keys(cx, &fx, "up");
     assert_eq!(edges(cx, &fx)[0], 41);

@@ -1292,7 +1292,7 @@ fn the_scm_fields_keep_delete_backspace_and_select_all(cx: &mut TestAppContext) 
         assert_eq!(value(cx), "abc", "{field}: Backspace edits");
         keys(cx, &fx, "left delete");
         assert_eq!(value(cx), "ab", "{field}: Delete edits");
-        keys(cx, &fx, "ctrl-a");
+        keys(cx, &fx, &common::field_chord("ctrl-a"));
         typed(cx, "x");
         assert_eq!(value(cx), "x", "{field}: Ctrl+A selected the text");
         // Keys a field does not bind fall to nothing, not to the pane's
@@ -1500,14 +1500,20 @@ fn commit_count(root: &Path) -> String {
 fn the_message_prompt_offers_amend_and_ctrl_enter_amends(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     open_scm(cx, &fx);
+    // The input's secondary Enter: Cmd on macOS, Ctrl elsewhere.
+    let (modifier, amend_enter) = if cfg!(target_os = "macos") {
+        ("Cmd", "cmd-enter")
+    } else {
+        ("Ctrl", "ctrl-enter")
+    };
     assert_eq!(
         message_prompt(cx, &fx),
-        "Message (Enter to commit, Ctrl+Enter to amend)"
+        format!("Message (Enter to commit, {modifier}+Enter to amend)")
     );
     click(cx, &fx, "scm-stage-changes-tracked.txt");
     let id = message_input_id(cx, &fx);
     click(cx, &fx, id);
-    press(cx, &fx, "ctrl-enter");
+    press(cx, &fx, amend_enter);
     assert_eq!(commit_count(&fx.root), "1\n", "no new commit");
     assert_eq!(git(&fx.root, &["log", "-1", "--format=%s"]), "init\n");
     assert_eq!(git(&fx.root, &["show", "HEAD:tracked.txt"]), "v2 edited\n");

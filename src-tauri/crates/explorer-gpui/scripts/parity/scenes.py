@@ -332,7 +332,11 @@ scene("palette-toggles", "Command palette, toggle commands",
       steps=[("key", "ctrl+shift+p"), ("wait", 0.8), ("type", "toggle"), ("wait", 1.0)],
       notes="PQO-R2: each toggle's ON/OFF pill after its label (10px bold, pill radius; ON accent-tinted, "
             "OFF on --subtle-fill-tertiary with a --control-stroke edge; translucent white on the selected row).")
-scene("settings", "Settings dialog", steps=[("key", "ctrl+comma"), ("wait", 1.5)])
+# Run 7 caught the WebView on "Loading language model settings..." (the AI
+# section loads over IPC after the dialog opens): wait out the load, then
+# for a stable frame, as `settings-language-models` does not need to.
+scene("settings", "Settings dialog", steps=[("key", "ctrl+comma"), ("wait", 4.0), ("settle", 8)],
+      notes="The AI section's connections list has loaded (no 'Loading language model settings...' line).")
 scene("cheatsheet", "Shortcut cheatsheet", steps=[("key", "ctrl+slash"), ("wait", 1.0)])
 SCM_OPEN = palette("Toggle Source Control Panel") + [("wait", 2.0)]
 scene("scm", "Source Control panel", path="explorer-demo-repo", steps=focus_list() + SCM_OPEN)

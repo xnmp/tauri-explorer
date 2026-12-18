@@ -191,7 +191,7 @@ def evaluate(port: int, path: str, expr: str, timeout: float = 4.0):
     try:
         cmd = {"id": 1, "method": "Runtime.evaluate", "params": {"expression": expr, "returnByValue": True}}
         sock.send(json.dumps(cmd))
-        sent_wrapped, target_id = False, None
+        sent_wrapped, target_id, direct_error = False, None, None
         deadline = time.time() + timeout
         while time.time() < deadline:
             try:
@@ -208,6 +208,11 @@ def evaluate(port: int, path: str, expr: str, timeout: float = 4.0):
                                       "params": {"targetId": target_id, "message": json.dumps({**cmd, "id": 3})}}))
             if msg.get("method") == "Target.dispatchMessageFromTarget":
                 msg = json.loads(msg["params"]["message"])
+            if msg.get("id") == 1 and "error" in msg:
+                # Newer WebKit has no Runtime domain on the connection itself:
+                # wait for the page target's answer instead.
+                direct_error = msg["error"].get("message", str(msg["error"]))
+                continue
             if msg.get("id") in (1, 3):
                 if "error" in msg:
                     raise RuntimeError(msg["error"].get("message", str(msg["error"])))
@@ -215,6 +220,8 @@ def evaluate(port: int, path: str, expr: str, timeout: float = 4.0):
                 if res.get("wasThrown"):
                     raise RuntimeError(str(res.get("result", {}).get("description", "probe threw")))
                 return res["result"].get("value")
+        if direct_error:
+            raise RuntimeError(f"{direct_error} (and no page target answered)")
         raise TimeoutError("no answer from the inspector")
     finally:
         sock.close()

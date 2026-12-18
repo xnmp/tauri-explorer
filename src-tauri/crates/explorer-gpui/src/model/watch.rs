@@ -277,7 +277,9 @@ fn changed_mount_points(before: &[PathBuf], now: &[PathBuf]) -> Vec<PathBuf> {
 
 impl Shared {
     /// Mount `points` came or went: every filesystem's worker moves the
-    /// folders it watches at or under one of them.
+    /// folders it watches at or under one of them. Only Linux follows the
+    /// mount table (`follow_mounts`).
+    #[cfg(target_os = "linux")]
     fn remounted(&self, points: Vec<PathBuf>) {
         if points.is_empty() {
             return;

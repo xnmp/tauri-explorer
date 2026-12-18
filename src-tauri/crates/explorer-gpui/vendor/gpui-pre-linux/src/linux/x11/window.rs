@@ -48,7 +48,7 @@ x11rb::atom_manager! {
         XdndFinished,
         XdndTypeList,
         XdndActionCopy,
-        XdndActionMove,
+        XdndProxy,
         XdndActionList,
         TARGETS,
         TextUriList: b"text/uri-list",

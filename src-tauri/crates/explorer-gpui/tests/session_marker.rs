@@ -1,8 +1,9 @@
 //! RD-NP1: the unclean-exit marker (the app's #1686). A killed shell is
 //! reported once at the next launch; a stop signal and a quit are orderly
 //! exits and report nothing. Real processes (this test binary re-run in a
-//! child mode) on a private `XDG_DATA_HOME`; its own binary, since the
-//! marker is process-wide.
+//! child mode) on a private `XDG_DATA_HOME` (a private `HOME` on macOS,
+//! whose data directory ignores it); its own binary, since the marker is
+//! process-wide.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -13,6 +14,15 @@ use explorer_gpui::ui::app_state::AppState;
 use gpui_kit::TestAppContext;
 
 const MODE: &str = "GPUI_SESSION_TEST_MODE";
+
+/// Where the child's `app_log::default_dir()` lands under the private `data`.
+fn log_dir(data: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        data.join("Library/Application Support/tauri-explorer-gpui")
+    } else {
+        data.join("tauri-explorer-gpui")
+    }
+}
 
 fn markers(log_dir: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(log_dir.join("sessions")).map_or(Vec::new(), |d| {
@@ -70,6 +80,7 @@ fn spawn(data: &Path, mode: &str) -> Child {
         ])
         .env(MODE, mode)
         .env("XDG_DATA_HOME", data)
+        .env("HOME", data)
         .stdout(std::process::Stdio::null())
         .spawn()
         .unwrap()
@@ -78,7 +89,7 @@ fn spawn(data: &Path, mode: &str) -> Child {
 /// A child whose marker is armed, or killed if it never arms.
 fn armed(data: &Path) -> Child {
     let mut child = spawn(data, "arm");
-    let log_dir = data.join("tauri-explorer-gpui");
+    let log_dir = log_dir(data);
     let deadline = Instant::now() + Duration::from_secs(20);
     while markers(&log_dir).is_empty() {
         if Instant::now() > deadline {
@@ -95,7 +106,7 @@ fn armed(data: &Path) -> Child {
 fn next_launch(data: &Path) -> String {
     let status = spawn(data, "review").wait().unwrap();
     assert!(status.success());
-    std::fs::read_to_string(data.join("tauri-explorer-gpui").join("offered")).unwrap()
+    std::fs::read_to_string(log_dir(data).join("offered")).unwrap()
 }
 
 #[test]
@@ -106,7 +117,7 @@ fn a_killed_shell_is_reported_once_at_the_next_launch() {
     child.wait().unwrap();
     assert_eq!(next_launch(data.path()), "UncleanExit");
     assert_eq!(next_launch(data.path()), "none", "reported once");
-    assert!(markers(&data.path().join("tauri-explorer-gpui")).is_empty());
+    assert!(markers(&log_dir(data.path())).is_empty());
 }
 
 #[cfg(unix)]
@@ -118,7 +129,7 @@ fn a_stop_signal_is_an_orderly_exit() {
     assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
     let status = child.wait().unwrap();
     assert_eq!(status.code(), Some(0), "the stop asked the app to quit");
-    assert!(markers(&data.path().join("tauri-explorer-gpui")).is_empty());
+    assert!(markers(&log_dir(data.path())).is_empty());
     assert_eq!(next_launch(data.path()), "none");
 }
 

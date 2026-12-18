@@ -353,7 +353,8 @@ mod tests {
 
     /// `std::env::args` panics on a non-UTF-8 argument; the wire form
     /// (ADR 0031) still names the folder.
-    #[cfg(unix)]
+    // APFS rejects non-UTF-8 names (EILSEQ), so there is no such folder.
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn a_non_utf8_path_argument_opens_that_folder() {
         use std::ffi::OsString;

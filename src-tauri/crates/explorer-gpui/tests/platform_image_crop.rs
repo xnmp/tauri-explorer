@@ -296,11 +296,14 @@ fn replace_rewrites_the_original() {
     let out = rgba(&fs::read(&source).unwrap());
     assert_eq!(out.dimensions(), (448, 336));
     assert_eq!(max_error(&original, &out, 32, 24), 0);
-    assert_eq!(
-        fs::read_dir(fx.root()).unwrap().count(),
-        2,
-        "no stray files (recovery store aside)"
-    );
+    // The recovery store is made where the platform keeps the replaced
+    // original there (not on macOS); either way nothing else is left.
+    let strays: Vec<_> = fs::read_dir(fx.root())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|n| n != "replace.png" && n != ".recovery")
+        .collect();
+    assert!(strays.is_empty(), "no stray files: {strays:?}");
 }
 
 /// `refuses a changed real source without publishing a stale copy`, for a

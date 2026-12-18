@@ -513,7 +513,11 @@ fn fault(source: &[u8]) {
     } else if after("env").is_some() {
         // Answers garbage when it inherited anything it should not have.
         let allowed = |key: &std::ffi::OsStr| {
-            KEPT_ENV.iter().any(|k| key == *k) || key == FAULTS_ENV || key == PARENT_ENV
+            KEPT_ENV.iter().any(|k| key == *k)
+                || key == FAULTS_ENV
+                || key == PARENT_ENV
+                // macOS's CoreFoundation sets it in every process it starts.
+                || cfg!(target_os = "macos") && key == "__CF_USER_TEXT_ENCODING"
         };
         if std::env::vars_os().any(|(key, _)| !allowed(&key)) {
             let _ = out.write_all(&[0xAB; 64]);

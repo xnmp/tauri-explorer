@@ -55,12 +55,14 @@ fn until(what: &str, f: impl Fn() -> bool) {
 }
 
 /// Whether process `pid` is gone (reaped).
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn gone(pid: u32) -> bool {
-    !Path::new(&format!("/proc/{pid}")).exists()
+    // Signal 0 only checks: a reaped pid is ESRCH (as `/proc/<pid>` gone).
+    let alive = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
+    !alive && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 fn gone(_: u32) -> bool {
     true
 }

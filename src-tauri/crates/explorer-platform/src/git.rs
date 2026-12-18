@@ -306,7 +306,6 @@ fn wsl_unc_from_linux(distro: &str, linux_path: &str) -> String {
 
 /// Strip a trailing separator so a UNC repo root matches `workdir_key`'s form
 /// (the frontend keys caches on it, #369).
-#[cfg(windows)]
 fn normalize_root(path: &str) -> String {
     let mut s = path.to_string();
     while s.len() > 1 && (s.ends_with('/') || s.ends_with('\\')) {
@@ -337,7 +336,9 @@ fn wsl_op_state(unc_root: &str) -> &'static str {
     }
 }
 
-#[cfg(windows)]
+// Not `cfg(windows)`: the routing seams below take it on every host so the
+// WSL decision is testable off Windows.
+#[cfg_attr(not(windows), allow(dead_code))]
 enum WslRepoRoot {
     /// Authoritative repo root (canonical UNC form).
     Root(String),
@@ -862,12 +863,23 @@ pub async fn git_trash_untracked(repo_path: String, paths: Vec<String>) -> Resul
 
 /// Resolve the repo root that contains `path`, or `None` if outside any repo.
 fn discover_repo_root(path: &str) -> Option<String> {
-    // WSL UNC: resolve the root with the distro's native git rather than a
-    // libgit2 discovery walk over the 9P mount (#425). Only a delegation
-    // *mechanism* failure falls through to libgit2.
     #[cfg(windows)]
+    let wsl = wsl_repo_root;
+    #[cfg(not(windows))]
+    let wsl = |_: &str, _: &str| WslRepoRoot::Fallback;
+    discover_repo_root_with(path, wsl)
+}
+
+/// [`discover_repo_root`] with the WSL delegate supplied. A WSL UNC path
+/// resolves its root with the distro's native git rather than a libgit2
+/// discovery walk over the 9P mount (#425); only a delegation *mechanism*
+/// failure falls through to libgit2.
+fn discover_repo_root_with(
+    path: &str,
+    wsl: impl FnOnce(&str, &str) -> WslRepoRoot,
+) -> Option<String> {
     if let Some((distro, linux_path)) = crate::wsl::parse_wsl_unc(path) {
-        match wsl_repo_root(&distro, &linux_path) {
+        match wsl(&distro, &linux_path) {
             WslRepoRoot::Root(root) => return Some(root),
             WslRepoRoot::NotRepo => return None,
             WslRepoRoot::Fallback => {}
@@ -876,7 +888,9 @@ fn discover_repo_root(path: &str) -> Option<String> {
     open_repo_at(path).ok().and_then(|repo| workdir_key(&repo))
 }
 
-fn directory_scope(path: &str) -> Option<GitDirectoryScope> {
+/// The repository containing `path` and the directory's place in it, through
+/// the same WSL-delegating discovery as [`git_directory_scope`]. Blocking.
+pub fn directory_scope(path: &str) -> Option<GitDirectoryScope> {
     let repo_root = discover_repo_root(path)?;
     let relative_directory = resolved_relative_directory(path, &repo_root)?;
     Some(GitDirectoryScope {
@@ -929,39 +943,61 @@ pub async fn git_status(
     task_id: Option<u64>,
 ) -> Result<GitStatusSummary, AppError> {
     run_blocking_with_id(task_id, move |cancelled| {
-        let start = Instant::now();
-        // A repo under \\wsl.localhost\… hashes its whole tree over 9P on every
-        // libgit2 status pass (157s on a big repo), and `open_repo` is itself a
-        // 9P discovery walk. Delegate to native WSL git WITHOUT opening the repo
-        // first; fall back to libgit2 only if the delegation fails (#398, #425).
-        #[cfg(windows)]
-        if let Some((distro, linux_path)) = crate::wsl::parse_wsl_unc(&repo_path) {
-            let root = normalize_root(&repo_path);
-            if let Some(summary) = wsl_status(&distro, &linux_path, &root, &cancelled)? {
-                log::info!(
-                    "gitstat: git_status for {repo_path} served by wsl-delegated in {}ms",
-                    start.elapsed().as_millis()
-                );
-                return Ok(summary);
-            }
-        }
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(AppError::Other("git status cancelled".into()));
-        }
-        let result = match open_repo_at(&repo_path) {
-            Ok(repo) => collect_status(&repo),
-            Err(_) => Ok(map_non_repo()),
-        };
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(AppError::Other("git status cancelled".into()));
-        }
-        log::info!(
-            "gitstat: git_status for {repo_path} served by libgit2 in {}ms",
-            start.elapsed().as_millis()
-        );
-        result
+        status_summary(&repo_path, &cancelled)
     })
     .await
+}
+
+/// Blocking: the working-tree status of `repo_path`, delegated to the
+/// distro's native git when it is a WSL UNC path (#398, #425), libgit2
+/// otherwise. This is the one status entry both shells use.
+pub fn status_summary(
+    repo_path: &str,
+    cancelled: &AtomicBool,
+) -> Result<GitStatusSummary, AppError> {
+    #[cfg(windows)]
+    let wsl = wsl_status;
+    #[cfg(not(windows))]
+    let wsl = |_: &str, _: &str, _: &str, _: &AtomicBool| Ok(None);
+    status_summary_with(repo_path, cancelled, wsl)
+}
+
+/// [`status_summary`] with the WSL delegate supplied. A repo under
+/// `\\wsl.localhost\…` hashes its whole tree over 9P on every libgit2
+/// status pass (157s on a big repo), and `open_repo` is itself a 9P discovery
+/// walk, so the repo is never opened first; libgit2 serves only when the
+/// delegation fails to run (#398, #425).
+fn status_summary_with(
+    repo_path: &str,
+    cancelled: &AtomicBool,
+    wsl: impl FnOnce(&str, &str, &str, &AtomicBool) -> Result<Option<GitStatusSummary>, AppError>,
+) -> Result<GitStatusSummary, AppError> {
+    let start = Instant::now();
+    if let Some((distro, linux_path)) = crate::wsl::parse_wsl_unc(repo_path) {
+        let root = normalize_root(repo_path);
+        if let Some(summary) = wsl(&distro, &linux_path, &root, cancelled)? {
+            log::info!(
+                "gitstat: git_status for {repo_path} served by wsl-delegated in {}ms",
+                start.elapsed().as_millis()
+            );
+            return Ok(summary);
+        }
+    }
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(AppError::Other("git status cancelled".into()));
+    }
+    let result = match open_repo_at(repo_path) {
+        Ok(repo) => collect_status(&repo),
+        Err(_) => Ok(map_non_repo()),
+    };
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(AppError::Other("git status cancelled".into()));
+    }
+    log::info!(
+        "gitstat: git_status for {repo_path} served by libgit2 in {}ms",
+        start.elapsed().as_millis()
+    );
+    result
 }
 
 /// Cancel one caller-identified SCM status request. Other Git operations use
@@ -1160,6 +1196,83 @@ pub async fn git_commit(
 
 #[cfg(test)]
 mod tests {
+
+    // WSL routing (A:002): a `\\wsl.localhost` path is served by the distro's
+    // native git, never by opening libgit2 on the UNC mount. The UNC path does
+    // not exist on this host, so libgit2 would answer "not a repo" - a
+    // delegate's answer therefore proves which backend served it.
+    #[test]
+    fn wsl_unc_status_is_served_by_the_delegate_not_libgit2() {
+        let cancelled = AtomicBool::new(false);
+        let mut seen = None;
+        for path in [
+            r"\\wsl.localhost\Ubuntu\home\me\repo\",
+            r"\\wsl$\Ubuntu\home\me\repo",
+            "//wsl.localhost/Ubuntu/home/me/repo",
+        ] {
+            let summary = status_summary_with(path, &cancelled, |distro, linux, root, _| {
+                seen = Some((distro.to_string(), linux.to_string(), root.to_string()));
+                let mut summary = map_non_repo();
+                summary.is_repo = true;
+                Ok(Some(summary))
+            })
+            .unwrap();
+            assert!(summary.is_repo, "{path} not delegated");
+        }
+        assert_eq!(
+            seen,
+            Some((
+                "Ubuntu".into(),
+                "/home/me/repo".into(),
+                "//wsl.localhost/Ubuntu/home/me/repo".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn local_status_never_reaches_the_wsl_delegate() {
+        let dir = init_repo();
+        let cancelled = AtomicBool::new(false);
+        let summary =
+            status_summary_with(dir.path().to_str().unwrap(), &cancelled, |_, _, _, _| {
+                panic!("a local path must not be delegated")
+            })
+            .unwrap();
+        assert!(summary.is_repo);
+    }
+
+    #[test]
+    fn failed_wsl_delegation_falls_back_to_libgit2() {
+        let cancelled = AtomicBool::new(false);
+        let summary =
+            status_summary_with(r"\\wsl.localhost\Ubuntu\gone", &cancelled, |_, _, _, _| {
+                Ok(None)
+            })
+            .unwrap();
+        assert!(!summary.is_repo);
+    }
+
+    #[test]
+    fn wsl_unc_root_discovery_uses_the_delegate_verdict() {
+        let path = r"\\wsl.localhost\Ubuntu\home\me\repo\src";
+        let root = discover_repo_root_with(path, |distro, linux| {
+            assert_eq!((distro, linux), ("Ubuntu", "/home/me/repo/src"));
+            WslRepoRoot::Root(r"\\wsl.localhost\Ubuntu\home\me\repo".into())
+        });
+        assert_eq!(
+            root.as_deref(),
+            Some(r"\\wsl.localhost\Ubuntu\home\me\repo")
+        );
+        assert_eq!(
+            discover_repo_root_with(path, |_, _| WslRepoRoot::NotRepo),
+            None
+        );
+        let dir = init_repo();
+        let local = discover_repo_root_with(dir.path().to_str().unwrap(), |_, _| {
+            panic!("a local path must not be delegated")
+        });
+        assert!(local.is_some());
+    }
     use super::*;
     use std::fs;
     use std::process::Command;

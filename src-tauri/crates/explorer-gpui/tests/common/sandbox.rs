@@ -26,6 +26,7 @@ struct Sandbox {
     /// `data/`, canonical: the private `XDG_DATA_HOME`.
     data: PathBuf,
     /// The data home the process inherited, for [`assert_trashed_privately`].
+    #[cfg(unix)]
     inherited_data_home: Option<PathBuf>,
 }
 
@@ -51,6 +52,7 @@ fn enter() {
 }
 
 fn try_enter() -> Result<(), String> {
+    #[cfg(unix)]
     let inherited_data_home = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -89,6 +91,7 @@ fn try_enter() -> Result<(), String> {
     SANDBOX
         .set(Sandbox {
             data,
+            #[cfg(unix)]
             inherited_data_home,
         })
         .map_err(|_| "entered twice".to_string())

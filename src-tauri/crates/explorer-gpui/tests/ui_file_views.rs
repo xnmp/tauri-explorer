@@ -5940,6 +5940,7 @@ fn a_tile_name_breaks_where_its_drawn_text_runs_out_of_room(cx: &mut TestAppCont
 
 /// The user's name (USER-1): at Small tiles and 140% it wraps after
 /// "1680x" in the WebView and here.
+#[cfg(target_os = "linux")]
 const MIRRORS: &str = "WS___Curved_Mirrors__1680x1050_by_beanhugger.jpg";
 
 /// A test app on the real (cosmic-text) shaper with the embedded Inter
@@ -5955,6 +5956,7 @@ fn real_text_cx() -> TestAppContext {
 
 /// Exactly one frame, with nothing settled first: what the platform draws
 /// for the window's next frame.
+#[cfg(target_os = "linux")]
 fn one_frame(cx: &mut TestAppContext, fx: &Fixture) {
     with_window(cx, fx, |w, cx| w.render_frame(cx));
 }

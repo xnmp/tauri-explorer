@@ -2162,7 +2162,9 @@ impl GitGraphView {
                         .test_support()
                         .flex_none()
                         .w(tk.px(date_w))
+                        .overflow_hidden()
                         .whitespace_nowrap()
+                        .text_ellipsis()
                         .text_right()
                         // `.date { font-variant-numeric: tabular-nums }`.
                         .font_features(crate::ui::theme::tabular_nums())

@@ -4633,3 +4633,91 @@ fn the_commit_message_types_at_the_body_size(cx: &mut TestAppContext) {
         );
     }
 }
+
+// ── git-graph-date-column.spec.ts (#2101) ───────────────────────────────────
+
+/// The widest short date of any month in `locale` fits the Date column's
+/// default width at 80%, 100% and 150% zoom: shaped in the UI font with the
+/// column's tabular figures, so a dated row never spills into its neighbour.
+#[gpui_kit::test]
+fn the_date_default_fits_the_widest_date_of_every_locale_and_zoom(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::git_graph::{
+        date_column_default, format_graph_date_locale, DateLocale, GRAPH_ROW_FONT_PX,
+    };
+    use gpui_kit::{font, SharedString, TextRun};
+    let (fx, _) = shown(cx);
+    let locales = [
+        DateLocale::EnUs,
+        DateLocale::EnDayFirst,
+        DateLocale::De,
+        DateLocale::Fr,
+        DateLocale::Es,
+        DateLocale::It,
+        DateLocale::Pt,
+        DateLocale::Nl,
+        DateLocale::Pl,
+        DateLocale::Ru,
+        DateLocale::Uk,
+        DateLocale::Sv,
+        DateLocale::Da,
+        DateLocale::Nb,
+        DateLocale::Fi,
+        DateLocale::Cs,
+        DateLocale::Tr,
+        DateLocale::Ja,
+        DateLocale::Zh,
+        DateLocale::Ko,
+    ];
+    // The 28th of each month of 2026, far from `now` so none reads as an age.
+    let jan_1 = 1_767_225_600_i64;
+    let months = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let days: Vec<i64> = months
+        .iter()
+        .scan(0, |before, len| {
+            let day = jan_1 + (*before + 27) * 86_400;
+            *before += len;
+            Some(day)
+        })
+        .collect();
+    let now_ms = 4_102_444_800_000;
+    for zoom in [80., 100., 150.] {
+        for locale in locales {
+            let (widest, text) = days
+                .iter()
+                .map(|&d| {
+                    let text = format_graph_date_locale(d, now_ms, locale);
+                    let width = cx
+                        .update_window(fx.handle, |_, w, cx| {
+                            let mut face = font(explorer_gpui::ui::theme::ui_font_family(cx));
+                            face.features = explorer_gpui::ui::theme::tabular_nums();
+                            let run = TextRun {
+                                len: text.len(),
+                                font: face,
+                                color: gpui_kit::black(),
+                                background_color: None,
+                                underline: None,
+                                strikethrough: None,
+                            };
+                            f32::from(
+                                w.text_system()
+                                    .shape_line(
+                                        SharedString::from(text.clone()),
+                                        px(GRAPH_ROW_FONT_PX * zoom / 100.),
+                                        &[run],
+                                        None,
+                                    )
+                                    .width,
+                            )
+                        })
+                        .unwrap();
+                    (width, text)
+                })
+                .fold((0f32, String::new()), |a, b| if b.0 > a.0 { b } else { a });
+            let column = date_column_default(locale) * zoom / 100.;
+            assert!(
+                widest <= column,
+                "{locale:?} at {zoom}%: {text:?} is {widest}px in a {column}px column"
+            );
+        }
+    }
+}

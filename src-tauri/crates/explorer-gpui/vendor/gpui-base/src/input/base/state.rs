@@ -203,12 +203,23 @@ pub(crate) fn init(cx: &mut App) {
             },
             Some(CONTEXT),
         ),
+        // Cmd+Enter on macOS, and Ctrl+Enter everywhere: the WebView's
+        // handlers take `ctrlKey || metaKey` (`ScmCommitPanel.svelte`), so
+        // the prompt's "Ctrl+Enter" works on a Mac too.
         KeyBinding::new(
             if cx.platform_info().is_mac() {
                 "cmd-enter"
             } else {
                 "ctrl-enter"
             },
+            Enter {
+                secondary: true,
+                shift: false,
+            },
+            Some(CONTEXT),
+        ),
+        KeyBinding::new(
+            "ctrl-enter",
             Enter {
                 secondary: true,
                 shift: false,

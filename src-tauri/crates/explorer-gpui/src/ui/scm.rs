@@ -40,14 +40,6 @@ use crate::ui::theme::{hsla, Tokens};
 use crate::ui::tooltip::TooltipExt as _;
 
 /// `.commit-message { min-height: 52px; resize: vertical }`.
-/// The empty message box's prompt; the amending Enter is the input's
-/// secondary one, Cmd on macOS and Ctrl elsewhere.
-pub const COMMIT_PROMPT: &str = if cfg!(target_os = "macos") {
-    "Message (Enter to commit, Cmd+Enter to amend)"
-} else {
-    "Message (Enter to commit, Ctrl+Enter to amend)"
-};
-
 pub const MESSAGE_MIN_HEIGHT: f32 = 52.0;
 /// `.commit-message { font-size: 13px }`.
 const MESSAGE_TEXT: f32 = 13.0;
@@ -182,7 +174,7 @@ impl ScmPanel {
         let message = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .submit_on_enter(true)
-                .placeholder(COMMIT_PROMPT)
+                .placeholder("Message (Enter to commit, Ctrl+Enter to amend)")
         });
         let sub = cx.subscribe_in(&message, window, |this, _, ev: &InputEvent, window, cx| {
             match ev {
@@ -852,7 +844,7 @@ impl ScmPanel {
                 if amend {
                     "Amend commit message (optional)"
                 } else {
-                    COMMIT_PROMPT
+                    "Message (Enter to commit, Ctrl+Enter to amend)"
                 },
                 window,
                 cx,

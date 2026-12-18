@@ -274,6 +274,11 @@ pub struct PaneState {
     preview_target: Option<(String, crate::domain::entry_lineage::LineagePreviewTarget)>,
     /// Path explicitly revealed while waiting for lineage grouping (#1443).
     pub revealed_path: Option<String>,
+    /// The row a keyboard move last landed on. A lineage merge output is
+    /// listed under each parent, so its path names several rows (#1431); the
+    /// cursor keeps the one the user reached. Ignored once it names another
+    /// path.
+    pub cursor_pos: Option<usize>,
     /// Bumped by every navigation: spring delays armed before it are void.
     pub spring_epoch: u64,
     capability: PeekCapability,
@@ -330,6 +335,7 @@ impl PaneState {
             lineage: crate::model::entry_lineage::PaneLineage::default(),
             preview_target: None,
             revealed_path: None,
+            cursor_pos: None,
             spring_epoch: 0,
             capability: PeekCapability::None,
             tree: None,
@@ -1211,6 +1217,15 @@ impl PaneState {
             }
             _ => None,
         };
+        // The reveal lasts until the selection moves away from it.
+        if !self.selection.is_empty()
+            && self
+                .revealed_path
+                .as_deref()
+                .is_some_and(|r| !self.selection.is_selected(r))
+        {
+            self.revealed_path = None;
+        }
         // Late-reveal race (#1443): if the revealed file sat at depth 0 before
         // grouping arrived, open its reveal chain so grouping never hides it.
         if let (Some(grouped), Some(revealed)) = (grouped.as_ref(), self.revealed_path.as_deref()) {
@@ -1744,7 +1759,10 @@ impl PaneState {
     }
 
     pub fn cursor(&self) -> Option<usize> {
-        self.selection.cursor_index(&self.rows())
+        let at = self.cursor_pos.filter(|&p| {
+            p < self.len() && self.selection.cursor() == Some(self.path_at(p).as_str())
+        });
+        at.or_else(|| self.selection.cursor_index(&self.rows()))
     }
 
     // ── Type-ahead ────────────────────────────────────────────────────────

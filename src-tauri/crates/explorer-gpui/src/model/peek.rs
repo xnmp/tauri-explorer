@@ -199,10 +199,10 @@ impl PeekSession {
     }
 }
 
+/// Every listed entry: a lineage parent is a file whose peek is open (#1431).
 fn listed_dirs(arena: &DirArena) -> HashSet<String> {
     (0..arena.len() as u32)
         .filter_map(|i| arena.row(i))
-        .filter(|r| r.is_dir())
         .map(|r| r.path_wire())
         .collect()
 }

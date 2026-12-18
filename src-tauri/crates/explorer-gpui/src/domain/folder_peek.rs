@@ -133,11 +133,16 @@ impl ExpandedPaths {
         {
             return;
         }
-        self.paths.retain(|path, _| {
+        self.paths.retain(|key, _| {
+            // A lineage occurrence key leads with the path it hangs from.
+            let path = key
+                .split(crate::domain::entry_lineage::OCCURRENCE_SEPARATOR)
+                .next()
+                .unwrap_or(key);
             if path == parent || !paths::is_within(path, parent) {
                 return true;
             }
-            let mut child = path.clone();
+            let mut child = path.to_string();
             loop {
                 match paths::parent(&child) {
                     Some(up) if up == parent || up == parent.trim_end_matches('/') => break,

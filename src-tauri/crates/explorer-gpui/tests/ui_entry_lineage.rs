@@ -270,6 +270,7 @@ async fn list_view_and_caretless_mode_render_lineage_peeks_and_late_reveal(
     // then lineage arrives grouping b.png under a.png.
     pane.update(cx, |p, cx| {
         p.state.set_view(ViewMode::List);
+        p.state.selection.select_only(b_path.clone());
         p.state.revealed_path = Some(b_path.clone());
         let mut parents = BTreeMap::new();
         parents.insert(
@@ -395,5 +396,191 @@ async fn clicking_a_lineage_group_row_previews_the_group_until_a_file_is_selecte
         fx.ws.read_with(cx, |ws, cx| ws.preview().read(cx).header()),
         None,
         "clearing the selection does not bring the group back"
+    );
+}
+
+fn merge_fixture(cx: &mut TestAppContext, configure: impl FnOnce(&mut Settings)) -> Fixture {
+    open_fixture(
+        cx,
+        &["a.png", "b.png", "c.png", "m.png"],
+        |root| {
+            let both = vec![
+                LineageParent::Entry {
+                    path: s(&root.join("a.png")),
+                },
+                LineageParent::Entry {
+                    path: s(&root.join("b.png")),
+                },
+            ];
+            let mut parents = BTreeMap::new();
+            parents.insert(s(&root.join("m.png")), both);
+            parents.insert(
+                s(&root.join("c.png")),
+                vec![LineageParent::Entry {
+                    path: s(&root.join("a.png")),
+                }],
+            );
+            EntryLineage {
+                revision: "1".into(),
+                parents,
+                labels: None,
+            }
+        },
+        configure,
+    )
+}
+
+/// `L:1431`: a merge output sits under each parent, so its path repeats in
+/// the listing. The keyboard cursor walks every row, and a file list built
+/// from the selection names the path once.
+#[gpui_kit::test]
+async fn a_merge_output_listed_under_two_parents_is_walked_per_row_and_listed_once(
+    cx: &mut TestAppContext,
+) {
+    let fx = merge_fixture(cx, |_| {});
+    let pane = fx.pane(cx);
+    let (a, b) = (s(&fx.root.join("a.png")), s(&fx.root.join("b.png")));
+    pane.update(cx, |p, cx| {
+        p.state.toggle_peek(&a);
+        p.state.toggle_peek(&b);
+        p.state.toggle_peek(&format!("{a}\0group:{a}|{b}"));
+        p.state.toggle_peek(&format!("{b}\0group:{b}|{a}"));
+        cx.notify();
+    });
+    let rows = |cx: &mut TestAppContext| {
+        pane.read_with(cx, |p, _| {
+            p.state
+                .tree()
+                .unwrap()
+                .rows
+                .rows
+                .iter()
+                .filter_map(|r| match r {
+                    explorer_gpui::domain::folder_peek::PeekRow::Entry { path, .. } => {
+                        Some(basename(path))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    fn basename(p: &str) -> String {
+        p.rsplit('/').next().unwrap().to_string()
+    }
+    assert_eq!(rows(cx), ["a.png", "m.png", "c.png", "b.png", "m.png"]);
+    fx.texts(cx);
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click(gpui_kit::SharedString::from(format!("entry-{a}")), cx)
+    })
+    .unwrap();
+    let mut walked = Vec::new();
+    for _ in 0..4 {
+        cx.simulate_keystrokes(fx.handle, "down");
+        common::settle(cx, fx.handle, 2);
+        walked.push(pane.read_with(cx, |p, _| {
+            basename(&p.state.path_at(p.state.cursor().unwrap()))
+        }));
+    }
+    assert_eq!(
+        walked,
+        ["m.png", "c.png", "b.png", "m.png"],
+        "Down walks each row, past the first m.png"
+    );
+    // The merge output is selected once, however many rows show it.
+    pane.update(cx, |p, _| {
+        p.state.selection.select_only(s(&fx.root.join("m.png")))
+    });
+    let selected = pane.read_with(cx, |p, _| p.state.selected_entries());
+    assert_eq!(selected.len(), 1, "{selected:?}");
+}
+
+/// `L:1443`: revealing a file before the lineage load lands selects it, and
+/// grouping then opens its chain instead of hiding and deselecting it.
+#[gpui_kit::test]
+async fn a_reveal_that_beats_the_lineage_load_stays_selected_when_grouping_lands(
+    cx: &mut TestAppContext,
+) {
+    let fx = merge_fixture(cx, |_| {});
+    let pane = fx.pane(cx);
+    let c = s(&fx.root.join("c.png"));
+    // Start flat: the load has not landed for this view yet.
+    pane.update(cx, |p, cx| {
+        p.state.toggle_lineage_provider("trace.lineage");
+        cx.notify();
+    });
+    fx.texts(cx);
+    pane.update(cx, |p, cx| {
+        p.reveal_entry(c.clone(), cx);
+        // Grouping lands after the reveal.
+        p.state.toggle_lineage_provider("trace.lineage");
+        cx.notify();
+    });
+    let texts = fx.texts(cx);
+    assert!(
+        texts.iter().any(|t| t == "c.png"),
+        "the revealed file is shown under its opened parent: {texts:?}"
+    );
+    let selected = pane.read_with(cx, |p, _| p.state.selected_paths());
+    assert_eq!(selected, std::slice::from_ref(&c), "and still selected");
+    // A user collapse afterwards is not undone by a re-projection.
+    let a = s(&fx.root.join("a.png"));
+    pane.update(cx, |p, cx| {
+        p.state.selection.select_only(a.clone());
+        p.state.toggle_peek(&a);
+        p.state.toggle_lineage_provider("trace.lineage");
+        p.state.toggle_lineage_provider("trace.lineage");
+        cx.notify();
+    });
+    let texts = fx.texts(cx);
+    assert!(
+        !texts.iter().any(|t| t == "c.png"),
+        "a collapse after the reveal stays collapsed: {texts:?}"
+    );
+}
+
+/// `L:1448`: with carets off, a lineage parent (a file) has a pointer toggle
+/// that opens and closes its peek without selecting-away; a plain file with
+/// nothing to peek has none.
+#[gpui_kit::test]
+async fn caretless_lineage_parents_have_a_pointer_toggle(cx: &mut TestAppContext) {
+    let fx = open_fixture(
+        cx,
+        &["a.png", "c.png", "z.png"],
+        |root| {
+            let mut parents = BTreeMap::new();
+            parents.insert(
+                s(&root.join("c.png")),
+                vec![LineageParent::Entry {
+                    path: s(&root.join("a.png")),
+                }],
+            );
+            EntryLineage {
+                revision: "1".into(),
+                parents,
+                labels: None,
+            }
+        },
+        |s| s.folder_peek_carets = false,
+    );
+    let (a, z) = (s(&fx.root.join("a.png")), s(&fx.root.join("z.png")));
+    let has = |cx: &mut TestAppContext, id: String| {
+        cx.update_window(fx.handle, |_, w, _| {
+            w.try_find(gpui_kit::SharedString::from(id)).is_some()
+        })
+        .unwrap()
+    };
+    fx.texts(cx);
+    assert!(has(cx, format!("caret-{a}")), "the parent has a toggle");
+    assert!(!has(cx, format!("caret-{z}")), "a plain file has none");
+    let texts = fx.texts(cx);
+    assert!(!texts.iter().any(|t| t == "c.png"));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click(gpui_kit::SharedString::from(format!("caret-{a}")), cx)
+    })
+    .unwrap();
+    let texts = fx.texts(cx);
+    assert!(
+        texts.iter().any(|t| t == "c.png"),
+        "the toggle opens the parent: {texts:?}"
     );
 }

@@ -3472,6 +3472,7 @@ impl PaneView {
             return;
         };
         self.pending_select = vec![path.clone()];
+        self.state.revealed_path = Some(path.clone());
         if self.state.path() == parent {
             self.state.selection.select_only(path);
             self.refresh(cx);
@@ -3926,6 +3927,7 @@ impl PaneView {
                 let mut sel = self.state.selection.clone();
                 sel.move_to(&rows, m.index, m.change);
                 self.state.selection = sel;
+                self.state.cursor_pos = Some(m.index);
                 self.reveal_cursor_by_keyboard();
                 cx.notify();
                 true

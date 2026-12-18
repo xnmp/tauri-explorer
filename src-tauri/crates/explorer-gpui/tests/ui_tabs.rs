@@ -2704,3 +2704,73 @@ fn a_crowded_strip_takes_the_webviews_room(cx: &mut TestAppContext) {
         "the newest tab to New tab: {gap} design px, the WebView's 5"
     );
 }
+
+/// `floating-islands.spec.ts` (#1734, #1785): a narrow window gives the band
+/// before the first tab back to its tabs, so the first tab's foot reaches
+/// into the surface's top-left corner, which narrows to end where the foot
+/// begins; a wide window keeps the band and the whole corner.
+#[gpui_kit::test]
+fn a_narrow_window_gives_the_band_before_the_first_tab_back(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::island_seam::{painted_stroke, TAB_FILLET};
+    use explorer_gpui::domain::layout::FLOATING_ISLANDS_ID;
+    use explorer_gpui::domain::tab_strip::TAB_ICON_ONLY_BELOW;
+    // (window width, theme, narrow): 530px holds four tabs that stay
+    // readable but lack their comfortable width.
+    for (width, theme, narrow) in [
+        (530., "light", true),
+        (530., "dark", true),
+        (1200., "light", false),
+    ] {
+        let case = format!("{width}px {theme}");
+        let fx = fixture(cx, width);
+        cx.update(|cx| {
+            AppState::update_settings(cx, |s| {
+                s.layout_theme = FLOATING_ISLANDS_ID.into();
+                s.theme = theme.into();
+            });
+        });
+        settle(cx, &fx);
+        open_tabs(cx, &fx, 4);
+        cx.update_window(fx.handle, |_, w, cx| w.click(("tab", 0usize), cx))
+            .unwrap();
+        settle(cx, &fx);
+        let tabs: Vec<Bounds<Pixels>> = (0..4).map(|i| tab(cx, &fx, i)).collect();
+        let first = f32::from(tabs[0].left());
+        assert!(
+            f32::from(tabs[3].right()) <= width,
+            "{case}: the strip does not overflow"
+        );
+        for t in &tabs[1..] {
+            assert!(
+                f32::from(t.size.width) > TAB_ICON_ONLY_BELOW,
+                "{case}: no icon-only tabs"
+            );
+        }
+        let row = find(cx, &fx, "title-row").expect("title-row");
+        let lt = cx
+            .update_window(fx.handle, |_, w, cx| ui::layout::tokens(w, cx))
+            .unwrap();
+        let (_, device) = painted_quads(cx, &fx);
+        let seam = cx.read_entity(&fx.ws, |ws, _| ws.seam(&lt.tab, 1.0, device, row));
+        let raster = seam.rasterize(device, painted_stroke(device));
+        // Where a whole corner's pocket of strip shade would be: 3px in from
+        // the window edge and 3px below the base.
+        let corner = raster.at((3. * device) as u32, ((seam.base + 3.) * device) as u32);
+        if narrow {
+            // The strip starts before the 30px that clears the corner, and
+            // the foot reaches into the corner, which shows the surface.
+            assert!(first < 30., "{case}: strip start {first}");
+            assert!(
+                first - TAB_FILLET < TAB_FILLET,
+                "{case}: the foot reaches into the corner"
+            );
+            assert_eq!(corner.3, 0, "{case}: the narrowed corner shows the surface");
+        } else {
+            assert!(first >= 30., "{case}: the band is kept: {first}");
+            assert_eq!(
+                corner, seam.shade,
+                "{case}: the whole corner shows the strip shade"
+            );
+        }
+    }
+}

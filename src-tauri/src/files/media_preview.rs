@@ -12,7 +12,6 @@ mod tests;
 
 use crate::{error::AppError, renderer_owner};
 use std::sync::Arc;
-use tauri::Manager;
 static SERVER: tokio::sync::OnceCell<Arc<http::Server>> = tokio::sync::OnceCell::const_new();
 
 async fn server() -> Result<&'static Arc<http::Server>, AppError> {
@@ -53,12 +52,8 @@ pub async fn prepare_video_preview(
     path: String,
 ) -> Result<String, AppError> {
     let owner = renderer_owner::acquire_owner(&window, &session_id)?;
-    let scope = window.asset_protocol_scope();
     let server = server().await?;
-    server
-        .service
-        .prepare(&token, &owner, path, move |path| scope.is_allowed(path))
-        .await?;
+    server.service.prepare(&token, &owner, path).await?;
     Ok(format!("http://{}/media/{}", server.address, token))
 }
 /// Companion audio for a video whose own audio track the WebView dropped
@@ -71,7 +66,6 @@ pub async fn prepare_video_audio_preview(
     path: String,
 ) -> Result<Option<String>, AppError> {
     let owner = renderer_owner::acquire_owner(&window, &session_id)?;
-    let scope = window.asset_protocol_scope();
     let extractor = audio::Extractor {
         ffmpeg: crate::thumbnails::ffmpeg_path().ok_or_else(|| {
             AppError::Other(
@@ -86,13 +80,7 @@ pub async fn prepare_video_audio_preview(
     let server = server().await?;
     let published = server
         .service
-        .prepare_audio(
-            &token,
-            &owner,
-            path,
-            move |path| scope.is_allowed(path),
-            extractor,
-        )
+        .prepare_audio(&token, &owner, path, extractor)
         .await?;
     Ok(published.then(|| format!("http://{}/media/{}", server.address, token)))
 }

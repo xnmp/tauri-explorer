@@ -242,13 +242,7 @@ impl Service {
             lease.retire();
         }
     }
-    pub async fn prepare(
-        &self,
-        token: &str,
-        owner: &Owner,
-        path: String,
-        allowed: impl Fn(&Path) -> bool + Send + 'static,
-    ) -> Result<(), AppError> {
+    pub async fn prepare(&self, token: &str, owner: &Owner, path: String) -> Result<(), AppError> {
         let path = crate::wire_path::decode(&path)?.into_owned();
         let lease = self.owned(token, owner)?;
         // Busy admission leaves a provisional capability available for retry.
@@ -259,7 +253,7 @@ impl Service {
             .try_acquire_owned()
             .map_err(|_| unavailable("Video file access is busy. Try again."))?;
         Self::publish(lease, permit, move |_| {
-            MediaFile::open(Path::new(&path), allowed).map(Some)
+            MediaFile::open(Path::new(&path)).map(Some)
         })
         .await
         .map(|_| ())
@@ -271,7 +265,6 @@ impl Service {
         token: &str,
         owner: &Owner,
         path: String,
-        allowed: impl Fn(&Path) -> bool + Send + 'static,
         extractor: super::audio::Extractor,
     ) -> Result<bool, AppError> {
         let path = crate::wire_path::decode(&path)?.into_owned();
@@ -287,7 +280,7 @@ impl Service {
             if mime(Path::new(&path)).is_none() {
                 return Err(unavailable("This file type is not a video preview"));
             }
-            let source = admitted_path(Path::new(&path), &allowed)?;
+            let source = std::fs::canonicalize(&path)?;
             let Some((file, mime)) = extractor.extract(&source, || !lease.active())? else {
                 return Ok(None);
             };
@@ -304,7 +297,7 @@ impl Service {
             .filter(|lease| lease.renderer.same(owner))
             .ok_or_else(|| unavailable("Video preview was released"))
     }
-    async fn publish(
+    pub(super) async fn publish(
         lease: Arc<Lease>,
         permit: OwnedSemaphorePermit,
         open: impl FnOnce(&Lease) -> Result<Option<MediaFile>, AppError> + Send + 'static,
@@ -349,21 +342,6 @@ impl Service {
     }
 }
 
-/// The canonical target of a scope-admitted, user-selected path.
-fn admitted_path(path: &Path, allowed: &impl Fn(&Path) -> bool) -> Result<PathBuf, AppError> {
-    if !allowed(path) {
-        return Err(AppError::PermissionDenied(
-            "This location is outside the video preview scope".into(),
-        ));
-    }
-    let canonical = std::fs::canonicalize(path)?;
-    if !allowed(&canonical) {
-        return Err(AppError::PermissionDenied(
-            "The video target is outside the preview scope".into(),
-        ));
-    }
-    Ok(canonical)
-}
 fn mime(path: &Path) -> Option<&'static str> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "mp4" | "m4v" => Some("video/mp4"),
@@ -378,10 +356,10 @@ fn mime(path: &Path) -> Option<&'static str> {
     }
 }
 impl MediaFile {
-    fn open(path: &Path, allowed: impl Fn(&Path) -> bool) -> Result<Self, AppError> {
+    fn open(path: &Path) -> Result<Self, AppError> {
         let mime =
             mime(path).ok_or_else(|| unavailable("This file type is not a video preview"))?;
-        Self::open_canonical(&admitted_path(path, &allowed)?, mime, None)
+        Self::open_canonical(&std::fs::canonicalize(path)?, mime, None)
     }
     /// Takes ownership of an app-written file; it is removed when retired.
     fn open_derived(path: &Path, mime: &'static str) -> Result<Self, AppError> {

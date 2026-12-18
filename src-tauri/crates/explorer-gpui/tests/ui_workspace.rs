@@ -6312,6 +6312,41 @@ fn a_failed_listing_offers_the_go_up_pill(cx: &mut TestAppContext) {
     );
 }
 
+/// `ExplorerPane.svelte`'s `prepareNavigationFocus`: a folder that lists
+/// empty has no cursor row to take the keyboard, so the pane section does
+/// (`paneRef.focus()`), and with no pointer press yet its `:focus-visible`
+/// ring shows (measured in the WebView: `section.explorer-pane`, ring on).
+/// After a pointer press the same navigation draws no ring.
+#[gpui_kit::test]
+fn an_empty_folder_gives_the_keyboard_to_the_pane_section(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let empty = fx.root.join("empty");
+    fs::create_dir(&empty).unwrap();
+    let open = |cx: &mut TestAppContext, path: &std::path::Path| {
+        fx.ws.update(cx, |ws, cx| {
+            ws.active_pane()
+                .update(cx, |p, cx| p.navigate(&s(path), cx))
+        });
+        settle(cx, &fx);
+    };
+    let ringed = |cx: &mut TestAppContext| found(cx, &fx, "pane-section-ring").is_some();
+    assert!(
+        !ringed(cx),
+        "a folder with rows keeps the keyboard on the list"
+    );
+    open(cx, &empty);
+    assert!(
+        ringed(cx),
+        "empty folder, no pointer press yet: the section's ring"
+    );
+    // A pointer press, then the same navigation again: not `:focus-visible`.
+    cx.update_window(fx.handle, |_, w, cx| w.click("empty-state", cx))
+        .unwrap();
+    open(cx, &fx.root);
+    open(cx, &empty);
+    assert!(!ringed(cx), "after a pointer press the ring stays off");
+}
+
 /// KIT-B-R5: the Go back pill is a `<button>`: a Tab stop in the pane's
 /// order where the rows would be (Shift+Tab from the list lands on it,
 /// again on the navigation bar's last button, Tab comes back), its

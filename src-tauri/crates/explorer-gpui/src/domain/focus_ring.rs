@@ -47,6 +47,10 @@ pub struct RowFocusRing {
     /// The last row focus came from a pointer press, so WebKit's sequential
     /// focus navigation still starts from the clicked node (PS-47).
     click_start: bool,
+    /// A pointer press has happened in this window. WebKit shows
+    /// `:focus-visible` on script focus until one has (measured: the empty
+    /// folder's pane section at launch).
+    pointer_used: bool,
 }
 
 impl Default for RowFocusRing {
@@ -57,6 +61,7 @@ impl Default for RowFocusRing {
             visible: false,
             row_focused: true,
             click_start: false,
+            pointer_used: false,
         }
     }
 }
@@ -73,6 +78,12 @@ impl RowFocusRing {
     /// holds.
     pub fn keyboard_modality(self) -> bool {
         self.keyboard
+    }
+
+    /// Whether script focus on a non-row element (the pane section) matches
+    /// `:focus-visible`: after a key press, or before any pointer press.
+    pub fn script_focus_visible(self) -> bool {
+        self.keyboard || !self.pointer_used
     }
 
     /// Any key press, wherever focus is: the modality only. Keys typed into
@@ -92,6 +103,7 @@ impl RowFocusRing {
             visible: false,
             row_focused: true,
             click_start: true,
+            pointer_used: true,
         }
     }
 
@@ -103,6 +115,7 @@ impl RowFocusRing {
             visible: true,
             row_focused: true,
             click_start: false,
+            pointer_used: self.pointer_used,
         }
     }
 
@@ -149,6 +162,7 @@ impl RowFocusRing {
                 visible: false,
                 row_focused: true,
                 click_start: false,
+                pointer_used: self.pointer_used,
             };
         }
         Self {
@@ -156,6 +170,7 @@ impl RowFocusRing {
             visible: true,
             row_focused: true,
             click_start: false,
+            pointer_used: self.pointer_used,
         }
     }
 
@@ -179,6 +194,13 @@ mod tests {
 
     fn start() -> RowFocusRing {
         RowFocusRing::default()
+    }
+
+    #[test]
+    fn script_focus_on_the_pane_section_is_visible_until_a_pointer_press() {
+        assert!(start().script_focus_visible(), "a fresh window");
+        assert!(!start().pointer_press().script_focus_visible());
+        assert!(start().pointer_press().key_press().script_focus_visible());
     }
 
     #[test]

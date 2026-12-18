@@ -364,7 +364,10 @@ impl PaneView {
         }
         // Forget what only temporary peeks used.
         let state = &self.state;
-        self.peek.card_scroll.retain(|p, _| state.is_open(p));
+        self.peek
+            .card_scroll
+            .borrow_mut()
+            .retain(|p, _| state.is_open(p));
         self.peek.panel_scroll.retain(|p, _| state.is_open(p));
         self.keep_tiles_scroll(was_flat);
         if let Some(path) = opened.filter(|_| self.state.view == ViewMode::List) {

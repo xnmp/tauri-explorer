@@ -42,7 +42,7 @@ pub(super) struct PanePeek {
     /// outline is emphasized (`TilePanelOutlines.svelte`'s ribbon hit).
     pub ribbon_hot: Option<String>,
     /// List card content offsets (CSS px), per folder.
-    pub card_scroll: HashMap<String, f32>,
+    pub card_scroll: std::cell::RefCell<HashMap<String, std::rc::Rc<std::cell::Cell<f32>>>>,
     /// A List card grip drag: folder, start rows, start y, preview rows.
     pub grip: Option<Grip>,
     /// The classic List's column count as last drawn (Folder Peek off).
@@ -400,7 +400,7 @@ impl PaneView {
         self.state.toggle_peek(path);
         self.note_peek_change(path, true);
         if !self.state.is_expanded(path) {
-            self.peek.card_scroll.remove(path);
+            self.peek.card_scroll.borrow_mut().remove(path);
         }
         self.pump_peeks(cx);
         if self.state.view != ViewMode::Tiles {
@@ -424,7 +424,7 @@ impl PaneView {
         self.state.collapse_all_peeks();
         let root = self.state.path().to_string();
         self.note_peek_change(&root, true);
-        self.peek.card_scroll.clear();
+        self.peek.card_scroll.borrow_mut().clear();
         self.pump_peeks(cx);
         if self.state.view != ViewMode::Tiles {
             self.reveal_cursor();

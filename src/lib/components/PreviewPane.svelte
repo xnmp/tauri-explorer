@@ -10,7 +10,7 @@
   import { windowTabsManager } from "$lib/state/window-tabs.svelte";
   import type { PreviewImageOptions } from "$lib/state/preview-image";
   import { createPreviewContentLoader, type PreviewContent } from "$lib/state/preview-content";
-  import { classifyPreview } from "$lib/domain/preview-kind";
+  import { classifyPreview, paneFullscreenable } from "$lib/domain/preview-kind";
   import { createPreviewFileHold } from "$lib/state/preview-file-hold";
   import { needsFullResolution, renditionMaxEdge } from "$lib/domain/preview-rendition";
   import { createLatestOnlyRunner } from "$lib/domain/latest-only";
@@ -92,6 +92,7 @@
     // is shown instead of the target). Leaving fullscreen is always allowed.
     const showsTarget = pluginTarget && !activeDiff && !commitDiff;
     if (!fullscreen.active && showsTarget && !pluginTarget.target.imagePath) return;
+    if (!fullscreen.active && !showsTarget && !paneFullscreenable(selectedKind)) return;
     fullscreen.toggle();
   }
 

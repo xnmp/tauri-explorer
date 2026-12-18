@@ -25,7 +25,7 @@ mod windows;
 
 /// The single spelling under which `path` is listed and observed. On Windows
 /// this reads directory entries, so call it from blocking contexts.
-pub(crate) fn resolve(path: &str) -> String {
+pub fn resolve(path: &str) -> String {
     #[cfg(windows)]
     {
         windows::resolve(path)

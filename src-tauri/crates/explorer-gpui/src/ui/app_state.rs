@@ -54,6 +54,62 @@ pub fn refusing_update_installer() -> UpdateInstaller {
     Rc::new(|| Box::pin(async { Err("Self-update is not available in this build".into()) }))
 }
 
+/// What the shell does after `self_update::install_latest` (#2209, #1679).
+#[derive(Debug, PartialEq, Eq)]
+pub enum AfterInstall {
+    /// Start this (the replaced AppImage or `.app`) and exit.
+    Relaunch(std::path::PathBuf),
+    /// The Windows installer is running: exit so it can replace our files.
+    Exit,
+}
+
+/// Maps the installer's outcome to the shell's next step, or the message the
+/// failed-install toast shows.
+pub fn after_install(
+    outcome: Option<explorer_platform::self_update::InstallOutcome>,
+) -> Result<AfterInstall, String> {
+    use explorer_platform::self_update::InstallOutcome;
+    match outcome {
+        Some(InstallOutcome::Replaced(path)) => Ok(AfterInstall::Relaunch(path)),
+        Some(InstallOutcome::InstallerLaunched) => Ok(AfterInstall::Exit),
+        Some(InstallOutcome::ManagedExternally) => {
+            Err("this copy is managed by your system; update it with your package manager".into())
+        }
+        None => Err("no newer release is available".into()),
+    }
+}
+
+/// App wiring: downloads, verifies and installs the newer release through
+/// `explorer_platform::self_update`, then relaunches (or exits for the
+/// Windows installer). The session was flushed before this runs.
+pub fn app_update_installer() -> UpdateInstaller {
+    Rc::new(|| {
+        Box::pin(async {
+            let outcome = crate::model::platform::spawn(
+                explorer_platform::self_update::install_latest(crate::ui::about::VERSION),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            match after_install(outcome)? {
+                AfterInstall::Relaunch(path) => {
+                    let mut relaunch = if cfg!(target_os = "macos") {
+                        let mut open = std::process::Command::new("open");
+                        open.arg("-n").arg(&path);
+                        open
+                    } else {
+                        std::process::Command::new(&path)
+                    };
+                    relaunch
+                        .spawn()
+                        .map_err(|e| format!("installed, but could not restart: {e}"))?;
+                    std::process::exit(0)
+                }
+                AfterInstall::Exit => std::process::exit(0),
+            }
+        })
+    })
+}
+
 /// App wiring: checks the shared update channel (`latest_release_notice`) for
 /// a newer release than this shell's version.
 pub fn app_update_checker() -> UpdateChecker {
@@ -2091,5 +2147,33 @@ fn file_keys(path: &Path) -> Vec<String> {
     match serde_json::from_str::<serde_json::Value>(shared_config::strip_bom(&text)) {
         Ok(serde_json::Value::Object(map)) => map.keys().cloned().collect(),
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod after_install_tests {
+    use super::{after_install, AfterInstall};
+    use explorer_platform::self_update::InstallOutcome;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_replaced_image_relaunches_it_and_the_windows_installer_exits() {
+        let image = PathBuf::from("/opt/Tauri_Explorer.AppImage");
+        assert_eq!(
+            after_install(Some(InstallOutcome::Replaced(image.clone()))),
+            Ok(AfterInstall::Relaunch(image))
+        );
+        assert_eq!(
+            after_install(Some(InstallOutcome::InstallerLaunched)),
+            Ok(AfterInstall::Exit)
+        );
+    }
+
+    #[test]
+    fn a_system_managed_copy_or_no_release_keeps_running_with_a_reason() {
+        let managed = after_install(Some(InstallOutcome::ManagedExternally)).unwrap_err();
+        assert!(managed.contains("package manager"), "{managed}");
+        let none = after_install(None).unwrap_err();
+        assert!(none.contains("no newer release"), "{none}");
     }
 }

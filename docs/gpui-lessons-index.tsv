@@ -1123,9 +1123,9 @@ C:4820bb9fa	commit	fix: hide MS Office temp files (~$) by default	hidden-name ru
 C:8b8cb3cd5	commit	fix: details view name overflow + custom word-nav in rename input	filename-aware Ctrl+Arrow word boundaries	rename, ctrl+arrow, word boundary, underscore	RULE	HONOURED-TESTED	-	file-ops
 C:3c79d53b5	commit	fix filename overflow in details view	CSS ellipsis on name column	filename overflow, details, ellipsis	N/A-WEBVIEW	-	-	file-list-views
 C:781670d86	commit	fix: suppress drop-target highlight when dragging to same folder	no highlight if all sources already in target	drop highlight, same folder, no-op	RULE	HONOURED-TESTED	ui_workspace::the_drop_tint_holds_over_a_folder_and_skips_a_no_op_drop	dnd
-C:de435b529	commit	fix(windows): UNC paths now drag through the plugin	native drag plugin accepts UNC	UNC, drag, plugin, windows	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
+C:de435b529	commit	fix(windows): UNC paths now drag through the plugin	native drag plugin accepts UNC	UNC, drag, plugin, windows	RULE	HONOURED-UNTESTED-PLATFORM	-	wsl-windows-paths
 C:bbfb9c5db	commit	fix(windows): bookmark dragover advertises a valid dropEffect	HTML5 dropEffect on dragover	bookmark, dragover, dropEffect	N/A-WEBVIEW	-	-	dnd
-C:00579f8f7	commit	fix(windows): engage native OLE drag and avoid UNC-path panics	vendored drag crate fixes OLE and UNC panic	OLE drag, UNC, panic, windows	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
+C:00579f8f7	commit	fix(windows): engage native OLE drag and avoid UNC-path panics	vendored drag crate fixes OLE and UNC panic	OLE drag, UNC, panic, windows	RULE	HONOURED-UNTESTED-PLATFORM	-	wsl-windows-paths
 C:834237fa4	commit	fix: handle UNC paths in breadcrumb/parent-path navigation	parent/breadcrumb logic understands UNC roots	UNC, breadcrumb, parent path, up	RULE	HONOURED-TESTED	explorer_gpui::domain::paths::tests::windows_parents_stop_at_the_drive_or_share_root	wsl-windows-paths
 C:c9f49b9ee	commit	fix: handle UNC paths in breadcrumb/parent-path navigation	duplicate commit of 834237fa4	UNC, breadcrumb, parent path	DUP	-	-	wsl-windows-paths
 C:26bf1956a	commit	fix: regenerate Windows ICO with multi-resolution PNG sub-frames	icon asset generation	icon, ico, taskbar	N/A-INFRA	-	-	other

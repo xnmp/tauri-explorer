@@ -1,0 +1,64 @@
+# The GPUI shell's Rust suites on Windows and macOS (#2022). The shell lives
+# on feat/gpui-migration only until user testing, so this runs on pushes to
+# that branch; local runs cover Linux, and `cargo xwin` only cross-checks
+# Windows. Platform-only scar rows (docs/gpui-scar-tissue-ledger.md,
+# HONOURED-UNTESTED-PLATFORM) get their host here.
+name: GPUI platforms
+
+on:
+  push:
+    branches: [feat/gpui-migration]
+    paths:
+      - "src-tauri/crates/explorer-gpui/**"
+      - "src-tauri/crates/explorer-platform/**"
+      - "src-tauri/crates/explorer-core/**"
+      - "src-tauri/vendor/**"
+      - ".github/workflows/gpui-platforms.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    defaults:
+      run:
+        # The crate is its own workspace and pins its toolchain
+        # (rust-toolchain.toml), which rustup installs on first use.
+        working-directory: src-tauri/crates/explorer-gpui
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri/crates/explorer-gpui
+
+      # As rust-platforms.yml: tests need a canonical temporary root (macOS'
+      # /var symlink, the Windows runner's 8.3 RUNNER~1).
+      - name: Use a canonical temporary directory
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            printf 'TMP=%s\nTEMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          else
+            printf 'TMPDIR=%s\n' "$(cd "$RUNNER_TEMP" && pwd -P)" >> "$GITHUB_ENV"
+          fi
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --no-fail-fast
+
+      # The vendored platform crate's own tests (gpui-pre-windows'
+      # BackdropPlan, #1903).
+      - name: Vendored Windows platform tests
+        if: runner.os == 'Windows'
+        run: cargo test -p gpui-pre-windows --lib

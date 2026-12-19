@@ -686,6 +686,22 @@ fn abort_undoes_a_conflicted_merge(cx: &mut TestAppContext) {
     );
 }
 
+/// `.op-banner-detail { font-size: 11px; line-height: 1.4 }`: the detail
+/// line's box is 15.4px tall (two lines here), not the 11px face's `normal` line (parity run
+/// 2026-12-19-084345, git-lab-scm-conflict: the banner drew 3px short).
+#[gpui_kit::test]
+fn the_merge_banner_detail_has_a_1_4_line_height(cx: &mut TestAppContext) {
+    let (dir, root) = diverged();
+    assert!(!git_out(&root, &["merge", "other"]).status.success());
+    let fx = open(cx, dir, root, |_| {});
+    let detail = bounds_of(cx, &fx, "scm-op-detail");
+    // The 187px-wide detail wraps to two lines: 2 x 15.4.
+    assert!(
+        (f32::from(detail.size.height) - 30.8).abs() < 0.6,
+        "{detail:?}"
+    );
+}
+
 /// "Continue is disabled until conflicts are resolved", then continues the
 /// rebase once the resolution is staged.
 #[gpui_kit::test]

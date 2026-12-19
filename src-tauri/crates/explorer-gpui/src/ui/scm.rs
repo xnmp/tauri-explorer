@@ -2003,7 +2003,11 @@ impl ScmPanel {
                         )
                         .child(
                             div()
+                                .id("scm-op-detail")
+                                .test_support()
                                 .text_size(tk.text_px(11.))
+                                // `.op-banner-detail { line-height: 1.4 }`.
+                                .line_height(relative(1.4))
                                 .text_color(tk.c(|t| t.text_secondary))
                                 .child(detail),
                         ),

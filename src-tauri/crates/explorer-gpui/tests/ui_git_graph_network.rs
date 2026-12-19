@@ -540,3 +540,96 @@ fn a_rapid_double_f5_converges_on_the_fetched_commit(cx: &mut TestAppContext) {
     assert!(!exists(cx, &fx, "graph-network-banner"));
     assert!(cx.update(|cx| git_network::active(cx)).is_none());
 }
+
+/// A painted text's size and weight, by its label, from the window's last frame.
+fn painted(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    label: &str,
+) -> (gpui_kit::Pixels, gpui_kit::FontWeight) {
+    cx.update_window(fx.handle, |_, w, _| {
+        let t = gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.text() == label)
+            .unwrap_or_else(|| panic!("{label} is painted"));
+        (t.font_size(), t.font_weight())
+    })
+    .unwrap()
+}
+
+/// `.network-operation-banner { font-size: var(--font-size-caption) }`
+/// (11px, and its `font: inherit` Cancel with it), not the 12px of the
+/// first port (parity run 2026-12-19-084345, git-lab-fetch-banner).
+#[gpui_kit::test]
+fn the_fetch_banner_and_its_cancel_are_caption_sized(cx: &mut TestAppContext) {
+    let (dir, root, _other) = repo_with_origin();
+    let gate = Gate::fetches(&root, "origin");
+    let fx = open(cx, dir, root);
+    show_graph(cx, &fx);
+    cx.simulate_keystrokes(fx.handle, "f5");
+    pump_until(cx, &fx, "the fetch to reach the remote", |_| {
+        gate.started.exists()
+    });
+    pump(cx, &fx);
+    let (size, _) = painted(cx, &fx, "Git fetch in progress\u{2026}");
+    assert_eq!(f32::from(size), 11.);
+    let (size, weight) = painted(cx, &fx, "Cancel");
+    assert_eq!(f32::from(size), 11.);
+    assert_eq!(weight, gpui_kit::FontWeight::SEMIBOLD);
+    click_now(cx, &fx, CANCEL);
+    settle(cx, &fx);
+}
+
+/// `.ref-remote` leads with a cloud glyph before the name
+/// (`GitGraphCommitRow.svelte`); `.ref-remote-sub` inherits the chip's
+/// semibold; `.ref-active`'s outline rings the checked-out branch's chip
+/// one pixel outside its border, and no other chip.
+#[gpui_kit::test]
+fn ref_chips_carry_the_cloud_the_sub_pill_weight_and_the_active_ring(cx: &mut TestAppContext) {
+    let (dir, root, _other) = repo_with_origin();
+    // A branch only the remote has, at main's commit (which origin/main shares).
+    git(
+        &root,
+        &["push", "-q", "origin", "main:refs/heads/remote-only"],
+    );
+    git(&root, &["fetch", "-q", "origin"]);
+    let fx = open(cx, dir, root);
+    show_graph(cx, &fx);
+
+    let chip = bounds(cx, &fx, "graph-ref-remote-origin/remote-only");
+    let cloud = bounds(cx, &fx, "graph-ref-cloud-origin/remote-only");
+    let name = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.text() == "origin/remote-only")
+                .expect("the name")
+                .bounds()
+        })
+        .unwrap();
+    assert!(
+        cloud.left() >= chip.left() && cloud.right() <= name.left(),
+        "the cloud {cloud:?} sits inside the chip {chip:?}, before the name {name:?}"
+    );
+    assert!(
+        (f32::from(cloud.size.width) - 9.).abs() < 0.6,
+        "a 9px glyph: {cloud:?}"
+    );
+
+    let (_, weight) = painted(cx, &fx, "origin");
+    assert_eq!(weight, gpui_kit::FontWeight::SEMIBOLD, "the origin pill");
+
+    let main = bounds(cx, &fx, "graph-ref-branch-main");
+    let ring = bounds(cx, &fx, "graph-ref-active-ring");
+    for (got, want) in [
+        (main.left() - ring.left(), 1.),
+        (ring.right() - main.right(), 1.),
+        (main.top() - ring.top(), 1.),
+        (ring.bottom() - main.bottom(), 1.),
+    ] {
+        assert!(
+            (f32::from(got) - want).abs() < 0.6,
+            "the ring is {want}px outside the chip: {ring:?} / {main:?}"
+        );
+    }
+}

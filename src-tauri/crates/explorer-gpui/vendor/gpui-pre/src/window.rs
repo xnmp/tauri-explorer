@@ -9,8 +9,8 @@ use crate::subscription::SingleSubscriberSet;
 use crate::taffy::TaffyLayoutEngine;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
-    AsyncWindowContext, AtlasTile, AvailableSpace, Background, BorderStyle, Bounds, BoxShadow,
-    Capslock, Context, Corners, CursorHideMode, CursorStyle, Decorations, DevicePixels,
+    AsyncWindowContext, AtlasTile, AvailableSpace, BackdropBlur, Background, BorderStyle, Bounds,
+    BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle, Decorations, DevicePixels,
     DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId, Edges, Effect, Entity,
     EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs,
     Hsla, InputHandler, InputPreference, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent,
@@ -3313,6 +3313,13 @@ impl Window {
         self.rendered_frame.scene.shadows.clone()
     }
 
+    /// explorer-gpui patch (PS-15): returns the backdrop blurs in the most
+    /// recently rendered frame's scene.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_backdrop_blurs(&self) -> Vec<BackdropBlur> {
+        self.rendered_frame.scene.backdrop_blurs.clone()
+    }
+
     /// explorer-gpui patch: returns the images in the most recently
     /// rendered frame's scene, with the opacity each was painted at.
     #[cfg(any(test, feature = "test-support"))]
@@ -5084,6 +5091,31 @@ impl Window {
                 pad: 0,
             });
         }
+    }
+
+    /// Blur what is already drawn under `bounds` (rounded by `corner_radii`), as CSS
+    /// `backdrop-filter: blur(radius)` does, at the current z-index. `radius` is the
+    /// Gaussian's standard deviation, as in CSS. What is painted after it goes over the
+    /// blurred result.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    pub fn paint_backdrop_blur(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        radius: Pixels,
+        corner_radii: Corners<Pixels>,
+    ) {
+        self.invalidator.debug_assert_paint();
+
+        let scale_factor = self.scale_factor();
+        let content_mask = self.snapped_content_mask();
+        self.next_frame.scene.insert_primitive(BackdropBlur {
+            order: 0,
+            sigma: radius.scale(scale_factor),
+            bounds: self.snap_bounds(bounds),
+            corner_radii: corner_radii.scale(scale_factor),
+            content_mask,
+        });
     }
 
     /// Paint the inset shadows from `shadows` into the scene at the current z-index. Should

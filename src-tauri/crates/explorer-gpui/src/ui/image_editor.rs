@@ -1716,6 +1716,7 @@ impl Render for ImageEditorView {
             .items_center()
             .bg(crate::ui::theme::modal_backdrop(tk.t.dark))
             .occlude()
+            .child(crate::ui::modal::backdrop_blur(&tk))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, w, cx| {
                 if this.gesture.is_some() {
                     if e.pressed_button == Some(MouseButton::Left) {

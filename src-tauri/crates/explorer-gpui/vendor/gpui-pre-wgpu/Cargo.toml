@@ -201,3 +201,8 @@ priority = 0
 name = "shadow_knockout"
 path = "tests/shadow_knockout.rs"
 required-features = ["test-support"]
+
+[[test]]
+name = "backdrop_blur"
+path = "tests/backdrop_blur.rs"
+required-features = ["test-support"]

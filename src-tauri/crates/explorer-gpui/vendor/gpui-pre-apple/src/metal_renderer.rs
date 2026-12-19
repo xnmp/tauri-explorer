@@ -1,3 +1,4 @@
+use crate::backdrop_blur::BackdropBlurPass;
 use crate::metal_atlas::MetalAtlas;
 use anyhow::{Context as _, Result};
 use block2::RcBlock;
@@ -123,6 +124,10 @@ pub struct MetalRenderer {
     opaque: bool,
     /// Whether the last scene drawn to the layer let native views show through it.
     shows_native_views: bool,
+    /// Whether the last scene drawn to the layer had a backdrop blur, which
+    /// reads the drawable and so needs a layer that is not framebuffer-only.
+    samples_target: bool,
+    backdrop_blur: BackdropBlurPass,
     command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     path_tiles_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     shadows_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
@@ -359,6 +364,7 @@ impl MetalRenderer {
             false,
         )?;
 
+        let backdrop_blur = BackdropBlurPass::new(&device, &library)?;
         let depth_write_state = build_depth_stencil_state(&device, true)?;
         let depth_test_state = build_depth_stencil_state(&device, false)?;
 
@@ -390,6 +396,8 @@ impl MetalRenderer {
             is_unified_memory,
             opaque,
             shows_native_views: false,
+            samples_target: false,
+            backdrop_blur,
             command_queue,
             path_tiles_pipeline_state,
             shadows_pipeline_state,
@@ -470,6 +478,16 @@ impl MetalRenderer {
         if shows_native_views != self.shows_native_views {
             self.shows_native_views = shows_native_views;
             layer.setOpaque(self.opaque && !shows_native_views);
+        }
+        // A backdrop blur copies the drawable, which a framebuffer-only layer
+        // cannot give; the layer is that only while no blur is showing, as
+        // that lets it present directly.
+        let samples_target = !scene.backdrop_blurs.is_empty();
+        if samples_target != self.samples_target {
+            self.samples_target = samples_target;
+            layer.setFramebufferOnly(
+                !samples_target && !cfg!(all(feature = "test-support", debug_assertions)),
+            );
         }
         let Some(drawable) = layer.nextDrawable() else {
             log::error!(
@@ -706,35 +724,63 @@ impl MetalRenderer {
         let alpha = if self.opaque { 1. } else { 0. };
         let depth_texture = self.depth_texture_matching(texture)?;
 
-        let command_encoder = new_command_encoder_for_texture(
-            &command_buffer,
-            texture,
-            &depth_texture,
-            viewport_size,
-            MTLClearColor {
-                red: 0.,
-                green: 0.,
-                blue: 0.,
-                alpha,
-            },
-        )?;
         let depth_scale = quad_depth_scale(scene.quads.len());
-        // SAFETY: Metal copies both values, which match every vertex shader's
-        // `GlobalInputIndex_ViewportSize` and `GlobalInputIndex_DepthScale` arguments.
-        unsafe {
-            command_encoder.setVertexBytes_length_atIndex(
-                ptr::NonNull::from(&viewport_size).cast(),
-                mem::size_of_val(&viewport_size),
-                GlobalInputIndex::ViewportSize as usize,
-            );
-            command_encoder.setVertexBytes_length_atIndex(
-                ptr::NonNull::from(&depth_scale).cast(),
-                mem::size_of_val(&depth_scale),
-                GlobalInputIndex::DepthScale as usize,
-            );
-        }
+        // The frame is one pass, unless a backdrop blur ends it to sample the
+        // target; the next pass loads what was drawn and clears the depth.
+        let begin_pass = |clear_color: Option<MTLClearColor>| {
+            let command_encoder = new_command_encoder_for_texture(
+                &command_buffer,
+                texture,
+                &depth_texture,
+                viewport_size,
+                clear_color,
+            )?;
+            // SAFETY: Metal copies both values, which match every vertex shader's
+            // `GlobalInputIndex_ViewportSize` and `GlobalInputIndex_DepthScale` arguments.
+            unsafe {
+                command_encoder.setVertexBytes_length_atIndex(
+                    ptr::NonNull::from(&viewport_size).cast(),
+                    mem::size_of_val(&viewport_size),
+                    GlobalInputIndex::ViewportSize as usize,
+                );
+                command_encoder.setVertexBytes_length_atIndex(
+                    ptr::NonNull::from(&depth_scale).cast(),
+                    mem::size_of_val(&depth_scale),
+                    GlobalInputIndex::DepthScale as usize,
+                );
+            }
+            anyhow::Ok(command_encoder)
+        };
+        let mut command_encoder = begin_pass(Some(MTLClearColor {
+            red: 0.,
+            green: 0.,
+            blue: 0.,
+            alpha,
+        }))?;
 
-        self.draw_opaque_quads(scene.quads.len(), instance_bindings, &command_encoder);
+        // Where each blur batch falls among the quads, which split the frame.
+        let mut blur_quad_ends = Vec::new();
+        if !scene.backdrop_blurs.is_empty() {
+            let mut quads_so_far = 0;
+            for batch in scene.batches() {
+                match batch {
+                    PrimitiveBatch::Quads(range) => quads_so_far = range.end,
+                    PrimitiveBatch::BackdropBlurs(_) => blur_quad_ends.push(quads_so_far),
+                    _ => {}
+                }
+            }
+        }
+        // The opaque quads of this part of the frame are drawn first. Each part
+        // after a blur draws its own, so that the ones above the blur are not in
+        // what it samples.
+        let mut segment = 0;
+        let mut segment_start = 0;
+        let mut segment_end = blur_quad_ends.first().copied().unwrap_or(scene.quads.len());
+        self.draw_opaque_quads(
+            segment_start..segment_end,
+            instance_bindings,
+            &command_encoder,
+        );
         command_encoder.setDepthStencilState(Some(&self.depth_test_state));
 
         let mut quad_cursor: u32 = 0;
@@ -810,6 +856,30 @@ impl MetalRenderer {
                     self.draw_native_views(range, instance_bindings, &command_encoder)
                 }
                 PrimitiveBatch::SubpixelSprites { .. } => unreachable!(),
+                PrimitiveBatch::BackdropBlurs(range) => {
+                    command_encoder.endEncoding();
+                    self.backdrop_blur.encode(
+                        &self.device,
+                        &command_buffer,
+                        texture,
+                        &depth_texture,
+                        viewport_size,
+                        &scene.backdrop_blurs[range],
+                    )?;
+                    command_encoder = begin_pass(None)?;
+                    segment += 1;
+                    segment_start = segment_end;
+                    segment_end = blur_quad_ends
+                        .get(segment)
+                        .copied()
+                        .unwrap_or(scene.quads.len());
+                    self.draw_opaque_quads(
+                        segment_start..segment_end,
+                        instance_bindings,
+                        &command_encoder,
+                    );
+                    command_encoder.setDepthStencilState(Some(&self.depth_test_state));
+                }
             }
         }
 
@@ -851,16 +921,18 @@ impl MetalRenderer {
         Ok(depth_texture)
     }
 
+    /// Draws the opaque rectangles among `quads`, last first: the shader reads
+    /// quad `end - 1 - instance`, so the range's instances start at its end.
     fn draw_opaque_quads(
         &self,
-        quad_count: usize,
+        quads: Range<usize>,
         instance_bindings: &InstanceBindings,
         command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     ) {
-        if quad_count == 0 {
+        if quads.is_empty() {
             return;
         }
-        let quad_count_value = quad_count as u32;
+        let quad_count_value = quads.end as u32;
 
         command_encoder.setRenderPipelineState(&self.opaque_quads_pipeline_state);
         command_encoder.setDepthStencilState(Some(&self.depth_write_state));
@@ -881,7 +953,7 @@ impl MetalRenderer {
                 MTLPrimitiveType::TriangleStrip,
                 0,
                 4,
-                quad_count,
+                quads.len(),
                 0,
             );
         }
@@ -1273,12 +1345,13 @@ impl MetalRenderer {
     }
 }
 
-fn new_command_encoder_for_texture(
+pub(crate) fn new_command_encoder_for_texture(
     command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
     texture: &ProtocolObject<dyn MTLTexture>,
     depth_texture: &ProtocolObject<dyn MTLTexture>,
     viewport_size: Size<DevicePixels>,
-    clear_color: MTLClearColor,
+    // `None` loads what the texture holds, for a pass that carries on a frame.
+    clear_color: Option<MTLClearColor>,
 ) -> Result<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>> {
     let render_pass_descriptor = MTLRenderPassDescriptor::new();
     // SAFETY: Index zero is within the render pass's color attachment array.
@@ -1289,8 +1362,12 @@ fn new_command_encoder_for_texture(
     };
     color_attachment.setTexture(Some(texture));
     color_attachment.setStoreAction(MTLStoreAction::Store);
-    color_attachment.setLoadAction(MTLLoadAction::Clear);
-    color_attachment.setClearColor(clear_color);
+    if let Some(clear_color) = clear_color {
+        color_attachment.setLoadAction(MTLLoadAction::Clear);
+        color_attachment.setClearColor(clear_color);
+    } else {
+        color_attachment.setLoadAction(MTLLoadAction::Load);
+    }
 
     let depth_attachment = render_pass_descriptor.depthAttachment();
     depth_attachment.setTexture(Some(depth_texture));
@@ -1345,7 +1422,7 @@ fn read_texture_to_image(texture: &ProtocolObject<dyn MTLTexture>) -> Result<Rgb
     RgbaImage::from_raw(width, height, pixels).context("creating RGBA image from pixel data")
 }
 
-fn build_pipeline_state(
+pub(crate) fn build_pipeline_state(
     device: &ProtocolObject<dyn MTLDevice>,
     library: &ProtocolObject<dyn MTLLibrary>,
     label: &str,

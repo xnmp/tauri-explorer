@@ -35,12 +35,12 @@ use crate::domain::commands::{display_shortcut, CommandId};
 use crate::domain::git_avatar::AvatarKey;
 use crate::domain::git_graph::{
     auto_graph_width, avatar_fallback, detached_head_indicator, format_graph_date_locale,
-    group_ref_chips, minimum_graph_table_width, palette_color, row_text_opacity, row_trace_state,
-    segment_style, stretched_edge, vertex_marks, BranchStatus, GraphColumnWidths, GraphCommit,
-    LineDirection, LineageTrace, MarkFill, OpenPrBase, PaletteAction, RefChips, RowGeometry,
-    RowTraceState, Segment, StretchedEdge, Vertex, AUTHOR_COL_RESIZE, COMMIT_COL_WIDTH,
-    DATE_COL_RESIZE, GRAPH_CLIP_LEFT, GRAPH_COL_RESIZE, GRAPH_LANES_EXTRA, GRAPH_ROW_FONT_PX,
-    PARENT_COL_WIDTH, UNCOMMITTED_DASH, UNCOMMITTED_OID,
+    group_ref_chips, minimum_graph_table_width, palette_color, pitched_row_height,
+    row_text_opacity, row_trace_state, segment_style, stretched_edge, vertex_marks, BranchStatus,
+    GraphColumnWidths, GraphCommit, LineDirection, LineageTrace, MarkFill, OpenPrBase,
+    PaletteAction, RefChips, RowGeometry, RowTraceState, Segment, StretchedEdge, Vertex,
+    AUTHOR_COL_RESIZE, COMMIT_COL_WIDTH, DATE_COL_RESIZE, GRAPH_CLIP_LEFT, GRAPH_COL_RESIZE,
+    GRAPH_LANES_EXTRA, GRAPH_ROW_FONT_PX, PARENT_COL_WIDTH, UNCOMMITTED_DASH, UNCOMMITTED_OID,
 };
 use crate::domain::git_network::{is_cancellation, pull_offer_text};
 use crate::domain::panel_resize::{ResizeKey, ResizeSize};
@@ -1897,6 +1897,14 @@ impl GitGraphView {
             expanded,
             prev_expanded,
             trace,
+            (
+                px(pitched_row_height(
+                    ix.saturating_sub(1),
+                    ROW_HEIGHT,
+                    tk.scale,
+                )),
+                px(pitched_row_height(ix + 1, ROW_HEIGHT, tk.scale)),
+            ),
             *tk,
         );
         let oid = commit.oid.clone();
@@ -1990,7 +1998,7 @@ impl GitGraphView {
             .w_full()
             .flex()
             .items_center()
-            .h(tk.px(ROW_HEIGHT))
+            .h(px(pitched_row_height(ix, ROW_HEIGHT, tk.scale)))
             .pr(tk.px(14.))
             .gap(tk.px(8.))
             // `.commit-row { font-size: var(--font-size-body) }`
@@ -2222,7 +2230,13 @@ impl GitGraphView {
             Some(pr_detail) => Some(pr_detail),
             None => self.render_inline_detail(&commit, tk, window, cx),
         };
-        let stretch_lanes = expanded_lanes_canvas(ix, geometry, self.graph.cached_trace(), *tk);
+        let stretch_lanes = expanded_lanes_canvas(
+            ix,
+            geometry,
+            self.graph.cached_trace(),
+            pitched_row_height(ix, ROW_HEIGHT, tk.scale),
+            *tk,
+        );
         div()
             .w_full()
             .flex()
@@ -3293,6 +3307,7 @@ fn lanes_canvas(
     expanded: bool,
     prev_expanded: bool,
     trace: Option<Arc<LineageTrace>>,
+    (prev_h, next_h): (Pixels, Pixels),
     tk: Tokens,
 ) -> impl IntoElement {
     let dot_dimmed = trace.as_deref().is_some_and(|t| !t.rows.contains(&row_ix));
@@ -3307,6 +3322,9 @@ fn lanes_canvas(
                     bounds.origin.x + tk.px(GRAPH_CLIP_LEFT) + lane_w * lane as f32 + lane_w / 2.
                 };
                 let mid = bounds.origin.y + h / 2.;
+                // Rows at a fractional pitch differ by a pixel, so a line
+                // between two dots is one curve over their centres' gap,
+                // and each row paints its own half of that same curve.
                 let mut draw = |from: Point<Pixels>,
                                 to: Point<Pixels>,
                                 (color, dashed): (Hsla, bool)| {
@@ -3315,13 +3333,17 @@ fn lanes_canvas(
                     if from.x == to.x {
                         path.line_to(to);
                     } else {
-                        let d = h * 0.8;
+                        let d = (to.y - from.y) * 0.8;
                         path.cubic_bezier_to(to, point(from.x, from.y + d), point(to.x, to.y - d));
                     }
                     if let Ok(p) = path.build() {
                         window.paint_path(p, color);
                     }
                 };
+                // Distance to the dot above / below: centre to centre, except
+                // across an inline expansion (the stretch canvas owns that).
+                let above = if prev_expanded { h } else { (h + prev_h) / 2. };
+                let below = if expanded { h } else { (h + next_h) / 2. };
                 if row_ix > 0 {
                     for s in &geometry.from_above {
                         let color = segment_stroke(row_ix - 1, s, lit_edges);
@@ -3330,13 +3352,13 @@ fn lanes_canvas(
                             // child dot above the expansion, so it enters vertically
                             // in its destination lane.
                             draw(
-                                point(x(s.to_lane), mid - h),
+                                point(x(s.to_lane), mid - above),
                                 point(x(s.to_lane), mid),
                                 color,
                             );
                         } else {
                             draw(
-                                point(x(s.from_lane), mid - h),
+                                point(x(s.from_lane), mid - above),
                                 point(x(s.to_lane), mid),
                                 color,
                             );
@@ -3351,7 +3373,7 @@ fn lanes_canvas(
                         // the destination.
                         draw(
                             point(x(s.from_lane), mid),
-                            point(x(s.from_lane), mid + h),
+                            point(x(s.from_lane), mid + below),
                             color,
                         );
                     } else {
@@ -3360,7 +3382,7 @@ fn lanes_canvas(
                         // first row height.
                         draw(
                             point(x(s.from_lane), mid),
-                            point(x(s.to_lane), mid + h),
+                            point(x(s.to_lane), mid + below),
                             color,
                         );
                     }
@@ -3403,6 +3425,7 @@ fn expanded_lanes_canvas(
     row_ix: usize,
     geometry: RowGeometry,
     trace: Option<Arc<LineageTrace>>,
+    row_h: f32,
     tk: Tokens,
 ) -> impl IntoElement {
     canvas(
@@ -3410,7 +3433,6 @@ fn expanded_lanes_canvas(
         move |bounds, _, window, _| {
             let lit_edges = trace.as_ref().map(|t| &t.lit_edges);
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                let row_h = f32::from(tk.px(ROW_HEIGHT));
                 let extra = f32::from(bounds.size.height);
                 let lane_w = tk.px(LANE_WIDTH);
                 let x = |lane: usize| {

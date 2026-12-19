@@ -13,7 +13,7 @@ Four layouts are built in:
 | Default | `default` | The flat, edge-to-edge layout. The active tab owns the window: tab, sidebar, toolbar, list and status bar are one surface, only the strip round the tabs is shaded, and one outline runs round the tab and along the strip's base (#1856). A rule a step darker than that outline separates the sidebar from the file pane (#1879). Ships in the startup CSS. |
 | Floating Islands | `floating-islands` | Rounded panels floating over the window backdrop (#277, #434). Ships in the startup CSS. |
 | Hairline Ledger | `hairline-ledger` | Square, dense panels ruled by 1px hairlines, all chrome in its monospace (file names and previewed documents keep the theme's face, #1879) and an inverted Details row selection (List entries, peek cards included, and tiles are ruled instead: inverted, separate List cells read as black blocks). The active tab owns the window as in Default, square and without feet: tab, sidebar, toolbar and list share the content surface, the tab strip is paper, and one hairline runs round the tab and along the strip's base (#1871). Loaded on demand. |
-| Soft Cards | `soft-cards` | Opaque 8px-rounded cards with 1px borders and no shadows on a slightly darker backdrop (a cool light grey on light themes). Every gap is 6px, the tab included; split panes, the preview, terminal and source-control panel become separate cards, and selected rows sit inset inside them (#1548, #1854). Loaded on demand. |
+| Soft Cards | `soft-cards` | 8px-rounded cards (opaque, or translucent under a window material, #2225) with 1px borders and no shadows on a slightly darker backdrop (a cool light grey on light themes). Every gap is 6px, the tab included; split panes, the preview, terminal and source-control panel become separate cards, and selected rows sit inset inside them (#1548, #1854). Loaded on demand. |
 
 Choose one in **Settings → Appearance → Layout**, with **Switch Layout...** in the
 command palette (live preview while you move through the list), or with
@@ -324,6 +324,20 @@ one more attribute or class than the density rule (for example
 The tab seam (`tab-key-shadow`, `tab-edge`) measures the rendered tab, so
 it follows compact heights with no extra rules. Tiles spacing is not CSS:
 the virtualized grid computes it (`domain/tile-layout.ts`).
+
+### Soft Cards and Hairline Ledger under a material
+
+Both fade with the flat layouts' `--material-surface-coverage` (#2224,
+#2225), from the theme's cards composited over its base
+(`--material-card-opaque`, `--material-card-secondary-opaque`,
+`layouts/window-surfaces.css`). Hairline Ledger is gapless, so it fades like
+Default: the window body paints nothing, its content surface and paper are
+their colours at that coverage, and the navigation bar and column header on
+the pane paint nothing. Soft Cards has a backdrop between its cards, which is
+the page's window tint; each card is its colour at
+`1 - (1 - surface) / (1 - tint)`, so a card hides the surface coverage in
+total, as Floating Islands' islands do. A user layout that sets an opaque
+`--layout-surface` without a `[data-material]` branch hides the material.
 
 ### Native window material
 

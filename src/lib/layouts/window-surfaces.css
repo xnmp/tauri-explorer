@@ -91,6 +91,16 @@
   }
 }
 
+/* The theme's cards over its base, each composited into one opaque colour,
+   for the lazily loaded flat layouts (Soft Cards, Hairline Ledger) to fade
+   their own surfaces with under a material (#2224, #2225). */
+@supports (color: rgb(from red r g b / calc(alpha * 0.5))) {
+  :root[data-material] {
+    --material-card-opaque: rgb(from color-mix(in srgb, rgb(from var(--background-card) r g b / min(1, alpha / (999 * max(0.0001, 1 - alpha)))) 99.9%, var(--background-solid)) r g b / 1);
+    --material-card-secondary-opaque: rgb(from color-mix(in srgb, rgb(from var(--background-card-secondary, var(--background-card)) r g b / min(1, alpha / (999 * max(0.0001, 1 - alpha)))) 99.9%, var(--background-solid)) r g b / 1);
+  }
+}
+
 /* The user asked for solid surfaces: every surface is opaque. */
 @media (prefers-reduced-transparency: reduce) {
   :root[data-material] {

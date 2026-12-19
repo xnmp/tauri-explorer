@@ -16,7 +16,7 @@
 use std::io::{self, Read, Write};
 use std::sync::Arc;
 
-use crate::domain::html_tiles::{self, Paint, Tile, TILE};
+use crate::domain::html_tiles::{self, Paint, Selection, Tile, Unit, TILE};
 use crate::domain::image_budget::RGBA;
 use crate::model::svg_raster::{wire, Malformed};
 use crate::model::svg_worker::{Exchange, Lane};
@@ -37,6 +37,11 @@ pub const MAX_LINKS: usize = 512;
 pub const MAX_LINK_BOXES: usize = 32;
 pub const MAX_URL: usize = 2048;
 pub const MAX_SELECTED: usize = 1024 * 1024;
+/// How far (CSS pixels) and in what steps a selection's point looks for
+/// text when it lands between lines.
+const SNAP_REACH: i32 = 32;
+const SNAP_STEP: i32 = 4;
+
 /// The furthest a selection's point is from the page's origin, CSS pixels.
 const MAX_POINT: i32 = 2_000_000;
 
@@ -145,8 +150,12 @@ pub fn write_request(out: &mut impl Write, request: &Request) -> io::Result<()> 
     out.write_all(&request.paint.height.to_le_bytes())?;
     out.write_all(&request.paint.scale.to_bits().to_le_bytes())?;
     match request.paint.selection {
-        Some(points) => {
-            out.write_all(&[1])?;
+        Some(Selection { points, unit }) => {
+            out.write_all(&[match unit {
+                Unit::Char => 1,
+                Unit::Word => 2,
+                Unit::Block => 3,
+            }])?;
             for v in points {
                 out.write_all(&v.to_le_bytes())?;
             }
@@ -179,7 +188,8 @@ pub fn read_request(input: &mut impl Read) -> Result<Request, Malformed> {
     }
     let selection = match wire::u8(input)? {
         0 => None,
-        1 => {
+        tag @ 1..=3 => {
+            let unit = [Unit::Char, Unit::Word, Unit::Block][tag as usize - 1];
             let mut points = [0i32; 4];
             for v in &mut points {
                 *v = wire::u32(input)? as i32;
@@ -187,7 +197,7 @@ pub fn read_request(input: &mut impl Read) -> Result<Request, Malformed> {
                     return Err(Malformed);
                 }
             }
-            Some(points)
+            Some(Selection { points, unit })
         }
         _ => return Err(Malformed),
     };
@@ -690,15 +700,43 @@ fn fragment_target(
 }
 
 /// Selects the text between two points of the page (a press and where the
-/// pointer is now), so the tiles draw its highlight, and returns it as
-/// copied. Nothing is selected when a point is over no text or the
-/// points coincide.
-fn select(doc: &mut blitz_dom::BaseDocument, points: Option<[i32; 4]>) -> Option<String> {
-    let [ax, ay, fx, fy] = points?;
-    let (anchor, a) = doc.find_text_position(ax as f32, ay as f32)?;
-    let (focus, f) = doc.find_text_position(fx as f32, fy as f32)?;
+/// pointer is now), each end grown to its word or block, so the tiles draw
+/// its highlight, and returns it as copied. Nothing is selected when a
+/// point is over no text or the points coincide.
+fn select(doc: &mut blitz_dom::BaseDocument, selection: Option<Selection>) -> Option<String> {
+    let selection = selection?;
+    let [ax, ay, fx, fy] = selection.points;
+    let (anchor, a) = text_position_near(doc, ax, ay)?;
+    let (focus, f) = text_position_near(doc, fx, fy)?;
+    let grown = |doc: &blitz_dom::BaseDocument, node, at| {
+        let layout = doc
+            .get_node(node)?
+            .element_data()?
+            .inline_layout_data
+            .as_ref()?;
+        Some(html_tiles::grow(&layout.text, at, selection.unit))
+    };
+    let ((a_start, a_end), (f_start, f_end)) = (grown(doc, anchor, a)?, grown(doc, focus, f)?);
+    let (a, f) = if selection.forward() {
+        (a_start, f_end)
+    } else {
+        (a_end, f_start)
+    };
     doc.set_text_selection(anchor, a, focus, f);
     doc.get_selected_text()
+}
+
+/// The text position at a point, or at the nearest line of text a few
+/// pixels above or below it: a drag across the gap between two paragraphs
+/// still selects, as a browser's does.
+fn text_position_near(
+    doc: &blitz_dom::BaseDocument,
+    x: i32,
+    y: i32,
+) -> Option<(blitz_dom::NodeId, usize)> {
+    (0..=SNAP_REACH / SNAP_STEP)
+        .flat_map(|k| [k * SNAP_STEP, -k * SNAP_STEP])
+        .find_map(|dy| doc.find_text_position(x as f32, (y + dy) as f32))
 }
 
 /// Premultiplied RGBA to straight BGRA, as GPUI draws.
@@ -986,7 +1024,7 @@ mod tests {
         assert_eq!(plain.text, None);
         let mut selected = request(source, 800, 200, 1.0, &[ORIGIN]);
         // From inside the first line to inside the second.
-        selected.paint.selection = Some([60, 10, 60, 34]);
+        selected.paint.selection = Some(Selection::new([60, 10, 60, 34], Unit::Char));
         let page = render(&selected).unwrap();
         let text = page.text.expect("the selected text");
         assert!(
@@ -1005,8 +1043,38 @@ mod tests {
         write_request(&mut out, &selected).unwrap();
         assert_eq!(read_request(&mut Cursor::new(&out[8..])).unwrap(), selected);
         // Over no text there is none.
-        selected.paint.selection = Some([500, 150, 600, 180]);
+        selected.paint.selection = Some(Selection::new([500, 150, 600, 180], Unit::Char));
         assert_eq!(render(&selected).unwrap().text, None);
+    }
+
+    /// LB:html-preview-r3: a double click selects the word under it, a
+    /// triple click its paragraph, and a drag from either grows by words or
+    /// paragraphs in the direction it goes, backward as well as forward.
+    #[test]
+    fn a_selection_grows_by_word_or_paragraph() {
+        let source = "<!doctype html><html><body style=\"margin:0;font:20px sans-serif\"><p style=\"margin:0\">Alpha beta gamma delta</p><p style=\"margin:0\">Second line of text</p></body></html>";
+        let text = |points, unit| {
+            let mut asked = request(source, 800, 200, 1.0, &[ORIGIN]);
+            asked.paint.selection = Some(Selection::new(points, unit));
+            render(&asked).unwrap().text
+        };
+        // 70px in is inside "beta" (after about 57px of "Alpha ").
+        assert_eq!(text([70, 10, 70, 10], Unit::Word).as_deref(), Some("beta"));
+        assert_eq!(
+            text([70, 10, 70, 10], Unit::Block).as_deref(),
+            Some("Alpha beta gamma delta")
+        );
+        // Dragging on into "gamma" and on to the next paragraph, by words.
+        let forward = text([70, 10, 150, 10], Unit::Word).unwrap();
+        assert_eq!(forward, "beta gamma");
+        let across = text([70, 10, 30, 34], Unit::Word).unwrap();
+        assert!(
+            across.starts_with("beta") && across.ends_with("Second"),
+            "{across:?}"
+        );
+        // The same drag made backward selects the same text.
+        assert_eq!(text([150, 10, 70, 10], Unit::Word).unwrap(), forward);
+        assert_eq!(text([30, 34, 70, 10], Unit::Word).unwrap(), across);
     }
 
     const FIXED_PAGE: &str = "<!doctype html><html><body style=\"margin:0;font:16px sans-serif\"><div><header style=\"position:fixed;top:0;left:0;right:0;height:50px;background:#ff0000\"><a href=\"https://example.com/\" style=\"display:block;width:80px;height:20px\">menu</a></header></div><div style=\"height:3000px;background:#00ff00\"></div></body></html>";

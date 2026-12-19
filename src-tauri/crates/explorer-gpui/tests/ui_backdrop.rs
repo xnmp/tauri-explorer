@@ -613,3 +613,79 @@ fn turning_reduced_motion_on_mid_run_freezes_the_canvas_instead_of_clearing_it(
     );
     assert!(!keeps_asking(cx, &fx), "frozen canvas asks for no frames");
 }
+
+/// AUD-1b (9): under client-side decorations the window's corners are
+/// rounded; GPUI clips to rectangles, so the wallpaper and the body layer
+/// over it round themselves, or their square corners poke out of the frame.
+/// A server-decorated window keeps them square.
+#[gpui_kit::test]
+fn the_wallpaper_and_body_layers_follow_the_client_framed_corners(cx: &mut TestAppContext) {
+    let fx = fixture(cx, false, |s, root| s.background_image = wall(root));
+    // The top-left radii of every full-window picture (the wallpaper, the body's raster).
+    let corners = |cx: &mut TestAppContext| -> Vec<f32> {
+        settle(cx, &fx);
+        cx.update_window(fx.handle, |_, w, _| {
+            let scale = w.scale_factor();
+            let whole = |b: Bounds<gpui_kit::ScaledPixels>| {
+                b.origin.x.0 / scale <= 40.0 && (b.size.width.0 / scale - W).abs() < 80.0
+            };
+            w.painted_images()
+                .iter()
+                .filter(|s| whole(s.bounds))
+                .map(|s| s.corner_radii.top_left.0 / scale)
+                .collect()
+        })
+        .unwrap()
+    };
+    let sprites = corners(cx);
+    assert!(!sprites.is_empty());
+    assert!(sprites.iter().all(|r| *r == 0.0), "{sprites:?}");
+    cx.simulate_window_decorations_change(
+        fx.handle,
+        gpui_kit::Decorations::Client {
+            tiling: gpui_kit::Tiling::default(),
+        },
+    );
+    let sprites = corners(cx);
+    assert!(!sprites.is_empty());
+    assert!(
+        sprites.iter().all(|r| *r > 0.0),
+        "the wallpaper and the body round to the frame: {sprites:?}"
+    );
+}
+
+/// AUD-1b (12): the sidebar's edge rule is its own colour over whatever
+/// lies under it. Over a wallpaper that is the translucent body and the
+/// picture, so a colour precomposited with the body would count the body
+/// twice.
+#[gpui_kit::test]
+fn the_sidebar_rule_over_a_wallpaper_is_its_own_translucent_colour(cx: &mut TestAppContext) {
+    let fx = fixture(cx, false, |s, root| s.background_image = wall(root));
+    let rule = cx
+        .update_window(fx.handle, |_, w, cx| {
+            let lt = explorer_gpui::ui::layout::tokens(w, cx);
+            lt.sidebar_rule.expect("default rules the sidebar").color
+        })
+        .unwrap();
+    let want = f32::from(rule.3) / 255.0;
+    let alphas = cx
+        .update_window(fx.handle, |_, w, _| {
+            let scale = w.scale_factor();
+            let edge = w.find("sidebar-edge").bounds();
+            w.painted_quads()
+                .iter()
+                .filter(|q| {
+                    (q.bounds.size.width.0 / scale - 1.0).abs() < 0.01
+                        && (q.bounds.origin.x.0 / scale - f32::from(edge.origin.x)).abs() < 0.5
+                        && (q.bounds.size.height.0 / scale - f32::from(edge.size.height)).abs()
+                            < 0.5
+                })
+                .filter_map(|q| q.background.as_solid().map(|c| c.a))
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    assert!(
+        alphas.iter().any(|a| (a - want).abs() < 0.01),
+        "the rule paints at its own alpha {want}: {alphas:?}"
+    );
+}

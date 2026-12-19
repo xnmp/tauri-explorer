@@ -59,7 +59,7 @@ pub fn prepare(source: &Bitmap, plan: Plan) -> Bitmap {
         imageops::resize(source, plan.width, plan.height, FilterType::Triangle)
     };
     let mut out = if plan.sigma > 0.0 {
-        imageops::blur(&scaled, plan.sigma)
+        blur_fading(&scaled, plan.sigma)
     } else {
         scaled
     };
@@ -73,6 +73,37 @@ pub fn prepare(source: &Bitmap, plan: Plan) -> Bitmap {
         }
     }
     out
+}
+
+/// `filter: blur(σ)` on the layer: the picture blurred with transparent
+/// beyond its edges, so its rim fades out as CSS's does (the clamp of
+/// `imageops::blur` would keep it opaque). Blurred premultiplied, over a
+/// transparent margin of 3σ, then cropped back and un-premultiplied.
+fn blur_fading(source: &Bitmap, sigma: f32) -> Bitmap {
+    let margin = (3.0 * sigma).ceil() as u32;
+    let (w, h) = source.dimensions();
+    let mut padded = Bitmap::new(w + 2 * margin, h + 2 * margin);
+    for (x, y, px) in source.enumerate_pixels() {
+        let a = px[3] as u32;
+        let premul = |c: u8| ((c as u32 * a + 127) / 255) as u8;
+        padded.put_pixel(
+            x + margin,
+            y + margin,
+            Rgba([premul(px[0]), premul(px[1]), premul(px[2]), px[3]]),
+        );
+    }
+    let blurred = imageops::blur(&padded, sigma);
+    Bitmap::from_fn(w, h, |x, y| {
+        let px = blurred.get_pixel(x + margin, y + margin);
+        let a = px[3] as u32;
+        let straight = |c: u8| {
+            ((c as u32 * 255 + a / 2)
+                .checked_div(a)
+                .unwrap_or(0)
+                .min(255)) as u8
+        };
+        Rgba([straight(px[0]), straight(px[1]), straight(px[2]), px[3]])
+    })
 }
 
 #[cfg(test)]
@@ -131,7 +162,9 @@ mod tests {
         assert!(sharpness(&out) < 5.0, "{}", sharpness(&out));
         let mid = out.get_pixel(32, 32)[0];
         assert!((118..=138).contains(&mid), "grey stays mid grey: {mid}");
-        assert_eq!(out.get_pixel(0, 0)[3], 255, "opaque edges: no fade");
+        assert_eq!(out.get_pixel(32, 32)[3], 255, "the middle stays opaque");
+        let corner = out.get_pixel(0, 0)[3];
+        assert!(corner < 200, "the rim fades as CSS blur does: {corner}");
     }
 
     #[test]

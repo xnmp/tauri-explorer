@@ -5073,7 +5073,8 @@ impl Window {
             self.next_frame.scene.insert_primitive(Shadow {
                 order: 0,
                 blur_radius,
-                bounds: self.cover_bounds(bounds),
+                // Snapped as the element's own fill is, so the hole matches it.
+                bounds: self.snap_bounds(bounds),
                 content_mask,
                 corner_radii: corner_radii.scale(scale_factor),
                 color: shadow.color.opacity(opacity),

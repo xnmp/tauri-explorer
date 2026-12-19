@@ -377,3 +377,77 @@ fn the_range_paints_webkits_adwaita_thumb_and_rail(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// Two neighbours: an earlier card with a fill, then a later one whose
+/// blurred drop shadow reaches over the first card but whose box does not.
+struct ShadowNeighbours;
+
+impl Render for ShadowNeighbours {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .gap(px(8.))
+            .p(px(40.))
+            .child(
+                div()
+                    .size(px(100.))
+                    .bg(gpui_kit::rgb(0x336699))
+                    // Its own shadow puts its fill above the window's
+                    // background in the draw order, as a card's is.
+                    .shadow(vec![gpui_kit::BoxShadow {
+                        color: gpui_kit::hsla(0., 0., 0., 0.5),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(2.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }]),
+            )
+            .child(
+                div()
+                    .size(px(100.))
+                    .bg(gpui_kit::rgb(0xeeeeee))
+                    .shadow(vec![gpui_kit::BoxShadow {
+                        color: gpui_kit::hsla(0., 0., 0., 0.5),
+                        offset: point(px(0.), px(0.)),
+                        blur_radius: px(12.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }]),
+            )
+    }
+}
+
+/// CSS paints a later sibling's `box-shadow` over an earlier sibling where
+/// its blur reaches it. The shadow draws only outside its own element
+/// (LB:floating-islands), but it must still order by its blurred extent,
+/// not by the element box it knocks out.
+#[gpui_kit::test]
+fn a_later_cards_shadow_tail_draws_over_an_earlier_neighbour(cx: &mut TestAppContext) {
+    let (handle, _view) = cx.update(|cx| {
+        ui::init(AppState::new(None), cx);
+        theme::apply(LIGHT, "light", 100., cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            cx.new(|_| ShadowNeighbours)
+        })
+        .expect("window")
+    });
+    common::settle(cx, handle, 3);
+    let (quads, shadows) = cx
+        .update_window(handle, |_, w, _| (w.painted_quads(), w.painted_shadows()))
+        .unwrap();
+    let shadow = shadows
+        .iter()
+        .max_by(|a, b| a.shape_bounds.left().0.total_cmp(&b.shape_bounds.left().0))
+        .expect("the later card's shadow");
+    let card = quads
+        .iter()
+        .filter(|q| q.bounds.right() <= shadow.shape_bounds.left())
+        .map(|q| q.order)
+        .max()
+        .expect("the earlier card's layers");
+    assert!(
+        shadow.order > card,
+        "shadow {} over the earlier card {card}",
+        shadow.order
+    );
+}

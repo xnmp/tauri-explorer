@@ -413,7 +413,7 @@ impl PreviewView {
         if page.failed {
             return;
         }
-        if page.current.as_ref().is_none_or(|c| !c.paint.same(&paint)) {
+        if page.current.as_ref().is_none_or(|c| c.paint != paint) {
             let current = page.current.take();
             let same_layout = current
                 .as_ref()
@@ -489,7 +489,7 @@ impl PreviewView {
                         let painted = [page.current.as_mut(), page.stale.as_mut()]
                             .into_iter()
                             .flatten()
-                            .find(|c| c.paint.same(&paint));
+                            .find(|c| c.paint == paint);
                         let (links, text) = (drawn.links, drawn.text);
                         let pinned = drawn
                             .pinned

@@ -24,18 +24,31 @@ export function videoKeyAction(
     ? "consume" : action;
 }
 
-/** Docked, a surface click enters fullscreen; in fullscreen it plays/pauses (#1926). Exit stays on F/Escape/button. */
-export function videoClickAction(control: "surface" | "button" | "message", fullscreen = false): VideoAction | null {
-  if (control !== "surface") return null;
-  return fullscreen ? "toggle-play" : "fullscreen";
+export interface VideoClickState {
+  readonly fullscreen: boolean;
+  /** Playback has begun at least once since the video loaded. */
+  readonly started: boolean;
+  /** The click's position in its click sequence (`MouseEvent.detail`). */
+  readonly sequence: number;
 }
 
-/** A double click on the picture leaves fullscreen when its click sequence
- * began in fullscreen (#2010). Its two clicks toggled playback twice, so
- * playback ends as it was. Docked, the sequence's first click already entered
- * fullscreen, so the double click must not take it back out. */
-export function videoDoubleClickAction(control: "surface" | "button" | "message", fullscreenAtFirstClick: boolean): VideoAction | null {
-  return control === "surface" && fullscreenAtFirstClick ? "fullscreen" : null;
+/** Docked, a surface click on a video that has not started enters
+ * fullscreen; once playback has begun, and anywhere in fullscreen, it
+ * plays/pauses (#1926, #2194). A later click of a double click always
+ * plays/pauses: after the first click the video is fullscreen or started, and
+ * the double click toggles fullscreen itself. Exit stays
+ * on F/Escape/button/double click. */
+export function videoClickAction(control: "surface" | "button" | "message", state: VideoClickState): VideoAction | null {
+  if (control !== "surface") return null;
+  return state.sequence > 1 || state.fullscreen || state.started ? "toggle-play" : "fullscreen";
+}
+
+/** A double click on the picture toggles fullscreen when its first click
+ * toggled playback (#2010, #2194): its two clicks toggled playback twice, so
+ * playback ends as it was. When the first click itself entered fullscreen, the
+ * double click must not take it back out. */
+export function videoDoubleClickAction(control: "surface" | "button" | "message", firstClickAction: VideoAction | null): VideoAction | null {
+  return control === "surface" && firstClickAction === "toggle-play" ? "fullscreen" : null;
 }
 
 export function mediaTime(seconds: number): string {

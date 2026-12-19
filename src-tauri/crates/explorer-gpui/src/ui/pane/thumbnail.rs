@@ -421,13 +421,8 @@ impl FolderPreview {
                     };
                     let fade_id = ElementId::from(img_id.clone());
                     return photo
-                        .children(layers.stack(&fade_id, |image, micro| {
-                            let id = if micro {
-                                format!("micro-{img_id}")
-                            } else {
-                                img_id.to_string()
-                            };
-                            tilted_photo(tilt, Some(image), id.into(), tk)
+                        .children(layers.stack(&fade_id, |image, id| {
+                            tilted_photo(tilt, Some(image), id, tk)
                         }))
                         .into_any_element();
                 }
@@ -437,14 +432,7 @@ impl FolderPreview {
                     .bg(tk.c(|t| t.hover.over(t.card)))
                     .shadow_sm()
                     .children(layers.into_iter().flat_map(|layers| {
-                        layers.stack(&fade_id, |image, micro| {
-                            let id = if micro {
-                                format!("micro-{img_id}")
-                            } else {
-                                img_id.to_string()
-                            };
-                            cover_image(image, b.side, 2., SharedString::from(id), tk)
-                        })
+                        layers.stack(&fade_id, |image, id| cover_image(image, b.side, 2., id, tk))
                     }))
                     .into_any_element()
             })
@@ -567,21 +555,29 @@ impl Layers {
         })
     }
 
-    /// The layers drawn by `draw(bitmap, is_micro)`: the micro one whole at
-    /// the bottom, the full one over it fading in from `fade_id`.
+    /// The layers drawn by `draw(bitmap, element_id)`: the micro one whole at
+    /// the bottom under `micro-{base_id}`, the full one over it under
+    /// `base_id`, fading in from it.
     fn stack(
         self,
-        fade_id: &ElementId,
-        draw: impl Fn(std::sync::Arc<RenderImage>, bool) -> AnyElement,
+        base_id: &ElementId,
+        draw: impl Fn(std::sync::Arc<RenderImage>, ElementId) -> AnyElement,
     ) -> Vec<AnyElement> {
         let faded = self.micro.is_some();
-        let micro = self.micro.map(|image| draw(image, true));
+        let micro = self.micro.map(|image| {
+            let id = ElementId::from(SharedString::from(format!("micro-{base_id}")));
+            draw(image, id)
+        });
         let full = self.full.map(|(image, since)| {
-            let el = div().absolute().top_0().left_0().child(draw(image, false));
+            let el = div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .child(draw(image, base_id.clone()));
             if faded {
                 crate::ui::motion::fade_in_after(
                     el,
-                    ElementId::from(SharedString::from(format!("fade-{fade_id}"))),
+                    ElementId::from(SharedString::from(format!("fade-{base_id}"))),
                     crate::ui::motion::THUMBNAIL_FADE,
                     since,
                     crate::domain::easing::ease,
@@ -602,13 +598,7 @@ impl Layers {
     ) -> AnyElement {
         let (side, radius) = (size.display as f32, crate::ui::settings::RADIUS_SM);
         let img_id: ElementId = img_id.into();
-        let micro_id = ElementId::from(SharedString::from(format!("micro-{img_id}")));
-        let layers = self.stack(&img_id, |image, micro| {
-            let id = if micro {
-                micro_id.clone()
-            } else {
-                img_id.clone()
-            };
+        let layers = self.stack(&img_id, |image, id| {
             cover_image(image, side, radius, id, tk)
         });
         div()
@@ -632,7 +622,7 @@ impl Layers {
 fn tilted_photo(
     tilt: folder_preview::Tilt,
     image: Option<std::sync::Arc<RenderImage>>,
-    id: SharedString,
+    id: impl Into<ElementId>,
     tk: &Tokens,
 ) -> AnyElement {
     let (extent, side) = (tilt.extent(), tilt.side as f32);

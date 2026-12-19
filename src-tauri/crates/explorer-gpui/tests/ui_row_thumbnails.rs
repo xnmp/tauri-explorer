@@ -262,11 +262,12 @@ fn expect_decoded(cx: &mut TestAppContext, fx: &Fixture, name: &str, rgb: [u8; 3
             && r.contains(&(b.origin + b.size.into() - Point::new(px(1.), px(1.)))),
         "{name}: inside its row: {b:?} in {r:?}"
     );
-    let ready = thumbs(cx, fx, name);
-    assert!(
-        ready.iter().any(|i| near_rgb(centre_rgb(i), rgb)),
-        "{name}: the decoded picture"
-    );
+    // The micro layer can show first; the decoded picture lands over it.
+    wait_for(cx, fx, &format!("{name}: the decoded picture"), |cx| {
+        thumbs(cx, fx, name)
+            .iter()
+            .any(|i| near_rgb(centre_rgb(i), rgb))
+    });
 }
 
 /// The first `n` rows from `names`: each `height` tall, laid out `pitch`

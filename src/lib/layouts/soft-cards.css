@@ -117,6 +117,14 @@
   padding-left: calc(var(--layout-gap) + var(--soft-cards-track-pad));
 }
 
+/* The strip's scroller clips vertically and is only as tall as the list, so
+   the list holds the track's top padding itself; a track overhanging it is
+   cut off (#2187). */
+:root [data-region="tab-list"] {
+  box-sizing: border-box;
+  padding-top: var(--soft-cards-track-pad);
+}
+
 :root [data-region="tab-list"]::before {
   content: "";
   position: absolute;

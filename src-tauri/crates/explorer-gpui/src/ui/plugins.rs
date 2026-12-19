@@ -516,6 +516,10 @@ fn activate_demo(r: &mut Registry<Handler>, owner: &str) {
                 Some((n.to_string(), [matchup, map][pick].to_string()))
             })
             .collect();
+        let lengths = names
+            .iter()
+            .filter_map(|n| Some((n.to_string(), recording(n)?.2)))
+            .collect();
         let _ = r.register(Contribution {
             key: format!("demo.recording-header:{key}"),
             owner: owner.into(),
@@ -525,6 +529,7 @@ fn activate_demo(r: &mut Registry<Handler>, owner: &str) {
                 fixed: Some(contributions::FixedCells {
                     extension: RECORDING_EXTENSION.into(),
                     cells,
+                    lengths,
                 }),
             },
             handler: Rc::new(|_, _, _| Ok(())),

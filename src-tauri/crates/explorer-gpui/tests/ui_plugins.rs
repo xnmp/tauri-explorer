@@ -528,7 +528,8 @@ fn shortcut_help_blocks_file_navigation_and_app_shortcuts_until_closed(cx: &mut 
 
 /// The demo's "Open Virtual Folder" lists its fixed tree in the active
 /// pane, and its Matchup and Map columns show the recordings' values for
-/// `.demorec` rows only; none is offered where no recording is listed.
+/// `.demorec` rows only (with the plugin's Length, `lengthSeconds`); none is
+/// offered where no recording is listed.
 #[gpui_kit::test]
 fn the_demo_opens_its_virtual_folder_with_recording_columns(cx: &mut TestAppContext) {
     let fx = notes(cx, Scripted::available());
@@ -564,8 +565,8 @@ fn the_demo_opens_its_virtual_folder_with_recording_columns(cx: &mut TestAppCont
     columns.sort();
     assert_eq!(columns, ["Map", "Matchup"]);
     for (row, cells) in [
-        ("final-game.demorec", ["PvZ", "Fighting Spirit"]),
-        ("practice.demorec", ["TvT", "Circuit Breaker"]),
+        ("final-game.demorec", ["PvZ", "Fighting Spirit", "12:14"]),
+        ("practice.demorec", ["TvT", "Circuit Breaker", "21:01"]),
     ] {
         let shown = fx.texts_in(cx, format!("entry-demo://{row}"));
         for cell in cells {
@@ -577,4 +578,8 @@ fn the_demo_opens_its_virtual_folder_with_recording_columns(cx: &mut TestAppCont
     }
     let plain = fx.texts_in(cx, "entry-demo://hello.txt");
     assert!(!plain.iter().any(|t| t == "PvZ" || t == "TvT"));
+    assert!(
+        !plain.iter().any(|t| t.contains(':') && t.len() <= 5),
+        "no Length for a file without one: {plain:?}"
+    );
 }

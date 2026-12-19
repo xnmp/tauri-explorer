@@ -2688,15 +2688,10 @@ impl WorkspaceView {
         let listing = AppState::spawn_blocking(cx, move || subfolder_names(&native_dir));
         cx.spawn(async move |this, cx| {
             let names = listing.await;
-            let base = if dir.ends_with('/') {
-                dir.clone()
-            } else {
-                format!("{dir}/")
-            };
             let suggestions: Vec<String> =
                 paths::filter_suggestions(names.iter().map(String::as_str), &prefix)
                     .into_iter()
-                    .map(|n| format!("{base}{n}"))
+                    .map(|n| paths::join(&dir, n))
                     .collect();
             this.update(cx, |this, cx| {
                 if this.address.is_some() && this.suggest_gen == gen {
@@ -2745,7 +2740,7 @@ impl WorkspaceView {
         let Some(pick) = self
             .suggestions
             .get(self.suggestion.unwrap_or(0))
-            .map(|s| format!("{s}/"))
+            .map(|s| paths::join(s, ""))
         else {
             return cx.propagate();
         };

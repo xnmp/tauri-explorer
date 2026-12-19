@@ -42,7 +42,7 @@ fn s(p: &Path) -> String {
 /// readme.txt, zeta.md}
 fn fixture(cx: &mut TestAppContext) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::create_dir_all(root.join("alpha")).unwrap();
     fs::write(root.join("alpha/one.txt"), "1").unwrap();
     fs::write(root.join("alpha/two.txt"), "2").unwrap();

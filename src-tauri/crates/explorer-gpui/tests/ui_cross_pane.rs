@@ -138,7 +138,7 @@ fn holds_focus(cx: &mut TestAppContext, fx: &Fixture, pane: &Entity<PaneView>) -
 /// clicked and photo1 Ctrl-clicked (A active), B at its vacation folder.
 fn fixture(cx: &mut TestAppContext, view: CommandId) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let pictures = root.join("Pictures");
     let vacation = pictures.join("vacation");
     fs::create_dir_all(&vacation).unwrap();
@@ -149,7 +149,7 @@ fn fixture(cx: &mut TestAppContext, view: CommandId) -> Fixture {
         fs::write(vacation.join(name), "x").unwrap();
     }
     let config_dir = tempfile::tempdir().unwrap();
-    let config = fs::canonicalize(config_dir.path()).unwrap();
+    let config = explorer_gpui::domain::wire::canonicalize(config_dir.path()).unwrap();
     let start = s(&pictures);
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(Some(config.join("gpui-state.json")));

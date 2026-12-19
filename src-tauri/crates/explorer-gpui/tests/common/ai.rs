@@ -297,7 +297,7 @@ pub fn fixture(
 ) -> Fixture {
     use gpui_kit::{px, size, AppContext as _, Bounds, Point, WindowBounds, WindowOptions};
     let dir = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     for f in files {
         std::fs::write(root.join(f), format!("contents of {f}")).unwrap();
     }

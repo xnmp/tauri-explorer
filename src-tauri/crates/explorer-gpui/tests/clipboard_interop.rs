@@ -63,7 +63,7 @@ fn files_cross_the_real_clipboard_both_ways_and_a_cut_is_leased_once() {
     assert!(std::env::var_os("DISPLAY").is_some(), "run under xvfb-run");
 
     let dir = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let ours = root.join("ours one.txt");
     let theirs = root.join("theirs.txt");
     std::fs::write(&ours, "o").unwrap();

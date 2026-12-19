@@ -41,7 +41,7 @@ fn s(p: &Path) -> String {
 /// root/{alpha/, beta/, notes.txt, zeta.md} in a 1000x700 window.
 fn fixture(cx: &mut TestAppContext) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::create_dir(root.join("alpha")).unwrap();
     fs::create_dir(root.join("beta")).unwrap();
     fs::write(root.join("notes.txt"), "notes").unwrap();

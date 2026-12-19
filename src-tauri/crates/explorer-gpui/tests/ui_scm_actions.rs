@@ -75,7 +75,7 @@ fn read(root: &Path, p: &str) -> String {
 /// edited, `logo.svg` and `notes.txt` untracked. Every edit changes the
 /// file's size (`tests/ui_git.rs` on the racy index).
 fn repo_in(dir: TempDir) -> (TempDir, PathBuf) {
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     // Repo-local: the app's own git CLI runs (rebase --continue) get no -c.
     git(&root, &["config", "user.name", "t"]);
@@ -628,7 +628,7 @@ fn a_tree_folder_ignores_its_directory(cx: &mut TestAppContext) {
 fn initialize_repository_makes_the_folder_a_repository(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let plain = tempfile::tempdir().unwrap();
-    let plain_root = fs::canonicalize(plain.path()).unwrap();
+    let plain_root = explorer_gpui::domain::wire::canonicalize(plain.path()).unwrap();
     fs::write(plain_root.join("a.txt"), "a\n").unwrap();
     navigate(cx, &fx, &plain_root);
     let texts = texts_in(cx, &fx, "scm-empty");
@@ -777,7 +777,7 @@ fn the_diff_belongs_to_the_pane_that_opened_it(cx: &mut TestAppContext) {
 /// lists nothing and selects nothing) has an unstaged edit.
 fn env_repo() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     fs::create_dir(root.join("cfg")).unwrap();
     fs::write(root.join("cfg/.env"), "KEY=committed\n").unwrap();
@@ -877,7 +877,9 @@ fn a_stale_hunk_never_applies_in_a_clone(cx: &mut TestAppContext) {
     use explorer_gpui::ui::preview::DiffRequest;
     let (dir_a, a) = env_repo();
     let parent = tempfile::tempdir().unwrap();
-    let b = fs::canonicalize(parent.path()).unwrap().join("clone");
+    let b = explorer_gpui::domain::wire::canonicalize(parent.path())
+        .unwrap()
+        .join("clone");
     git(parent.path(), &["clone", "-q", &s(&a), "clone"]);
     fs::write(b.join("cfg/.env"), "KEY=edited, keep me\n").unwrap();
     let fx = open(cx, dir_a, a.clone(), |_| {});

@@ -51,7 +51,7 @@ fn s(p: &Path) -> String {
 /// "another program" copies.
 fn fixture(cx: &mut TestAppContext) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    let base = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let root = base.join("root");
     fs::create_dir_all(root.join("alpha")).unwrap();
     fs::create_dir(root.join("beta")).unwrap();

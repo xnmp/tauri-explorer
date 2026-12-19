@@ -49,7 +49,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
 /// opens.
 fn fixture_with(cx: &mut TestAppContext, extra: impl FnOnce(&Path)) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::create_dir_all(root.join("alpha/inner")).unwrap();
     fs::write(root.join("alpha/inner/deep.txt"), "").unwrap();
     fs::write(root.join("alpha/one.txt"), "1").unwrap();
@@ -2106,7 +2106,9 @@ fn files_dragged_in_from_the_os_spring_a_folder_open(cx: &mut TestAppContext) {
     run(cx, &fx, CommandId::ViewDetails);
     let alpha = fx.root.join("alpha");
     let outside = tempfile::tempdir().unwrap();
-    let source = fs::canonicalize(outside.path()).unwrap().join("ext.txt");
+    let source = explorer_gpui::domain::wire::canonicalize(outside.path())
+        .unwrap()
+        .join("ext.txt");
     fs::write(&source, "ext").unwrap();
     let over = centre(cx, &fx, id("entry", &alpha));
     let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);

@@ -160,7 +160,7 @@ struct Served {
 /// over a folder holding `a.txt`, `b.txt` and `sub/`.
 fn serve(cx: &mut TestAppContext) -> Served {
     let dir = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     std::fs::create_dir(root.join("sub")).unwrap();
     for f in ["a.txt", "b.txt"] {
         std::fs::write(root.join(f), f).unwrap();

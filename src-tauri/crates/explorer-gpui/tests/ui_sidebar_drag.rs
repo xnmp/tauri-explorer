@@ -50,7 +50,7 @@ const BOOKMARKS: [&str; 3] = ["alpha", "beta", "gamma"];
 /// row.
 fn fixture(cx: &mut TestAppContext, sidebar_width: f32, zoom: f64) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     for d in ["Downloads", "alpha", "beta", "gamma", "delta", "recent"] {
         fs::create_dir(root.join(d)).unwrap();
     }
@@ -580,7 +580,9 @@ fn an_os_drag_of_our_folder_pins_and_another_apps_goes_into_a_bookmark(cx: &mut 
     assert!(delta.is_dir());
 
     let outside = tempfile::tempdir().unwrap();
-    let ext = fs::canonicalize(outside.path()).unwrap().join("ext");
+    let ext = explorer_gpui::domain::wire::canonicalize(outside.path())
+        .unwrap()
+        .join("ext");
     fs::create_dir(&ext).unwrap();
     enter(cx, header, vec![ext.clone()]);
     settle(cx, &fx);

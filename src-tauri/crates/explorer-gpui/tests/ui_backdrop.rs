@@ -52,7 +52,7 @@ fn fixture(
     settings: impl FnOnce(&mut Settings, &Path) + 'static,
 ) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::create_dir_all(root.join("files/Documents")).unwrap();
     halves(&root.join("wall.png"));
     let start = explorer_gpui::domain::wire::to_wire(&root.join("files"));
@@ -210,7 +210,7 @@ fn no_wallpaper_is_painted_when_none_is_set_or_it_is_cleared(cx: &mut TestAppCon
     assert!(wallpaper_sprite(cx, &fx).is_none());
     assert!(cx.update(|cx| fx.ws.read(cx).wallpaper_image(cx)).is_none());
 
-    let root = fs::canonicalize(fx.dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(fx.dir.path()).unwrap();
     cx.update(|cx| {
         cx.global_mut::<ui::app_state::AppState>()
             .settings

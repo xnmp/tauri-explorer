@@ -46,7 +46,7 @@ fn fixture(
     settings: impl FnOnce(&mut explorer_gpui::domain::settings::Settings),
 ) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     for d in ["Documents", "Pictures"] {
         fs::create_dir_all(root.join(d)).unwrap();
     }

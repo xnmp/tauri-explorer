@@ -84,7 +84,7 @@ fn fixture(
 ) -> Fixture {
     private_xdg_profile();
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::write(root.join("notes.txt"), "unchanged").unwrap();
     fs::create_dir(root.join("docs")).unwrap();
     let start = s(&root);

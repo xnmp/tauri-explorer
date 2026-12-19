@@ -57,7 +57,8 @@ fn try_enter() -> Result<(), String> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share")));
-    let temp = fs::canonicalize(std::env::temp_dir()).map_err(|e| e.to_string())?;
+    let temp = explorer_gpui::domain::wire::canonicalize(std::env::temp_dir())
+        .map_err(|e| e.to_string())?;
     sweep(&temp);
     let root = temp.join(format!("{PREFIX}{}", std::process::id()));
     // A reused pid's leftovers; a symlink is removed, not followed.
@@ -78,7 +79,8 @@ fn try_enter() -> Result<(), String> {
         fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         std::env::set_var(var, &dir);
     }
-    let data = fs::canonicalize(root.join("data")).map_err(|e| e.to_string())?;
+    let data =
+        explorer_gpui::domain::wire::canonicalize(root.join("data")).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
@@ -194,7 +196,7 @@ pub fn assert_trashed_privately(fixture: &Path) {
 #[cfg(unix)]
 fn mount_top(path: &Path) -> Option<PathBuf> {
     use std::os::unix::fs::MetadataExt as _;
-    let mut top = fs::canonicalize(path).ok()?;
+    let mut top = explorer_gpui::domain::wire::canonicalize(path).ok()?;
     let dev = fs::metadata(&top).ok()?.dev();
     while let Some(parent) = top.parent() {
         if fs::metadata(parent).ok()?.dev() != dev {

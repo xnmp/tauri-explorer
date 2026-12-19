@@ -1449,7 +1449,7 @@ mod tests {
     /// main: base, m1, merge(side); side: s1 off base.
     fn repo() -> (tempfile::TempDir, String) {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = crate::domain::wire::canonicalize(dir.path()).unwrap();
         git(&root, &["init", "-q", "-b", "main"]);
         commit(&root, "a.txt", "base");
         git(&root, &["branch", "side"]);
@@ -1632,7 +1632,7 @@ mod tests {
     #[test]
     fn paging_appends_gap_free_and_a_stale_cursor_asks_for_a_reload() {
         let dir = tempfile::tempdir().unwrap();
-        let p = fs::canonicalize(dir.path()).unwrap();
+        let p = crate::domain::wire::canonicalize(dir.path()).unwrap();
         git(&p, &["init", "-q", "-b", "main"]);
         // PAGE_SIZE + 5 commits, made cheaply with commit-tree.
         let tree = git(&p, &["write-tree"]);

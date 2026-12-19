@@ -37,7 +37,7 @@ struct Fixture {
 
 fn fixture(cx: &mut TestAppContext) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let state = AppState::new(None);
     {
         let _seed = SEED.lock().unwrap_or_else(|e| e.into_inner());
@@ -416,12 +416,12 @@ fn cross_volume_durable_move_retirement_and_edited_discard(cx: &mut TestAppConte
     use std::os::unix::fs::MetadataExt as _;
 
     let src_dir = tempfile::tempdir().unwrap();
-    let src_root = fs::canonicalize(src_dir.path()).unwrap();
+    let src_root = explorer_gpui::domain::wire::canonicalize(src_dir.path()).unwrap();
     let Ok(dst_dir) = tempfile::tempdir_in("/dev/shm") else {
         eprintln!("skipped: no /dev/shm");
         return;
     };
-    let dst_root = fs::canonicalize(dst_dir.path()).unwrap();
+    let dst_root = explorer_gpui::domain::wire::canonicalize(dst_dir.path()).unwrap();
     if fs::metadata(&src_root).unwrap().dev() == fs::metadata(&dst_root).unwrap().dev() {
         eprintln!("skipped: /dev/shm is on the same filesystem");
         return;

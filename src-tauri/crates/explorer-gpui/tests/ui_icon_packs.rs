@@ -69,7 +69,7 @@ fn fixture_in(
     setup: impl FnOnce(&Path),
 ) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    let base = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let root = base.join("files");
     let config = base.join("config");
     fs::create_dir_all(config.join("themes")).unwrap();

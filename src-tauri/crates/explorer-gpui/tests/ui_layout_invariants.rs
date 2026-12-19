@@ -343,7 +343,7 @@ fn fixture(cx: &mut TestAppContext, dual: bool, preview: bool) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     // Two levels down, so Miller's ancestor columns list the fixture,
     // not the system's temp folder.
-    let root = fs::canonicalize(dir.path())
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path())
         .unwrap()
         .join("home")
         .join("me");

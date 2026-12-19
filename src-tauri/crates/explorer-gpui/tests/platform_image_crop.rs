@@ -39,7 +39,7 @@ fn fx() -> Fx {
 
 impl Fx {
     fn root(&self) -> PathBuf {
-        fs::canonicalize(self.dir.path()).unwrap()
+        explorer_gpui::domain::wire::canonicalize(self.dir.path()).unwrap()
     }
 
     /// Copies fixture `from` into the temp dir as `name`.

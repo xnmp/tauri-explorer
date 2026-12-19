@@ -58,7 +58,7 @@ fn mp4(ms: u32) -> Vec<u8> {
 /// `saved` is the store document the app starts from (a relaunch).
 fn fixture(cx: &mut TestAppContext, saved: impl FnOnce(&Path) -> Option<String>) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    let base = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let docs = base.join("Documents");
     fs::create_dir_all(docs.join("project")).unwrap();
     for (i, (name, kb)) in [

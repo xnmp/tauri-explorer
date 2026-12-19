@@ -17,7 +17,7 @@ const CLIENT: u64 = 1;
 #[test]
 fn a_folder_copy_advances_the_job_before_it_completes() {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let source = root.join("folder");
     let destination = root.join("destination");
     fs::create_dir_all(source.join("nested")).unwrap();

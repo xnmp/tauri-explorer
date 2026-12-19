@@ -57,7 +57,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 /// changes the file's size (see `tests/ui_git.rs` on the racy index).
 fn repo() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     fs::create_dir_all(root.join("src/components")).unwrap();
     for (p, c) in [
@@ -1103,7 +1103,7 @@ fn a_long_change_list_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
 /// A repository with `n` untracked files `f0000.txt`... at its root.
 fn untracked_fixture(cx: &mut TestAppContext, n: usize) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     fs::write(root.join("README.md"), "readme\n").unwrap();
     git(&root, &["add", "-A"]);

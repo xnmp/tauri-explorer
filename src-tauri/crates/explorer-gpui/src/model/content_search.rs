@@ -148,7 +148,7 @@ mod tests {
 
     fn fixture() -> (tempfile::TempDir, String) {
         let d = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(d.path()).unwrap();
+        let root = crate::domain::wire::canonicalize(d.path()).unwrap();
         fs::create_dir(root.join("project")).unwrap();
         fs::write(
             root.join("project/index.ts"),

@@ -36,7 +36,7 @@ impl Root {
 /// `/home/user` of the mock backend: files, folders and a package.
 fn app(cx: &mut TestAppContext) -> Root {
     let dir = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     for d in ["Documents", "Downloads"] {
         std::fs::create_dir_all(root.join(d)).unwrap();
     }
@@ -1029,7 +1029,7 @@ fn a_drop_from_another_app_changes_nothing_in_a_picker(cx: &mut TestAppContext) 
     use gpui_kit::{ExternalPaths, FileDropEvent};
     let home = app(cx);
     let outside = tempfile::tempdir().unwrap();
-    let file = std::fs::canonicalize(outside.path())
+    let file = explorer_gpui::domain::wire::canonicalize(outside.path())
         .unwrap()
         .join("ext.txt");
     std::fs::write(&file, "x").unwrap();

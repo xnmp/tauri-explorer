@@ -52,7 +52,7 @@ fn wire(p: &std::path::Path) -> String {
 /// Pictures, my-project/src/index.ts, Music}.
 fn fixture(cx: &mut TestAppContext, width: f32) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     for f in FOLDERS {
         fs::create_dir_all(root.join(f)).unwrap();
     }

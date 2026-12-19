@@ -63,7 +63,7 @@ fn fixture(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -> Fix
     private_cache();
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    let base = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let root = base.join("Pictures");
     let config = base.join("config");
     fs::create_dir_all(root.join("vacation")).unwrap();

@@ -48,7 +48,7 @@ fn git(dir: &Path, args: &[&str]) {
 /// A repository whose remotes are `(name, url)`; `sub` is the folder shown.
 fn open(cx: &mut TestAppContext, remotes: &[(&str, &str)], init: bool) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root: PathBuf = fs::canonicalize(dir.path()).unwrap();
+    let root: PathBuf = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let shown = root.join("sub");
     fs::create_dir(&shown).unwrap();
     fs::write(shown.join("x.txt"), "x").unwrap();

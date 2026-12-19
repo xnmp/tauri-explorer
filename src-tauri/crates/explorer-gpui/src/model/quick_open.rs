@@ -452,7 +452,7 @@ mod tests {
     }
 
     fn root(d: &tempfile::TempDir) -> String {
-        crate::domain::wire::to_wire(&fs::canonicalize(d.path()).unwrap())
+        crate::domain::wire::to_wire(&crate::domain::wire::canonicalize(d.path()).unwrap())
     }
 
     /// Runs a search to its final snapshot, within 10 s.

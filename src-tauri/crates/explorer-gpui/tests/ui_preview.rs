@@ -53,7 +53,7 @@ fn fixture_with(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) 
     // Image renditions are made on the platform runtime, in real time.
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::create_dir_all(root.join("docs/inner")).unwrap();
     fs::write(root.join("docs/inner/a.txt"), "a").unwrap();
     fs::write(root.join("docs/inner/b.txt"), "b").unwrap();

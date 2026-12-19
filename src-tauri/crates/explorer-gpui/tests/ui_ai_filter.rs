@@ -39,7 +39,7 @@ const FILES: [&str; 5] = [
 
 fn fixture(cx: &mut TestAppContext, ai: Scripted) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     for f in FILES {
         fs::write(root.join(f), "x").unwrap();
     }

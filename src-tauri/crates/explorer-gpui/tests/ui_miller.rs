@@ -50,7 +50,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
 
 fn fixture_with(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     for d in [
         "a/b/c",
         "a/b/empty",

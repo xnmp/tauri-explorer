@@ -59,7 +59,7 @@ fn fixture_at(
     configure: impl FnOnce(&mut AppState),
 ) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::create_dir(root.join("alpha")).unwrap();
     fs::create_dir(root.join("beta")).unwrap();
     fs::write(root.join("notes.txt"), "notes").unwrap();
@@ -2353,7 +2353,7 @@ fn quick_open_alt_d_shows_the_score_breakdown(cx: &mut TestAppContext) {
 fn quick_open_matches_history_now_and_walks_after_the_debounce(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let elsewhere = tempfile::tempdir().unwrap();
-    let wallpaper = fs::canonicalize(elsewhere.path())
+    let wallpaper = explorer_gpui::domain::wire::canonicalize(elsewhere.path())
         .unwrap()
         .join("Wallpaper");
     fs::create_dir(&wallpaper).unwrap();
@@ -4197,7 +4197,9 @@ fn quick_open_keeps_the_highlight_when_results_land(cx: &mut TestAppContext) {
 fn a_drop_from_another_application_copies(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let outside = tempfile::tempdir().unwrap();
-    let source = fs::canonicalize(outside.path()).unwrap().join("ext.txt");
+    let source = explorer_gpui::domain::wire::canonicalize(outside.path())
+        .unwrap()
+        .join("ext.txt");
     fs::write(&source, "ext").unwrap();
     let pane_bounds = find_bounds(cx, &fx, "pane-1");
     let position = point(pane_bounds.center().x, pane_bounds.bottom() - px(20.));
@@ -8679,7 +8681,7 @@ fn a_scroll_during_the_split_glide_puts_entries_in_their_places(cx: &mut TestApp
 #[gpui_kit::test]
 fn quick_open_walks_from_the_panes_folder_not_home(cx: &mut TestAppContext) {
     let elsewhere = tempfile::tempdir().unwrap();
-    let home = s(&fs::canonicalize(elsewhere.path()).unwrap());
+    let home = s(&explorer_gpui::domain::wire::canonicalize(elsewhere.path()).unwrap());
     let fx = fixture_with(cx, move |state| state.home = home);
     cx.executor().allow_parking();
     fs::create_dir_all(fx.root.join("alpha/deep")).unwrap();

@@ -89,7 +89,7 @@ fn s(p: &Path) -> String {
 fn fixture(cx: &mut TestAppContext) -> Fixture {
     let serial = take_the_trash();
     let dir = tempfile::Builder::new().prefix("files").tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::create_dir(root.join("alpha")).unwrap();
     fs::write(root.join("alpha/inner.txt"), "inner").unwrap();
     fs::write(root.join("notes.txt"), "notes").unwrap();

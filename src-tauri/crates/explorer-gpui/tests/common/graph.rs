@@ -96,7 +96,7 @@ pub fn ref_exists(root: &Path, name: &str) -> bool {
 /// `<tmp>/other`.
 pub fn repo_with_origin() -> (TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    let base = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let root = base.join("work");
     fs::create_dir(&root).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);

@@ -83,7 +83,7 @@ struct Fixture {
 
 fn fixture(cx: &mut TestAppContext, opts: Options) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::write(root.join("notes.txt"), "notes").unwrap();
     let start = explorer_gpui::domain::wire::to_wire(&root);
 

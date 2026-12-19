@@ -231,7 +231,7 @@ L:1974-ci-selection-inert-changes	lesson	#1974 — CI ran everything for inert c
 L:1980-readme-portal-contract	lesson	#1980 — README simplification broke the portal documentation contract	doc test pinned README content	README,docs,test,portal	N/A-INFRA	-	-	other
 L:1983-pane-click-reveal-scroll	lesson	#1983 — clicking a pane scrolled an overflowing workspace	activation reveal scrolled workspace on click	click,pane,scroll,jump,reveal	N/A-WEBVIEW	-	-	tabs-panes
 L:1986-settings-write-before-load	lesson	#1986 — a settings write before settings.json loaded replaced it with defaults	early write overwrote file with defaults	settings,reset,defaults,theme lost	RULE	HONOURED-TESTED	-	settings
-L:1995-portal-login-deadlock	lesson	Portal backend must own its name before GTK starts	GTK startup portal call deadlocks xdg-desktop-portal	login,stall,portal,timeout,deadlock	RULE	UNCLEAR	-	linux-desktop-integration
+L:1995-portal-login-deadlock	lesson	Portal backend must own its name before GTK starts	GTK startup portal call deadlocks xdg-desktop-portal	login,stall,portal,timeout,deadlock	RULE	HONOURED-TESTED	-	linux-desktop-integration
 L:1996-user-themes-as-stylesheet	lesson	#1996 — user themes vanished when one IPC load failed	themes loaded via swallowed IPC failure	theme,missing,fallback light,user theme	RULE	HONOURED-TESTED	-	themes-zoom
 L:2005-split-panes-shrink-to-fit	lesson	#2005 — Split panes shrink to fit; the workspace never scrolls	pane minima forced container overflow scroll	split,scrollbar,cramped,panes,shadow	RULE	HONOURED-TESTED	-	tabs-panes
 L:2010-fullscreen-video-double-click	lesson	#2010 — Double-clicking a fullscreen video leaves fullscreen	dblclick sequence-start fullscreen state	video,fullscreen,double click,exit	RULE	HONOURED-TESTED	-	preview
@@ -641,7 +641,7 @@ C:008ad2e29	commit	fix(dnd): restore Linux file drag on WebKitGTK 2.54.4+ and re
 C:547c951a4	commit	fix: double-clicking a fullscreen video leaves fullscreen (#2010) (#2013)	dblclick sequence-start fullscreen state	video,fullscreen,double click,exit	RULE	HONOURED-TESTED	-	preview
 C:4bacb5aa2	commit	fix: preview containment checks the file-list floor #2005 defines (#2011) (#2012)	e2e assertion vs soft pane minima on WebKit	flaky,webkit,narrow window,containment	N/A-WEBVIEW	-	-	tabs-panes
 C:4c7370e92	commit	fix: split panes shrink to fit; the workspace never scrolls (#2005) (#2006)	pane minima forced container overflow scroll	split,scrollbar,cramped,panes,shadow	RULE	HONOURED-TESTED	-	tabs-panes
-C:03c98b5ed	commit	fix: portal-login-deadlock — own the FileChooser bus name before GTK starts (#1995) (#1997)	GTK startup portal call deadlocks xdg-desktop-portal	login,stall,portal,timeout,deadlock	RULE	UNCLEAR	-	linux-desktop-integration
+C:03c98b5ed	commit	fix: portal-login-deadlock — own the FileChooser bus name before GTK starts (#1995) (#1997)	GTK startup portal call deadlocks xdg-desktop-portal	login,stall,portal,timeout,deadlock	RULE	HONOURED-TESTED	-	linux-desktop-integration
 C:d52cb1cd5	commit	fix: user-theme-stylesheet — serve user themes as a stylesheet instead of a one-shot IPC load (#1996) (#1998)	themes loaded via swallowed IPC failure	theme,missing,fallback light,user theme	RULE	HONOURED-TESTED	-	themes-zoom
 C:f60830685	commit	fix: user-theme-lost-on-reinstall — settings writes before settings.json loads no longer overwrite it (#1986) 	early write overwrote file with defaults	settings,reset,defaults,theme lost	RULE	HONOURED-TESTED	-	settings
 C:e3b736a5e	commit	fix: clicking a pane no longer scrolls an overflowing workspace (#1983) (#1984)	activation reveal scrolled workspace on click	click,pane,scroll,jump,reveal	N/A-WEBVIEW	-	-	tabs-panes
@@ -1123,9 +1123,9 @@ C:4820bb9fa	commit	fix: hide MS Office temp files (~$) by default	hidden-name ru
 C:8b8cb3cd5	commit	fix: details view name overflow + custom word-nav in rename input	filename-aware Ctrl+Arrow word boundaries	rename, ctrl+arrow, word boundary, underscore	RULE	HONOURED-TESTED	-	file-ops
 C:3c79d53b5	commit	fix filename overflow in details view	CSS ellipsis on name column	filename overflow, details, ellipsis	N/A-WEBVIEW	-	-	file-list-views
 C:781670d86	commit	fix: suppress drop-target highlight when dragging to same folder	no highlight if all sources already in target	drop highlight, same folder, no-op	RULE	HONOURED-TESTED	ui_workspace::the_drop_tint_holds_over_a_folder_and_skips_a_no_op_drop	dnd
-C:de435b529	commit	fix(windows): UNC paths now drag through the plugin	native drag plugin accepts UNC	UNC, drag, plugin, windows	RULE	HONOURED-UNTESTED-PLATFORM	-	wsl-windows-paths
+C:de435b529	commit	fix(windows): UNC paths now drag through the plugin	native drag plugin accepts UNC	UNC, drag, plugin, windows	RULE	HONOURED-TESTED	-	wsl-windows-paths
 C:bbfb9c5db	commit	fix(windows): bookmark dragover advertises a valid dropEffect	HTML5 dropEffect on dragover	bookmark, dragover, dropEffect	N/A-WEBVIEW	-	-	dnd
-C:00579f8f7	commit	fix(windows): engage native OLE drag and avoid UNC-path panics	vendored drag crate fixes OLE and UNC panic	OLE drag, UNC, panic, windows	RULE	HONOURED-UNTESTED-PLATFORM	-	wsl-windows-paths
+C:00579f8f7	commit	fix(windows): engage native OLE drag and avoid UNC-path panics	vendored drag crate fixes OLE and UNC panic	OLE drag, UNC, panic, windows	RULE	HONOURED-TESTED	-	wsl-windows-paths
 C:834237fa4	commit	fix: handle UNC paths in breadcrumb/parent-path navigation	parent/breadcrumb logic understands UNC roots	UNC, breadcrumb, parent path, up	RULE	HONOURED-TESTED	explorer_gpui::domain::paths::tests::windows_parents_stop_at_the_drive_or_share_root	wsl-windows-paths
 C:c9f49b9ee	commit	fix: handle UNC paths in breadcrumb/parent-path navigation	duplicate commit of 834237fa4	UNC, breadcrumb, parent path	DUP	-	-	wsl-windows-paths
 C:26bf1956a	commit	fix: regenerate Windows ICO with multi-resolution PNG sub-frames	icon asset generation	icon, ico, taskbar	N/A-INFRA	-	-	other

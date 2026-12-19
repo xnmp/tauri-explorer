@@ -1031,11 +1031,11 @@ Scar rows (16):
 | `L:1660-udisks-auth-message` | SHARED (batch NP1) | linux-desktop-integration | #1660 — "can't mount external hdd": UDisks `NotAuthorizedCanObtain` |
 | `L:1731-macos-wallpaper-all-spaces` | SHARED (batch NP1) | macos | #1731 — Set as Wallpaper on macOS 26 (Tahoe) displays and Spaces |
 | `L:1733-macos-vibrancy-material` | HONOURED-UNTESTED-PLATFORM (batch NP1) | macos | macOS vibrancy: material, every window, and a theme tint (#1733) |
-| `L:1995-portal-login-deadlock` | UNCLEAR (batch NP1: no deterministic test seam) | linux-desktop-integration | Portal backend must own its name before GTK starts |
+| `L:1995-portal-login-deadlock` | HONOURED-TESTED (batch SCAR4: `tests/portal.rs::the_name_is_owned_while_the_portal_frontend_is_still_starting`, revert-checked) | linux-desktop-integration | Portal backend must own its name before GTK starts |
 | `L:677-linux-unmounted-volumes` | SHARED (batch NP1) | linux-desktop-integration | Linux removable volumes before mounting (#677) |
 | `L:888-linux-volume-dbus-subscription` | SHARED (batch NP1) | linux-desktop-integration | Subscribe to UDisks2 once; do not reconnect per poll (#888) |
 | `A:093` | SHARED (batch NP1) | linux-desktop-integration | fix/hyprpaper-fill-mode: Hyprpaper Wallpaper Fit Mode |
-| `C:03c98b5ed` | UNCLEAR (batch NP1: no deterministic test seam) | linux-desktop-integration | fix: portal-login-deadlock — own the FileChooser bus name before GTK starts (#1995) (#1997) |
+| `C:03c98b5ed` | HONOURED-TESTED (batch SCAR4: as `L:1995-portal-login-deadlock`) | linux-desktop-integration | fix: portal-login-deadlock — own the FileChooser bus name before GTK starts (#1995) (#1997) |
 | `C:9274a0284` | SHARED (batch NP1) | linux-desktop-integration | fix: explain UDisks polkit refusals when mounting a drive (#1660) (#1822) |
 | `C:3abf67bda` | SHARED (batch NP1) | macos | fix: re-land Set as Wallpaper on macOS 26 displays and Spaces (#1731) (#1782) |
 | `C:2b6288874` | SHARED (batch NP1) | macos | fix: Set as Wallpaper reaches macOS 26 displays and Spaces (#1731) (#1745) |
@@ -1077,8 +1077,8 @@ Scar rows (27):
 | `C:11ce212e4` | HONOURED-TESTED (batch NP1) | wsl-windows-paths | fix(windows): manual hide failed due to mixed path separators |
 | `C:51b75c1af` | HONOURED-UNTESTED-PLATFORM (batch NP1) | wsl-windows-paths | fix(windows dnd): separator-agnostic path equality for no-op drops |
 | `C:03cea04e8` | HONOURED-TESTED (batch WP) | wsl-windows-paths | fix(windows): resolve deferred Windows issues + marquee zoom offset |
-| `C:de435b529` | HONOURED-UNTESTED-PLATFORM | wsl-windows-paths | fix(windows): UNC paths now drag through the plugin |
-| `C:00579f8f7` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): engage native OLE drag and avoid UNC-path panics |
+| `C:de435b529` | HONOURED-TESTED (batch SCAR4: `outbound_drag::tests::*` under Wine, revert-checked; live `DoDragDrop` still needs Windows) | wsl-windows-paths | fix(windows): UNC paths now drag through the plugin |
+| `C:00579f8f7` | HONOURED-TESTED (batch SCAR4: as `C:de435b529`) | wsl-windows-paths | fix(windows): engage native OLE drag and avoid UNC-path panics |
 | `C:834237fa4` | HONOURED-TESTED (batch WP) | wsl-windows-paths | fix: handle UNC paths in breadcrumb/parent-path navigation |
 | `C:51d4a6e47` | HONOURED-TESTED (batch WP) | wsl-windows-paths | fix: normalize bare drive letters in address bar (#33) |
 | `C:84ae52ca6` | HONOURED-TESTED (batch WP) | wsl-windows-paths | fix: show home icon and resolve "Root" button on Windows paths |

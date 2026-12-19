@@ -1057,7 +1057,7 @@ impl PaneView {
             .children(guides)
             .children(rows)
             .child(scrollbar::vertical(
-                SharedString::from(format!("list-card-vbar-{}", card.path)),
+                SharedString::from(format!("card-vbar-{}", card.path)),
                 &ModelScroll {
                     top: self.card_cell(&card.path),
                     content: content as f32 * slot,

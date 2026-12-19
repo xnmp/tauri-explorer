@@ -71,7 +71,7 @@ fn links_source() -> String {
 
 /// Two lines of text at known places, 100px in from the page's edge.
 fn text_source() -> String {
-    "<!doctype html><html><body style=\"margin:0;font:20px sans-serif\"><p style=\"margin:0;padding-left:100px\">Alpha beta gamma delta</p><p style=\"margin:0;padding-left:100px\">Second line of the page</p></body></html>".into()
+    "<!doctype html><html><body style=\"margin:0;font:20px sans-serif\"><p style=\"margin:0;padding-left:100px\">Alpha beta gamma delta</p><p style=\"margin:0;padding-left:100px\">Second line of the page, which runs on well past the drag</p></body></html>".into()
 }
 
 struct Fixture {
@@ -1235,10 +1235,11 @@ fn dragging_over_text_selects_it_and_copy_takes_it(cx: &mut TestAppContext) {
     assert_eq!(preview(cx, &fx, |p| p.html_selected_text()), None);
     let before = preview(cx, &fx, |p| p.html_pixel(150., 10.));
 
-    // From the first line's start to the second line's middle.
+    // From the first line's start to about ten letters into the second,
+    // far short of its end in any sans-serif face.
     let (from, to) = (
         page_point(cx, &fx, 104., 10.),
-        page_point(cx, &fx, 330., 34.),
+        page_point(cx, &fx, 210., 34.),
     );
     common::drag(cx, fx.handle, from, to);
     settle(cx, &fx);
@@ -1246,7 +1247,7 @@ fn dragging_over_text_selects_it_and_copy_takes_it(cx: &mut TestAppContext) {
     assert!(
         text.starts_with("Alpha beta gamma delta")
             && text.contains("Second")
-            && !text.contains("page"),
+            && !text.contains("runs"),
         "{text:?}"
     );
     assert_ne!(
@@ -1254,7 +1255,7 @@ fn dragging_over_text_selects_it_and_copy_takes_it(cx: &mut TestAppContext) {
         before,
         "the highlight is drawn under the selected text"
     );
-    keys(cx, &fx, "ctrl-c");
+    keys(cx, &fx, &common::field_chord("ctrl-c"));
     assert_eq!(
         cx.read_from_clipboard().and_then(|c| c.text()),
         Some(text),

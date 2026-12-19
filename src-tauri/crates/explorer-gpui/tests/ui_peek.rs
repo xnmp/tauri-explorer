@@ -609,7 +609,7 @@ fn a_list_card_keeps_a_bar_gutter_and_its_thumb_scrolls_the_rows(cx: &mut TestAp
         }
     }
     let card = bounds(cx, &fx, id("list-card", &big));
-    assert!(find(cx, &fx, id("list-card-vbar", &big)).is_some());
+    assert!(find(cx, &fx, id("card-vbar", &big)).is_some());
     let last = id("entry", &big.join("f09.txt"));
     assert!(
         find(cx, &fx, last.clone()).is_none_or(|b| b.bottom() > card.bottom()),

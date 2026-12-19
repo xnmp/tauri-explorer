@@ -533,6 +533,67 @@ fn a_folder_with_images_shows_its_photos_at_large(cx: &mut TestAppContext) {
     });
 }
 
+/// AUD-7c, `FolderThumbnail.svelte` over `ThumbnailImage.svelte`: each
+/// folder-preview photo, the turned back one too, draws its pixelated micro
+/// thumbnail first and the full one fades in over it, so no photo is a
+/// blank box; the micro layer is gone once the fade ends.
+#[gpui_kit::test]
+fn folder_photos_fade_in_over_their_micro_layer(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    set_size(cx, &fx, ThumbnailSize::Large);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    let folder = path(&fx, "vacation");
+    let layer = |cx: &mut TestAppContext, i: usize, micro: bool| {
+        let prefix = if micro { "micro-" } else { "" };
+        find(
+            cx,
+            &fx,
+            id(format!("{prefix}thumb-img-folder-{folder}-{i}")),
+        )
+        .is_some()
+    };
+    // Per frame, per photo: (micro drawn, full drawn).
+    let mut seen: Vec<[(bool, bool); 2]> = Vec::new();
+    for _ in 0..2000 {
+        cx.executor().advance_clock(Duration::from_millis(8));
+        cx.run_until_parked();
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.simulate_next_frame(cx);
+            w.render_frame(cx)
+        })
+        .unwrap();
+        let frame = [0, 1].map(|i| (layer(cx, i, true), layer(cx, i, false)));
+        if frame.iter().any(|p| p.0 || p.1) {
+            seen.push(frame);
+        }
+        if frame.iter().all(|p| p.1) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for i in 0..2 {
+        let photo: Vec<(bool, bool)> = seen.iter().map(|f| f[i]).collect();
+        let landed = photo
+            .iter()
+            .position(|p| p.1)
+            .expect("the full photo lands");
+        assert!(
+            photo[landed..].first() == Some(&(true, true)),
+            "photo {i}: the full one fades in over its micro layer: {photo:?}"
+        );
+        assert!(
+            photo[..landed].iter().all(|p| p.0 && !p.1),
+            "photo {i}: never a blank box before it: {photo:?}"
+        );
+    }
+    cx.executor().advance_clock(Duration::from_millis(300));
+    settle(cx, &fx);
+    for i in 0..2 {
+        assert!(layer(cx, i, false), "photo {i}: the full image stays");
+        assert!(!layer(cx, i, true), "photo {i}: the micro layer is gone");
+    }
+}
+
 /// `.back-photo.left`'s and `.right`'s `rotate(-6deg)` and `rotate(6deg)`
 /// (RM-15): a folder with three images fans its back pair, each turned
 /// about its box's centre with clear, antialiased corners, painted over

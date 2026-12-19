@@ -244,13 +244,27 @@ pub enum ThumbForm {
     /// A folder preview's back photo, drawn turned
     /// (`domain::folder_preview::Tilt`).
     Tilted(crate::domain::folder_preview::Tilt),
+    /// The micro thumbnail of a back photo, pixelated and then turned the
+    /// same way.
+    TiltedMicro(crate::domain::folder_preview::Tilt),
+}
+
+impl ThumbForm {
+    /// Loaded from the micro thumbnail, in the micro pool.
+    pub fn is_micro(self) -> bool {
+        matches!(self, Self::Micro | Self::TiltedMicro(_))
+    }
 }
 
 impl ThumbKey {
-    /// The same file's micro thumbnail.
+    /// The same file's micro thumbnail, turned as this one is.
     pub fn micro(&self) -> Self {
+        let form = match self.form {
+            ThumbForm::Tilted(t) | ThumbForm::TiltedMicro(t) => ThumbForm::TiltedMicro(t),
+            ThumbForm::Full | ThumbForm::Micro => ThumbForm::Micro,
+        };
         Self {
-            form: ThumbForm::Micro,
+            form,
             ..self.clone()
         }
     }
@@ -383,9 +397,10 @@ impl<T: Clone, V: Eq + Hash> ThumbCache<T, V> {
 
     /// `key`'s pool and its limit: micro loads, or the rest.
     fn pool(key: &ThumbKey) -> (usize, usize) {
-        match key.form {
-            ThumbForm::Micro => (1, CONCURRENT_MICRO_LOADS),
-            _ => (0, CONCURRENT_LOADS),
+        if key.form.is_micro() {
+            (1, CONCURRENT_MICRO_LOADS)
+        } else {
+            (0, CONCURRENT_LOADS)
         }
     }
 
@@ -476,7 +491,7 @@ impl<T: Clone, V: Eq + Hash> ThumbCache<T, V> {
         self.slots
             .iter()
             .filter_map(|(k, s)| match s {
-                Slot::Ready(v) if k.path == path && k.form != ThumbForm::Micro => Some((k, v)),
+                Slot::Ready(v) if k.path == path && !k.form.is_micro() => Some((k, v)),
                 _ => None,
             })
             .collect()

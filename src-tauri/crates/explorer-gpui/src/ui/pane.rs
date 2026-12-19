@@ -4248,7 +4248,7 @@ impl PaneView {
                         image_resolution::Lookup::Pending => None,
                     }
                 }
-                MetaField::Length => None,
+                MetaField::Length => AppState::get(cx).plugins.registry.plugin_length(&name),
                 MetaField::Opened => {
                     crate::ui::opened::last_opened(&key.path, viewer, cx).map(|ms| ms as f64)
                 }
@@ -4264,8 +4264,15 @@ impl PaneView {
     /// The Length cell's text: a video's playback length once probed
     /// (`formatMediaDuration`), else empty.
     fn length_of(&self, pos: usize, texts: &RowTexts, cx: &mut Context<Self>) -> String {
-        if texts.is_dir || !crate::domain::media_length::eligible(&texts.name) {
+        if texts.is_dir {
             return String::new();
+        }
+        if !crate::domain::media_length::eligible(&texts.name) {
+            let own = AppState::get(cx)
+                .plugins
+                .registry
+                .plugin_length(&texts.name);
+            return crate::domain::media_length::format(own);
         }
         let Some(row) = self.state.row(pos) else {
             return String::new();

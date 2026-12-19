@@ -165,6 +165,9 @@ pub enum Kind {
 pub struct FixedCells {
     pub extension: String,
     pub cells: Vec<(String, String)>,
+    /// Playback length in seconds by file name (`lengthSeconds`), which the
+    /// Length column shows for files the platform cannot probe.
+    pub lengths: Vec<(String, u32)>,
 }
 
 impl FixedCells {
@@ -178,6 +181,13 @@ impl FixedCells {
             .iter()
             .find(|(n, _)| n == name)
             .map(|(_, v)| v.as_str())
+    }
+
+    pub fn length(&self, name: &str) -> Option<f64> {
+        self.lengths
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, s)| f64::from(*s))
     }
 }
 
@@ -416,6 +426,15 @@ impl<H: Clone> Registry<H> {
 
     pub fn columns(&self) -> Vec<&Contribution<H>> {
         self.sorted(|k| matches!(k, Kind::Column { .. }))
+    }
+
+    /// A plugin's own playback length for `name` (`lengthSeconds`), from the
+    /// first column that states one.
+    pub fn plugin_length(&self, name: &str) -> Option<f64> {
+        self.columns().into_iter().find_map(|c| match &c.kind {
+            Kind::Column { fixed: Some(f), .. } => f.length(name),
+            _ => None,
+        })
     }
 
     /// The column menu's plugin actions, each with whether it is enabled.

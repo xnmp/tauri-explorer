@@ -463,7 +463,6 @@ pub struct OptInSection {
     pub kind: DiagnosticKind,
     pub label: &'static str,
     pub toggle: &'static str,
-    pub hint: &'static str,
 }
 
 pub fn opt_in_sections() -> [OptInSection; 2] {
@@ -472,13 +471,11 @@ pub fn opt_in_sections() -> [OptInSection; 2] {
             kind: DiagnosticKind::RecentErrors,
             label: "Recent errors",
             toggle: "Include recent errors",
-            hint: "Warning and error lines from this session and the previous one, as Tauri Explorer logged them. Your home folder is shown as ~, but lines can still mention other folder or file names; they will be public in the issue.",
         },
         OptInSection {
             kind: DiagnosticKind::RecentActions,
             label: "Recent actions",
             toggle: "Include my recent actions",
-            hint: "The last commands, view changes and navigation steps of this session, by name only. No folder paths, file names or typed text are recorded.",
         },
     ]
 }

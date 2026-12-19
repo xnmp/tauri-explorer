@@ -240,6 +240,37 @@ fn linux_volume_sidebar_discovers_mounts_reports_errors_and_removes_volumes(
     assert!(visible.iter().any(|t| t == "Google Drive"));
 }
 
+/// #2206: the shared discovery drops an rclone remote named after the
+/// service ("gdrive") from `Drive::detail`, and keeps one that tells accounts
+/// apart ("work"). The sidebar draws exactly that detail beside the name, so
+/// "gdrive" no longer repeats "Google Drive" and "work" still shows.
+#[gpui_kit::test]
+fn google_drive_row_shows_only_an_account_distinguishing_detail(cx: &mut TestAppContext) {
+    let fx = fixture(cx, (1200., 800.), vec![]);
+    let wire = explorer_gpui::domain::wire::to_wire(&fx.gdrive_mount);
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().drives.push(cloud_gdrive(&wire));
+        cx.refresh_windows();
+    });
+    settle(cx, &fx);
+    let visible = texts(cx, &fx);
+    assert!(visible.iter().any(|t| t == "Google Drive"));
+    assert!(
+        !visible.iter().any(|t| t == "gdrive"),
+        "no detail repeats the name: {visible:?}"
+    );
+
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().drives[0].detail = Some("work".into());
+        cx.refresh_windows();
+    });
+    settle(cx, &fx);
+    assert!(
+        texts(cx, &fx).iter().any(|t| t == "work"),
+        "an account-distinguishing remote name stays"
+    );
+}
+
 /// #1660 (`L:1660-udisks-auth-message`): the long polkit-missing error toast
 /// wraps cleanly inside the viewport so the `udisksctl` remedy is never clipped.
 #[gpui_kit::test]

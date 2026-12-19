@@ -1126,7 +1126,7 @@ impl ReportView {
         kind: DiagnosticKind,
         id: &'static str,
         toggle: AnyElement,
-        hint_text: String,
+        hint_text: Option<String>,
         preview: String,
         tk: &Tokens,
         cx: &mut Context<Self>,
@@ -1139,7 +1139,7 @@ impl ReportView {
             .flex_col()
             .gap(tk.px(6.))
             .child(toggle)
-            .child(hint(hint_text, tk))
+            .children(hint_text.map(|text| hint(text, tk)))
             .child(
                 div()
                     .id(SharedString::from(format!("{id}-show")))
@@ -1472,7 +1472,7 @@ impl Render for ReportView {
                         DiagnosticKind::CrashReport,
                         "report-section-crash",
                         toggle,
-                        about,
+                        Some(about),
                         preview,
                         &tk,
                         cx,
@@ -1503,7 +1503,7 @@ impl Render for ReportView {
                     DiagnosticKind::SlowLoads,
                     "report-section-slow-loads",
                     toggle,
-                    about,
+                    Some(about),
                     diagnostics.slow_loads.text.clone(),
                     &tk,
                     cx,
@@ -1532,15 +1532,8 @@ impl Render for ReportView {
                     DiagnosticKind::RecentErrors => "report-section-recent-errors",
                     _ => "report-section-recent-actions",
                 };
-                body = body.child(self.section(
-                    kind,
-                    id,
-                    toggle,
-                    planned.section.hint.to_string(),
-                    planned.text.clone(),
-                    &tk,
-                    cx,
-                ));
+                body =
+                    body.child(self.section(kind, id, toggle, None, planned.text.clone(), &tk, cx));
             }
             let includes = (!diagnostics.crash.is_empty() && self.include_crash)
                 || (!diagnostics.slow_loads.text.is_empty() && self.include_slow_loads)

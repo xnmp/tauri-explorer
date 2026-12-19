@@ -42,6 +42,12 @@ impl PreviewKind {
         )
     }
 
+    /// Double-clicking the pane may enter fullscreen: a folder or archive
+    /// listing gains nothing from it (`paneFullscreenable`, #2197).
+    pub fn pane_fullscreenable(self) -> bool {
+        !matches!(self, PreviewKind::Directory | PreviewKind::Zip)
+    }
+
     /// Read through the bounded text reader.
     pub fn reads_text(self) -> bool {
         self.is_text() || matches!(self, PreviewKind::Csv | PreviewKind::Html)

@@ -2338,7 +2338,7 @@ fn a_fullscreen_text_preview_zooms_with_the_wheel(cx: &mut TestAppContext) {
     };
     let docked = line(cx);
     let at = point(px(600.), px(400.));
-    input(cx, &fx, scroll(at, 30.0, gpui_kit::Modifiers::default()));
+    input(cx, &fx, scroll(at, 30.0, gpui_kit::Modifiers::control()));
     let zoomed = line(cx);
     assert!(
         zoomed.size.height > docked.size.height * 1.05,
@@ -2348,7 +2348,7 @@ fn a_fullscreen_text_preview_zooms_with_the_wheel(cx: &mut TestAppContext) {
         texts(cx, &fx).iter().any(|t| t.ends_with('%')),
         "a zoom pill reads the percentage"
     );
-    input(cx, &fx, scroll(at, -60.0, gpui_kit::Modifiers::default()));
+    input(cx, &fx, scroll(at, -60.0, gpui_kit::Modifiers::control()));
     assert!(
         line(cx).size.height < zoomed.size.height,
         "wheel down shrinks it"
@@ -2384,9 +2384,10 @@ fn pill(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
     texts(cx, fx).into_iter().find(|t| t.ends_with('%'))
 }
 
+/// Ctrl+wheel: the fullscreen zoom gesture (#2198).
 fn wheel(cx: &mut TestAppContext, fx: &Fixture, dy: f32) {
     let at = point(px(600.), px(400.));
-    input(cx, fx, scroll(at, dy, gpui_kit::Modifiers::default()));
+    input(cx, fx, scroll(at, dy, gpui_kit::Modifiers::control()));
 }
 
 /// Text, Markdown and code each zoom by one 15% notch and read it in the
@@ -2441,6 +2442,43 @@ fn fullscreen_csv_and_folders_do_not_zoom_with_the_wheel(cx: &mut TestAppContext
     fullscreen_on(cx, &fx, "docs");
     wheel(cx, &fx, 30.0);
     assert_eq!(pill(cx, &fx), None, "a folder shows no zoom pill");
+}
+
+/// #2198: the plain wheel scrolls fullscreen text natively and leaves its
+/// zoom alone.
+#[gpui_kit::test]
+fn the_plain_wheel_scrolls_fullscreen_text_without_zooming(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fullscreen_on(cx, &fx, "long");
+    let top = text_box(cx, &fx, "fn x() {}").expect("first line").origin.y;
+    let at = point(px(600.), px(400.));
+    input(cx, &fx, scroll(at, -60.0, gpui_kit::Modifiers::default()));
+    let after = text_box(cx, &fx, "fn x() {}").map(|b| b.origin.y);
+    assert_ne!(after, Some(top), "the wheel scrolled the text");
+    assert_eq!(
+        pill(cx, &fx).as_deref(),
+        Some("100%"),
+        "and did not zoom it"
+    );
+    wheel(cx, &fx, 30.0);
+    assert_eq!(pill(cx, &fx).as_deref(), Some("115%"), "Ctrl+wheel zooms");
+}
+
+/// #2197: a folder or archive listing gains nothing from fullscreen, so the
+/// pane's double click leaves it docked; a text file still enters it.
+#[gpui_kit::test]
+fn double_clicking_a_folder_or_archive_preview_stays_docked(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    for prefix in ["do", "bundle"] {
+        select(cx, &fx, prefix);
+        with_window(cx, &fx, |w, cx| w.double_click("preview-content", cx));
+        settle(cx, &fx);
+        assert!(
+            !preview(cx, &fx, |p| p.is_fullscreen()),
+            "{prefix}: a listing does not enter fullscreen"
+        );
+    }
 }
 
 /// Zoomed text keeps Left/Right stepping between files (they do not pan),

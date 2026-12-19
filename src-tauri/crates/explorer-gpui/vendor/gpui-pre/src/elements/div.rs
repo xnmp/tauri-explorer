@@ -3454,7 +3454,12 @@ impl Interactivity {
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
+                // Ctrl+wheel is the zoom gesture, as in a browser: it never
+                // scrolls (a zoom handler above reads it instead).
+                if phase == DispatchPhase::Bubble
+                    && !event.modifiers.control
+                    && hitbox.should_handle_scroll(window)
+                {
                     let mut scroll_offset = scroll_offset.borrow_mut();
                     let old_scroll_offset = *scroll_offset;
                     let mut delta = event.delta.pixel_delta(line_height);

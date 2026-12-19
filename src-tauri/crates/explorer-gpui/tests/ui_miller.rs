@@ -247,7 +247,11 @@ fn toggling_shows_the_ancestor_columns_left_of_the_list(cx: &mut TestAppContext)
     run(cx, &fx, CommandId::MillerLayers3);
     assert_eq!(
         column_texts(cx, &fx, 0)[0],
-        s(&fx.root).rsplit('/').next().unwrap().to_uppercase()
+        s(&fx.root)
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap()
+            .to_uppercase()
     );
     navigate(cx, &fx, &fx.root);
     let top = fx.root.parent().unwrap();
@@ -412,7 +416,11 @@ fn clicking_a_column_entry_navigates_the_pane(cx: &mut TestAppContext) {
     with_window(cx, &fx, |w, cx| w.click(entry_id(&beta), cx));
     settle(cx, &fx);
     assert_eq!(pane_state(cx, &fx, |st| st.path().to_string()), s(&beta));
-    let root_name = s(&fx.root).rsplit('/').next().unwrap().to_uppercase();
+    let root_name = s(&fx.root)
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap()
+        .to_uppercase();
     assert_eq!(column_texts(cx, &fx, 0)[0], root_name);
     assert_eq!(column_texts(cx, &fx, 1)[0], "A");
 }

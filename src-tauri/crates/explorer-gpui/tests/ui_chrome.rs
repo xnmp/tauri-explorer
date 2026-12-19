@@ -413,12 +413,22 @@ fn the_file_list_is_flush_with_the_sidebar_and_ruled_like_the_webview(cx: &mut T
             "{ctx}: the header follows the bar"
         );
 
-        // The sidebar's edge: the handle's divider over the 18% rule.
+        // The sidebar's edge: the handle's divider over the 18% rule, in the
+        // colour the layout resolved (`sidebar_edge` over an opaque body; the
+        // ink itself over a translucent window material, as on Windows).
         let mid = f32::from(sidebar.center().y);
         let edge_x = f32::from(sidebar.right()) - 0.5;
         let paints = top(cx, &fx, point(edge_x, mid));
+        let rule = cx
+            .update_window(fx.handle, |_, w, cx| {
+                ui::layout::tokens(w, cx)
+                    .sidebar_rule
+                    .expect("default rules the sidebar")
+                    .color
+            })
+            .unwrap();
         assert!(
-            is(paints.first(), c(t.divider)) && is(paints.get(1), c(ui::sidebar::sidebar_edge(&t))),
+            is(paints.first(), c(t.divider)) && is(paints.get(1), c(rule)),
             "{ctx}: sidebar edge {}",
             describe(&paints)
         );

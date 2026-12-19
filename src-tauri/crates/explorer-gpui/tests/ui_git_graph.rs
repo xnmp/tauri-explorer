@@ -736,7 +736,7 @@ fn the_open_graph_follows_the_pane_to_another_repository_or_closes(cx: &mut Test
     navigate(cx, &other);
     assert_eq!(
         graph(cx, &fx).read_with(cx, |g, _| g.root().to_string()),
-        s(&other),
+        common::slashed(&other),
         "the graph follows into the other repository"
     );
     assert_eq!(
@@ -4029,7 +4029,7 @@ fn a_graph_read_after_a_change_was_heard_stays_cached(cx: &mut TestAppContext) {
             AppState::get(cx)
                 .git_graph_cache
                 .roots()
-                .contains(&s(&fx.root))
+                .contains(&common::slashed(&fx.root))
         })
     };
     assert!(cached(cx, &fx));
@@ -4163,7 +4163,7 @@ fn twelve_hidden_graphs_remount_from_cache_without_reloading(cx: &mut TestAppCon
     assert!(!cx.update(|cx| AppState::get(cx)
         .git_graph_cache
         .roots()
-        .contains(&s(first))));
+        .contains(&common::slashed(first))));
     assert_eq!(
         cx.update(|cx| AppState::get(cx).git_graph_cache.roots().len()),
         11
@@ -4217,7 +4217,7 @@ fn a_change_during_the_first_load_keeps_its_snapshot_out_of_the_cache(cx: &mut T
         cx.update(|cx| !AppState::get(cx)
             .git_graph_cache
             .roots()
-            .contains(&s(&fx.root))),
+            .contains(&common::slashed(&fx.root))),
         "nothing read before the change is cached"
     );
     let loads = cx.update(|cx| AppState::get(cx).git_graph_cache.log_loads);
@@ -4434,7 +4434,7 @@ fn a_refused_graph_lease_is_tried_again(cx: &mut TestAppContext) {
         explorer_gpui::ui::git_graph::lease_cached_repos(cx);
     });
     settle(cx, &fx);
-    let root = s(&fx.root);
+    let root = common::slashed(&fx.root);
     let listening = |cx: &mut TestAppContext| {
         let root = root.clone();
         cx.update(move |cx| {

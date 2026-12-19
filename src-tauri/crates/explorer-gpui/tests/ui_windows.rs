@@ -2066,7 +2066,7 @@ fn a_tab_showing_the_commit_graph_keeps_it_through_tear_off_and_reopen(cx: &mut 
     );
     run(cx, fx.handle, CommandId::NewTab);
     run(cx, fx.handle, CommandId::GitShowGraph);
-    let repo = s(&fx.root);
+    let repo = common::slashed(&fx.root);
     assert_eq!(graph_root(cx, &fx.ws), Some(repo.clone()), "graph shown");
 
     let source = fx.ws.clone();

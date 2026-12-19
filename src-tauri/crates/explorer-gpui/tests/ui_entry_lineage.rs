@@ -42,6 +42,18 @@ fn s(p: &Path) -> String {
     common::wire(p)
 }
 
+/// The id of the group under `parent` listing what it shares with `co`: the
+/// co-parent is named by its comparison key, which folds case and separators
+/// on Windows.
+fn group_id(parent: &str, co: &str) -> String {
+    let key = if cfg!(windows) {
+        co.replace('\\', "/").to_lowercase()
+    } else {
+        co.to_string()
+    };
+    format!("{parent}\0group:{parent}|{key}")
+}
+
 fn provider() -> EntryLineageProvider {
     EntryLineageProvider {
         package_id: "xnmp.trace-explorer".into(),
@@ -206,7 +218,7 @@ async fn lineage_groups_edits_labels_children_and_toggles_from_view_menu(cx: &mu
     );
 
     // Expanding the co-parent group reveals the merge child m.png.
-    let group_key = format!("{a_path}\0group:{a_path}|{}", s(&fx.root.join("b.png")));
+    let group_key = group_id(&a_path, &s(&fx.root.join("b.png")));
     pane.update(cx, |p, cx| {
         p.state.toggle_peek(&group_key);
         cx.notify();
@@ -344,7 +356,7 @@ async fn clicking_a_lineage_group_row_previews_the_group_until_a_file_is_selecte
         Some(("a.png".into(), "PNG Image".into())),
         "the first file before the click"
     );
-    let key = format!("{a_path}\0group:{a_path}|{}", s(&fx.root.join("b.png")));
+    let key = group_id(&a_path, &s(&fx.root.join("b.png")));
     let row = gpui_kit::SharedString::from(format!("details-lineage-group-{key}"));
     cx.update_window(fx.handle, |_, w, cx| w.click(row, cx))
         .unwrap();
@@ -443,8 +455,8 @@ async fn a_merge_output_listed_under_two_parents_is_walked_per_row_and_listed_on
     pane.update(cx, |p, cx| {
         p.state.toggle_peek(&a);
         p.state.toggle_peek(&b);
-        p.state.toggle_peek(&format!("{a}\0group:{a}|{b}"));
-        p.state.toggle_peek(&format!("{b}\0group:{b}|{a}"));
+        p.state.toggle_peek(&group_id(&a, &b));
+        p.state.toggle_peek(&group_id(&b, &a));
         cx.notify();
     });
     let rows = |cx: &mut TestAppContext| {
@@ -465,7 +477,7 @@ async fn a_merge_output_listed_under_two_parents_is_walked_per_row_and_listed_on
         })
     };
     fn basename(p: &str) -> String {
-        p.rsplit('/').next().unwrap().to_string()
+        p.rsplit(['/', '\\']).next().unwrap().to_string()
     }
     assert_eq!(rows(cx), ["a.png", "m.png", "c.png", "b.png", "m.png"]);
     fx.texts(cx);
@@ -597,8 +609,8 @@ async fn the_cursor_ring_sits_on_one_occurrence_of_a_repeated_merge_output(
     pane.update(cx, |p, cx| {
         p.state.toggle_peek(&a);
         p.state.toggle_peek(&b);
-        p.state.toggle_peek(&format!("{a}\0group:{a}|{b}"));
-        p.state.toggle_peek(&format!("{b}\0group:{b}|{a}"));
+        p.state.toggle_peek(&group_id(&a, &b));
+        p.state.toggle_peek(&group_id(&b, &a));
         cx.notify();
     });
     fx.texts(cx);

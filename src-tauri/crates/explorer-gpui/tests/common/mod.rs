@@ -42,6 +42,13 @@ pub fn wire(path: &std::path::Path) -> String {
     explorer_gpui::domain::paths::normalize_input(&explorer_gpui::domain::wire::to_wire(path), None)
 }
 
+/// `path` spelled with `/` on every OS, as git reports a repository root and
+/// the manual-hidden file keys a folder.
+#[allow(dead_code)] // Only suites comparing git roots or hidden keys.
+pub fn slashed(path: &std::path::Path) -> String {
+    wire(path).replace('\\', "/")
+}
+
 /// `path` (a wire path under `root`) as the `/`-separated name relative to
 /// it, whichever separator the host's listing joins with.
 #[allow(dead_code)] // Not every suite lists rows.

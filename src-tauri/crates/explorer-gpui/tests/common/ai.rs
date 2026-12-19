@@ -342,7 +342,7 @@ pub fn fixture(
 
 impl Fixture {
     pub fn path(&self, name: &str) -> String {
-        explorer_gpui::domain::wire::to_wire(&self.root.join(name))
+        super::wire(&self.root.join(name))
     }
 
     pub fn settle(&self, cx: &mut gpui_kit::TestAppContext) {

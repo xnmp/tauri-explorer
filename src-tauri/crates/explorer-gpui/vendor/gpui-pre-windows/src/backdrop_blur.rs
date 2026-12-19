@@ -25,9 +25,9 @@ use windows::Win32::Graphics::{
 const MAX_RADIUS: i32 = 128;
 /// Below this standard deviation a blur changes nothing visible.
 const MIN_SIGMA: f32 = 0.05;
-/// `b2`, `t3` and `t4` in `shaders.hlsl`: past the registers the other shaders use.
+/// `b2`, `t4` and `t5` in `shaders.hlsl`: past every register the other shaders declare (`path_paints` is `t3`).
 const PARAMS_SLOT: u32 = 2;
-const INPUT_SLOT: u32 = 3;
+const INPUT_SLOT: u32 = 4;
 
 /// `BackdropBlurParams` in `shaders.hlsl`.
 #[repr(C)]

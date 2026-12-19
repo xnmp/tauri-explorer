@@ -1406,9 +1406,9 @@ cbuffer BackdropBlurParams: register(b2) {
 };
 
 // What the pass blurs: the copy of the target (horizontal), the scratch (vertical).
-Texture2D<float4> t_blur_input: register(t3);
+Texture2D<float4> t_blur_input: register(t4);
 // The copy of the target, which the vertical pass mixes the blur with.
-Texture2D<float4> t_blur_source: register(t4);
+Texture2D<float4> t_blur_source: register(t5);
 
 struct BackdropBlurVertexOutput {
     float4 position: SV_Position;

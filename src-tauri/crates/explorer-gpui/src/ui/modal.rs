@@ -176,6 +176,21 @@ impl Card {
     }
 }
 
+/// `.modal-overlay { backdrop-filter: blur(4px) }`: a layer that blurs what
+/// is drawn under the overlay, the window's content and the overlay's own
+/// dimming (a uniform dim commutes with the blur). Put it first among the
+/// overlay's children: the card, painted after, stays sharp. The blur is
+/// CSS's, 4px of standard deviation, scaled by zoom as the app's `zoom` does.
+pub(crate) fn backdrop_blur(tk: &Tokens) -> impl IntoElement {
+    let sigma = px(4. * tk.scale);
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| window.paint_backdrop_blur(bounds, sigma, Corners::default()),
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// The dimmed full-window layer an overlay dialog sits on (`Modal.svelte`:
 /// black at 30%, 50% when dark, centred); a click on it closes: press and
 /// release both on the backdrop (`event.target === event.currentTarget`),
@@ -194,6 +209,7 @@ pub(crate) fn backdrop<V: 'static>(
         .items_center()
         .bg(modal_backdrop(Tokens::get(cx).t.dark))
         .occlude()
+        .child(backdrop_blur(&Tokens::get(cx)))
         .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
             if !e.is_keyboard() {
                 close(this, cx)
@@ -1229,6 +1245,7 @@ impl Render for ModalView {
             .justify_center()
             .bg(modal_backdrop(tk.t.dark))
             .occlude()
+            .child(backdrop_blur(&tk))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             // `handleBackdropClick`: a click, press and release both on

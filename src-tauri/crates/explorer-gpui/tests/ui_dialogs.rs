@@ -970,3 +970,93 @@ fn a_dialog_card_reveals_downward_over_a_backdrop_there_at_once(cx: &mut TestApp
         "the conflict prompt is whole at once"
     );
 }
+
+/// PS-15 (`Modal.svelte`'s `.modal-overlay { backdrop-filter: blur(4px) }`):
+/// an overlay dialog blurs what is under its backdrop, with 4px of standard
+/// deviation (scaled by zoom), over the whole window. The blur is drawn over
+/// the content and the dim, and before the card, which stays sharp.
+#[gpui_kit::test]
+fn an_overlay_dialog_blurs_the_window_under_its_card(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let frame = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, cx| {
+            w.render_frame(cx);
+            (
+                w.painted_backdrop_blurs(),
+                w.painted_quads(),
+                w.scale_factor(),
+                w.viewport_size(),
+            )
+        })
+    };
+    assert!(
+        frame(cx).0.is_empty(),
+        "nothing is blurred without a dialog"
+    );
+
+    for zoom in [100u32, 150] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        for (id, open) in [
+            (
+                "delete-dialog",
+                &(|cx: &mut TestAppContext| {
+                    open_delete(cx, &fx, &file("a.txt"), false);
+                }) as &dyn Fn(&mut TestAppContext),
+            ),
+            ("settings", &|cx| keys(cx, &fx, "ctrl-,")),
+        ] {
+            open(cx);
+            let card = with_window(cx, &fx, |w, _| w.find(id).bounds());
+            let (blurs, quads, scale, viewport) = frame(cx);
+            let context = format!("{id} at {zoom}%");
+            let [blur] = blurs.as_slice() else {
+                panic!("{context}: one blur, got {}", blurs.len());
+            };
+            let expected = 4.0 * scale * zoom as f32 / 100.0;
+            assert!(
+                (blur.sigma.0 - expected).abs() < 0.01,
+                "{context}: 4px at the zoom: {} != {expected}",
+                blur.sigma.0
+            );
+            assert_eq!(
+                (blur.bounds.size.width.0, blur.bounds.size.height.0),
+                (
+                    f32::from(viewport.width) * scale,
+                    f32::from(viewport.height) * scale
+                ),
+                "{context}: the whole window"
+            );
+            let near = |a: f32, b: Pixels| (a / scale - f32::from(b)).abs() < 0.5;
+            let card_quad = quads
+                .iter()
+                .find(|q| {
+                    near(q.bounds.origin.x.0, card.origin.x)
+                        && near(q.bounds.origin.y.0, card.origin.y)
+                        && near(q.bounds.size.width.0, card.size.width)
+                })
+                .unwrap_or_else(|| panic!("{context}: the card is painted"));
+            let dim = ui::theme::modal_backdrop(cx.update(|cx| ui::theme::Tokens::get(cx).t.dark));
+            let dim_quad = quads
+                .iter()
+                .find(|q| {
+                    q.background
+                        .as_solid()
+                        .is_some_and(|c| common::paint::same(c, dim))
+                        && near(q.bounds.size.width.0, viewport.width)
+                })
+                .unwrap_or_else(|| panic!("{context}: the dim is painted"));
+            assert!(
+                blur.order > dim_quad.order && blur.order <= card_quad.order,
+                "{context}: dim {} < blur {} <= card {} (a blur draws first in its order)",
+                dim_quad.order,
+                blur.order,
+                card_quad.order
+            );
+            keys(cx, &fx, "escape");
+            assert!(
+                frame(cx).0.is_empty(),
+                "{context}: closing the dialog drops the blur"
+            );
+        }
+    }
+}

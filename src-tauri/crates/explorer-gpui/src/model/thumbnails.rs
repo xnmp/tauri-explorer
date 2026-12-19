@@ -44,20 +44,24 @@ pub fn load(path: String, size: TileSize, form: ThumbForm) -> impl Future<Output
         let (generate, quality) = (Some(size.generate), Some(size.quality));
         let uri = match form {
             _ if media => platform::get_video_thumbnail_data(path, generate, quality).await,
-            ThumbForm::Micro => platform::get_micro_thumbnail(path, generate, quality).await,
+            ThumbForm::Micro | ThumbForm::TiltedMicro(_) => {
+                platform::get_micro_thumbnail(path, generate, quality).await
+            }
             _ => platform::get_thumbnail_data(path, generate, quality).await,
         }
         .ok()?;
         tokio::task::spawn_blocking(move || {
             let bitmap = decode_data_uri(&uri)?;
+            let turned = |bitmap: Bitmap, tilt: crate::domain::folder_preview::Tilt| Bitmap {
+                width: tilt.canvas_px(),
+                height: tilt.canvas_px(),
+                bgra: tilt.render(&bitmap.bgra, bitmap.width, bitmap.height),
+            };
             Some(match form {
                 ThumbForm::Full => bitmap,
                 ThumbForm::Micro => pixelated(bitmap, size.display * 2),
-                ThumbForm::Tilted(tilt) => Bitmap {
-                    width: tilt.canvas_px(),
-                    height: tilt.canvas_px(),
-                    bgra: tilt.render(&bitmap.bgra, bitmap.width, bitmap.height),
-                },
+                ThumbForm::Tilted(tilt) => turned(bitmap, tilt),
+                ThumbForm::TiltedMicro(tilt) => turned(pixelated(bitmap, size.display * 2), tilt),
             })
         })
         .await

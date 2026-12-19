@@ -224,7 +224,6 @@ impl PaneView {
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        use crate::ui::thumbnails as thumbs;
         let key = self.thumb_key(pos, texts, size)?;
         let viewer = cx.entity_id();
         // `ThumbnailImage.svelte`: a still image loads its micro thumbnail
@@ -233,36 +232,7 @@ impl PaneView {
         // in over it, so the box is never blank. A bitmap already in the
         // cache paints at once (#259).
         let micro = (!crate::domain::thumbnails::is_media(&texts.name)).then(|| key.micro());
-        let layers = match micro {
-            Some(micro) if thumbs::settled(&key, cx).is_none() => {
-                let shown = thumbs::request(&micro, viewer, cx);
-                if thumbs::settled(&micro, cx).is_some() {
-                    thumbs::request(&key, viewer, cx);
-                }
-                Layers {
-                    micro: Some(shown?),
-                    full: None,
-                }
-            }
-            micro => {
-                let now = cx.background_executor().now();
-                let full = thumbs::request_landed(&key, viewer, cx)
-                    .map(|(image, landed)| (image, now.saturating_duration_since(landed)));
-                // The micro layer stays under a full one that just landed,
-                // which fades in over it, and in place of one that failed
-                // (only `error && !microUrl` draws the icon).
-                let under = micro
-                    .filter(|_| {
-                        full.as_ref()
-                            .is_none_or(|(_, since)| *since < crate::ui::motion::THUMBNAIL_FADE)
-                    })
-                    .and_then(|m| thumbs::settled(&m, cx).flatten());
-                if full.is_none() && under.is_none() {
-                    return None;
-                }
-                Layers { micro: under, full }
-            }
-        };
+        let layers = Layers::choose(&key, micro, viewer, cx)?;
         Some(layers.element(size, (id, pos), ("thumb-img", pos), tk))
     }
 
@@ -432,7 +402,7 @@ impl FolderPreview {
             .photos
             .iter()
             .map(|(i, b, key)| {
-                let image = crate::ui::thumbnails::request(key, viewer, cx);
+                let layers = Layers::choose(key, Some(key.micro()), viewer, cx);
                 let photo = div()
                     .id(SharedString::from(format!(
                         "{prefix}folder-photo-{path}-{i}"
@@ -444,15 +414,38 @@ impl FolderPreview {
                     .size(tk.px(b.side));
                 let img_id = SharedString::from(format!("{prefix}thumb-img-folder-{path}-{i}"));
                 if let ThumbForm::Tilted(tilt) = key.form {
+                    let Some(layers) = layers else {
+                        return photo
+                            .child(tilted_photo(tilt, None, img_id, tk))
+                            .into_any_element();
+                    };
+                    let fade_id = ElementId::from(img_id.clone());
                     return photo
-                        .child(tilted_photo(tilt, image, img_id, tk))
+                        .children(layers.stack(&fade_id, |image, micro| {
+                            let id = if micro {
+                                format!("micro-{img_id}")
+                            } else {
+                                img_id.to_string()
+                            };
+                            tilted_photo(tilt, Some(image), id.into(), tk)
+                        }))
                         .into_any_element();
                 }
+                let fade_id = ElementId::from(img_id.clone());
                 photo
                     .rounded(tk.px(2.))
                     .bg(tk.c(|t| t.hover.over(t.card)))
                     .shadow_sm()
-                    .children(image.map(|image| cover_image(image, b.side, 2., img_id, tk)))
+                    .children(layers.into_iter().flat_map(|layers| {
+                        layers.stack(&fade_id, |image, micro| {
+                            let id = if micro {
+                                format!("micro-{img_id}")
+                            } else {
+                                img_id.to_string()
+                            };
+                            cover_image(image, b.side, 2., SharedString::from(id), tk)
+                        })
+                    }))
                     .into_any_element()
             })
             .collect();
@@ -532,6 +525,74 @@ struct Layers {
 }
 
 impl Layers {
+    /// What to draw for `key` now, given its `micro` key (none for a
+    /// video): `None` while neither layer is ready. A bitmap already in
+    /// the cache paints at once (#259).
+    fn choose(
+        key: &ThumbKey,
+        micro: Option<ThumbKey>,
+        viewer: EntityId,
+        cx: &mut App,
+    ) -> Option<Layers> {
+        use crate::ui::thumbnails as thumbs;
+        Some(match micro {
+            Some(micro) if thumbs::settled(key, cx).is_none() => {
+                let shown = thumbs::request(&micro, viewer, cx);
+                if thumbs::settled(&micro, cx).is_some() {
+                    thumbs::request(key, viewer, cx);
+                }
+                Layers {
+                    micro: Some(shown?),
+                    full: None,
+                }
+            }
+            micro => {
+                let now = cx.background_executor().now();
+                let full = thumbs::request_landed(key, viewer, cx)
+                    .map(|(image, landed)| (image, now.saturating_duration_since(landed)));
+                // The micro layer stays under a full one that just landed,
+                // which fades in over it, and in place of one that failed
+                // (only `error && !microUrl` draws the icon).
+                let under = micro
+                    .filter(|_| {
+                        full.as_ref()
+                            .is_none_or(|(_, since)| *since < crate::ui::motion::THUMBNAIL_FADE)
+                    })
+                    .and_then(|m| thumbs::settled(&m, cx).flatten());
+                if full.is_none() && under.is_none() {
+                    return None;
+                }
+                Layers { micro: under, full }
+            }
+        })
+    }
+
+    /// The layers drawn by `draw(bitmap, is_micro)`: the micro one whole at
+    /// the bottom, the full one over it fading in from `fade_id`.
+    fn stack(
+        self,
+        fade_id: &ElementId,
+        draw: impl Fn(std::sync::Arc<RenderImage>, bool) -> AnyElement,
+    ) -> Vec<AnyElement> {
+        let faded = self.micro.is_some();
+        let micro = self.micro.map(|image| draw(image, true));
+        let full = self.full.map(|(image, since)| {
+            let el = div().absolute().top_0().left_0().child(draw(image, false));
+            if faded {
+                crate::ui::motion::fade_in_after(
+                    el,
+                    ElementId::from(SharedString::from(format!("fade-{fade_id}"))),
+                    crate::ui::motion::THUMBNAIL_FADE,
+                    since,
+                    crate::domain::easing::ease,
+                )
+            } else {
+                el.into_any_element()
+            }
+        });
+        micro.into_iter().chain(full).collect()
+    }
+
     fn element(
         self,
         size: TileSize,
@@ -542,24 +603,13 @@ impl Layers {
         let (side, radius) = (size.display as f32, crate::ui::settings::RADIUS_SM);
         let img_id: ElementId = img_id.into();
         let micro_id = ElementId::from(SharedString::from(format!("micro-{img_id}")));
-        let full = self.full.map(|(image, since)| {
-            let el = div().absolute().top_0().left_0().child(cover_image(
-                image,
-                side,
-                radius,
-                img_id.clone(),
-                tk,
-            ));
-            match self.micro {
-                Some(_) => crate::ui::motion::fade_in_after(
-                    el,
-                    ElementId::from(SharedString::from(format!("fade-{img_id}"))),
-                    crate::ui::motion::THUMBNAIL_FADE,
-                    since,
-                    crate::domain::easing::ease,
-                ),
-                None => el.into_any_element(),
-            }
+        let layers = self.stack(&img_id, |image, micro| {
+            let id = if micro {
+                micro_id.clone()
+            } else {
+                img_id.clone()
+            };
+            cover_image(image, side, radius, id, tk)
         });
         div()
             .id(id)
@@ -569,11 +619,7 @@ impl Layers {
             .flex_none()
             .rounded(tk.px(radius))
             .bg(tk.c(|t| t.hover.over(t.card)))
-            .children(
-                self.micro
-                    .map(|image| cover_image(image, side, radius, micro_id, tk)),
-            )
-            .children(full)
+            .children(layers)
             .into_any_element()
     }
 }

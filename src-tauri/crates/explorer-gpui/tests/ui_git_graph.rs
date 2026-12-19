@@ -2432,6 +2432,55 @@ fn base_update_merge_muting_is_independent_and_persists(cx: &mut TestAppContext)
     );
 }
 
+/// `.commit-row[data-trace="dim"] { opacity: .2 }` fades a row's text and
+/// chips; the lanes are the graph's own underlay in the WebView and keep
+/// their lit/dim stroke. A dimmed row's lane dot is drawn at 0.2 once, not
+/// 0.2 of 0.2 (parity run 2026-12-19-084345: the trace left a line nearly
+/// invisible between its lit rows).
+#[gpui_kit::test]
+fn a_dimmed_rows_lane_dot_is_drawn_at_the_trace_dim_alpha_not_under_the_row_fade(
+    cx: &mut TestAppContext,
+) {
+    use common::paint::{composite_at, painted_quads};
+    let (fx, o) = shown(cx);
+    click(cx, &fx, &row(&o.feature));
+    let g = graph(cx, &fx);
+    assert_eq!(
+        g.read_with(cx, |g, cx| g.row_trace_state(&o.second, cx)),
+        Some("dim")
+    );
+    assert_eq!(
+        g.read_with(cx, |g, cx| g.row_trace_state(&o.init, cx)),
+        Some("lit")
+    );
+    let (quads, scale) = painted_quads(cx, fx.handle);
+    // The strongest lane mark of a row: its distance from the lane strip's
+    // right edge, where nothing is drawn.
+    let ink = |cx: &mut TestAppContext, oid: &str| -> f32 {
+        let lanes = cx
+            .update_window(fx.handle, |_, w, _| {
+                w.try_find(format!("graph-lanes-{oid}")).unwrap().bounds()
+            })
+            .unwrap();
+        let y = f32::from(lanes.center().y);
+        let at = |x: f32| composite_at(&quads, scale, gpui_kit::point(x, y));
+        let bg = at(f32::from(lanes.right()) - 1.);
+        (0..f32::from(lanes.size.width) as usize)
+            .map(|i| {
+                let c = at(f32::from(lanes.left()) + i as f32 + 0.5);
+                (c.r - bg.r).abs() + (c.g - bg.g).abs() + (c.b - bg.b).abs()
+            })
+            .fold(0., f32::max)
+    };
+    let (lit, dim) = (ink(cx, &o.init), ink(cx, &o.second));
+    assert!(lit > 0.2, "the lit row's mark shows: {lit}");
+    let ratio = dim / lit;
+    assert!(
+        (0.12..0.3).contains(&ratio),
+        "a dimmed row's dot is 0.2 of a lit one's, not 0.04: {ratio}"
+    );
+}
+
 #[gpui_kit::test]
 fn lineage_tracing_lights_first_parent_chain_on_hover_and_select_and_toggles(
     cx: &mut TestAppContext,

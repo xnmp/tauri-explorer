@@ -215,6 +215,11 @@ pub fn glyph_svg(name: &str) -> Option<&'static str> {
         "remove-x" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 3L9 9M9 3L3 9" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>"#
         }
+        // `GitGraphCommitRow.svelte`'s `.remote-cloud`: the glyph before a
+        // remote-only branch chip's name.
+        "graph-remote-cloud" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9" viewBox="0 0 16 16" fill="none"><path d="M4.5 12.5a3 3 0 0 1-.3-6 4 4 0 0 1 7.8-.9 2.9 2.9 0 0 1-.5 5.9z" stroke="currentColor" stroke-width="2"/></svg>"#
+        }
         // A textarea's vertical resizer (the SCM message box's grip).
         "resize-grip" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M9 3L3 9M9 6.5L6.5 9" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>"#

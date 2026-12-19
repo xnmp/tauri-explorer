@@ -1884,6 +1884,10 @@ impl GitGraphView {
         );
         let trace = self.graph.cached_trace();
         let row_dimmed = row_trace_state(ix, trace.as_deref()).is_some_and(RowTraceState::is_dim);
+        // `.commit-row[data-trace="dim"] { opacity: 0.2 }` fades the row's
+        // text and chips, not the lanes: those are the graph's own underlay in
+        // the WebView and keep the lit/dim stroke they were drawn with.
+        let row_alpha = if row_dimmed { 0.2 } else { 1.0 };
         let lanes = lanes_canvas(
             ix,
             geometry.clone(),
@@ -1995,7 +1999,6 @@ impl GitGraphView {
             .text_size(tk.text_px(GRAPH_ROW_FONT_PX))
             .when_some(row_bg, |d, c| d.bg(c))
             .when(!selected, |d| d.hover(move |s| s.bg(hover_bg)))
-            .when(row_dimmed, |d| d.opacity(0.2))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if *hovered {
                     this.hovered_oid = Some(hover_oid.clone());
@@ -2059,6 +2062,7 @@ impl GitGraphView {
                     .min_w_0()
                     .flex()
                     .items_center()
+                    .when(row_dimmed, |d| d.opacity(row_alpha))
                     // `.message-cell, .message-content { gap: 8px }`.
                     .gap(tk.px(8.))
                     .child(
@@ -2108,6 +2112,7 @@ impl GitGraphView {
                         .id(SharedString::from(format!("graph-avatar-{}", commit.oid)))
                         .test_support()
                         .flex_none()
+                        .when(row_dimmed, |d| d.opacity(row_alpha))
                         .size(tk.px(20.))
                         .rounded_full()
                         .overflow_hidden()
@@ -2151,7 +2156,7 @@ impl GitGraphView {
                         .text_ellipsis()
                         .text_right()
                         .text_color(tk.c(|t| t.text_tertiary))
-                        .opacity(text_opacity)
+                        .opacity(text_opacity * row_alpha)
                         .child(commit.author_name.clone()),
                 )
             })
@@ -2169,7 +2174,7 @@ impl GitGraphView {
                         // `.date { font-variant-numeric: tabular-nums }`.
                         .font_features(crate::ui::theme::tabular_nums())
                         .text_color(tk.c(|t| t.text_tertiary))
-                        .opacity(text_opacity)
+                        .opacity(text_opacity * row_alpha)
                         .child(date.clone().test_text(date)),
                 )
             })
@@ -2184,7 +2189,7 @@ impl GitGraphView {
                         .text_right()
                         .font_family(mono.clone())
                         .text_color(tk.c(|t| t.text_tertiary))
-                        .opacity(text_opacity)
+                        .opacity(text_opacity * row_alpha)
                         .child(commit.short_oid.clone()),
                 )
             })
@@ -2202,7 +2207,7 @@ impl GitGraphView {
                         .text_ellipsis()
                         .font_family(mono.clone())
                         .text_color(tk.c(|t| t.text_tertiary))
-                        .opacity(text_opacity)
+                        .opacity(text_opacity * row_alpha)
                         .child(parent_text.clone().test_text(parent_text)),
                 )
             });
@@ -2253,14 +2258,23 @@ impl GitGraphView {
         let mut out = Vec::new();
         let accent = tk.c(|t| t.accent);
         if let Some(s) = stash {
-            out.push(chip(
-                format!("graph-ref-stash-{s}"),
-                s.to_string(),
-                ChipStyle::hue(0x64748b, 0x64748b, false),
-                None,
-                Vec::new(),
-                tk,
-            ));
+            // `.ref-stash { font-family: var(--font-mono, monospace) }`; no
+            // stylesheet defines `--font-mono`, so CSS's generic monospace.
+            let mono = crate::ui::theme::css_monospace(cx);
+            out.push(
+                chip_div(
+                    format!("graph-ref-stash-{s}"),
+                    s.to_string(),
+                    ChipStyle::hue(0x64748b, 0x64748b, false),
+                    None,
+                    None,
+                    Vec::new(),
+                    tk,
+                )
+                .font_family(mono)
+                .test_support()
+                .into_any_element(),
+            );
         }
         if chips.is_head && !chips.heads.iter().any(|h| h.active) {
             out.push(chip(
@@ -2290,7 +2304,6 @@ impl GitGraphView {
                         .rounded(tk.px(6.))
                         .bg(fill)
                         .text_color(rgb(0x3b82f6))
-                        .font_weight(FontWeight::NORMAL)
                         .child(remote.clone().test_text(remote.clone()))
                         .into_any_element()
                 })
@@ -2304,6 +2317,7 @@ impl GitGraphView {
                     head.name.clone(),
                     ChipStyle::hue(0x10b981, 0x10b981, false),
                     head.active.then_some(accent),
+                    None,
                     subs,
                     tk,
                 )
@@ -2340,6 +2354,24 @@ impl GitGraphView {
                     remote.name.clone(),
                     ChipStyle::hue(0x3b82f6, 0x3b82f6, true),
                     None,
+                    Some(
+                        div()
+                            .id(SharedString::from(format!(
+                                "graph-ref-cloud-{}",
+                                remote.name
+                            )))
+                            .test_support()
+                            .mr(tk.px(3.))
+                            .mt(tk.px(2.))
+                            .child(crate::ui::icons::artwork_image(
+                                crate::ui::icons::glyph(
+                                    "graph-remote-cloud",
+                                    crate::domain::theme::Rgba(0x3b, 0x82, 0xf6, 255),
+                                ),
+                                (9. * tk.scale).round(),
+                            ))
+                            .into_any_element(),
+                    ),
                     Vec::new(),
                     tk,
                 )
@@ -2375,6 +2407,7 @@ impl GitGraphView {
                     format!("graph-ref-tag-{tag}"),
                     tag.clone(),
                     ChipStyle::hue(0xf59e0b, 0xd97706, false),
+                    None,
                     None,
                     Vec::new(),
                     tk,
@@ -2774,7 +2807,7 @@ impl GitGraphView {
                 .items_center()
                 .justify_center()
                 .gap(tk.px(12.))
-                .text_size(tk.text_px(12.))
+                .text_size(tk.text_px(11.))
                 .text_color(tk.c(|t| t.text_secondary))
                 .bg(tk.c(|t| t.accent.mix(t.card.over(t.background), 9.0)))
                 .border_b_1()
@@ -3127,16 +3160,22 @@ fn load_more_row(loading: bool, tk: &Tokens) -> AnyElement {
         .into_any_element()
 }
 
+/// A `.ref` chip. `lead` is drawn before the name (the remote-only cloud);
+/// `outline` marks the checked-out branch (`.ref-active { outline: 1px solid
+/// var(--accent) }`): its border takes the colour and a second ring sits
+/// outside it (absolute insets start inside the 1px border, so -2px).
 fn chip_div(
     id: String,
     text: String,
     style: ChipStyle,
     outline: Option<Hsla>,
+    lead: Option<AnyElement>,
     subs: Vec<AnyElement>,
     tk: &Tokens,
 ) -> Stateful<Div> {
     div()
         .id(SharedString::from(id))
+        .relative()
         .flex_none()
         .flex()
         .items_center()
@@ -3151,6 +3190,20 @@ fn chip_div(
         .text_size(tk.text_px(11.))
         .line_height(relative(1.5))
         .font_weight(FontWeight::SEMIBOLD)
+        .children(outline.map(|ring| {
+            div()
+                .id("graph-ref-active-ring")
+                .test_support()
+                .absolute()
+                .top(-tk.px(2.))
+                .bottom(-tk.px(2.))
+                .left(-tk.px(2.))
+                .right(-tk.px(2.))
+                .rounded(tk.px(9.))
+                .border_1()
+                .border_color(ring)
+        }))
+        .children(lead)
         .child(text.clone().test_text(text))
         .children(subs)
 }
@@ -3163,7 +3216,7 @@ fn chip(
     subs: Vec<AnyElement>,
     tk: &Tokens,
 ) -> AnyElement {
-    chip_div(id, text, style, outline, subs, tk)
+    chip_div(id, text, style, outline, None, subs, tk)
         .test_support()
         .into_any_element()
 }

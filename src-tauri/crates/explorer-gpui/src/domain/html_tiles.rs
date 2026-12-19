@@ -23,6 +23,9 @@ pub const MIN_SCALE: f32 = 1.0 / 64.0;
 pub const MAX_LAYOUT: u32 = 16_384;
 /// The tallest page shown, CSS pixels: past it a document is cut.
 pub const MAX_DOCUMENT_HEIGHT: f32 = 1_000_000.0;
+/// The most bytes the layer of fixed boxes may take (RGBA): a larger
+/// viewport leaves them in the tiles.
+pub const MAX_PINNED_BYTES: u64 = 64 * 1024 * 1024;
 /// The most tiles one request draws (4 MB each).
 pub const MAX_TILES_PER_REQUEST: usize = 16;
 /// The most tiles a preview holds; past it, the farthest from view go.
@@ -90,6 +93,14 @@ impl Paint {
         );
         let px = |v: f32| ((v * self.scale).ceil().max(1.0)) as u32;
         (px(self.width as f32), px(height))
+    }
+
+    /// The layout viewport's device size: the layer of the page's
+    /// viewport-anchored boxes (`position: fixed`) is this big. Absent when
+    /// it would take more than [`MAX_PINNED_BYTES`].
+    pub fn viewport_size(&self) -> (u32, u32) {
+        let px = |v: u32| ((v as f32 * self.scale).ceil().max(1.0)) as u32;
+        (px(self.width), px(self.height))
     }
 
     /// The grid of tiles: columns, rows.

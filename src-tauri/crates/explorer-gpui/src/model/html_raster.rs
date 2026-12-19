@@ -64,16 +64,27 @@ impl Request {
 pub struct Link {
     pub boxes: Vec<[f32; 4]>,
     pub url: String,
+    /// Its boxes are in the viewport's CSS pixels, not the page's: the link
+    /// sits in a `position: fixed` box (see [`Page::pinned`]).
+    pub pinned: bool,
+    /// For a `#fragment` link: the top of its target in the page's CSS
+    /// pixels, where the page scrolls to (`None`: no such target, or not a
+    /// fragment link).
+    pub target: Option<f32>,
 }
 
 /// The answer: the document's height (CSS pixels), its links, the text the
-/// request's selection covers (LB:html-preview-r3) and the tiles drawn, in
-/// BGRA.
+/// request's selection covers (LB:html-preview-r3), the viewport-sized layer
+/// of its `position: fixed` boxes (`None` when it has none, or one too large
+/// to hold: those stay in the tiles at the page's top) and the tiles drawn,
+/// in BGRA. The tiles leave the fixed boxes out: the shell draws the layer
+/// over the sheet at a fixed place while the sheet scrolls.
 #[derive(Clone)]
 pub struct Page {
     pub height: f32,
     pub links: Vec<Link>,
     pub text: Option<String>,
+    pub pinned: Option<image::Frame>,
     pub tiles: Vec<(Tile, image::Frame)>,
 }
 
@@ -83,6 +94,10 @@ impl std::fmt::Debug for Page {
             .field("height", &self.height)
             .field("links", &self.links)
             .field("text", &self.text)
+            .field(
+                "pinned",
+                &self.pinned.as_ref().map(|f| f.buffer().dimensions()),
+            )
             .field(
                 "tiles",
                 &self
@@ -216,11 +231,26 @@ pub fn write_response(out: &mut impl Write, page: &Result<Page, String>) -> io::
                     out.write_all(&v.to_bits().to_le_bytes())?;
                 }
                 wire::put_text(out, &link.url, MAX_URL)?;
+                out.write_all(&[link.pinned as u8])?;
+                match link.target {
+                    Some(y) => {
+                        out.write_all(&[1])?;
+                        out.write_all(&y.to_bits().to_le_bytes())?;
+                    }
+                    None => out.write_all(&[0])?,
+                }
             }
             match &page.text {
                 Some(text) => {
                     out.write_all(&[1])?;
                     wire::put_text(out, text, MAX_SELECTED)?;
+                }
+                None => out.write_all(&[0])?,
+            }
+            match &page.pinned {
+                Some(frame) => {
+                    out.write_all(&[1])?;
+                    wire::put_frame(out, frame)?;
                 }
                 None => out.write_all(&[0])?,
             }
@@ -274,9 +304,22 @@ pub fn read_response(
                         wire::f32(input)?,
                     ]);
                 }
+                let url = wire::text(input, MAX_URL as u64)?;
+                let pinned = match wire::u8(input)? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(Malformed),
+                };
+                let target = match wire::u8(input)? {
+                    0 => None,
+                    1 => Some(wire::f32(input)?),
+                    _ => return Err(Malformed),
+                };
                 links.push(Link {
                     boxes,
-                    url: wire::text(input, MAX_URL as u64)?,
+                    url,
+                    pinned,
+                    target,
                 });
             }
             let text = match wire::u8(input)? {
@@ -284,11 +327,26 @@ pub fn read_response(
                 1 => Some(wire::text(input, MAX_SELECTED as u64)?),
                 _ => return Err(Malformed),
             };
+            let mut budget = MAX_IMAGE_ALLOC_BYTES;
+            let pinned = match wire::u8(input)? {
+                0 => None,
+                1 => {
+                    let frame = wire::frame(input, html_tiles::MAX_DEVICE_WIDTH)?;
+                    let (w, h) = frame.buffer().dimensions();
+                    if (w, h) != request.paint.viewport_size() {
+                        return Err(Malformed);
+                    }
+                    budget = budget
+                        .checked_sub(w as u64 * h as u64 * RGBA)
+                        .ok_or(Malformed)?;
+                    Some(frame)
+                }
+                _ => return Err(Malformed),
+            };
             let count = wire::u32(input)? as usize;
             if count > request.tiles.len() {
                 return Err(Malformed);
             }
-            let mut budget = MAX_IMAGE_ALLOC_BYTES;
             let mut tiles: Vec<(Tile, image::Frame)> = Vec::with_capacity(count);
             for _ in 0..count {
                 let tile = Tile {
@@ -312,6 +370,7 @@ pub fn read_response(
                 height,
                 links,
                 text,
+                pinned,
                 tiles,
             })
         }
@@ -414,9 +473,10 @@ fn percent_decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The document laid out and its tiles drawn (child only).
-pub fn render(request: &Request) -> Result<Page, String> {
-    use anyrender::ImageRenderer as _;
+/// The request's document parsed and laid out (child only). Untrusted
+/// markup runs inside the isolated helper child under its 10 s deadline and
+/// memory/CPU limits (SUB-5).
+fn laid_out(request: &Request) -> blitz_html::HtmlDocument {
     use blitz_traits::shell::{ColorScheme, Viewport};
 
     let paint = request.paint;
@@ -428,8 +488,6 @@ pub fn render(request: &Request) -> Result<Page, String> {
         paint.scale,
         ColorScheme::Light,
     );
-    // Untrusted markup runs inside the isolated helper child under its 10 s
-    // deadline and memory/CPU limits (SUB-5).
     let mut document = blitz_html::HtmlDocument::from_html(
         &request.source,
         blitz_dom::DocumentConfig {
@@ -438,11 +496,20 @@ pub fn render(request: &Request) -> Result<Page, String> {
             ..Default::default()
         },
     );
-    let doc = &mut document;
     // The sandbox answers every fetch as it is asked (a stylesheet's, a
     // picture's, a font face's, a CSS background's during layout), and
     // `resolve` takes in what arrived before it lays out.
-    doc.resolve_at_time_origin();
+    document.resolve_at_time_origin();
+    document
+}
+
+/// The document laid out and its tiles drawn (child only).
+pub fn render(request: &Request) -> Result<Page, String> {
+    use anyrender::ImageRenderer as _;
+
+    let paint = request.paint;
+    let mut document = laid_out(request);
+    let doc = &mut document;
     let height = doc
         .try_root_element()
         .map(|root| root.scroll_height())
@@ -453,13 +520,29 @@ pub fn render(request: &Request) -> Result<Page, String> {
         html_tiles::MAX_DOCUMENT_HEIGHT.max(paint.height as f32),
     );
     let links = links(doc);
+    // The viewport-anchored boxes leave the tiles for a layer of their own
+    // (display: none takes them out of the page's paint and hit testing;
+    // they are out of flow, so nothing else moves).
+    let (vw, vh) = paint.viewport_size();
+    let anchored = anchored_boxes(doc);
+    let pinned =
+        if !anchored.is_empty() && vw as u64 * vh as u64 * RGBA <= html_tiles::MAX_PINNED_BYTES {
+            for id in anchored {
+                doc.set_style_property(id, "display", "none");
+            }
+            doc.resolve_at_time_origin();
+            Some(pinned_layer(request, height)?)
+        } else {
+            None
+        };
     let text = select(doc, paint.selection);
     let (w, h) = paint.device_size(height);
     // Painted once over the whole page (Blitz culls by the size it is
     // given), then replayed into each tile moved to its place.
     let mut scene = anyrender::Scene::new();
     blitz_paint::paint_scene(&mut scene, doc, f64::from(paint.scale), w, h, 0, 0);
-    let mut budget = MAX_IMAGE_ALLOC_BYTES;
+    let mut budget =
+        MAX_IMAGE_ALLOC_BYTES - pinned.as_ref().map_or(0, |_| vw as u64 * vh as u64 * RGBA);
     let mut tiles = Vec::new();
     for tile in request.tiles.iter().take(html_tiles::MAX_TILES_PER_REQUEST) {
         let Some((tw, th)) = paint.tile_size(height, *tile) else {
@@ -484,8 +567,66 @@ pub fn render(request: &Request) -> Result<Page, String> {
         height,
         links,
         text,
+        pinned,
         tiles,
     })
+}
+
+/// The elements the viewport positions rather than the page (a `position:
+/// fixed` box and what is in it), the outermost of each.
+fn anchored_boxes(doc: &blitz_dom::BaseDocument) -> Vec<blitz_dom::NodeId> {
+    let Ok(all) = doc.query_selector_all("*") else {
+        return Vec::new();
+    };
+    let anchored = |id| doc.get_node(id).is_some_and(|n| n.is_viewport_anchored());
+    all.into_iter()
+        .filter(|&id| {
+            anchored(id)
+                && !doc
+                    .get_node(id)
+                    .and_then(|n| n.parent)
+                    .is_some_and(anchored)
+        })
+        .collect()
+}
+
+/// The layer of the document's fixed boxes alone, on a transparent
+/// viewport. Blitz draws a fixed box against the viewport whatever the page
+/// scroll, so the page is scrolled past its end (everything else leaves the
+/// surface), the root is made tall enough that it is not culled with its
+/// children, and the canvas background is made clear.
+fn pinned_layer(request: &Request, height: f32) -> Result<image::Frame, String> {
+    use anyrender::ImageRenderer as _;
+
+    let paint = request.paint;
+    let mut document = laid_out(request);
+    let doc = &mut document;
+    let away = f64::from(height.ceil()) + 1.0;
+    if let Some(root) = doc.try_root_element().map(|n| n.id) {
+        doc.set_style_property(root, "background-color", "transparent");
+        doc.set_style_property(
+            root,
+            "height",
+            &format!("{}px", away + f64::from(paint.height)),
+        );
+    }
+    if let Ok(Some(body)) = doc.query_selector("body") {
+        doc.set_style_property(body, "background-color", "transparent");
+    }
+    doc.resolve_at_time_origin();
+    doc.set_viewport_scroll(blitz_dom::Point { x: 0.0, y: away });
+    let (w, h) = paint.viewport_size();
+    let mut scene = anyrender::Scene::new();
+    blitz_paint::paint_scene(&mut scene, doc, f64::from(paint.scale), w, h, 0, 0);
+    let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(w, h);
+    let mut pixels = Vec::new();
+    renderer.render_to_vec(
+        |painter| scene.replay(painter, kurbo::Affine::IDENTITY),
+        &mut pixels,
+    );
+    straight_bgra(&mut pixels);
+    let buffer = image::RgbaImage::from_raw(w, h, pixels).ok_or("layer could not be drawn")?;
+    Ok(image::Frame::new(buffer))
 }
 
 /// The document's `<a href>` links with where they draw (the page's CSS
@@ -524,10 +665,28 @@ fn links(doc: &blitz_dom::BaseDocument) -> Vec<Link> {
             (!boxes.is_empty()).then(|| Link {
                 boxes,
                 url: url.to_string(),
+                pinned: doc.get_node(id).is_some_and(|n| n.is_viewport_anchored()),
+                target: fragment_target(doc, url, &rect),
             })
         })
         .take(MAX_LINKS)
         .collect()
+}
+
+/// The top of a `#fragment` link's target in the page's CSS pixels: the
+/// element with that `id` (or `<a name>`), the page's top for `#` and
+/// `#top` as a browser does. `None` for another link, or no target.
+fn fragment_target(
+    doc: &blitz_dom::BaseDocument,
+    url: &str,
+    rect: &impl Fn(blitz_dom::BoundingRect) -> [f32; 4],
+) -> Option<f32> {
+    let name = String::from_utf8(percent_decode(url.strip_prefix('#')?)?).ok()?;
+    let Some(target) = doc.get_fragment_target(&name) else {
+        return (name.is_empty() || name.eq_ignore_ascii_case("top")).then_some(0.0);
+    };
+    let [_, y, w, h] = rect(doc.get_client_bounding_rect(target)?);
+    (y.is_finite() && (w > 0.0 || h > 0.0)).then_some(y.max(0.0))
 }
 
 /// Selects the text between two points of the page (a press and where the
@@ -848,6 +1007,71 @@ mod tests {
         // Over no text there is none.
         selected.paint.selection = Some([500, 150, 600, 180]);
         assert_eq!(render(&selected).unwrap().text, None);
+    }
+
+    const FIXED_PAGE: &str = "<!doctype html><html><body style=\"margin:0;font:16px sans-serif\"><div><header style=\"position:fixed;top:0;left:0;right:0;height:50px;background:#ff0000\"><a href=\"https://example.com/\" style=\"display:block;width:80px;height:20px\">menu</a></header></div><div style=\"height:3000px;background:#00ff00\"></div></body></html>";
+
+    /// LB:html-preview-r3: a `position: fixed` box is in the viewport-sized
+    /// layer, over transparent, and not in the page's tiles; its links are
+    /// in the viewport's pixels.
+    #[test]
+    fn a_fixed_box_is_in_the_viewport_layer_and_not_in_the_tiles() {
+        let page = render(&request(FIXED_PAGE, 600, 800, 1.0, &[ORIGIN])).unwrap();
+        assert_eq!(page.height, 3000.0);
+        assert_eq!(
+            rgb(&page.tiles[0].1, 10, 10),
+            [0, 255, 0],
+            "no header in the tiles"
+        );
+        let layer = page.pinned.expect("the fixed layer");
+        assert_eq!(layer.buffer().dimensions(), (600, 800));
+        assert_eq!(
+            rgb(&layer, 10, 40),
+            [255, 0, 0],
+            "the header, at the viewport's top"
+        );
+        assert_eq!(layer.buffer().get_pixel(10, 100).0[3], 0, "clear below it");
+        assert_eq!(layer.buffer().get_pixel(590, 700).0[3], 0, "no page in it");
+        assert!(page.links[0].pinned);
+        // A page with none has no layer and keeps its tiles whole.
+        let plain = render(&request(
+            "<body style=\"margin:0;background:#0f0\">x",
+            600,
+            800,
+            1.0,
+            &[ORIGIN],
+        ))
+        .unwrap();
+        assert!(plain.pinned.is_none());
+        // The layer crosses the wire.
+        let mut out = Vec::new();
+        let r = request(FIXED_PAGE, 600, 800, 1.0, &[ORIGIN]);
+        write_response(&mut out, &render(&r)).unwrap();
+        let read = read_response(&mut Cursor::new(&out), &r).unwrap().unwrap();
+        assert_eq!(read.pinned.unwrap().buffer().dimensions(), (600, 800));
+        assert!(read.links[0].pinned);
+    }
+
+    /// LB:html-preview-r3: a `#fragment` link answers with its target's top
+    /// (an `id` or `<a name>`; `#top` and `#` mean the page's top), and none
+    /// when nothing is there.
+    #[test]
+    fn fragment_links_answer_with_their_targets_top() {
+        let source = "<!doctype html><body style=\"margin:0;font:16px sans-serif\"><p><a href=\"#later\">a</a> <a href=\"#named\">b</a> <a href=\"#top\">c</a> <a href=\"#nowhere\">d</a> <a href=\"https://example.com/\">e</a></p><div style=\"height:500px\"></div><h2 id=\"later\" style=\"margin:0\">Later</h2><div style=\"height:300px\"></div><a name=\"named\" style=\"display:block;height:20px\">x</a></body>";
+        let page = render(&request(source, 600, 400, 1.0, &[])).unwrap();
+        let targets: Vec<Option<f32>> = page.links.iter().map(|l| l.target).collect();
+        assert_eq!(targets.len(), 5);
+        assert!(
+            matches!(targets[0], Some(y) if (y - 534.0).abs() < 40.0),
+            "{targets:?}"
+        );
+        assert!(
+            matches!(targets[1], Some(y) if y > targets[0].unwrap() + 250.0),
+            "{targets:?}"
+        );
+        assert_eq!(targets[2], Some(0.0));
+        assert_eq!(targets[3], None);
+        assert_eq!(targets[4], None);
     }
 
     #[test]

@@ -89,6 +89,10 @@ struct Painted {
     /// covers, as the helper answered them.
     links: Vec<Link>,
     text: Option<String>,
+    /// The layer of the page's `position: fixed` boxes, a viewport's worth
+    /// (LB:html-preview-r3), drawn at the viewport's top while the sheet
+    /// scrolls under it.
+    pinned: Option<Arc<RenderImage>>,
     tiles: HashMap<Tile, Arc<RenderImage>>,
 }
 
@@ -99,12 +103,13 @@ impl Painted {
             height: None,
             links: Vec::new(),
             text: None,
+            pinned: None,
             tiles: HashMap::new(),
         }
     }
 
     fn images(self) -> impl Iterator<Item = Arc<RenderImage>> {
-        self.tiles.into_values()
+        self.pinned.into_iter().chain(self.tiles.into_values())
     }
 }
 
@@ -320,8 +325,32 @@ impl PreviewView {
     /// Scrolls the page to `top` logical pixels down, as the wheel would.
     pub fn scroll_html_page(&mut self, top: f32, cx: &mut Context<Self>) {
         let scroll = &self.html.page_scroll;
-        scroll.set_offset(point(scroll.offset().x, px(-top.max(0.0))));
+        let top = top.clamp(0.0, f32::from(scroll.max_offset().y).max(0.0));
+        scroll.set_offset(point(scroll.offset().x, px(-top)));
         cx.notify();
+    }
+
+    /// How far the page is scrolled down, in the page's CSS pixels.
+    pub fn html_scroll_top(&self) -> f32 {
+        -f32::from(self.html.page_scroll.offset().y) / self.html.css.get().max(0.001)
+    }
+
+    /// The pixel (RGBA) of the fixed boxes' layer at `(x, y)` viewport CSS
+    /// pixels; `None` when the page has none there.
+    pub fn html_pinned_pixel(&self, x: f32, y: f32) -> Option<[u8; 4]> {
+        let current = self.html.page.current.as_ref()?;
+        let image = current.pinned.as_ref()?;
+        let (px, py) = (
+            (x * current.paint.scale) as u32,
+            (y * current.paint.scale) as u32,
+        );
+        let size = image.size(0);
+        if x < 0.0 || y < 0.0 || px >= size.width.0 as u32 || py >= size.height.0 as u32 {
+            return None;
+        }
+        let at = ((py * size.width.0 as u32 + px) * 4) as usize;
+        let p = image.as_bytes(0)?.get(at..at + 4)?;
+        Some([p[2], p[1], p[0], p[3]])
     }
 
     /// The tiles held (the current paint's and the last one's), as GPUI
@@ -331,7 +360,7 @@ impl PreviewView {
         page.current
             .iter()
             .chain(&page.stale)
-            .flat_map(|p| p.tiles.values().cloned())
+            .flat_map(|p| p.pinned.iter().chain(p.tiles.values()).cloned())
             .collect()
     }
 
@@ -445,6 +474,9 @@ impl PreviewView {
                             .flatten()
                             .find(|c| c.paint.same(&paint));
                         let (links, text) = (drawn.links, drawn.text);
+                        let pinned = drawn
+                            .pinned
+                            .map(|frame| Arc::new(RenderImage::new(vec![frame])));
                         let tiles = drawn
                             .tiles
                             .into_iter()
@@ -453,6 +485,9 @@ impl PreviewView {
                             painted.height = Some(drawn.height);
                             painted.links = links;
                             painted.text = text;
+                            if let Some(old) = std::mem::replace(&mut painted.pinned, pinned) {
+                                page.retired.push(old);
+                            }
                             for (tile, image) in tiles {
                                 if let Some(old) = painted.tiles.insert(tile, image) {
                                     page.retired.push(old);
@@ -472,6 +507,7 @@ impl PreviewView {
                                 height: Some(drawn.height),
                                 links,
                                 text,
+                                pinned,
                                 tiles: tiles.collect(),
                             };
                             page.keep_under(Some(landed));
@@ -572,7 +608,8 @@ impl PreviewView {
         }
         let reader = self.html.page.failed;
         let tiles = self.html_tiles(frame.scale * unit);
-        let links = self.html_links(frame.scale * unit, cx);
+        let links = self.html_links(frame.scale * unit, false, cx);
+        let pinned = self.html_pinned(frame.scale * unit, cx);
         self.html.css.set(frame.scale * unit);
         let sheet_bounds = self.html.sheet.clone();
         let focus = self.html.focus.clone();
@@ -644,6 +681,7 @@ impl PreviewView {
                         .id("html-canvas")
                         .test_support()
                         .flex_none()
+                        .relative()
                         .w(px(frame.painted_width.floor() * unit))
                         .h_full()
                         .child(if reader {
@@ -696,7 +734,8 @@ impl PreviewView {
                                         .children(tiles)
                                         .children(links),
                                 )
-                        }),
+                        })
+                        .when(!reader, |d| d.child(pinned)),
                 )
                 // Laid out after the page: its height at the new scale is
                 // known, and the visible centre goes back down to where it
@@ -830,6 +869,20 @@ impl PreviewView {
     /// A link of the page: its web or mail URL in the default handler (the
     /// PDF viewer's `safe_link` and opener).
     fn open_html_link(&mut self, index: usize, window: &Window, cx: &mut Context<Self>) {
+        // A `#fragment` link scrolls the page to its target's top.
+        let link = self
+            .html
+            .page
+            .current
+            .as_ref()
+            .and_then(|c| c.links.get(index));
+        if link.is_some_and(|l| l.url.starts_with('#')) {
+            if let Some(y) = link.and_then(|l| l.target) {
+                let css = self.html.css.get();
+                self.scroll_html_page(y * css, cx);
+            }
+            return;
+        }
         let Some(url) = self
             .html
             .page
@@ -883,22 +936,67 @@ impl PreviewView {
             .collect()
     }
 
+    /// The layer of the page's fixed boxes and the links in them, over the
+    /// viewport at its own top left (the sheet scrolls under it). The last
+    /// paint's layer stays until the current one has answered.
+    fn html_pinned(&self, to_logical: f32, cx: &mut Context<Self>) -> AnyElement {
+        let page = &self.html.page;
+        let shown = page
+            .current
+            .as_ref()
+            .filter(|c| c.height.is_some())
+            .or(page.stale.as_ref());
+        let layer = shown.and_then(|p| {
+            let image = p.pinned.clone()?;
+            let size = image.size(0);
+            let k = to_logical / p.paint.scale;
+            Some(
+                img(ImageSource::Render(image))
+                    .id("html-pinned")
+                    .test_support()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w(px(size.width.0 as f32 * k))
+                    .h(px(size.height.0 as f32 * k)),
+            )
+        });
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .children(layer)
+            .children(self.html_links(to_logical, true, cx))
+            .into_any_element()
+    }
+
     /// The document's links as hit areas over the sheet, one box a line a
     /// link wraps over (`<a href>`; LB:html-preview-r3). Each opens as the
     /// PDF viewer's do: an http, https or mailto URL in the default
     /// handler, nothing else.
-    fn html_links(&self, to_logical: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn html_links(&self, to_logical: f32, pinned: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(current) = self.html.page.current.as_ref() else {
             return Vec::new();
         };
         let accent = Tokens::get(cx).c(|t| t.accent);
         let mut out = Vec::new();
         for (i, link) in current.links.iter().enumerate() {
+            if link.pinned != pinned {
+                continue;
+            }
             for (j, [x, y, w, h]) in link.boxes.iter().enumerate() {
                 let id = i * crate::model::html_raster::MAX_LINK_BOXES + j;
                 out.push(
                     div()
-                        .id(("html-link", id))
+                        .id((
+                            if pinned {
+                                "html-pinned-link"
+                            } else {
+                                "html-link"
+                            },
+                            id,
+                        ))
                         .test_support()
                         .aria_label(link.url.clone())
                         .absolute()

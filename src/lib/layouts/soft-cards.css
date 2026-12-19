@@ -310,14 +310,3 @@
   background: transparent;
   box-shadow: none;
 }
-
-/* Scrollbars keep the app's thumb and its --scrollbar-* colour tokens
-   (#1920); the layout only insets the track so the thumb stays clear of the
-   cards' rounded corners. */
-:root ::-webkit-scrollbar-track:vertical {
-  margin: var(--layout-gap) 0;
-}
-
-:root ::-webkit-scrollbar-track:horizontal {
-  margin: 0 var(--layout-gap);
-}

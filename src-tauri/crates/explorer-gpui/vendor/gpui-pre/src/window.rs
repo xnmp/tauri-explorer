@@ -5065,13 +5065,18 @@ impl Window {
                 continue;
             }
             let blur_radius = shadow.blur_radius.scale(scale_factor);
+            // explorer-gpui patch (LB:floating-islands): a drop shadow is
+            // drawn only outside its element, as CSS `box-shadow` is, so one
+            // under a translucent fill does not show through it. `bounds` and
+            // `corner_radii` are the element the shader knocks out; the
+            // shader extends the quad by the blur's tail (3 sigma) itself.
             self.next_frame.scene.insert_primitive(Shadow {
                 order: 0,
                 blur_radius,
-                // Leave room for the tail of the blur.
-                bounds: shape_bounds.dilate(blur_radius * 3.),
+                // Snapped as the element's own fill is, so the hole matches it.
+                bounds: self.snap_bounds(bounds),
                 content_mask,
-                corner_radii: Corners::default(),
+                corner_radii: corner_radii.scale(scale_factor),
                 color: shadow.color.opacity(opacity),
                 shape_bounds,
                 shape_corner_radii: corner_radii.scale(scale_factor),

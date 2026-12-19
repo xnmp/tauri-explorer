@@ -64,12 +64,24 @@ fn box_source() -> String {
     "<!doctype html><html><body style=\"margin:0\"><div class=\"wide\" style=\"width:1200px;height:900px;background:#156e63\"><h1 style=\"color:white;margin:0;padding:24px\">Quarterly report</h1></div></body></html>".into()
 }
 
+/// LB:html-preview-r3's page: a link of each kind, one a line apart.
+fn links_source() -> String {
+    "<!doctype html><html><body style=\"margin:0;font:20px sans-serif\"><p style=\"margin:0\"><a href=\"https://example.test/web\">Web link</a></p><p style=\"margin:0\"><a href=\"javascript:alert(1)\">Script link</a></p><p style=\"margin:0\"><a href=\"docs/other.html\">Relative link</a></p><p style=\"margin:0\"><a href=\"mailto:a@example.test\">Mail link</a></p></body></html>".into()
+}
+
+/// Two lines of text at known places, 100px in from the page's edge.
+fn text_source() -> String {
+    "<!doctype html><html><body style=\"margin:0;font:20px sans-serif\"><p style=\"margin:0;padding-left:100px\">Alpha beta gamma delta</p><p style=\"margin:0;padding-left:100px\">Second line of the page</p></body></html>".into()
+}
+
 struct Fixture {
     _dir: TempDir,
     root: PathBuf,
     handle: AnyWindowHandle,
     ws: Entity<WorkspaceView>,
     watcher: ManualWatcher,
+    /// The URLs the default handler was asked to open.
+    opened: Arc<Mutex<Vec<String>>>,
 }
 
 /// Without a helper: every page job fails at once and the reader shows
@@ -102,6 +114,8 @@ fn fixture_with(cx: &mut TestAppContext, width: f32, svg: SvgWorker) -> Fixture 
     fs::write(root.join("slow.html"), "<h1>Obsolete preview</h1>").unwrap();
     fs::write(root.join("cards.html"), cards_source()).unwrap();
     fs::write(root.join("box.html"), box_source()).unwrap();
+    fs::write(root.join("links.html"), links_source()).unwrap();
+    fs::write(root.join("text.html"), text_source()).unwrap();
     fs::write(
         root.join("hang.html"),
         "<!doctype html><p>Hung page</p><!--te-fault:hang-->",
@@ -115,6 +129,8 @@ fn fixture_with(cx: &mut TestAppContext, width: f32, svg: SvgWorker) -> Fixture 
     .unwrap();
     let start = explorer_gpui::domain::wire::to_wire(&root);
     let watcher = ManualWatcher::default();
+    let opened = Arc::new(Mutex::new(Vec::new()));
+    let handle_opened = opened.clone();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
@@ -122,6 +138,10 @@ fn fixture_with(cx: &mut TestAppContext, width: f32, svg: SvgWorker) -> Fixture 
         state.watcher = Rc::new(watcher.clone());
         state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
         state.svg = Arc::new(svg);
+        state.pdf_links = Arc::new(move |url| {
+            handle_opened.lock().unwrap().push(url);
+            Box::pin(async { Ok(()) })
+        });
         ui::init(state, cx);
         cx.set_reduce_motion(true);
         let opts = WindowOptions {
@@ -142,6 +162,7 @@ fn fixture_with(cx: &mut TestAppContext, width: f32, svg: SvgWorker) -> Fixture 
         handle,
         ws,
         watcher,
+        opened,
     };
     settle(cx, &fx);
     fx
@@ -1160,4 +1181,89 @@ fn a_hung_page_falls_back_to_the_reader(cx: &mut TestAppContext) {
     );
     assert!(texts(cx, &fx).contains("Hung page"));
     assert!(cx.read(|cx| AppState::get(cx).svg.child().is_none()));
+}
+
+/// Shows `name` at Fit, settled.
+fn open_page(cx: &mut TestAppContext, fx: &Fixture, name: &str) {
+    show_preview(cx, fx);
+    select(cx, fx, name);
+}
+
+/// The window position of the page's CSS point `(x, y)` at Fit.
+fn page_point(cx: &mut TestAppContext, fx: &Fixture, x: f32, y: f32) -> Point<Pixels> {
+    let sheet = bounds(cx, fx, "html-page");
+    // The page is laid out 1280 CSS pixels wide at Fit.
+    let k = f32::from(sheet.size.width) / 1280.;
+    sheet.origin + point(px(x * k), px(y * k))
+}
+
+/// LB:html-preview-r3: a link of the page opens in the default handler as
+/// the PDF viewer's links do; script, relative and other non-web links do
+/// nothing.
+#[gpui_kit::test]
+fn clicking_a_link_opens_it_in_the_default_handler(cx: &mut TestAppContext) {
+    let fx = page_fixture(cx, 1200.);
+    open_page(cx, &fx, "links.h");
+    let urls = preview(cx, &fx, |p| p.html_link_urls());
+    assert_eq!(
+        urls,
+        [
+            "https://example.test/web",
+            "javascript:alert(1)",
+            "docs/other.html",
+            "mailto:a@example.test"
+        ]
+    );
+    for i in [1, 2, 3, 0] {
+        with_window(cx, &fx, |w, cx| w.click(("html-link", i * 32usize), cx));
+        settle(cx, &fx);
+    }
+    assert_eq!(
+        *fx.opened.lock().unwrap(),
+        ["mailto:a@example.test", "https://example.test/web"],
+        "only web and mail links open"
+    );
+}
+
+/// LB:html-preview-r3: dragging across the page's text selects it (the
+/// tiles draw the highlight) and Copy puts it on the clipboard; a click
+/// elsewhere clears the selection.
+#[gpui_kit::test]
+fn dragging_over_text_selects_it_and_copy_takes_it(cx: &mut TestAppContext) {
+    let fx = page_fixture(cx, 1200.);
+    open_page(cx, &fx, "text.h");
+    assert_eq!(preview(cx, &fx, |p| p.html_selected_text()), None);
+    let before = preview(cx, &fx, |p| p.html_pixel(150., 10.));
+
+    // From the first line's start to the second line's middle.
+    let (from, to) = (
+        page_point(cx, &fx, 104., 10.),
+        page_point(cx, &fx, 330., 34.),
+    );
+    common::drag(cx, fx.handle, from, to);
+    settle(cx, &fx);
+    let text = preview(cx, &fx, |p| p.html_selected_text()).expect("a selection");
+    assert!(
+        text.starts_with("Alpha beta gamma delta")
+            && text.contains("Second")
+            && !text.contains("page"),
+        "{text:?}"
+    );
+    assert_ne!(
+        preview(cx, &fx, |p| p.html_pixel(150., 10.)),
+        before,
+        "the highlight is drawn under the selected text"
+    );
+    keys(cx, &fx, "ctrl-c");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()),
+        Some(text),
+        "Copy takes the selected text"
+    );
+    // A click clears it.
+    let at = page_point(cx, &fx, 400., 100.);
+    common::drag(cx, fx.handle, at, at);
+    settle(cx, &fx);
+    assert_eq!(preview(cx, &fx, |p| p.html_selected_text()), None);
+    assert_eq!(preview(cx, &fx, |p| p.html_pixel(150., 10.)), before);
 }

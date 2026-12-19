@@ -541,8 +541,17 @@ impl Primitive {
     }
 
     fn clipped_bounds(&self) -> Bounds<ScaledPixels> {
+        // explorer-gpui patch (LB:floating-islands): a drop shadow's `bounds`
+        // is the element it knocks out; it draws, and so orders, over its
+        // blurred extent.
+        let bounds = match self {
+            Primitive::Shadow(shadow) if !shadow.inset.as_bool() => {
+                shadow.shape_bounds.dilate(shadow.blur_radius * 3.)
+            }
+            _ => *self.bounds(),
+        };
         self.transformation()
-            .transform_bounds(*self.bounds())
+            .transform_bounds(bounds)
             .intersect(&self.content_mask().bounds)
     }
 

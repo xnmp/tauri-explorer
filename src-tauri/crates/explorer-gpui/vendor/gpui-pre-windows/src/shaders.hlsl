@@ -968,7 +968,15 @@ ShadowFragmentInput shadow_vertex(uint vertex_id: SV_VertexID, uint instance_id:
     uint shadow_id = batch_start_index + instance_id;
     Shadow shadow = shadows[shadow_id];
 
-    ClippedVertex vertex = clip_to_mask(unit_vertex, shadow.bounds, shadow.content_mask);
+    // explorer-gpui patch: a drop shadow's `bounds` is its element (knocked out in the fragment
+    // shader), so the quad covers the shape and the tail of its blur.
+    Bounds extent = shadow.bounds;
+    if (shadow.inset == 0u) {
+        float tail = 3. * shadow.blur_radius;
+        extent.origin = shadow.shape_bounds.origin - tail;
+        extent.size = shadow.shape_bounds.size + 2. * tail;
+    }
+    ClippedVertex vertex = clip_to_mask(unit_vertex, extent, shadow.content_mask);
     float4 device_position = to_device_position_impl(vertex.position);
     float4 color = hsla_to_rgba(shadow.color);
 
@@ -999,6 +1007,10 @@ float4 shadow_fragment(ShadowFragmentInput input): SV_TARGET {
         alpha = 1.0 - alpha;
         float element_distance = quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
         alpha *= saturate(0.5 - element_distance);
+    } else {
+        // A drop shadow is drawn outside its element only (CSS `box-shadow`).
+        float element_distance = quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
+        alpha *= saturate(0.5 + element_distance);
     }
 
     return input.color * float4(1., 1., 1., alpha);

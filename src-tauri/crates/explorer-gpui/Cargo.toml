@@ -19,6 +19,16 @@ exclude = ["vendor"]
 # that map it (gpui-pre-linux, -macos, -windows 0.3.15) are vendored with
 # those arms. An outbound file drag carries a drag image and an encoded
 # uri-list, which gpui-pre-linux shows and serves on Wayland (AUD-5).
+# A drop shadow is drawn only outside its element (CSS `box-shadow`), so a
+# translucent fill does not show it through (LB:floating-islands):
+# `Window::paint_drop_shadows` hands the element's box in the shadow's
+# `bounds` and `corner_radii`, and each renderer's shadow shader extends the
+# quad by the blur's tail itself and knocks the element out. The shaders
+# live in gpui-pre-wgpu (Linux, WGSL), gpui-pre-apple (macOS, Metal; the
+# `gpui-pre-macos` platform crate links it) and gpui-pre-windows (HLSL), so
+# the first two are vendored as well (gpui-pre-wgpu and gpui-pre-apple
+# 0.3.15, Apache-2.0, unchanged but for the shadow shaders marked
+# `explorer-gpui patch`).
 # gpui-base 0.12.0 (gpui-kit's input element) with these patches: a text area's
 # rows can be centred and take a set pitch, and its placeholder can take its
 # own colour; a resizable group's first layout shares its container in
@@ -28,6 +38,8 @@ gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
 gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
 gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
+gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
 gpui-base = { path = "vendor/gpui-base" }
 
 [[bin]]

@@ -30,6 +30,15 @@ const RESPONSE: &[u8; 8] = b"TEHTMLR1";
 pub const MAX_SOURCE_BYTES: u64 = 512 * 1024;
 /// The longest error message kept.
 const MAX_MESSAGE: usize = 256;
+/// The most links an answer carries, the most boxes one link has (a link
+/// wrapped over lines has one a line), the longest URL kept (longer ones
+/// are not links) and the most selected text returned.
+pub const MAX_LINKS: usize = 512;
+pub const MAX_LINK_BOXES: usize = 32;
+pub const MAX_URL: usize = 2048;
+pub const MAX_SELECTED: usize = 1024 * 1024;
+/// The furthest a selection's point is from the page's origin, CSS pixels.
+const MAX_POINT: i32 = 2_000_000;
 
 /// A request: the document, how it is laid out and drawn, and the tiles
 /// wanted.
@@ -47,11 +56,24 @@ impl Request {
     }
 }
 
-/// The answer: the document's height (CSS pixels) and the tiles drawn, in
+/// A link of the document: where it draws, as `[x, y, width, height]` in
+/// the page's CSS pixels (one box a line it wraps over), and its `href`
+/// as written (`<a href>`; the shell opens only what
+/// `domain::pdf_view::safe_link` allows).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Link {
+    pub boxes: Vec<[f32; 4]>,
+    pub url: String,
+}
+
+/// The answer: the document's height (CSS pixels), its links, the text the
+/// request's selection covers (LB:html-preview-r3) and the tiles drawn, in
 /// BGRA.
 #[derive(Clone)]
 pub struct Page {
     pub height: f32,
+    pub links: Vec<Link>,
+    pub text: Option<String>,
     pub tiles: Vec<(Tile, image::Frame)>,
 }
 
@@ -59,6 +81,8 @@ impl std::fmt::Debug for Page {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Page")
             .field("height", &self.height)
+            .field("links", &self.links)
+            .field("text", &self.text)
             .field(
                 "tiles",
                 &self
@@ -105,6 +129,15 @@ pub fn write_request(out: &mut impl Write, request: &Request) -> io::Result<()> 
     out.write_all(&request.paint.width.to_le_bytes())?;
     out.write_all(&request.paint.height.to_le_bytes())?;
     out.write_all(&request.paint.scale.to_bits().to_le_bytes())?;
+    match request.paint.selection {
+        Some(points) => {
+            out.write_all(&[1])?;
+            for v in points {
+                out.write_all(&v.to_le_bytes())?;
+            }
+        }
+        None => out.write_all(&[0])?,
+    }
     let tiles = &request.tiles[..request.tiles.len().min(html_tiles::MAX_TILES_PER_REQUEST)];
     out.write_all(&(tiles.len() as u32).to_le_bytes())?;
     for tile in tiles {
@@ -129,6 +162,20 @@ pub fn read_request(input: &mut impl Read) -> Result<Request, Malformed> {
     {
         return Err(Malformed);
     }
+    let selection = match wire::u8(input)? {
+        0 => None,
+        1 => {
+            let mut points = [0i32; 4];
+            for v in &mut points {
+                *v = wire::u32(input)? as i32;
+                if v.abs() > MAX_POINT {
+                    return Err(Malformed);
+                }
+            }
+            Some(points)
+        }
+        _ => return Err(Malformed),
+    };
     let count = wire::u32(input)? as usize;
     if count > html_tiles::MAX_TILES_PER_REQUEST {
         return Err(Malformed);
@@ -148,6 +195,7 @@ pub fn read_request(input: &mut impl Read) -> Result<Request, Malformed> {
             width,
             height,
             scale,
+            selection,
         },
         tiles,
     })
@@ -159,6 +207,23 @@ pub fn write_response(out: &mut impl Write, page: &Result<Page, String>) -> io::
         Ok(page) => {
             out.write_all(&[0])?;
             out.write_all(&page.height.to_bits().to_le_bytes())?;
+            let links = &page.links[..page.links.len().min(MAX_LINKS)];
+            out.write_all(&(links.len() as u32).to_le_bytes())?;
+            for link in links {
+                let boxes = &link.boxes[..link.boxes.len().min(MAX_LINK_BOXES)];
+                out.write_all(&(boxes.len() as u32).to_le_bytes())?;
+                for v in boxes.iter().flatten() {
+                    out.write_all(&v.to_bits().to_le_bytes())?;
+                }
+                wire::put_text(out, &link.url, MAX_URL)?;
+            }
+            match &page.text {
+                Some(text) => {
+                    out.write_all(&[1])?;
+                    wire::put_text(out, text, MAX_SELECTED)?;
+                }
+                None => out.write_all(&[0])?,
+            }
             out.write_all(&(page.tiles.len() as u32).to_le_bytes())?;
             for (tile, frame) in &page.tiles {
                 out.write_all(&tile.row.to_le_bytes())?;
@@ -191,6 +256,35 @@ pub fn read_response(
                 return Err(Malformed);
             }
             let count = wire::u32(input)? as usize;
+            if count > MAX_LINKS {
+                return Err(Malformed);
+            }
+            let mut links = Vec::with_capacity(count);
+            for _ in 0..count {
+                let n = wire::u32(input)? as usize;
+                if n > MAX_LINK_BOXES {
+                    return Err(Malformed);
+                }
+                let mut boxes = Vec::with_capacity(n);
+                for _ in 0..n {
+                    boxes.push([
+                        wire::f32(input)?,
+                        wire::f32(input)?,
+                        wire::f32(input)?,
+                        wire::f32(input)?,
+                    ]);
+                }
+                links.push(Link {
+                    boxes,
+                    url: wire::text(input, MAX_URL as u64)?,
+                });
+            }
+            let text = match wire::u8(input)? {
+                0 => None,
+                1 => Some(wire::text(input, MAX_SELECTED as u64)?),
+                _ => return Err(Malformed),
+            };
+            let count = wire::u32(input)? as usize;
             if count > request.tiles.len() {
                 return Err(Malformed);
             }
@@ -214,7 +308,12 @@ pub fn read_response(
                     .ok_or(Malformed)?;
                 tiles.push((tile, frame));
             }
-            Ok(Page { height, tiles })
+            Ok(Page {
+                height,
+                links,
+                text,
+                tiles,
+            })
         }
         1 => Err(wire::text(input, MAX_MESSAGE as u64)?),
         _ => return Err(Malformed),
@@ -353,6 +452,8 @@ pub fn render(request: &Request) -> Result<Page, String> {
         paint.height as f32,
         html_tiles::MAX_DOCUMENT_HEIGHT.max(paint.height as f32),
     );
+    let links = links(doc);
+    let text = select(doc, paint.selection);
     let (w, h) = paint.device_size(height);
     // Painted once over the whole page (Blitz culls by the size it is
     // given), then replayed into each tile moved to its place.
@@ -379,7 +480,66 @@ pub fn render(request: &Request) -> Result<Page, String> {
         let buffer = image::RgbaImage::from_raw(tw, th, pixels).ok_or("tile could not be drawn")?;
         tiles.push((*tile, image::Frame::new(buffer)));
     }
-    Ok(Page { height, tiles })
+    Ok(Page {
+        height,
+        links,
+        text,
+        tiles,
+    })
+}
+
+/// The document's `<a href>` links with where they draw (the page's CSS
+/// pixels; a wrapped link has a box a line). Empty boxes and `href`s past
+/// [`MAX_URL`] are left out.
+fn links(doc: &blitz_dom::BaseDocument) -> Vec<Link> {
+    let Ok(anchors) = doc.query_selector_all("a[href]") else {
+        return Vec::new();
+    };
+    let rect =
+        |r: blitz_dom::BoundingRect| [r.x as f32, r.y as f32, r.width as f32, r.height as f32];
+    anchors
+        .into_iter()
+        .filter_map(|id| {
+            let url = doc
+                .get_node(id)?
+                .element_data()?
+                .attr(blitz_dom::local_name!("href"))?
+                .trim();
+            if url.is_empty() || url.len() > MAX_URL {
+                return None;
+            }
+            let boxes: Vec<[f32; 4]> = match doc.inline_fragment_rects(id) {
+                Some(rects) => rects.map(rect).collect(),
+                None => doc
+                    .get_client_bounding_rect(id)
+                    .map(rect)
+                    .into_iter()
+                    .collect(),
+            };
+            let boxes: Vec<[f32; 4]> = boxes
+                .into_iter()
+                .filter(|b| b.iter().all(|v| v.is_finite()) && b[2] > 0.0 && b[3] > 0.0)
+                .take(MAX_LINK_BOXES)
+                .collect();
+            (!boxes.is_empty()).then(|| Link {
+                boxes,
+                url: url.to_string(),
+            })
+        })
+        .take(MAX_LINKS)
+        .collect()
+}
+
+/// Selects the text between two points of the page (a press and where the
+/// pointer is now), so the tiles draw its highlight, and returns it as
+/// copied. Nothing is selected when a point is over no text or the
+/// points coincide.
+fn select(doc: &mut blitz_dom::BaseDocument, points: Option<[i32; 4]>) -> Option<String> {
+    let [ax, ay, fx, fy] = points?;
+    let (anchor, a) = doc.find_text_position(ax as f32, ay as f32)?;
+    let (focus, f) = doc.find_text_position(fx as f32, fy as f32)?;
+    doc.set_text_selection(anchor, a, focus, f);
+    doc.get_selected_text()
 }
 
 /// Premultiplied RGBA to straight BGRA, as GPUI draws.
@@ -407,6 +567,7 @@ mod tests {
                 width,
                 height,
                 scale,
+                selection: None,
             },
             tiles: tiles.to_vec(),
         }
@@ -630,6 +791,63 @@ mod tests {
             !fetch("data:,body{}", true),
             "a stylesheet, whatever its type"
         );
+    }
+
+    /// LB:html-preview-r3: an `<a href>` answers with where it draws (a box
+    /// a line when it wraps) and its `href`; a block-level link has its
+    /// own box.
+    #[test]
+    fn links_answer_with_their_boxes_and_href() {
+        let source = "<!doctype html><html><body style=\"margin:0;font:16px sans-serif\"><p style=\"margin:0;width:100px\">go <a href=\"https://example.com/a\">to the example site now</a></p><a href=\"mailto:x@y.z\" style=\"display:block;margin-top:50px;width:120px;height:30px\">block</a><a name=\"anchor\">no href</a></body></html>";
+        let page = render(&request(source, 800, 400, 1.0, &[])).unwrap();
+        let urls: Vec<&str> = page.links.iter().map(|l| l.url.as_str()).collect();
+        assert_eq!(urls, ["https://example.com/a", "mailto:x@y.z"]);
+        let wrapped = &page.links[0].boxes;
+        assert!(
+            wrapped.len() >= 2,
+            "a link wrapped over lines has a box a line: {wrapped:?}"
+        );
+        assert!(wrapped
+            .iter()
+            .all(|b| b[0] >= 0.0 && b[0] + b[2] <= 101.0 && b[3] > 8.0));
+        assert!(wrapped[1][1] > wrapped[0][1], "the second line is lower");
+        let block = &page.links[1].boxes;
+        assert_eq!(block.len(), 1);
+        assert_eq!((block[0][2], block[0][3]), (120.0, 30.0));
+        assert!(block[0][1] > 40.0, "{block:?}");
+    }
+
+    /// LB:html-preview-r3: a selection between two points of the page
+    /// answers with the text between them, in reading order, and draws its
+    /// highlight in the tiles.
+    #[test]
+    fn a_selection_answers_with_its_text_and_draws_its_highlight() {
+        let source = "<!doctype html><html><body style=\"margin:0;font:20px sans-serif\"><p style=\"margin:0\">First line of text</p><p style=\"margin:0\">Second line of text</p></body></html>";
+        let plain = render(&request(source, 800, 200, 1.0, &[ORIGIN])).unwrap();
+        assert_eq!(plain.text, None);
+        let mut selected = request(source, 800, 200, 1.0, &[ORIGIN]);
+        // From inside the first line to inside the second.
+        selected.paint.selection = Some([60, 10, 60, 34]);
+        let page = render(&selected).unwrap();
+        let text = page.text.expect("the selected text");
+        assert!(
+            text.ends_with("Secon") && text.contains("of text"),
+            "{text:?}"
+        );
+        assert!(!text.contains("First"), "{text:?}");
+        let (a, b) = (&plain.tiles[0].1, &page.tiles[0].1);
+        assert_ne!(
+            a.buffer().as_raw(),
+            b.buffer().as_raw(),
+            "the highlight is drawn"
+        );
+        // The request carries the selection across the wire.
+        let mut out = Vec::new();
+        write_request(&mut out, &selected).unwrap();
+        assert_eq!(read_request(&mut Cursor::new(&out[8..])).unwrap(), selected);
+        // Over no text there is none.
+        selected.paint.selection = Some([500, 150, 600, 180]);
+        assert_eq!(render(&selected).unwrap().text, None);
     }
 
     #[test]

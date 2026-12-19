@@ -45,6 +45,10 @@ pub struct Paint {
     pub height: u32,
     /// Device pixels per CSS pixel.
     pub scale: f32,
+    /// The text selected (LB:html-preview-r3): the page's CSS pixels where
+    /// it began and where it now ends. It is part of the paint, so the
+    /// tiles with its highlight replace the plain ones as a zoom's do.
+    pub selection: Option<[i32; 4]>,
 }
 
 fn finite_or(v: f32, or: f32) -> f32 {
@@ -71,6 +75,7 @@ pub fn paint(width: f32, height: f32, zoom: f32, device: f32) -> Paint {
         width,
         height,
         scale,
+        selection: None,
     }
 }
 
@@ -211,6 +216,7 @@ mod tests {
             width: 1280,
             height: 800,
             scale,
+            selection: None,
         };
         let current = at(2.0);
         // Below the current scale it holds the view; the sharper wins.

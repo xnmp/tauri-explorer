@@ -3840,13 +3840,36 @@ const LONG_CHILD: &str =
     "a-child-folder-whose-name-is-far-wider-than-any-preview-dock-could-ever-be";
 
 /// The spec's formats, by the type-ahead prefix that selects each.
-const FORMATS: [&str; 10] = [
-    "longl", "unb", "mark", "tab", "wid", "tal", "nes", "aver", "bl", "pic1",
+const FORMATS: [&str; 11] = [
+    "longl", "unb", "mark", "tab", "wid", "tal", "nes", "aver", "bl", "pic1", "movie",
 ];
 
 fn containment_fixture(cx: &mut TestAppContext) -> Fixture {
-    let fx = fixture(cx);
+    use explorer_gpui::domain::video_player::{Probe, VideoStream};
+    use explorer_gpui::model::video::testing::{FakeDecoder, FakeMedia};
+    let fx = fixture_with(cx, |state| {
+        let decoder = FakeDecoder::default();
+        // A 1920x1080 video with sound: far wider than any dock.
+        decoder.add(
+            "movie.webm",
+            FakeMedia::colors(Probe {
+                duration: 6.0,
+                video: Some(VideoStream {
+                    width: 1920,
+                    height: 1080,
+                    fps: 10.0,
+                }),
+                audio: true,
+            }),
+        );
+        state.video_decoder = Arc::new(decoder);
+    });
     let r = &fx.root;
+    fs::write(
+        r.join("movie.webm"),
+        include_bytes!("../../../../src/lib/api/fixtures/video-preview.webm"),
+    )
+    .unwrap();
     fs::write(
         r.join("longline.ts"),
         format!("export const unbroken = \"{}\";\n", "x".repeat(600)),
@@ -3949,6 +3972,13 @@ fn every_format_is_contained_in_each_dock_size_and_zoom(cx: &mut TestAppContext)
                         assert!(
                             value.size.width >= (row.size.width * 0.9).min(px(96. * z)) - px(1.),
                             "{at}: a usable value column ({value:?} in {row:?})"
+                        );
+                    }
+                    if format == "movie" {
+                        let stage = with_window(cx, &fx, |w, _| w.find("video-picture").bounds());
+                        assert!(
+                            stage.right() <= pane.right() + px(1.),
+                            "{at}: the video's picture stays in its dock ({stage:?} in {pane:?})"
                         );
                     }
                     layout::assert_clean(&preview_surface(cx, &fx, &at), &at);

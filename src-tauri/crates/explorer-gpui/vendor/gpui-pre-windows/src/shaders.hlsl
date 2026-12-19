@@ -1382,3 +1382,89 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
     color.a *= input.opacity * saturate(0.5 - distance);
     return color;
 }
+
+/*
+**
+** explorer-gpui patch (PS-15): backdrop blur. Two passes over a copy of the
+** target drawn so far: `backdrop_blur_horizontal_fragment` blurs it along x
+** into a scratch texture, `backdrop_blur_vertical_fragment` blurs that along y
+** and replaces the target inside the rounded shape, mixing with the copy by the
+** shape's coverage. The constants are `Params` in `backdrop_blur.rs`.
+**
+*/
+
+cbuffer BackdropBlurParams: register(b2) {
+    float2 blur_viewport_size;
+    float blur_sigma;
+    int blur_radius;
+    // min.xy, max.xy of the area the pass draws, in pixels.
+    float4 blur_rect;
+    // origin.xy, size.xy of the blurred shape.
+    float4 blur_bounds;
+    // top_left, top_right, bottom_right, bottom_left.
+    float4 blur_corner_radii;
+};
+
+// What the pass blurs: the copy of the target (horizontal), the scratch (vertical).
+Texture2D<float4> t_blur_input: register(t3);
+// The copy of the target, which the vertical pass mixes the blur with.
+Texture2D<float4> t_blur_source: register(t4);
+
+struct BackdropBlurVertexOutput {
+    float4 position: SV_Position;
+};
+
+BackdropBlurVertexOutput backdrop_blur_place(uint vertex_id) {
+    float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+    float2 position = lerp(blur_rect.xy, blur_rect.zw, unit_vertex);
+    float2 device_position = position / blur_viewport_size * float2(2.0, -2.0) + float2(-1.0, 1.0);
+    BackdropBlurVertexOutput output;
+    output.position = float4(device_position, 0.0, 1.0);
+    return output;
+}
+
+BackdropBlurVertexOutput backdrop_blur_horizontal_vertex(uint vertex_id: SV_VertexID) {
+    return backdrop_blur_place(vertex_id);
+}
+
+BackdropBlurVertexOutput backdrop_blur_vertical_vertex(uint vertex_id: SV_VertexID) {
+    return backdrop_blur_place(vertex_id);
+}
+
+// The Gaussian-weighted mean of `blur_input` along `axis`, clamped at its edges.
+float4 backdrop_blur_taps(int2 pixel, int2 axis) {
+    uint width;
+    uint height;
+    t_blur_input.GetDimensions(width, height);
+    int2 last = int2(int(width) - 1, int(height) - 1);
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    float weight_sum = 0.0;
+    [loop]
+    for (int i = -blur_radius; i <= blur_radius; i++) {
+        float weight = exp(-float(i * i) / (2.0 * blur_sigma * blur_sigma));
+        int2 at = clamp(pixel + axis * i, int2(0, 0), last);
+        sum += t_blur_input.Load(int3(at, 0)) * weight;
+        weight_sum += weight;
+    }
+    return sum / weight_sum;
+}
+
+float4 backdrop_blur_horizontal_fragment(BackdropBlurVertexOutput input): SV_Target {
+    return backdrop_blur_taps(int2(input.position.xy), int2(1, 0));
+}
+
+float4 backdrop_blur_vertical_fragment(BackdropBlurVertexOutput input): SV_Target {
+    int2 pixel = int2(input.position.xy);
+    float4 blurred = backdrop_blur_taps(pixel, int2(0, 1));
+    float4 original = t_blur_source.Load(int3(pixel, 0));
+    Bounds bounds;
+    bounds.origin = blur_bounds.xy;
+    bounds.size = blur_bounds.zw;
+    Corners corner_radii;
+    corner_radii.top_left = blur_corner_radii.x;
+    corner_radii.top_right = blur_corner_radii.y;
+    corner_radii.bottom_right = blur_corner_radii.z;
+    corner_radii.bottom_left = blur_corner_radii.w;
+    float coverage = saturate(0.5 - quad_sdf(input.position.xy, bounds, corner_radii));
+    return lerp(original, blurred, coverage);
+}

@@ -20,12 +20,13 @@ use windows::{
     core::{HSTRING, Interface},
 };
 
+use crate::backdrop_blur::BackdropBlurPass;
 use crate::directx_renderer::shader_resources::{RawShaderBytes, ShaderModule, ShaderTarget};
 use crate::*;
 use gpui::*;
 
 pub(crate) const DISABLE_DIRECT_COMPOSITION: &str = "GPUI_DISABLE_DIRECT_COMPOSITION";
-const RENDER_TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
+pub(crate) const RENDER_TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
 const MAX_INSTANCE_BUFFER_SIZE: usize = 256 * 1024 * 1024;
 
 pub(crate) struct FontInfo {
@@ -90,6 +91,7 @@ struct DirectXRenderPipelines {
     mono_sprites: PipelineState<MonochromeSprite>,
     subpixel_sprites: PipelineState<SubpixelSprite>,
     poly_sprites: PipelineState<PolychromeSprite>,
+    backdrop_blur: BackdropBlurPass,
 }
 
 struct DirectXGlobalElements {
@@ -387,14 +389,32 @@ impl DirectXRenderer {
             .and_then(|devices| devices.annotation.clone())
             .filter(|annotation| unsafe { annotation.GetStatus().as_bool() });
 
-        if !scene.quads.is_empty() {
+        // Where each blur batch falls among the quads, which split the frame.
+        let mut blur_quad_ends = Vec::new();
+        if !scene.backdrop_blurs.is_empty() {
+            let mut quads_so_far = 0;
+            for batch in scene.batches() {
+                match batch {
+                    PrimitiveBatch::Quads(range) => quads_so_far = range.end,
+                    PrimitiveBatch::BackdropBlurs(_) => blur_quad_ends.push(quads_so_far),
+                    _ => {}
+                }
+            }
+        }
+        // The opaque quads of this part of the frame are drawn first. Each part
+        // after a blur draws its own, so that the ones above the blur are not in
+        // what it samples.
+        let mut segment = 0;
+        let mut segment_start = 0;
+        let mut segment_end = blur_quad_ends.first().copied().unwrap_or(scene.quads.len());
+        if segment_end > segment_start {
             let _annotation = annotation.as_ref().map(|annotation| {
                 Annotation::new(
                     annotation,
-                    HSTRING::from(format!("opaque quads ({})", scene.quads.len())),
+                    HSTRING::from(format!("opaque quads ({})", segment_end - segment_start)),
                 )
             });
-            self.draw_opaque_quads(scene.quads.len())?;
+            self.draw_opaque_quads(segment_start..segment_end)?;
         }
 
         let mut quad_cursor: u32 = 0;
@@ -440,6 +460,19 @@ impl DirectXRenderer {
                 PrimitiveBatch::Surfaces(range) => self.draw_surfaces(&scene.surfaces[range]),
                 // Native views are only composited on macOS.
                 PrimitiveBatch::NativeViews(_) => Ok(()),
+                PrimitiveBatch::BackdropBlurs(range) => {
+                    self.draw_backdrop_blurs(&scene.backdrop_blurs[range])?;
+                    segment += 1;
+                    segment_start = segment_end;
+                    segment_end = blur_quad_ends
+                        .get(segment)
+                        .copied()
+                        .unwrap_or(scene.quads.len());
+                    if segment_end > segment_start {
+                        self.draw_opaque_quads(segment_start..segment_end)?;
+                    }
+                    Ok(())
+                }
             }
             .with_context(|| {
                 format!(
@@ -555,7 +588,7 @@ impl DirectXRenderer {
         Ok(())
     }
 
-    fn draw_opaque_quads(&self, quad_count: usize) -> Result<()> {
+    fn draw_opaque_quads(&self, quads: Range<usize>) -> Result<()> {
         let devices = self.devices.as_ref().context("devices missing")?;
         self.pipelines.opaque_quad_pipeline.draw(
             &devices.device_context,
@@ -564,7 +597,8 @@ impl DirectXRenderer {
                 .batch_params_buffer
                 .as_ref()
                 .context("batch params buffer missing")?,
-            quad_count as u32,
+            quads.start as u32,
+            quads.end as u32,
         )
     }
 
@@ -842,6 +876,36 @@ impl DirectXRenderer {
         )
     }
 
+    fn draw_backdrop_blurs(&mut self, blurs: &[BackdropBlur]) -> Result<()> {
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let resources = self.resources.as_ref().context("resources missing")?;
+        let context = &devices.device_context;
+        self.pipelines.backdrop_blur.encode(
+            &devices.device,
+            context,
+            resources
+                .render_target
+                .as_ref()
+                .context("render target missing")?,
+            &resources.render_target_view,
+            blurs,
+        )?;
+        // The main pass's state, which the blur's passes replaced. The
+        // viewport's depth range is the batch's, which the next batch sets.
+        unsafe {
+            context.OMSetRenderTargets(
+                Some(slice::from_ref(&resources.render_target_view)),
+                resources.depth_stencil_view.as_ref(),
+            );
+            context.RSSetViewports(Some(slice::from_ref(&resources.viewport)));
+            context
+                .VSSetConstantBuffers(0, Some(slice::from_ref(&self.globals.global_params_buffer)));
+            context
+                .PSSetConstantBuffers(0, Some(slice::from_ref(&self.globals.global_params_buffer)));
+        }
+        Ok(())
+    }
+
     fn draw_surfaces(&mut self, surfaces: &[PaintSurface]) -> Result<()> {
         if surfaces.is_empty() {
             return Ok(());
@@ -1018,6 +1082,7 @@ impl DirectXRenderPipelines {
             create_blend_state(device)?,
         )?;
         let opaque_quad_pipeline = OpaqueQuadPipeline::new(device)?;
+        let backdrop_blur = BackdropBlurPass::new(device)?;
 
         Ok(Self {
             shadow_pipeline,
@@ -1030,6 +1095,7 @@ impl DirectXRenderPipelines {
             mono_sprites,
             subpixel_sprites,
             poly_sprites,
+            backdrop_blur,
         })
     }
 }
@@ -1306,15 +1372,16 @@ impl OpaqueQuadPipeline {
         device_context: &ID3D11DeviceContext,
         quad_pipeline: &PipelineState<Quad>,
         batch_params_buffer: &ID3D11Buffer,
-        quad_count: u32,
+        first_quad: u32,
+        end_quad: u32,
     ) -> Result<()> {
-        if quad_count == 0 {
+        if end_quad <= first_quad {
             return Ok(());
         }
-        quad_pipeline.ensure_range(0, quad_count)?;
+        quad_pipeline.ensure_range(0, end_quad)?;
         // Drawing front to back lets the depth test skip pixels that a later
-        // quad already covers.
-        update_batch_start(device_context, batch_params_buffer, quad_count - 1)?;
+        // quad already covers: the shader reads quad `start - instance`.
+        update_batch_start(device_context, batch_params_buffer, end_quad - 1)?;
         set_pipeline_state(
             device_context,
             slice::from_ref(&quad_pipeline.instances.view),
@@ -1324,7 +1391,7 @@ impl OpaqueQuadPipeline {
             &self.blend_state,
             &self.depth_stencil_state,
         );
-        unsafe { device_context.DrawInstanced(4, quad_count, 0, 0) };
+        unsafe { device_context.DrawInstanced(4, end_quad - first_quad, 0, 0) };
         Ok(())
     }
 }
@@ -1526,7 +1593,7 @@ fn create_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> {
 }
 
 #[inline]
-fn create_opaque_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> {
+pub(crate) fn create_opaque_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> {
     let mut desc = D3D11_BLEND_DESC::default();
     desc.RenderTarget[0].BlendEnable = false.into();
     desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
@@ -1593,7 +1660,10 @@ fn create_blend_state_for_subpixel_rendering(device: &ID3D11Device) -> Result<ID
 }
 
 #[inline]
-fn create_vertex_shader(device: &ID3D11Device, bytes: &[u8]) -> Result<ID3D11VertexShader> {
+pub(crate) fn create_vertex_shader(
+    device: &ID3D11Device,
+    bytes: &[u8],
+) -> Result<ID3D11VertexShader> {
     unsafe {
         let mut shader = None;
         device.CreateVertexShader(bytes, None, Some(&mut shader))?;
@@ -1602,7 +1672,10 @@ fn create_vertex_shader(device: &ID3D11Device, bytes: &[u8]) -> Result<ID3D11Ver
 }
 
 #[inline]
-fn create_fragment_shader(device: &ID3D11Device, bytes: &[u8]) -> Result<ID3D11PixelShader> {
+pub(crate) fn create_fragment_shader(
+    device: &ID3D11Device,
+    bytes: &[u8],
+) -> Result<ID3D11PixelShader> {
     unsafe {
         let mut shader = None;
         device.CreatePixelShader(bytes, None, Some(&mut shader))?;
@@ -1611,7 +1684,7 @@ fn create_fragment_shader(device: &ID3D11Device, bytes: &[u8]) -> Result<ID3D11P
 }
 
 #[inline]
-fn create_constant_buffer<T>(device: &ID3D11Device) -> Result<Option<ID3D11Buffer>> {
+pub(crate) fn create_constant_buffer<T>(device: &ID3D11Device) -> Result<Option<ID3D11Buffer>> {
     const { assert!(std::mem::size_of::<T>() != 0 && std::mem::size_of::<T>().is_multiple_of(16)) };
     let desc = D3D11_BUFFER_DESC {
         ByteWidth: std::mem::size_of::<T>() as u32,
@@ -1661,7 +1734,7 @@ fn create_buffer_view(
 }
 
 #[inline]
-fn update_buffer<T>(
+pub(crate) fn update_buffer<T>(
     device_context: &ID3D11DeviceContext,
     buffer: &ID3D11Buffer,
     data: &[T],
@@ -1745,6 +1818,8 @@ pub(crate) mod shader_resources {
         MonochromeSprite,
         SubpixelSprite,
         PolychromeSprite,
+        BackdropBlurHorizontal,
+        BackdropBlurVertical,
     }
 
     #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -1817,6 +1892,14 @@ pub(crate) mod shader_resources {
                 ShaderModule::PolychromeSprite => match target {
                     ShaderTarget::Vertex => POLYCHROME_SPRITE_VERTEX_BYTES,
                     ShaderTarget::Fragment => POLYCHROME_SPRITE_FRAGMENT_BYTES,
+                },
+                ShaderModule::BackdropBlurHorizontal => match target {
+                    ShaderTarget::Vertex => BACKDROP_BLUR_HORIZONTAL_VERTEX_BYTES,
+                    ShaderTarget::Fragment => BACKDROP_BLUR_HORIZONTAL_FRAGMENT_BYTES,
+                },
+                ShaderModule::BackdropBlurVertical => match target {
+                    ShaderTarget::Vertex => BACKDROP_BLUR_VERTICAL_VERTEX_BYTES,
+                    ShaderTarget::Fragment => BACKDROP_BLUR_VERTICAL_FRAGMENT_BYTES,
                 },
             };
             Self { inner: bytes }
@@ -1898,6 +1981,8 @@ pub(crate) mod shader_resources {
                 ShaderModule::MonochromeSprite => "monochrome_sprite",
                 ShaderModule::SubpixelSprite => "subpixel_sprite",
                 ShaderModule::PolychromeSprite => "polychrome_sprite",
+                ShaderModule::BackdropBlurHorizontal => "backdrop_blur_horizontal",
+                ShaderModule::BackdropBlurVertical => "backdrop_blur_vertical",
             }
         }
     }

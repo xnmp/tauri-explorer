@@ -1367,3 +1367,74 @@ bool has_border(Edges_ScaledPixels border_widths) {
 bool is_shaped(Quad quad) {
   return has_rounded_corners(quad.corner_radii) || has_border(quad.border_widths);
 }
+
+// explorer-gpui patch (PS-15): backdrop blur. Two passes over a copy of the
+// target drawn so far: `backdrop_blur_horizontal_fragment` blurs it along x
+// into a scratch texture, `backdrop_blur_vertical_fragment` blurs that along y
+// and replaces the target inside the rounded shape, mixing with the copy by the
+// shape's coverage. Its layout is `BackdropBlurParams` in `backdrop_blur.rs`.
+struct BackdropBlurParams {
+  float2 viewport_size;
+  float sigma;
+  int radius;
+  // min.xy, max.xy of the area the pass draws, in pixels.
+  float4 rect;
+  // origin.xy, size.xy of the blurred shape.
+  float4 bounds;
+  // top_left, top_right, bottom_right, bottom_left.
+  float4 corner_radii;
+};
+
+struct BackdropBlurVertexOutput {
+  float4 position [[position]];
+};
+
+vertex BackdropBlurVertexOutput backdrop_blur_vertex(
+    uint vertex_id [[vertex_id]],
+    constant BackdropBlurParams *params [[buffer(0)]]) {
+  float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+  float2 position = mix(params->rect.xy, params->rect.zw, unit_vertex);
+  float2 device_position =
+      position / params->viewport_size * float2(2., -2.) + float2(-1., 1.);
+  BackdropBlurVertexOutput output;
+  output.position = float4(device_position, 0., 1.);
+  return output;
+}
+
+// The Gaussian-weighted mean of `source` along `axis`, clamped at its edges.
+float4 backdrop_blur_taps(texture2d<float> source, int2 pixel, int2 axis,
+                          constant BackdropBlurParams *params) {
+  int2 last = int2(int(source.get_width()) - 1, int(source.get_height()) - 1);
+  float4 sum = float4(0.);
+  float weight_sum = 0.;
+  for (int i = -params->radius; i <= params->radius; i++) {
+    float weight = exp(-float(i * i) / (2. * params->sigma * params->sigma));
+    int2 at = clamp(pixel + axis * i, int2(0), last);
+    sum += source.read(uint2(at)) * weight;
+    weight_sum += weight;
+  }
+  return sum / weight_sum;
+}
+
+fragment float4 backdrop_blur_horizontal_fragment(
+    BackdropBlurVertexOutput input [[stage_in]],
+    constant BackdropBlurParams *params [[buffer(0)]],
+    texture2d<float> source [[texture(0)]]) {
+  return backdrop_blur_taps(source, int2(input.position.xy), int2(1, 0), params);
+}
+
+fragment float4 backdrop_blur_vertical_fragment(
+    BackdropBlurVertexOutput input [[stage_in]],
+    constant BackdropBlurParams *params [[buffer(0)]],
+    texture2d<float> scratch [[texture(0)]],
+    texture2d<float> original [[texture(1)]]) {
+  int2 pixel = int2(input.position.xy);
+  float4 blurred = backdrop_blur_taps(scratch, pixel, int2(0, 1), params);
+  Bounds_ScaledPixels bounds = {
+      {params->bounds.x, params->bounds.y}, {params->bounds.z, params->bounds.w}};
+  Corners_ScaledPixels corner_radii = {
+      params->corner_radii.x, params->corner_radii.y, params->corner_radii.z,
+      params->corner_radii.w};
+  float coverage = saturate(0.5 - quad_sdf(input.position.xy, bounds, corner_radii));
+  return mix(original.read(uint2(pixel)), blurred, coverage);
+}

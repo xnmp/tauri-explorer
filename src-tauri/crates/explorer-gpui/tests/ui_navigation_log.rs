@@ -31,6 +31,9 @@ fn capture() {
 }
 
 fn lines_with(path: &str) -> Vec<(log::Level, String)> {
+    // The log spells a path as `{:?}`, which escapes a Windows `\`.
+    let spelled = format!("{path:?}");
+    let path = spelled.trim_matches('"');
     LINES
         .lock()
         .unwrap()

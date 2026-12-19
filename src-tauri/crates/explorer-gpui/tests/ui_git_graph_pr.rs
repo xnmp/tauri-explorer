@@ -130,7 +130,7 @@ fn create_pr_from_a_branch_chip_reports_its_url_and_badges_it(cx: &mut TestAppCo
     assert_eq!(
         t.fake.acts(),
         vec![(
-            wire(&fx.root),
+            common::slashed(&fx.root),
             PrRequest::Create {
                 repo_slug: "mock/project".into(),
                 head_branch: "release".into(),
@@ -191,10 +191,17 @@ fn the_pr_description_grip_drags_its_height(cx: &mut TestAppContext) {
     );
     settle(cx, fx);
     let back = bounds(cx, fx, "graph-pr-description");
-    assert!(
-        (back.size.height - rows.size.height).abs() <= gpui_kit::px(0.5),
-        "never under its four rows: {back:?}"
-    );
+    match explorer_gpui::ui::field::Engine::HOST {
+        explorer_gpui::ui::field::Engine::WebKit => assert!(
+            (back.size.height - rows.size.height).abs() <= gpui_kit::px(0.5),
+            "never under its four rows: {back:?}"
+        ),
+        // Chromium (Windows) lets the grip shrink the box below its rows.
+        explorer_gpui::ui::field::Engine::Chromium => assert!(
+            back.size.height < rows.size.height && back.size.height > gpui_kit::px(0.),
+            "shrinks below its four rows: {back:?}"
+        ),
+    }
 }
 
 /// TXT-R6: the PR description is a `<textarea rows="4">`, so the spaces
@@ -256,7 +263,7 @@ fn the_pr_description_takes_lines_and_enter_in_a_field_submits(cx: &mut TestAppC
     assert_eq!(
         t.fake.acts(),
         vec![(
-            wire(&fx.root),
+            common::slashed(&fx.root),
             PrRequest::Create {
                 repo_slug: "mock/project".into(),
                 head_branch: "release".into(),
@@ -317,7 +324,7 @@ fn merge_needs_confirmation_sends_its_method_and_drops_the_merged_badge(cx: &mut
     let dialog = texts_in(cx, fx, "graph-pr-dialog");
     assert!(dialog.contains(&"Merge pull request".to_string()));
     assert!(dialog.contains(&"Repository: mock/project".to_string()));
-    assert!(dialog.contains(&format!("PR #15 \u{b7} {}", wire(&fx.root))));
+    assert!(dialog.contains(&format!("PR #15 \u{b7} {}", common::slashed(&fx.root))));
     assert!(t.fake.acts().is_empty(), "nothing before confirmation");
 
     click(cx, fx, "graph-pr-method-rebase");

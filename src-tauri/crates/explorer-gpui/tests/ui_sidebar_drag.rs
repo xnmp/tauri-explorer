@@ -728,10 +728,15 @@ fn the_bookmark_cross_removes_the_bookmark_and_saves_without_opening_it(cx: &mut
     click(cx, &fx, cross.center());
     assert_eq!(bookmarks(cx), names(&fx, &["alpha", "gamma"]));
     assert_eq!(active_path(cx, &fx), from, "the folder was not opened");
-    let saved = fs::read_to_string(&fx.store).unwrap_or_default();
+    let saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&fx.store).unwrap_or_default()).unwrap();
+    let on_disk: Vec<&str> = saved["bookmarks"]
+        .as_array()
+        .map(|all| all.iter().filter_map(|b| b.as_str()).collect())
+        .unwrap_or_default();
     assert!(
-        !saved.contains(&wire(&fx.root.join("beta")))
-            && saved.contains(&wire(&fx.root.join("alpha"))),
+        !on_disk.contains(&wire(&fx.root.join("beta")).as_str())
+            && on_disk.contains(&wire(&fx.root.join("alpha")).as_str()),
         "the store on disk drops beta and keeps alpha: {saved}"
     );
 }

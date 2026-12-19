@@ -32,6 +32,11 @@ struct Fixture {
     ws: Entity<WorkspaceView>,
 }
 
+/// The key the preference file stores `folder` under (`directoryKey`).
+fn pref_key(folder: &Path) -> String {
+    explorer_gpui::domain::paths::directory_key(&s(folder))
+}
+
 fn s(p: &Path) -> String {
     common::wire(p)
 }
@@ -278,7 +283,7 @@ fn a_folders_sort_is_saved_and_restored_at_launch(cx: &mut TestAppContext) {
     click(cx, &fx, "col-Size");
     let doc = saved(&fx);
     assert_eq!(
-        doc["sortPrefs"][s(&fx.docs)],
+        doc["sortPrefs"][pref_key(&fx.docs)],
         serde_json::json!({"sortBy": "size", "sortAscending": false}),
         "{doc}"
     );
@@ -305,13 +310,13 @@ fn the_length_sort_persists_for_the_folder(cx: &mut TestAppContext) {
     let order = ["b-short.mp4", "a-long.mp4", "c-notes.txt"];
     await_names(cx, &fx, &order);
     assert_eq!(
-        saved(&fx)["sortPrefs"][s(&videos)],
+        saved(&fx)["sortPrefs"][pref_key(&videos)],
         serde_json::json!({"sortBy": "length", "sortAscending": true})
     );
     let again = fixture(cx, |base| {
         Some(
             serde_json::json!({"sortPrefs": {
-                s(&base.join("Videos")): {"sortBy": "length", "sortAscending": true}
+                pref_key(&base.join("Videos")): {"sortBy": "length", "sortAscending": true}
             }})
             .to_string(),
         )

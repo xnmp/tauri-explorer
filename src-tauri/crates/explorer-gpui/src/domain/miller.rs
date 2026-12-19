@@ -53,22 +53,24 @@ pub struct ColumnSpec {
 /// The columns for `path` with `layers` layers: its nearest ancestors,
 /// outermost first. The filesystem root is never a column (its crumbs start
 /// below it, `parseBreadcrumbs`), so a folder directly under it has none.
-/// Virtual locations (`trash://`) have none. POSIX paths only, like the
-/// rest of `domain::paths` (breadcrumbs, parent): Windows drive and UNC
-/// roots, which the WebView shows as a first column, wait for the shell's
-/// Windows path support.
+/// Virtual locations (`trash://`) have none. On Windows a drive or share is
+/// the first column, as in the WebView.
 pub fn columns(path: &str, layers: u8) -> Vec<ColumnSpec> {
-    if layers == 0 || !path.starts_with('/') {
+    columns_in(paths::Grammar::HOST, path, layers)
+}
+
+fn columns_in(grammar: paths::Grammar, path: &str, layers: u8) -> Vec<ColumnSpec> {
+    if layers == 0 || !grammar.is_absolute(path) {
         return Vec::new();
     }
     let mut chain = Vec::new();
     let mut child = path.trim_end_matches('/').to_string();
-    while let Some(parent) = paths::parent(&child) {
+    while let Some(parent) = grammar.parent(&child) {
         if parent == "/" {
             break;
         }
         chain.push(ColumnSpec {
-            name: paths::basename(&parent).to_string(),
+            name: grammar.basename(&parent).to_string(),
             path: parent.clone(),
             active_child: child,
         });
@@ -149,6 +151,24 @@ mod tests {
         assert!(columns("/", 3).is_empty());
         assert!(columns("trash://", 3).is_empty());
         assert_eq!(names(&columns("/home/user/", 1)), [("/home", "/home/user")]);
+    }
+
+    #[test]
+    fn windows_columns_start_at_the_drive() {
+        let w = paths::Grammar::WINDOWS;
+        let got = columns_in(w, "C:\\Users\\me", 3);
+        assert_eq!(
+            names(&got),
+            [("C:\\", "C:\\Users"), ("C:\\Users", "C:\\Users\\me")]
+        );
+        assert_eq!(got[0].name, "C:");
+        assert_eq!(got[1].name, "Users");
+        assert_eq!(
+            names(&columns_in(w, "C:\\Users\\me", 1)),
+            [("C:\\Users", "C:\\Users\\me")]
+        );
+        assert!(columns_in(w, "C:\\", 3).is_empty());
+        assert!(columns_in(w, "trash://", 3).is_empty());
     }
 
     #[test]

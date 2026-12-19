@@ -1623,7 +1623,7 @@ fn hide_and_unhide_follow_the_manual_hidden_file(cx: &mut TestAppContext) {
         serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(
         saved,
-        serde_json::json!({ s(&fx.root): ["notes.txt"], "/elsewhere": ["kept"] }),
+        serde_json::json!({ common::slashed(&fx.root): ["notes.txt"], "/elsewhere": ["kept"] }),
         "the other shell's change survives"
     );
 

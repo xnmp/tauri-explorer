@@ -101,6 +101,20 @@ impl Grammar {
         out
     }
 
+    /// Whether `path` starts at a root: `/`, or on Windows a drive or share.
+    pub fn is_absolute(self, path: &str) -> bool {
+        path.starts_with('/') || self.root(path).is_some()
+    }
+
+    /// Last path segment (a drive's is `C:`); `/` for the root.
+    pub fn basename(self, path: &str) -> &str {
+        match self.parts(path).last() {
+            Some(last) => last,
+            None if path.is_empty() => "",
+            None => "/",
+        }
+    }
+
     /// Parent directory, `None` at the root (`getParentPath`): a drive's
     /// or share's root has none (C:834237fa4).
     pub fn parent(self, path: &str) -> Option<String> {

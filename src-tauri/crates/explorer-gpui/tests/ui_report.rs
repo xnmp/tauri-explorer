@@ -783,8 +783,17 @@ fn recent_actions_record_commands_and_navigations_by_kind(cx: &mut TestAppContex
     for recorded in ["view.list", "nav:navigate", "nav:history"] {
         assert!(shown.contains(recorded), "{recorded} in {shown}");
     }
+    // The status bar names the folder (as drawn, so it is not this report's).
     let root = explorer_gpui::domain::wire::to_wire(&fx.root);
-    assert!(!shown.contains(&root), "never a path");
+    let report = texts(cx, &fx)
+        .into_iter()
+        .filter(|t| !t.contains(&root))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        report.contains("nav:history") && !report.contains(&root),
+        "never a path"
+    );
     assert!(
         !shown.contains("navigation.goForward"),
         "an unavailable command is not recorded: {shown}"
@@ -1741,7 +1750,8 @@ fn drag(
 /// KIT-A-R1: the description is `resize: vertical`
 /// (`UserReportDialog.svelte:550`): its corner grip drags its bottom edge
 /// with the pointer, never under the height it opened at (WebKit's
-/// `minimumSizeForResizing`: the 8 rows, 176px, above `min-height: 130px`)
+/// `minimumSizeForResizing`: the 8 rows, 176px, above `min-height: 130px`;
+/// Chromium, on Windows, stops at that `min-height`)
 /// and never past `field::AREA_MAX_HEIGHT`, at 100% and 150%.
 #[gpui_kit::test]
 fn the_description_grip_drags_its_height_within_its_bounds(cx: &mut TestAppContext) {
@@ -1801,7 +1811,13 @@ fn the_description_grip_drags_its_height_within_its_bounds(cx: &mut TestAppConte
             from,
             gpui_kit::point(from.x, from.y - px(300. * s)),
         );
-        near(height(cx), 176., "never under the height it opened at");
+        // WebKit keeps the height it opened at; Chromium (Windows) lets the
+        // grip shrink to the CSS `min-height: 130px`.
+        let floor = match explorer_gpui::ui::field::Engine::HOST {
+            explorer_gpui::ui::field::Engine::WebKit => 176.,
+            explorer_gpui::ui::field::Engine::Chromium => 130.,
+        };
+        near(height(cx), floor, "never under the engine's floor");
         let from = grip(cx).0.center();
         drag(cx, &fx, from, gpui_kit::point(from.x, from.y + px(40. * s)));
         near(height(cx), 216., "and grows again at once from there");

@@ -327,7 +327,7 @@ fn the_banner_follows_its_operation_through_cancelling_and_finishing(cx: &mut Te
     let (dir, root, _other) = repo_with_origin();
     let fx = open(cx, dir, root);
     show_graph(cx, &fx);
-    let repo = wire(&fx.root);
+    let repo = common::slashed(&fx.root);
     let (phase_tx, phase_rx) = oneshot::channel::<()>();
     let (done_tx, done_rx) = oneshot::channel::<()>();
     let task = cx.update(|cx| {

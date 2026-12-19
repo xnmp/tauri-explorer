@@ -470,7 +470,7 @@ fn each_fields_placeholder_takes_its_css_colour(cx: &mut TestAppContext) {
                 | Field::Settings
                 | Field::SettingsSearch
                 | Field::KeybindingsSearch => t.text_tertiary,
-                _ => Rgba::hex(0xa9a9a9),
+                _ => explorer_gpui::ui::field::UA_PLACEHOLDER,
             };
             let got = placeholder_paint(cx, &fx, i);
             assert!(

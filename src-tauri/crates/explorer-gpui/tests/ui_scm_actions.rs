@@ -857,7 +857,7 @@ fn a_diff_left_behind_never_discards_in_the_next_repository(cx: &mut TestAppCont
     navigate(cx, &fx, &a.join("cfg"));
     click(cx, &fx, "scm-row-changes-cfg/.env");
     let target = shown_target(cx, &fx).expect("A's diff shows");
-    assert_eq!(target.root, s(&a));
+    assert_eq!(target.root, common::slashed(&a));
     navigate(cx, &fx, &b.join("cfg"));
     assert!(has_row(cx, &fx, "changes", "cfg/.env"), "B's panel");
     assert_eq!(shown_target(cx, &fx), None, "the diff left with its folder");

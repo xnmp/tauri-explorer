@@ -781,7 +781,11 @@ pub fn pane_role(id: &str) -> Option<Role> {
         && !id.starts_with("tile-panel-grip-")
         // A fade lies over the tiles it fades, as a List card's does.
         && !id.starts_with("tile-panel-fade-"))
-        || (CONTAINERS.iter().any(|p| id.starts_with(p)) && !id.starts_with("list-card-fade-"))
+        // A card's scrollbar covers its box, rows included, by design (a
+        // platform that always draws its bars would otherwise flag every row).
+        || (CONTAINERS.iter().any(|p| id.starts_with(p))
+            && !id.starts_with("list-card-fade-")
+            && !id.starts_with("list-card-vbar-"))
     {
         Some(Role::Container)
     } else if PARTS.iter().any(|p| id.starts_with(p)) {

@@ -1015,7 +1015,7 @@ fn a_long_change_list_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
             let (view, built) = cx
                 .update_window(fx.handle, |_, w, cx| {
                     w.render_frame(cx);
-                    let view = common::layout::Rect::of(w.find("scm-sections").bounds());
+                    let view = common::layout::Rect::of(w.find("scm-view").bounds());
                     let built: Vec<(usize, common::layout::Rect)> = (0..n)
                         .filter_map(|i| {
                             w.try_find(format!("scm-row-untracked-f{i:04}.txt"))
@@ -1064,9 +1064,7 @@ fn a_long_change_list_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
             "{zoom}%: the list opens at its top"
         );
         let centre = cx
-            .update_window(fx.handle, |_, w, _| {
-                w.find("scm-sections").bounds().center()
-            })
+            .update_window(fx.handle, |_, w, _| w.find("scm-view").bounds().center())
             .unwrap();
         gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_event(
             gpui_kit::ScrollEvent {
@@ -1125,7 +1123,7 @@ fn built_untracked(
         if draw {
             w.render_frame(cx);
         }
-        let view = common::layout::Rect::of(w.find("scm-sections").bounds());
+        let view = common::layout::Rect::of(w.find("scm-view").bounds());
         let built = (0..n)
             .filter_map(|i| {
                 w.try_find(format!("scm-row-untracked-f{i:04}.txt"))
@@ -1247,5 +1245,162 @@ fn the_unticked_amend_box_is_webkits_native_checkbox(cx: &mut TestAppContext) {
             (c.b * 255.).round() as u8,
         );
         assert_eq!(got, want, "{theme}");
+    }
+}
+
+/// Whether the panel's scrollbar strip is drawn (`.sidebar-view`'s bar).
+fn scm_bar_shown(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.render_frame(cx);
+        common::layout::observed(w, "scm-vbar")
+            .iter()
+            .any(|o| o.id() == "scrollbar-strip")
+    })
+    .unwrap()
+}
+
+fn wheel_scm(cx: &mut TestAppContext, fx: &Fixture, dy: f32) {
+    let at = bounds_of(cx, fx, "scm-view").expect("the view").center();
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_event(gpui_kit::ScrollEvent {
+        position: at,
+        delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(dy))),
+        ..Default::default()
+    });
+    settle(cx, fx);
+}
+
+/// `LB:scm-filter`: `.sidebar-view` is the one scroller, so wheeling an
+/// overflowing view moves the commit box and the filter with the sections,
+/// and a bar with its gutter narrows the rows only while it overflows.
+#[gpui_kit::test]
+fn the_whole_view_scrolls_and_the_bar_shows_only_when_it_overflows(cx: &mut TestAppContext) {
+    // Six rows fit: no bar, rows run to the view's edge.
+    let small = fixture(cx);
+    let view = bounds_of(cx, &small, "scm-view").expect("the view");
+    let row = bounds_of(cx, &small, "scm-row-untracked-logo.svg").expect("a row");
+    assert!(!scm_bar_shown(cx, &small), "nothing overflows");
+    let margin = view.right() - row.right();
+    drop(small);
+
+    let fx = untracked_fixture(cx, 60);
+    assert!(scm_bar_shown(cx, &fx), "60 rows overflow");
+    let view = bounds_of(cx, &fx, "scm-view").expect("the view");
+    let row = bounds_of(cx, &fx, "scm-row-untracked-f0000.txt").expect("a row");
+    let gutter = 8.; // `scrollbar.gutter`, spec § 12
+    assert!(
+        view.right() - row.right() >= margin + px(gutter - 0.5),
+        "the gutter narrows the rows: {row:?} in {view:?}, {margin:?} without a bar"
+    );
+    let tops = |cx: &mut TestAppContext| {
+        ["scm-message", "scm-filter", "scm-row-untracked-f0000.txt"]
+            .map(|id| bounds_of(cx, &fx, id).map(|b| f32::from(b.top())))
+    };
+    let before = tops(cx);
+    wheel_scm(cx, &fx, -60.);
+    let after = tops(cx);
+    for (id, (b, a)) in ["message", "filter", "row"]
+        .iter()
+        .zip(before.iter().zip(&after))
+    {
+        let (b, a) = (b.expect(id), a.expect(id));
+        assert!(
+            (b - a - 60.).abs() < 1.,
+            "{id} moved with the view: {b} -> {a}"
+        );
+    }
+    // Back to the top, then fewer rows: the bar goes with the overflow.
+    wheel_scm(cx, &fx, 1e5);
+    for i in 0..60 {
+        fs::remove_file(fx.root.join(format!("f{i:04}.txt"))).unwrap();
+    }
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, &fx);
+    assert!(!scm_bar_shown(cx, &fx), "the bar leaves with the overflow");
+}
+
+/// `LB:scm-filter`: the filter is a flex item of the overflowing view, so
+/// it squashes from 26px to its min-content (border, input padding and
+/// line) when the content is taller than the view, and not before.
+#[gpui_kit::test]
+fn the_filter_squashes_to_its_min_content_in_an_overflowing_view(cx: &mut TestAppContext) {
+    let small = fixture(cx);
+    let h = bounds_of(cx, &small, "scm-filter")
+        .expect("filter")
+        .size
+        .height;
+    assert!((f32::from(h) - 26.).abs() < 0.5, "fits: {h:?}");
+    drop(small);
+    let fx = untracked_fixture(cx, 60);
+    let h = f32::from(
+        bounds_of(cx, &fx, "scm-filter")
+            .expect("filter")
+            .size
+            .height,
+    );
+    assert!(h < 22. && h > 16., "overflowing: {h}");
+}
+
+/// The keyboard-selected row is revealed inside the whole view, below the
+/// commit box and filter that scroll away with it.
+#[gpui_kit::test]
+fn a_keyboard_row_is_revealed_in_the_whole_view_viewport(cx: &mut TestAppContext) {
+    let fx = untracked_fixture(cx, 120);
+    click(cx, &fx, "scm-row-untracked-f0000.txt");
+    for _ in 0..70 {
+        cx.simulate_keystrokes(fx.handle, "down");
+    }
+    settle(cx, &fx);
+    let view = bounds_of(cx, &fx, "scm-view").expect("the view");
+    let row = bounds_of(cx, &fx, "scm-row-untracked-f0070.txt").expect("revealed row is built");
+    assert!(
+        row.top() >= view.top() - px(0.5) && row.bottom() <= view.bottom() + px(0.5),
+        "{row:?} in {view:?}"
+    );
+    // The commit box scrolled out above it.
+    let message = bounds_of(cx, &fx, "scm-message").expect("message");
+    assert!(message.bottom() <= view.top() + px(0.5), "{message:?}");
+}
+
+/// Layout invariants of the overflowing view: the head's boxes, the filter
+/// and the rows apart and inside the panel, with the bar's strip kept clear
+/// of them, at the widths and zooms the panel meets.
+#[gpui_kit::test]
+fn the_overflowing_view_holds_the_layout_invariants(cx: &mut TestAppContext) {
+    use common::layout::{self, Axis, Rect, Role};
+    let fx = untracked_fixture(cx, 60);
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        let panel_box = bounds_of(cx, &fx, "scm-panel").expect("panel");
+        let surface = cx
+            .update_window(fx.handle, |_, w, _| {
+                layout::collect(
+                    w,
+                    "scm view",
+                    &["scm-panel"],
+                    Rect::of(panel_box),
+                    Axis::Y,
+                    |id| {
+                        if [
+                            "scm-row-",
+                            "scm-section-",
+                            "scm-filter",
+                            "scm-message",
+                            "scm-branch",
+                        ]
+                        .iter()
+                        .any(|p| id.starts_with(p))
+                            && id != "scm-filter-clear"
+                        {
+                            Some(Role::Item)
+                        } else {
+                            None
+                        }
+                    },
+                )
+            })
+            .unwrap();
+        assert!(surface.nodes.len() > 8, "{}", surface.nodes.len());
+        layout::assert_clean(&surface, &format!("scm overflowing view at {zoom}%"));
     }
 }

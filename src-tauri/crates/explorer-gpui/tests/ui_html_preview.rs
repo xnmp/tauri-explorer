@@ -1282,6 +1282,135 @@ fn dragging_over_text_selects_it_and_copy_takes_it(cx: &mut TestAppContext) {
     assert_eq!(preview(cx, &fx, |p| p.html_pixel(150., 10.)), before);
 }
 
+/// Sends one left-button event to the window.
+fn mouse(cx: &mut TestAppContext, fx: &Fixture, kind: Mouse, at: Point<Pixels>, count: usize) {
+    use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
+    let event = match kind {
+        Mouse::Down => MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: count,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+        Mouse::Move => MouseMoveEvent {
+            position: at,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input(),
+        Mouse::Up => MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: count,
+        }
+        .to_platform_input(),
+    };
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_event(event, cx);
+    })
+    .unwrap();
+}
+
+#[derive(Clone, Copy)]
+enum Mouse {
+    Down,
+    Move,
+    Up,
+}
+
+/// LB:html-preview-r3: a double click selects the word under it, a triple
+/// click its paragraph, and a drag after either grows by words.
+#[gpui_kit::test]
+fn double_and_triple_clicks_select_a_word_and_a_paragraph(cx: &mut TestAppContext) {
+    let fx = page_fixture(cx, 1200.);
+    open_page(cx, &fx, "text.h");
+    // 172px is inside "beta" of the first line (100px in, 20px type).
+    let beta = page_point(cx, &fx, 172., 10.);
+    for (count, want) in [(2, "beta"), (3, "Alpha beta gamma delta")] {
+        mouse(cx, &fx, Mouse::Down, beta, count);
+        mouse(cx, &fx, Mouse::Up, beta, count);
+        settle(cx, &fx);
+        assert_eq!(
+            preview(cx, &fx, |p| p.html_selected_text()).as_deref(),
+            Some(want),
+            "click count {count}"
+        );
+    }
+    assert!(
+        !preview(cx, &fx, |p| p.is_fullscreen()),
+        "the page is a frame: its double click is not the pane's fullscreen gesture"
+    );
+    // A double click and a drag on into the second line keeps whole words.
+    let into_second = page_point(cx, &fx, 185., 34.);
+    mouse(cx, &fx, Mouse::Down, beta, 2);
+    mouse(cx, &fx, Mouse::Move, into_second, 2);
+    mouse(cx, &fx, Mouse::Up, into_second, 2);
+    settle(cx, &fx);
+    let text = preview(cx, &fx, |p| p.html_selected_text()).expect("a selection");
+    assert!(
+        text.starts_with("beta gamma delta") && text.ends_with("Second line"),
+        "{text:?}"
+    );
+    // A single click clears it.
+    mouse(cx, &fx, Mouse::Down, beta, 1);
+    mouse(cx, &fx, Mouse::Up, beta, 1);
+    settle(cx, &fx);
+    assert_eq!(preview(cx, &fx, |p| p.html_selected_text()), None);
+}
+
+/// LB:html-preview-r3: holding a selection drag past the viewport's bottom
+/// scrolls the page on and the selection with it, until the pointer comes
+/// back or lets go.
+#[gpui_kit::test]
+fn dragging_a_selection_past_the_edge_scrolls_the_page(cx: &mut TestAppContext) {
+    let fx = page_fixture(cx, 1200.);
+    open_page(cx, &fx, "tall.h");
+    let top = |cx: &mut TestAppContext| preview(cx, &fx, |p| p.html_scroll_top());
+    assert_eq!(top(cx), 0.0);
+    let view = bounds(cx, &fx, "html-viewport");
+    let from = page_point(cx, &fx, 20., 24.);
+    let below = point(from.x, view.bottom() + px(40.));
+    mouse(cx, &fx, Mouse::Down, from, 1);
+    mouse(cx, &fx, Mouse::Move, point(from.x, view.center().y), 1);
+    mouse(cx, &fx, Mouse::Move, below, 1);
+    for _ in 0..30 {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        settle(cx, &fx);
+    }
+    let scrolled = top(cx);
+    assert!(scrolled > 100.0, "the page scrolled on: {scrolled}");
+    // Back inside the viewport it stops, and the selection holds what the
+    // drag went over: lines past where the pointer's own height reaches (about line 37).
+    mouse(cx, &fx, Mouse::Move, point(from.x, view.center().y), 1);
+    let held = top(cx);
+    for _ in 0..10 {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        settle(cx, &fx);
+    }
+    assert_eq!(top(cx), held, "inside the viewport the page stays");
+    let text = preview(cx, &fx, |p| p.html_selected_text()).expect("a selection");
+    let last = (0..300)
+        .rev()
+        .find(|i| text.contains(&format!("Line {i}")))
+        .unwrap();
+    assert!(
+        last > 50 && text.contains("Line 20"),
+        "the selection reaches lines the pointer's height alone would not: {last}"
+    );
+    // Released past the edge, it stops too.
+    mouse(cx, &fx, Mouse::Move, below, 1);
+    mouse(cx, &fx, Mouse::Up, below, 1);
+    let released = top(cx);
+    for _ in 0..10 {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        settle(cx, &fx);
+    }
+    assert_eq!(top(cx), released, "a release ends the scrolling");
+}
+
 /// Scrolls the page to `top` logical pixels down, as the wheel would.
 fn preview_scroll(cx: &mut TestAppContext, fx: &Fixture, top: f32) {
     fx.ws.update(cx, |ws, cx| {

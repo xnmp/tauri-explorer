@@ -48,10 +48,100 @@ pub struct Paint {
     pub height: u32,
     /// Device pixels per CSS pixel.
     pub scale: f32,
-    /// The text selected (LB:html-preview-r3): the page's CSS pixels where
-    /// it began and where it now ends. It is part of the paint, so the
-    /// tiles with its highlight replace the plain ones as a zoom's do.
-    pub selection: Option<[i32; 4]>,
+    /// The text selected (LB:html-preview-r3). It is part of the paint, so
+    /// the tiles with its highlight replace the plain ones as a zoom's do.
+    pub selection: Option<Selection>,
+}
+
+/// How far a selection grows around each of its ends: a click and drag
+/// selects characters, a double click words, a triple click blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    Char,
+    Word,
+    /// The whole paragraph (the text run between two block boundaries).
+    Block,
+}
+
+/// The text selected: the page's CSS pixels where the press began and where
+/// the pointer now is, grown by `unit` at both ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Selection {
+    pub points: [i32; 4],
+    pub unit: Unit,
+}
+
+impl Selection {
+    /// The selection a press, its click count and the pointer make.
+    pub fn new(points: [i32; 4], unit: Unit) -> Self {
+        Self { points, unit }
+    }
+
+    /// Whether the pointer is after the press in reading order.
+    pub fn forward(&self) -> bool {
+        let [ax, ay, fx, fy] = self.points;
+        (fy, fx) >= (ay, ax)
+    }
+}
+
+/// The byte range of `text` that a `unit` around `offset` covers: the run of
+/// letters and digits, of spaces or of other characters the offset is in
+/// (the one before it at the text's end), or all of it.
+pub fn grow(text: &str, offset: usize, unit: Unit) -> (usize, usize) {
+    let mut offset = offset.min(text.len());
+    while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    match unit {
+        Unit::Char => (offset, offset),
+        Unit::Block => (0, text.len()),
+        Unit::Word => {
+            #[derive(PartialEq)]
+            enum Class {
+                Word,
+                Space,
+                Other,
+            }
+            let class = |c: char| {
+                if c.is_alphanumeric() || c == '_' {
+                    Class::Word
+                } else if c.is_whitespace() {
+                    Class::Space
+                } else {
+                    Class::Other
+                }
+            };
+            let at = text[offset..]
+                .chars()
+                .next()
+                .or_else(|| text[..offset].chars().next_back());
+            let Some(at) = at else {
+                return (offset, offset);
+            };
+            let want = class(at);
+            let start = text[..offset]
+                .char_indices()
+                .rev()
+                .take_while(|&(_, c)| class(c) == want)
+                .last()
+                .map_or(offset, |(i, _)| i);
+            let end = text[offset..]
+                .char_indices()
+                .find(|&(_, c)| class(c) != want)
+                .map_or(text.len(), |(i, _)| offset + i);
+            (start.min(offset), end.max(offset))
+        }
+    }
+}
+
+/// Logical pixels a second the page scrolls while a selection is dragged
+/// `past` logical pixels beyond the viewport's top or bottom: the further
+/// out, the faster, as a browser's does. Zero inside it.
+pub fn drag_scroll_speed(past: f32) -> f32 {
+    if !past.is_finite() || past <= 0.0 {
+        return 0.0;
+    }
+    (120.0 + past * 12.0).min(1600.0)
 }
 
 fn finite_or(v: f32, or: f32) -> f32 {
@@ -118,6 +208,15 @@ impl Paint {
             return None;
         }
         Some(((w - x).min(TILE), (h - y).min(TILE)))
+    }
+
+    /// Whether `other` lays the document out the same (only its selection
+    /// may differ), so the document is as tall.
+    pub fn same_layout(&self, other: &Paint) -> bool {
+        self.same(&Paint {
+            selection: self.selection,
+            ..*other
+        })
     }
 
     /// Whether `other` draws the same pictures.
@@ -220,6 +319,49 @@ pub fn better_underlay(landed: &Paint, current: &Paint, stale: Option<&Paint>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_grows_to_its_run_and_a_block_to_the_whole_text() {
+        let text = "Alpha, beta  gamma";
+        assert_eq!(grow(text, 8, Unit::Word), (7, 11), "inside beta");
+        assert_eq!(grow(text, 7, Unit::Word), (7, 11), "at its start");
+        assert_eq!(grow(text, 11, Unit::Word), (11, 13), "the spaces after it");
+        assert_eq!(grow(text, 5, Unit::Word), (5, 6), "the comma alone");
+        assert_eq!(
+            grow(text, text.len(), Unit::Word),
+            (13, 18),
+            "the text's end"
+        );
+        assert_eq!(grow(text, 8, Unit::Block), (0, text.len()));
+        assert_eq!(grow(text, 8, Unit::Char), (8, 8));
+    }
+
+    #[test]
+    fn growing_is_safe_on_empty_text_and_inside_a_character() {
+        assert_eq!(grow("", 0, Unit::Word), (0, 0));
+        assert_eq!(grow("", 9, Unit::Block), (0, 0));
+        // Offset 1 is inside the two-byte 'é'.
+        assert_eq!(grow("éa b", 1, Unit::Word), (0, 3));
+        assert_eq!(grow("x", usize::MAX, Unit::Word), (0, 1));
+    }
+
+    #[test]
+    fn dragging_scrolls_faster_the_further_past_the_edge() {
+        assert_eq!(drag_scroll_speed(0.0), 0.0);
+        assert_eq!(drag_scroll_speed(-30.0), 0.0);
+        assert_eq!(drag_scroll_speed(f32::NAN), 0.0);
+        assert!(drag_scroll_speed(10.0) < drag_scroll_speed(100.0));
+        assert_eq!(drag_scroll_speed(1.0e9), 1600.0);
+    }
+
+    #[test]
+    fn a_selection_is_forward_when_the_pointer_is_after_the_press() {
+        let at = |points| Selection::new(points, Unit::Char).forward();
+        assert!(at([10, 10, 50, 10]));
+        assert!(at([50, 10, 5, 30]), "a later line, further left");
+        assert!(!at([50, 10, 5, 10]));
+        assert!(!at([50, 30, 90, 10]));
+    }
 
     #[test]
     fn the_underlay_is_the_sharpest_paint_that_holds_the_view() {

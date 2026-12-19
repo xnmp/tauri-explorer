@@ -20,7 +20,9 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -28,7 +30,7 @@ use gpui_kit::*;
 
 use super::{fit, pdf::ring, PreviewView};
 use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
-use crate::domain::html_tiles::{self, Paint, Tile, TILE};
+use crate::domain::html_tiles::{self, Paint, Selection, Tile, Unit, TILE};
 use crate::domain::html_zoom::{self, Zoom};
 use crate::model::html_raster::{HtmlJob, Link, Request};
 use crate::model::svg_worker::Outcome;
@@ -40,6 +42,8 @@ const PAGE_FONT: f32 = 16.0;
 const PAGE_MARGIN: f32 = 8.0;
 /// How far a press moves, CSS pixels, before it selects rather than clicks.
 const SELECT_SLOP: i32 = 4;
+/// How often a selection dragged past the viewport scrolls it.
+const AUTOSCROLL_FRAME: Duration = Duration::from_millis(16);
 
 /// The preview's HTML zoom, kept across reloads of one file.
 #[derive(Default)]
@@ -72,10 +76,15 @@ pub struct HtmlState {
     css: Rc<Cell<f32>>,
     /// The sheet holds the keyboard: Copy copies the selection.
     focus: Option<FocusHandle>,
-    /// Where a press began, in the page's CSS pixels, while it is held.
-    press: Option<[i32; 2]>,
-    /// The text selected (LB:html-preview-r3): where it began and ends.
-    selection: Option<[i32; 4]>,
+    /// Where a press began, in the page's CSS pixels, while it is held, and
+    /// what its click count selects around it.
+    press: Option<([i32; 2], Unit)>,
+    /// Where the held pointer is in the window.
+    pointer: Option<Point<Pixels>>,
+    /// The page scrolling under a selection dragged past its edge.
+    autoscroll: Option<Task<()>>,
+    /// The text selected (LB:html-preview-r3).
+    selection: Option<Selection>,
     /// A link being opened.
     link_task: Option<Task<()>>,
 }
@@ -406,11 +415,19 @@ impl PreviewView {
         }
         if page.current.as_ref().is_none_or(|c| !c.paint.same(&paint)) {
             let current = page.current.take();
+            let same_layout = current
+                .as_ref()
+                .is_some_and(|c| c.paint.same_layout(&paint));
+            let current_height = current.as_ref().and_then(|c| c.height);
             page.keep_under(current);
             // A job still drawing the last paint goes on (a zoom or resize
             // restarting it would restart its deadline too): once it lands
             // the latest paint is asked for.
-            page.current = Some(Painted::new(paint));
+            let mut painted = Painted::new(paint);
+            // Only the selection changed: the document is as tall as it was,
+            // so the sheet keeps its height (and the scroll its place).
+            painted.height = current_height.filter(|_| same_layout);
+            page.current = Some(painted);
         }
         let Some(current) = page.current.as_mut() else {
             return;
@@ -551,7 +568,7 @@ impl PreviewView {
             self.html.scroll.set_offset(point(px(0.), px(0.)));
             self.html.page_scroll.set_offset(point(px(0.), px(0.)));
             self.html.selection = None;
-            self.html.press = None;
+            self.html_release();
         }
         if self.html.focus.is_none() {
             self.html.focus = Some(cx.focus_handle());
@@ -613,10 +630,9 @@ impl PreviewView {
         self.html.css.set(frame.scale * unit);
         let sheet_bounds = self.html.sheet.clone();
         let focus = self.html.focus.clone();
+        let weak_drag = cx.entity().downgrade();
         let pointer = (
             cx.listener(|this, e: &MouseDownEvent, window, cx| this.html_press(e, window, cx)),
-            cx.listener(|this, e: &MouseMoveEvent, _, cx| this.html_drag(e, cx)),
-            cx.listener(|this, _: &MouseUpEvent, _, _| this.html_release()),
             // The platform's Copy chord, from the sheet that holds the
             // keyboard: the pane's Copy (files) is not bound out here.
             cx.listener(|this, e: &KeyDownEvent, _, cx| {
@@ -700,7 +716,7 @@ impl PreviewView {
                         } else {
                             // The helper's tiles, placed on a sheet as tall
                             // as the document (the viewport until known).
-                            let (down, drag, up, run) = pointer;
+                            let (down, run) = pointer;
                             div()
                                 .id("preview-html")
                                 .test_support()
@@ -718,13 +734,38 @@ impl PreviewView {
                                         .cursor_text()
                                         .when_some(focus, |d, h| d.track_focus(&h))
                                         .on_mouse_down(MouseButton::Left, down)
-                                        .on_mouse_move(drag)
-                                        .on_mouse_up(MouseButton::Left, up)
                                         .on_key_down(run)
                                         .child(
+                                            // The sheet's place, and window-level
+                                            // pointer listeners: a drag goes on
+                                            // past the viewport's edge, and its
+                                            // release ends it wherever it lands.
                                             canvas(
                                                 move |bounds, _, _| sheet_bounds.set(bounds),
-                                                |_, _, _, _| {},
+                                                move |_, _, window, _| {
+                                                    let weak = weak_drag.clone();
+                                                    window.on_mouse_event(
+                                                        move |e: &MouseMoveEvent, phase, _, cx| {
+                                                            if phase == DispatchPhase::Capture {
+                                                                let _ = weak.update(cx, |p, cx| {
+                                                                    p.html_drag(e, cx)
+                                                                });
+                                                            }
+                                                        },
+                                                    );
+                                                    let weak = weak_drag.clone();
+                                                    window.on_mouse_event(
+                                                        move |e: &MouseUpEvent, phase, _, cx| {
+                                                            if phase == DispatchPhase::Capture
+                                                                && e.button == MouseButton::Left
+                                                            {
+                                                                let _ = weak.update(cx, |p, _| {
+                                                                    p.html_release()
+                                                                });
+                                                            }
+                                                        },
+                                                    );
+                                                },
                                             )
                                             .absolute()
                                             .top_0()
@@ -794,48 +835,152 @@ impl PreviewView {
             .into_any_element()
     }
 
-    /// A press on the page: a selection starts where it lands, and the
-    /// last one goes (a click clears it, as in a browser).
+    /// A press on the page: a selection starts where it lands (a double
+    /// click selects its word, a triple click its paragraph), and the last
+    /// one goes (a click clears it, as in a browser).
     fn html_press(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(focus) = &self.html.focus {
             focus.focus(window, cx);
         }
-        self.html.press = Some(self.html_point(e.position));
-        if self.html.selection.take().is_some() {
-            cx.notify();
-        }
-    }
-
-    /// The pointer moved with the press held: the selection runs from
-    /// where it began to here (not for a few pixels: that is a click).
-    fn html_drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some([ax, ay]) = self.html.press else {
-            return;
+        let unit = match e.click_count {
+            0 | 1 => Unit::Char,
+            2 => Unit::Word,
+            _ => Unit::Block,
         };
-        if e.pressed_button != Some(MouseButton::Left) {
-            self.html.press = None;
-            return;
+        // The WebView's page is a frame: a double click inside it is its
+        // own and does not reach the pane's fullscreen gesture.
+        if e.click_count == 2 {
+            self.link_clicked.store(true, Ordering::Relaxed);
         }
-        let [fx, fy] = self.html_point(e.position);
+        let at = self.html_point(e.position);
+        self.html.press = Some((at, unit));
+        self.html.pointer = Some(e.position);
         let selection =
-            ((fx - ax).abs().max((fy - ay).abs()) >= SELECT_SLOP).then_some([ax, ay, fx, fy]);
+            (unit != Unit::Char).then(|| Selection::new([at[0], at[1], at[0], at[1]], unit));
         if selection != self.html.selection {
             self.html.selection = selection;
             cx.notify();
         }
     }
 
-    fn html_release(&mut self) {
-        self.html.press = None;
+    /// The pointer moved anywhere in the window with the press held: the
+    /// selection runs from where it began to here, and the page scrolls
+    /// while it is past the viewport's top or bottom.
+    fn html_drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.html.press.is_none() {
+            return;
+        }
+        if e.pressed_button != Some(MouseButton::Left) {
+            self.html_release();
+            return;
+        }
+        self.html.pointer = Some(e.position);
+        self.html_extend(cx);
+        self.html_autoscroll(cx);
     }
 
-    /// A window position in the page's CSS pixels.
+    /// Runs the selection from the press to the pointer (kept within the
+    /// viewport, so past an edge it reaches that edge's text). Not for a few
+    /// pixels of a click, unless a double or triple click grows it.
+    fn html_extend(&mut self, cx: &mut Context<Self>) {
+        let (Some(([ax, ay], unit)), Some(pointer)) = (self.html.press, self.html.pointer) else {
+            return;
+        };
+        let [fx, fy] = self.html_point(self.html_within_view(pointer));
+        let moved = (fx - ax).abs().max((fy - ay).abs()) >= SELECT_SLOP;
+        let selection =
+            (moved || unit != Unit::Char).then(|| Selection::new([ax, ay, fx, fy], unit));
+        if selection != self.html.selection {
+            self.html.selection = selection;
+            cx.notify();
+        }
+    }
+
+    /// While the held pointer is past the viewport's top or bottom the page
+    /// scrolls toward it, faster the further out, and the selection follows.
+    fn html_autoscroll(&mut self, cx: &mut Context<Self>) {
+        if self.html.autoscroll.is_some() || self.html_past_view(cx) == 0.0 {
+            return;
+        }
+        self.html.autoscroll = Some(cx.spawn(async move |this, cx| {
+            let mut last = cx.background_executor().now();
+            loop {
+                cx.background_executor().timer(AUTOSCROLL_FRAME).await;
+                let now = cx.background_executor().now();
+                let elapsed = now.duration_since(last).as_secs_f32().min(0.032);
+                last = now;
+                let go_on = this
+                    .update(cx, |this, cx| this.html_autoscroll_step(elapsed, cx))
+                    .unwrap_or(false);
+                if !go_on {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |this, _| this.html.autoscroll = None);
+        }));
+    }
+
+    /// One frame of it; false once the pointer is back in or the page ends.
+    fn html_autoscroll_step(&mut self, elapsed: f32, cx: &mut Context<Self>) -> bool {
+        let past = self.html_past_view(cx);
+        if self.html.press.is_none() || past == 0.0 {
+            return false;
+        }
+        let scroll = &self.html.page_scroll;
+        let from = -f32::from(scroll.offset().y);
+        let to = (from
+            + past.signum()
+                * html_tiles::drag_scroll_speed(past.abs())
+                * Tokens::get(cx).scale
+                * elapsed)
+            .clamp(0.0, f32::from(scroll.max_offset().y).max(0.0));
+        scroll.set_offset(point(scroll.offset().x, px(-to)));
+        self.html_extend(cx);
+        cx.notify();
+        to != from
+    }
+
+    /// How far (design pixels, negative above) the held pointer is past the
+    /// viewport's top or bottom; zero inside it.
+    fn html_past_view(&self, cx: &App) -> f32 {
+        let (Some(pointer), view) = (self.html.pointer, self.html.page_scroll.bounds()) else {
+            return 0.0;
+        };
+        let past = if pointer.y < view.top() {
+            pointer.y - view.top()
+        } else if pointer.y > view.bottom() {
+            pointer.y - view.bottom()
+        } else {
+            return 0.0;
+        };
+        f32::from(past) / Tokens::get(cx).scale
+    }
+
+    /// `at` moved into the viewport.
+    fn html_within_view(&self, at: Point<Pixels>) -> Point<Pixels> {
+        let (x, y) = (self.html.scroll.bounds(), self.html.page_scroll.bounds());
+        point(
+            at.x.max(x.left()).min(x.right() - px(1.0)),
+            at.y.max(y.top()).min(y.bottom() - px(1.0)),
+        )
+    }
+
+    /// A press or a drag ends: the pointer is let go.
+    fn html_release(&mut self) {
+        self.html.press = None;
+        self.html.pointer = None;
+        self.html.autoscroll = None;
+    }
+
+    /// A window position in the page's CSS pixels. Down the page it follows
+    /// the scroll as it is now, not as the sheet was last painted.
     fn html_point(&self, at: Point<Pixels>) -> [i32; 2] {
         let origin = self.html.sheet.get().origin;
+        let view = self.html.page_scroll.bounds();
         let css = self.html.css.get().max(0.001);
         [
             (f32::from(at.x - origin.x) / css).round() as i32,
-            (f32::from(at.y - origin.y) / css).round() as i32,
+            (f32::from(at.y - view.top() - self.html.page_scroll.offset().y) / css).round() as i32,
         ]
     }
 

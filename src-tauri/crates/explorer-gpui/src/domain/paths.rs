@@ -17,10 +17,7 @@ fn segments(path: &str) -> Vec<&str> {
 
 /// Last path segment; `/` for the root.
 pub fn basename(path: &str) -> &str {
-    segments(path)
-        .last()
-        .copied()
-        .unwrap_or(if path.is_empty() { "" } else { "/" })
+    Grammar::HOST.basename(path)
 }
 
 /// Which path grammar applies (`path.ts`, `navigation.ts`): POSIX, where `\`

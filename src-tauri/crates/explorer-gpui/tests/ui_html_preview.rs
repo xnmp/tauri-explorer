@@ -74,6 +74,17 @@ fn text_source() -> String {
     "<!doctype html><html><body style=\"margin:0;font:20px sans-serif\"><p style=\"margin:0;padding-left:100px\">Alpha beta gamma delta</p><p style=\"margin:0;padding-left:100px\">Second line of the page</p></body></html>".into()
 }
 
+/// LB:html-preview-r3: a red header fixed to the viewport's top over a
+/// green page 4000px tall, whose menu link is in the header.
+fn fixed_source() -> String {
+    "<!doctype html><html><body style=\"margin:0;font:20px sans-serif\"><div><header style=\"position:fixed;top:0;left:0;right:0;height:60px;background:#ff0000\"><a href=\"https://example.test/menu\" style=\"display:block;width:100px;height:30px\">Menu</a></header></div><div style=\"height:4000px;background:#00ff00\"></div></body></html>".into()
+}
+
+/// A link to a heading 700px down a 4000px page, and one to the top.
+fn anchors_source() -> String {
+    "<!doctype html><html><body style=\"margin:0;font:20px sans-serif\"><p style=\"margin:0;height:40px\"><a href=\"#section\">Jump</a></p><div style=\"height:660px\"></div><h2 id=\"section\" style=\"margin:0;height:40px\">Section</h2><div style=\"height:3300px\"></div><a href=\"#top\">Back</a></body></html>".into()
+}
+
 struct Fixture {
     _dir: TempDir,
     root: PathBuf,
@@ -116,6 +127,8 @@ fn fixture_with(cx: &mut TestAppContext, width: f32, svg: SvgWorker) -> Fixture 
     fs::write(root.join("box.html"), box_source()).unwrap();
     fs::write(root.join("links.html"), links_source()).unwrap();
     fs::write(root.join("text.html"), text_source()).unwrap();
+    fs::write(root.join("fixed.html"), fixed_source()).unwrap();
+    fs::write(root.join("anchors.html"), anchors_source()).unwrap();
     fs::write(
         root.join("hang.html"),
         "<!doctype html><p>Hung page</p><!--te-fault:hang-->",
@@ -1266,4 +1279,75 @@ fn dragging_over_text_selects_it_and_copy_takes_it(cx: &mut TestAppContext) {
     settle(cx, &fx);
     assert_eq!(preview(cx, &fx, |p| p.html_selected_text()), None);
     assert_eq!(preview(cx, &fx, |p| p.html_pixel(150., 10.)), before);
+}
+
+/// Scrolls the page to `top` logical pixels down, as the wheel would.
+fn preview_scroll(cx: &mut TestAppContext, fx: &Fixture, top: f32) {
+    fx.ws.update(cx, |ws, cx| {
+        ws.preview().update(cx, |p, cx| p.scroll_html_page(top, cx))
+    });
+    settle(cx, fx);
+}
+
+/// LB:html-preview-r3: a `position: fixed` header stays at the viewport's
+/// top while the page scrolls, and is not in the page's own tiles (which
+/// would draw it at the top of the page, scrolled away).
+#[gpui_kit::test]
+fn a_fixed_header_stays_at_the_viewport_top_while_the_page_scrolls(cx: &mut TestAppContext) {
+    let fx = page_fixture(cx, 1200.);
+    open_page(cx, &fx, "fixed.h");
+    let top = |cx: &mut TestAppContext| {
+        (
+            bounds(cx, &fx, "html-pinned").top() - bounds(cx, &fx, "html-viewport").top(),
+            preview(cx, &fx, |p| p.html_pinned_pixel(300., 20.)),
+        )
+    };
+    let (at, header) = top(cx);
+    assert_eq!(at, px(0.), "the layer sits at the viewport's top");
+    assert_eq!(header, Some([255, 0, 0, 255]), "the header is drawn in it");
+    assert_eq!(
+        preview(cx, &fx, |p| p.html_pinned_pixel(20., 300.)).map(|p| p[3]),
+        Some(0)
+    );
+    assert_eq!(
+        preview(cx, &fx, |p| p.html_pixel(20., 20.)),
+        Some([0, 255, 0, 255]),
+        "the page's top is the page, not the header"
+    );
+
+    preview_scroll(cx, &fx, 1500.);
+    assert!(preview(cx, &fx, |p| p.html_scroll_top()) > 1000.);
+    let (at, header) = top(cx);
+    assert_eq!(at, px(0.), "still at the viewport's top after scrolling");
+    assert_eq!(header, Some([255, 0, 0, 255]));
+    assert_eq!(
+        preview(cx, &fx, |p| p.html_pixel(20., 20.)),
+        Some([0, 255, 0, 255]),
+        "the scrolled tiles do not hold the header at the page top"
+    );
+    // The link in the header is in the layer too, and works from it.
+    with_window(cx, &fx, |w, cx| w.click(("html-pinned-link", 0usize), cx));
+    settle(cx, &fx);
+    assert_eq!(*fx.opened.lock().unwrap(), ["https://example.test/menu"]);
+}
+
+/// LB:html-preview-r3: a `#section` link scrolls the page so its target is
+/// at the viewport's top; `#top` goes back.
+#[gpui_kit::test]
+fn a_fragment_link_scrolls_to_its_target(cx: &mut TestAppContext) {
+    let fx = page_fixture(cx, 1200.);
+    open_page(cx, &fx, "anchors.h");
+    assert_eq!(preview(cx, &fx, |p| p.html_scroll_top()), 0.);
+    with_window(cx, &fx, |w, cx| w.click(("html-link", 0usize), cx));
+    settle(cx, &fx);
+    let at = preview(cx, &fx, |p| p.html_scroll_top());
+    assert!(
+        (at - 700.).abs() < 1.5,
+        "the heading's top is 700px down: {at}"
+    );
+    assert!(fx.opened.lock().unwrap().is_empty(), "nothing is opened");
+    preview_scroll(cx, &fx, 100_000.);
+    with_window(cx, &fx, |w, cx| w.click(("html-link", 32usize), cx));
+    settle(cx, &fx);
+    assert_eq!(preview(cx, &fx, |p| p.html_scroll_top()), 0.);
 }

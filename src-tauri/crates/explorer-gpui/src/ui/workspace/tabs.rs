@@ -108,6 +108,11 @@ pub(super) struct TabStrip {
     shown: Vec<(u64, TabLabel, f32)>,
     /// Closed tabs shrinking out (`domain::tab_slide::shrink`).
     closing: Vec<Closing>,
+    /// Each tab's width easing to the layout's (`--tab-px`'s transition),
+    /// and the duration of the last change in count (a close eases over
+    /// the shrink's, an open over the slide-in's).
+    width_ease: Vec<(u64, tab_slide::WidthEase)>,
+    width_over: std::time::Duration,
     /// Each tab's box as last painted, unlifted: the tab a file drag is
     /// over lifts, which moves its box, so `drag_over` cannot draw it, and
     /// its hitbox no longer covers its bottom edge, so the strip takes the
@@ -305,6 +310,13 @@ impl WorkspaceView {
                 }
             }
         }
+        if let Some(drawn) = strip.drawn.as_ref() {
+            strip.width_over = match ids.len().cmp(&drawn.len()) {
+                std::cmp::Ordering::Less => tab_slide::SLIDE_OUT,
+                std::cmp::Ordering::Greater => tab_slide::SLIDE_IN,
+                std::cmp::Ordering::Equal => strip.width_over,
+            };
+        }
         strip.drawn = Some(ids.clone());
         let running = |at: &std::time::Instant| {
             animate && now.saturating_duration_since(*at) < tab_slide::SLIDE_IN
@@ -350,6 +362,46 @@ impl WorkspaceView {
                 None => 1.0,
             })
             .collect()
+    }
+
+    /// Each tab's width this frame: the layout's, eased from where it was
+    /// while the tabs fit (an overflowing strip, a tab sliding in and
+    /// reduced motion take it whole). Redraws until the eases end.
+    fn eased_widths(
+        &mut self,
+        fulls: &[f32],
+        ease: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<f32> {
+        let now = cx.background_executor().now();
+        let strip = &mut self.tabs;
+        let ids: Vec<u64> = self.model.tabs().iter().map(|t| t.id).collect();
+        strip.width_ease.retain(|(id, _)| ids.contains(id));
+        let over = strip.width_over;
+        let widths = ids
+            .iter()
+            .zip(fulls)
+            .map(|(id, full)| {
+                let at = strip.width_ease.iter().position(|(e, _)| e == id);
+                let Some(at) = at else {
+                    let rest = tab_slide::WidthEase::at_rest(*full, now);
+                    strip.width_ease.push((*id, rest));
+                    return *full;
+                };
+                let e = &mut strip.width_ease[at].1;
+                if ease {
+                    e.retarget(*full, over, now);
+                } else {
+                    *e = tab_slide::WidthEase::at_rest(*full, now);
+                }
+                e.width(now)
+            })
+            .collect();
+        if strip.width_ease.iter().any(|(_, e)| e.running(now)) {
+            window.request_animation_frame();
+        }
+        widths
     }
 
     fn strip_geometry(&self, scale: f32) -> Geometry {
@@ -1212,6 +1264,7 @@ impl WorkspaceView {
             self.tabs.search = None;
             // A strip that appears again mounts with its tabs in place.
             self.tabs.drawn = None;
+            self.tabs.width_ease.clear();
             self.tabs.slides.clear();
             self.tabs.closing.clear();
             return None;
@@ -1327,12 +1380,24 @@ impl WorkspaceView {
         let mut ghost = None;
         // How much narrower the sliding tabs draw than the layout: the
         // controls after the strip ride behind them (`tab-overflow.spec.ts`).
-        let deficit: f32 = (0..count)
+        let fulls: Vec<f32> = (0..count).map(|i| g.layout.width_of(i, active)).collect();
+        let eased = self.eased_widths(
+            &fulls,
+            !g.layout.overflowing && !cx.reduce_motion(),
+            window,
+            cx,
+        );
+        // A sliding tab grows to its final width; the others ease to theirs.
+        let widths: Vec<f32> = (0..count)
             .map(|i| {
-                let full = g.layout.width_of(i, active);
-                full - tab_slide::grown_width(full, i == active, slides[i])
+                if slides[i] < 1.0 {
+                    tab_slide::grown_width(fulls[i], i == active, slides[i])
+                } else {
+                    eased[i]
+                }
             })
-            .sum();
+            .collect();
+        let deficit: f32 = (0..count).map(|i| fulls[i] - widths[i]).sum();
         let file_drop = self.file_drop_tab(window, cx);
         self.tabs.drop_boxes.borrow_mut().clear();
         let lift = crate::ui::layout::len(tk, 1.);
@@ -1346,7 +1411,7 @@ impl WorkspaceView {
                 let icon_only = !selected && g.layout.icon_only;
                 let is_dragged = dragged == Some(i);
                 let slide = slides[i];
-                let width = tab_slide::grown_width(g.layout.width_of(i, active), selected, slide);
+                let width = widths[i];
                 shown.push((ids[i], label.clone(), width));
                 // A separator sits on a tab's right edge, hidden beside the
                 // active tab and while tabs move (`default.css`).

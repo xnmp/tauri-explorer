@@ -964,6 +964,39 @@ fn a_closed_tab_shrinks_out_with_the_new_tab_button_behind_it(cx: &mut TestAppCo
     assert!(find(cx, &fx, ("tab-closing", closed as usize)).is_none());
 }
 
+/// AUD-7c (#1734 `--tab-width-ease`, `window-tab-bar.css`): while the tabs
+/// fit but are compressed, closing one eases the others' widths to their
+/// new share over the 120ms close instead of snapping; reduced motion
+/// snaps.
+#[gpui_kit::test]
+fn a_compressed_strips_other_tabs_ease_their_widths_when_one_closes(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1000.);
+    open_tabs(cx, &fx, 8);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    frame(cx, &fx, 400);
+    let before = f32::from(tab(cx, &fx, 0).size.width);
+    run(cx, &fx, CommandId::CloseTab);
+    let first = f32::from(tab(cx, &fx, 0).size.width);
+    frame(cx, &fx, 40);
+    let mid = f32::from(tab(cx, &fx, 0).size.width);
+    frame(cx, &fx, 400);
+    let after = f32::from(tab(cx, &fx, 0).size.width);
+    assert!(
+        after > before + 2.,
+        "fewer tabs, wider ones: {before} -> {after}"
+    );
+    assert!((first - before).abs() < 0.5, "starts where it was: {first}");
+    assert!(
+        mid > first + 0.5 && mid < after - 0.5,
+        "{first} < {mid} < {after}"
+    );
+    cx.update(|cx| cx.set_reduce_motion(true));
+    run(cx, &fx, CommandId::CloseTab);
+    let snapped = f32::from(tab(cx, &fx, 0).size.width);
+    frame(cx, &fx, 400);
+    assert_eq!(snapped, f32::from(tab(cx, &fx, 0).size.width));
+}
+
 /// The strip mid-animation: its tabs and a shrinking ghost lie in the
 /// viewport, side by side, never overlapping.
 fn strip_holds_its_invariants(cx: &mut TestAppContext, fx: &Fixture, context: &str) {

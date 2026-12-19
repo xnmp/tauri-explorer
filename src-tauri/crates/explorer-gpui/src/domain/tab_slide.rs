@@ -13,7 +13,7 @@
 //! on `cubicOut`, and its content fades out over the first 60% of that
 //! ([`content_alpha`], `tabSlideCss`'s `fade`).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// `TAB_SLIDE_IN_MS`.
 pub const SLIDE_IN: Duration = Duration::from_millis(180);
@@ -74,6 +74,59 @@ pub fn close_alpha(p: f32) -> f32 {
         return 1.0;
     }
     (p * 3.0 - 2.0).clamp(0.0, 1.0)
+}
+
+/// A tab's width easing to a new layout (`--tab-px`'s transition,
+/// `window-tab-bar.css`): the other tabs make or take the room of a sliding
+/// one over the slide's duration on `cubic-bezier(0.33, 1, 0.68, 1)`, which
+/// is `cubicOut`. A change retargets from where the width is, so a tab
+/// never jumps mid-ease.
+#[derive(Clone, Copy, Debug)]
+pub struct WidthEase {
+    from: f32,
+    to: f32,
+    at: Instant,
+    over: Duration,
+}
+
+impl WidthEase {
+    /// At rest on `width`.
+    pub fn at_rest(width: f32, now: Instant) -> Self {
+        Self {
+            from: width,
+            to: width,
+            at: now,
+            over: Duration::ZERO,
+        }
+    }
+
+    /// The width at `now`.
+    pub fn width(&self, now: Instant) -> f32 {
+        let p = if self.over.is_zero() {
+            1.0
+        } else {
+            (now.saturating_duration_since(self.at).as_secs_f32() / self.over.as_secs_f32())
+                .clamp(0.0, 1.0)
+        };
+        self.from + (self.to - self.from) * cubic_out(p)
+    }
+
+    pub fn running(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.at) < self.over
+    }
+
+    /// Eases to `to` over `over` from the current width; a width already
+    /// aimed at is left running.
+    pub fn retarget(&mut self, to: f32, over: Duration, now: Instant) {
+        if (to - self.to).abs() > f32::EPSILON {
+            *self = Self {
+                from: self.width(now),
+                to,
+                at: now,
+                over,
+            };
+        }
+    }
 }
 
 /// Which ends of the strip fade (`fade-start`, `fade-end`): an
@@ -137,6 +190,27 @@ mod tests {
         assert_eq!(content_alpha(0.4), 0.0);
         assert!((content_alpha(0.6) - 0.5).abs() < 1e-5);
         assert_eq!(content_alpha(f32::NAN), 1.0);
+    }
+
+    #[test]
+    fn a_width_eases_to_its_target_and_retargets_from_where_it_is() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut w = WidthEase::at_rest(100.0, t0);
+        assert_eq!(w.width(at(50)), 100.0);
+        w.retarget(160.0, SLIDE_OUT, t0);
+        let mid = w.width(at(60));
+        assert!(mid > 130.0 && mid < 160.0, "eased past halfway: {mid}");
+        assert!(w.running(at(60)) && !w.running(at(120)));
+        assert_eq!(w.width(at(500)), 160.0);
+        // Retargeting mid-flight starts from the width then, not the end.
+        w.retarget(100.0, SLIDE_OUT, at(60));
+        assert!((w.width(at(60)) - mid).abs() < 1e-3);
+        assert_eq!(w.width(at(500)), 100.0);
+        // The same target does not restart the ease.
+        let before = w.width(at(100));
+        w.retarget(100.0, SLIDE_IN, at(100));
+        assert_eq!(w.width(at(100)), before);
     }
 
     #[test]

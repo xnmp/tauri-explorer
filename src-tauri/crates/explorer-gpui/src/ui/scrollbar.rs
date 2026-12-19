@@ -3,10 +3,47 @@
 //! are, styled per instance so a gpui-component theme refresh never resets
 //! it.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode};
 use gpui_kit::*;
 
 use crate::ui::theme::{hsla, Tokens};
+
+/// A scroller whose offset is a model value (CSS px from the top, shared
+/// through `top`) rather than a `ScrollHandle`: the bar reads it and a
+/// thumb drag writes it. `content` and `viewport` are CSS px heights.
+#[derive(Clone)]
+pub struct ModelScroll {
+    pub top: Rc<Cell<f32>>,
+    pub content: f32,
+    pub viewport: f32,
+    pub scale: f32,
+}
+
+impl ScrollbarHandle for ModelScroll {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        Bounds::new(
+            point(px(0.), px(0.)),
+            size(px(0.), px(self.viewport * self.scale)),
+        )
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        point(px(0.), px(-self.top.get() * self.scale))
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>) {
+        let max = (self.content - self.viewport).max(0.0);
+        let top = -f32::from(offset.y) / self.scale;
+        self.top.set(top.clamp(0.0, max));
+    }
+
+    fn content_size(&self) -> Size<Pixels> {
+        size(px(0.), px(self.content * self.scale))
+    }
+}
 
 /// A vertical scrollbar laid over the box it is a child of (give that box
 /// `.relative()`), driven by `handle`. Addressable as `id` in tests.

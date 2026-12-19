@@ -192,6 +192,7 @@ impl BackdropView {
             self.wallpaper_anim = None;
             0
         };
+        let radii = gpui_kit::component::window_corner_radii(window, cx);
         let dims = image.size(frame_index);
         let cover = wallpaper::cover(layer, (dims.width.0 as u32, dims.height.0 as u32));
         Some(
@@ -208,7 +209,7 @@ impl BackdropView {
                             let _ = window.paint_image(
                                 bounds,
                                 image_bounds,
-                                Corners::default(),
+                                radii,
                                 image,
                                 frame_index,
                                 false,

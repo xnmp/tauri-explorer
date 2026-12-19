@@ -634,13 +634,11 @@ pub fn render(
                     }
                 })
                 .w(px(1.))
-                // Composited over what it lies on: the sidebar's fill
-                // inside the edge, the window body past it.
-                .bg(crate::ui::theme::hsla(rule.color.over(if rule.inset {
-                    crate::domain::layout::over_any(lt.sidebar.fill, lt.app.color)
-                } else {
-                    lt.app.color
-                })))
+                // Its own colour, composited by the paint over what it lies
+                // on (the sidebar's fill inside the edge, the window body
+                // past it): over a wallpaper that is not the body's colour
+                // alone (AUD-1b (12)).
+                .bg(crate::ui::theme::hsla(rule.color))
         }))
         .children(ws.sidebar_resize.handle(tk, window, cx))
         .into_any_element()

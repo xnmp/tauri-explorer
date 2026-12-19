@@ -20,6 +20,7 @@ use crate::domain::selection::SelectionChange;
 use crate::domain::{paths, wire};
 use crate::ui::a11y_probe::probe;
 use crate::ui::app_state::AppState;
+use crate::ui::scrollbar::{self, ModelScroll};
 use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
 
@@ -136,9 +137,24 @@ impl PaneView {
         })
     }
 
+    /// The cell holding an open card's content offset (the card's bar drags
+    /// it too).
+    fn card_cell(&self, path: &str) -> std::rc::Rc<std::cell::Cell<f32>> {
+        self.peek
+            .card_scroll
+            .borrow_mut()
+            .entry(path.to_string())
+            .or_default()
+            .clone()
+    }
+
     /// The content offset of an open card.
     pub(super) fn card_top(&self, path: &str) -> f32 {
-        self.peek.card_scroll.get(path).copied().unwrap_or(0.0)
+        self.peek
+            .card_scroll
+            .borrow()
+            .get(path)
+            .map_or(0.0, |c| c.get())
     }
 
     /// List keys while the flow holds cards (`resolveListMove`).
@@ -203,7 +219,7 @@ impl PaneView {
                 self.card_top(&card.path),
                 self.state.row_metrics.list_slot,
             );
-            self.peek.card_scroll.insert(card.path.clone(), top);
+            self.card_cell(&card.path).set(top);
         }
     }
 
@@ -216,7 +232,7 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) {
         self.state.peek.list.set_stage(path, stage);
-        self.peek.card_scroll.remove(path);
+        self.peek.card_scroll.borrow_mut().remove(path);
         self.reveal_cursor();
         cx.notify();
     }
@@ -915,6 +931,8 @@ impl PaneView {
         let content = card.content();
         let visible = card.visible_rows;
         let slot = self.state.row_metrics.list_slot;
+        // `overflow-y: scroll` always reserves the 8px bar gutter (#1920).
+        let gutter = tk.px(tk.t.scrollbar().gutter);
         let max = content.saturating_sub(visible) as f32 * slot;
         let top = self.card_top(&card.path).clamp(0.0, max);
         let first = (top / slot).floor() as usize;
@@ -971,7 +989,7 @@ impl PaneView {
                     div()
                         .absolute()
                         .left_0()
-                        .right_0()
+                        .right(gutter)
                         .top(tk.px(offset as f32 * slot - top))
                         .h(tk.px(slot))
                         .child(el)
@@ -1031,15 +1049,23 @@ impl PaneView {
                 let (dx, dy) = (-f32::from(delta.x) / scale, -f32::from(delta.y) / scale);
                 let current = this.card_top(&path).clamp(0.0, max);
                 if list_flow::card_wheel_consumes(dx, dy, e.modifiers.control, current, max) {
-                    this.peek
-                        .card_scroll
-                        .insert(path.clone(), (current + dy).clamp(0.0, max));
+                    this.card_cell(&path).set((current + dy).clamp(0.0, max));
                     cx.notify();
                     cx.stop_propagation();
                 }
             }))
             .children(guides)
             .children(rows)
+            .child(scrollbar::vertical(
+                SharedString::from(format!("list-card-vbar-{}", card.path)),
+                &ModelScroll {
+                    top: self.card_cell(&card.path),
+                    content: content as f32 * slot,
+                    viewport: visible as f32 * slot,
+                    scale: tk.scale,
+                },
+                tk,
+            ))
             .children(fades.into_iter().flatten());
         // A press in the card between rows is not the list's background.
         let body = self.claim_press(body, cx);

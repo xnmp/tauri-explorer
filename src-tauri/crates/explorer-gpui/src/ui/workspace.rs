@@ -4443,10 +4443,11 @@ impl Render for WorkspaceView {
         .into_any_element();
         let (body, fullscreen) = self.render_preview_dock(files, &settings, &tk, &lt, window, cx);
         let terminal = self.render_terminal(&tk, &lt);
-        let backdrop = layout::body(&lt);
-        // GPUI clips to rectangles, so the root rounds itself to the
-        // client-side frame's corners (zero when tiled or server-decorated).
+        // GPUI clips to rectangles, so the root and the layers in it round
+        // themselves to the client-side frame's corners (zero when tiled or
+        // server-decorated).
         let radii = gpui_kit::component::window_corner_radii(window, cx);
+        let backdrop = layout::body(&lt, radii);
         div()
             .id("workspace")
             .rounded_tl(radii.top_left)

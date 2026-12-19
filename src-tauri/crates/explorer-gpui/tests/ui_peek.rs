@@ -583,6 +583,53 @@ fn list_card_edges_fade_only_where_rows_are_scrolled_past(cx: &mut TestAppContex
     assert!(find(cx, &fx, id("list-card-fade-bottom", &alpha)).is_none());
 }
 
+/// PS-23, `.list-card-scroll { overflow-y: scroll }`: a card always keeps
+/// the 8px bar gutter (a card that fits too, #1920), draws the thin bar in
+/// it while its rows overflow, and dragging the bar's thumb scrolls the
+/// rows.
+#[gpui_kit::test]
+fn a_list_card_keeps_a_bar_gutter_and_its_thumb_scrolls_the_rows(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewList);
+    let (big, alpha) = (fx.root.join("big"), fx.root.join("alpha"));
+    click(cx, &fx, id("caret", &big));
+    click(cx, &fx, id("caret", &alpha));
+    for folder in [&big, &alpha] {
+        let card = bounds(cx, &fx, id("list-card", folder));
+        let rows: Vec<_> = fs::read_dir(folder)
+            .unwrap()
+            .filter_map(|e| find(cx, &fx, id("entry", &e.unwrap().path())))
+            .collect();
+        assert!(!rows.is_empty());
+        for row in rows {
+            assert!(
+                row.right() <= card.right() - px(8.) + px(0.5),
+                "{}: a row reaches into the gutter: {row:?} {card:?}",
+                s(folder)
+            );
+        }
+    }
+    let card = bounds(cx, &fx, id("list-card", &big));
+    assert!(find(cx, &fx, id("list-card-vbar", &big)).is_some());
+    let last = id("entry", &big.join("f09.txt"));
+    assert!(
+        find(cx, &fx, last.clone()).is_none_or(|b| b.bottom() > card.bottom()),
+        "the last row starts below the card"
+    );
+    let x = card.right() - px(4.);
+    drag(
+        cx,
+        &fx,
+        point(x, card.top() + px(10.)),
+        point(x, card.bottom() + px(100.)),
+    );
+    let at_end = bounds(cx, &fx, last);
+    assert!(
+        at_end.bottom() <= card.bottom() + px(0.5),
+        "dragging the thumb to the end shows the last row: {at_end:?} {card:?}"
+    );
+}
+
 #[gpui_kit::test]
 fn list_arrows_walk_into_a_card_and_stop_at_the_column_end(cx: &mut TestAppContext) {
     let fx = fixture(cx);

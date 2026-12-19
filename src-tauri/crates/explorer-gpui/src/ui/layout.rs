@@ -600,12 +600,19 @@ pub fn forget_window(id: u64, cx: &mut App) {
 ///
 /// Over a backdrop (a wallpaper or animation, painted on the window's base
 /// colour) the body is its own translucent layer, flat ones included.
-pub fn body(t: &LayoutTokens) -> Option<AnyElement> {
+///
+/// GPUI clips to rectangles, so the layer rounds itself to `radii`, the
+/// client-side frame's corners (zero when tiled or server-decorated).
+pub fn body(t: &LayoutTokens, radii: Corners<Pixels>) -> Option<AnyElement> {
     if t.app.is_flat() {
         return t.backdrop.shown().then(|| {
             div()
                 .absolute()
                 .inset_0()
+                .rounded_tl(radii.top_left)
+                .rounded_tr(radii.top_right)
+                .rounded_bl(radii.bottom_left)
+                .rounded_br(radii.bottom_right)
                 .bg(hsla(t.app.color))
                 .into_any_element()
         });
@@ -638,7 +645,7 @@ pub fn body(t: &LayoutTokens) -> Option<AnyElement> {
                     })
                 };
                 if let Some(image) = image {
-                    let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
+                    let _ = window.paint_image(bounds, bounds, radii, image, 0, false);
                 }
             },
         )

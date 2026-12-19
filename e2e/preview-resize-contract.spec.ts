@@ -211,3 +211,11 @@ test("markdown links do not trigger the pane fullscreen gesture", async ({ page 
   await page.locator(".preview-markdown a").dispatchEvent("dblclick");
   await expect(page.locator(".preview-pane")).not.toHaveClass(/fullscreen/);
 });
+
+test("double-clicking a folder preview does not enter fullscreen (#2197)", async ({ page }) => {
+  await openPreview(page);
+  await page.locator('.file-list .entry-item[data-path="/home/user/Documents"]').click();
+  await expect(page.locator(".preview-pane .folder-item-name").first()).toBeVisible();
+  await page.locator(".preview-pane .preview-content").dblclick();
+  await expect(page.locator(".preview-pane")).not.toHaveClass(/fullscreen/);
+});

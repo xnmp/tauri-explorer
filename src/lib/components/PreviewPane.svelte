@@ -10,7 +10,7 @@
   import { windowTabsManager } from "$lib/state/window-tabs.svelte";
   import type { PreviewImageOptions } from "$lib/state/preview-image";
   import { createPreviewContentLoader, type PreviewContent } from "$lib/state/preview-content";
-  import { classifyPreview } from "$lib/domain/preview-kind";
+  import { classifyPreview, paneFullscreenable } from "$lib/domain/preview-kind";
   import { createPreviewFileHold } from "$lib/state/preview-file-hold";
   import { needsFullResolution, renditionMaxEdge } from "$lib/domain/preview-rendition";
   import { createLatestOnlyRunner } from "$lib/domain/latest-only";
@@ -89,9 +89,9 @@
       'button, a, input, textarea, select, [contenteditable], [role="separator"], .preview-image-container, .pdf-preview, .video-preview, video, audio, iframe',
     )) return;
     // A plugin target is fullscreen-able only as an image (a diff, when open,
-    // is shown instead of the target). Leaving fullscreen is always allowed.
+    // is shown instead of it), a folder listing never (#2197). Leaving is always allowed.
     const showsTarget = pluginTarget && !activeDiff && !commitDiff;
-    if (!fullscreen.active && showsTarget && !pluginTarget.target.imagePath) return;
+    if (!fullscreen.active && !(showsTarget ? pluginTarget.target.imagePath : paneFullscreenable(selectedKind))) return;
     fullscreen.toggle();
   }
 

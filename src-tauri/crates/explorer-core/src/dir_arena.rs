@@ -1149,6 +1149,13 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_posix_rooted_dir_joins_with_a_slash_on_windows() {
+        assert_eq!(compute_path_prefix("/root"), "/root/");
+        assert_eq!(compute_path_prefix("C:\\x"), "C:\\x\\");
+    }
+
     #[test]
     fn unix_trailing_backslash_and_system_hidden_names_are_handled() {
         #[cfg(not(windows))]

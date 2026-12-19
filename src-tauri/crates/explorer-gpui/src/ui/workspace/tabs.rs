@@ -111,7 +111,7 @@ pub(super) struct TabStrip {
     /// Each tab's width easing to the layout's (`--tab-px`'s transition),
     /// and the duration of the last change in count (a close eases over
     /// the shrink's, an open over the slide-in's).
-    width_ease: Vec<(u64, tab_slide::WidthEase)>,
+    width_ease: std::collections::HashMap<u64, tab_slide::WidthEase>,
     width_over: std::time::Duration,
     /// Each tab's box as last painted, unlifted: the tab a file drag is
     /// over lifts, which moves its box, so `drag_over` cannot draw it, and
@@ -377,19 +377,16 @@ impl WorkspaceView {
         let now = cx.background_executor().now();
         let strip = &mut self.tabs;
         let ids: Vec<u64> = self.model.tabs().iter().map(|t| t.id).collect();
-        strip.width_ease.retain(|(id, _)| ids.contains(id));
+        strip.width_ease.retain(|id, _| ids.contains(id));
         let over = strip.width_over;
         let widths = ids
             .iter()
             .zip(fulls)
             .map(|(id, full)| {
-                let at = strip.width_ease.iter().position(|(e, _)| e == id);
-                let Some(at) = at else {
-                    let rest = tab_slide::WidthEase::at_rest(*full, now);
-                    strip.width_ease.push((*id, rest));
-                    return *full;
-                };
-                let e = &mut strip.width_ease[at].1;
+                let e = strip
+                    .width_ease
+                    .entry(*id)
+                    .or_insert_with(|| tab_slide::WidthEase::at_rest(*full, now));
                 if ease {
                     e.retarget(*full, over, now);
                 } else {
@@ -398,7 +395,7 @@ impl WorkspaceView {
                 e.width(now)
             })
             .collect();
-        if strip.width_ease.iter().any(|(_, e)| e.running(now)) {
+        if strip.width_ease.values().any(|e| e.running(now)) {
             window.request_animation_frame();
         }
         widths

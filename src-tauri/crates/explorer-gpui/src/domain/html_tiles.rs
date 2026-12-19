@@ -213,15 +213,7 @@ impl Paint {
     /// Whether `other` lays the document out the same (only its selection
     /// may differ), so the document is as tall.
     pub fn same_layout(&self, other: &Paint) -> bool {
-        self.same(&Paint {
-            selection: self.selection,
-            ..*other
-        })
-    }
-
-    /// Whether `other` draws the same pictures.
-    pub fn same(&self, other: &Paint) -> bool {
-        self == other
+        (self.width, self.height, self.scale) == (other.width, other.height, other.scale)
     }
 }
 

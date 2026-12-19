@@ -419,12 +419,12 @@ scene("settings-terminal-shortcuts", "Settings: terminal line-editing shortcuts"
 #                          stays at its running banner
 #   explorer-git-sync      origin answers; `behind` is one commit behind origin/behind
 LAB = "../.parity-git-lab/"
-GG_ROW = 38  # one graph row pitch; row 0 (Uncommitted Changes) is centred at y=56
+GG_ROW = 39.2  # one graph row pitch (28px at 140%); row 0 (Uncommitted Changes) is centred at y=57
 GG = {"enableGitGraph": True}
 
 
 def gg_row(n: int) -> int:
-    return 56 + GG_ROW * n
+    return round(57 + GG_ROW * n)
 
 
 scene("git-lab-graph", "Git graph over the git lab: stash row, merges, a long reference list",
@@ -443,15 +443,14 @@ scene("git-lab-branch-line-jump", "Git graph: Ctrl+Down along the selected branc
       steps=GG_OPEN + gg_click(480, gg_row(3)) + [("key", "ctrl+Down"), ("wait", 1.0), ("key", "ctrl+Down"), ("wait", 1.5)],
       notes="LB:git-graph-branch-line-jump: select the 30-file commit (row 3), then two Ctrl+Down jumps "
             "(first-parent line to the older commit). Scene git-lab-branch-line-jump added (capture pending: coordinator).")
-# PROVISIONAL: the branch filter button sits 6px inside the header's left edge, which is the graph pane's
-# left edge; the pane's offset from the window (sidebar width) was not measured, so (272, 20) is an
-# estimate. Check the capture and move it.
-FILTER_BTN = (272, 20)
+# The branch filter button is the branch glyph in the header's graph column: (359, 19) in both apps'
+# 2026-12-19-084345 captures. The first guess, (272, 20), landed in the sidebar and collapsed Bookmarks.
+FILTER_BTN = (359, 19)
 scene("git-lab-filter-popover", "Git graph: branch filter popover (merge-base pickers, authors)",
       path=LAB + "explorer-git-lab", settings=GG, steps=GG_OPEN + gg_click(*FILTER_BTN),
       notes="RM-7 and LB:git-graph-merge-base: the popover with branch search, authors, file-path filter and the "
             "two merge-base selects (origin/legacy-import and experiment fork from different commits). "
-            "PROVISIONAL click at (272, 20): verify in the capture. Choosing the selects and Jump needs more "
+            "Click at (359, 19), the header's branch glyph. Choosing the selects and Jump needs more "
             "targets (not driven). Scene git-lab-filter-popover added (capture pending: coordinator).")
 scene("git-lab-scm", "Source Control panel over the git lab: staged, unstaged, untracked, deleted",
       path=LAB + "explorer-git-lab", settings={"showGitStatus": True}, steps=focus_list() + SCM_OPEN,

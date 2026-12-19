@@ -37,7 +37,7 @@ struct Fixture {
 /// root/project/{index.ts, main.py, many.txt (7 hits), Upper.txt}
 fn fixture(cx: &mut TestAppContext) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::create_dir(root.join("project")).unwrap();
     fs::write(
         root.join("project/index.ts"),
@@ -124,7 +124,11 @@ fn read<R>(cx: &mut TestAppContext, fx: &Fixture, f: impl FnOnce(&ContentSearchV
 
 fn rows(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
     read(cx, fx, |v| {
-        (0..v.rows().len()).filter_map(|i| v.row_text(i)).collect()
+        (0..v.rows().len())
+            .filter_map(|i| v.row_text(i))
+            // Relative paths use the host's separator.
+            .map(|t| t.replace('\\', "/"))
+            .collect()
     })
 }
 

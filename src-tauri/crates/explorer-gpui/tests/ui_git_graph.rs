@@ -47,7 +47,7 @@ struct Oids {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 fn git_env(dir: &Path, args: &[&str], time: Option<i64>) -> String {
@@ -88,7 +88,9 @@ fn commit(dir: &Path, file: &str, body: &str, msg: &str, time: i64) -> String {
 
 fn repo() -> (TempDir, PathBuf, Oids) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap().join("work");
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path())
+        .unwrap()
+        .join("work");
     fs::create_dir(&root).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     git(&root, &["config", "user.name", "t"]);
@@ -656,7 +658,7 @@ fn ctrl_alt_g_toggles_the_graph(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn outside_a_repository_it_toasts_instead(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::write(root.join("x.txt"), "x").unwrap();
     let fx = open(cx, dir, root);
     let toasts = record_toasts(cx, &fx);
@@ -748,7 +750,10 @@ fn the_open_graph_follows_the_pane_to_another_repository_or_closes(cx: &mut Test
     );
     let plain = tempfile::tempdir().unwrap();
     fs::write(plain.path().join("loose.txt"), "x").unwrap();
-    navigate(cx, &fs::canonicalize(plain.path()).unwrap());
+    navigate(
+        cx,
+        &explorer_gpui::domain::wire::canonicalize(plain.path()).unwrap(),
+    );
     assert!(
         fx.ws
             .read_with(cx, |ws, cx| ws.active_pane().read(cx).graph().is_none()),
@@ -840,7 +845,10 @@ fn uncommitted_changes_get_their_own_row(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_long_changed_file_path_truncates_on_one_line_keeping_its_name(cx: &mut TestAppContext) {
     let (dir, root, _) = repo();
-    let folder = "src/lib/components/experimental/deeply/nested/generated/".repeat(4);
+    // Four repeats pass Windows' 260-character path limit under the temp
+    // directory, which git refuses to index.
+    let repeats = if cfg!(windows) { 2 } else { 4 };
+    let folder = "src/lib/components/experimental/deeply/nested/generated/".repeat(repeats);
     fs::create_dir_all(root.join(&folder)).unwrap();
     let name = "AnExtremelyLongGeneratedComponentFileName.svelte";
     let path = format!("{folder}{name}");
@@ -1402,7 +1410,7 @@ fn an_open_palette_updates_its_targets_and_keeps_the_highlight(cx: &mut TestAppC
 #[gpui_kit::test]
 fn long_histories_load_in_pages_as_the_list_scrolls(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     git(&root, &["config", "user.name", "t"]);
     git(&root, &["config", "user.email", "t@t"]);
@@ -2839,7 +2847,7 @@ fn snapshot_cache_hydrates_on_remount_paginates_and_evicts_on_watcher_or_f5(
     cx: &mut TestAppContext,
 ) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     git(&root, &["config", "user.name", "t"]);
     git(&root, &["config", "user.email", "t@t"]);
@@ -2926,7 +2934,7 @@ fn f5_local_branch_sync_fast_forwards_reports_diverged_and_protects_linked_workt
     cx: &mut TestAppContext,
 ) {
     let dir = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    let base = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let origin = base.join("origin.git");
     git(&base, &["init", "-q", "--bare", origin.to_str().unwrap()]);
     let root = base.join("work");
@@ -3202,7 +3210,7 @@ fn reopening_a_hidden_graph_includes_external_and_scm_commits(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn lineage_trace_is_computed_once_per_selection_change_across_many_rows(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     git(&root, &["config", "user.name", "t"]);
     git(&root, &["config", "user.email", "t@t"]);
@@ -3286,7 +3294,7 @@ fn lineage_trace_is_computed_once_per_selection_change_across_many_rows(cx: &mut
 #[gpui_kit::test]
 fn merge_base_jump_pages_through_700_commits_to_reveal_fork_point(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     git(&root, &["config", "user.name", "t"]);
     git(&root, &["config", "user.email", "t@t"]);
@@ -3370,7 +3378,7 @@ fn merge_base_jump_pages_through_700_commits_to_reveal_fork_point(cx: &mut TestA
 /// A repository with `total` linear commits on main, checked out.
 fn linear_repo(total: usize) -> (tempfile::TempDir, PathBuf, String) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     git(&root, &["config", "user.name", "t"]);
     git(&root, &["config", "user.email", "t@t"]);

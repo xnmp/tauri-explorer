@@ -140,7 +140,7 @@ fn fixture_sized(cx: &mut TestAppContext, width: f32, height: f32) -> Fixture {
     private_cache();
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::write(root.join("notes.txt"), "notes").unwrap();
     fs::create_dir(root.join("sub")).unwrap();
     picture().save(root.join("screenshot.png")).unwrap();

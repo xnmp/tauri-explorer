@@ -36,7 +36,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -68,7 +68,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 /// shell, not the race.
 fn repo() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     fs::create_dir(root.join("sub")).unwrap();
     for (p, c) in [
@@ -214,7 +214,7 @@ fn scm_row(section: &str, path: &str) -> String {
 #[gpui_kit::test]
 fn only_folders_git_opens_get_the_repository_icon(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    let base = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     for d in ["real", "stale", "hollow/.git"] {
         fs::create_dir_all(base.join(d)).unwrap();
     }
@@ -284,7 +284,7 @@ fn repository_folders_draw_the_git_folder_and_glyph_in_every_view_and_theme(
     use explorer_gpui::ui::theme::Tokens;
 
     let dir = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    let base = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     for d in ["my-project", "Documents"] {
         fs::create_dir(base.join(d)).unwrap();
     }
@@ -581,7 +581,7 @@ fn names_take_their_git_tone_and_clean_names_the_text_colour(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn a_repository_peeked_from_outside_shows_its_entries_statuses(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    let base = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let demo = base.join("demo");
     fs::create_dir_all(demo.join("sub")).unwrap();
     git(&demo, &["init", "-q", "-b", "main"]);
@@ -689,7 +689,7 @@ fn indicators_are_off_by_default_and_the_palette_toggles_them(cx: &mut TestAppCo
 fn no_badges_outside_a_repository(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let plain = tempfile::tempdir().unwrap();
-    let plain_root = fs::canonicalize(plain.path()).unwrap();
+    let plain_root = explorer_gpui::domain::wire::canonicalize(plain.path()).unwrap();
     fs::write(plain_root.join("loose.txt"), "x").unwrap();
     navigate(cx, &fx, &plain_root);
     assert_eq!(chip(cx, &fx, &plain_root, "loose.txt"), None);
@@ -918,7 +918,7 @@ fn the_panel_outside_a_repository_says_so(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     open_scm(cx, &fx);
     let plain = tempfile::tempdir().unwrap();
-    let plain_root = fs::canonicalize(plain.path()).unwrap();
+    let plain_root = explorer_gpui::domain::wire::canonicalize(plain.path()).unwrap();
     navigate(cx, &fx, &plain_root);
     assert_eq!(
         texts_in(cx, &fx, "scm-empty"),
@@ -1090,7 +1090,7 @@ fn a_tab_inside_a_repository_shows_the_repo_then_the_folder(cx: &mut TestAppCont
         "inside it, the repository then the folder"
     );
     let plain = tempfile::tempdir().unwrap();
-    let plain_root = fs::canonicalize(plain.path()).unwrap();
+    let plain_root = explorer_gpui::domain::wire::canonicalize(plain.path()).unwrap();
     navigate(cx, &fx, &plain_root);
     assert_eq!(
         texts_in(cx, &fx, "tab-strip"),
@@ -1368,7 +1368,7 @@ fn a_refused_repository_watch_is_tried_again(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_refused_peeked_repository_watch_is_tried_again(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    let base = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let demo = base.join("demo");
     fs::create_dir(&demo).unwrap();
     git(&demo, &["init", "-q", "-b", "main"]);

@@ -59,7 +59,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
     private_cache();
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::write(root.join("notes.txt"), "notes").unwrap();
     png(&root.join("red.png"), 64, [255, 0, 0]);
     let start = explorer_gpui::domain::wire::to_wire(&root);
@@ -131,7 +131,7 @@ fn bounds(
 }
 
 fn wire(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 fn entry(path: &str) -> SharedString {

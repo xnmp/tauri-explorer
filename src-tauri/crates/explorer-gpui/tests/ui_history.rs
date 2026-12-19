@@ -38,7 +38,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 fn open_workspace(
@@ -66,7 +66,7 @@ fn open_workspace(
 /// filesystem, so its trash is the private home trash.
 fn fixture(cx: &mut TestAppContext) -> Fixture {
     let dir = tempfile::Builder::new().prefix("files").tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::create_dir(root.join("alpha")).unwrap();
     fs::create_dir(root.join("beta")).unwrap();
     fs::write(root.join("a.md"), "a").unwrap();
@@ -851,7 +851,7 @@ fn a_move_across_filesystems_is_undone(cx: &mut TestAppContext) {
         eprintln!("skipped: no /dev/shm");
         return;
     };
-    let other_root = fs::canonicalize(other.path()).unwrap();
+    let other_root = explorer_gpui::domain::wire::canonicalize(other.path()).unwrap();
     if fs::metadata(&other_root).unwrap().dev() == fs::metadata(&fx.root).unwrap().dev() {
         eprintln!("skipped: /dev/shm is on the same filesystem");
         return;
@@ -897,7 +897,7 @@ fn a_folder_moved_across_filesystems_is_undone(cx: &mut TestAppContext) {
         eprintln!("skipped: no /dev/shm");
         return;
     };
-    let other_root = fs::canonicalize(other.path()).unwrap();
+    let other_root = explorer_gpui::domain::wire::canonicalize(other.path()).unwrap();
     if fs::metadata(&other_root).unwrap().dev() == fs::metadata(&fx.root).unwrap().dev() {
         eprintln!("skipped: /dev/shm is on the same filesystem");
         return;

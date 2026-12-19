@@ -155,7 +155,9 @@ struct Repo {
 /// Two commits by The Octocat (a GitHub noreply address) and one by Bob.
 fn repo() -> Repo {
     let dir = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(dir.path()).unwrap().join("work");
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path())
+        .unwrap()
+        .join("work");
     std::fs::create_dir(&root).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     commit_as(&root, "The Octocat", OCTOCAT, "a.txt", "first octocat", T0);
@@ -345,7 +347,9 @@ fn hidden_avatars_from_the_start_look_nothing_up(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn lookups_are_bounded_and_cancelled_with_their_view(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(dir.path()).unwrap().join("work");
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path())
+        .unwrap()
+        .join("work");
     std::fs::create_dir(&root).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     for n in 0..40 {

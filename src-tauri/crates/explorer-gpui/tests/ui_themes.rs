@@ -37,13 +37,13 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// `user_themes`: `(file name, css)` in `<config>/themes/` before start.
 fn fixture_with(cx: &mut TestAppContext, user_themes: &[(&str, &str)]) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    let base = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let root = base.join("files");
     let config = base.join("config");
     fs::create_dir_all(&root).unwrap();
@@ -423,7 +423,7 @@ fn custom_theme_controls_stay_keyboard_operable_in_a_narrow_window(cx: &mut Test
 }
 "#;
     let dir = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    let base = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let root = base.join("files");
     let config = base.join("config");
     fs::create_dir_all(&root).unwrap();

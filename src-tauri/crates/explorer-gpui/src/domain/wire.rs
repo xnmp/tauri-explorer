@@ -37,6 +37,14 @@ pub fn display(wire: &str) -> String {
     wire_path::lossy(wire).into_owned()
 }
 
+/// `std::fs::canonicalize` with the Windows verbatim prefix removed where
+/// the plain form names the same file (`dunce::canonicalize`): the form the
+/// shell shows, stores and compares. Identical to `canonicalize` elsewhere.
+pub fn canonicalize(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+    let resolved = std::fs::canonicalize(path)?;
+    Ok(native(&without_verbatim_prefix(&to_wire(&resolved))))
+}
+
 /// `path` without a Windows verbatim prefix when the plain form names the
 /// same file, as `dunce::simplified` decides: `\\?\C:\x` becomes `C:\x`
 /// and `\\?\UNC\srv\share\x` becomes `\\srv\share\x`. `canonicalize`

@@ -42,7 +42,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 fn store_path(config: &Path) -> PathBuf {
@@ -90,7 +90,7 @@ fn fixture_config_watch(
     config_watch: ManualConfigWatcher,
 ) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    let base = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let root = base.join("files");
     let config = base.join("config");
     fs::create_dir_all(root.join("alpha")).unwrap();

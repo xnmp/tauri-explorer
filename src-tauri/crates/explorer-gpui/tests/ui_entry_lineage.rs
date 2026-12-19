@@ -39,7 +39,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 fn provider() -> EntryLineageProvider {
@@ -58,7 +58,7 @@ fn open_fixture(
     configure: impl FnOnce(&mut Settings),
 ) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     for name in files {
         fs::write(root.join(name), "x").unwrap();
     }
@@ -66,7 +66,7 @@ fn open_fixture(
     let lineage = Arc::new(ManualEntryLineage::new(vec![provider()]));
     lineage.set_response("xnmp.trace-explorer", &start, build_lineage(&root));
     let config_dir = tempfile::tempdir().unwrap();
-    let config = fs::canonicalize(config_dir.path()).unwrap();
+    let config = explorer_gpui::domain::wire::canonicalize(config_dir.path()).unwrap();
     let watcher = ManualWatcher::default();
     let config_watch = ManualConfigWatcher::default();
     let (handle, ws) = cx.update(|cx| {

@@ -46,7 +46,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// A folder of `count` entries: one in twenty a small PNG (Tiles draws
@@ -73,7 +73,7 @@ fn populate(dir: &Path, count: usize) {
 /// A window on `start`, beside folders `dirs` (name, entry count).
 fn fixture(cx: &mut TestAppContext, dirs: &[(String, usize)]) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::create_dir(root.join("start")).unwrap();
     fs::write(root.join("start").join("a.txt"), "x").unwrap();
     for (name, n) in dirs {
@@ -81,7 +81,7 @@ fn fixture(cx: &mut TestAppContext, dirs: &[(String, usize)]) -> Fixture {
     }
     let start = s(&root.join("start"));
     let config_dir = tempfile::tempdir().unwrap();
-    let config = fs::canonicalize(config_dir.path()).unwrap();
+    let config = explorer_gpui::domain::wire::canonicalize(config_dir.path()).unwrap();
     let watcher = ManualWatcher::default();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(Some(config.join("gpui-state.json")));

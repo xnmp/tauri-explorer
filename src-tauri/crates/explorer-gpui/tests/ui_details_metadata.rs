@@ -103,7 +103,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// root/{docs/, clip.mp4 (12:34), tutorial.mp4 (1:02:05), song.mp3,
@@ -138,7 +138,7 @@ fn fixture_saved(
 ) -> Fixture {
     data_home();
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::create_dir(root.join("docs")).unwrap();
     fs::write(root.join("clip.mp4"), mp4(754_000)).unwrap();
     fs::write(root.join("tutorial.mp4"), mp4(3_725_000)).unwrap();

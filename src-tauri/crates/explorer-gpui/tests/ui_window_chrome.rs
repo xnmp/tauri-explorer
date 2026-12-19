@@ -38,7 +38,7 @@ struct Fixture {
 /// after `configure` set up the process.
 fn fixture(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     for d in ["Documents", "Pictures"] {
         fs::create_dir_all(root.join(d)).unwrap();
     }

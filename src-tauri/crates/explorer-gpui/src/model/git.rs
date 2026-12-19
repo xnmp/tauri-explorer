@@ -936,7 +936,7 @@ mod tests {
     /// repo/{tracked.txt, sub/inner.txt, clean.txt} committed.
     fn repo() -> (tempfile::TempDir, std::path::PathBuf) {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = crate::domain::wire::canonicalize(dir.path()).unwrap();
         git(&root, &["init", "-q", "-b", "main"]);
         fs::create_dir(root.join("sub")).unwrap();
         for (p, c) in [
@@ -951,8 +951,9 @@ mod tests {
         (dir, root)
     }
 
+    /// `p` as git spells a repository root: forward slashes on every OS.
     fn w(p: &Path) -> String {
-        wire::to_wire(p)
+        wire::to_wire(p).replace('\\', "/")
     }
 
     #[test]

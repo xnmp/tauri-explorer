@@ -91,7 +91,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
 
 fn fixture_with(cx: &mut TestAppContext, options: Options) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::write(root.join("notes.txt"), "notes").unwrap();
     for i in 0..options.files {
         fs::write(root.join(format!("file-{i:02}.txt")), "x").unwrap();
@@ -2013,7 +2013,9 @@ fn a_configured_github_token_routes_text_reports_and_falls_back_with_attachments
 #[gpui_kit::test]
 fn open_logs_folder_navigates_the_active_pane_to_the_log_dir(cx: &mut TestAppContext) {
     let logs_tmp = tempfile::tempdir().unwrap();
-    let logs = fs::canonicalize(logs_tmp.path()).unwrap().join("logs");
+    let logs = explorer_gpui::domain::wire::canonicalize(logs_tmp.path())
+        .unwrap()
+        .join("logs");
     let fx = fixture_with(
         cx,
         Options {

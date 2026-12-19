@@ -120,9 +120,8 @@ where
 /// `path` canonicalised when it exists, as plain wire text: never a
 /// Windows `\\?\` path, which the session and home would not match.
 fn canonical(path: &Path) -> String {
-    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    crate::domain::wire::without_verbatim_prefix(&crate::domain::wire::to_wire(&resolved))
-        .into_owned()
+    let resolved = crate::domain::wire::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    crate::domain::wire::to_wire(&resolved)
 }
 
 /// What this launch asks of a running instance (`resolve_request`): the
@@ -169,7 +168,7 @@ mod tests {
     use super::*;
 
     fn wire(p: &Path) -> String {
-        crate::domain::wire::to_wire(&std::fs::canonicalize(p).unwrap())
+        crate::domain::wire::to_wire(&crate::domain::wire::canonicalize(p).unwrap())
     }
 
     #[test]
@@ -340,7 +339,7 @@ mod tests {
     #[test]
     fn a_missing_relative_path_stays_absolute() {
         let dir = tempfile::tempdir().unwrap();
-        let work = std::fs::canonicalize(dir.path()).unwrap();
+        let work = crate::domain::wire::canonicalize(dir.path()).unwrap();
         let process = Process {
             cwd: Some(work.clone()),
             ..Default::default()
@@ -360,7 +359,7 @@ mod tests {
         use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt;
         let dir = tempfile::tempdir().unwrap();
-        let work = std::fs::canonicalize(dir.path()).unwrap();
+        let work = crate::domain::wire::canonicalize(dir.path()).unwrap();
         let name = OsString::from_vec(b"bad\xffname".to_vec());
         let folder = work.join(&name);
         std::fs::create_dir(&folder).unwrap();

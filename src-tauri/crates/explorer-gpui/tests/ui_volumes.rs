@@ -43,7 +43,7 @@ fn fixture(
     initial_drives: Vec<Drive>,
 ) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let home = root.join("home");
     let docs = home.join("Documents");
     let usb_mount = root.join("mnt-usb");

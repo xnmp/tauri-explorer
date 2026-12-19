@@ -36,7 +36,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// A temp profile: root/{alpha/, notes.txt, zeta.md}, `gpui-state.json`
@@ -44,7 +44,7 @@ fn s(p: &Path) -> String {
 /// database at `data/history.sqlite`.
 fn fixture(cx: &mut TestAppContext, prepare: impl FnOnce(&Path, &Path, &Path)) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    let base = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let root = base.join("root");
     fs::create_dir_all(root.join("alpha")).unwrap();
     fs::write(root.join("notes.txt"), "notes").unwrap();

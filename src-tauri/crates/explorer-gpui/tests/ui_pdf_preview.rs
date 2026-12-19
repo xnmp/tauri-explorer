@@ -56,7 +56,7 @@ fn fixture_with(
 ) -> Fixture {
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::write(root.join("a-first.txt"), "first").unwrap();
     fs::write(root.join("report.pdf"), pdf).unwrap();
     fs::write(root.join("z-last.txt"), "last").unwrap();

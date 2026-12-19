@@ -446,14 +446,22 @@ pub fn window_title(path: &str, home: Option<&str>) -> String {
 /// Splits typed address-bar text into the directory to list and the name
 /// prefix to complete (`splitAutocompleteInput`).
 pub fn split_autocomplete_input(input: &str, home: Option<&str>) -> (String, String) {
-    let expanded = expand_tilde(input, home);
-    if expanded.is_empty() || expanded == "/" {
-        return ("/".into(), String::new());
-    }
-    match expanded.rfind('/') {
-        Some(i) if i == expanded.len() - 1 => (expanded, String::new()),
-        Some(i) => (expanded[..=i].to_string(), expanded[i + 1..].to_string()),
-        None => ("/".into(), expanded),
+    Grammar::HOST.split_autocomplete_input(input, home)
+}
+
+impl Grammar {
+    /// `split_autocomplete_input` for this grammar: a Windows path splits
+    /// at either separator.
+    pub fn split_autocomplete_input(self, input: &str, home: Option<&str>) -> (String, String) {
+        let expanded = expand_tilde(input, home);
+        if expanded.is_empty() || expanded == "/" {
+            return ("/".into(), String::new());
+        }
+        match expanded.rfind(|c| self.is_sep(c)) {
+            Some(i) if i == expanded.len() - 1 => (expanded, String::new()),
+            Some(i) => (expanded[..=i].to_string(), expanded[i + 1..].to_string()),
+            None => ("/".into(), expanded),
+        }
     }
 }
 
@@ -813,6 +821,10 @@ mod tests {
         assert_eq!(
             split_autocomplete_input("/usr/", None),
             ("/usr/".into(), String::new())
+        );
+        assert_eq!(
+            Grammar::WINDOWS.split_autocomplete_input(r"C:\Users\Do", None),
+            (r"C:\Users\".into(), "Do".into())
         );
         assert_eq!(
             filter_suggestions(["b", "Apple", "apricot", "c"], "ap"),

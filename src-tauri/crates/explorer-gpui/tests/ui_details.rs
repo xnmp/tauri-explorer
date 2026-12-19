@@ -33,13 +33,13 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// root/{docs/, clip.mp4, notes.txt, photo.png, z000..z299.txt}
 fn fixture(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::create_dir(root.join("docs")).unwrap();
     for f in ["clip.mp4", "notes.txt", "photo.png"] {
         fs::write(root.join(f), "x").unwrap();

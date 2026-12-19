@@ -47,7 +47,7 @@ fn fixture_with(
     more: impl FnOnce(&mut explorer_gpui::domain::settings::Settings) + 'static,
 ) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     for d in ["Documents", "Pictures"] {
         fs::create_dir_all(root.join(d)).unwrap();
     }
@@ -664,7 +664,7 @@ fn translucency_opacity_setting_and_toggle_follow_platform_material(cx: &mut Tes
 
     // macOS vibrancy with translucency on: build a fresh window with material.
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let start = explorer_gpui::domain::wire::to_wire(&root);
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
@@ -799,7 +799,7 @@ fn translucency_opacity_setting_and_toggle_follow_platform_material(cx: &mut Tes
 }
 
 fn entry(fx: &Fixture, name: &str) -> String {
-    let root = fs::canonicalize(fx._dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(fx._dir.path()).unwrap();
     format!(
         "entry-{}",
         explorer_gpui::domain::wire::to_wire(&root.join(name))
@@ -1397,7 +1397,7 @@ fn split_panes_each_have_their_own_navigation_bar(cx: &mut TestAppContext) {
         );
     }
     // Pane 2 (the active one) goes into Documents: only its bar follows.
-    let root = fs::canonicalize(fx._dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(fx._dir.path()).unwrap();
     let docs = explorer_gpui::domain::wire::to_wire(&root.join("Documents"));
     cx.update(|cx| {
         let pane = fx.ws.read(cx).active_pane();

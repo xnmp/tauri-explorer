@@ -70,7 +70,7 @@ fn fixture_deadline(
 ) -> Fixture {
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::write(root.join("a-first.txt"), "first").unwrap();
     for (name, text) in files {
         fs::write(root.join(name), text).unwrap();

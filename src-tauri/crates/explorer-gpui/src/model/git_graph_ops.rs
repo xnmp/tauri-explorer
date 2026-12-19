@@ -273,7 +273,7 @@ mod tests {
 
     fn repo() -> (tempfile::TempDir, std::path::PathBuf, String) {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = crate::domain::wire::canonicalize(dir.path()).unwrap();
         git(&root, &["init", "-q", "-b", "main"]);
         for msg in ["one", "two"] {
             fs::write(root.join("a.txt"), msg).unwrap();
@@ -438,7 +438,7 @@ mod tests {
     #[test]
     fn sync_local_branches_fast_forwards_reports_diverged_and_protects_linked_worktree() {
         let dir = tempfile::tempdir().unwrap();
-        let base = fs::canonicalize(dir.path()).unwrap();
+        let base = crate::domain::wire::canonicalize(dir.path()).unwrap();
         let remote = base.join("origin.git");
         let work = base.join("work");
         let other = base.join("other");

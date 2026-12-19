@@ -46,7 +46,7 @@ fn fixture(
     settings: impl FnOnce(&mut explorer_gpui::domain::settings::Settings),
 ) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     for d in ["Documents", "Pictures"] {
         fs::create_dir_all(root.join(d)).unwrap();
     }
@@ -1059,7 +1059,7 @@ fn entry_id(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> gpui_kit::Shar
             .trim_end_matches('/')
             .to_string()
     });
-    format!("entry-{path}/{name}").into()
+    format!("entry-{}", explorer_gpui::domain::paths::join(&path, name)).into()
 }
 
 fn row_of(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> Bounds<Pixels> {
@@ -1940,7 +1940,12 @@ fn the_picker_lists_keep_their_rows_clean_at_every_size(cx: &mut TestAppContext)
         ws.active_pane().read(cx).state.path().to_string()
     });
     cx.update(|cx| {
-        AppState::update_store(cx, |s| s.add_recent(&format!("{root}/notes.md"), false))
+        AppState::update_store(cx, |s| {
+            s.add_recent(
+                &explorer_gpui::domain::paths::join(&root, "notes.md"),
+                false,
+            )
+        })
     });
     for debug in [false, true] {
         cx.update(|cx| AppState::update_settings(cx, |s| s.quick_open_debug = debug));
@@ -2546,7 +2551,10 @@ fn only_a_key_or_the_palette_records_a_command_use(cx: &mut TestAppContext) {
     let root = cx.read_entity(&fx.ws, |ws, cx| {
         ws.active_pane().read(cx).state.path().to_string()
     });
-    let entry = SharedString::from(format!("entry-{root}/notes.md"));
+    let entry = SharedString::from(format!(
+        "entry-{}",
+        explorer_gpui::domain::paths::join(&root, "notes.md")
+    ));
     for _ in 0..10 {
         cx.update_window(fx.handle, |_, w, cx| w.right_click(entry.clone(), cx))
             .unwrap();
@@ -2848,8 +2856,14 @@ fn quick_open_recent_rows_show_the_recent_pill_in_debug(cx: &mut TestAppContext)
     });
     cx.update(|cx| {
         AppState::update_store(cx, |s| {
-            s.add_recent(&format!("{root}/notes.md"), false);
-            s.add_recent(&format!("{root}/Documents"), true);
+            s.add_recent(
+                &explorer_gpui::domain::paths::join(&root, "notes.md"),
+                false,
+            );
+            s.add_recent(
+                &explorer_gpui::domain::paths::join(&root, "Documents"),
+                true,
+            );
         })
     });
     run(cx, &fx, CommandId::QuickOpen);
@@ -2901,7 +2915,12 @@ fn clear_recent_files_empties_quick_open_and_shows_the_hint(cx: &mut TestAppCont
         ws.active_pane().read(cx).state.path().to_string()
     });
     cx.update(|cx| {
-        AppState::update_store(cx, |s| s.add_recent(&format!("{root}/notes.md"), false))
+        AppState::update_store(cx, |s| {
+            s.add_recent(
+                &explorer_gpui::domain::paths::join(&root, "notes.md"),
+                false,
+            )
+        })
     });
     run(cx, &fx, CommandId::QuickOpen);
     assert!(!picker_labels(cx, &fx).is_empty());

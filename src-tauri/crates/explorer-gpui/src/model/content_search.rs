@@ -148,7 +148,7 @@ mod tests {
 
     fn fixture() -> (tempfile::TempDir, String) {
         let d = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(d.path()).unwrap();
+        let root = crate::domain::wire::canonicalize(d.path()).unwrap();
         fs::create_dir(root.join("project")).unwrap();
         fs::write(
             root.join("project/index.ts"),
@@ -163,7 +163,8 @@ mod tests {
     fn files(batches: &[Batch]) -> Vec<String> {
         let mut out: Vec<String> = batches
             .iter()
-            .flat_map(|b| b.files.iter().map(|f| f.relative_path.clone()))
+            // The platform reports native separators; compare in one spelling.
+            .flat_map(|b| b.files.iter().map(|f| f.relative_path.replace('\\', "/")))
             .collect();
         out.sort();
         out

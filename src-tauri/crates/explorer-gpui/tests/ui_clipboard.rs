@@ -44,14 +44,14 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// root/{alpha/, beta/, notes.txt, zeta.md}, plus outside/photo.txt that
 /// "another program" copies.
 fn fixture(cx: &mut TestAppContext) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    let base = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let root = base.join("root");
     fs::create_dir_all(root.join("alpha")).unwrap();
     fs::create_dir(root.join("beta")).unwrap();

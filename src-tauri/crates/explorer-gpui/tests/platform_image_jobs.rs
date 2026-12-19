@@ -15,7 +15,7 @@ use explorer_gpui::model::image_jobs::{ImageJobs, ImageKind, ImageRequest, JobEv
 #[test]
 fn a_timed_out_nano_banana_job_reaps_its_cli_and_publishes_nothing() {
     let base = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(base.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(base.path()).unwrap();
     let _profile = explorer_platform::config_paths::ConfigRootOverride::new(root.join("config"));
     std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
     std::env::set_var("XDG_DATA_HOME", root.join("data"));

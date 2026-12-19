@@ -34,14 +34,14 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 const FILES: [&str; 5] = ["a.md", "b.md", "c.md", "d.md", "e.md"];
 
 fn fixture(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     for f in FILES {
         fs::write(root.join(f), "x").unwrap();
     }
@@ -55,7 +55,7 @@ fn fixture(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -> Fix
     }
     let start = s(&root);
     let config_dir = tempfile::tempdir().unwrap();
-    let config = fs::canonicalize(config_dir.path()).unwrap();
+    let config = explorer_gpui::domain::wire::canonicalize(config_dir.path()).unwrap();
     let handle = cx.update(|cx| {
         let mut state = AppState::new(Some(config.join("gpui-state.json")));
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;

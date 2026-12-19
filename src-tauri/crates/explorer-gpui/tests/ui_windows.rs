@@ -43,7 +43,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// root/{alpha/, beta/, notes.txt, zeta.md}, in a window at (100, 50).
@@ -53,7 +53,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
 
 fn fixture_with(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::create_dir(root.join("alpha")).unwrap();
     fs::create_dir(root.join("beta")).unwrap();
     fs::write(root.join("notes.txt"), "notes").unwrap();
@@ -631,7 +631,9 @@ fn an_os_drop_on_a_folder_row_goes_into_that_folder(cx: &mut TestAppContext) {
     settle(cx, child);
     press(cx, child, "escape");
     let outside = tempfile::tempdir().unwrap();
-    let file = fs::canonicalize(outside.path()).unwrap().join("ext.txt");
+    let file = explorer_gpui::domain::wire::canonicalize(outside.path())
+        .unwrap()
+        .join("ext.txt");
     fs::write(&file, "x").unwrap();
     let beta = centre(cx, child, entry_id(&fx.root.join("beta")));
     os_drop(cx, child, beta, vec![file.clone()]);
@@ -713,7 +715,7 @@ fn closing_a_window_retires_its_session_while_its_view_is_still_held(cx: &mut Te
 #[gpui_kit::test]
 fn a_closed_windows_late_session_record_does_not_revive_it(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let beta = root.join("beta");
     fs::create_dir(&beta).unwrap();
     let store = root.join("gpui-state.json");
@@ -850,7 +852,7 @@ fn restored_inactive_tab_loads_on_first_activation_across_views(cx: &mut TestApp
     use explorer_gpui::domain::window_session::{SavedTab, SavedWindow};
     for mode in [ViewMode::Details, ViewMode::List, ViewMode::Tiles] {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
         let docs = root.join("Documents");
         let project = docs.join("project");
         fs::create_dir_all(&project).unwrap();
@@ -936,7 +938,7 @@ fn restored_split_tab_loads_both_panes_and_survives_tab_switch(cx: &mut TestAppC
     use explorer_gpui::domain::window_session::{SavedAxis, SavedNode, SavedTab, SavedWindow};
     for mode in [ViewMode::Details, ViewMode::List, ViewMode::Tiles] {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
         let docs = root.join("Documents");
         let downloads = root.join("Downloads");
         fs::create_dir(&docs).unwrap();
@@ -1033,7 +1035,7 @@ fn restored_split_tab_loads_both_panes_and_survives_tab_switch(cx: &mut TestAppC
 #[gpui_kit::test]
 fn session_restores_multiple_windows_and_child_windows_skip_restore(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let alpha = root.join("alpha");
     let beta = root.join("beta");
     let gamma = root.join("gamma");
@@ -1196,7 +1198,7 @@ fn quitting_keeps_every_window_for_the_next_launch_and_pushes_no_closed_window(
     cx: &mut TestAppContext,
 ) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let (alpha, beta) = (root.join("alpha"), root.join("beta"));
     fs::create_dir(&alpha).unwrap();
     fs::create_dir(&beta).unwrap();
@@ -1256,7 +1258,7 @@ fn session_writes_leave_the_ui_thread_in_order_and_quitting_writes_the_last(
     cx: &mut TestAppContext,
 ) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let (alpha, beta, gamma) = (root.join("alpha"), root.join("beta"), root.join("gamma"));
     for d in [&alpha, &beta, &gamma] {
         fs::create_dir(d).unwrap();
@@ -1312,7 +1314,7 @@ fn session_writes_leave_the_ui_thread_in_order_and_quitting_writes_the_last(
 #[gpui_kit::test]
 fn a_failed_session_write_is_retried_without_another_change(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let (alpha, beta) = (root.join("alpha"), root.join("beta"));
     for d in [&alpha, &beta] {
         fs::create_dir(d).unwrap();
@@ -1360,7 +1362,7 @@ fn a_failed_session_write_is_retried_without_another_change(cx: &mut TestAppCont
 fn closing_the_last_window_leaves_it_restorable_once(cx: &mut TestAppContext) {
     for how in ["close button", "ctrl-w"] {
         let dir = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap();
+        let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
         let alpha = root.join("alpha");
         fs::create_dir(&alpha).unwrap();
         let store = root.join("gpui-state.json");
@@ -2118,7 +2120,7 @@ fn a_tab_showing_the_commit_graph_keeps_it_through_tear_off_and_reopen(cx: &mut 
 fn a_graph_hidden_while_its_flag_is_off_is_kept_and_comes_back(cx: &mut TestAppContext) {
     use explorer_gpui::domain::window_session::{SavedNode, SavedTab, SavedWindow};
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::write(root.join("a.txt"), "a").unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     git(&root, &["add", "."]);
@@ -2679,7 +2681,7 @@ fn tab_open_and_switch_keep_keyboard_browsing_after_new_window_address_selection
     cx: &mut TestAppContext,
 ) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let docs = root.join("Documents");
     let project = docs.join("project");
     fs::create_dir_all(&project).unwrap();
@@ -2944,7 +2946,7 @@ fn measure_new_window_creation_to_first_paint(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_corrupt_state_file_is_kept_aside_and_toasted_once(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let store = root.join("gpui-state.json");
     let torn = br#"{"bookmarks":["/lost/unless/kept"],"recent":[{"pa"#.to_vec();
     fs::write(&store, &torn).unwrap();
@@ -2996,7 +2998,7 @@ fn an_unreadable_state_file_is_never_saved_over(cx: &mut TestAppContext) {
         return; // root reads a 000 file; the case cannot be staged
     }
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let store = root.join("gpui-state.json");
     let saved = br#"{"bookmarks":["/the/users/own"]}"#.to_vec();
     fs::write(&store, &saved).unwrap();
@@ -3055,7 +3057,7 @@ fn launch_at(
 #[gpui_kit::test]
 fn a_launch_folder_replaces_a_stale_saved_pane_but_home_does_not(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let (stale, work, kept) = (root.join("stale"), root.join("work"), root.join("kept"));
     for d in [&stale, &work, &kept] {
         fs::create_dir(d).unwrap();

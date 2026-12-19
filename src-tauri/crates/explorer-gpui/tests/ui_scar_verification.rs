@@ -31,7 +31,7 @@ struct Fixture {
 }
 
 fn fixture_in(cx: &mut TestAppContext, dir: TempDir) -> Fixture {
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     let start = explorer_gpui::domain::wire::to_wire(&root);
     cx.executor().allow_parking();
     let (handle, ws) = cx.update(|cx| {

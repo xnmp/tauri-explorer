@@ -8,6 +8,10 @@
 //! scheduler in real time, bounded (`src-tauri/CLAUDE.md` § PTY tests): a
 //! transcript is complete only once the output channel closed as well as
 //! the shell exited, and input is written only after the first prompt.
+//!
+//! Unix only: the tests script `/bin/sh` (`stty`, `od`, `dd`, `awk`, `$PS1`)
+//! over a Unix PTY, where Windows runs `cmd.exe` behind ConPTY.
+#![cfg(unix)]
 
 mod common;
 
@@ -53,7 +57,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 fn fixture(cx: &mut TestAppContext) -> Fixture {
@@ -63,7 +67,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
 fn fixture_with(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) -> Fixture {
     hermetic_shell();
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::create_dir(root.join("sub")).unwrap();
     fs::write(root.join("it's here.txt"), "hello-from-file\n").unwrap();
     let start = s(&root);
@@ -1484,7 +1488,9 @@ fn dropping_files_on_the_terminal_types_their_quoted_paths(cx: &mut TestAppConte
 
     // An OS drop (a file manager's paths).
     let outside = tempfile::tempdir().unwrap();
-    let ext = fs::canonicalize(outside.path()).unwrap().join("ext.txt");
+    let ext = explorer_gpui::domain::wire::canonicalize(outside.path())
+        .unwrap()
+        .join("ext.txt");
     fs::write(&ext, "from-outside\n").unwrap();
     type_keys(cx, &fx, "cat ");
     focus_files(cx, &fx);
@@ -1755,7 +1761,9 @@ fn line_editing_shortcuts_record_clear_reset_and_reach_the_shell(cx: &mut TestAp
 fn an_os_drop_with_a_key_pressed_mid_drag_lands(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let outside = tempfile::tempdir().unwrap();
-    let a = fs::canonicalize(outside.path()).unwrap().join("mid.txt");
+    let a = explorer_gpui::domain::wire::canonicalize(outside.path())
+        .unwrap()
+        .join("mid.txt");
     fs::write(&a, "mid").unwrap();
     focus_files(cx, &fx);
     type_keys(cx, &fx, "s");
@@ -1786,7 +1794,7 @@ fn an_os_drop_with_a_key_pressed_mid_drag_lands(cx: &mut TestAppContext) {
 fn an_os_drop_after_a_key_press_lands_on_every_drop_surface(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let outside = tempfile::tempdir().unwrap();
-    let outside = fs::canonicalize(outside.path()).unwrap();
+    let outside = explorer_gpui::domain::wire::canonicalize(outside.path()).unwrap();
     let os_drop = |cx: &mut TestAppContext, at: Point<gpui_kit::Pixels>, file: &Path| {
         let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
         vcx.simulate_event(gpui_kit::FileDropEvent::Entered {

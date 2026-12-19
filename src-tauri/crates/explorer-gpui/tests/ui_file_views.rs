@@ -42,7 +42,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// `count` files `file-0000.md`.. in a fresh folder, in a `w`×`h` window.
@@ -71,12 +71,12 @@ fn fixture_with(
     settings: impl FnOnce(&mut Settings),
 ) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     files(&root);
     let start = s(&root);
     let watcher = ManualWatcher::default();
     let config_dir = tempfile::tempdir().unwrap();
-    let config = fs::canonicalize(config_dir.path()).unwrap();
+    let config = explorer_gpui::domain::wire::canonicalize(config_dir.path()).unwrap();
     let config_watch = ManualConfigWatcher::default();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(Some(config.join("gpui-state.json")));

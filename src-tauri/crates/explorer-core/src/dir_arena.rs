@@ -326,8 +326,13 @@ pub fn compute_path_prefix(dir_path_wire: &str) -> String {
         if dir_path_wire.ends_with('/') || dir_path_wire.ends_with('\\') {
             dir_path_wire.to_owned()
         } else {
+            // A POSIX-rooted path (`/root`, the test doubles' paths) has no
+            // drive to be a Windows path; only `//server` is.
+            let posix = dir_path_wire.starts_with('/') && !dir_path_wire.starts_with("//");
             let sep = if dir_path_wire.contains('\\') && !dir_path_wire.contains('/') {
                 '\\'
+            } else if posix {
+                '/'
             } else {
                 MAIN_SEPARATOR
             };

@@ -39,7 +39,7 @@ const FILES: [&str; 5] = [
 
 fn fixture(cx: &mut TestAppContext, ai: Scripted) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     for f in FILES {
         fs::write(root.join(f), "x").unwrap();
     }
@@ -175,7 +175,13 @@ fn alt_enter_shows_only_the_models_matches_and_escape_restores_the_folder(cx: &m
     assert_eq!(shown(cx, &fx), ["Invoice-0142.pdf", "Invoice-0143.pdf"]);
     assert_eq!(status(cx, &fx), ["2 items match · Esc to clear"]);
     let root = explorer_gpui::domain::wire::to_wire(&fx.root);
-    assert_eq!(selected(cx, &fx), [format!("{root}/Invoice-0142.pdf")]);
+    assert_eq!(
+        selected(cx, &fx),
+        [explorer_gpui::domain::paths::join(
+            &root,
+            "Invoice-0142.pdf"
+        )]
+    );
     let sent = fx.ai.generated();
     assert_eq!(sent.len(), 1);
     let input = &sent[0].request.input;

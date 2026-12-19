@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 #[test]
 fn gemini_keys_land_in_their_plugin_storage_files() {
     let base = tempfile::tempdir().unwrap();
-    let root = std::fs::canonicalize(base.path()).unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(base.path()).unwrap();
     let _profile = explorer_platform::config_paths::ConfigRootOverride::new(root.join("config"));
     std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
     explorer_gpui::model::platform::install();

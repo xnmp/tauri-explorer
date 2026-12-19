@@ -30,7 +30,7 @@ use super::{fit, pdf::ring, PreviewView};
 use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
 use crate::domain::html_tiles::{self, Paint, Tile, TILE};
 use crate::domain::html_zoom::{self, Zoom};
-use crate::model::html_raster::{HtmlJob, Request};
+use crate::model::html_raster::{HtmlJob, Link, Request};
 use crate::model::svg_worker::Outcome;
 use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
@@ -38,6 +38,8 @@ use crate::ui::theme::Tokens;
 /// The page's default text size and body margin (a browser's).
 const PAGE_FONT: f32 = 16.0;
 const PAGE_MARGIN: f32 = 8.0;
+/// How far a press moves, CSS pixels, before it selects rather than clicks.
+const SELECT_SLOP: i32 = 4;
 
 /// The preview's HTML zoom, kept across reloads of one file.
 #[derive(Default)]
@@ -63,6 +65,19 @@ pub struct HtmlState {
     pane_height: Rc<Cell<f32>>,
     /// The page the helper draws.
     page: Page,
+    /// The sheet's top left in the window, and logical pixels a CSS pixel
+    /// of the page (both measured as the sheet is laid out), to turn a
+    /// pointer position into the page's.
+    sheet: Rc<Cell<Bounds<Pixels>>>,
+    css: Rc<Cell<f32>>,
+    /// The sheet holds the keyboard: Copy copies the selection.
+    focus: Option<FocusHandle>,
+    /// Where a press began, in the page's CSS pixels, while it is held.
+    press: Option<[i32; 2]>,
+    /// The text selected (LB:html-preview-r3): where it began and ends.
+    selection: Option<[i32; 4]>,
+    /// A link being opened.
+    link_task: Option<Task<()>>,
 }
 
 /// The tiles of one paint of the page.
@@ -70,6 +85,10 @@ struct Painted {
     paint: Paint,
     /// The document's height (CSS pixels), once the helper has said.
     height: Option<f32>,
+    /// The document's `<a href>` links and the text the paint's selection
+    /// covers, as the helper answered them.
+    links: Vec<Link>,
+    text: Option<String>,
     tiles: HashMap<Tile, Arc<RenderImage>>,
 }
 
@@ -78,6 +97,8 @@ impl Painted {
         Self {
             paint,
             height: None,
+            links: Vec::new(),
+            text: None,
             tiles: HashMap::new(),
         }
     }
@@ -423,12 +444,15 @@ impl PreviewView {
                             .into_iter()
                             .flatten()
                             .find(|c| c.paint.same(&paint));
+                        let (links, text) = (drawn.links, drawn.text);
                         let tiles = drawn
                             .tiles
                             .into_iter()
                             .map(|(tile, frame)| (tile, Arc::new(RenderImage::new(vec![frame]))));
                         if let Some(painted) = painted {
                             painted.height = Some(drawn.height);
+                            painted.links = links;
+                            painted.text = text;
                             for (tile, image) in tiles {
                                 if let Some(old) = painted.tiles.insert(tile, image) {
                                     page.retired.push(old);
@@ -446,6 +470,8 @@ impl PreviewView {
                             let landed = Painted {
                                 paint,
                                 height: Some(drawn.height),
+                                links,
+                                text,
                                 tiles: tiles.collect(),
                             };
                             page.keep_under(Some(landed));
@@ -488,6 +514,11 @@ impl PreviewView {
             self.html.path = path;
             self.html.scroll.set_offset(point(px(0.), px(0.)));
             self.html.page_scroll.set_offset(point(px(0.), px(0.)));
+            self.html.selection = None;
+            self.html.press = None;
+        }
+        if self.html.focus.is_none() {
+            self.html.focus = Some(cx.focus_handle());
         }
         if self.html.controls.is_empty() {
             self.html.controls = CONTROLS
@@ -518,6 +549,10 @@ impl PreviewView {
                 device,
             )
         });
+        let paint = paint.map(|p| Paint {
+            selection: self.html.selection,
+            ..p
+        });
         if let Some(paint) = paint {
             // The view in the paint's device pixels.
             let to_paint = paint.scale / (frame.scale * unit);
@@ -537,6 +572,28 @@ impl PreviewView {
         }
         let reader = self.html.page.failed;
         let tiles = self.html_tiles(frame.scale * unit);
+        let links = self.html_links(frame.scale * unit, cx);
+        self.html.css.set(frame.scale * unit);
+        let sheet_bounds = self.html.sheet.clone();
+        let focus = self.html.focus.clone();
+        let pointer = (
+            cx.listener(|this, e: &MouseDownEvent, window, cx| this.html_press(e, window, cx)),
+            cx.listener(|this, e: &MouseMoveEvent, _, cx| this.html_drag(e, cx)),
+            cx.listener(|this, _: &MouseUpEvent, _, _| this.html_release()),
+            // The platform's Copy chord, from the sheet that holds the
+            // keyboard: the pane's Copy (files) is not bound out here.
+            cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                let k = &e.keystroke;
+                if k.modifiers.secondary(cx)
+                    && !k.modifiers.shift
+                    && !k.modifiers.alt
+                    && k.key == "c"
+                    && this.html_copy(cx)
+                {
+                    cx.stop_propagation();
+                }
+            }),
+        );
         let page_height = self
             .html
             .page
@@ -605,6 +662,7 @@ impl PreviewView {
                         } else {
                             // The helper's tiles, placed on a sheet as tall
                             // as the document (the viewport until known).
+                            let (down, drag, up, run) = pointer;
                             div()
                                 .id("preview-html")
                                 .test_support()
@@ -619,7 +677,24 @@ impl PreviewView {
                                         .relative()
                                         .w_full()
                                         .h(px(page_height.unwrap_or(f32::from(bounds.size.height))))
-                                        .children(tiles),
+                                        .cursor_text()
+                                        .when_some(focus, |d, h| d.track_focus(&h))
+                                        .on_mouse_down(MouseButton::Left, down)
+                                        .on_mouse_move(drag)
+                                        .on_mouse_up(MouseButton::Left, up)
+                                        .on_key_down(run)
+                                        .child(
+                                            canvas(
+                                                move |bounds, _, _| sheet_bounds.set(bounds),
+                                                |_, _, _, _| {},
+                                            )
+                                            .absolute()
+                                            .top_0()
+                                            .left_0()
+                                            .size_0(),
+                                        )
+                                        .children(tiles)
+                                        .children(links),
                                 )
                         }),
                 )
@@ -680,6 +755,110 @@ impl PreviewView {
             .into_any_element()
     }
 
+    /// A press on the page: a selection starts where it lands, and the
+    /// last one goes (a click clears it, as in a browser).
+    fn html_press(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(focus) = &self.html.focus {
+            focus.focus(window, cx);
+        }
+        self.html.press = Some(self.html_point(e.position));
+        if self.html.selection.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// The pointer moved with the press held: the selection runs from
+    /// where it began to here (not for a few pixels: that is a click).
+    fn html_drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some([ax, ay]) = self.html.press else {
+            return;
+        };
+        if e.pressed_button != Some(MouseButton::Left) {
+            self.html.press = None;
+            return;
+        }
+        let [fx, fy] = self.html_point(e.position);
+        let selection =
+            ((fx - ax).abs().max((fy - ay).abs()) >= SELECT_SLOP).then_some([ax, ay, fx, fy]);
+        if selection != self.html.selection {
+            self.html.selection = selection;
+            cx.notify();
+        }
+    }
+
+    fn html_release(&mut self) {
+        self.html.press = None;
+    }
+
+    /// A window position in the page's CSS pixels.
+    fn html_point(&self, at: Point<Pixels>) -> [i32; 2] {
+        let origin = self.html.sheet.get().origin;
+        let css = self.html.css.get().max(0.001);
+        [
+            (f32::from(at.x - origin.x) / css).round() as i32,
+            (f32::from(at.y - origin.y) / css).round() as i32,
+        ]
+    }
+
+    /// The text selected, on the clipboard; whether there was any.
+    fn html_copy(&mut self, cx: &mut Context<Self>) -> bool {
+        let text = self.html_selected_text();
+        text.is_some_and(|text| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            true
+        })
+    }
+
+    /// The text the shown selection covers.
+    pub fn html_selected_text(&self) -> Option<String> {
+        let current = self.html.page.current.as_ref()?;
+        (current.paint.selection.is_some() && current.paint.selection == self.html.selection)
+            .then(|| current.text.clone())
+            .flatten()
+    }
+
+    /// The document's links, each with its `href` and boxes.
+    pub fn html_link_urls(&self) -> Vec<String> {
+        self.html
+            .page
+            .current
+            .iter()
+            .flat_map(|c| c.links.iter().map(|l| l.url.clone()))
+            .collect()
+    }
+
+    /// A link of the page: its web or mail URL in the default handler (the
+    /// PDF viewer's `safe_link` and opener).
+    fn open_html_link(&mut self, index: usize, window: &Window, cx: &mut Context<Self>) {
+        let Some(url) = self
+            .html
+            .page
+            .current
+            .as_ref()
+            .and_then(|c| c.links.get(index))
+            .and_then(|l| crate::domain::pdf_view::safe_link(&l.url))
+        else {
+            return;
+        };
+        let open = (AppState::get(cx).pdf_links)(url);
+        let client = window.window_handle().window_id().as_u64();
+        self.html.link_task = Some(cx.spawn(async move |this, cx| {
+            let opened = open.await;
+            this.update(cx, |this, cx| {
+                this.html.link_task = None;
+                if let Err(message) = opened {
+                    crate::ui::mutations::toast(
+                        client,
+                        crate::domain::toast::ToastKind::Error,
+                        format!("Cannot open link: {message}"),
+                        cx,
+                    );
+                }
+            })
+            .ok();
+        }));
+    }
+
     /// The held tiles as pictures on the sheet, the stale paint's under
     /// the current's; `to_logical` is logical pixels a CSS pixel.
     fn html_tiles(&self, to_logical: f32) -> Vec<AnyElement> {
@@ -702,6 +881,43 @@ impl PreviewView {
                 })
             })
             .collect()
+    }
+
+    /// The document's links as hit areas over the sheet, one box a line a
+    /// link wraps over (`<a href>`; LB:html-preview-r3). Each opens as the
+    /// PDF viewer's do: an http, https or mailto URL in the default
+    /// handler, nothing else.
+    fn html_links(&self, to_logical: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(current) = self.html.page.current.as_ref() else {
+            return Vec::new();
+        };
+        let accent = Tokens::get(cx).c(|t| t.accent);
+        let mut out = Vec::new();
+        for (i, link) in current.links.iter().enumerate() {
+            for (j, [x, y, w, h]) in link.boxes.iter().enumerate() {
+                let id = i * crate::model::html_raster::MAX_LINK_BOXES + j;
+                out.push(
+                    div()
+                        .id(("html-link", id))
+                        .test_support()
+                        .aria_label(link.url.clone())
+                        .absolute()
+                        .left(px(x * to_logical))
+                        .top(px(y * to_logical))
+                        .w(px(w * to_logical))
+                        .h(px(h * to_logical))
+                        .cursor_pointer()
+                        .hover(move |s| s.border_b_1().border_color(accent))
+                        .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                            if crate::ui::pointer_click(e) {
+                                this.open_html_link(i, window, cx);
+                            }
+                        }))
+                        .into_any_element(),
+                );
+            }
+        }
+        out
     }
 
     /// `.html-controls`: zoom out, the magnification, zoom in, Fit and 100%,

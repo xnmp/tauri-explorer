@@ -314,7 +314,10 @@ fn dots(cx: &mut TestAppContext, fx: &Fixture, rgb: (u8, u8, u8)) -> Vec<(i32, i
             let scale = w.scale_factor();
             w.painted_quads()
                 .iter()
-                .filter(|q| q.bounds.size.width.0 / scale <= 4.0)
+                // Stars are small squares; a 1px rule is not one.
+                .filter(|q| {
+                    q.bounds.size.width.0 / scale <= 4.0 && q.bounds.size.height.0 / scale <= 4.0
+                })
                 .filter_map(|q| {
                     let c = q.background.as_solid()?.to_rgb();
                     let near = |v: f32, want: u8| (v * 255.0 - want as f32).abs() < 1.5;
@@ -378,7 +381,10 @@ fn dots_covered(cx: &mut TestAppContext, fx: &Fixture, rgb: (u8, u8, u8)) -> boo
         let near = |v: f32, want: u8| (v * 255.0 - want as f32).abs() < 1.5;
         let first = quads
             .iter()
-            .filter(|q| q.bounds.size.width.0 / scale <= 4.0)
+            // Stars are small squares; a 1px rule is not one.
+            .filter(|q| {
+                q.bounds.size.width.0 / scale <= 4.0 && q.bounds.size.height.0 / scale <= 4.0
+            })
             .filter(|q| {
                 q.background.as_solid().is_some_and(|c| {
                     let c = c.to_rgb();

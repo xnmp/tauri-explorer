@@ -159,6 +159,12 @@ scene("peek-list-caretless", "Folder Peek without carets, List view, hovered ope
       steps=view("list") + [("key", "Down"), ("wait", 0.6)]
       + select("explorer") + [("click_selected", "left"), ("wait", 1.5)],
       notes="The card under the header and the Open action right after the folder's name.")
+scene("peek-list-overflow-bar", "Folder Peek, List view: a peeked folder's card overflowing",
+      settings={"folderPeek": True, "folderPeekCarets": False}, final_wait=3.0,
+      steps=view("list") + [("key", "Down"), ("wait", 0.6)]
+      + select("Photography") + [("click_selected", "left"), ("wait", 2.0)],
+      notes="PS-23: Photography Archive 2026 holds 36 images, more than its List card shows, so the card's thin "
+            "bar and its 8px gutter draw (`.list-card-scroll`).")
 scene("tabs-3", "Tab strip with three tabs", steps=[("key", "ctrl+t"), ("wait", 1.0), ("key", "ctrl+t"), ("wait", 1.0)],
       notes="Three tabs, the last active, and the New-tab button.")
 # Batch W2 (PS-1b): the strip's start gives its aligned 16px back to the
@@ -462,6 +468,36 @@ scene("git-lab-scm-conflict", "Source Control panel mid-merge with a conflict",
       path=LAB + "explorer-git-conflict", settings={"showGitStatus": True}, steps=focus_list() + SCM_OPEN,
       notes="LB:scm-merge-conflict: the merge banner (Abort; no Continue for a merge) above settings.conf marked "
             "conflicted. Scene git-lab-scm-conflict added (capture pending: coordinator).")
+# SCM row targets, measured on both apps' 2026-12-19-084345 `git-lab-scm` captures (1600x1000, panel
+# expanded, no tree): the apps' rows differ by 6px in y (webview/gpui: module-01.rs 392/398, module-04.rs
+# 623/630) and the panel's right edge by 11px (706/717), so each point sits inside both rows (30px pitch)
+# and, for the Discard button, inside both apps' 25px button (webview 624-650, gpui 636-661).
+# Row buttons are hover/selected only: the pointer arrives first, then clicks.
+SCM_STAGED_ROW = (450, 395)    # Staged Changes > modules/module-01.rs
+SCM_CHANGES_ROW = (450, 626)   # Changes > modules/module-04.rs (unstaged: hunk Stage + Discard)
+SCM_CHANGES_DISCARD = (643, 626)  # that row's Discard button (left to right: Show history, Discard, Stage)
+scene("git-lab-scm-diff", "Source Control: an unstaged row selected, its diff open in the preview",
+      path=LAB + "explorer-git-lab", settings={"showGitStatus": True}, final_wait=1.5,
+      steps=focus_list() + SCM_OPEN + [("pointer", "move", *SCM_CHANGES_ROW, "click", "left"), ("wait", 2.0)],
+      notes="LB:scm-diff-view, RM-10, PS-42c: a click on Changes > module-04.rs selects it (fill, Show history / "
+            "Discard / Stage kept visible) and opens its diff in the preview pane: gutter, sigils, the Open File / "
+            "Stage / Discard / Close bar and each hunk's Stage / Discard buttons.")
+scene("git-lab-scm-diff-staged", "Source Control: a staged row selected, its diff open in the preview",
+      path=LAB + "explorer-git-lab", settings={"showGitStatus": True}, final_wait=1.5,
+      steps=focus_list() + SCM_OPEN + [("pointer", "move", *SCM_STAGED_ROW, "click", "left"), ("wait", 2.0)],
+      notes="LB:scm-diff-view, RM-10: the staged file's diff: Unstage in the bar and on each hunk.")
+scene("git-lab-scm-discard", "Source Control: the discard confirmation",
+      path=LAB + "explorer-git-lab", settings={"showGitStatus": True}, final_wait=1.0,
+      steps=focus_list() + SCM_OPEN + [("pointer", "move", *SCM_CHANGES_ROW), ("wait", 0.6),
+                                        ("pointer", "move", *SCM_CHANGES_DISCARD, "click", "left"), ("wait", 1.0)],
+      notes="RM-9, DLG-4, PS-15: the Discard button of Changes > module-04.rs opens the 420px card (Cancel first "
+            "and focused, bold subject, danger Discard) over the blurred window.")
+scene("git-lab-changed-files-preview", "Git graph: a commit's detail with the preview pane open",
+      path=LAB + "explorer-git-lab", settings={**GG, "showPreviewPane": True},
+      steps=GG_OPEN + gg_click(480, gg_row(3)),
+      notes="RM-11 (state only): the graph beside the preview pane with the 30-file commit expanded. A committed "
+            "file's click (read-only diff in the preview, commit badge, Close only) needs its row position in "
+            "this narrower layout: measure it from this capture, then add the click.")
 scene("git-lab-fetch-banner", "Git graph: a fetch that never finishes",
       path=LAB + "explorer-git-net", settings=GG,
       steps=GG_OPEN + palette("Git Graph: Refresh (fetch from remotes)") + [("wait", 2.5)],

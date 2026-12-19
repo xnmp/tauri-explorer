@@ -22,6 +22,7 @@
 mod fallback;
 mod filesystem;
 mod persist;
+pub mod report;
 mod store;
 pub mod trace;
 

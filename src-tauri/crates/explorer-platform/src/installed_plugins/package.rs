@@ -37,6 +37,8 @@ pub(super) struct Manifest {
     pub service_dependencies: Vec<ServiceDependency>,
     #[serde(default)]
     pub provenance: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_lineage: Option<EntryLineageDeclaration>,
     #[serde(default)]
     pub initial_data_files: Vec<String>,
     #[serde(default)]
@@ -60,6 +62,26 @@ pub(super) struct ServiceDependency {
     pub major: u32,
     #[serde(default)]
     pub optional: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EntryLineageDeclaration {
+    pub id: String,
+    pub title: String,
+    pub method: String,
+}
+
+pub(super) fn rpc_method(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 100
+        && value
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphabetic())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
 }
 
 pub(super) fn service_identifier(value: &str) -> bool {
@@ -235,6 +257,23 @@ impl Manifest {
             return Err(invalid("Invalid plugin contributions"));
         }
         super::service_graph::validate_declarations(self)?;
+        if let Some(lineage) = &self.entry_lineage {
+            let owned = self.contributions.iter().any(|id| {
+                lineage.id == *id
+                    || lineage
+                        .id
+                        .strip_prefix(id.as_str())
+                        .is_some_and(|rest| rest.starts_with('.'))
+            });
+            if !identifier(&lineage.id)
+                || lineage.title.trim().is_empty()
+                || lineage.title.len() > 100
+                || !rpc_method(&lineage.method)
+                || !owned
+            {
+                return Err(invalid("Invalid entry lineage declaration"));
+            }
+        }
         if self.state_files.len() > 16
             || self
                 .state_files
@@ -569,6 +608,7 @@ pub(super) mod tests {
             services: vec![],
             service_dependencies: vec![],
             provenance: false,
+            entry_lineage: None,
             initial_data_files: vec![],
             state_files: vec!["history.sqlite".into()],
             files: contents
@@ -641,5 +681,57 @@ pub(super) mod tests {
         )
         .unwrap();
         assert!(backend_path(&root, &installed).is_err());
+    }
+    #[test]
+    fn entry_lineage_declaration_validates_id_title_method_and_contribution() {
+        let profile = tempfile::tempdir().unwrap();
+        let root = profile.path().join("plugins");
+        let valid = archive(profile.path(), |manifest| {
+            manifest.contributions = vec!["trace".into()];
+            manifest.entry_lineage = Some(EntryLineageDeclaration {
+                id: "trace.lineage".into(),
+                title: "Traces".into(),
+                method: "entry_lineage".into(),
+            });
+        });
+        let installed = publish(&root, prepare(&root, &valid).unwrap()).unwrap();
+        assert_eq!(
+            installed.manifest.entry_lineage,
+            Some(EntryLineageDeclaration {
+                id: "trace.lineage".into(),
+                title: "Traces".into(),
+                method: "entry_lineage".into(),
+            })
+        );
+        for case in 0..4 {
+            let bad_profile = tempfile::tempdir().unwrap();
+            let bad_root = bad_profile.path().join("plugins");
+            let bad = archive(bad_profile.path(), |manifest| {
+                manifest.contributions = vec!["trace.lineage".into()];
+                manifest.entry_lineage = Some(match case {
+                    0 => EntryLineageDeclaration {
+                        id: "undeclared.lineage".into(),
+                        title: "Traces".into(),
+                        method: "entry_lineage".into(),
+                    },
+                    1 => EntryLineageDeclaration {
+                        id: "trace.lineage".into(),
+                        title: "   ".into(),
+                        method: "entry_lineage".into(),
+                    },
+                    2 => EntryLineageDeclaration {
+                        id: "trace.lineage".into(),
+                        title: "Traces".into(),
+                        method: "bad method!".into(),
+                    },
+                    _ => EntryLineageDeclaration {
+                        id: "Bad_Id".into(),
+                        title: "Traces".into(),
+                        method: "entry_lineage".into(),
+                    },
+                });
+            });
+            assert!(prepare(&bad_root, &bad).is_err(), "case {case}");
+        }
     }
 }

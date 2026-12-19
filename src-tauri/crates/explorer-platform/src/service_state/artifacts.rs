@@ -36,8 +36,8 @@ struct OriginalOutput {
     path: PathBuf,
     bytes: Vec<u8>,
     media_type: String,
-    width: u32,
-    height: u32,
+    /// Width and height for image outputs; other formats have none.
+    dimensions: Option<(u32, u32)>,
 }
 fn original_output_bytes(path: &Path) -> Result<Vec<u8>> {
     if matches!(fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
@@ -345,13 +345,39 @@ fn bounded(file: &mut File, limit: u64) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+/// Output formats the host can verify. A provider declares its output's media
+/// type; the host stores the bytes only when they really are that format, and
+/// otherwise knows nothing about what the provider does. A new format is one
+/// entry here plus its check in [`output_format`].
+pub(super) const OUTPUT_MEDIA_TYPES: [&str; 2] = ["image/png", "video/mp4"];
+pub(super) fn is_output_media_type(media: &str) -> bool {
+    OUTPUT_MEDIA_TYPES.contains(&media)
+}
+/// The verified format of an output's bytes: its media type, plus dimensions
+/// for images. PNG is decoded as before; MP4 is recognised by its `ftyp` box.
+pub(super) fn output_format(bytes: &[u8]) -> Result<(&'static str, Option<(u32, u32)>)> {
+    if is_mp4(bytes) {
+        return Ok(("video/mp4", None));
+    }
+    let (_, width, height) = image(bytes, true)?;
+    Ok(("image/png", Some((width, height))))
+}
+fn is_mp4(bytes: &[u8]) -> bool {
+    if bytes.len() < 12 || &bytes[4..8] != b"ftyp" {
+        return false;
+    }
+    let size = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    size == 0 || size == 1 || (12..=bytes.len()).contains(&size)
+}
+/// Images only: PNG/JPEG/WebP inputs, or (`output`) a PNG output. Non-image
+/// outputs go through [`output_format`].
 pub(super) fn image(bytes: &[u8], output: bool) -> Result<(String, u32, u32)> {
     let format = image::guess_format(bytes).map_err(|_| reject("unrecognized image format"))?;
     let media = match format {
         image::ImageFormat::Png => "image/png",
         image::ImageFormat::Jpeg if !output => "image/jpeg",
         image::ImageFormat::WebP if !output => "image/webp",
-        _ => return Err(reject("use PNG/JPEG/WebP inputs and PNG output")),
+        _ => return Err(reject("use PNG/JPEG/WebP inputs and a PNG image output")),
     };
     let (w, h) = image::ImageReader::with_format(Cursor::new(bytes), format)
         .into_dimensions()
@@ -454,7 +480,7 @@ impl Store {
                 }
                 Err(cause) => return Err(cause),
             };
-            if image(&bytes, true).is_ok()
+            if output_format(&bytes).is_ok()
                 && descriptor.as_ref().is_none_or(|d| {
                     d.byte_length == bytes.len() as u64
                         && d.sha256 == hex::encode(Sha256::digest(&bytes))
@@ -543,7 +569,11 @@ impl Store {
                 |r| r.get(0),
             )
             .map_err(sql)?;
-        match self.seal(provider, consumer, op, &handle, "image/png") {
+        let media = self
+            .original_output(&handle)
+            .map(|original| original.media_type)
+            .unwrap_or_else(|_| "image/png".into());
+        match self.seal(provider, consumer, op, &handle, &media) {
             Ok(output) => {
                 self.terminal(
                     provider,
@@ -836,18 +866,17 @@ impl Store {
                     return Err(cause);
                 }
             };
-            if let Ok((media_type, width, height)) = image(&bytes, true) {
+            if let Ok((media_type, dimensions)) = output_format(&bytes) {
                 return Ok(OriginalOutput {
                     path,
                     bytes,
-                    media_type,
-                    width,
-                    height,
+                    media_type: media_type.into(),
+                    dimensions,
                 });
             }
             loss = crate::error::AppError::Service {
                 code: "corrupt".into(),
-                message: "Original output copy is not a valid PNG".into(),
+                message: "Original output copy is not a valid output format".into(),
             };
         }
         Err(loss)
@@ -1155,8 +1184,8 @@ impl Store {
         handle: &str,
         media: &str,
     ) -> Result<ArtifactDescriptor> {
-        if media != "image/png" {
-            return Err(reject("output must be PNG"));
+        if !is_output_media_type(media) {
+            return Err(reject("output must be PNG or MP4"));
         }
         let a = self.verify_provider(provider, consumer, op)?;
         if !matches!(
@@ -1225,7 +1254,7 @@ impl Store {
             if !may_finish_stage(self,tx,&current)? {
                 return Err(reject("admission ended during output sealing"));
             }
-            tx.execute("UPDATE artifacts SET status='sealed',descriptor=?2,width=?3,height=?4 WHERE handle=?1", params![handle, encode(&d)?, original.width, original.height])
+            tx.execute("UPDATE artifacts SET status='sealed',descriptor=?2,width=?3,height=?4 WHERE handle=?1", params![handle, encode(&d)?, original.dimensions.map(|d| d.0), original.dimensions.map(|d| d.1)])
                 .map_err(sql)?;
             Ok(())
         })?;
@@ -1645,5 +1674,54 @@ impl Store {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod mp4_tests {
+    use super::{image, is_output_media_type, output_format};
+
+    #[test]
+    fn mp4_is_a_verified_output_format_without_dimensions_and_never_an_input() {
+        let mp4 = b"\x00\x00\x00\x14ftypisom\x00\x00\x02\x00isom";
+        assert_eq!(output_format(mp4).unwrap(), ("video/mp4", None));
+        assert!(image(mp4, true).is_err());
+        assert!(image(mp4, false).is_err());
+        assert!(output_format(b"\x00\x00\x00\x08ftyp").is_err());
+        assert!(output_format(b"\x00\x00\x00\x99ftypisom\x00\x00\x02\x00").is_err());
+    }
+
+    #[test]
+    fn png_outputs_keep_their_media_type_and_dimensions() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(3, 2)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        assert_eq!(
+            output_format(png.get_ref()).unwrap(),
+            ("image/png", Some((3, 2)))
+        );
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(3, 2)
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        assert!(
+            output_format(jpeg.get_ref()).is_err(),
+            "JPEG is an input format only"
+        );
+    }
+
+    #[test]
+    fn only_listed_media_types_are_outputs() {
+        assert!(is_output_media_type("image/png") && is_output_media_type("video/mp4"));
+        for other in [
+            "image/jpeg",
+            "image/webp",
+            "video/webm",
+            "application/octet-stream",
+            "",
+        ] {
+            assert!(!is_output_media_type(other), "{other}");
+        }
     }
 }

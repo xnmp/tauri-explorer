@@ -21,49 +21,12 @@ pub async fn open_recycle_bin() -> Result<(), AppError> {
 }
 
 /// True when the launch cwd is a launcher artifact rather than a place the
-/// user meant: Start menu / Explorer on Windows launch the app with cwd set
-/// to its own install directory (`C:\Program Files\tauri-explorer`, #408),
-/// and Finder/DMG on macOS uses `/`. Both compare canonicalized so prefix
-/// (`\\?\`) and case differences on Windows can't defeat the check.
-///
-/// An AppImage's AppRun changes into `$APPDIR/usr` before exec'ing the
-/// binary, so any cwd inside an AppImage mount is an artifact too (#1691).
-pub fn is_launcher_artifact_cwd(cwd: &std::path::Path, exe_dir: Option<&std::path::Path>) -> bool {
-    if cwd == std::path::Path::new("/") {
-        return true;
-    }
-    let appdir = std::env::var_os("APPDIR").map(std::path::PathBuf::from);
-    if is_inside_appimage_mount(cwd, appdir.as_deref()) {
-        return true;
-    }
-    let Some(exe_dir) = exe_dir else { return false };
-    match (cwd.canonicalize(), exe_dir.canonicalize()) {
-        (Ok(c), Ok(e)) => c == e,
-        _ => cwd == exe_dir,
-    }
-}
+/// user meant (#408, #1691); implementation lives in
+/// `explorer_platform::launch_args` (#2192).
+pub use explorer_platform::launch_args::is_launcher_artifact_cwd;
 
-/// True when `cwd` lies inside an AppImage's mounted filesystem: this
-/// process's `$APPDIR`, or (for a second instance handing over its cwd
-/// through single-instance) any `.mount_*` runtime mount whose root holds
-/// the image's `AppRun` entry point (#1691).
-fn is_inside_appimage_mount(cwd: &std::path::Path, appdir: Option<&std::path::Path>) -> bool {
-    let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-    if let Some(appdir) = appdir.filter(|dir| dir.is_absolute()) {
-        let appdir = appdir
-            .canonicalize()
-            .unwrap_or_else(|_| appdir.to_path_buf());
-        if appdir != std::path::Path::new("/") && cwd.starts_with(&appdir) {
-            return true;
-        }
-    }
-    cwd.ancestors().any(|dir| {
-        dir.file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with(".mount_"))
-            && dir.join("AppRun").exists()
-    })
-}
+#[cfg(test)]
+use explorer_platform::launch_args::is_inside_appimage_mount;
 
 /// Summaries accepted per process; every window logs one, so this is generous.
 const STARTUP_SUMMARY_MAX_LINES: usize = 64;

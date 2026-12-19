@@ -2,6 +2,38 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.41.0 — 2026-12-19
+
+### Added
+
+- Installed plugins can declare `entryLineage` providers in their manifests
+  (#2185).
+- Plugin artifact services accept video (MP4) outputs alongside PNG, with
+  provider options passed through unchanged (#2184, #2190).
+
+### Fixed
+
+- Mounting a drive that fails with the kernel's generic "wrong fs type" error
+  now explains the cause: a dirty NTFS volume gets the `chkdsk` / `ntfsfix`
+  remedy, and a missing NTFS or exFAT driver names the package to install
+  (#2208).
+- In fullscreen preview, the mouse wheel scrolls text, markdown and code;
+  Ctrl+wheel zooms (#2198).
+- Double-clicking a folder or archive preview no longer enters fullscreen
+  (#2197).
+- Google Drive no longer shows a redundant "gdrive" label in the sidebar
+  (#2206).
+- The Report Issue dialog drops the reminder paragraph under the diagnostics
+  checkboxes (#2207).
+- Video previews load from symlinked and hidden folders again (#2195).
+
+### Internal
+
+- Signed self-update installation, slow-load diagnosis, launch arguments,
+  directory identity and WSL-routed git status moved into the shared platform
+  crate (#2188, #2192, #2204, #2209). Linux Recycle Bin opener fallbacks and
+  GitHub avatar fetching gained injectable test seams (#2097, #2202).
+
 ## v0.40.0 — 2026-12-14
 
 ### Added

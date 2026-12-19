@@ -21,6 +21,12 @@ export function classifyPreview(file: FileEntry): PreviewKind {
   return "unsupported";
 }
 
+/** Whether double-clicking the pane may enter fullscreen for this kind: a
+ *  folder or archive listing gains nothing from it (#2197). */
+export function paneFullscreenable(kind: PreviewKind | null): boolean {
+  return kind !== "directory" && kind !== "zip";
+}
+
 /** Cover art can be held too, but only the plain-image loader replaces a hold. */
 export function shouldHoldPreviewImage(shown: PreviewKind | null, next: PreviewKind): boolean {
   return (shown === "image" || shown === "audio-cover") && next === "image";

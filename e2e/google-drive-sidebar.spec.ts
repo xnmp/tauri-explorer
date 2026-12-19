@@ -21,6 +21,8 @@ test("a discovered Google Drive mount is listed under Cloud & Remote and opens i
   const drive = (name: string) => page.locator(".drive-item").filter({ hasText: name });
   await expect(page.getByRole("button", { name: "Cloud & Remote" })).toBeVisible();
   await expect(drive("Google Drive")).toHaveCount(1);
+  // #2206: an rclone remote named "gdrive" only repeated the row's name.
+  await expect(drive("Google Drive").locator(".drive-detail")).toHaveCount(0);
   await expect(drive("Documents")).toBeVisible();
   await expect(drive("USB Backup")).toBeVisible();
   await page.screenshot({ animations: "disabled", path: `${proof}/linux-sidebar-google-drive.png` });

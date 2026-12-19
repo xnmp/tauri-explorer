@@ -3,7 +3,7 @@
  *
  * Arrowing from an image to a text file must show the text at its docked
  * on-screen size even under an app zoom (fullscreen cancels the root zoom for
- * images), and the mouse wheel zooms the text like it zooms an image.
+ * images). Ctrl+wheel zooms the text; the plain wheel scrolls it (#2198).
  */
 import { test, expect, type Page } from "./fixtures";
 import { waitForEntries, pressShortcut } from "./helpers";
@@ -70,7 +70,7 @@ test.describe("Fullscreen text preview", () => {
     });
   }
 
-  test("the wheel zooms the text and shows the percentage; the keys still step", async ({ page }) => {
+  test("Ctrl+wheel zooms the text and shows the percentage; the keys still step", async ({ page }) => {
     await open(page, 100);
     await fullscreenText(page);
     const base = await linePitch(page);
@@ -79,7 +79,9 @@ test.describe("Fullscreen text preview", () => {
     await expect(pane.locator(".fs-text-zoom-indicator")).toHaveText("100%");
 
     await page.mouse.move(400, 300);
+    await page.keyboard.down("Control");
     await page.mouse.wheel(0, -100);
+    await page.keyboard.up("Control");
     await expect(pane.locator(".fs-text-zoom-indicator")).toHaveText("115%");
     expect(await linePitch(page)).toBeCloseTo(base * 1.15, 0);
 
@@ -93,18 +95,28 @@ test.describe("Fullscreen text preview", () => {
     await expect(pane.locator(".fs-text-zoom-indicator")).toHaveText("100%");
     expect(await linePitch(page)).toBeCloseTo(base, 0);
 
+    await page.keyboard.down("Control");
     await page.mouse.wheel(0, 100);
+    await page.keyboard.up("Control");
     await expect(pane.locator(".fs-text-zoom-indicator")).toHaveText("100%");
   });
 
-  test("Up/Down scroll the long text and the wheel does not", async ({ page }) => {
+  test("the plain wheel scrolls the long text without zooming it (#2198)", async ({ page }) => {
     await open(page, 100);
     await fullscreenText(page);
+    const pane = page.locator(".preview-pane");
     const content = page.locator(".preview-content");
     expect(await content.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     await page.mouse.move(400, 300);
-    await page.mouse.wheel(0, 100);
-    expect(await content.evaluate((el) => el.scrollTop)).toBe(0);
+    await page.mouse.wheel(0, 200);
+    await expect.poll(() => content.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await expect(pane.locator(".fs-text-zoom-indicator")).toHaveText("100%");
+  });
+
+  test("Up/Down scroll the long text", async ({ page }) => {
+    await open(page, 100);
+    await fullscreenText(page);
+    const content = page.locator(".preview-content");
     await page.keyboard.press("ArrowDown");
     await expect.poll(() => content.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   });

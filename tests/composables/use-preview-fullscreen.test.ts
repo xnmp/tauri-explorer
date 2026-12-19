@@ -16,8 +16,8 @@ function click() {
 function pointer(clientX: number, clientY: number, button = 0) {
   return { button, clientX, clientY, pointerId: 1, currentTarget: null };
 }
-function wheel(deltaY: number, clientX = 0, clientY = 0) {
-  return { deltaY, clientX, clientY, preventDefault: vi.fn() };
+function wheel(deltaY: number, clientX = 0, clientY = 0, ctrlKey = false) {
+  return { deltaY, clientX, clientY, ctrlKey, preventDefault: vi.fn() };
 }
 /** A container whose centre is the client origin. */
 function containerAtOrigin(): HTMLElement {
@@ -248,13 +248,22 @@ describe("createPreviewFullscreen with a text subject", () => {
     expect(down.preventDefault).toHaveBeenCalled();
   });
 
-  it("the wheel zooms the text without a container", () => {
+  it("Ctrl+wheel zooms the text without a container", () => {
     const fs = createPreviewFullscreen({ subjectZoomsText: () => true });
     fs.toggle();
-    const event = wheel(-100);
+    const event = wheel(-100, 0, 0, true);
     fs.wheel(event);
     expect(fs.zoom).toBeGreaterThan(1);
     expect(fs.panX).toBe(0);
     expect(event.preventDefault).toHaveBeenCalled();
+  });
+
+  it("the plain wheel leaves text zoom alone and lets the text scroll (#2198)", () => {
+    const fs = createPreviewFullscreen({ subjectZoomsText: () => true });
+    fs.toggle();
+    const event = wheel(-100);
+    fs.wheel(event);
+    expect(fs.zoom).toBe(1);
+    expect(event.preventDefault).not.toHaveBeenCalled();
   });
 });

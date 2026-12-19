@@ -466,7 +466,6 @@
           />
           <span>{section.toggle}</span>
         </label>
-        <p class="attachment-hint">{section.hint}</p>
         <details>
           <summary>Show what will be sent</summary>
           <pre class="diagnostics-preview">{section.text}</pre>

@@ -45,7 +45,7 @@ const FOLDERS: [&str; 6] = [
 ];
 
 fn wire(p: &std::path::Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// A window `width` wide over root/{Downloads, Documents/project/src,

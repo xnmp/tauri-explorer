@@ -46,7 +46,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// A folder of `count` entries: one in twenty a small PNG (Tiles draws

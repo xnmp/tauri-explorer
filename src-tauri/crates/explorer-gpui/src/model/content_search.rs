@@ -163,7 +163,8 @@ mod tests {
     fn files(batches: &[Batch]) -> Vec<String> {
         let mut out: Vec<String> = batches
             .iter()
-            .flat_map(|b| b.files.iter().map(|f| f.relative_path.clone()))
+            // The platform reports native separators; compare in one spelling.
+            .flat_map(|b| b.files.iter().map(|f| f.relative_path.replace('\\', "/")))
             .collect();
         out.sort();
         out

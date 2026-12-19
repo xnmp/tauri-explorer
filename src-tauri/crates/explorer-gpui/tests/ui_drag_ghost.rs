@@ -34,7 +34,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 const FILES: [&str; 5] = ["a.md", "b.md", "c.md", "d.md", "e.md"];

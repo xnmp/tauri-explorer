@@ -33,7 +33,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// root/{docs/, clip.mp4, notes.txt, photo.png, z000..z299.txt}

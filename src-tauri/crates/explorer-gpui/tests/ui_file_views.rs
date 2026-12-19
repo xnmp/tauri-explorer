@@ -42,7 +42,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// `count` files `file-0000.md`.. in a fresh folder, in a `w`×`h` window.

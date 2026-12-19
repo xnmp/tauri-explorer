@@ -35,7 +35,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// root/{alpha/, beta/, notes.txt, zeta.md} in a 1000x700 window.
@@ -400,6 +400,8 @@ fn a_refused_os_drag_stays_in_the_window_and_ends_clean(cx: &mut TestAppContext)
     assert!(notes.is_file(), "nothing moved");
 }
 
+// The `/tmp/...` paths below are absolute on Unix only.
+#[cfg(unix)]
 fn uri_list(paths: &[&str]) -> String {
     FileDragPaths::new(paths.iter().map(|p| (PathBuf::from(p), false))).uri_list()
 }
@@ -409,6 +411,7 @@ fn uri_list(paths: &[&str]) -> String {
 /// spaces, `#`, `%`, `?`, newlines and non-ASCII names are percent-encoded
 /// (as UTF-8 bytes), so one odd name cannot break the receiver's parse of
 /// the whole list.
+#[cfg(unix)]
 #[test]
 fn the_uri_list_encodes_every_name_a_receiver_could_misread() {
     assert_eq!(

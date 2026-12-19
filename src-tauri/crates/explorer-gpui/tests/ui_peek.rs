@@ -36,7 +36,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// root/{alpha/{inner/{deep.txt}, one.txt, two.txt}, beta/, big/{f00..f09},
@@ -134,20 +134,20 @@ fn pane<R>(cx: &mut TestAppContext, fx: &Fixture, f: impl FnOnce(&PaneState) -> 
 
 /// The listed rows as paths relative to the root.
 fn rows(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
-    let root = format!("{}/", s(&fx.root));
+    let root = s(&fx.root);
     pane(cx, fx, |st| {
         (0..st.len())
-            .map(|i| st.path_at(i).trim_start_matches(&root).to_string())
+            .map(|i| common::rel_to(&root, &st.path_at(i)))
             .collect()
     })
 }
 
 fn selected(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
-    let root = format!("{}/", s(&fx.root));
+    let root = s(&fx.root);
     let mut out: Vec<String> = pane(cx, fx, |st| {
         st.selected_entries()
             .into_iter()
-            .map(|(p, _)| p.trim_start_matches(&root).to_string())
+            .map(|(p, _)| common::rel_to(&root, &p))
             .collect()
     });
     out.sort();
@@ -155,10 +155,9 @@ fn selected(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
 }
 
 fn cursor(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
-    let root = format!("{}/", s(&fx.root));
+    let root = s(&fx.root);
     pane(cx, fx, |st| {
-        st.cursor()
-            .map(|c| st.path_at(c).trim_start_matches(&root).to_string())
+        st.cursor().map(|c| common::rel_to(&root, &st.path_at(c)))
     })
 }
 

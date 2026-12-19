@@ -124,7 +124,11 @@ fn read<R>(cx: &mut TestAppContext, fx: &Fixture, f: impl FnOnce(&ContentSearchV
 
 fn rows(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
     read(cx, fx, |v| {
-        (0..v.rows().len()).filter_map(|i| v.row_text(i)).collect()
+        (0..v.rows().len())
+            .filter_map(|i| v.row_text(i))
+            // Relative paths use the host's separator.
+            .map(|t| t.replace('\\', "/"))
+            .collect()
     })
 }
 

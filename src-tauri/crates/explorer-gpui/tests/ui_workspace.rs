@@ -38,7 +38,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// root/{alpha/, beta/, notes.txt, zeta.md, .hidden}
@@ -2996,7 +2996,7 @@ fn address_suggestions_are_debounced_and_include_symlinked_folders(cx: &mut Test
             .read_with(cx, |ws, _| ws.address_suggestions().to_vec())
     };
     keys(cx, &fx, "ctrl-l");
-    let typed = format!("{}/a", s(&fx.root));
+    let typed = explorer_gpui::domain::paths::join(&s(&fx.root), "a");
     // Select-all then type replaces the path.
     type_text(cx, &fx, &typed);
     assert!(
@@ -3028,7 +3028,11 @@ fn address_tab_applies_a_suggestion_and_keeps_the_field(cx: &mut TestAppContext)
         with_window(cx, &fx, move |w, cx| ws.read(cx).address_focused(w, cx))
     };
     keys(cx, &fx, "ctrl-l");
-    type_text(cx, &fx, &format!("{}/al", s(&fx.root)));
+    type_text(
+        cx,
+        &fx,
+        &explorer_gpui::domain::paths::join(&s(&fx.root), "al"),
+    );
     cx.executor().advance_clock(Duration::from_millis(200));
     settle(cx, &fx);
     let listed = fx
@@ -3044,7 +3048,10 @@ fn address_tab_applies_a_suggestion_and_keeps_the_field(cx: &mut TestAppContext)
     assert!(focused(cx), "Tab kept the keyboard in the field");
     assert_eq!(
         value(cx),
-        Some(format!("{}/", s(&fx.root.join("alps")))),
+        Some(explorer_gpui::domain::paths::join(
+            &s(&fx.root.join("alps")),
+            ""
+        )),
         "Tab applied the highlighted suggestion"
     );
     // Nothing listed (an empty folder): Tab leaves the field.
@@ -4080,7 +4087,11 @@ fn address_enter_with_suggestions_showing_opens_the_typed_folder(cx: &mut TestAp
     });
     settle(cx, &fx);
     keys(cx, &fx, "ctrl-l");
-    type_text(cx, &fx, &format!("{}/", s(&fx.root)));
+    type_text(
+        cx,
+        &fx,
+        &explorer_gpui::domain::paths::join(&s(&fx.root), ""),
+    );
     cx.executor().advance_clock(Duration::from_millis(200));
     settle(cx, &fx);
     assert_eq!(
@@ -4092,13 +4103,20 @@ fn address_enter_with_suggestions_showing_opens_the_typed_folder(cx: &mut TestAp
     assert_eq!(path(cx, &fx), s(&fx.root), "Enter opened what was typed");
 
     keys(cx, &fx, "ctrl-l");
-    type_text(cx, &fx, &format!("{}/", s(&fx.root)));
+    type_text(
+        cx,
+        &fx,
+        &explorer_gpui::domain::paths::join(&s(&fx.root), ""),
+    );
     cx.executor().advance_clock(Duration::from_millis(200));
     settle(cx, &fx);
     keys(cx, &fx, "tab");
     assert_eq!(
         value(cx),
-        Some(format!("{}/", s(&fx.root.join("alpha")))),
+        Some(explorer_gpui::domain::paths::join(
+            &s(&fx.root.join("alpha")),
+            ""
+        )),
         "Tab completed the first suggestion"
     );
 }
@@ -4114,7 +4132,11 @@ fn address_enter_opens_what_was_typed_and_escape_keeps_suggestions_closed(cx: &m
             .read_with(cx, |ws, _| ws.address_suggestions().to_vec())
     };
     keys(cx, &fx, "ctrl-l");
-    type_text(cx, &fx, &format!("{}/", s(&fx.root)));
+    type_text(
+        cx,
+        &fx,
+        &explorer_gpui::domain::paths::join(&s(&fx.root), ""),
+    );
     cx.executor().advance_clock(Duration::from_millis(200));
     settle(cx, &fx);
     assert_eq!(suggestions(cx)[0], s(&fx.root.join("alpha")));
@@ -4128,7 +4150,11 @@ fn address_enter_opens_what_was_typed_and_escape_keeps_suggestions_closed(cx: &m
     );
 
     keys(cx, &fx, "ctrl-l");
-    type_text(cx, &fx, &format!("{}/", s(&fx.root)));
+    type_text(
+        cx,
+        &fx,
+        &explorer_gpui::domain::paths::join(&s(&fx.root), ""),
+    );
     cx.executor().advance_clock(Duration::from_millis(200));
     settle(cx, &fx);
     type_text(cx, &fx, "a");
@@ -4878,7 +4904,13 @@ fn a_selected_folders_icon_keeps_its_colour(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_status_path_reads_right_to_left(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    let want = format!("{}/", s(&fx.root).trim_start_matches('/'));
+    // A POSIX path's leading "/" moves to the right end; a drive path starts
+    // with a letter, which the bidi algorithm leaves in place.
+    let want = if cfg!(windows) {
+        s(&fx.root)
+    } else {
+        format!("{}/", s(&fx.root).trim_start_matches('/'))
+    };
     let bar = find_bounds(cx, &fx, "status-bar");
     let text = with_window(cx, &fx, |w, _| {
         gpui_kit::base::test_support::texts(w)

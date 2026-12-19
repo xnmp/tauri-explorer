@@ -39,7 +39,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// root/{a/{b/{c/{leaf.txt}, empty/}, Beta/, .hidden/, dots/{.only}, empty/,

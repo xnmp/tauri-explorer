@@ -39,7 +39,7 @@ struct Fixture {
 }
 
 fn wire(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 const BOOKMARKS: [&str; 3] = ["alpha", "beta", "gamma"];

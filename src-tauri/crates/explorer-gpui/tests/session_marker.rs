@@ -6,6 +6,7 @@
 //! process-wide.
 
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,11 @@ use gpui_kit::TestAppContext;
 
 const MODE: &str = "GPUI_SESSION_TEST_MODE";
 
+// Windows' data directory is a known folder no environment variable
+// redirects, so a child there would plant its crash marker in the real
+// profile: the three child-process helpers and the kill test are Unix-only.
 /// Where the child's `app_log::default_dir()` lands under the private `data`.
+#[cfg(unix)]
 fn log_dir(data: &Path) -> PathBuf {
     if cfg!(target_os = "macos") {
         data.join("Library/Application Support/tauri-explorer-gpui")
@@ -70,6 +75,7 @@ fn child_process() {
     }
 }
 
+#[cfg(unix)]
 fn spawn(data: &Path, mode: &str) -> Child {
     Command::new(std::env::current_exe().unwrap())
         .args([
@@ -87,6 +93,7 @@ fn spawn(data: &Path, mode: &str) -> Child {
 }
 
 /// A child whose marker is armed, or killed if it never arms.
+#[cfg(unix)]
 fn armed(data: &Path) -> Child {
     let mut child = spawn(data, "arm");
     let log_dir = log_dir(data);
@@ -103,12 +110,14 @@ fn armed(data: &Path) -> Child {
 }
 
 /// What the next launch's crash notice offers.
+#[cfg(unix)]
 fn next_launch(data: &Path) -> String {
     let status = spawn(data, "review").wait().unwrap();
     assert!(status.success());
     std::fs::read_to_string(log_dir(data).join("offered")).unwrap()
 }
 
+#[cfg(unix)]
 #[test]
 fn a_killed_shell_is_reported_once_at_the_next_launch() {
     let data = tempfile::tempdir().unwrap();

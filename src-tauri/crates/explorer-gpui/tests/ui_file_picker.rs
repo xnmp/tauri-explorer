@@ -13,7 +13,7 @@ use std::time::Duration;
 use common::layout::{self, Axis, Rect, Role};
 use explorer_gpui::domain::file_picker::{PickerMode, PickerPrefs, PickerRequest};
 use explorer_gpui::domain::navigation::ViewMode;
-use explorer_gpui::domain::wire;
+use explorer_gpui::domain::{paths, wire};
 use explorer_gpui::model::history::Op;
 use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::picker::Item;
@@ -29,7 +29,7 @@ struct Root {
 
 impl Root {
     fn path(&self, rel: &str) -> String {
-        wire::to_wire(&self.root.join(rel))
+        common::wire(&self.root.join(rel))
     }
 }
 
@@ -1224,12 +1224,12 @@ fn the_pickers_address_bar_suggests_folders_and_tab_completes(cx: &mut TestAppCo
     let home = app(cx);
     let p = open(cx, request_in(&home.root));
     let root = wire::to_wire(&home.root);
-    type_address(cx, &p, &format!("{root}/Doc"));
+    type_address(cx, &p, &paths::join(&root, "Doc"));
     assert_eq!(suggestions(cx, &p), [home.path("Documents")]);
     keys(cx, &p, "tab");
     assert_eq!(
         address(cx, &p),
-        Some(format!("{}/", home.path("Documents")))
+        Some(paths::join(&home.path("Documents"), ""))
     );
     keys(cx, &p, "enter");
     assert_eq!(folder(cx, &p), home.path("Documents"));
@@ -1245,7 +1245,7 @@ fn escape_in_the_pickers_address_bar_closes_suggestions_first(cx: &mut TestAppCo
     let home = app(cx);
     let mut p = open(cx, request_in(&home.root));
     let root = wire::to_wire(&home.root);
-    type_address(cx, &p, &format!("{root}/Doc"));
+    type_address(cx, &p, &paths::join(&root, "Doc"));
     assert!(!suggestions(cx, &p).is_empty(), "suggestions are showing");
     keys(cx, &p, "escape");
     assert!(

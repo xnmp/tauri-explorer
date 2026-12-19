@@ -478,7 +478,7 @@ mod tests {
         batch
             .results
             .iter()
-            .map(|h| h.path.strip_prefix(root).unwrap().to_string())
+            .map(|h| h.path.strip_prefix(root).unwrap().replace('\\', "/"))
             .collect()
     }
 

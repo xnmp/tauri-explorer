@@ -47,7 +47,7 @@ struct Oids {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 fn git_env(dir: &Path, args: &[&str], time: Option<i64>) -> String {
@@ -845,7 +845,10 @@ fn uncommitted_changes_get_their_own_row(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_long_changed_file_path_truncates_on_one_line_keeping_its_name(cx: &mut TestAppContext) {
     let (dir, root, _) = repo();
-    let folder = "src/lib/components/experimental/deeply/nested/generated/".repeat(4);
+    // Four repeats pass Windows' 260-character path limit under the temp
+    // directory, which git refuses to index.
+    let repeats = if cfg!(windows) { 2 } else { 4 };
+    let folder = "src/lib/components/experimental/deeply/nested/generated/".repeat(repeats);
     fs::create_dir_all(root.join(&folder)).unwrap();
     let name = "AnExtremelyLongGeneratedComponentFileName.svelte";
     let path = format!("{folder}{name}");

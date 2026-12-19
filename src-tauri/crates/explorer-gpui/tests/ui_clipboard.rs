@@ -44,7 +44,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// root/{alpha/, beta/, notes.txt, zeta.md}, plus outside/photo.txt that

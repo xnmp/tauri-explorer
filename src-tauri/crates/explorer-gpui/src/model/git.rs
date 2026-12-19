@@ -951,8 +951,9 @@ mod tests {
         (dir, root)
     }
 
+    /// `p` as git spells a repository root: forward slashes on every OS.
     fn w(p: &Path) -> String {
-        wire::to_wire(p)
+        wire::to_wire(p).replace('\\', "/")
     }
 
     #[test]

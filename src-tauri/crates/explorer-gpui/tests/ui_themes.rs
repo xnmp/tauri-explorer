@@ -37,7 +37,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// `user_themes`: `(file name, css)` in `<config>/themes/` before start.

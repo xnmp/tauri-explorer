@@ -131,7 +131,7 @@ fn bounds(
 }
 
 fn wire(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 fn entry(path: &str) -> SharedString {

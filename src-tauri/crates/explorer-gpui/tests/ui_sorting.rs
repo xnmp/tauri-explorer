@@ -33,7 +33,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// A minimal MP4 lasting `ms` (see `ui_details_metadata`).

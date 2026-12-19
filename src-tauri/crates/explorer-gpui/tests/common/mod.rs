@@ -15,6 +15,43 @@ pub mod textarea;
 
 use std::time::Duration;
 
+/// Sets a folder's modification time. A folder opens as a file only on
+/// Unix; Windows needs backup semantics and write-attributes access.
+#[allow(dead_code)] // Only the thumbnail suites freeze a folder's tick.
+pub fn set_dir_mtime(dir: &std::path::Path, at: std::time::SystemTime) {
+    #[cfg(windows)]
+    let handle = {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        std::fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(dir)
+    };
+    #[cfg(not(windows))]
+    let handle = std::fs::File::open(dir);
+    handle.unwrap().set_modified(at).unwrap();
+}
+
+/// `path` as the app spells it: one separator style throughout. `Path::join`
+/// keeps a `/` in `join("a/b")`, which on Windows leaves a mixed path the
+/// listing's own `\`-joined paths would never equal.
+#[allow(dead_code)] // Not every suite names paths.
+pub fn wire(path: &std::path::Path) -> String {
+    explorer_gpui::domain::paths::normalize_input(&explorer_gpui::domain::wire::to_wire(path), None)
+}
+
+/// `path` (a wire path under `root`) as the `/`-separated name relative to
+/// it, whichever separator the host's listing joins with.
+#[allow(dead_code)] // Not every suite lists rows.
+pub fn rel_to(root: &str, path: &str) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .trim_start_matches(['/', '\\'])
+        .replace('\\', "/")
+}
+
 /// `chord` (written Ctrl+key) as a text field takes it: macOS binds the
 /// clipboard, select-all and undo keys on Cmd there (Ctrl+A is "start of
 /// line"); elsewhere they are Ctrl. A list's select-all answers to both.

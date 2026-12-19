@@ -511,6 +511,7 @@ mod tests {
     /// A file at a drive root ranks `C:/`, as `parentDir` names it, not the
     /// drive-relative `C:`.
     #[test]
+    #[cfg(not(windows))] // Windows' own grammar already spells the root `C:\`.
     fn a_drive_root_file_ranks_the_root_with_its_slash() {
         let mut store = Store::default();
         let sent = apply(

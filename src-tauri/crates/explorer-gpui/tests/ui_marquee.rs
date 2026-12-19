@@ -35,7 +35,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// root/{alpha/{one.txt, two.txt}, beta/, many/{t000..t204}, notes.txt,
@@ -123,8 +123,7 @@ fn navigate(cx: &mut TestAppContext, fx: &Fixture, path: &Path) {
 }
 
 fn rel(fx: &Fixture, p: &str) -> String {
-    p.trim_start_matches(&format!("{}/", s(&fx.root)))
-        .to_string()
+    common::rel_to(&s(&fx.root), p)
 }
 
 fn selected(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {

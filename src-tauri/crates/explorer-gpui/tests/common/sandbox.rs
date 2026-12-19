@@ -79,6 +79,15 @@ fn try_enter() -> Result<(), String> {
         fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         std::env::set_var(var, &dir);
     }
+    // Git for Windows ships `core.autocrlf=true` in its system config, which
+    // would turn the files the app's own git runs check out into CRLF.
+    for (var, value) in [
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", "core.autocrlf"),
+        ("GIT_CONFIG_VALUE_0", "false"),
+    ] {
+        std::env::set_var(var, value);
+    }
     let data =
         explorer_gpui::domain::wire::canonicalize(root.join("data")).map_err(|e| e.to_string())?;
     #[cfg(unix)]

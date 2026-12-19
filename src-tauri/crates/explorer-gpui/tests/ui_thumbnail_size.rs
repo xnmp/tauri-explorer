@@ -152,7 +152,7 @@ fn wait_for(
 }
 
 fn wire(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 fn path(fx: &Fixture, name: &str) -> String {
@@ -613,6 +613,7 @@ fn the_back_photos_fan_out_turned_six_degrees_each_way(cx: &mut TestAppContext) 
 }
 
 /// Element `id` drawn inside element `scope`.
+#[cfg(unix)] // Its callers are unix-only.
 fn holds(cx: &mut TestAppContext, fx: &Fixture, scope: &str, id: &str) -> usize {
     let scope = ElementId::from(SharedString::from(scope.to_string()));
     let id = ElementId::from(SharedString::from(id.to_string()));
@@ -720,10 +721,7 @@ fn folder_previews_follow_changes_inside_the_folder(cx: &mut TestAppContext) {
     let vacation = fx.root.join("vacation");
     let folder_mtime = fs::metadata(&vacation).unwrap().modified().unwrap();
     png(&vacation.join("beach.png"), 64, [20, 200, 40]);
-    fs::File::open(&vacation)
-        .unwrap()
-        .set_modified(folder_mtime)
-        .unwrap();
+    common::set_dir_mtime(&vacation, folder_mtime);
     assert_eq!(fx.watcher.changed(&vacation), 1, "the folder is watched");
     wait_for(cx, &fx, "the green rewrite", |cx| {
         thumbs(cx, &beach)
@@ -974,10 +972,7 @@ fn every_preview_on_a_crowded_screen_follows_a_rewritten_photo(cx: &mut TestAppC
         });
         let folder_mtime = fs::metadata(&dir).unwrap().modified().unwrap();
         png(&dir.join("p.png"), 64, [20, 200, 40]);
-        fs::File::open(&dir)
-            .unwrap()
-            .set_modified(folder_mtime)
-            .unwrap();
+        common::set_dir_mtime(&dir, folder_mtime);
         assert_eq!(
             fx.watcher.changed(&dir),
             1,
@@ -1032,10 +1027,7 @@ fn a_photo_rewritten_while_its_preview_watch_registers_shows(cx: &mut TestAppCon
     });
     let folder_mtime = fs::metadata(&vacation).unwrap().modified().unwrap();
     png(&vacation.join("beach.png"), 64, [20, 200, 40]);
-    fs::File::open(&vacation)
-        .unwrap()
-        .set_modified(folder_mtime)
-        .unwrap();
+    common::set_dir_mtime(&vacation, folder_mtime);
     assert_eq!(fx.watcher.changed(&vacation), 0, "nothing hears it yet");
     fx.watcher.release(&vacation);
     wait_for(cx, &fx, "the green rewrite", |cx| {
@@ -1103,10 +1095,7 @@ fn a_file_added_in_the_listed_mtime_tick_while_the_watch_registers_unghosts_the_
     });
     let listed = fs::metadata(&empty).unwrap().modified().unwrap();
     fs::write(empty.join("first.txt"), "x").unwrap();
-    fs::File::open(&empty)
-        .unwrap()
-        .set_modified(listed)
-        .unwrap();
+    common::set_dir_mtime(&empty, listed);
     assert_eq!(
         fs::metadata(&empty).unwrap().modified().unwrap(),
         listed,

@@ -39,7 +39,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 fn settle(cx: &mut TestAppContext, fx: &Fixture) {
@@ -118,7 +118,7 @@ fn selected(cx: &mut TestAppContext, pane: &Entity<PaneView>) -> Vec<String> {
         p.state
             .selected_entries()
             .into_iter()
-            .map(|(path, _)| path.rsplit('/').next().unwrap().to_string())
+            .map(|(path, _)| path.rsplit(['/', '\\']).next().unwrap().to_string())
             .collect()
     })
 }

@@ -80,7 +80,7 @@ fn own_items_only(root: PathBuf) -> explorer_gpui::ui::file_actions::TrashLister
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// root/{alpha/, notes.txt, zeta.md}, made like any suite's fixture: the

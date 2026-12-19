@@ -73,7 +73,7 @@ struct Fixture {
 }
 
 fn s(p: &Path) -> String {
-    explorer_gpui::domain::wire::to_wire(p)
+    common::wire(p)
 }
 
 /// root/{notes.txt, docs/}; `launch` answers each recorded launch.

@@ -555,6 +555,16 @@ pub enum StretchedEdge {
     },
 }
 
+/// Row `ix`'s height in device px for rows of `design` px at zoom `scale`:
+/// the gap between the rounded edges `ix` and `ix + 1`, as WebKit snaps a
+/// fractional pitch (28px at 140% is 39.2, so 39 and 40 px rows whose tops
+/// sit at the rounded multiples of 39.2). Rounding each row's own height
+/// drifted a pixel every five rows.
+pub fn pitched_row_height(ix: usize, design: f32, scale: f32) -> f32 {
+    let edge = |k: usize| (k as f64 * f64::from(design) * f64::from(scale)).round();
+    (edge(ix + 1) - edge(ix)) as f32
+}
+
 /// Geometry of a segment leaving a row across an inline expansion of height
 /// `extra` (`branchPath` in `src/lib/domain/git-graph.ts`, #221, #390).
 pub fn stretched_edge(seg: Segment, row_height: f32, extra: f32) -> StretchedEdge {
@@ -1902,6 +1912,25 @@ pub fn palette_targets(local_branches: &[String], commits: &[GraphCommit]) -> Ve
 
 #[cfg(test)]
 mod tests {
+    use super::pitched_row_height;
+
+    #[test]
+    fn pitched_rows_stack_at_the_fractional_pitch() {
+        let tops = |scale: f32, n: usize| -> Vec<f32> {
+            (0..n)
+                .scan(0.0, |at, k| {
+                    let top = *at;
+                    *at += pitched_row_height(k, 28., scale);
+                    Some(top)
+                })
+                .collect()
+        };
+        for (k, top) in tops(1.4, 5000).into_iter().enumerate() {
+            assert!((top - k as f32 * 39.2).abs() <= 0.5, "row {k} at {top}");
+        }
+        assert_eq!(pitched_row_height(7, 28., 1.0), 28.0);
+    }
+
     use super::*;
 
     fn c(oid: &str, parents: &[&str]) -> GraphCommit {

@@ -4778,3 +4778,41 @@ fn the_date_default_fits_the_widest_date_of_every_locale_and_zoom(cx: &mut TestA
         }
     }
 }
+
+/// GG3-9 (parity git-lab-graph): a row is 28px, 39.2 at 140%, which
+/// WebKit stacks at rounded multiples of 39.2. Each row rounded to 39 drew
+/// row 12 four pixels above the WebView's. Lane canvases of neighbours
+/// meet edge to edge, so the lines run unbroken through the rows.
+#[gpui_kit::test]
+fn rows_stack_at_the_fractional_pitch_with_their_lanes_abutting(cx: &mut TestAppContext) {
+    let (dir, root, _) = repo();
+    for i in 0..20 {
+        commit(
+            &root,
+            "n.txt",
+            &format!("{i}\n"),
+            &format!("n{i}"),
+            T0 + 1000 + i,
+        );
+    }
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    set_zoom(cx, &fx, 140);
+    let oids = row_oids(cx, &fx);
+    assert!(oids.len() >= 20);
+    let top0 = bounds_of(cx, &fx, &row(&oids[0])).top();
+    let mut prev_lanes_bottom = None;
+    for (n, oid) in oids.iter().enumerate().take(18) {
+        let top = f32::from(bounds_of(cx, &fx, &row(oid)).top() - top0);
+        assert!(
+            (top - n as f32 * 39.2).abs() <= 0.5,
+            "row {n} at {top}, WebKit {}",
+            n as f32 * 39.2
+        );
+        let lanes = bounds_of(cx, &fx, &format!("graph-lanes-{oid}"));
+        if let Some(bottom) = prev_lanes_bottom {
+            assert_eq!(lanes.top(), bottom, "row {n}'s lanes meet the row above's");
+        }
+        prev_lanes_bottom = Some(lanes.bottom());
+    }
+}

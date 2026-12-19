@@ -326,8 +326,13 @@ pub fn compute_path_prefix(dir_path_wire: &str) -> String {
         if dir_path_wire.ends_with('/') || dir_path_wire.ends_with('\\') {
             dir_path_wire.to_owned()
         } else {
+            // A POSIX-rooted path (`/root`, the test doubles' paths) has no
+            // drive to be a Windows path; only `//server` is.
+            let posix = dir_path_wire.starts_with('/') && !dir_path_wire.starts_with("//");
             let sep = if dir_path_wire.contains('\\') && !dir_path_wire.contains('/') {
                 '\\'
+            } else if posix {
+                '/'
             } else {
                 MAIN_SEPARATOR
             };
@@ -1142,6 +1147,13 @@ mod tests {
             cmp_name_ci("Aς".as_bytes(), "AΣ".as_bytes()),
             "Aς".cmp("AΣ")
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_posix_rooted_dir_joins_with_a_slash_on_windows() {
+        assert_eq!(compute_path_prefix("/root"), "/root/");
+        assert_eq!(compute_path_prefix("C:\\x"), "C:\\x\\");
     }
 
     #[test]

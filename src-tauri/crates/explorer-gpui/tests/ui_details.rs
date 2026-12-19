@@ -736,7 +736,12 @@ fn the_details_header_is_opaque_over_scrolled_rows(cx: &mut TestAppContext) {
             gpui_kit::base::test_support::texts(w)
                 .into_iter()
                 .filter(|t| {
-                    t.visible() && t.text().ends_with(".txt") && head.contains(&t.bounds().center())
+                    // A row wholly behind the header; one straddling its
+                    // bottom edge shows below it, as in the WebView.
+                    t.visible()
+                        && t.text().ends_with(".txt")
+                        && head.contains(&t.bounds().center())
+                        && t.bounds().bottom() <= head.bottom()
                 })
                 .map(|t| t.text().to_string())
                 .collect::<Vec<_>>()

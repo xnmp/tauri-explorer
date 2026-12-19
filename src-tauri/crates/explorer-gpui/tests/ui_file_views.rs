@@ -5840,11 +5840,21 @@ fn switching_tabs_keeps_the_rows_scroll_and_listing_of_a_tab(cx: &mut TestAppCon
             first_tab.entity_id(),
             "round {round}: the same pane"
         );
-        assert_eq!(
-            drawn(cx),
-            before,
-            "round {round}: the same rows, where they were"
-        );
+        // On macOS a lone tab sits in the native title bar and the second
+        // one brings the tab strip, so the list is shorter: the same rows,
+        // where they were, fewer at its bottom.
+        let after = drawn(cx);
+        if cfg!(target_os = "macos") {
+            assert!(
+                !after.is_empty() && before.starts_with(&after),
+                "round {round}: the same rows, where they were: {after:?}"
+            );
+        } else {
+            assert_eq!(
+                after, before,
+                "round {round}: the same rows, where they were"
+            );
+        }
         keys(cx, &fx, "ctrl-tab");
     }
     assert_eq!(

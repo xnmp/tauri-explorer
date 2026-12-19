@@ -1828,7 +1828,11 @@ fn the_description_grip_drags_its_height_within_its_bounds(cx: &mut TestAppConte
         near(height(cx), floor, "never under the engine's floor");
         let from = grip(cx).0.center();
         drag(cx, &fx, from, gpui_kit::point(from.x, from.y + px(40. * s)));
-        near(height(cx), 216., "and grows again at once from there");
+        near(
+            height(cx),
+            floor + 40.,
+            "and grows again at once from there",
+        );
         let from = grip(cx).0.center();
         drag(
             cx,

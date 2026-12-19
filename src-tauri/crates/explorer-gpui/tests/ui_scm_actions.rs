@@ -1515,7 +1515,7 @@ fn tab_reaches_scm_rows_scrolled_out_of_view_and_scrolls_them_in(cx: &mut TestAp
         !exists(cx, &fx, row(count - 1)),
         "the last row is not drawn"
     );
-    let list = bounds_of(cx, &fx, "scm-sections");
+    let list = bounds_of(cx, &fx, "scm-view");
     // The rows the walk rings, each checked in view, until `until`.
     let walk = |cx: &mut TestAppContext, key: &str, until: usize| {
         let mut seen: Vec<usize> = Vec::new();

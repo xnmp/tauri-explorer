@@ -1068,9 +1068,10 @@ impl ScmPanel {
     }
 
     /// Line `k` scrolled into view as `row.focus()` does
-    /// (`ScmSidebarView.svelte:151`): the least scroll that shows it,
-    /// in the scroller as last laid out.
-    fn reveal(&self, lines: &[(ScmLine, f32)], k: usize, cx: &App) {
+    /// (`ScmSidebarView.svelte:151`): the least scroll that shows it in the
+    /// whole view, as last laid out. `lead` is the list's top below the
+    /// view's (the commit box and filter above it).
+    fn reveal(&self, lines: &[(ScmLine, f32)], k: usize, lead: f32, cx: &App) {
         let heights: Vec<f32> = lines.iter().map(|(_, h)| *h).collect();
         let rows = Rows::new(&heights);
         let z = Tokens::get(cx).scale;
@@ -1078,10 +1079,19 @@ impl ScmPanel {
         if view <= 0. {
             return;
         }
-        let current = frac_rows::scroll_top(&self.scroll, rows.total(), view, z);
+        let current = frac_rows::scroll_top(&self.scroll, lead + rows.total(), view, z);
         // The row itself, not the list padding under it.
-        let top = rows.top(k);
+        let top = lead + rows.top(k);
         frac_rows::reveal(&self.scroll, current, view, top, top + git::SCM_LINE, z);
+    }
+
+    /// The list's top below the view's top in design px, from the last
+    /// layout: the list is child `ix` of the scroller. Zero before one.
+    fn lead(&self, ix: usize, z: f32) -> f32 {
+        match self.scroll.bounds_for_item(ix) {
+            Some(b) => f32::from(b.top() - self.scroll.bounds().top()) / z,
+            None => 0.,
+        }
     }
 
     /// The lines of `section` (none for an empty section that hides),
@@ -1661,6 +1671,7 @@ impl ScmPanel {
             commit
         };
         div()
+            .flex_none()
             .flex()
             .flex_col()
             .gap(tk.px(6.))
@@ -1967,6 +1978,7 @@ impl ScmPanel {
             div()
                 .id("scm-op-banner")
                 .test_support()
+                .flex_none()
                 .flex()
                 .items_start()
                 .justify_between()
@@ -2189,11 +2201,18 @@ impl Render for ScmPanel {
             let k = lines.iter().position(|(line, _)| line.stop_id() == id)?;
             Some((k, keyboard))
         });
+        let pending = self.state.pending_count();
+        let filter_on = git::show_scm_filter(pending, &self.state.filter);
+        // The list follows the banner, the commit box and the filter in the
+        // one scroller (`.sidebar-view`): its top is below the view's.
+        let list_ix =
+            usize::from(!op_label(&summary.op_state).is_empty()) + 1 + usize::from(filter_on);
+        let lead = self.lead(list_ix, tk.scale);
         if let Some((k, true)) = focused.filter(|_| arrived) {
-            self.reveal(&lines, k, cx);
+            self.reveal(&lines, k, lead, cx);
         }
-        let top = frac_rows::scroll_top(&self.scroll, rows.total(), view, tk.scale);
-        let shown = rows.window(top, view, frac_rows::OVERSCAN);
+        let top = frac_rows::scroll_top(&self.scroll, lead + rows.total(), view, tk.scale);
+        let shown = rows.window((top - lead).max(0.), view, frac_rows::OVERSCAN);
         // The lines out of the window keep the stops the keyboard can reach
         // next, in the page's order: the first and last, those either side
         // of the window, and the focused one.
@@ -2209,116 +2228,135 @@ impl Render for ScmPanel {
             let stop = self.stop(&lines[k].0.stop_id(), cx);
             div().absolute().size_0().track_focus(&stop)
         };
-        let above: Vec<_> = above.into_iter().map(|k| stub(k, cx)).collect();
-        let below: Vec<_> = below.into_iter().map(|k| stub(k, cx)).collect();
-        let this = &*self;
-        let list = frac_rows::column(&rows, shown, &tk, |k, height| {
-            this.render_line(&lines[k].0, lines[k].1, height, &tk, window, cx)
-        });
-        let pending = self.state.pending_count();
         let visible: usize = Section::ALL.iter().map(|s| self.state.rows(*s).len()).sum();
         let empty = git::scm_empty_state(pending, visible, &self.state.filter);
         let clean = empty == git::ScmEmpty::Clean;
-        let filter = git::show_scm_filter(pending, &self.state.filter).then(|| {
-            // `.scm-filter`: a 26px field on the secondary control fill with
-            // a divider outline and `--radius-sm` corners, its search icon
-            // and 12px text.
+        let filter = |window: &mut Window, cx: &mut Context<Self>| {
+            filter_on.then(|| {
+                // `.scm-filter`: a 26px field on the secondary control fill with
+                // a divider outline and `--radius-sm` corners, its search icon
+                // and 12px text.
+                div()
+                    .id("scm-filter")
+                    .test_support()
+                    .mx(tk.px(8.))
+                    .mt(tk.px(8.))
+                    .mb(tk.px(4.))
+                    // `box-sizing: border-box; height: 26px`, and a flex item of
+                    // the scroller: when the view overflows it shrinks to its
+                    // min-content, the field's borders, input padding and line.
+                    .h(tk.px(26.))
+                    .min_h(tk.px(filter_min_height(tk.scale)))
+                    .px(tk.px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(tk.px(6.))
+                    .rounded(tk.px(crate::ui::modal::RADIUS_SM))
+                    .border_1()
+                    .border_color(tk.c(|t| t.divider))
+                    .bg(tk.c(|t| t.control_fill_secondary))
+                    .text_size(tk.text_px(12.))
+                    .on_key_down(cx.listener(Self::filter_key))
+                    .child(
+                        Icon::new(IconName::Search)
+                            .with_size(tk.px(12.))
+                            .text_color(tk.c(|t| t.text_tertiary)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            // `.scm-filter-input`: 12px on a `normal` line,
+                            // the type at its exact zoomed size (`PX3-N7`), no
+                            // side padding of its own (PX-H15).
+                            .child(
+                                Input::new(&self.filter)
+                                    .appearance(false)
+                                    .small()
+                                    .px(px(0.))
+                                    .text_size(px(12. * tk.scale))
+                                    .line_height(relative(NORMAL_LINE)),
+                            ),
+                    )
+                    // `.scm-filter-clear`: a `<button>` while the filter has text.
+                    .when(git::scm_filter_active(&self.state.filter), |d| {
+                        let (hover, primary) = (tk.c(|t| t.hover), tk.c(|t| t.text_primary));
+                        let clear = div()
+                            .id("scm-filter-clear")
+                            .test_support()
+                            .relative()
+                            .flex_none()
+                            .size(tk.px(16.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(tk.px(4.))
+                            .cursor_pointer()
+                            .text_size(tk.text_px(14.))
+                            .text_color(tk.c(|t| t.text_tertiary))
+                            .hover(move |s| s.bg(hover).text_color(primary))
+                            .gtk_tooltip("Clear filter (Esc)")
+                            .child("\u{d7}");
+                        let press = keyed::press(cx, |this, w, cx| this.clear_filter(w, cx));
+                        d.child(self.control(
+                            clear,
+                            "scm-filter-clear".into(),
+                            Keys::Button,
+                            press,
+                            &tk,
+                            window,
+                            cx,
+                        ))
+                    })
+            })
+        };
+        let no_match = || {
+            (empty == git::ScmEmpty::NoMatch).then(|| {
+                div()
+                    .id("scm-no-match")
+                    .test_support()
+                    .p(tk.px(16.))
+                    .text_center()
+                    .text_size(tk.text_px(12.))
+                    .text_color(tk.c(|t| t.text_secondary))
+                    .child(
+                        "No changed files match the filter"
+                            .test_text("No changed files match the filter"),
+                    )
+            })
+        };
+        let gutter = tk.px(tk.t.scrollbar().gutter);
+        let sections = |guttered: bool, window: &mut Window, cx: &mut Context<Self>| {
+            let banner = self.render_banner(&summary, &tk, window, cx);
+            let commit = self.render_commit(&summary, &tk, window, cx);
+            let this = &*self;
+            let list = frac_rows::column(&rows, shown.clone(), &tk, |k, height| {
+                this.render_line(&lines[k].0, lines[k].1, height, &tk, window, cx)
+            });
+            let above: Vec<_> = above.iter().map(|k| stub(*k, cx)).collect();
+            let below: Vec<_> = below.iter().map(|k| stub(*k, cx)).collect();
+            // `.sidebar-view { overflow-y: auto }`: the whole view scrolls,
+            // laid out with the bar's gutter once it overflows.
             div()
-                .id("scm-filter")
+                .id("scm-view")
                 .test_support()
-                .mx(tk.px(8.))
-                .mt(tk.px(8.))
-                .mb(tk.px(4.))
-                .h(tk.px(26.))
-                .px(tk.px(8.))
+                .size_full()
                 .flex()
-                .items_center()
-                .gap(tk.px(6.))
-                .rounded(tk.px(crate::ui::modal::RADIUS_SM))
-                .border_1()
-                .border_color(tk.c(|t| t.divider))
-                .bg(tk.c(|t| t.control_fill_secondary))
-                .text_size(tk.text_px(12.))
-                .on_key_down(cx.listener(Self::filter_key))
-                .child(
-                    Icon::new(IconName::Search)
-                        .with_size(tk.px(12.))
-                        .text_color(tk.c(|t| t.text_tertiary)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        // `.scm-filter-input`: 12px on a `normal` line,
-                        // the type at its exact zoomed size (`PX3-N7`), no
-                        // side padding of its own (PX-H15).
-                        .child(
-                            Input::new(&self.filter)
-                                .appearance(false)
-                                .small()
-                                .px(px(0.))
-                                .text_size(px(12. * tk.scale))
-                                .line_height(relative(NORMAL_LINE)),
-                        ),
-                )
-                // `.scm-filter-clear`: a `<button>` while the filter has text.
-                .when(git::scm_filter_active(&self.state.filter), |d| {
-                    let (hover, primary) = (tk.c(|t| t.hover), tk.c(|t| t.text_primary));
-                    let clear = div()
-                        .id("scm-filter-clear")
-                        .test_support()
-                        .relative()
-                        .flex_none()
-                        .size(tk.px(16.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(tk.px(4.))
-                        .cursor_pointer()
-                        .text_size(tk.text_px(14.))
-                        .text_color(tk.c(|t| t.text_tertiary))
-                        .hover(move |s| s.bg(hover).text_color(primary))
-                        .gtk_tooltip("Clear filter (Esc)")
-                        .child("\u{d7}");
-                    let press = keyed::press(cx, |this, w, cx| this.clear_filter(w, cx));
-                    d.child(self.control(
-                        clear,
-                        "scm-filter-clear".into(),
-                        Keys::Button,
-                        press,
-                        &tk,
-                        window,
-                        cx,
-                    ))
-                })
-        });
-        let no_match = (empty == git::ScmEmpty::NoMatch).then(|| {
-            div()
-                .id("scm-no-match")
-                .test_support()
-                .p(tk.px(16.))
-                .text_center()
-                .text_size(tk.text_px(12.))
-                .text_color(tk.c(|t| t.text_secondary))
-                .child(
-                    "No changed files match the filter"
-                        .test_text("No changed files match the filter"),
-                )
-        });
-        let banner = self.render_banner(&summary, &tk, window, cx);
-        let commit = self.render_commit(&summary, &tk, window, cx);
-        root.children(banner).child(commit).children(filter).child(
-            div()
-                .id("scm-sections")
-                .test_support()
-                .flex_1()
-                .min_h_0()
+                .flex_col()
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
-                .children(above)
-                .child(list)
-                .children(below)
-                .children(no_match)
+                .when(guttered, |d| d.pr(gutter))
+                .children(banner)
+                .child(commit)
+                .children(filter(window, cx))
+                .child(
+                    div()
+                        .flex_none()
+                        .children(above)
+                        .child(list)
+                        .children(below),
+                )
+                .children(no_match())
                 .when(clean, |d| {
                     d.child(
                         div()
@@ -2330,9 +2368,24 @@ impl Render for ScmPanel {
                             .text_color(tk.c(|t| t.text_secondary))
                             .child("Working tree clean".test_text("Working tree clean")),
                     )
-                }),
-        )
+                })
+        };
+        let (plain, guttered) = (sections(false, window, cx), sections(true, window, cx));
+        root.child(crate::ui::scrollbar::with_vertical(
+            crate::ui::scrollbar::auto_gutter(&self.scroll, plain, guttered),
+            "scm-vbar",
+            &self.scroll,
+            &tk,
+        ))
     }
+}
+
+/// A `.scm-filter`'s min-content height in design px: two borders, the
+/// input's 2px padding and its `normal` 12px line.
+fn filter_min_height(zoom: f32) -> f32 {
+    2. * crate::domain::dialog::webkit_hairline(zoom)
+        + 4.
+        + crate::domain::dialog::webkit_normal_line(12., zoom)
 }
 
 /// A file row's id: its element's and its Tab stop's.

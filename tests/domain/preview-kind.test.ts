@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { FileEntry } from "$lib/domain/file";
-import { classifyPreview, previewFileFor, shouldHoldPreviewImage } from "$lib/domain/preview-kind";
+import { classifyPreview, paneFullscreenable, previewFileFor, shouldHoldPreviewImage } from "$lib/domain/preview-kind";
 import * as types from "$lib/domain/file-types";
 
 const file = (name: string, kind: FileEntry["kind"] = "file"): FileEntry =>
@@ -81,5 +81,15 @@ describe("previewFileFor (#1729)", () => {
 
   it("previews nothing for a multi-selection, even while awaiting a listing", () => {
     expect(previewFileFor(pane([shown, other], true), shown)).toBeNull();
+  });
+});
+
+describe("paneFullscreenable (#2197)", () => {
+  it("refuses folder and archive listings, allows file content", () => {
+    expect(paneFullscreenable("directory")).toBe(false);
+    expect(paneFullscreenable("zip")).toBe(false);
+    for (const kind of ["image", "text", "markdown", "pdf", "video"] as const) {
+      expect(paneFullscreenable(kind)).toBe(true);
+    }
   });
 });

@@ -1138,22 +1138,6 @@ impl PreviewView {
             .into_any_element()
     }
 
-    /// `pre.preview-text` (and `.preview-code`): 16px padding, the preview
-    /// font at a 1.6 line height, `white-space: pre-wrap` with
-    /// `word-break: break-all`, so a long line wraps inside the pane
-    /// instead of running past it. Plain text is `--text-secondary`; code
-    /// is the highlighter's base colour with its token runs on top
-    /// (`themes/syntax.css`, GitHub Dark or Light by the theme's scheme).
-    /// Fullscreen text zooms with the wheel, so the wheel must not also
-    /// scroll it (Up/Down and the scroll handle do, #1039).
-    fn text_overflow<E: StatefulInteractiveElement + Styled>(&self, d: E) -> E {
-        if self.fullscreen {
-            d.overflow_hidden()
-        } else {
-            d.overflow_y_scroll()
-        }
-    }
-
     /// The text scrollers' 16px padding; `gutter` keeps the docked bar's
     /// strip clear on the right (`.preview-content { overflow: auto }`
     /// lays its content out beside the scrollbar).
@@ -1188,7 +1172,7 @@ impl PreviewView {
             .id(if code { "preview-code" } else { "preview-text" })
             .test_support()
             .size_full()
-            .map(|d| self.text_overflow(d))
+            .overflow_y_scroll()
             .track_scroll(&self.text_scroll)
             .map(|d| Self::text_padding(d, gutter, tk))
             .font_family(crate::ui::theme::mono_stack(
@@ -1347,7 +1331,7 @@ impl PreviewView {
             .id("preview-document")
             .test_support()
             .size_full()
-            .map(|d| self.text_overflow(d))
+            .overflow_y_scroll()
             .track_scroll(&self.text_scroll)
             .map(|d| Self::text_padding(d, gutter, tk))
             .text_size(tk.text_px(font))
@@ -1367,7 +1351,7 @@ impl PreviewView {
             .id("preview-document")
             .test_support()
             .size_full()
-            .map(|d| self.text_overflow(d))
+            .overflow_y_scroll()
             .track_scroll(&self.text_scroll)
             .map(|d| Self::text_padding(d, gutter, tk))
             .text_size(tk.text_px(font))
@@ -1911,7 +1895,7 @@ impl PreviewView {
                                 .test_support()
                                 .flex_1()
                                 .min_h_0()
-                                .map(|d| self.text_overflow(d))
+                                .overflow_y_scroll()
                                 .track_scroll(&self.text_scroll)
                                 .children(table.rows.iter().enumerate().map(|(i, cells)| {
                                     row(cells, preview::csv_row_height(cells), false)
@@ -2157,6 +2141,7 @@ impl PreviewView {
                 .right(px(right))
                 .child(video::indicator("video-preview-marker", unit))
         });
+        let enters_fullscreen = kind.is_none_or(|k| k.pane_fullscreenable());
         let content = div()
             .id("preview-content")
             .test_support()
@@ -2166,13 +2151,14 @@ impl PreviewView {
             .min_h_0()
             .flex()
             .flex_col()
-            .on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
+            .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
                 // A double click whose first click opened a link is the
                 // link's (the WebView ignores one inside `a`): the text
                 // view's second press starts a word selection, so only its
                 // first reaches the link.
                 let on_link = this.link_clicked.swap(false, Ordering::Relaxed);
-                if e.click_count() == 2 && !on_link {
+                // Leaving is always allowed; a folder listing never enters (#2197).
+                if e.click_count() == 2 && !on_link && (this.fullscreen || enters_fullscreen) {
                     let on = !this.fullscreen;
                     this.set_fullscreen(on, w, cx);
                 }
@@ -2198,9 +2184,10 @@ impl PreviewView {
             .when(fullscreen_text, |d| {
                 d.text_size(tk.text_px(font))
                     .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
-                        // The plain wheel zooms the text; Up/Down scroll it.
+                        // Ctrl+wheel zooms the text; the plain wheel scrolls it
+                        // (#2198), as do Up/Down.
                         let dy = f32::from(e.delta.pixel_delta(px(20.)).y);
-                        if dy != 0.0 {
+                        if e.modifiers.control && dy != 0.0 {
                             let zoom = image_zoom::wheel_zoom(this.zoom.zoom, dy);
                             this.zoom = image_zoom::with_zoom(this.zoom, zoom);
                             cx.stop_propagation();

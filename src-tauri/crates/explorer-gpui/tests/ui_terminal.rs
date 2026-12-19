@@ -8,6 +8,10 @@
 //! scheduler in real time, bounded (`src-tauri/CLAUDE.md` § PTY tests): a
 //! transcript is complete only once the output channel closed as well as
 //! the shell exited, and input is written only after the first prompt.
+//!
+//! Unix only: the tests script `/bin/sh` (`stty`, `od`, `dd`, `awk`, `$PS1`)
+//! over a Unix PTY, where Windows runs `cmd.exe` behind ConPTY.
+#![cfg(unix)]
 
 mod common;
 

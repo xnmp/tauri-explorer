@@ -722,6 +722,14 @@ fn recent_errors_are_opt_in_and_sent_as_previewed(cx: &mut TestAppContext) {
     );
     open(cx, &fx);
     assert!(texts(cx, &fx).contains(&"Include recent errors".to_string()));
+    // #2207: no reminder paragraph under the toggle; the checkbox and the
+    // verbatim preview say it.
+    assert!(
+        !texts(cx, &fx)
+            .iter()
+            .any(|t| t.starts_with("Warning and error lines")),
+        "no hint paragraph under Recent errors"
+    );
     click(cx, &fx, "report-section-recent-errors-show");
     assert!(texts(cx, &fx)
         .iter()

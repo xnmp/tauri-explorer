@@ -2,6 +2,20 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.41.1 — 2026-12-20
+
+### Fixed
+
+- In the video preview, a click on a video that has started playing pauses or
+  resumes it; a click enters fullscreen only before playback starts, and a
+  double click toggles fullscreen (#2194).
+- Scrollbar thumbs clear the rounded corners of cards instead of running into
+  them (#2200).
+- The Soft Cards segmented control's track is no longer clipped at the top
+  (#2187).
+- On Windows, folders reached through a POSIX-style path (such as WSL) list
+  their children with `/` separators again (#2218).
+
 ## v0.41.0 — 2026-12-19
 
 ### Added

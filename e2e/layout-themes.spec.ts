@@ -333,9 +333,16 @@ test.describe("Layout themes (#1306)", () => {
           const s = getComputedStyle(tab);
           return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, background: s.backgroundColor, selected: tab.getAttribute("aria-selected") === "true" };
         });
-        return { track, tabs };
+        // The strip scrolls horizontally, so its scroller clips vertically
+        // too: the track must fit inside it (#2187).
+        let clipper = list.parentElement!;
+        while (getComputedStyle(clipper).overflowY === "visible") clipper = clipper.parentElement!;
+        const clip = clipper.getBoundingClientRect();
+        return { track, tabs, clip: { top: clip.top, bottom: clip.bottom } };
       });
-      const { track, tabs: segments } = geometry;
+      const { track, tabs: segments, clip } = geometry;
+      expect(track.top).toBeGreaterThanOrEqual(clip.top);
+      expect(track.bottom).toBeLessThanOrEqual(clip.bottom);
       // Every tab is a segment inset 3px from the track's top and bottom, and
       // the track spans them all, 3px past the first and the last.
       for (const segment of segments) {

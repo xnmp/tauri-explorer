@@ -628,9 +628,11 @@ impl Picker {
 
     pub fn confirm(&mut self, cx: &mut Context<Self>) {
         self.search_task = None;
-        // A query that is a path (`/…`, `~…`) opens that path directly.
+        // A query that is a path (`/…`, `~…`, on Windows `C:\…`) opens that
+        // path directly.
         let query = self.input.read(cx).value().trim().to_string();
-        if self.kind == PickerKind::QuickOpen && (query.starts_with('/') || query.starts_with('~'))
+        if self.kind == PickerKind::QuickOpen
+            && (paths::Grammar::HOST.is_absolute(&query) || query.starts_with('~'))
         {
             let path = paths::normalize_input(&query, Some(&AppState::get(cx).home));
             // Stat off the UI thread: a typed path can sit on a stalled mount.

@@ -134,22 +134,24 @@ fn cancel(search_id: u64) {
     let _ = futures::executor::block_on(search::cancel_search(search_id));
 }
 
+/// A search result as the shell holds paths: the walk joins a hit's relative
+/// part with `/`, which on Windows leaves a path mixed with the root's `\`.
+fn backend_hit(r: search::SearchResult) -> BackendHit {
+    BackendHit {
+        is_dir: r.kind == "directory",
+        path: crate::domain::paths::normalize_input(&r.path, None),
+        name: r.name,
+        score: r.score,
+    }
+}
+
 struct ChannelSink(mpsc::UnboundedSender<Batch>);
 
 impl SearchResultsSink for ChannelSink {
     fn publish(&self, event: SearchResultsEvent) {
         let id = event.search_id;
         let batch = Batch {
-            results: event
-                .results
-                .into_iter()
-                .map(|r| BackendHit {
-                    is_dir: r.kind == "directory",
-                    path: r.path,
-                    name: r.name,
-                    score: r.score,
-                })
-                .collect(),
+            results: event.results.into_iter().map(backend_hit).collect(),
             done: event.done,
             total_scanned: event.total_scanned,
         };
@@ -194,15 +196,9 @@ pub fn picker_search(
     .ok();
     crate::model::platform::spawn(async move {
         let found = search::fuzzy_search(query, root, 30, filter, &*COVERAGE).await;
-        found.map_err(|e| e.to_string()).map(|response| {
-            let hits = response.results.into_iter().map(|r| BackendHit {
-                is_dir: r.kind == "directory",
-                path: r.path,
-                name: r.name,
-                score: r.score,
-            });
-            hits.collect()
-        })
+        found
+            .map_err(|e| e.to_string())
+            .map(|response| response.results.into_iter().map(backend_hit).collect())
     })
 }
 

@@ -176,7 +176,7 @@ pub fn capture(wire_path: &str) -> Result<Capture, AppError> {
 
 fn capture_with_limit(wire_path: &str, preview_limit: u64) -> Result<Capture, AppError> {
     let path = PathBuf::from(explorer_platform::wire_path::native_text(wire_path)?.into_owned());
-    let parent = std::fs::canonicalize(
+    let parent = crate::domain::wire::canonicalize(
         path.parent()
             .ok_or_else(|| AppError::InvalidPath("Image has no parent directory".into()))?,
     )?;

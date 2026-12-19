@@ -95,18 +95,11 @@ pub struct GitTabLabel {
 }
 
 /// `cwd` and `repo_root` are wire paths; a trailing separator does not
-/// make them differ (`directoryKey`).
+/// make them differ, nor on Windows does a separator style or case
+/// (`directoryKey`: git spells the root with `/`, the pane with `\`).
 pub fn git_tab_label(cwd: &str, repo_root: &str) -> GitTabLabel {
-    let key = |p: &str| {
-        let trimmed = p.trim_end_matches('/');
-        if trimmed.is_empty() {
-            "/".to_string()
-        } else {
-            trimmed.to_string()
-        }
-    };
     let title = |p: &str| crate::domain::wire::display(&crate::domain::paths::tab_title(p));
-    if key(cwd) == key(repo_root) {
+    if crate::domain::paths::directory_key(cwd) == crate::domain::paths::directory_key(repo_root) {
         GitTabLabel {
             repo: None,
             name: title(repo_root),
@@ -224,6 +217,8 @@ mod tests {
             "at the root the repo is the name"
         );
         assert_eq!(git_tab_label("/", "/").repo, None);
+        // The root as git spells it still equals the pane's own spelling.
+        assert_eq!(git_tab_label("C:\\Dev\\proj", "c:/Dev/proj").repo, None);
     }
 
     #[test]

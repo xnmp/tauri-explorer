@@ -25,7 +25,8 @@ vi.mock("../e2e-tauri/native-process-group", () => ({
   reapNativeProcessGroupOnExit: vi.fn(),
   stopNativeProcessGroup: () => harness.stop(),
 }));
-vi.mock("../e2e-tauri/native-qualification", () => ({
+vi.mock("../e2e-tauri/native-qualification", async (importOriginal) => ({
+  startNativeSession: (await importOriginal<typeof import("../e2e-tauri/native-qualification")>()).startNativeSession,
   resolveNativeApplication: (application: string) => application,
   stopNativeQualificationProcesses: () => harness.stop(),
   createNativeProcessCleanupHooks: ({ stop }: { stop: () => Promise<void> }) => ({

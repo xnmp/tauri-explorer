@@ -517,6 +517,17 @@
     background: var(--scrollbar-track, transparent);
   }
 
+  /* Inset the track by the layout's card radius so the thumb never runs into
+     a rounded corner and looks cut off (#2200). Layouts without rounded
+     cards leave --layout-radius unset: no inset. */
+  :global(::-webkit-scrollbar-track:vertical) {
+    margin: var(--layout-radius, 0px) 0;
+  }
+
+  :global(::-webkit-scrollbar-track:horizontal) {
+    margin: 0 var(--layout-radius, 0px);
+  }
+
   :global(::-webkit-scrollbar-thumb) {
     border: 3px solid transparent;
     border-radius: var(--scrollbar-radius, var(--radius-pill));

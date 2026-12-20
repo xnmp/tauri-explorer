@@ -31,6 +31,8 @@ const DIR = "/folder-peek-tiles-rows";
 type Rgb = [number, number, number];
 
 interface Gutter {
+  /** Top edge of the scroller's border box, in CSS px. */
+  top: number;
   /** Right edge of the scroller's border box, in CSS px. */
   right: number;
   /** Vertical centre of the thumb (scrolled to the top). */
@@ -41,8 +43,8 @@ interface Gutter {
   centreY: number;
 }
 
-async function openThemed(page: Page, theme: string): Promise<Gutter> {
-  await seedSettings(page, { theme, zoomLevel: 100 }, { replace: true });
+async function openThemed(page: Page, theme: string, extra: Record<string, unknown> = {}): Promise<Gutter> {
+  await seedSettings(page, { theme, zoomLevel: 100, ...extra }, { replace: true });
   await page.setViewportSize({ width: 1300, height: 560 });
   await page.goto(`/?path=${DIR}&viewMode=details`);
   await waitForEntries(page);
@@ -54,6 +56,7 @@ async function openThemed(page: Page, theme: string): Promise<Gutter> {
     return {
       scrolls: el.scrollHeight > el.clientHeight * 2,
       classic: r.width - el.clientWidth >= 8,
+      top: Math.ceil(r.top),
       right: Math.floor(r.right),
       thumbY: Math.round(r.top + thumbLength / 2),
       trackY: Math.round(r.top + el.clientHeight - 12),
@@ -126,6 +129,27 @@ test.describe("themed scrollbars", () => {
     const [hover] = await pixels(page, thumbSamples(g));
     // Gruvbox's yellow-to-burnt-orange ramp, not the default single accent.
     expect(hover[0] - hover[2], "gruvbox thumb is warm").toBeGreaterThan(120);
+  });
+
+  test("the track clears a rounded card's corner (#2200)", async ({ page }) => {
+    // Floating Islands rounds its cards by 14px. Without a track inset the
+    // thumb starts at the card's top edge and its end disappears under the
+    // rounded corner.
+    const g = await openThemed(page, "light", { layoutTheme: "floating-islands" });
+    const radius = 14;
+    const accent: Rgb = [0x00, 0x66, 0xcc];
+    await page.mouse.move(g.right - 4, g.thumbY);
+    const column = Array.from({ length: g.thumbY - g.top }, (_, i): [number, number] => [g.right - 4, g.top + i]);
+    const painted = await pixels(page, column);
+    const thumbStart = painted.findIndex((px) => distance(px, accent) < 40);
+    expect(thumbStart, "thumb under the pointer is painted in the accent").toBeGreaterThanOrEqual(0);
+    expect(thumbStart, "thumb starts below the card's rounded corner").toBeGreaterThanOrEqual(radius - 1);
+    if (captureEvidence) {
+      await page.screenshot({
+        path: "screenshots/fix/reduce-scrollbar-size/thumb-clears-corner.png",
+        clip: { x: g.right - 160, y: Math.max(0, g.top - 40), width: 180, height: 200 },
+      });
+    }
   });
 
   test("the hover restyle hook stays cheap", async ({ page }) => {

@@ -64,19 +64,35 @@ test("Play starts playback in the docked pane", async ({ page }) => {
   await page.screenshot({ path: "evidence/ac-3-play-button-stays-docked.png" });
 });
 
-test("a video click during playback enters fullscreen and playback keeps running", async ({ page }) => {
+test("once docked playback has started, clicks pause and resume without entering fullscreen (#2194)", async ({ page }) => {
+  const player = await openVideo(page);
+  await expect(player.getByRole("button", { name: "Play video", exact: true })).toBeEnabled();
+  const video = player.locator("video");
+  const pane = page.locator(".preview-pane");
+  await playUntilTimeAdvances(player);
+  await video.click();
+  await expect(player.getByRole("button", { name: "Play video", exact: true })).toBeVisible();
+  expect(await video.evaluate(v => (v as HTMLVideoElement).paused)).toBe(true);
+  await expect(pane).not.toHaveClass(/fullscreen/);
+  await page.screenshot({ path: "screenshots/fix/video-click-pause/click-pauses-docked-video.png" });
+  await video.click();
+  await expect(player.getByRole("button", { name: "Pause video", exact: true })).toBeVisible();
+  expect(await video.evaluate(v => (v as HTMLVideoElement).paused)).toBe(false);
+  await expect(pane).not.toHaveClass(/fullscreen/);
+});
+
+test("double-clicking a playing docked video enters fullscreen and keeps playing (#2194)", async ({ page }) => {
   const player = await openVideo(page);
   await expect(player.getByRole("button", { name: "Play video", exact: true })).toBeEnabled();
   const video = player.locator("video");
   await playUntilTimeAdvances(player);
-  const before = await video.evaluate(v => (v as HTMLVideoElement).currentTime);
-  await video.click();
+  await video.dblclick();
   await expect(page.locator(".preview-pane")).toHaveClass(/fullscreen/);
+  // Its two clicks paused and resumed playback.
   await expect(player.getByRole("button", { name: "Pause video", exact: true })).toBeVisible();
+  const before = await video.evaluate(v => (v as HTMLVideoElement).currentTime);
   await expect.poll(() => video.evaluate(v => (v as HTMLVideoElement).currentTime)).toBeGreaterThan(before);
-  expect(await video.evaluate(v => (v as HTMLVideoElement).paused)).toBe(false);
-  await expect(player.getByLabel("Video time")).toHaveText(/^0:0[1-9] \//);
-  await page.screenshot({ path: "evidence/ac-4-video-click-during-playback.png" });
+  await page.screenshot({ path: "screenshots/fix/video-click-pause/double-click-playing-enters-fullscreen.png" });
 });
 
 test("clicks on the error overlay and its Open externally button do not toggle fullscreen", async ({ page }) => {

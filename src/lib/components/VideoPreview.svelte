@@ -8,7 +8,7 @@
   import { keybindingsStore } from "$lib/state/keybindings.svelte";
   import {
     audibleVolume, classifyVideoFailure, rememberAudible, setVolumeTo, stepVolume, toggleMuted, unsupportedVideoMessage,
-    mediaTime, seekTime, videoClickAction, videoDoubleClickAction, videoKeyAction, VOLUME_STEP, volumeLevel, volumeText, wheelVolumeDelta, type VolumeState,
+    mediaTime, seekTime, videoClickAction, videoDoubleClickAction, videoKeyAction, VOLUME_STEP, volumeLevel, volumeText, wheelVolumeDelta, type VideoAction, type VolumeState,
   } from "$lib/domain/video-preview";
   import type { VideoLoadJob, VideoSource } from "$lib/state/video-preview-lifetime";
   import { followVideo, needsCompanionAudio } from "$lib/state/video-companion-audio";
@@ -20,6 +20,8 @@
   let error = $state<string | null>(null);
   let ready = $state(false);
   let playing = $state(false);
+  // Playback began at least once: from then on a click plays/pauses (#2194).
+  let started = false;
   let current = $state(0);
   let duration = $state(0);
   let volume = $state(1);
@@ -110,6 +112,7 @@
   function sync() {
     if (!video || disposed) return;
     playing = !video.paused && !video.ended;
+    started ||= playing;
     current = video.currentTime;
     duration = Number.isFinite(video.duration) ? video.duration : 0;
     volume = video.volume;
@@ -237,21 +240,21 @@
     try { await saveVideoCopy(path, name); }
     catch (cause) { if (!disposed) saveError = `Cannot save copy: ${extractError(cause)}`; }
   }
-  // Whether the current click sequence began in fullscreen: a double click's
-  // first click may itself have entered it (#2010).
-  let fullscreenAtFirstClick = false;
+  // What the current click sequence's first click did: a double click's first
+  // click may itself have entered fullscreen (#2010, #2194).
+  let firstClickAction: VideoAction | null = null;
   function stageControl(event: MouseEvent): "surface" | "button" | "message" {
     const target = event.target as HTMLElement;
     return target instanceof HTMLVideoElement ? "surface" : target.closest("button") ? "button" : "message";
   }
   function onStageClick(event: MouseEvent) {
-    if (event.detail <= 1) fullscreenAtFirstClick = fullscreen;
-    const action = videoClickAction(stageControl(event), fullscreen);
+    const action = videoClickAction(stageControl(event), { fullscreen, started, sequence: event.detail });
+    if (event.detail <= 1) firstClickAction = action;
     if (action === "fullscreen") ontogglefullscreen();
     else if (action === "toggle-play") void togglePlay();
   }
   function onStageDoubleClick(event: MouseEvent) {
-    if (videoDoubleClickAction(stageControl(event), fullscreenAtFirstClick) === "fullscreen") ontogglefullscreen();
+    if (videoDoubleClickAction(stageControl(event), firstClickAction) === "fullscreen") ontogglefullscreen();
   }
   async function openExternal() {
     const result = await openFile(path);

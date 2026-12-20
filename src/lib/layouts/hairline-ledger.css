@@ -28,10 +28,28 @@
   --layout-shadow: none;
   --layout-row-height: 28px;
   --layout-hairline: color-mix(in srgb, var(--text-primary) 16%, transparent);
-  --layout-chrome-surface: color-mix(in srgb, var(--background-solid) 88%, #ffedc2);
+  --ledger-paper: color-mix(in srgb, var(--background-solid) 88%, #ffedc2);
+  --layout-chrome-surface: var(--ledger-paper);
   --layout-surface: linear-gradient(var(--background-card), var(--background-card)), var(--background-solid);
   --ledger-rule-soft: color-mix(in srgb, var(--text-primary) 6%, transparent);
   --ledger-mono: "IBM Plex Mono", ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* Under a window material (#2224) the ledger fades like Default (#1789):
+   the window body paints nothing, and each surface is its opaque colour
+   (the paper, or the theme's card over its base) at the flat layouts'
+   surface coverage. Chrome lying on the pane (the navigation bar, the
+   column header) paints nothing: stacked translucent layers compound, so
+   the header's paper band exists only on an opaque window. */
+@supports (color: rgb(from red r g b / calc(alpha * 0.5))) {
+  :root[data-material] {
+    --layout-surface: rgb(from var(--material-card-opaque) r g b / var(--material-surface-coverage, 0.82));
+    --layout-chrome-surface: rgb(from var(--ledger-paper) r g b / var(--material-surface-coverage, 0.82));
+  }
+
+  :root[data-material] :is([data-region="app"], [data-region="toolbar"], [data-region="column-header"]) {
+    background: transparent;
+  }
 }
 
 /* Type: the ledger's monospace is the face of all its chrome; file names

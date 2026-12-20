@@ -658,7 +658,9 @@ fn a_split_pane_lights_up_over_the_fast_transition(cx: &mut TestAppContext) {
     let fx = fixture(cx, 1200., |_| {});
     run(cx, &fx, CommandId::SplitRight);
     cx.update(|cx| cx.set_reduce_motion(false));
-    let fills = |cx: &mut TestAppContext, ms: u64| pane_fills(cx, &fx, ms);
+    let fills = |cx: &mut TestAppContext, ms: u64| {
+        pane_fills(cx, &fx, ms).map(|f| f.expect("both panes drawn"))
+    };
     let [inactive, active] = fills(cx, 0);
     assert!(
         (inactive / active - 0.7).abs() < 0.01,
@@ -681,8 +683,9 @@ fn a_split_pane_lights_up_over_the_fast_transition(cx: &mut TestAppContext) {
 }
 
 /// The painted alpha of each pane frame's own fill (panes 1 and 2), `ms`
-/// later.
-fn pane_fills(cx: &mut TestAppContext, fx: &Fixture, ms: u64) -> [f32; 2] {
+/// later: `None` for a frame not drawn (a split's new pane on its first
+/// frame, still under the held source frame, RN-11).
+fn pane_fills(cx: &mut TestAppContext, fx: &Fixture, ms: u64) -> [Option<f32>; 2] {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(ms));
     cx.update_window(fx.handle, |_, w, cx| {
@@ -700,7 +703,6 @@ fn pane_fills(cx: &mut TestAppContext, fx: &Fixture, ms: u64) -> [f32; 2] {
                 })
                 .and_then(|q| q.background.as_solid())
                 .map(|c| c.a)
-                .expect("the pane's own fill")
         })
     })
     .unwrap()
@@ -715,17 +717,23 @@ fn splitting_dims_the_source_pane_over_the_fast_transition(cx: &mut TestAppConte
     let fx = fixture(cx, 1200., |_| {});
     cx.update(|cx| cx.set_reduce_motion(false));
     cx.dispatch_action(fx.handle, Run::keys(CommandId::SplitRight));
-    let [source, incoming] = pane_fills(cx, &fx, 0);
-    assert!(
-        (source - incoming).abs() < 0.01,
-        "both start lit: {source} {incoming}"
-    );
+    let [source, _] = pane_fills(cx, &fx, 0);
     let [dimming, _] = pane_fills(cx, &fx, 40);
-    assert!(
-        dimming < incoming && dimming > incoming * 0.7 + 0.001,
-        "dimming: {dimming} of {incoming}"
-    );
     let [settled, lit] = pane_fills(cx, &fx, 200);
+    let (source, dimming, settled, lit) = (
+        source.expect("the source's fill"),
+        dimming.expect("the source's fill"),
+        settled.expect("the source's fill"),
+        lit.expect("the new pane's fill once uncovered"),
+    );
+    assert!(
+        (source - lit).abs() < 0.01,
+        "the source starts lit: {source} {lit}"
+    );
+    assert!(
+        dimming < lit && dimming > lit * 0.7 + 0.001,
+        "dimming: {dimming} of {lit}"
+    );
     assert!(
         (settled / lit - 0.7).abs() < 0.01,
         "settled inactive: {settled} {lit}"

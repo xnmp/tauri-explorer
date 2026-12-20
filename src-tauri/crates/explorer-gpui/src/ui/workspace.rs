@@ -210,6 +210,19 @@ pub struct WorkspaceView {
     /// frame's activation starts lit and dims (`.explorer-pane.inactive`'s
     /// transition), where a frame drawn anew starts where it is.
     dimming: std::cell::Cell<Option<PaneId>>,
+    /// The split's anchored reveal while it runs (RN-11,
+    /// `domain::pane_reveal`). It runs its 220ms whatever the input: the
+    /// WebView's pause on a press and finish on a key are not ported, and a
+    /// split during it replaces it (no inherited clip).
+    reveal: Option<crate::domain::pane_reveal::Reveal>,
+    /// This frame's reveal (source, new pane, eased share), for
+    /// `render_node`.
+    reveal_frame: std::cell::Cell<Option<(PaneId, PaneId, f32)>>,
+    /// The split the reveal runs in: its axis is a row, and the source
+    /// comes first. `render_node` sets it before drawing the source.
+    reveal_facing: std::cell::Cell<Option<(bool, bool)>>,
+    /// The source's frame style this frame, which its held part reuses.
+    reveal_panel: std::rc::Rc<std::cell::RefCell<Option<crate::domain::layout::Panel>>>,
     /// Bumped when the window loses focus, dropping any split divider drag
     /// (`PaneSplit.svelte` cancels on `blur`).
     split_epoch: u64,
@@ -472,6 +485,10 @@ impl WorkspaceView {
             nav_keys: ButtonKeys::default(),
             split_epoch: 0,
             dimming: Default::default(),
+            reveal: None,
+            reveal_frame: Default::default(),
+            reveal_facing: Default::default(),
+            reveal_panel: Default::default(),
             preview,
             _preview_sub: preview_sub,
             overlay: None,
@@ -1642,6 +1659,8 @@ impl WorkspaceView {
         self.insert_pane(id, state, true, window, cx);
         self.model.split(source_id, id, side);
         self.dimming.set(Some(source_id));
+        self.reveal =
+            (!cx.reduce_motion()).then(|| crate::domain::pane_reveal::Reveal::new(source_id, id));
         self.focus_active(window, cx);
         self.persist_session(cx);
     }
@@ -2988,6 +3007,15 @@ impl WorkspaceView {
                     let (lift, edge) = (h.opacity, h.border.map(|b| theme::hsla(b.color)));
                     let (under, tk) = (lt.app.color, *tk);
                     let was_lit = active || self.dimming.get() == Some(*id);
+                    // The reveal's source: its corners on the new pane's
+                    // side are cut square, as the held frame's clip cuts
+                    // them, and its style lends the held part its look.
+                    let held = self
+                        .reveal_frame
+                        .get()
+                        .filter(|(source, _, _)| source == id)
+                        .and(self.reveal_facing.get());
+                    let lend = held.map(|_| self.reveal_panel.clone());
                     if self.dimming.get() == Some(*id) {
                         self.dimming.set(None);
                     }
@@ -2998,7 +3026,17 @@ impl WorkspaceView {
                         was_lit,
                         move |frame, t| {
                             let p = inactive.mix(&lit, t);
+                            if let Some(cell) = &lend {
+                                *cell.borrow_mut() = Some(p.clone());
+                            }
+                            let square = px(0.);
                             layout::panel(frame, &p, under, &tk)
+                                .when_some(held, |d, facing| match facing {
+                                    (true, true) => d.rounded_tr(square).rounded_br(square),
+                                    (true, false) => d.rounded_tl(square).rounded_bl(square),
+                                    (false, true) => d.rounded_bl(square).rounded_br(square),
+                                    (false, false) => d.rounded_tl(square).rounded_tr(square),
+                                })
                                 .when(p.opacity < 1.0, |d| d.opacity(p.opacity))
                                 .when(!active || t < 1.0, |d| {
                                     d.hover(move |s| {
@@ -3039,16 +3077,77 @@ impl WorkspaceView {
                 // (PIX-1213 g: the panes met 6px early).
                 let half = tk.px(lt.pane_divider / 2.0);
                 let row = *axis == Axis::Row;
+                // The split a reveal runs in: (source first, eased share).
+                let reveal = self.reveal_frame.get().and_then(|(source, pane, eased)| {
+                    match (&**first, &**second) {
+                        (Node::Leaf(a), Node::Leaf(b)) if (*a, *b) == (source, pane) => {
+                            Some((true, eased))
+                        }
+                        (Node::Leaf(a), Node::Leaf(b)) if (*a, *b) == (pane, source) => {
+                            Some((false, eased))
+                        }
+                        _ => None,
+                    }
+                });
+                if let Some((source_first, _)) = reveal {
+                    self.reveal_facing.set(Some((row, source_first)));
+                }
+                let incoming = std::rc::Rc::new(std::cell::Cell::new(None::<Bounds<Pixels>>));
+                let gap = half * 2.0;
+                // The new pane draws (and takes the pointer) only where the
+                // held source frame has uncovered it.
+                let uncovered = |el: AnyElement, after: bool, eased: f32| {
+                    let seen = incoming.clone();
+                    crate::ui::clip::Clipped {
+                        child: el,
+                        mask: Default::default(),
+                        painted: Default::default(),
+                        shift: None,
+                        reveal: None,
+                        mask_of: Some(std::rc::Rc::new(move |b: Bounds<Pixels>| {
+                            seen.set(Some(b));
+                            let extent = if row { b.size.width } else { b.size.height };
+                            let c = px(crate::domain::pane_reveal::covered(
+                                f32::from(extent),
+                                f32::from(gap),
+                                eased,
+                            ))
+                            .min(extent);
+                            let mut m = b;
+                            match (row, after) {
+                                (true, true) => m.origin.x += c,
+                                (false, true) => m.origin.y += c,
+                                _ => {}
+                            }
+                            if row {
+                                m.size.width -= c;
+                            } else {
+                                m.size.height -= c;
+                            }
+                            m
+                        })),
+                    }
+                    .into_any_element()
+                };
+                let first_node =
+                    self.render_node(first, format!("{key}a"), owner, tk, lt, true, heads);
+                let second_node =
+                    self.render_node(second, format!("{key}b"), owner, tk, lt, true, heads);
+                let (first_node, second_node) = match reveal {
+                    Some((true, eased)) => (first_node, uncovered(second_node, true, eased)),
+                    Some((false, eased)) => (uncovered(first_node, false, eased), second_node),
+                    None => (first_node, second_node),
+                };
                 let first_el = div()
                     .size_full()
                     .when(row, |d| d.pr(half))
                     .when(!row, |d| d.pb(half))
-                    .child(self.render_node(first, format!("{key}a"), owner, tk, lt, true, heads));
+                    .child(first_node);
                 let second_el = div()
                     .size_full()
                     .when(row, |d| d.pl(half))
                     .when(!row, |d| d.pt(half))
-                    .child(self.render_node(second, format!("{key}b"), owner, tk, lt, true, heads));
+                    .child(second_node);
                 let total = 1000.0;
                 // The divider's drag state belongs to this split of this
                 // tab at this ratio: another tab's split, a restored or
@@ -3069,7 +3168,7 @@ impl WorkspaceView {
                 // the session saves (`setSplitRatio`).
                 let at: Vec<bool> = key.chars().skip(1).map(|c| c == 'b').collect();
                 let (this, tab) = (owner.this.clone(), owner.tab);
-                group
+                let group = group
                     .on_resize(move |state, _, cx| {
                         let sizes = state.read(cx).sizes();
                         let (Some(a), Some(b)) = (sizes.first(), sizes.get(1)) else {
@@ -3089,7 +3188,27 @@ impl WorkspaceView {
                             .size(px(total * (1.0 - ratio)))
                             .child(second_el),
                     )
-                    .into_any_element()
+                    .into_any_element();
+                match reveal {
+                    Some((source_first, eased)) => div()
+                        .relative()
+                        .size_full()
+                        .child(group)
+                        .child(held_frame(
+                            incoming,
+                            (row, source_first),
+                            gap,
+                            eased,
+                            self.reveal_panel.clone(),
+                            lt.split_divider
+                                .line
+                                .map(|c| (c, lt.split_divider.rest_width)),
+                            lt.app.color,
+                            *tk,
+                        ))
+                        .into_any_element(),
+                    None => group,
+                }
             }
         }
     }
@@ -4330,6 +4449,19 @@ impl Render for WorkspaceView {
             tab: tab.id,
             epoch: self.split_epoch,
         };
+        let now = cx.background_executor().now();
+        let reveal = match self.reveal.as_mut() {
+            Some(r) if r.running(now) => {
+                window.request_animation_frame();
+                Some((r.source, r.pane, r.eased(now)))
+            }
+            _ => None,
+        };
+        if reveal.is_none() {
+            self.reveal = None;
+        }
+        self.reveal_frame.set(reveal);
+        self.reveal_facing.set(None);
         let tree = self.render_node(&tab.root, "r".into(), &owner, &tk, &lt, split, &mut heads);
         let sidebar_el = settings
             .show_sidebar
@@ -4781,4 +4913,108 @@ fn end_pending_chord(window: &mut Window, cx: &mut App) {
     if let Some(focused) = focused {
         focused.focus(window, cx);
     }
+}
+
+/// The held part of a split's source frame (RN-11,
+/// `pane-creation-motion.ts`): from the source's final edge to where its
+/// edge has moved back to so far, over the new pane's room, drawn with the
+/// source's fill and its edges across the split (its far edge is cut by
+/// the clip, as the WebView's `clip-path` cuts it), and the divider's line
+/// travelling with that edge. `incoming` is the new pane's frame, placed
+/// this frame; `facing` is (the split is a row, the source comes first).
+#[allow(clippy::too_many_arguments)]
+fn held_frame(
+    incoming: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    (row, source_first): (bool, bool),
+    gap: Pixels,
+    eased: f32,
+    panel: std::rc::Rc<std::cell::RefCell<Option<crate::domain::layout::Panel>>>,
+    line: Option<(crate::domain::theme::Rgba, f32)>,
+    under: crate::domain::theme::Rgba,
+    tk: Tokens,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let (Some(i), Some(p)) = (incoming.get(), panel.borrow().clone()) else {
+                return;
+            };
+            let (start, extent) = if row {
+                (i.origin.x, i.size.width)
+            } else {
+                (i.origin.y, i.size.height)
+            };
+            let c = px(crate::domain::pane_reveal::covered(
+                f32::from(extent),
+                f32::from(gap),
+                eased,
+            ));
+            if c <= px(0.) {
+                return;
+            }
+            let bw = p.border.map_or(px(0.), |b| layout::len(&tk, b.width));
+            // Along the split: the held part and the divider's gap.
+            let ((a, b), divider) = if source_first {
+                let edge = start - gap + c;
+                ((start - gap - bw, edge), edge)
+            } else {
+                let edge = start + extent + gap - c;
+                ((edge, start + extent + gap + bw), edge - gap)
+            };
+            let span = |lo: Pixels, hi: Pixels| {
+                if row {
+                    Bounds::new(
+                        point(lo, i.origin.y),
+                        size((hi - lo).max(px(0.)), i.size.height),
+                    )
+                } else {
+                    Bounds::new(
+                        point(i.origin.x, lo),
+                        size(i.size.width, (hi - lo).max(px(0.))),
+                    )
+                }
+            };
+            let fade = |c: crate::domain::theme::Rgba| {
+                let mut h = theme::hsla(c);
+                h.a *= p.opacity;
+                h
+            };
+            let body = if under.3 < 255 {
+                p.fill
+            } else {
+                crate::domain::layout::over_any(p.fill, under)
+            };
+            let edges = if row {
+                Edges {
+                    top: bw,
+                    bottom: bw,
+                    ..Default::default()
+                }
+            } else {
+                Edges {
+                    left: bw,
+                    right: bw,
+                    ..Default::default()
+                }
+            };
+            let border = p
+                .border
+                .map_or(gpui_kit::transparent_black(), |b| fade(b.color));
+            window.paint_quad(quad(
+                span(a, b),
+                px(0.),
+                fade(body),
+                edges,
+                border,
+                BorderStyle::Solid,
+            ));
+            if let Some((colour, width)) = line {
+                let w = px(width * tk.scale);
+                let mid = divider + gap / 2.0 - w / 2.0;
+                window.paint_quad(fill(span(mid, mid + w), theme::hsla(colour)));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }

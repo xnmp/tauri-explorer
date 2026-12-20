@@ -14,15 +14,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::git_graph::{
-    BranchEntry, author_options, branch_ref, branches_by_author, filter_branches_by_query,
-    is_author_shown, is_branch_shown, remote_only_branch_names, toggle_all_branches,
-    toggle_author_in_filter, toggle_branch_in_filter,
+    author_options, branch_ref, branches_by_author, filter_branches_by_query, is_author_shown,
+    is_branch_shown, remote_only_branch_names, toggle_all_branches, toggle_author_in_filter,
+    toggle_branch_in_filter, BranchEntry,
 };
 use crate::model::git_graph::{self as model, GraphFilter, MergeBaseState, MergeBaseStep};
 use crate::model::store::SavedGraphFilter;
 use crate::ui::app_state::AppState;
 use crate::ui::field::{Field, TextField};
-use crate::ui::settings::{Dropdown, dropdown};
+use crate::ui::settings::{dropdown, Dropdown};
 use crate::ui::theme::Tokens;
 
 use super::{CheckRow, GitGraphView, GraphEvent};

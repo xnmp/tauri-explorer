@@ -1,0 +1,88 @@
+//! A split's anchored reveal (RN-11, `state/pane-creation-motion.ts`,
+//! `domain/pane-motion.ts`): the source pane's frame is held at the size
+//! it had before the split, covering the new pane, and its far edge moves
+//! back to its new place over the split's 220ms; the divider travels with
+//! that edge and the new pane is uncovered from the divider's side, its
+//! content still at its final place. The source's entries glide over the
+//! same clock (`entry_reflow`). Pure: the workspace paints it.
+
+use std::time::Instant;
+
+use super::entry_reflow::{easing, GLIDE};
+
+/// The reveal of `pane`, split off `source`. Its clock starts on the first
+/// frame that draws the split, as the glide's does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reveal {
+    pub source: u64,
+    pub pane: u64,
+    start: Option<Instant>,
+}
+
+impl Reveal {
+    pub fn new(source: u64, pane: u64) -> Self {
+        Self {
+            source,
+            pane,
+            start: None,
+        }
+    }
+
+    /// The eased share of the way done at `now` (0 to 1), starting the
+    /// clock if this is its first frame.
+    pub fn eased(&mut self, now: Instant) -> f32 {
+        let start = *self.start.get_or_insert(now);
+        let t = now.saturating_duration_since(start).as_secs_f32() / GLIDE.as_secs_f32();
+        easing(t.clamp(0.0, 1.0))
+    }
+
+    /// Whether it still moves at `now`: true until its clock has run.
+    pub fn running(&self, now: Instant) -> bool {
+        self.start
+            .is_none_or(|start| now.saturating_duration_since(start) < GLIDE)
+    }
+}
+
+/// How much of the new pane, `extent` long and `gap` past the source's
+/// final edge, the held source frame still covers from the divider's side
+/// when `eased` of the way: all of it and the gap at the start (the source
+/// frame spans what it spanned before the split), none at the end
+/// (`clipPath` from `inset(amount)` to `inset(0)`).
+pub fn covered(extent: f32, gap: f32, eased: f32) -> f32 {
+    (1.0 - eased.clamp(0.0, 1.0)) * (extent.max(0.0) + gap.max(0.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn the_held_frame_covers_the_new_pane_and_the_gap_then_nothing() {
+        assert_eq!(covered(600.0, 6.0, 0.0), 606.0);
+        assert_eq!(covered(600.0, 6.0, 1.0), 0.0);
+        assert_eq!(covered(600.0, 6.0, 0.5), 303.0);
+        // Out-of-range or broken inputs never cover more than all, or less
+        // than nothing.
+        assert_eq!(covered(600.0, 6.0, 2.0), 0.0);
+        assert_eq!(covered(600.0, 6.0, -1.0), 606.0);
+        assert_eq!(covered(-5.0, -1.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn the_clock_starts_on_the_first_frame_and_eases_to_the_end() {
+        let t0 = Instant::now();
+        let mut r = Reveal::new(1, 2);
+        assert!(r.running(t0 + Duration::from_secs(5)), "not started yet");
+        assert_eq!(r.eased(t0 + Duration::from_secs(5)), 0.0, "first frame");
+        let start = t0 + Duration::from_secs(5);
+        let mid = r.eased(start + Duration::from_millis(110));
+        assert!(
+            mid > 0.5 && mid < 1.0,
+            "ease-out: past half at half time: {mid}"
+        );
+        assert!(r.running(start + Duration::from_millis(219)));
+        assert_eq!(r.eased(start + GLIDE), 1.0);
+        assert!(!r.running(start + GLIDE));
+    }
+}

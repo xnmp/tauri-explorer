@@ -1439,10 +1439,15 @@ fn the_filter_list_rows_and_scrollbar_follow_the_webview(cx: &mut TestAppContext
     }
     let strip = cx
         .update_window(fx.handle, |_, w, _| {
-            w.within("graph-filter-list-vbar").try_find("scrollbar-strip").map(|e| e.bounds())
+            w.within("graph-filter-list-vbar")
+                .try_find("scrollbar-strip")
+                .map(|e| e.bounds())
         })
         .unwrap();
-    assert!(strip.is_some(), "the overflowing branch list shows its scrollbar");
+    assert!(
+        strip.is_some(),
+        "the overflowing branch list shows its scrollbar"
+    );
 }
 
 #[gpui_kit::test]

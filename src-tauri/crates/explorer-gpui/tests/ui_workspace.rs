@@ -8523,6 +8523,155 @@ fn entry_places(
     })
 }
 
+/// RN-11, `pane-creation-motion.spec.ts` ("anchored reveal coordinates
+/// live pane bounds and divider"): the source's frame is held over the new
+/// pane and its edge moves back to its place over the split's 220ms, so the
+/// new pane is uncovered from the divider's side: nothing of it shows on
+/// the split's first frame, part way only what lies past the moving edge,
+/// with the held frame drawn up to that edge, and all of it at the end.
+#[gpui_kit::test]
+fn a_split_uncovers_the_new_pane_from_the_dividers_side(cx: &mut TestAppContext) {
+    // (split, along x, the new pane comes after the source)
+    for (split, row, after) in [
+        (CommandId::SplitRight, true, true),
+        (CommandId::SplitLeft, true, false),
+        (CommandId::SplitDown, false, true),
+    ] {
+        let fx = fixture(cx);
+        for i in 0..40 {
+            fs::write(fx.root.join(format!("file{i:02}.txt")), "x").unwrap();
+        }
+        fx.watcher.changed(&fx.root);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        settle(cx, &fx);
+        run(cx, &fx, CommandId::ViewTiles);
+        cx.update(|cx| cx.set_reduce_motion(false));
+        cx.dispatch_action(fx.handle, Run::keys(split));
+        let mut frames = Vec::new();
+        for ms in [0, 110, 130] {
+            cx.executor().advance_clock(Duration::from_millis(ms));
+            cx.run_until_parked();
+            with_window(cx, &fx, |w, cx| w.render_frame(cx));
+            frames.push(reveal_look(cx, &fx, row, after));
+        }
+        let ((lo, hi), first, held0) = &frames[0];
+        assert!(
+            first.is_empty(),
+            "{split:?}: nothing of the new pane on the first frame: {first:?}"
+        );
+        assert!(
+            held0.iter().any(|(a, b)| *a <= lo + 1.0 && *b >= hi - 1.0),
+            "{split:?}: the held frame spans the new pane's room: {held0:?} over {lo}..{hi}"
+        );
+        let (_, mid, held) = &frames[1];
+        // The held frame reaches part way into the new pane's room, and the
+        // new pane shows only past its edge and the gap, on the far side.
+        let edge = held
+            .iter()
+            .map(|(a, b)| if after { *b } else { *a })
+            .find(|e| *e > lo + 10.0 && *e < hi - 10.0)
+            .unwrap_or_else(|| {
+                panic!("{split:?}: the held frame part way: {held:?} over {lo}..{hi}")
+            });
+        assert!(
+            !mid.is_empty(),
+            "{split:?}: part of the new pane shows part way"
+        );
+        for (a, b) in mid {
+            if after {
+                assert!(*a > edge + 0.5, "{split:?}: past {edge}: {mid:?}");
+            } else {
+                assert!(*b < edge - 0.5, "{split:?}: before {edge}: {mid:?}");
+            }
+        }
+        let (_, end, held_end) = &frames[2];
+        assert!(
+            held_end.is_empty(),
+            "{split:?}: no held frame once it ends: {held_end:?}"
+        );
+        assert!(
+            end.iter()
+                .any(|(a, b)| (*a - lo).abs() < 0.5 && (*b - hi).abs() < 0.5),
+            "{split:?}: the new pane shows whole at the end: {end:?} over {lo}..{hi}"
+        );
+    }
+    // Under reduced motion the new pane is whole on its first frame.
+    let fx = fixture(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::SplitRight));
+    cx.run_until_parked();
+    with_window(cx, &fx, |w, cx| w.render_frame(cx));
+    let ((lo, hi), first, held) = reveal_look(cx, &fx, true, true);
+    assert!(held.is_empty(), "reduced motion: no held frame: {held:?}");
+    assert!(
+        first
+            .iter()
+            .any(|(a, b)| (*a - lo).abs() < 0.5 && (*b - hi).abs() < 0.5),
+        "reduced motion: whole at once: {first:?}"
+    );
+}
+
+/// The new pane's (pane 2's) frame along the split, the drawn spans of its
+/// frame's own box (clipped by its content mask), and the spans of the
+/// quads as tall (or wide) as it that start outside it on the source's side
+/// and reach into it (the held source frame), in logical px.
+#[allow(clippy::type_complexity)]
+fn reveal_look(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    row: bool,
+    after: bool,
+) -> ((f32, f32), Vec<(f32, f32)>, Vec<(f32, f32)>) {
+    with_window(cx, fx, |w, _| {
+        let frame = w.find("pane-frame-2".to_string()).bounds();
+        let s = w.scale_factor();
+        let along = |o: Point<Pixels>, z: gpui_kit::Size<Pixels>| {
+            if row {
+                (f32::from(o.x), f32::from(o.x + z.width))
+            } else {
+                (f32::from(o.y), f32::from(o.y + z.height))
+            }
+        };
+        let across = |z: gpui_kit::Size<Pixels>| f32::from(if row { z.height } else { z.width });
+        let (lo, hi) = along(frame.origin, frame.size);
+        let thick = across(frame.size);
+        let logical = |b: Bounds<gpui_kit::ScaledPixels>| {
+            (
+                point(px(b.origin.x.0 / s), px(b.origin.y.0 / s)),
+                size(px(b.size.width.0 / s), px(b.size.height.0 / s)),
+            )
+        };
+        let quads = w.painted_quads();
+        let shown = quads
+            .iter()
+            .filter_map(|q| {
+                let (o, z) = logical(q.bounds);
+                let (a, b) = along(o, z);
+                let same =
+                    (a - lo).abs() < 1.0 && (b - hi).abs() < 1.0 && (across(z) - thick).abs() < 1.0;
+                let (mo, mz) = logical(q.content_mask.bounds);
+                let (ma, mb) = along(mo, mz);
+                let (a, b) = (a.max(ma), b.min(mb));
+                (same && b - a > 0.5).then_some((a, b))
+            })
+            .collect();
+        let held = quads
+            .iter()
+            .filter_map(|q| {
+                let (o, z) = logical(q.bounds);
+                let (a, b) = along(o, z);
+                let from_source = if after {
+                    a < lo - 0.5 && b > lo + 0.5
+                } else {
+                    b > hi + 0.5 && a < hi - 0.5
+                };
+                ((across(z) - thick).abs() < 1.0 && from_source).then_some((a, b))
+            })
+            .collect();
+        ((lo, hi), shown, held)
+    })
+}
+
 /// RN-11, `pane-creation-motion.spec.ts` ("a split source reflows on its
 /// first frame and glides entries into place", #1718): the split source
 /// lays out at its new size at once, and each moved entry is painted where

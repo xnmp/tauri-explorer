@@ -110,6 +110,7 @@ pub fn reveal(
         mask: Default::default(),
         painted: Default::default(),
         shift: None,
+        mask_of: None,
         reveal: Some((0., drop, outset)),
     };
     clipped

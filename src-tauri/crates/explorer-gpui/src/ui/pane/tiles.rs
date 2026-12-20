@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::tile_motion::{GhostTile, TileGhost};
-use super::{InlineEdit, PaneView, RowTexts, entry_icon, git_chip, link_badge, name_color};
+use super::{entry_icon, git_chip, link_badge, name_color, InlineEdit, PaneView, RowTexts};
 use crate::domain::folder_peek::{self, PeekRow};
 use crate::domain::list_flow::GripKey;
 use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
@@ -20,8 +20,8 @@ use crate::domain::tile_grid;
 use crate::domain::tile_label;
 use crate::domain::tile_outline::{self, PanelOutline, Seg};
 use crate::domain::tile_panels::{
-    self, Arrow, BandSide, EntryLocation, PANEL_PAD_NEAR, PanelBox, PanelSource, TileInput,
-    TileKey, TileModel,
+    self, Arrow, BandSide, EntryLocation, PanelBox, PanelSource, TileInput, TileKey, TileModel,
+    PANEL_PAD_NEAR,
 };
 use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;

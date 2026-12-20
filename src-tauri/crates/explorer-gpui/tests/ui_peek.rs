@@ -18,12 +18,12 @@ use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::pane::{PaneEvent, ToastKind};
 use explorer_gpui::ui::workspace::WorkspaceView;
-use gpui_kit::InputEvent as _;
 use gpui_kit::test::TestWindowExt;
+use gpui_kit::InputEvent as _;
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, SharedString,
-    TestAppContext, WindowBounds, WindowOptions, point, px, size,
+    point, px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, SharedString,
+    TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;
 
@@ -2484,14 +2484,12 @@ fn a_list_spring_card_that_wraps_out_of_view_is_revealed_and_the_way_to_it_stays
         "dropped into the folder"
     );
     assert!(spring_open(cx, &fx).is_empty());
-    assert!(
-        find(
-            cx,
-            &fx,
-            SharedString::from(format!("list-spring-bridge-0-{}", s(&folder)))
-        )
-        .is_none()
-    );
+    assert!(find(
+        cx,
+        &fx,
+        SharedString::from(format!("list-spring-bridge-0-{}", s(&folder)))
+    )
+    .is_none());
 }
 
 /// Review finding: Tiles draws its plain grid and its panel layout with

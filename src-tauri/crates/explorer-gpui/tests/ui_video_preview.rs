@@ -1399,7 +1399,10 @@ fn fullscreen_from_a_narrow_dock_puts_the_controls_in_one_row(cx: &mut TestAppCo
     update_settings(cx, &fx, |s| s.preview_pane_width = 280.);
     open(cx, &fx, "cl");
     let (play, seek) = (bounds(cx, &fx, "video-play"), bounds(cx, &fx, "video-seek"));
-    assert!(seek.center().y - play.center().y > px(4.), "docked: two rows");
+    assert!(
+        seek.center().y - play.center().y > px(4.),
+        "docked: two rows"
+    );
     focus(cx, &fx, None);
     keys(cx, &fx, "f");
     assert!(fullscreen(cx, &fx));

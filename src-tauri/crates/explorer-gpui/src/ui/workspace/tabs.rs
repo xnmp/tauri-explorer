@@ -113,6 +113,15 @@ pub(super) struct TabStrip {
     /// the shrink's, an open over the slide-in's).
     width_ease: std::collections::HashMap<u64, tab_slide::WidthEase>,
     width_over: std::time::Duration,
+    /// Each tab's shift easing aside while a tab would land among them
+    /// (`.tab-list.reordering > .tab`'s 160ms transform), by id.
+    shift_ease: std::collections::HashMap<u64, tab_slide::WidthEase>,
+    /// The tabs, in order, the shifts were last eased for.
+    shift_order: Vec<u64>,
+    /// A tab from another window that would land here: its stand-in's
+    /// left edge on the strip (design pixels, easing as the place moves)
+    /// and how far it has faded in.
+    arriving: Option<(tab_slide::WidthEase, tab_slide::WidthEase)>,
     /// Each tab's box as last painted, unlifted: the tab a file drag is
     /// over lifts, which moves its box, so `drag_over` cannot draw it, and
     /// its hitbox no longer covers its bottom edge, so the strip takes the
@@ -830,12 +839,13 @@ impl WorkspaceView {
         let title = label.text();
         let art = label.artwork(&tk, cx);
         let selected = from == self.model.active_index();
-        let ghost = cx.new(|_| TabGhost { label, selected });
         let dragged = DraggedTab {
             source: cx.entity().downgrade(),
             source_window: window.window_handle(),
             from,
+            label: label.clone(),
         };
+        let ghost = cx.new(|_| TabGhost { label, selected });
         let unclaimed = dragged.clone();
         cx.start_drag(AnyDrag {
             view: ghost.into(),
@@ -857,59 +867,171 @@ impl WorkspaceView {
         window.refresh();
     }
 
-    /// Where a floating tab would land if released now, as an accent bar
-    /// between tabs: on this strip where the pointer is over it, and from
-    /// another window anywhere over this one (after the last tab off the
-    /// strip, where `DraggedTab::released` puts it). None over its own
-    /// window off the strip, where the release makes a window instead.
-    fn tab_drop_marker(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let dragged = cx.active_drag_value::<DraggedTab>()?.clone();
+    /// Where a dragged tab would land if released now, as the tabs show
+    /// it: those it passes move aside to its place, as `.tab-list.reordering`
+    /// does. Its own strip shows it dimmed and outlined in that place (an
+    /// in-strip drag, or a floating tab back over the strip); another
+    /// window's strip opens a gap for it, under the pointer on the strip and
+    /// after the last tab elsewhere over the window, where
+    /// `DraggedTab::released` puts it. Nothing moves over its own window
+    /// off the strip, where the release makes a window instead.
+    fn tab_landing(&self, g: &Geometry, window: &Window, cx: &Context<Self>) -> Landing {
+        let count = self.model.tabs().len();
+        let rest = Landing {
+            shifts: vec![0.0; count],
+            dragged: None,
+            arriving: None,
+        };
+        if let Some(s) = self.tabs.drag.as_ref().filter(|s| s.drag.dragging()) {
+            return Landing {
+                shifts: s.drag.shifts(),
+                dragged: Some(s.drag.from()),
+                arriving: None,
+            };
+        }
+        let Some(dragged) = cx.active_drag_value::<DraggedTab>() else {
+            return rest;
+        };
         let at = window.mouse_position();
         if !Bounds::new(Point::default(), window.viewport_size()).contains(&at) {
-            return None;
+            return rest;
         }
-        let tk = Tokens::get(cx);
-        let scale = tk.scale;
-        let own = dragged.source == cx.entity().downgrade();
-        let x = self.content_x(at, scale);
-        if own && x.is_none() {
-            return None;
+        let x = self.content_x(at, Tokens::get(cx).scale);
+        let active = self.model.active_index();
+        let slots = tab_reorder::slots(&g.layout, count, active, g.lead);
+        if dragged.source == cx.entity().downgrade() {
+            let Some(x) = x else {
+                return rest;
+            };
+            let to = tab_reorder::target_index(&slots, dragged.from, x);
+            return Landing {
+                shifts: tab_reorder::shifts(&slots, dragged.from, to, g.layout.gap),
+                dragged: Some(dragged.from),
+                arriving: None,
+            };
         }
-        let g = self.strip_geometry(scale);
-        let count = self.model.tabs().len();
-        let slots = tab_reorder::slots(&g.layout, count, self.model.active_index(), g.lead);
-        let index = match x {
-            Some(x) if own => {
-                let to = tab_reorder::target_index(&slots, dragged.from, x);
-                // A tab moved right lands after the one it passes.
-                if to > dragged.from {
-                    to + 1
-                } else {
-                    to
-                }
-            }
-            Some(x) => tab_reorder::insertion_index(&slots, x),
-            None => count,
-        };
-        let edge = match slots.get(index) {
-            Some(slot) => slot.left - g.layout.gap / 2.,
+        let index = x.map_or(count, |x| tab_reorder::insertion_index(&slots, x));
+        let width = g.layout.inactive_width;
+        let left = match slots.get(index) {
+            Some(slot) => slot.left,
             None => slots
                 .last()
-                .map_or(g.lead, |s| s.left + s.width + g.layout.gap / 2.),
+                .map_or(g.lead, |s| s.left + s.width + g.layout.gap),
         };
+        Landing {
+            shifts: tab_reorder::arrival_shifts(count, index, width + g.layout.gap),
+            dragged: None,
+            arriving: Some((left, width, dragged.label.clone())),
+        }
+    }
+
+    /// The landing's shifts as the tabs draw them this frame: easing to
+    /// them, and back as the landing goes away, but at rest at once when
+    /// the tabs change (a drop laid the strip out anew) or under reduced
+    /// motion.
+    fn eased_shifts(&mut self, targets: &[f32], window: &mut Window, cx: &App) -> Vec<f32> {
+        let now = cx.background_executor().now();
+        let ids: Vec<u64> = self.model.tabs().iter().map(|t| t.id).collect();
+        let strip = &mut self.tabs;
+        let ease = strip.shift_order == ids && !cx.reduce_motion();
+        strip.shift_order.clone_from(&ids);
+        strip.shift_ease.retain(|id, _| ids.contains(id));
+        let shifts = ids
+            .iter()
+            .zip(targets)
+            .map(|(id, to)| {
+                let e = strip
+                    .shift_ease
+                    .entry(*id)
+                    .or_insert_with(|| tab_slide::WidthEase::at_rest(0.0, now));
+                if ease {
+                    e.retarget(*to, REORDER_EASE, now);
+                } else {
+                    *e = tab_slide::WidthEase::at_rest(*to, now);
+                }
+                e.width(now)
+            })
+            .collect();
+        if strip.shift_ease.values().any(|e| e.running(now)) {
+            window.request_animation_frame();
+        }
+        shifts
+    }
+
+    /// The stand-in for a tab arriving from another window: dimmed and
+    /// outlined in the gap the strip opens for it, as its own strip shows
+    /// it (`.tab.dragging`), fading in and following the gap as it moves.
+    fn arriving_tab(
+        &mut self,
+        arriving: Option<(f32, f32, TabLabel)>,
+        tab_box: Option<Bounds<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let now = cx.background_executor().now();
+        let Some((left, width, label)) = arriving else {
+            self.tabs.arriving = None;
+            return None;
+        };
+        let over = if cx.reduce_motion() {
+            std::time::Duration::ZERO
+        } else {
+            REORDER_EASE
+        };
+        let (x, shown) = self.tabs.arriving.get_or_insert_with(|| {
+            let mut shown = tab_slide::WidthEase::at_rest(0.0, now);
+            shown.retarget(1.0, over, now);
+            (tab_slide::WidthEase::at_rest(left, now), shown)
+        });
+        x.retarget(left, over, now);
+        let (x, shown) = (x.width(now), shown.width(now));
+        if self
+            .tabs
+            .arriving
+            .is_some_and(|(x, s)| x.running(now) || s.running(now))
+        {
+            window.request_animation_frame();
+        }
+        let tab_box = tab_box?;
+        let tk = Tokens::get(cx);
+        let scale = tk.scale;
         let view = self.tabs.scroll.bounds();
-        let area = self.tabs.area.get();
-        let left = view.left() + px((edge - self.strip_scroll(scale)) * scale - scale);
+        let at = point(
+            view.left() + px((x - self.strip_scroll(scale)) * scale),
+            tab_box.top(),
+        );
+        let icon = tab_icon(&label, false, &tk, cx);
         Some(
             deferred(
-                anchored().position(point(left, area.top())).child(
+                anchored().position(at).child(
                     div()
-                        .id("tab-drop-marker")
+                        .id("tab-landing")
                         .test_support()
-                        .w(tk.px(2.))
-                        .h(area.size.height)
-                        .rounded(tk.px(1.))
-                        .bg(tk.c(|t| t.accent)),
+                        .relative()
+                        .w(tk.px(width))
+                        .h(tab_box.size.height)
+                        .flex()
+                        .items_center()
+                        .gap(tk.px(6.))
+                        .pl(tk.px(10.))
+                        .pr(tk.px(8.))
+                        .overflow_hidden()
+                        .rounded(tk.px(6.))
+                        .opacity(0.5 * shown)
+                        .bg(tk.c(|t| t.control_fill_secondary.over(t.tab_strip_shade())))
+                        .text_size(tk.text_px(13.))
+                        .text_color(tk.c(|t| t.text_primary))
+                        .whitespace_nowrap()
+                        .child(icon)
+                        .child(label.text())
+                        .child(
+                            div()
+                                .absolute()
+                                .inset(px(3.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(tk.c(|t| t.accent)),
+                        ),
                 ),
             )
             .with_priority(2)
@@ -1426,18 +1548,11 @@ impl WorkspaceView {
         self.reveal_active_tab(&g, slides.iter().all(|p| *p >= 1.0), scale);
         let labels = self.tab_labels(cx);
         let active = self.model.active_index();
-        let shifts = self
-            .tabs
-            .drag
-            .as_ref()
-            .map(|s| s.drag.shifts())
-            .unwrap_or_default();
-        let dragged = self
-            .tabs
-            .drag
-            .as_ref()
-            .filter(|s| s.drag.dragging())
-            .map(|s| s.drag.from());
+        let landing = self.tab_landing(&g, window, cx);
+        let shifts = self.eased_shifts(&landing.shifts, window, cx);
+        let dragged = landing.dragged;
+        let tab_box = self.tabs.drop_boxes.borrow().first().map(|(_, b)| *b);
+        let arriving = self.arriving_tab(landing.arriving, tab_box, window, cx);
         // The surface the active tab shows: the pane's (a flat seam or
         // standalone card paints it), or the window body / titlebar surface
         // through the raster's hole.
@@ -2220,7 +2335,7 @@ impl WorkspaceView {
                 .children(self.render_tab_menu(tk, cx))
                 .children(popover)
                 .children(ghost)
-                .children(self.tab_drop_marker(window, cx))
+                .children(arriving)
                 .into_any_element(),
         )
     }
@@ -2302,6 +2417,19 @@ fn release_outside(
     }
 }
 
+/// How the strip shows where a dragged tab would land
+/// (`WorkspaceView::tab_landing`): each tab's shift, the tab standing in
+/// its place on its own strip, and the stand-in's place (left edge and
+/// width, design pixels) and face for a tab arriving from another window.
+struct Landing {
+    shifts: Vec<f32>,
+    dragged: Option<usize>,
+    arriving: Option<(f32, f32, TabLabel)>,
+}
+
+/// `.tab-list.reordering > .tab`'s transition.
+const REORDER_EASE: std::time::Duration = std::time::Duration::from_millis(160);
+
 /// A tab pulled off its strip, floating under the pointer as a ghost
 /// (Chrome's tear-off) until released: on a strip it goes there
 /// (`WorkspaceView::drop_floating_tab`), anywhere else `released` decides.
@@ -2310,6 +2438,8 @@ pub struct DraggedTab {
     source: WeakEntity<WorkspaceView>,
     source_window: AnyWindowHandle,
     from: usize,
+    /// What its stand-in on another window's strip shows.
+    label: TabLabel,
 }
 
 impl DraggedTab {

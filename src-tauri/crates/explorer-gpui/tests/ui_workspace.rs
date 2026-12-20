@@ -8611,134 +8611,69 @@ fn a_split_uncovers_the_new_pane_from_the_dividers_side(cx: &mut TestAppContext)
     );
 }
 
-/// USER-7 (the maintainer's request 2026-12-20, beyond the WebView, which
-/// closes at once): a pane closing out of a split goes the way it came.
-/// The survivor takes the keyboard at once and spans the split, its entries
-/// gliding; the closing pane, in its old box over it, is covered from the
-/// divider's side over the split's 220ms; then it leaves its tab and the
-/// window redraws (the maintainer's recording: it waited for an input). A
-/// command during the close finds it gone; under reduced motion it goes at
-/// once.
+/// USER-7 (the maintainer's request 2026-12-20, after Rex's close): a pane
+/// closing out of a split leaves on the frame it closes, and the survivor
+/// spans the split at once and lays out once, its entries going straight
+/// to their new places: nothing slides or glides (the maintainer found
+/// gliding entries jarring). The WebView closes at once too.
 #[gpui_kit::test]
-fn a_closing_pane_is_covered_from_the_dividers_side(cx: &mut TestAppContext) {
-    let panes = |cx: &mut TestAppContext, fx: &Fixture| {
-        fx.ws
-            .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len())
-    };
-    let active = |cx: &mut TestAppContext, fx: &Fixture| {
-        fx.ws.read_with(cx, |ws, _| ws.workspace().active_pane())
-    };
-    for (split, row, after) in [
-        (CommandId::SplitRight, true, true),
-        (CommandId::SplitLeft, true, false),
-        (CommandId::SplitDown, false, true),
-    ] {
+fn a_closing_pane_leaves_at_once_and_the_survivor_lays_out_once(cx: &mut TestAppContext) {
+    for split in [CommandId::SplitRight, CommandId::SplitDown] {
         let fx = fixture(cx);
+        for i in 0..40 {
+            fs::write(fx.root.join(format!("file{i:02}.txt")), "x").unwrap();
+        }
+        fx.watcher.changed(&fx.root);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        settle(cx, &fx);
+        run(cx, &fx, CommandId::ViewTiles);
         cx.update(|cx| cx.set_reduce_motion(false));
         cx.dispatch_action(fx.handle, Run::keys(split));
         cx.executor().advance_clock(Duration::from_millis(400));
         cx.run_until_parked();
-        with_window(cx, &fx, |w, cx| w.render_frame(cx));
-        assert_eq!(active(cx, &fx), 2, "the new pane is active");
+        let frame_span = move |w: &mut gpui_kit::Window| {
+            let b = w.find("pane-frame-1".to_string()).bounds();
+            f32::from(if split == CommandId::SplitRight {
+                b.size.width
+            } else {
+                b.size.height
+            })
+        };
+        let half = with_window(cx, &fx, |w, cx| {
+            w.render_frame(cx);
+            frame_span(w)
+        });
+        let narrow = entry_places(cx, &fx, "pane-1");
 
         cx.dispatch_action(fx.handle, Run::keys(CommandId::ClosePane));
         cx.run_until_parked();
-        assert_eq!(
-            active(cx, &fx),
-            1,
-            "{split:?}: the survivor takes over at once"
-        );
-        let survivor_span = |cx: &mut TestAppContext| {
-            with_window(cx, &fx, |w, _| {
-                let b = w.find("pane-frame-1".to_string()).bounds();
-                if row {
-                    (f32::from(b.origin.x), f32::from(b.origin.x + b.size.width))
-                } else {
-                    (f32::from(b.origin.y), f32::from(b.origin.y + b.size.height))
-                }
-            })
-        };
-        let mut frames = Vec::new();
-        for ms in [0, 110] {
-            cx.executor().advance_clock(Duration::from_millis(ms));
-            cx.run_until_parked();
-            with_window(cx, &fx, |w, cx| w.render_frame(cx));
-            frames.push((reveal_look(cx, &fx, row, after), survivor_span(cx)));
-        }
-        let (((lo, hi), first, _), (s_lo, s_hi)) = &frames[0];
-        assert!(
-            first
-                .iter()
-                .any(|(a, b)| (*a - lo).abs() < 0.5 && (*b - hi).abs() < 0.5),
-            "{split:?}: the closing pane shows whole at first: {first:?} over {lo}..{hi}"
-        );
-        assert!(
-            *s_lo <= lo + 1.0 && *s_hi >= hi - 1.0,
-            "{split:?}: the survivor spans the split at once: {s_lo}..{s_hi} under {lo}..{hi}"
-        );
-        let (((lo, hi), mid, _), _) = &frames[1];
-        assert!(
-            !mid.is_empty(),
-            "{split:?}: part of the closing pane shows mid-way"
-        );
-        for (a, b) in mid {
-            // Covered from the divider's side: what shows is its far part.
-            if after {
-                assert!(
-                    *a > lo + 10.0 && (*b - hi).abs() <= 1.5,
-                    "{split:?}: {mid:?} over {lo}..{hi}"
-                );
-            } else {
-                assert!(
-                    *b < hi - 10.0 && (*a - lo).abs() <= 1.5,
-                    "{split:?}: {mid:?} over {lo}..{hi}"
-                );
-            }
-        }
-        assert_eq!(panes(cx, &fx), 2, "{split:?}: still in its tab mid-way");
-        // It leaves on its own clock, and the window redraws without it.
-        let redrawn = std::rc::Rc::new(std::cell::Cell::new(false));
-        let seen = redrawn.clone();
-        cx.update(|cx| cx.observe(&fx.ws, move |_, _| seen.set(true)).detach());
-        cx.executor().advance_clock(Duration::from_millis(200));
-        cx.run_until_parked();
-        assert_eq!(panes(cx, &fx), 1, "{split:?}: the pane has left its tab");
-        assert!(redrawn.get(), "{split:?}: the window redraws as it leaves");
-        let gone = with_window(cx, &fx, |w, cx| {
+        let (gone, span) = with_window(cx, &fx, |w, cx| {
             w.render_frame(cx);
-            w.try_find("pane-frame-2".to_string()).is_none()
+            (
+                w.try_find("pane-frame-2".to_string()).is_none(),
+                frame_span(w),
+            )
         });
+        let tab = fx
+            .ws
+            .read_with(cx, |ws, _| ws.workspace().active_tab().panes());
+        assert_eq!(tab, vec![1], "{split:?}: the pane left its tab at once");
         assert!(gone, "{split:?}: nothing of it is drawn");
+        assert!(
+            span > half * 1.8,
+            "{split:?}: the survivor spans the split at once: {span}, from {half}"
+        );
+        let first = entry_places(cx, &fx, "pane-1");
+        assert_ne!(first, narrow, "{split:?}: the survivor lays out anew");
+        cx.executor().advance_clock(Duration::from_millis(110));
+        cx.run_until_parked();
+        with_window(cx, &fx, |w, cx| w.render_frame(cx));
+        assert_eq!(
+            entry_places(cx, &fx, "pane-1"),
+            first,
+            "{split:?}: its entries were in their places on the first frame"
+        );
     }
-
-    // A command during the close finds the pane gone.
-    let fx = fixture(cx);
-    cx.update(|cx| cx.set_reduce_motion(false));
-    cx.dispatch_action(fx.handle, Run::keys(CommandId::SplitRight));
-    cx.executor().advance_clock(Duration::from_millis(400));
-    cx.run_until_parked();
-    cx.dispatch_action(fx.handle, Run::keys(CommandId::ClosePane));
-    cx.run_until_parked();
-    cx.dispatch_action(fx.handle, Run::keys(CommandId::SplitDown));
-    cx.run_until_parked();
-    let leaves = fx
-        .ws
-        .read_with(cx, |ws, _| ws.workspace().active_tab().panes());
-    assert_eq!(
-        leaves.len(),
-        2,
-        "the closed pane left before the split: {leaves:?}"
-    );
-    assert!(!leaves.contains(&2), "{leaves:?}");
-
-    // Under reduced motion it goes at once.
-    let fx = fixture(cx);
-    cx.update(|cx| cx.set_reduce_motion(true));
-    cx.dispatch_action(fx.handle, Run::keys(CommandId::SplitRight));
-    cx.run_until_parked();
-    cx.dispatch_action(fx.handle, Run::keys(CommandId::ClosePane));
-    cx.run_until_parked();
-    assert_eq!(panes(cx, &fx), 1, "reduced motion: closed at once");
 }
 
 /// The new pane's (pane 2's) frame along the split, the drawn spans of its

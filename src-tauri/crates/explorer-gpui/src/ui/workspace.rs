@@ -215,14 +215,9 @@ pub struct WorkspaceView {
     /// WebView's pause on a press and finish on a key are not ported, and a
     /// split during it replaces it (no inherited clip).
     reveal: Option<crate::domain::pane_reveal::Reveal>,
-    /// A pane closing (USER-7): it stays in its tab while the survivor's
-    /// frame grows over it (`reveal`, run backwards), and leaves the model
-    /// when the task's clock runs out, or at once when a command or
-    /// another close comes first (`finish_closing`).
-    closing: Option<(PaneId, Task<()>)>,
     /// This frame's reveal (source, new pane, eased share), for
     /// `render_node`.
-    reveal_frame: std::cell::Cell<Option<(PaneId, PaneId, f32, bool)>>,
+    reveal_frame: std::cell::Cell<Option<(PaneId, PaneId, f32)>>,
     /// The split the reveal runs in: its axis is a row, and the source
     /// comes first. `render_node` sets it before drawing the source.
     reveal_facing: std::cell::Cell<Option<(bool, bool)>>,
@@ -491,7 +486,6 @@ impl WorkspaceView {
             split_epoch: 0,
             dimming: Default::default(),
             reveal: None,
-            closing: None,
             reveal_frame: Default::default(),
             reveal_facing: Default::default(),
             reveal_panel: Default::default(),
@@ -1505,56 +1499,7 @@ impl WorkspaceView {
 
     /// Closes a pane: if it was the only pane in its tab, closes that tab;
     /// otherwise snapshots its split sibling context for Ctrl+Shift+T (#229).
-    /// Closes `pane`. One leaving a split with a single other pane in the
-    /// active tab first goes the way it came (USER-7): the survivor takes
-    /// the keyboard now, and its frame grows over the closing pane for the
-    /// split's 220ms before the pane leaves (`closing`). Elsewhere, or with
-    /// reduced motion, it closes at once, as the WebView's always does.
     fn close_pane_id(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
-        self.finish_closing(window, cx);
-        let tab = self.model.active_tab();
-        let survivor = match tab.root.sibling_context(pane) {
-            Some((leaves, _, _)) if leaves.len() == 1 && tab.panes().contains(&pane) => {
-                Some(leaves[0])
-            }
-            _ => None,
-        };
-        match survivor.filter(|_| !cx.reduce_motion()) {
-            Some(survivor) => {
-                self.activate_pane(survivor, window, cx);
-                // The survivor spans the split at once: its entries glide
-                // to their wider places, as the source's do as it opens.
-                if let Some(view) = self.panes.get(&survivor) {
-                    view.update(cx, |p, cx| p.glide_next_reflow(cx));
-                }
-                self.reveal = Some(crate::domain::pane_reveal::Reveal::closing(survivor, pane));
-                let task = cx.spawn_in(window, async move |this, cx| {
-                    cx.background_executor()
-                        .timer(crate::domain::entry_reflow::GLIDE)
-                        .await;
-                    let _ = this.update_in(cx, |ws, window, cx| ws.finish_closing(window, cx));
-                });
-                self.closing = Some((pane, task));
-                cx.notify();
-            }
-            None => self.close_pane_now(pane, window, cx),
-        }
-    }
-
-    /// The closing pane leaves now, if one is closing, and the window
-    /// redraws without it (the timer's update draws nothing by itself).
-    fn finish_closing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((pane, _task)) = self.closing.take() else {
-            return;
-        };
-        if self.reveal.is_some_and(|r| r.closing) {
-            self.reveal = None;
-        }
-        self.close_pane_now(pane, window, cx);
-        cx.notify();
-    }
-
-    fn close_pane_now(&mut self, pane: PaneId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab_index) = self.model.tab_of(pane) else {
             return;
         };
@@ -1734,8 +1679,6 @@ impl WorkspaceView {
         if !self.admits(id, cx) {
             return;
         }
-        // A command finds the tab as it will be: a closing pane has left.
-        self.finish_closing(window, cx);
         use CommandId::*;
         match id {
             OpenTerminal => self.terminal_here(window, cx),
@@ -3074,7 +3017,7 @@ impl WorkspaceView {
                     let held = self
                         .reveal_frame
                         .get()
-                        .filter(|(source, _, _, closing)| source == id && !closing)
+                        .filter(|(source, _, _)| source == id)
                         .and(self.reveal_facing.get());
                     let lend = held.map(|_| self.reveal_panel.clone());
                     if self.dimming.get() == Some(*id) {
@@ -3139,21 +3082,18 @@ impl WorkspaceView {
                 let half = tk.px(lt.pane_divider / 2.0);
                 let row = *axis == Axis::Row;
                 // The split a reveal runs in: (source first, eased share).
-                let reveal = self
-                    .reveal_frame
-                    .get()
-                    .and_then(
-                        |(source, pane, eased, closing)| match (&**first, &**second) {
-                            (Node::Leaf(a), Node::Leaf(b)) if (*a, *b) == (source, pane) => {
-                                Some((true, eased, closing))
-                            }
-                            (Node::Leaf(a), Node::Leaf(b)) if (*a, *b) == (pane, source) => {
-                                Some((false, eased, closing))
-                            }
-                            _ => None,
-                        },
-                    );
-                if let Some((source_first, _, false)) = reveal {
+                let reveal = self.reveal_frame.get().and_then(|(source, pane, eased)| {
+                    match (&**first, &**second) {
+                        (Node::Leaf(a), Node::Leaf(b)) if (*a, *b) == (source, pane) => {
+                            Some((true, eased))
+                        }
+                        (Node::Leaf(a), Node::Leaf(b)) if (*a, *b) == (pane, source) => {
+                            Some((false, eased))
+                        }
+                        _ => None,
+                    }
+                });
+                if let Some((source_first, _)) = reveal {
                     self.reveal_facing.set(Some((row, source_first)));
                 }
                 let incoming = std::rc::Rc::new(std::cell::Cell::new(None::<Bounds<Pixels>>));
@@ -3197,37 +3137,9 @@ impl WorkspaceView {
                     self.render_node(first, format!("{key}a"), owner, tk, lt, true, heads);
                 let second_node =
                     self.render_node(second, format!("{key}b"), owner, tk, lt, true, heads);
-                // A pane closing (USER-7): the survivor spans the split at
-                // once, its entries gliding to their places, and the
-                // closing pane, still in its old box over it, is covered
-                // from the divider's side until nothing of it shows.
-                if let Some((survivor_first, eased, true)) = reveal {
-                    let (survivor, closing) = if survivor_first {
-                        (first_node, second_node)
-                    } else {
-                        (second_node, first_node)
-                    };
-                    let after = survivor_first;
-                    let share = if after { 1.0 - *ratio } else { *ratio };
-                    let closing_box = div()
-                        .absolute()
-                        .when(row, |d| d.top_0().bottom_0().w(relative(share)))
-                        .when(!row, |d| d.left_0().right_0().h(relative(share)))
-                        .when(row && after, |d| d.right_0().pl(half))
-                        .when(row && !after, |d| d.left_0().pr(half))
-                        .when(!row && after, |d| d.bottom_0().pt(half))
-                        .when(!row && !after, |d| d.top_0().pb(half))
-                        .child(uncovered(closing, after, eased));
-                    return div()
-                        .relative()
-                        .size_full()
-                        .child(div().size_full().child(survivor))
-                        .child(closing_box)
-                        .into_any_element();
-                }
                 let (first_node, second_node) = match reveal {
-                    Some((true, eased, _)) => (first_node, uncovered(second_node, true, eased)),
-                    Some((false, eased, _)) => (uncovered(first_node, false, eased), second_node),
+                    Some((true, eased)) => (first_node, uncovered(second_node, true, eased)),
+                    Some((false, eased)) => (uncovered(first_node, false, eased), second_node),
                     None => (first_node, second_node),
                 };
                 let first_el = div()
@@ -3282,7 +3194,7 @@ impl WorkspaceView {
                     )
                     .into_any_element();
                 match reveal {
-                    Some((source_first, eased, _)) => div()
+                    Some((source_first, eased)) => div()
                         .relative()
                         .size_full()
                         .child(group)
@@ -4545,10 +4457,8 @@ impl Render for WorkspaceView {
         let reveal = match self.reveal.as_mut() {
             Some(r) if r.running(now) => {
                 window.request_animation_frame();
-                Some((r.source, r.pane, r.eased(now), r.closing))
+                Some((r.source, r.pane, r.eased(now)))
             }
-            // A closing pane stays covered until it leaves the model.
-            Some(r) if r.closing => Some((r.source, r.pane, 0.0, true)),
             _ => None,
         };
         if reveal.is_none() {

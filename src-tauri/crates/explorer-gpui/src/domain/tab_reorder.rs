@@ -101,6 +101,14 @@ pub fn shifts(slots: &[TabSlot], from: usize, to: usize, gap: f32) -> Vec<f32> {
     shifts
 }
 
+/// Each tab's shift while a tab from another strip would land at `at`:
+/// the tabs from `at` on move right by `room` to make way for it.
+pub fn arrival_shifts(count: usize, at: usize, room: f32) -> Vec<f32> {
+    (0..count)
+        .map(|i| if i >= at { room } else { 0.0 })
+        .collect()
+}
+
 /// How a pointer move changed the gesture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Moved {
@@ -214,6 +222,17 @@ impl TabDrag {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_arriving_tab_moves_the_tabs_from_its_place_on() {
+        assert_eq!(super::arrival_shifts(3, 1, 120.0), vec![0.0, 120.0, 120.0]);
+        assert_eq!(
+            super::arrival_shifts(2, 2, 120.0),
+            vec![0.0, 0.0],
+            "after the last"
+        );
+        assert_eq!(super::arrival_shifts(2, 0, 120.0), vec![120.0, 120.0]);
+    }
+
     use super::*;
     use crate::domain::tab_strip::{layout, TAB_GAP};
 

@@ -3850,15 +3850,17 @@ fn another_buttons_release_does_not_drop_a_floating_tab(cx: &mut TestAppContext)
     assert!(cx.update(|cx| cx.has_active_drag()), "the tab still floats");
 }
 
-/// The maintainer's check 2026-12-20: nothing showed that a release would
-/// move the tab into another window. Carried over another window, an
-/// accent bar marks where it would land: between the tabs under the
-/// pointer on its strip, after its last tab over its content. Back over
-/// its own window, the bar shows only over the strip (elsewhere the release
-/// makes a window).
+/// The maintainer's checks 2026-12-20: nothing showed that a release would
+/// move the tab into another window, then an accent bar did, "too crude".
+/// As the WebView's reorder shows a landing (`.tab-list.reordering`), the
+/// tabs make way: over another window's strip the tabs from the pointer on
+/// ease right, opening a gap where a dimmed, outlined stand-in of the tab
+/// sits; over its content the gap opens after the last tab. Back over its
+/// own strip the tabs it passes ease aside. The window it left shows no
+/// stand-in, and once released nothing stays shifted.
 #[cfg(target_os = "linux")]
 #[gpui_kit::test]
-fn a_carried_tab_marks_where_it_would_land(cx: &mut TestAppContext) {
+fn a_carried_tab_shows_where_it_would_land(cx: &mut TestAppContext) {
     use gpui_kit::{ExternalPaths, FileDropEvent};
     let fx = fixture(cx);
     cx.set_start_external_drag_result(fx.handle, true);
@@ -3870,22 +3872,21 @@ fn a_carried_tab_marks_where_it_would_land(cx: &mut TestAppContext) {
     press(cx, child, "escape");
     run(cx, child, CommandId::NewTab);
     navigate(cx, child, &child_ws, &fx.root.join("beta"));
-    let marker = |cx: &mut TestAppContext, h: AnyWindowHandle| {
+    let frame = |cx: &mut TestAppContext, h: AnyWindowHandle, ms: u64| {
+        cx.executor().advance_clock(Duration::from_millis(ms));
         cx.update_window(h, |_, w, cx| {
             w.render_frame(cx);
-            w.try_find("tab-drop-marker").map(|el| el.bounds())
+            (
+                w.try_find("tab-landing").map(|el| el.bounds()),
+                w.find(("tab", 0usize)).bounds(),
+                w.find(("tab", 1usize)).bounds(),
+            )
         })
         .unwrap()
     };
-    let tab_box = |cx: &mut TestAppContext, h: AnyWindowHandle, i: usize| {
-        cx.update_window(h, |_, w, cx| {
-            w.render_frame(cx);
-            w.find(("tab", i)).bounds()
-        })
-        .unwrap()
-    };
-    let first = tab_box(cx, child, 0);
-    let last = tab_box(cx, child, 1);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    let (_, first, last) = frame(cx, child, 0);
+    let (_, own_first, _) = frame(cx, fx.handle, 0);
     let outside = point(px(1400.), tab_centre(cx, fx.handle, 1).y);
     drag_tab(cx, fx.handle, 1, outside);
 
@@ -3898,10 +3899,27 @@ fn a_carried_tab_marks_where_it_would_land(cx: &mut TestAppContext) {
     vcx.simulate_event(FileDropEvent::Pending {
         position: over_strip,
     });
-    let bar = marker(cx, child).expect("a bar over the other window's strip");
+    let (_, start, _) = frame(cx, child, 0);
+    let (_, mid, _) = frame(cx, child, 60);
+    let (stand_in, moved, moved_last) = frame(cx, child, 200);
+    let room = moved.left() - first.left();
     assert!(
-        (bar.center().x - first.left()).abs() <= px(4.),
-        "before the first tab: {bar:?} vs {first:?}"
+        room > first.size.width * 0.5,
+        "the tabs make way: {moved:?} from {first:?}"
+    );
+    assert!(
+        start.left() - first.left() < room * 0.5 && mid.left() > start.left(),
+        "they ease aside: {start:?}, {mid:?}, {moved:?}"
+    );
+    assert!(
+        (moved_last.left() - last.left() - room).abs() <= px(1.),
+        "every tab after the place moves: {moved_last:?}"
+    );
+    let stand_in = stand_in.expect("a stand-in over the other window's strip");
+    assert!(
+        (stand_in.left() - first.left()).abs() <= px(2.)
+            && stand_in.right() <= moved.left() + px(1.),
+        "in the gap before the first tab: {stand_in:?}, tabs from {moved:?}"
     );
 
     let over_content = point(first.center().x, first.center().y + px(300.));
@@ -3909,10 +3927,49 @@ fn a_carried_tab_marks_where_it_would_land(cx: &mut TestAppContext) {
     vcx.simulate_event(FileDropEvent::Pending {
         position: over_content,
     });
-    let bar = marker(cx, child).expect("a bar over the other window's content");
+    frame(cx, child, 0);
+    let (stand_in, back, _) = frame(cx, child, 200);
     assert!(
-        (bar.center().x - last.right()).abs() <= px(4.),
-        "after the last tab: {bar:?} vs {last:?}"
+        (back.left() - first.left()).abs() <= px(1.),
+        "over the content the tabs stay: {back:?} vs {first:?}"
     );
-    assert_eq!(marker(cx, fx.handle), None, "no bar in the window it left");
+    let stand_in = stand_in.expect("a stand-in over the other window's content");
+    assert!(
+        stand_in.left() >= last.right() - px(1.) && stand_in.left() <= last.right() + px(8.),
+        "after the last tab: {stand_in:?} vs {last:?}"
+    );
+    assert_eq!(
+        frame(cx, fx.handle, 0).0,
+        None,
+        "no stand-in in the window it left"
+    );
+
+    // Back over its own strip, the tab it passes eases aside.
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    let home = point(own_first.left() + px(10.), own_first.center().y);
+    vcx.simulate_event(FileDropEvent::Entered {
+        position: home,
+        paths: ExternalPaths(Default::default()),
+    });
+    vcx.simulate_event(FileDropEvent::Pending { position: home });
+    frame(cx, fx.handle, 0);
+    let (stand_in, passed, _) = frame(cx, fx.handle, 200);
+    assert!(
+        passed.left() > own_first.left() + own_first.size.width * 0.5,
+        "the tab it passes moves aside: {passed:?} from {own_first:?}"
+    );
+    assert_eq!(stand_in, None, "its own strip shows the tab itself");
+    // Released there, it moves first, and nothing stays shifted.
+    platform_drop(cx, fx.handle, home);
+    let (_, first_now, _) = frame(cx, fx.handle, 0);
+    assert!(
+        (first_now.left() - own_first.left()).abs() <= px(1.),
+        "the strip lays out at rest: {first_now:?} vs {own_first:?}"
+    );
+    assert!(
+        tab_paths(cx, &fx.ws)[0].ends_with("alpha"),
+        "it moved first"
+    );
+    let (_, child_first, _) = frame(cx, child, 0);
+    assert_eq!(child_first, first, "the other strip is back at rest");
 }

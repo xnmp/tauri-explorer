@@ -16,9 +16,6 @@ use super::entry_reflow::{easing, GLIDE};
 pub struct Reveal {
     pub source: u64,
     pub pane: u64,
-    /// Run backwards (USER-7, beyond the WebView, which closes at once):
-    /// `pane` is closing and `source`, its sibling, grows back over it.
-    pub closing: bool,
     start: Option<Instant>,
 }
 
@@ -27,32 +24,16 @@ impl Reveal {
         Self {
             source,
             pane,
-            closing: false,
             start: None,
         }
     }
 
-    /// `pane` closing into `survivor`: the opening run backwards, the
-    /// survivor's frame growing from its edge over the closing pane.
-    pub fn closing(survivor: u64, pane: u64) -> Self {
-        Self {
-            closing: true,
-            ..Self::new(survivor, pane)
-        }
-    }
-
-    /// The eased share of `pane` uncovered at `now` (0 to 1), starting the
-    /// clock if this is its first frame: rising as a split opens, falling
-    /// as a pane closes.
+    /// The eased share of the way done at `now` (0 to 1), starting the
+    /// clock if this is its first frame.
     pub fn eased(&mut self, now: Instant) -> f32 {
         let start = *self.start.get_or_insert(now);
         let t = now.saturating_duration_since(start).as_secs_f32() / GLIDE.as_secs_f32();
-        let done = easing(t.clamp(0.0, 1.0));
-        if self.closing {
-            1.0 - done
-        } else {
-            done
-        }
+        easing(t.clamp(0.0, 1.0))
     }
 
     /// Whether it still moves at `now`: true until its clock has run.
@@ -103,17 +84,5 @@ mod tests {
         assert!(r.running(start + Duration::from_millis(219)));
         assert_eq!(r.eased(start + GLIDE), 1.0);
         assert!(!r.running(start + GLIDE));
-    }
-
-    #[test]
-    fn a_closing_pane_is_covered_over_the_same_clock() {
-        let t0 = Instant::now();
-        let mut r = Reveal::closing(1, 2);
-        assert_eq!(r.eased(t0), 1.0, "all of the pane shows at the start");
-        assert!(r.running(t0 + GLIDE / 2));
-        let mid = r.eased(t0 + GLIDE / 2);
-        assert!(mid > 0.0 && mid < 1.0, "{mid}");
-        assert_eq!(r.eased(t0 + GLIDE * 2), 0.0, "covered at the end");
-        assert!(!r.running(t0 + GLIDE));
     }
 }

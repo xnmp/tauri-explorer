@@ -82,7 +82,9 @@ fn classify(stack: &[Scope], text: &str) -> TokenKind {
     for scope in stack.iter().rev() {
         let s = scope.build_string();
         let has = |prefix: &str| s == prefix || s.starts_with(&format!("{prefix}."));
-        let kind = if has("constant.other.placeholder") {
+        // Sublime's Rust grammar scopes SCREAMING_CASE names (`const ID`)
+        // `constant.other.rust`; hljs's Rust grammar leaves them unclassed.
+        let kind = if has("constant.other.placeholder") || s == "constant.other.rust" {
             continue;
         } else if has("keyword.operator") {
             if text.trim().chars().all(char::is_alphabetic) && !text.trim().is_empty() {
@@ -513,6 +515,30 @@ mod tests {
         assert_eq!(kind(&tokens, "// f(x)"), TokenKind::Comment);
         assert_ne!(kind(&tokens, "HashMap"), TokenKind::Title);
         assert_ne!(kind(&tokens, "text"), TokenKind::Title);
+    }
+
+    /// git-lab-scm-diff of parity run 2026-12-19-174145: hljs's Rust
+    /// grammar classes neither a `const` name nor a SCREAMING_CASE one
+    /// (`pub const ID: u32 = 4;` draws `ID` plain); syntect scopes them
+    /// `constant.other`, which drew them as literals.
+    #[test]
+    fn rust_screaming_case_names_stay_plain() {
+        let tokens = kinds_of(
+            "pub const ID: u32 = 4;
+let x = MAX_LEN + 1;",
+            "rust",
+        );
+        let exact = |text: &str| {
+            tokens
+                .iter()
+                .find(|(t, _)| t.trim() == text)
+                .unwrap_or_else(|| panic!("{text} alone in {tokens:?}"))
+                .1
+        };
+        assert_eq!(kind(&tokens, "ID"), TokenKind::Plain, "{tokens:?}");
+        assert_eq!(kind(&tokens, "MAX_LEN"), TokenKind::Plain, "{tokens:?}");
+        assert_eq!(exact("4"), TokenKind::Literal);
+        assert_eq!(exact("x"), TokenKind::Literal);
     }
 
     #[test]

@@ -1386,6 +1386,30 @@ fn the_controls_take_one_row_from_440px(cx: &mut TestAppContext) {
     }
 }
 
+/// A video opened in a dock too narrow for one row (the parity scenes'
+/// 280px) takes one row once fullscreen: the controls follow the stage the
+/// fullscreen player measures, not the dock's (preview-video-fullscreen,
+/// 2026-12-20: the seek bar stayed on a second row and lifted the picture,
+/// as nothing redrew the player after its stage measured the fullscreen
+/// width). `settle` draws every round, so only the parity scene sees a
+/// missing redraw; this guards the rows the redraw lays out.
+#[gpui_kit::test]
+fn fullscreen_from_a_narrow_dock_puts_the_controls_in_one_row(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    update_settings(cx, &fx, |s| s.preview_pane_width = 280.);
+    open(cx, &fx, "cl");
+    let (play, seek) = (bounds(cx, &fx, "video-play"), bounds(cx, &fx, "video-seek"));
+    assert!(seek.center().y - play.center().y > px(4.), "docked: two rows");
+    focus(cx, &fx, None);
+    keys(cx, &fx, "f");
+    assert!(fullscreen(cx, &fx));
+    let (play, seek) = (bounds(cx, &fx, "video-play"), bounds(cx, &fx, "video-seek"));
+    assert!(
+        (f32::from(seek.center().y - play.center().y)).abs() < 4.,
+        "fullscreen: one row, {play:?} {seek:?}"
+    );
+}
+
 /// Every dock at its default and minimum size, at 80/100/150%, in a split
 /// window: the pane stays in the window, the stage keeps a visible strip,
 /// and Play, Seek and Fullscreen stay reachable by scrolling the player

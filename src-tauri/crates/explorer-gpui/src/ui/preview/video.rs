@@ -1268,13 +1268,16 @@ impl VideoPlayer {
         }
         .or(self.frames.shown().map(|s| s.size));
         let name = self.name.clone();
-        let picture = fit::fit_to_bounds(move |bounds, _, cx| {
+        let picture = fit::fit_to_bounds(move |bounds, window, cx| {
             let now = Stage {
                 size: bounds.size,
                 device,
             };
             if measured.get() != now {
                 measured.set(now);
+                // The controls take their rows from the stage's width
+                // (`render`), which only this frame has measured.
+                crate::ui::redraw_after_frame(window);
                 cx.defer(move |cx| {
                     weak.update(cx, |this, cx| this.sync(cx)).ok();
                 });

@@ -522,6 +522,12 @@ scene("git-lab-changed-files-preview", "Git graph: a commit's detail with the pr
       notes="RM-11 (state only): the graph beside the preview pane with the 30-file commit expanded. A committed "
             "file's click (read-only diff in the preview, commit badge, Close only) needs its row position in "
             "this narrower layout: measure it from this capture, then add the click.")
+scene("git-lab-committed-file-preview", "Git graph: a committed file's diff opens in the preview pane",
+      path=LAB + "explorer-git-lab", settings={**GG, "showPreviewPane": True},
+      steps=GG_OPEN + gg_click(480, gg_row(3)) + gg_click(870, 304),
+      notes="RM-11: with the preview pane open, clicking modules/module-03.rs in the expanded 30-file commit "
+            "(measured from git-lab-changed-files-preview: (870, 304) in both apps) shows its read-only diff "
+            "in the preview: commit badge, Close only.")
 scene("git-lab-fetch-banner", "Git graph: a fetch that never finishes",
       path=LAB + "explorer-git-net", settings=GG,
       steps=GG_OPEN + palette("Git Graph: Refresh (fetch from remotes)") + [("wait", 2.5)],

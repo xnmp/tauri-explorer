@@ -100,6 +100,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `FilesSidebarView.svelte` — Files sidebar: bookmarks, recent, drives tree.
 - `RecentCountMenu.svelte` — Recent header context menu choosing the sidebar recent-item count (#1661; choices from `domain/settings-numbers.ts`).
 - `SidebarSectionMenu.svelte` — lazily loaded, shared backdrop/popup shell for sidebar section-header context menus (Bookmarks, Recent).
+- `RecycleBinMenu.svelte` — the sidebar Recycle Bin item's context menu: Empty Recycle Bin… (#2234, `state/trash-location.ts` `emptyTrash`).
 - `ScmSidebarView.svelte` — Source Control sidebar panel (#54).
 - `scm/ScmSection.svelte` — one SCM section (Merge/Staged/Changes/Untracked): collapsible header + flat list or folder tree rows with hover actions (history, stage/unstage, discard/remove, archive, Trash, .gitignore).
 - `scm/ScmCommitPanel.svelte` — branch line + flat/tree toggle, commit message (Enter commits, Ctrl/Cmd+Enter amends), Amend toggle, Commit button.

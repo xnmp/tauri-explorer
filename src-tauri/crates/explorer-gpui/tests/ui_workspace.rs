@@ -3623,6 +3623,17 @@ fn sidebar_rows_step_35px_at_fractional_zooms(cx: &mut TestAppContext) {
             (pitch - 35. * zoom / 100.).abs() <= 0.5 / n as f32 + 0.01,
             "{zoom}%: rows step {pitch}px over {n}, CSS 35px a row"
         );
+        // Every row on that grid, not just the average: the parity capture
+        // (narrow-list, 140%) found rows 1px off it here and there.
+        let off: Vec<f32> = rows
+            .iter()
+            .enumerate()
+            .map(|(k, r)| f32::from(r.top() - rows[0].top()) - k as f32 * 35. * zoom / 100.)
+            .collect();
+        assert!(
+            off.iter().all(|o| o.abs() <= 0.5),
+            "{zoom}%: rows off the 35px grid by {off:?}"
+        );
         with_window(cx, &fx, |w, _| {
             use common::layout::{self, Axis, Rect, Role};
             let sidebar = Rect::of(w.find("sidebar").bounds());

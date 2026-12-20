@@ -2295,9 +2295,10 @@ fn a_half_pixel_box_snaps_half_up_as_webkit_does(cx: &mut TestAppContext) {
     assert_eq!(f32::from(pill.size.height), 42.0, "{pill:?}");
 }
 
-/// `+page.svelte` (#2200): a scrollbar track keeps `--layout-radius` clear
-/// at both ends, so the thumb clears a rounded card's corners; the flush
-/// Default layout keeps the whole length.
+/// `+page.svelte` (#2200, #2245): a scrollbar track keeps 1.2 ×
+/// `--layout-radius` clear at both ends, so the thumb clears a rounded
+/// card's corners even hovered; the flush Default layout keeps the whole
+/// length.
 #[gpui_kit::test]
 fn the_scrollbar_thumb_clears_the_layouts_rounded_corners(cx: &mut TestAppContext) {
     let gap = |cx: &mut TestAppContext, layout: &str| {
@@ -2332,7 +2333,7 @@ fn the_scrollbar_thumb_clears_the_layouts_rounded_corners(cx: &mut TestAppContex
     let (flush, islands) = (gap(cx, DEFAULT_ID), gap(cx, FLOATING_ISLANDS_ID));
     assert!(flush < 4.0, "Default: the thumb starts {flush}px down");
     assert!(
-        (islands - flush - 14.0).abs() < 0.6,
+        (islands - flush - 14.0 * 1.2).abs() < 0.6,
         "Floating Islands: the thumb starts {islands}px down, Default {flush}px"
     );
 }

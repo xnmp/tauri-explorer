@@ -111,9 +111,9 @@ fn overlay(
 }
 
 /// The bar and its strip, drawn once the layout's corner radius is known:
-/// the track keeps `--layout-radius` clear at both ends, so the thumb
-/// clears a rounded card's corners (`+page.svelte`
-/// `::-webkit-scrollbar-track { margin }`, #2200).
+/// the track keeps 1.2 × `--layout-radius` clear at both ends, so even the
+/// hovered thumb, whose ends move 2px out, clears a rounded card's corners
+/// (`+page.svelte` `::-webkit-scrollbar-track { margin }`, #2200, #2245).
 #[derive(IntoElement)]
 struct Overlay {
     id: ElementId,
@@ -125,7 +125,9 @@ struct Overlay {
 
 impl RenderOnce for Overlay {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let margin = self.tk.px(crate::ui::layout::tokens(window, cx).radius);
+        let margin = self
+            .tk
+            .px(crate::ui::layout::tokens(window, cx).radius * 1.2);
         bar_overlay(
             self.id,
             self.bar.track_margin(margin),

@@ -537,6 +537,15 @@ scene("git-lab-committed-file-preview", "Git graph: a committed file's diff open
       notes="RM-11: with the preview pane open, clicking modules/module-03.rs in the expanded 30-file commit "
             "(measured from git-lab-changed-files-preview: (870, 304) in both apps) shows its read-only diff "
             "in the preview: commit badge, Close only.")
+# RM-8, LN:git-graph-pull: a branch chip's menu (right-click): the local
+# branch behind its upstream offers Pull; the remote-only chip offers its
+# remote delete. Chip places measured from git-lab-fetch-banner's capture.
+for _tag, _x, _y, _what in (("pull", 458, 230, "the behind branch: Pull"),
+                            ("remote", 490, 152, "origin/behind: delete on the remote")):
+    scene(f"git-lab-chip-menu-{_tag}", f"Git graph: branch chip menu, {_what}",
+          path=LAB + "explorer-git-net", settings=GG,
+          steps=GG_OPEN + [("pointer", "move", _x, _y, "click", "right"), ("wait", 1.5)],
+          notes=f"RM-8 / LN:git-graph-pull: right-click on {_what}.")
 scene("git-lab-fetch-banner", "Git graph: a fetch that never finishes",
       path=LAB + "explorer-git-net", settings=GG,
       steps=GG_OPEN + palette("Git Graph: Refresh (fetch from remotes)") + [("wait", 2.5)],

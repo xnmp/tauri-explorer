@@ -89,26 +89,41 @@ pub enum ClickTarget {
     Message,
 }
 
-/// `videoClickAction`: docked, a click on the picture enters fullscreen;
-/// in fullscreen it plays or pauses (#1926). Leaving stays on F, Escape,
-/// the button and a double click.
-pub fn click_action(target: ClickTarget, fullscreen: bool) -> Option<VideoAction> {
-    (target == ClickTarget::Surface).then_some(if fullscreen {
-        VideoAction::TogglePlay
-    } else {
-        VideoAction::Fullscreen
-    })
+/// `VideoClickState`: what a click on the picture finds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClickState {
+    pub fullscreen: bool,
+    /// Playback has begun at least once since the video loaded.
+    pub started: bool,
+    /// The click's place in its click sequence (0 for one without a count).
+    pub sequence: usize,
 }
 
-/// `videoDoubleClickAction`: a double click on the picture leaves
-/// fullscreen when its click sequence began in fullscreen (#2010). Its two
-/// clicks toggled playback twice, so playback ends as it was. Docked, the
-/// first click already entered fullscreen, which the double click keeps.
+/// `videoClickAction`: docked, a click on a picture that has not played
+/// enters fullscreen; once it has played, and anywhere in fullscreen, it
+/// plays or pauses (#1926, #2194). A later click of a double click always
+/// plays or pauses, as the double click toggles fullscreen itself. Leaving
+/// stays on F, Escape, the button and a double click.
+pub fn click_action(target: ClickTarget, state: ClickState) -> Option<VideoAction> {
+    (target == ClickTarget::Surface).then_some(
+        if state.sequence > 1 || state.fullscreen || state.started {
+            VideoAction::TogglePlay
+        } else {
+            VideoAction::Fullscreen
+        },
+    )
+}
+
+/// `videoDoubleClickAction`: a double click on the picture toggles
+/// fullscreen when its first click toggled playback (#2010, #2194): its two
+/// clicks toggled playback twice, so playback ends as it was. A first click
+/// that entered fullscreen itself keeps it.
 pub fn double_click_action(
     target: ClickTarget,
-    fullscreen_at_first_click: bool,
+    first_click: Option<VideoAction>,
 ) -> Option<VideoAction> {
-    (target == ClickTarget::Surface && fullscreen_at_first_click).then_some(VideoAction::Fullscreen)
+    (target == ClickTarget::Surface && first_click == Some(VideoAction::TogglePlay))
+        .then_some(VideoAction::Fullscreen)
 }
 
 // ── Time ─────────────────────────────────────────────────────────────────
@@ -816,19 +831,48 @@ mod tests {
         );
     }
 
+    /// `video-click-fullscreen.test.ts` (#1926, #2010, #2194).
     #[test]
-    fn clicks_enter_fullscreen_docked_and_toggle_play_in_fullscreen() {
+    fn clicks_enter_fullscreen_until_played_and_toggle_play_after() {
         use ClickTarget::*;
-        assert_eq!(click_action(Surface, false), Some(VideoAction::Fullscreen));
-        assert_eq!(click_action(Surface, true), Some(VideoAction::TogglePlay));
-        assert_eq!(click_action(Button, true), None);
-        assert_eq!(click_action(Message, false), None);
+        use VideoAction::{Fullscreen, TogglePlay};
+        let docked = ClickState {
+            fullscreen: false,
+            started: false,
+            sequence: 1,
+        };
+        assert_eq!(click_action(Surface, docked), Some(Fullscreen));
+        let full = ClickState {
+            fullscreen: true,
+            ..docked
+        };
+        assert_eq!(click_action(Surface, full), Some(TogglePlay));
+        let started = ClickState {
+            started: true,
+            ..docked
+        };
+        assert_eq!(click_action(Surface, started), Some(TogglePlay), "#2194");
+        for sequence in [2, 3] {
+            let later = ClickState { sequence, ..docked };
+            assert_eq!(click_action(Surface, later), Some(TogglePlay));
+        }
+        let unnumbered = ClickState {
+            sequence: 0,
+            ..docked
+        };
+        assert_eq!(click_action(Surface, unnumbered), Some(Fullscreen));
+        for state in [docked, full, started] {
+            assert_eq!(click_action(Button, state), None);
+            assert_eq!(click_action(Message, state), None);
+        }
         assert_eq!(
-            double_click_action(Surface, true),
-            Some(VideoAction::Fullscreen)
+            double_click_action(Surface, Some(TogglePlay)),
+            Some(Fullscreen)
         );
-        assert_eq!(double_click_action(Surface, false), None);
-        assert_eq!(double_click_action(Message, true), None);
+        assert_eq!(double_click_action(Surface, Some(Fullscreen)), None);
+        assert_eq!(double_click_action(Surface, None), None);
+        assert_eq!(double_click_action(Button, Some(TogglePlay)), None);
+        assert_eq!(double_click_action(Message, Some(TogglePlay)), None);
     }
 
     #[test]

@@ -232,8 +232,12 @@ pub struct VideoPlayer {
     popup_fade: Option<vp::Fade>,
     popup_level: f32,
     drag: Option<Drag>,
-    /// Whether the current click sequence began in fullscreen (#2010).
-    fullscreen_at_first_click: bool,
+    /// What the current click sequence's first click did: a double click's
+    /// first click may itself have entered fullscreen (#2010, #2194).
+    first_click: Option<VideoAction>,
+    /// Playback has begun at least once: from then on a docked click plays
+    /// and pauses (#2194).
+    started: bool,
     save_error: Option<String>,
     probe_cancel: CancelOnDrop,
     probe_task: Option<Task<()>>,
@@ -296,7 +300,8 @@ impl VideoPlayer {
             popup_fade: None,
             popup_level: 0.0,
             drag: None,
-            fullscreen_at_first_click: false,
+            first_click: None,
+            started: false,
             save_error: None,
             probe_cancel: CancelOnDrop(Arc::default()),
             probe_task: None,
@@ -685,6 +690,7 @@ impl VideoPlayer {
     fn with_playback(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Playback)) {
         if let Status::Playing(playback) = &mut self.status {
             f(playback);
+            self.started |= playback.is_playing();
             self.advance(cx);
         }
     }
@@ -874,16 +880,20 @@ impl VideoPlayer {
 
     fn stage_click(&mut self, e: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         let count = e.click_count();
+        let state = vp::ClickState {
+            fullscreen: self.fullscreen,
+            started: self.started,
+            sequence: count,
+        };
+        let action = vp::click_action(ClickTarget::Surface, state);
         if count <= 1 {
-            self.fullscreen_at_first_click = self.fullscreen;
+            self.first_click = action;
         }
-        if let Some(action) = vp::click_action(ClickTarget::Surface, self.fullscreen) {
+        if let Some(action) = action {
             self.perform(action, cx);
         }
         if count == 2 {
-            if let Some(action) =
-                vp::double_click_action(ClickTarget::Surface, self.fullscreen_at_first_click)
-            {
+            if let Some(action) = vp::double_click_action(ClickTarget::Surface, self.first_click) {
                 self.perform(action, cx);
             }
         }

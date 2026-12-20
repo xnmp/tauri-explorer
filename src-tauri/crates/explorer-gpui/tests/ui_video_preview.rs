@@ -707,12 +707,14 @@ fn the_volume_popup_fades_in_and_out_over_120ms(cx: &mut TestAppContext) {
     assert!(!exists(cx, &fx, "video-volume-popup"));
 }
 
-// ── Click and fullscreen (#1926, #2010) ──────────────────────────────────
+// ── Click and fullscreen (#1926, #2010, #2194) ───────────────────────────
 
-/// Docked, a click on the picture enters fullscreen without playing; in
-/// fullscreen a click plays and pauses; a double click there leaves
-/// fullscreen with playback as it was. Docked, a double click stays in
-/// fullscreen. F and the button toggle; Escape leaves.
+/// Docked, a click on a picture that has not played enters fullscreen
+/// without playing; in fullscreen a click plays and pauses; a double click
+/// there leaves fullscreen with playback as it was. Once it has played, a
+/// docked click plays and pauses (#2194), and a docked double click enters
+/// fullscreen with playback as it was. F and the button toggle; Escape
+/// leaves.
 #[gpui_kit::test]
 fn clicks_enter_fullscreen_and_toggle_play_and_a_double_click_leaves(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -728,13 +730,17 @@ fn clicks_enter_fullscreen_and_toggle_play_and_a_double_click_leaves(cx: &mut Te
     double_click(cx, &fx, "video-stage");
     assert!(!fullscreen(cx, &fx), "a fullscreen double click leaves");
     assert!(!playing(cx, &fx), "its two clicks cancel out");
+    click(cx, &fx, "video-stage");
+    assert!(!fullscreen(cx, &fx), "a started video stays docked");
+    assert!(playing(cx, &fx), "and a docked click plays it");
+    click(cx, &fx, "video-stage");
+    assert!(!playing(cx, &fx), "and pauses it");
     double_click(cx, &fx, "video-stage");
     assert!(
         fullscreen(cx, &fx),
-        "a docked double click stays fullscreen"
+        "a docked double click on a started video enters fullscreen"
     );
-    assert!(playing(cx, &fx), "its second click, in fullscreen, played");
-    keys(cx, &fx, "k");
+    assert!(!playing(cx, &fx), "its two clicks cancel out");
     keys(cx, &fx, "escape");
     assert!(!fullscreen(cx, &fx));
     click(cx, &fx, "video-fullscreen");

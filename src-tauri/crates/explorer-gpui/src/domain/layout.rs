@@ -3177,11 +3177,45 @@ mod tests {
             material: Some(Material::Vibrancy),
             ..CTX
         };
-        // `soft-cards.css`: `:root[data-native-backdrop] [data-region="app"]
-        // { background: transparent }` outranks `+page.svelte`'s fill.
-        assert_eq!(tokens("soft-cards", "dark", vib).app.color.3, 0);
-        // Hairline Ledger's `:root [data-region="app"]` does not.
-        assert!(tokens("hairline-ledger", "dark", vib).app.color.3 > 0);
+        // `flat-layout-translucency.spec.ts` (#2224, #2225): under a
+        // material the flat layouts' panes and sidebar hide the material's
+        // surface coverage (0.82), counting the window body under them;
+        // Soft Cards' gap is the window tint, less than its cards; on an
+        // opaque window every surface stays opaque.
+        let a = |c: Rgba| c.3 as f32 / 255.0;
+        let hide = |app: Rgba, surface: Rgba| 1.0 - (1.0 - a(app)) * (1.0 - a(surface));
+        for id in ["soft-cards", "hairline-ledger"] {
+            for theme in ["dark", "light"] {
+                let t = tokens(id, theme, vib);
+                for (part, fill) in [("pane", t.panes.fill), ("sidebar", t.sidebar.fill)] {
+                    let shown = hide(t.app.color, fill);
+                    assert!(
+                        (0.79..0.85).contains(&shown),
+                        "{id} {theme} {part}: {shown} ({:?} over {:?})",
+                        fill,
+                        t.app.color
+                    );
+                }
+                if id == "soft-cards" {
+                    let gap = a(t.app.color);
+                    assert!(
+                        gap > 0.1 && gap < hide(t.app.color, t.panes.fill) - 0.05,
+                        "{theme} gap {gap}"
+                    );
+                } else {
+                    assert_eq!(
+                        t.app.color.3, 0,
+                        "the Ledger's body paints nothing ({theme})"
+                    );
+                }
+                let opaque = tokens(id, theme, CTX);
+                assert_eq!(
+                    (opaque.panes.fill.3, opaque.sidebar.fill.3),
+                    (255, 255),
+                    "{id} {theme} opaque"
+                );
+            }
+        }
         // `window-surfaces.css`: under a material the column header is the
         // pane's surface (`--column-header-surface: transparent`).
         // `ScmPanel.svelte:58`: `background: var(--scm-panel-surface,

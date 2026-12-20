@@ -326,9 +326,46 @@ pub fn normalise(selector: &str) -> String {
         .replace(" >", ">")
 }
 
-/// Splits a selector list at top-level commas (not inside `:is(a, b)`).
+/// Splits a selector list at top-level commas (not inside `:is(a, b)`),
+/// each standalone `:is()` expanded (`expand_is`).
 fn selector_list(list: &str) -> Vec<String> {
-    args(list).into_iter().map(str::to_string).collect()
+    args(list).into_iter().flat_map(expand_is).collect()
+}
+
+/// `X :is(a, b) Y` is `X a Y, X b Y`: an `:is()` that is a whole compound
+/// becomes one selector per alternative, so each reaches its own target
+/// at its own specificity. One attached to a compound (`.tab:is(.a, .b)`)
+/// stays as written.
+fn expand_is(selector: &str) -> Vec<String> {
+    let whole = |s: &str| vec![s.to_string()];
+    let Some(at) = selector.find(":is(") else {
+        return whole(selector);
+    };
+    let boundary = |c: char| c.is_whitespace() || c == '>';
+    if !selector[..at].chars().last().is_none_or(boundary) {
+        return whole(selector);
+    }
+    let open = at + ":is".len();
+    let mut depth = 0;
+    let close = selector[open..].char_indices().find_map(|(i, c)| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        (depth == 0).then_some(open + i)
+    });
+    let Some(close) = close else {
+        return whole(selector);
+    };
+    let (head, tail) = (&selector[..at], &selector[close + 1..]);
+    if !tail.chars().next().is_none_or(boundary) {
+        return whole(selector);
+    }
+    args(&selector[open + 1..close])
+        .into_iter()
+        .flat_map(|alt| expand_is(&format!("{head}{alt}{tail}")))
+        .collect()
 }
 
 /// Parses one stylesheet's rules, `@media` and `@supports` blocks included
@@ -836,6 +873,46 @@ mod tests {
         assert_eq!(
             c.get(&Env::new(1.0), "[data-region=\"tab\"]:is(.a, .b)", "color"),
             Some("red")
+        );
+    }
+
+    /// `X :is(a, b)` is `X a, X b` (Hairline Ledger's material rule,
+    /// #2224): a standalone `:is()` reaches each alternative's target, at
+    /// that alternative's specificity. One attached to a compound stays as
+    /// written.
+    #[test]
+    fn a_standalone_is_reaches_each_alternative() {
+        let c = Cascade::new([parse(
+            ":root[data-material] :is([data-region=\"app\"], [data-region=\"toolbar\"]) { background: transparent; }
+            :root [data-region=\"app\"] { background: red; }
+            [data-region=\"x\"] :is(.a, .b) > [data-region=\"y\"] { color: blue; }",
+        )]);
+        let material = Env::new(1.0).with("data-material", "acrylic");
+        for target in ["[data-region=\"app\"]", "[data-region=\"toolbar\"]"] {
+            assert_eq!(
+                c.get(&material, target, "background"),
+                Some("transparent"),
+                "{target}"
+            );
+        }
+        assert_eq!(
+            c.get(&Env::new(1.0), "[data-region=\"app\"]", "background"),
+            Some("red"),
+            "only under a material"
+        );
+        assert_eq!(
+            c.get(
+                &Env::new(1.0),
+                "[data-region=\"x\"] .b>[data-region=\"y\"]",
+                "color"
+            ),
+            Some("blue"),
+            "inside a selector too"
+        );
+        assert_eq!(
+            specificity(":root[data-material] [data-region=\"app\"]"),
+            300,
+            "each alternative's own specificity"
         );
     }
 

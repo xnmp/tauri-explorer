@@ -35,12 +35,12 @@ use crate::domain::commands::{display_shortcut, CommandId};
 use crate::domain::git_avatar::AvatarKey;
 use crate::domain::git_graph::{
     auto_graph_width, avatar_fallback, detached_head_indicator, format_graph_date_locale,
-    group_ref_chips, minimum_graph_table_width, palette_color, pitched_row_height,
+    group_ref_chips, lane_centre_x, minimum_graph_table_width, palette_color, pitched_row_height,
     row_text_opacity, row_trace_state, segment_style, stretched_edge, vertex_marks, BranchStatus,
     GraphColumnWidths, GraphCommit, LineDirection, LineageTrace, MarkFill, OpenPrBase,
     PaletteAction, RefChips, RowGeometry, RowTraceState, Segment, StretchedEdge, Vertex,
-    AUTHOR_COL_RESIZE, COMMIT_COL_WIDTH, DATE_COL_RESIZE, GRAPH_CLIP_LEFT, GRAPH_COL_RESIZE,
-    GRAPH_LANES_EXTRA, GRAPH_ROW_FONT_PX, PARENT_COL_WIDTH, UNCOMMITTED_DASH, UNCOMMITTED_OID,
+    AUTHOR_COL_RESIZE, COMMIT_COL_WIDTH, DATE_COL_RESIZE, GRAPH_COL_RESIZE, GRAPH_LANES_EXTRA,
+    GRAPH_ROW_FONT_PX, PARENT_COL_WIDTH, UNCOMMITTED_DASH, UNCOMMITTED_OID,
 };
 use crate::domain::git_network::{is_cancellation, pull_offer_text};
 use crate::domain::panel_resize::{ResizeKey, ResizeSize};
@@ -3322,10 +3322,8 @@ fn lanes_canvas(
             let lit_edges = trace.as_ref().map(|t| &t.lit_edges);
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 let h = bounds.size.height;
-                let lane_w = tk.px(LANE_WIDTH);
-                let x = |lane: usize| {
-                    bounds.origin.x + tk.px(GRAPH_CLIP_LEFT) + lane_w * lane as f32 + lane_w / 2.
-                };
+                let x =
+                    |lane: usize| bounds.origin.x + px(lane_centre_x(lane, LANE_WIDTH, tk.scale));
                 let mid = bounds.origin.y + h / 2.;
                 // Rows at a fractional pitch differ by a pixel, so a line
                 // between two dots is one curve over their centres' gap,
@@ -3439,10 +3437,8 @@ fn expanded_lanes_canvas(
             let lit_edges = trace.as_ref().map(|t| &t.lit_edges);
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 let extra = f32::from(bounds.size.height);
-                let lane_w = tk.px(LANE_WIDTH);
-                let x = |lane: usize| {
-                    bounds.origin.x + tk.px(GRAPH_CLIP_LEFT) + lane_w * lane as f32 + lane_w / 2.
-                };
+                let x =
+                    |lane: usize| bounds.origin.x + px(lane_centre_x(lane, LANE_WIDTH, tk.scale));
                 // Convert row-local coordinates (where row top = 0, expansion
                 // top = row_h, expansion bottom = row_h + extra) into canvas
                 // coordinates (where expansion top = bounds.origin.y).

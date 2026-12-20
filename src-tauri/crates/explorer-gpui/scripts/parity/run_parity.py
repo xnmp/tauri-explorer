@@ -357,6 +357,8 @@ def run_step(comp: Compositor, step: tuple, scratch: Path, targets: Targets | No
         time.sleep(float(rest[0]))
     elif kind == "pointer":
         comp.ctl("pointer", *[str(x) for x in rest])
+    elif kind == "park":
+        comp.ctl("pointer", "move", str(comp.width - 1), str(comp.height - 1))
     elif kind == "settle":
         wait_stable(comp, scratch, 0.3, float(rest[0]) if rest else 6)
     else:

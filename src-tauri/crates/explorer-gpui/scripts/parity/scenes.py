@@ -17,7 +17,8 @@ A scene is a dict:
 
 Steps: ("key", chord...) through wtype ("ctrl+shift+p", "Return");
 ("type", text); ("wait", s); ("settle", timeout) waits for two identical
-captures; ("pointer", op...) on the scene's one held pointer (`parityctl
+captures; ("park",) moves the pointer back to the bottom-right pixel;
+("pointer", op...) on the scene's one held pointer (`parityctl
 hold`: move X Y, click left|right, dblclick, scroll DY, sleep MS), in output
 pixels, starting from the bottom-right pixel where it is parked; ("click_selected", button)
 and ("click_preview", button) click a target found in a probe capture of the
@@ -71,8 +72,11 @@ def select_clicked(name: str) -> list[tuple]:
     preview docked top or bottom (keyboard focus starts off the list), and
     after a palette view switch to List or Tiles (PIX-2(b)). Not for scenes
     about a keyboard start (`miller-focus`) or where a click on the
-    selected folder acts (caret-less Folder Peek)."""
-    return [("click_selected", "left"), ("wait", 0.8)] + select(name)
+    selected folder acts (caret-less Folder Peek). The pointer is parked
+    again after the click: once type-ahead scrolls the list, the clicked y
+    can fall on a row boundary, and the apps' 1px row offset then hovered
+    different rows (run 8, preview-pdf-bottom)."""
+    return [("click_selected", "left"), ("wait", 0.8), ("park",)] + select(name)
 
 
 def focus_list() -> list[tuple]:

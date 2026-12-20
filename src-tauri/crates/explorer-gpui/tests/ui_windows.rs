@@ -3775,3 +3775,77 @@ fn a_floating_tab_dropped_back_on_its_strip_moves_there(cx: &mut TestAppContext)
     assert_eq!(cx.windows().len(), 1, "no window opened");
     assert!(!cx.update(|cx| cx.has_active_drag()));
 }
+
+/// Carried over another window, the tab shows one ghost: the platform's
+/// drag icon, which that window does not draw again under it (AUD-5, as
+/// over the source window).
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_carried_tab_over_another_window_shows_only_the_platforms_ghost(cx: &mut TestAppContext) {
+    use gpui_kit::{ExternalPaths, FileDropEvent};
+    let fx = fixture(cx);
+    cx.set_start_external_drag_result(fx.handle, true);
+    cx.set_shows_external_drag_image(fx.handle, true);
+    run(cx, fx.handle, CommandId::NewTab);
+    navigate(cx, fx.handle, &fx.ws, &fx.root.join("alpha"));
+    keys(cx, fx.handle, "ctrl-n");
+    let (child, _child_ws) = new_window(cx, &[fx.handle]);
+    settle(cx, child);
+    let outside = point(px(1400.), tab_centre(cx, fx.handle, 1).y);
+    drag_tab(cx, fx.handle, 1, outside);
+    assert!(
+        cx.external_drags(fx.handle)
+            .iter()
+            .any(|p| p.image().is_some()),
+        "the platform shows the tab's ghost"
+    );
+    let over = point(px(300.), px(300.));
+    let mut vcx = gpui_kit::VisualTestContext::from_window(child, cx);
+    vcx.simulate_event(FileDropEvent::Entered {
+        position: over,
+        paths: ExternalPaths(Default::default()),
+    });
+    vcx.simulate_event(FileDropEvent::Pending { position: over });
+    settle(cx, child);
+    assert!(
+        cx.update(|cx| cx.has_active_drag()),
+        "the child holds the drag"
+    );
+    let drawn = cx
+        .update_window(child, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find("tab-drag-ghost").is_some()
+        })
+        .unwrap();
+    assert!(
+        !drawn,
+        "the child draws no second ghost under the platform's"
+    );
+}
+
+/// Another button released while the tab floats (a right click mid-drag)
+/// does not drop it: only the left button's release does.
+#[gpui_kit::test]
+fn another_buttons_release_does_not_drop_a_floating_tab(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent as _, Modifiers, MouseUpEvent};
+    let fx = fixture(cx);
+    run(cx, fx.handle, CommandId::NewTab);
+    navigate(cx, fx.handle, &fx.ws, &fx.root.join("alpha"));
+    let first = tab_centre(cx, fx.handle, 0);
+    let below = point(first.x, first.y + px(200.));
+    drag_tab(cx, fx.handle, 1, below);
+    let up = MouseUpEvent {
+        button: MouseButton::Right,
+        position: below,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    }
+    .to_platform_input();
+    cx.update_window(fx.handle, |_, w, cx| w.dispatch_event(up, cx))
+        .unwrap();
+    settle(cx, fx.handle);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1, "no window opened");
+    assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 2);
+    assert!(cx.update(|cx| cx.has_active_drag()), "the tab still floats");
+}

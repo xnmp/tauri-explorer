@@ -6726,11 +6726,17 @@ impl Window {
                 self.refresh();
             } else if let Some(up) = event.downcast_ref::<MouseUpEvent>() {
                 // If this was a mouse up event, cancel the active drag and redraw
-                // the window. explorer-gpui patch: no listener took it, so its
-                // `on_unclaimed` decides what the release means.
-                let position = up.position;
-                if let Some(unclaimed) = cx.active_drag.take().and_then(|drag| drag.on_unclaimed) {
-                    unclaimed(Some(position), self, cx);
+                // the window. explorer-gpui patch: a drag with `on_unclaimed`
+                // ends only at the left button's release, which no listener
+                // took, so the callback decides what it means.
+                let unclaimed = cx.active_drag.as_ref().is_some_and(|d| d.on_unclaimed.is_some());
+                if !unclaimed {
+                    cx.active_drag = None;
+                } else if up.button == MouseButton::Left
+                    && let Some(callback) =
+                        cx.active_drag.take().and_then(|drag| drag.on_unclaimed)
+                {
+                    callback(Some(up.position), self, cx);
                 }
                 self.refresh();
             }

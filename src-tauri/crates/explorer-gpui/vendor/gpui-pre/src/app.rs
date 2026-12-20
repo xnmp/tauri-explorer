@@ -3274,13 +3274,13 @@ impl App {
     }
 
     /// explorer-gpui patch: whether the drag in flight is an OS drag back
-    /// over its source window that shows our drag image (AUD-5), so the
+    /// over `window` (its source, or any window for an in-app drag) that
+    /// shows our drag image (AUD-5), so the
     /// window does not draw the drag's view under it as well. Without our
     /// image (macOS's system icons, or none drawn) the view stays.
     pub(crate) fn platform_draws_drag(&self, window: WindowId) -> bool {
         self.platform_owned_drag.as_ref().is_some_and(|drag| {
-            drag.source_window == window
-                && drag.image_shown
+            drag.image_shown
                 && matches!(&drag.state, PlatformOwnedDragState::RestoredIn(w) if *w == window)
         })
     }

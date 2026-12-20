@@ -18,12 +18,20 @@ pub async fn get_home_directory() -> Result<String, AppError> {
         .ok_or_else(|| AppError::NotFound("Home directory not found".to_string()))
 }
 
-/// Read a text file's contents with a size limit (default 1MB).
+/// Read a text file's contents with a size limit (default 1MB). With `head`,
+/// a larger file yields its first `max_bytes` cut back to the last whole line
+/// instead of an error, so previews can show the start of a big log or CSV
+/// (#2231).
 #[tauri::command]
-pub async fn read_text_file(path: String, max_bytes: Option<u64>) -> Result<String, AppError> {
+pub async fn read_text_file(
+    path: String,
+    max_bytes: Option<u64>,
+    head: Option<bool>,
+) -> Result<String, AppError> {
     let started_at = std::time::Instant::now();
     let log_path = path.clone();
-    match run_blocking(move || read_text_file_impl(path, max_bytes)).await {
+    let head = head.unwrap_or(false);
+    match run_blocking(move || read_text_file_impl(path, max_bytes, head)).await {
         Ok(content) => {
             log::debug!(
                 "preview read_text_file completed: path={log_path:?}, bytes={}, elapsed={:?}",
@@ -42,7 +50,11 @@ pub async fn read_text_file(path: String, max_bytes: Option<u64>) -> Result<Stri
     }
 }
 
-fn read_text_file_impl(path: String, max_bytes: Option<u64>) -> Result<String, AppError> {
+fn read_text_file_impl(
+    path: String,
+    max_bytes: Option<u64>,
+    head: bool,
+) -> Result<String, AppError> {
     let file_path = crate::wire_path::decode(&path)?.into_owned();
     let limit = max_bytes.unwrap_or(1_048_576);
 
@@ -61,7 +73,7 @@ fn read_text_file_impl(path: String, max_bytes: Option<u64>) -> Result<String, A
         )));
     }
 
-    if metadata.len() > limit {
+    if metadata.len() > limit && !head {
         return Err(AppError::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             format!(
@@ -75,14 +87,18 @@ fn read_text_file_impl(path: String, max_bytes: Option<u64>) -> Result<String, A
     // Read through a limited reader so a file that grows between the size
     // check and the read can't blow past the limit.
     let file = fs::File::open(&file_path)?;
-    let mut content = Vec::with_capacity(metadata.len() as usize);
+    let mut content = Vec::with_capacity(metadata.len().min(limit.saturating_add(1)) as usize);
     file.take(limit.saturating_add(1))
         .read_to_end(&mut content)?;
     if content.len() as u64 > limit {
-        return Err(AppError::Io(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("File too large: exceeds limit of {} bytes", limit),
-        )));
+        if !head {
+            return Err(AppError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("File too large: exceeds limit of {} bytes", limit),
+            )));
+        }
+        content.truncate(limit as usize);
+        content = whole_lines_head(content);
     }
 
     String::from_utf8(content).map_err(|_| {
@@ -91,6 +107,21 @@ fn read_text_file_impl(path: String, max_bytes: Option<u64>) -> Result<String, A
             "File contains invalid UTF-8 (likely binary)",
         ))
     })
+}
+
+/// The cut-off start of a file: drop a UTF-8 sequence split by the cut, then
+/// the partial last line when the head holds a line break. Invalid UTF-8
+/// before the cut stays invalid, so a binary file is still refused.
+fn whole_lines_head(mut content: Vec<u8>) -> Vec<u8> {
+    if let Err(error) = std::str::from_utf8(&content) {
+        if error.error_len().is_none() {
+            content.truncate(error.valid_up_to());
+        }
+    }
+    if let Some(end) = content.iter().rposition(|&byte| byte == b'\n') {
+        content.truncate(end + 1);
+    }
+    content
 }
 
 /// Read an image file and return it as a `data:` URI.
@@ -141,7 +172,7 @@ fn read_image_data_url_impl(path: String, max_bytes: Option<u64>) -> Result<Stri
             path
         )));
     }
-    if metadata.len() > limit {
+    if metadata.len() > limit && !head {
         return Err(AppError::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             format!(
@@ -308,6 +339,45 @@ mod tests {
         assert_eq!(preview.dimensions(), (256, 256));
         assert_eq!(preview.get_pixel(0, 0).0, [0, 0, 0, 0]);
         assert_eq!(preview.get_pixel(16, 16).0, [231, 76, 60, 255]);
+    }
+
+    fn read_text(path: &Path, limit: u64, head: bool) -> Result<String, AppError> {
+        read_text_file_impl(path.to_string_lossy().into_owned(), Some(limit), head)
+    }
+
+    #[test]
+    fn text_over_the_limit_is_refused_without_head() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("big.csv");
+        fs::write(&path, "a,b\n1,2\n3,4\n").unwrap();
+        let error = read_text(&path, 6, false).unwrap_err().to_string();
+        assert!(error.contains("File too large"), "{error}");
+    }
+
+    #[test]
+    fn head_of_a_large_text_file_ends_at_its_last_whole_line() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("big.csv");
+        fs::write(&path, "a,b\n1,2\n3,4\n").unwrap();
+        assert_eq!(read_text(&path, 10, true).unwrap(), "a,b\n1,2\n");
+        // A file within the limit is returned whole, head or not.
+        assert_eq!(read_text(&path, 100, true).unwrap(), "a,b\n1,2\n3,4\n");
+        // One long line has no break to cut back to: keep the bytes read.
+        let line = dir.path().join("line.txt");
+        fs::write(&line, "abcdefghij").unwrap();
+        assert_eq!(read_text(&line, 4, true).unwrap(), "abcd");
+    }
+
+    #[test]
+    fn head_drops_a_character_split_by_the_cut_but_still_refuses_binary() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("accents.txt");
+        // "é" is two bytes; a 3-byte cut splits the second one.
+        fs::write(&path, "éé").unwrap();
+        assert_eq!(read_text(&path, 3, true).unwrap(), "é");
+        let binary = dir.path().join("blob.bin");
+        fs::write(&binary, [0xffu8, 0xfe, b'a', b'\n', b'b', b'c']).unwrap();
+        assert!(read_text(&binary, 4, true).is_err());
     }
 
     #[test]

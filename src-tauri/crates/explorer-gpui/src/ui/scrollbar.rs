@@ -101,6 +101,48 @@ fn overlay(
     vertical: bool,
     tk: &Tokens,
 ) -> impl IntoElement {
+    Overlay {
+        id: id.into(),
+        bar,
+        showing,
+        vertical,
+        tk: *tk,
+    }
+}
+
+/// The bar and its strip, drawn once the layout's corner radius is known:
+/// the track keeps `--layout-radius` clear at both ends, so the thumb
+/// clears a rounded card's corners (`+page.svelte`
+/// `::-webkit-scrollbar-track { margin }`, #2200).
+#[derive(IntoElement)]
+struct Overlay {
+    id: ElementId,
+    bar: Scrollbar,
+    showing: bool,
+    vertical: bool,
+    tk: Tokens,
+}
+
+impl RenderOnce for Overlay {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let margin = self.tk.px(crate::ui::layout::tokens(window, cx).radius);
+        bar_overlay(
+            self.id,
+            self.bar.track_margin(margin),
+            self.showing,
+            self.vertical,
+            &self.tk,
+        )
+    }
+}
+
+fn bar_overlay(
+    id: ElementId,
+    bar: Scrollbar,
+    showing: bool,
+    vertical: bool,
+    tk: &Tokens,
+) -> impl IntoElement {
     let spec = tk.t.scrollbar();
     let gutter = tk.px(spec.gutter);
     let rest = tk.px(spec.rest_width);
@@ -120,7 +162,7 @@ fn overlay(
         }
     });
     div()
-        .id(id.into())
+        .id(id)
         .test_support()
         .absolute()
         .inset_0()

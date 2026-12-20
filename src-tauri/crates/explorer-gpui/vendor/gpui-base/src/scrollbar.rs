@@ -931,6 +931,9 @@ pub struct Scrollbar {
     /// being dragged for some complex interactions for reducing CPU usage.
     max_fps: usize,
     styles: ScrollbarStyles,
+    /// Space kept clear at both ends of the track (CSS
+    /// `::-webkit-scrollbar-track { margin }`).
+    track_margin: Pixels,
 }
 
 impl Scrollbar {
@@ -953,6 +956,7 @@ impl Scrollbar {
             horizontal_viewport_bounds: None,
             use_layout_bounds: false,
             styles: ScrollbarStyles::default(),
+            track_margin: px(0.),
         }
     }
 
@@ -1047,6 +1051,13 @@ impl Scrollbar {
     /// vertical one, on the vertical scrollbar's side.
     pub fn placement(mut self, placement: ScrollbarPlacement) -> Self {
         self.placement = placement;
+        self
+    }
+
+    /// Keeps `margin` clear at both ends of the track, so the thumb never
+    /// runs into a rounded corner of the box it scrolls.
+    pub fn track_margin(mut self, margin: Pixels) -> Self {
+        self.track_margin = margin;
         self
     }
 
@@ -1643,7 +1654,8 @@ impl Element for Scrollbar {
                 origin + margin
             } else {
                 origin
-            };
+            } + self.track_margin;
+            let container_size = (container_size - self.track_margin * 2.).max(px(0.));
             let geometry = ThumbGeometry::new(
                 track_origin,
                 container_size,

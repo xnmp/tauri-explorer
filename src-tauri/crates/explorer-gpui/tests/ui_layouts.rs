@@ -2294,3 +2294,45 @@ fn a_half_pixel_box_snaps_half_up_as_webkit_does(cx: &mut TestAppContext) {
     assert_eq!(f32::from(pill.origin.y), 8.0, "{pill:?}");
     assert_eq!(f32::from(pill.size.height), 42.0, "{pill:?}");
 }
+
+/// `+page.svelte` (#2200): a scrollbar track keeps `--layout-radius` clear
+/// at both ends, so the thumb clears a rounded card's corners; the flush
+/// Default layout keeps the whole length.
+#[gpui_kit::test]
+fn the_scrollbar_thumb_clears_the_layouts_rounded_corners(cx: &mut TestAppContext) {
+    let gap = |cx: &mut TestAppContext, layout: &str| {
+        let fx = fixture_with(cx, 1000., layout, |s| s.view_mode = "details".into());
+        let root = explorer_gpui::domain::wire::canonicalize(fx._dir.path()).unwrap();
+        for i in 0..200 {
+            fs::write(root.join(format!("file-{i:03}.txt")), "x").unwrap();
+        }
+        run(cx, &fx, CommandId::Refresh);
+        let bar = get(cx, &fx, "details-vbar");
+        let (quads, scale) = quads(cx, &fx);
+        let thumb = quads
+            .iter()
+            .map(|q| {
+                (
+                    q.bounds.origin.y.0 / scale,
+                    q.bounds.size,
+                    q.bounds.origin.x.0 / scale,
+                )
+            })
+            .find(|&(_, s, x)| {
+                let (w, h) = (s.width.0 / scale, s.height.0 / scale);
+                w > 1.4
+                    && w < 6.6
+                    && x > f32::from(bar.right()) - 12.0
+                    && h > 10.0
+                    && h < f32::from(bar.size.height) - 1.0
+            })
+            .unwrap_or_else(|| panic!("{layout}: a thumb in {bar:?}"));
+        thumb.0 - f32::from(bar.top())
+    };
+    let (flush, islands) = (gap(cx, DEFAULT_ID), gap(cx, FLOATING_ISLANDS_ID));
+    assert!(flush < 4.0, "Default: the thumb starts {flush}px down");
+    assert!(
+        (islands - flush - 14.0).abs() < 0.6,
+        "Floating Islands: the thumb starts {islands}px down, Default {flush}px"
+    );
+}

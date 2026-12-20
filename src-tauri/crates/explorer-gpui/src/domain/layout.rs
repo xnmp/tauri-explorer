@@ -2337,20 +2337,11 @@ impl LayoutTokens {
         let tab = {
             const SHADE: &str = "[data-region=\"tab-key-shadow\"]";
             let shade = r
-                .value(
-                    &[
-                        "[data-region=\"tab-key-shadow\"] :is(.strip-shade, .surface-pockets)",
-                        "[data-region=\"tab-key-shadow\"] .strip-shade",
-                    ],
-                    "fill",
-                )
+                .value(&["[data-region=\"tab-key-shadow\"] .strip-shade"], "fill")
                 .and_then(|v| r.color_of(&v))
                 .unwrap_or(Rgba(0, 0, 0, 0));
             let edge = r
-                .value(
-                    &["[data-region=\"tab-edge\"] :is(.tab-edge-stroke, .surface-edge-stroke)"],
-                    "stroke",
-                )
+                .value(&["[data-region=\"tab-edge\"] .tab-edge-stroke"], "stroke")
                 .and_then(|v| r.color_of(&v))
                 .unwrap_or(Rgba(0, 0, 0, 0));
             let hidden = |t: &str| r.value(&[t], "display").as_deref() == Some("none");

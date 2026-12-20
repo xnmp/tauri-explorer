@@ -560,7 +560,10 @@ impl GitGraphView {
                             .bg(tk.c(|t| t.hover))
                             .text_size(tk.text_px(13.))
                             .line_height(tk.px(15.))
-                            .when(!can_jump, |d| d.opacity(0.5))
+                            // `.prompt-btn` has no `:disabled` rule and its author
+                            // `color: var(--text-primary)` beats the UA's GrayText, so a
+                            // disabled Jump looks like an enabled one; only clicks stop.
+                            .text_color(tk.c(|t| t.text_primary))
                             .when(can_jump, |d| {
                                 d.cursor_pointer().on_click(cx.listener(
                                     |this, _: &ClickEvent, w, cx| {

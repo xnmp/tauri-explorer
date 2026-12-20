@@ -190,7 +190,53 @@ fn type_text(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
     settle(cx, fx);
 }
 
+/// Scrolls the filter popover's list (the only part of the card that
+/// scrolls) to `id`, as the user's wheel would.
+fn reveal_in_filter_list(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
+    let list = ElementId::from(SharedString::from("graph-filter-list"));
+    let want = id.to_string();
+    for _ in 0..300 {
+        // +1: the row is above the list's top; -1: below its bottom; 0: inside.
+        let dir = cx
+            .update_window(fx.handle, |_, w, _| {
+                let l = w.try_find("graph-filter-list")?.bounds();
+                let e = w.try_find(want.clone())?;
+                Some(if e.bounds().top() < l.top() {
+                    1.
+                } else if e.bounds().bottom() > l.bottom() {
+                    -1.
+                } else {
+                    0.
+                })
+            })
+            .unwrap();
+        let Some(dir) = dir.filter(|d| *d != 0.) else {
+            return;
+        };
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.scroll(
+                list.clone(),
+                gpui_kit::ScrollDelta::Pixels(Point::new(px(0.), px(6. * dir))),
+                cx,
+            )
+        })
+        .unwrap();
+        settle(cx, fx);
+    }
+}
+
 fn click(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
+    const LIST_ROWS: [&str; 6] = [
+        "graph-filter-local",
+        "graph-filter-hide-remote",
+        "graph-filter-all",
+        "graph-filter-author-",
+        "graph-filter-branch-",
+        "graph-filter-only-",
+    ];
+    if LIST_ROWS.iter().any(|p| id.starts_with(p)) {
+        reveal_in_filter_list(cx, fx, id);
+    }
     let id = ElementId::from(SharedString::from(id.to_string()));
     cx.update_window(fx.handle, |_, w, cx| w.click(id, cx))
         .unwrap();
@@ -1305,6 +1351,225 @@ fn the_filter_headings_are_11px_regular(cx: &mut TestAppContext) {
     }
 }
 
+/// `.branch-popover` (`GitGraphBranchFilter.svelte:256-270`): a 240px card at
+/// `left: 6px` under the header's branch glyph, over the graph, which stays
+/// visible to its right (the shell spanned the whole graph and hid it).
+#[gpui_kit::test]
+fn the_filter_popover_is_a_240px_card_anchored_under_the_glyph(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    click(cx, &fx, "graph-filter-toggle");
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        let z = zoom as f32 / 100.;
+        let graph = bounds_of(cx, &fx, "git-graph");
+        let card = bounds_of(cx, &fx, "graph-filter-bar");
+        let glyph = bounds_of(cx, &fx, "graph-filter-toggle");
+        let (cw, cl) = (f32::from(card.size.width), f32::from(card.left()));
+        assert!(
+            (cw - 240. * z).abs() <= 1.,
+            "{zoom}%: width {cw}, CSS 240px"
+        );
+        assert!(
+            (cl - (f32::from(graph.left()) + 6. * z)).abs() <= 1.,
+            "{zoom}%: left {cl} is 6px in from the graph"
+        );
+        assert!(
+            card.left() <= glyph.left() + px(6. * z),
+            "{zoom}%: under the glyph"
+        );
+        assert!(
+            card.top() >= glyph.bottom() - px(1.),
+            "{zoom}%: below the glyph"
+        );
+        assert!(
+            f32::from(card.size.height) <= 320. * z + 1.,
+            "{zoom}%: max-height 320px, got {:?}",
+            card.size.height
+        );
+        // The graph stays visible beside the card: a row reaches past it.
+        let rows_right = cx
+            .update_window(fx.handle, |_, w, _| {
+                common::layout::observed(w, "git-graph")
+                    .into_iter()
+                    .filter(|e| e.id().starts_with("graph-row-"))
+                    .map(|e| px(e.rect.x1))
+                    .fold(px(0.), |a, b| a.max(b))
+            })
+            .unwrap();
+        assert!(
+            rows_right > card.right() + px(100.),
+            "{zoom}%: rows end at {rows_right:?}, past the card's {:?}",
+            card.right()
+        );
+    }
+}
+
+/// The card's sections run FORK POINT (two full-width selects, Jump, caption),
+/// COMMITS (path filter), BRANCHES (search, then the list); the selects and
+/// Jump span the card's content width (`.bf-fork-controls`, 6px padding).
+#[gpui_kit::test]
+fn the_filter_popover_sections_and_selects_follow_the_webview(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    click(cx, &fx, "graph-filter-toggle");
+    let card = bounds_of(cx, &fx, "graph-filter-bar");
+    let heading_y = |cx: &mut TestAppContext, name: &str| {
+        let bar = ElementId::from(SharedString::from("graph-filter-bar"));
+        cx.update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.path().contains(&bar) && t.text() == name)
+                .map(|t| t.bounds().top())
+        })
+        .unwrap()
+        .unwrap_or_else(|| panic!("heading {name}"))
+    };
+    let (fork, commits, branches) = (
+        heading_y(cx, "FORK POINT"),
+        heading_y(cx, "COMMITS"),
+        heading_y(cx, "BRANCHES"),
+    );
+    let first = bounds_of(cx, &fx, "graph-merge-first");
+    let second = bounds_of(cx, &fx, "graph-merge-second");
+    let jump = bounds_of(cx, &fx, "graph-merge-jump");
+    let path = bounds_of(cx, &fx, "graph-path-filter");
+    let search = bounds_of(cx, &fx, "graph-branch-search");
+    let local = bounds_of(cx, &fx, "graph-filter-local");
+    let order = [
+        fork,
+        first.top(),
+        second.top(),
+        jump.top(),
+        commits,
+        path.top(),
+        branches,
+        search.top(),
+        local.top(),
+    ];
+    assert!(
+        order.windows(2).all(|p| p[0] < p[1]),
+        "section order {order:?}"
+    );
+    // Content width: 240 - 2 border - 12 padding, in design px.
+    let want = f32::from(card.size.width) * (226. / 240.);
+    for (name, b) in [("first", first), ("second", second), ("jump", jump)] {
+        assert!(
+            (f32::from(b.size.width) - want).abs() <= 1.5,
+            "{name} spans the content width: {:?} vs {want}",
+            b.size.width
+        );
+        assert!(
+            (f32::from(b.left() - card.left()) - 7. * f32::from(card.size.width) / 240.).abs()
+                <= 1.5,
+            "{name} starts at the 6px padding"
+        );
+    }
+}
+
+/// `autofocus` on `.bf-search`: opening the popover puts the caret in the
+/// branch filter, so typing narrows the branch list and leaves the path
+/// filter alone (the shell focused the path filter).
+#[gpui_kit::test]
+fn opening_the_filter_popover_focuses_the_branch_search(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    click(cx, &fx, "graph-filter-toggle");
+    type_text(cx, &fx, "feat");
+    assert!(exists(cx, &fx, "graph-filter-branch-feature"));
+    assert!(
+        !exists(cx, &fx, "graph-filter-branch-main"),
+        "typed into the branch search"
+    );
+    let g = graph(cx, &fx);
+    assert_eq!(g.read_with(cx, |g, _| g.file_filter().to_string()), "");
+}
+
+/// `.menu-backdrop` (`GitGraphBranchFilter.svelte:90-96`): a press anywhere
+/// outside the card closes it and does not reach what is under it.
+#[gpui_kit::test]
+fn a_click_outside_the_filter_popover_closes_it(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    let before = selected(cx, &fx);
+    click(cx, &fx, "graph-filter-toggle");
+    assert!(exists(cx, &fx, "graph-filter-bar"));
+    click(cx, &fx, &row(&o.second));
+    assert!(!exists(cx, &fx, "graph-filter-bar"), "closed");
+    assert_eq!(
+        selected(cx, &fx),
+        before,
+        "the press did not select the row"
+    );
+}
+
+/// The selects' first option, "First branch\u{2026}" / "Second branch\u{2026}"
+/// (value ""), clears the choice; Jump needs both set and different.
+#[gpui_kit::test]
+fn the_empty_select_option_clears_the_choice_and_disables_jump(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    click(cx, &fx, "graph-filter-toggle");
+    click(cx, &fx, "graph-merge-first");
+    click(cx, &fx, "graph-merge-opt-1-refs/heads/feature");
+    click(cx, &fx, "graph-merge-second");
+    click(cx, &fx, "graph-merge-opt-2-refs/heads/main");
+    assert_eq!(texts_in(cx, &fx, "graph-merge-first"), ["feature"]);
+    click(cx, &fx, "graph-merge-first");
+    click(cx, &fx, "graph-merge-opt-1-");
+    assert_eq!(
+        texts_in(cx, &fx, "graph-merge-first"),
+        ["First branch\u{2026}"],
+        "cleared"
+    );
+    click(cx, &fx, "graph-merge-jump");
+    assert_eq!(
+        texts_in(cx, &fx, "graph-header-message"),
+        ["Message"],
+        "Jump is disabled with a select empty"
+    );
+}
+
+/// Layout invariants: the card's controls and rows sit inside it, never
+/// overlapping, at each zoom.
+#[gpui_kit::test]
+fn the_filter_popover_lays_out_cleanly(cx: &mut TestAppContext) {
+    use common::layout::{assert_clean, collect, Axis, Rect, Role};
+    let (fx, _) = shown(cx);
+    click(cx, &fx, "graph-filter-toggle");
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        let card = bounds_of(cx, &fx, "graph-filter-bar");
+        let surface = cx
+            .update_window(fx.handle, |_, w, _| {
+                collect(
+                    w,
+                    "filter popover",
+                    &["graph-filter-bar"],
+                    Rect::of(card),
+                    Axis::Y,
+                    |id| match id {
+                        "graph-filter-list" => Some(Role::Container),
+                        "graph-merge-first"
+                        | "graph-merge-second"
+                        | "graph-merge-jump"
+                        | "graph-path-filter"
+                        | "graph-branch-search" => Some(Role::Part),
+                        id if id.starts_with("graph-filter-branch-")
+                            || id.starts_with("graph-filter-only-")
+                            || [
+                                "graph-filter-local",
+                                "graph-filter-hide-remote",
+                                "graph-filter-all",
+                            ]
+                            .contains(&id) =>
+                        {
+                            Some(Role::Item)
+                        }
+                        _ => None,
+                    },
+                )
+            })
+            .unwrap();
+        assert_clean(&surface, &format!("{zoom}%"));
+    }
+}
+
 #[gpui_kit::test]
 fn branch_filters_hide_other_lines(cx: &mut TestAppContext) {
     let (fx, o) = shown(cx);
@@ -1348,7 +1613,8 @@ fn local_only_and_hide_remote_only_drop_remote_lines(cx: &mut TestAppContext) {
 fn a_file_path_filter_keeps_only_commits_touching_it(cx: &mut TestAppContext) {
     let (fx, o) = shown(cx);
     click(cx, &fx, "graph-filter-toggle");
-    // The path field takes focus as the bar opens.
+    // The branch search has focus on open (`autofocus`); the path field is clicked.
+    click(cx, &fx, "graph-path-filter");
     type_text(cx, &fx, "f.txt");
     assert_eq!(row_oids(cx, &fx), std::slice::from_ref(&o.feature));
     assert_eq!(texts_in(cx, &fx, "graph-header-message"), ["Path: f.txt"]);
@@ -2761,6 +3027,7 @@ fn merge_base_jump_reveals_fork_point_across_pages_and_cancels_path_debounce_rac
     // Point UI pickers (exercises `branch_ref` -> `refs/heads/` & `refs/remotes/`,
     // R:gg-02) while a file-path filter is active.
     let g = graph(cx, &fx);
+    click(cx, &fx, "graph-path-filter");
     type_text(cx, &fx, "f.txt");
     assert_eq!(row_oids(cx, &fx), std::slice::from_ref(&o.feature));
 

@@ -192,26 +192,34 @@ fn type_text(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
 
 /// Scrolls the filter popover's list (the only part of the card that
 /// scrolls) to `id`, as the user's wheel would.
-fn reveal_in_filter_list(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
+/// Scrolls `graph-filter-list` until the row `id` shows, and returns the
+/// offset of the middle of its visible part. The list takes what the card's
+/// 320px leaves (`.bf-list` shrinks to nothing first), which in the test
+/// font (the fork hint wraps) can be less than a row: then the row's top
+/// is brought to the list's top.
+fn reveal_in_filter_list(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    id: &str,
+) -> Point<gpui_kit::Pixels> {
     let list = ElementId::from(SharedString::from("graph-filter-list"));
     let want = id.to_string();
     for _ in 0..300 {
-        // +1: the row is above the list's top; -1: below its bottom; 0: inside.
-        let dir = cx
+        let (l, e) = cx
             .update_window(fx.handle, |_, w, _| {
-                let l = w.try_find("graph-filter-list")?.bounds();
-                let e = w.try_find(want.clone())?;
-                Some(if e.bounds().top() < l.top() {
-                    1.
-                } else if e.bounds().bottom() > l.bottom() {
-                    -1.
-                } else {
-                    0.
-                })
+                let l = w.try_find("graph-filter-list").expect("the list").bounds();
+                (l, w.try_find(want.clone()).expect("the row").bounds())
             })
             .unwrap();
-        let Some(dir) = dir.filter(|d| *d != 0.) else {
-            return;
+        // +1: the row starts above the list's top; -1: it ends below the
+        // bottom and starts more than a step under the top.
+        let dir = if e.top() < l.top() - px(0.5) {
+            1.
+        } else if e.bottom() > l.bottom() + px(0.5) && e.top() > l.top() + px(6.) {
+            -1.
+        } else {
+            let (top, bottom) = (e.top().max(l.top()), e.bottom().min(l.bottom()));
+            return Point::new(e.size.width / 2., top - e.top() + (bottom - top) / 2.);
         };
         cx.update_window(fx.handle, |_, w, cx| {
             w.scroll(
@@ -223,6 +231,7 @@ fn reveal_in_filter_list(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
         .unwrap();
         settle(cx, fx);
     }
+    panic!("{id} never showed in the filter list")
 }
 
 fn click(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
@@ -234,12 +243,16 @@ fn click(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
         "graph-filter-branch-",
         "graph-filter-only-",
     ];
-    if LIST_ROWS.iter().any(|p| id.starts_with(p)) {
-        reveal_in_filter_list(cx, fx, id);
-    }
+    let at = LIST_ROWS
+        .iter()
+        .any(|p| id.starts_with(p))
+        .then(|| reveal_in_filter_list(cx, fx, id));
     let id = ElementId::from(SharedString::from(id.to_string()));
-    cx.update_window(fx.handle, |_, w, cx| w.click(id, cx))
-        .unwrap();
+    cx.update_window(fx.handle, |_, w, cx| match at {
+        Some(at) => w.click_at(id, at, cx),
+        None => w.click(id, cx),
+    })
+    .unwrap();
     settle(cx, fx);
 }
 
@@ -1461,6 +1474,45 @@ fn the_filter_popover_sections_and_selects_follow_the_webview(cx: &mut TestAppCo
             (f32::from(b.left() - card.left()) - 7. * f32::from(card.size.width) / 240.).abs()
                 <= 1.5,
             "{name} starts at the 6px padding"
+        );
+    }
+    // Vertical rhythm: `.bf-heading` and `.bf-fork-hint` inherit the body's
+    // `line-height: 1.5` (11px: 16.5), Jump is a `<button>` (13px Inter's
+    // `normal` line, 5px padding, 1px border); controls gap and pad 6, a
+    // heading's padding 6/2, the field's margin 6.
+    let z = f32::from(card.size.width) / 240.;
+    let jump_h = explorer_gpui::domain::dialog::webkit_normal_line(13., 1.) + 12.;
+    let hint = bounds_of(cx, &fx, "graph-merge-hint");
+    let lines = (f32::from(hint.size.height) / z / 16.5).round().max(1.);
+    let pitches = [
+        ("Jump's height", f32::from(jump.size.height), jump_h),
+        (
+            "Jump to the hint",
+            f32::from(hint.top() - jump.bottom()),
+            6.,
+        ),
+        ("the hint's line", f32::from(hint.size.height) / lines, 16.5),
+        (
+            "the hint to COMMITS",
+            f32::from(commits - hint.bottom()),
+            6. + 6.,
+        ),
+        (
+            "COMMITS to the path field",
+            f32::from(path.top() - commits),
+            16.5 + 2. + 6.,
+        ),
+        (
+            "BRANCHES to the search",
+            f32::from(search.top() - branches),
+            16.5 + 2. + 6.,
+        ),
+    ];
+    for (name, got, css) in pitches {
+        assert!(
+            (got / z - css).abs() <= 0.75,
+            "{name}: {} design px, CSS {css}",
+            got / z
         );
     }
 }

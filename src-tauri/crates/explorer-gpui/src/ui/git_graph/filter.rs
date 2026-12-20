@@ -310,9 +310,9 @@ impl GitGraphView {
                 .pb(tk.px(2.))
                 // `.bf-heading { font-size: var(--font-size-caption);
                 // letter-spacing: 0.08em }` (11px) in `.branch-popover`'s
-                // weight 400 (TEXT-O2).
+                // weight 400 (TEXT-O2), on the body's `line-height: 1.5`.
                 .text_size(tk.text_px(11.))
-                .line_height(tk.px(13.))
+                .line_height(tk.px(11. * 1.5))
                 .letter_spacing(tk.tracking(0.08, 11.))
                 .text_color(tk.c(|t| t.text_tertiary))
                 .child(text.test_text(text))
@@ -559,7 +559,10 @@ impl GitGraphView {
                             .border_color(tk.c(|t| t.divider))
                             .bg(tk.c(|t| t.hover))
                             .text_size(tk.text_px(13.))
-                            .line_height(tk.px(15.))
+                            // A `<button>`'s `normal` line.
+                            .line_height(
+                                tk.px(crate::domain::dialog::webkit_normal_line(13., tk.scale)),
+                            )
                             // `.prompt-btn` has no `:disabled` rule and its author
                             // `color: var(--text-primary)` beats the UA's GrayText, so a
                             // disabled Jump looks like an enabled one; only clicks stop.
@@ -574,9 +577,12 @@ impl GitGraphView {
                             .child(jump_label.test_text(jump_label)),
                     )
                     .child(
+                        // `.bf-fork-hint`: caption size on the body's 1.5 line.
                         div()
+                            .id("graph-merge-hint")
+                            .test_support()
                             .text_size(tk.text_px(11.))
-                            .line_height(tk.px(13.))
+                            .line_height(tk.px(11. * 1.5))
                             .text_color(tk.c(|t| t.text_secondary))
                             .child("Shows all branches and clears history filters."),
                     )

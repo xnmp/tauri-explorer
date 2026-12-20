@@ -217,9 +217,9 @@ scene("preview-top", "Preview docked top: image",
 scene("preview-bottom-zoom150", "Preview docked bottom, 600px at 150% (#699)", size=PR1_SIZE,
       settings={**PREVIEW, "previewPanePosition": "bottom", "previewPaneHeight": 600, "zoomLevel": 150},
       steps=select_clicked("notes"), final_wait=2.0,
-      notes="The dock yields to a 120px file-list floor; the list stays usable. Open: since run "
-            "2026-12-19-174145 the row-click probe finds no selection bar in the one visible row at 150% "
-            "(both apps honour the floor; the scene captures nothing until the probe or steps change).")
+      notes="The dock yields to a 120px file-list floor; the list stays usable. The dock's ground "
+            "outweighs the list's, so the probe judges the selected row's fill against the ground "
+            "above and below it (`locate._row_fill_beside`; first captured 2026-12-20-144547, 0.938).")
 scene("preview-right-minimum", "Preview docked right at its minimum (160px)",
       settings={**PREVIEW, "previewPaneWidth": 160}, steps=select_clicked("notes"), final_wait=2.0,
       notes="Name, badge and info rows truncate inside the pane; frontmatter keys stack over values.")

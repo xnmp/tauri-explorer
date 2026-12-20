@@ -224,9 +224,21 @@ def _row_fill_beside(img: np.ndarray, x: int, top: int, bottom: int) -> bool:
     strip = np.asarray(img[top:bottom, x + 2:x + 40], dtype=np.int32)
     if strip.size == 0:
         return False
-    dom = np.array(dominant(img))
-    tinted = (np.abs(strip - dom).max(-1) > 4).mean(axis=1) > 0.5
-    return bool(tinted.mean() > 0.6)
+
+    def apart(ground: np.ndarray) -> bool:
+        tinted = (np.abs(strip - ground).max(-1) > 4).mean(axis=1) > 0.5
+        return bool(tinted.mean() > 0.6)
+
+    if apart(np.array(dominant(img))):
+        return True
+    # A dock tinted like the selection can outweigh the list's ground (a
+    # 600px bottom dock at 150% leaves one row, preview-bottom-zoom150):
+    # then the fill must stand apart from the ground just above and below.
+    h = img.shape[0]
+    if top < 4 or bottom + 4 > h:
+        return False
+    beside = [np.asarray(img[y, x + 2:x + 40], dtype=np.int32) for y in (top - 3, bottom + 2)]
+    return all(apart(g) for g in beside)
 
 
 def largest_colourful(img: np.ndarray, x_from: int, min_area: int = 4000) -> tuple[int, int, int, int] | None:

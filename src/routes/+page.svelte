@@ -518,14 +518,16 @@
   }
 
   /* Inset the track by the layout's card radius so the thumb never runs into
-     a rounded corner and looks cut off (#2200). Layouts without rounded
-     cards leave --layout-radius unset: no inset. */
+     a rounded corner and looks cut off (#2200). The extra 20% (2.8px of
+     Floating Islands' 14) covers the thumb's ends, which reach 2px past the
+     idle thumb's once its border has shrunk on hover (#2245). Layouts without
+     rounded cards leave --layout-radius unset: no inset. */
   :global(::-webkit-scrollbar-track:vertical) {
-    margin: var(--layout-radius, 0px) 0;
+    margin: calc(var(--layout-radius, 0px) * 1.2) 0;
   }
 
   :global(::-webkit-scrollbar-track:horizontal) {
-    margin: 0 var(--layout-radius, 0px);
+    margin: 0 calc(var(--layout-radius, 0px) * 1.2);
   }
 
   :global(::-webkit-scrollbar-thumb) {

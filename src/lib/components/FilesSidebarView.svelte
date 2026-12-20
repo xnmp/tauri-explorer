@@ -39,6 +39,10 @@
   const openDrive = createDriveOpener({
     mount: mountDrive, navigate: navigateTo, error: toastStore.error,
     refresh: drivesStore.refresh,
+    progress: (message) => {
+      const id = toastStore.show(message, "progress");
+      return () => toastStore.dismiss(id);
+    },
   });
 
   // The Trash opens in the active pane, not an external file manager (#863).
@@ -452,6 +456,16 @@
     {/if}
   </div>
 
+  {#snippet mountingDetail()}
+    <span class="drive-detail mounting" role="status">
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" class="mount-spinner" aria-hidden="true">
+        <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5" opacity="0.25"/>
+        <path d="M8 2A6 6 0 0 1 14 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      </svg>
+      Mounting…
+    </span>
+  {/snippet}
+
   {#if drivesStore.removable.length > 0}
     <div class="divider"></div>
 
@@ -477,7 +491,9 @@
                 <path d="M4 4V3M6 4V3" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
               </svg>
               <span data-region="sidebar-label" class="drive-name">{drive.name}</span>
-              {#if drive.path === null || drive.detail}
+              {#if openDrive.isMounting(drive)}
+                {@render mountingDetail()}
+              {:else if drive.path === null || drive.detail}
                 <span class="drive-detail">{drive.path === null ? "Not mounted" : drive.detail}</span>
               {/if}
             </button>
@@ -523,7 +539,9 @@
                 </svg>
               {/if}
               <span data-region="sidebar-label" class="drive-name">{drive.name}</span>
-              {#if drive.detail}
+              {#if openDrive.isMounting(drive)}
+                {@render mountingDetail()}
+              {:else if drive.detail}
                 <span class="drive-detail">{drive.detail}</span>
               {/if}
             </button>
@@ -713,6 +731,24 @@
     font-size: 11px;
     color: var(--text-tertiary);
     letter-spacing: var(--letter-spacing-wide);
+  }
+
+  .drive-detail.mounting {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .mount-spinner {
+    animation: mount-spin 0.9s linear infinite;
+  }
+
+  @keyframes mount-spin {
+    to { transform: rotate(360deg); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mount-spinner { animation-duration: 2.5s; }
   }
 
   .folder-item {

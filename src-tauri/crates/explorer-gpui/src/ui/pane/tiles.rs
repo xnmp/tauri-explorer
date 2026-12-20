@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::tile_motion::{GhostTile, TileGhost};
-use super::{entry_icon, git_chip, link_badge, name_color, InlineEdit, PaneView, RowTexts};
+use super::{InlineEdit, PaneView, RowTexts, entry_icon, git_chip, link_badge, name_color};
 use crate::domain::folder_peek::{self, PeekRow};
 use crate::domain::list_flow::GripKey;
 use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
@@ -20,8 +20,8 @@ use crate::domain::tile_grid;
 use crate::domain::tile_label;
 use crate::domain::tile_outline::{self, PanelOutline, Seg};
 use crate::domain::tile_panels::{
-    self, Arrow, BandSide, EntryLocation, PanelBox, PanelSource, TileInput, TileKey, TileModel,
-    PANEL_PAD_NEAR,
+    self, Arrow, BandSide, EntryLocation, PANEL_PAD_NEAR, PanelBox, PanelSource, TileInput,
+    TileKey, TileModel,
 };
 use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
@@ -1336,6 +1336,13 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let name = crate::domain::paths::basename(&spec.path).to_string();
+        // `<FileIcon entry={folder}>`: the folder's own icon (a repo's,
+        // a link's), read from its row.
+        let (is_git, is_symlink) = self
+            .state
+            .position_of(&spec.path)
+            .and_then(|pos| self.state.row(pos))
+            .map_or((false, false), |row| (row.is_git_repo(), row.is_symlink()));
         let count = spec.entries.len();
         let close = spec.path.clone();
         let hover = tk.c(|t| t.pressed);
@@ -1360,7 +1367,7 @@ impl PaneView {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_size(tk.text_px(13.))
-            .child(entry_icon(tk, &name, true, false, false, 16., cx))
+            .child(entry_icon(tk, &name, true, is_git, is_symlink, 16., cx))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(name.clone()))
             .child(div().text_color(tk.c(|t| t.text_secondary)).child(format!(
                 "· {count} {}",

@@ -18,12 +18,12 @@ use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::pane::{PaneEvent, ToastKind};
 use explorer_gpui::ui::workspace::WorkspaceView;
-use gpui_kit::test::TestWindowExt;
 use gpui_kit::InputEvent as _;
+use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    point, px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, SharedString,
-    TestAppContext, WindowBounds, WindowOptions,
+    AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, SharedString,
+    TestAppContext, WindowBounds, WindowOptions, point, px, size,
 };
 use tempfile::TempDir;
 
@@ -949,6 +949,56 @@ fn an_open_tiles_folder_joins_its_panel_in_one_outline(cx: &mut TestAppContext) 
 /// Opens alpha, beta and big (columns 0, 1, 2) in Tiles: alpha takes the
 /// band below the row and beta the band above, so big's panel is stacked
 /// under the row, its ribbon running round alpha's panel.
+/// `TilePanel.svelte`'s label draws its folder's own `FileIcon`: a peeked
+/// git repository shows the repo icon, as its tile does (peek-tiles-stacked,
+/// 2026-12-20: GPUI drew a plain folder for explorer-demo-repo).
+#[gpui_kit::test]
+fn a_stacked_panels_label_draws_its_folders_own_icon(cx: &mut TestAppContext) {
+    // The sprites drawn in `big`'s panel label and in its tile.
+    let art = |cx: &mut TestAppContext, fx: &Fixture| {
+        three_tiles_panels(cx, fx, false);
+        let big = fx.root.join("big");
+        [id("tile-panel-label", &big), id("entry", &big)].map(|el| {
+            let b = bounds(cx, fx, el);
+            cx.update_window(fx.handle, |_, w, _| {
+                let k = w.scale_factor();
+                w.painted_images()
+                    .into_iter()
+                    .filter(|sp| {
+                        let (x, y) = (sp.bounds.origin.x.0 / k, sp.bounds.origin.y.0 / k);
+                        x >= f32::from(b.left()) - 0.5
+                            && x <= f32::from(b.right())
+                            && y >= f32::from(b.top()) - 0.5
+                            && y <= f32::from(b.bottom())
+                    })
+                    .map(|sp| format!("{:?}", sp.tile.tile_id))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap()
+        })
+    };
+    let plain = fixture(cx);
+    let [folder_label, folder_tile] = art(cx, &plain);
+    let repo = fixture_with(cx, |root| {
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(root.join("big"))
+            .status()
+            .unwrap();
+        assert!(init.success(), "git init");
+    });
+    let [repo_label, repo_tile] = art(cx, &repo);
+    assert_ne!(
+        folder_tile, repo_tile,
+        "the fixture's repo tile draws the repo icon"
+    );
+    assert_eq!(repo_label.len(), 1, "one icon in the label: {repo_label:?}");
+    assert_ne!(
+        folder_label, repo_label,
+        "the repo's label draws the repo icon, not a plain folder"
+    );
+}
+
 fn three_tiles_panels(cx: &mut TestAppContext, fx: &Fixture, spring_big: bool) {
     run(cx, fx, CommandId::ViewTiles);
     for name in ["alpha", "beta"] {
@@ -2434,12 +2484,14 @@ fn a_list_spring_card_that_wraps_out_of_view_is_revealed_and_the_way_to_it_stays
         "dropped into the folder"
     );
     assert!(spring_open(cx, &fx).is_empty());
-    assert!(find(
-        cx,
-        &fx,
-        SharedString::from(format!("list-spring-bridge-0-{}", s(&folder)))
-    )
-    .is_none());
+    assert!(
+        find(
+            cx,
+            &fx,
+            SharedString::from(format!("list-spring-bridge-0-{}", s(&folder)))
+        )
+        .is_none()
+    );
 }
 
 /// Review finding: Tiles draws its plain grid and its panel layout with

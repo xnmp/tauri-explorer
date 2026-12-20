@@ -98,6 +98,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `CaretPicker.svelte` — subdirectory dropdown from a breadcrumb separator caret.
 - `Sidebar.svelte` — activity-bar + hosts registered sidebar views.
 - `FilesSidebarView.svelte` — Files sidebar: bookmarks, recent, drives tree.
+- `DriveDetail.svelte` — a sidebar drive row's trailing note, or its "Mounting…" spinner while `state/drive-opening.ts` mounts it (#2232).
 - `RecentCountMenu.svelte` — Recent header context menu choosing the sidebar recent-item count (#1661; choices from `domain/settings-numbers.ts`).
 - `SidebarSectionMenu.svelte` — lazily loaded, shared backdrop/popup shell for sidebar section-header context menus (Bookmarks, Recent).
 - `RecycleBinMenu.svelte` — the sidebar Recycle Bin item's context menu: Empty Recycle Bin… (#2234, `state/trash-location.ts` `emptyTrash`).

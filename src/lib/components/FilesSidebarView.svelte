@@ -29,6 +29,7 @@
   import { getBookmarkDropHint, getEffectiveDragKind } from "$lib/domain/bookmark-drop-feedback";
   import { isExplorerFileTransfer } from "$lib/domain/file-drop";
   import NamedFolderIcon from "./NamedFolderIcon.svelte";
+  import DriveDetail from "./DriveDetail.svelte";
   import RecycleBinMenu from "./RecycleBinMenu.svelte";
 
   const recentDrag = createHtml5FileDrag(() => {}, "link");
@@ -40,6 +41,10 @@
   const openDrive = createDriveOpener({
     mount: mountDrive, navigate: navigateTo, error: toastStore.error,
     refresh: drivesStore.refresh,
+    progress: (message) => {
+      const id = toastStore.show(message, "progress");
+      return () => toastStore.dismiss(id);
+    },
   });
 
   // The Trash opens in the active pane, not an external file manager (#863).
@@ -485,9 +490,7 @@
                 <path d="M4 4V3M6 4V3" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
               </svg>
               <span data-region="sidebar-label" class="drive-name">{drive.name}</span>
-              {#if drive.path === null || drive.detail}
-                <span class="drive-detail">{drive.path === null ? "Not mounted" : drive.detail}</span>
-              {/if}
+              <DriveDetail mounting={openDrive.isMounting(drive)} text={drive.path === null ? "Not mounted" : drive.detail} />
             </button>
           {/each}
         </div>
@@ -531,9 +534,7 @@
                 </svg>
               {/if}
               <span data-region="sidebar-label" class="drive-name">{drive.name}</span>
-              {#if drive.detail}
-                <span class="drive-detail">{drive.detail}</span>
-              {/if}
+              <DriveDetail mounting={openDrive.isMounting(drive)} text={drive.detail} />
             </button>
           {/each}
         </div>
@@ -714,13 +715,6 @@
     white-space: nowrap;
     min-width: 0;
     flex: 1;
-  }
-
-  .drive-detail {
-    flex-shrink: 0;
-    font-size: 11px;
-    color: var(--text-tertiary);
-    letter-spacing: var(--letter-spacing-wide);
   }
 
   .folder-item {

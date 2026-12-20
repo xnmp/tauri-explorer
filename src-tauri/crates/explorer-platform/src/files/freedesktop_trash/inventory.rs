@@ -293,7 +293,11 @@ pub fn scan(source: &Source, inventory: &mut Inventory) {
             continue;
         };
         match read_item(source, &info, &files, &info_file, name) {
-            Ok(item) => inventory.items.push(item),
+            Ok(Some(item)) => inventory.items.push(item),
+            // A record whose file is gone holds nothing to restore or delete
+            // (another tool emptied `files/`, or a payload was removed by
+            // hand); other Freedesktop clients ignore it, and so do we (#2233).
+            Ok(None) => {}
             Err(error) => {
                 unreadable += 1;
                 first_error.get_or_insert(error);
@@ -318,7 +322,7 @@ fn read_item(
     files: &Directory,
     info_file: &OsStr,
     name: OsString,
-) -> Result<Item, String> {
+) -> Result<Option<Item>, String> {
     let mut file = info
         .open_file(info_file)
         .map_err(|error| format!("{}: {error}", info_file.display()))?;
@@ -358,13 +362,16 @@ fn read_item(
             info_file.display()
         ));
     }
-    let payload = version_at(files, &name).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            format!("{} has no matching file in the trash", info_file.display())
-        } else {
-            format!("{}: {error}", std::path::Path::new(&name).display())
+    let payload = match version_at(files, &name) {
+        Ok(payload) => payload,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "{}: {error}",
+                std::path::Path::new(&name).display()
+            ))
         }
-    })?;
+    };
     // Restoration compares the request against the resolved original path.
     let resolved = super::resolved_restore_path(&original).unwrap_or_else(|_| original.clone());
     let display_name = original
@@ -398,7 +405,7 @@ fn read_item(
         metadata_identity: identity(&stat),
         payload_version: payload,
     };
-    Ok(Item {
+    Ok(Some(Item {
         entry,
         native_deletion: None,
         restore: Some(Restorable {
@@ -406,7 +413,7 @@ fn read_item(
             destination: original,
             artifact: Arc::new(artifact),
         }),
-    })
+    }))
 }
 
 #[derive(Debug, PartialEq)]

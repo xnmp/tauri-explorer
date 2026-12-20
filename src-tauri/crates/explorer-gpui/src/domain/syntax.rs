@@ -277,7 +277,10 @@ pub fn highlight(code: &str, lang: Option<&str>) -> Option<Vec<LineTokens>> {
 /// syntect leaves a path call plain and a method call `support.function`
 /// (the built-in colour). A macro (`name!(`) stays a built-in, and only
 /// plain or built-in text is looked at, so strings and comments stay out.
+/// A name not called that the grammar lists with the primitives as a
+/// `type` (`RUST_STD_TYPES`) takes the keyword colour.
 fn rust_calls(line: &str, tokens: LineTokens) -> LineTokens {
+    const RUST_STD_TYPES: [&str; 5] = ["Box", "Option", "Result", "String", "Vec"];
     let mut out: LineTokens = Vec::with_capacity(tokens.len());
     let mut push = |range: Range<usize>, kind: TokenKind| match out.last_mut() {
         Some((last, k)) if *k == kind && last.end == range.start => last.end = range.end,
@@ -305,11 +308,16 @@ fn rust_calls(line: &str, tokens: LineTokens) -> LineTokens {
                 end = range.start + j + d.len_utf8();
                 chars.next();
             }
-            if line[end..].trim_start().starts_with('(') {
-                push(at..start, kind);
-                push(start..end, TokenKind::Title);
-                at = end;
-            }
+            let class = if line[end..].trim_start().starts_with('(') {
+                TokenKind::Title
+            } else if RUST_STD_TYPES.contains(&&line[start..end]) {
+                TokenKind::Keyword
+            } else {
+                continue;
+            };
+            push(at..start, kind);
+            push(start..end, class);
+            at = end;
         }
         push(at..range.end, kind);
     }
@@ -539,6 +547,34 @@ let x = MAX_LEN + 1;",
         assert_eq!(kind(&tokens, "MAX_LEN"), TokenKind::Plain, "{tokens:?}");
         assert_eq!(exact("4"), TokenKind::Literal);
         assert_eq!(exact("x"), TokenKind::Literal);
+    }
+
+    /// preview-code of parity run 2026-12-20-143153: hljs's Rust grammar
+    /// lists `Box`, `Option`, `Result`, `String` and `Vec` with the
+    /// primitives as `type` (the keyword colour); syntect left them plain.
+    /// Other capitalised names (`HashMap`) stay plain, a called one is a
+    /// title, and strings and comments keep their classes.
+    #[test]
+    fn rusts_std_types_take_the_type_class() {
+        let tokens = kinds_of(
+            "let v: Vec<_> = x;\nfn f(o: Option<String>) -> Result<Box<u8>, ()> {}\n\
+             let m = HashMap::new(); let s = String::from(\"Vec\"); // Vec",
+            "rust",
+        );
+        let exact = |text: &str| {
+            tokens
+                .iter()
+                .find(|(t, _)| t == text)
+                .unwrap_or_else(|| panic!("{text} alone in {tokens:?}"))
+                .1
+        };
+        for name in ["Vec", "Option", "String", "Result", "Box"] {
+            assert_eq!(exact(name), TokenKind::Keyword, "{name} in {tokens:?}");
+        }
+        assert_eq!(exact("from"), TokenKind::Title);
+        assert_ne!(kind(&tokens, "HashMap"), TokenKind::Keyword);
+        assert_eq!(kind(&tokens, "\"Vec\""), TokenKind::String);
+        assert_eq!(kind(&tokens, "// Vec"), TokenKind::Comment);
     }
 
     #[test]

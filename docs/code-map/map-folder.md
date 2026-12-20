@@ -1026,6 +1026,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `e2e-tauri/native-qualification/readiness.ts` — the single macOS startup log marker parser used by both the readiness predicate and the report (#696), plus the direct-process readiness wait.
 - `e2e-tauri/native-qualification/attribution.ts` — macOS startup/interactive-evidence report assembly, phase-attribution summaries and half-bounce qualification.
 - `e2e-tauri/native-qualification/startup-progress.ts` — diagnostic summary of streamed `Startup(webview-progress)` lines (last mark, heartbeats after it); never used to qualify readiness (#936).
+- `e2e-tauri/native-qualification/stale-cleanup-sweep.ts` — age- and liveness-based removal of retained `tauri-native-cleanup-*` directories at the start of a native run (#2243).
 - `e2e-tauri/native-qualification/stall-evidence.ts` — bounded macOS capture for a timed-out (`sample-NN-stall/`, profiles live processes) or renderer-loss (`sample-NN-renderer-loss/`, waits for the WebContent crash report) startup sample: `ps`, `sample`/`spindump`, the sample's noise-filtered unified log and new DiagnosticReports (#936, #942).
 - `e2e-tauri/native-qualification/renderer-loss.ts` — pure renderer-loss assessment (none/pending/recovered/failed), the recovered-loss limit, the `MacRendererLossError` message and WebContent crash-report identity (#942).
 - `e2e-tauri/macos-ui-smoke.ts` — standalone Appium Mac2/XCTest pilot: exact bundled binary, unique listing fixture, native accessibility navigation outcome and retained evidence.

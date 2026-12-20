@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { NATIVE_CLEANUP_PREFIX, sweepStaleNativeCleanupDirectories } from "./stale-cleanup-sweep";
 import { addQualificationFailureArtifact, writeQualificationArtifact } from "./artifacts";
 import type {
   NativeProcessRow,
@@ -323,7 +324,7 @@ export function createNativeProcessCleanupHooks(options: {
   complete: () => void;
 } {
   const temporaryRoot = path.resolve(options.temporaryRoot ?? os.tmpdir());
-  const directoryPrefix = "tauri-native-cleanup-";
+  const directoryPrefix = NATIVE_CLEANUP_PREFIX;
   const roots = [
     { stateEnvironmentKey: options.stateEnvironmentKey, temporaryRoot, prefix: directoryPrefix },
     ...(options.additionalFixtureRoots ?? []).map((root, index) => ({
@@ -384,6 +385,8 @@ export function createNativeProcessCleanupHooks(options: {
     },
     prepare: () => {
       if (prepared.length) throw new Error("native fixture roots are already prepared");
+      // Retained directories from earlier runs pile up in the home directory.
+      sweepStaleNativeCleanupDirectories(temporaryRoot);
       try {
         for (const root of roots) {
           const directory = fs.mkdtempSync(path.join(root.temporaryRoot, root.prefix));

@@ -250,4 +250,18 @@ test.describe("Plugin file views (demo plugin)", () => {
     await expect(preview).not.toContainText("Virtual card");
     await expect(page.getByTestId("demo-preview-info")).toHaveCount(0);
   });
+  test("a view unregistered while shown leaves no uncaught error, and returns when registered again", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await setDemoPluginEnabled(page, true);
+    await chooseDemoView(page);
+
+    await setDemoPluginEnabled(page, false);
+    await expect(page.locator(".entry-item").first()).toBeVisible();
+    expect(errors).toEqual([]);
+
+    await setDemoPluginEnabled(page, true);
+    await expect(page.getByTestId("demo-file-view")).toBeVisible();
+    await expect(page.locator(".entry-item")).toHaveCount(0);
+  });
 });

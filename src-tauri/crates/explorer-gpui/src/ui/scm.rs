@@ -40,6 +40,9 @@ use crate::ui::theme::{hsla, Tokens};
 use crate::ui::tooltip::TooltipExt as _;
 
 /// `.commit-message { min-height: 52px; resize: vertical }`.
+/// The history button's glyph (`ScmSection.svelte`'s `history`: a clock).
+pub const HISTORY_ICON: IconName = IconName::Clock;
+
 pub const MESSAGE_MIN_HEIGHT: f32 = 52.0;
 /// `.commit-message { font-size: 13px }`.
 const MESSAGE_TEXT: f32 = 13.0;
@@ -1348,7 +1351,7 @@ impl ScmPanel {
             .h(height)
             .pl(tk.px(depth as f32 * 12. + 4.))
             .pr(tk.px(8.))
-            .rounded(tk.px(4.))
+            .rounded(tk.px(crate::ui::modal::RADIUS_SM))
             .text_size(tk.text_px(12.))
             .text_color(tk.c(|t| t.text_secondary))
             .hover(move |s| s.bg(hover))
@@ -1417,7 +1420,7 @@ impl ScmPanel {
             let el = self.button(
                 history.clone(),
                 "Show history for this file",
-                IconName::Calendar,
+                HISTORY_ICON,
                 false,
                 tk,
             );
@@ -1466,7 +1469,8 @@ impl ScmPanel {
             })
             .flex_none()
             .h(height)
-            .rounded(tk.px(4.))
+            // `.row { border-radius: var(--radius-sm) }`.
+            .rounded(tk.px(crate::ui::modal::RADIUS_SM))
             .text_size(tk.text_px(13.))
             .map(|d| match fill {
                 Some(fill) => d.bg(fill),

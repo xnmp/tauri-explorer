@@ -3,6 +3,8 @@
 //! kinds and old/new line numbers, the view's badge, and each hunk as a
 //! patch `git apply` takes on its own (hunk staging).
 
+use crate::domain::syntax::LineTokens;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineKind {
     Header,
@@ -212,6 +214,25 @@ pub fn visible_indexed(parsed: &ParsedDiff) -> Vec<(usize, &DiffLine)> {
         .iter()
         .enumerate()
         .filter(|(_, l)| !matches!(l.kind, LineKind::Header | LineKind::Meta))
+        .collect()
+}
+
+/// `highlightDiffLine` for every code line of `parsed`, by line index: each
+/// line is tokenised alone, in the language of `path`'s extension (an
+/// unknown one, or a header, hunk or meta line, has no tokens).
+pub fn highlight_lines(parsed: &ParsedDiff, path: &str) -> Vec<LineTokens> {
+    let lang = crate::domain::syntax::language_for_file(path);
+    parsed
+        .lines
+        .iter()
+        .map(|l| match l.kind {
+            LineKind::Add | LineKind::Remove | LineKind::Context => {
+                crate::domain::syntax::highlight(&l.text, lang)
+                    .and_then(|mut t| t.pop())
+                    .unwrap_or_default()
+            }
+            _ => LineTokens::new(),
+        })
         .collect()
 }
 

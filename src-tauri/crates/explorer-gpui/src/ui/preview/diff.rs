@@ -67,6 +67,41 @@ impl PreviewView {
             .unwrap_or_default()
     }
 
+    /// Each visible code line's text with the colours of its drawn runs
+    /// (empty when it is unhighlighted) (tests).
+    pub fn diff_content_colors(&self, dark: bool) -> Vec<(String, Vec<gpui_kit::Hsla>)> {
+        self.diff
+            .parsed
+            .as_ref()
+            .map(|p| {
+                diff::visible_indexed(p)
+                    .into_iter()
+                    .map(|(i, l)| {
+                        let colors = self
+                            .line_highlights(i, dark)
+                            .into_iter()
+                            .filter_map(|(_, s)| s.color)
+                            .collect();
+                        (l.text.clone(), colors)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// `highlightDiffLine`'s runs for line `index`.
+    fn line_highlights(
+        &self,
+        index: usize,
+        dark: bool,
+    ) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+        self.diff
+            .tokens
+            .get(index)
+            .map(|t| crate::ui::markdown::line_highlights(t, dark))
+            .unwrap_or_default()
+    }
+
     fn load_diff(&mut self, generation: u64, target: DiffTarget, cx: &mut Context<Self>) {
         if let Some(oid) = target.commit.clone() {
             let (root, path) = (target.root.clone(), target.path.clone());
@@ -511,7 +546,9 @@ impl PreviewView {
                 .text_color(tk.c(|t| t.text_tertiary))
                 .child(n.map(|n| n.to_string()).unwrap_or_default())
         };
-        let text = line_text(line);
+        // The sign is the sigil's: the content is the code alone.
+        let text = line.text.clone();
+        let highlights = self.line_highlights(index, tk.t.dark);
         let content = match (line.kind, hunk) {
             (LineKind::Hunk, Some(patch)) => {
                 let mut buttons = Vec::new();
@@ -545,22 +582,38 @@ impl PreviewView {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap(tk.px(6.))
+                    .gap_x(tk.px(6.))
+                    .gap_y(tk.px(2.))
                     .child(
                         div()
+                            .flex_1()
                             .min_w_0()
                             .overflow_hidden()
                             .text_ellipsis()
                             .child(text.clone().test_text(text)),
                     )
-                    .child(div().flex().flex_wrap().gap(tk.px(6.)).children(buttons))
+                    // `.hunk-actions { flex: 1 0 100% }`: always its own line.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(tk.px(6.))
+                            .w_full()
+                            .flex_none()
+                            .children(buttons),
+                    )
             }
             _ => div()
                 .flex_1()
                 .min_w_0()
                 .pl(tk.px(4.))
                 .whitespace_nowrap()
-                .child(text.clone().test_text(text)),
+                .child(
+                    StyledText::new(SharedString::from(text.clone()))
+                        .with_highlights(highlights)
+                        .test_text(text),
+                ),
         };
         div()
             .id(("diff-line", index))

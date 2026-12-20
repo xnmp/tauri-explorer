@@ -572,6 +572,9 @@ pub struct DiffTarget {
 pub struct WorkingDiff {
     target: Option<DiffTarget>,
     pub parsed: Option<crate::domain::diff::ParsedDiff>,
+    /// `highlightDiffLine`'s tokens for each of `parsed`'s lines, by index
+    /// (empty for a line that has none: a header, or an unknown language).
+    pub tokens: Vec<crate::domain::syntax::LineTokens>,
     pub error: Option<String>,
     pub loading: bool,
     generation: u64,
@@ -624,7 +627,10 @@ impl WorkingDiff {
         self.loading = false;
         match result {
             Ok(text) => {
-                self.parsed = Some(crate::domain::diff::parse_unified_diff(&text));
+                let parsed = crate::domain::diff::parse_unified_diff(&text);
+                let path = target.as_ref().map_or("", |t| t.path.as_str());
+                self.tokens = crate::domain::diff::highlight_lines(&parsed, path);
+                self.parsed = Some(parsed);
                 self.rendered = target.clone();
                 self.error = None;
             }

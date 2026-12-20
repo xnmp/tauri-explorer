@@ -204,6 +204,21 @@ scene("preview-html", "Preview pane: HTML at Fit", settings=PREVIEW, steps=selec
 scene("preview-code", "Preview pane: code", settings=PREVIEW, steps=select_clicked("word_c"), final_wait=2.0)
 scene("preview-csv", "Preview pane: CSV", settings=PREVIEW, steps=select_clicked("sales"), final_wait=2.0)
 
+# PR1-R1: the Demo plugin's Preview-info section under the host's info, in
+# the right dock, the bottom dock, and the bottom dock at its 240px default.
+DEMO = {"pluginsEnabled": {"demo": True}, "showPreviewInfo": True}
+scene("preview-plugin-info-right", "Preview info with the Demo plugin, right dock",
+      settings={**PREVIEW, **DEMO}, steps=select_clicked("landscape"), final_wait=2.5,
+      notes="PR1-R1: the plugin section at the host inset, in its own scroll region under the picture.")
+scene("preview-plugin-info-bottom", "Preview info with the Demo plugin, bottom dock",
+      settings={**PREVIEW, **DEMO, "previewPanePosition": "bottom", "previewPaneHeight": 480},
+      steps=select_clicked("landscape"), final_wait=2.5,
+      notes="PR1-R1: the section on its own full-width row; the picture right after it.")
+scene("preview-plugin-info-bottom-240", "Preview info with the Demo plugin, bottom dock at 240px",
+      settings={**PREVIEW, **DEMO, "previewPanePosition": "bottom"},
+      steps=select_clicked("landscape"), final_wait=2.5,
+      notes="PR1-R1: a short dock scrolls only the section and keeps a usable picture.")
+
 # Batch PR1 (preview pane and dock): the dock at each edge, a restored tall
 # vertical dock at 150% in a 1280x900 window (#699), the minimum right dock
 # (frontmatter stacks) and Tiles beside an image preview.

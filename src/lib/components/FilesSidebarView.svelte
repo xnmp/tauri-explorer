@@ -29,6 +29,7 @@
   import { getBookmarkDropHint, getEffectiveDragKind } from "$lib/domain/bookmark-drop-feedback";
   import { isExplorerFileTransfer } from "$lib/domain/file-drop";
   import NamedFolderIcon from "./NamedFolderIcon.svelte";
+  import DriveDetail from "./DriveDetail.svelte";
 
   const recentDrag = createHtml5FileDrag(() => {}, "link");
   const sidebarDrag = usesPointerDrag ? useSidebarDrag() : null;
@@ -456,16 +457,6 @@
     {/if}
   </div>
 
-  {#snippet mountingDetail()}
-    <span class="drive-detail mounting" role="status">
-      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" class="mount-spinner" aria-hidden="true">
-        <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5" opacity="0.25"/>
-        <path d="M8 2A6 6 0 0 1 14 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-      </svg>
-      Mounting…
-    </span>
-  {/snippet}
-
   {#if drivesStore.removable.length > 0}
     <div class="divider"></div>
 
@@ -491,11 +482,7 @@
                 <path d="M4 4V3M6 4V3" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
               </svg>
               <span data-region="sidebar-label" class="drive-name">{drive.name}</span>
-              {#if openDrive.isMounting(drive)}
-                {@render mountingDetail()}
-              {:else if drive.path === null || drive.detail}
-                <span class="drive-detail">{drive.path === null ? "Not mounted" : drive.detail}</span>
-              {/if}
+              <DriveDetail mounting={openDrive.isMounting(drive)} text={drive.path === null ? "Not mounted" : drive.detail} />
             </button>
           {/each}
         </div>
@@ -539,11 +526,7 @@
                 </svg>
               {/if}
               <span data-region="sidebar-label" class="drive-name">{drive.name}</span>
-              {#if openDrive.isMounting(drive)}
-                {@render mountingDetail()}
-              {:else if drive.detail}
-                <span class="drive-detail">{drive.detail}</span>
-              {/if}
+              <DriveDetail mounting={openDrive.isMounting(drive)} text={drive.detail} />
             </button>
           {/each}
         </div>
@@ -724,31 +707,6 @@
     white-space: nowrap;
     min-width: 0;
     flex: 1;
-  }
-
-  .drive-detail {
-    flex-shrink: 0;
-    font-size: 11px;
-    color: var(--text-tertiary);
-    letter-spacing: var(--letter-spacing-wide);
-  }
-
-  .drive-detail.mounting {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-
-  .mount-spinner {
-    animation: mount-spin 0.9s linear infinite;
-  }
-
-  @keyframes mount-spin {
-    to { transform: rotate(360deg); }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .mount-spinner { animation-duration: 2.5s; }
   }
 
   .folder-item {

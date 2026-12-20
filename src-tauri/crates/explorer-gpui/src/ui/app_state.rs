@@ -1383,6 +1383,15 @@ impl AppState {
         }
     }
 
+    /// The explorer window `handle` shows, if it is one.
+    pub fn client_of(handle: gpui_kit::AnyWindowHandle, cx: &App) -> Option<u64> {
+        Self::get(cx)
+            .windows
+            .iter()
+            .find(|(_, entry)| entry.handle == handle)
+            .map(|(client, _)| *client)
+    }
+
     /// Returns the window a tab dragged out of `current` lands in at screen
     /// point `(sx, sy)` (`windowAtScreenPos`), skipping hidden/closing
     /// windows: `current` itself whenever it contains the point

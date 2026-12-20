@@ -1712,7 +1712,10 @@ impl X11Client {
         x_window: xproto::Window,
         payload: &gpui::ExternalDragPayload,
     ) -> bool {
-        let gpui::ExternalDragPayload::Files(paths) = payload;
+        // explorer-gpui patch: no in-app drag here; the app keeps it.
+        let gpui::ExternalDragPayload::Files(paths) = payload else {
+            return false;
+        };
         let uri_list = paths.uri_list();
         if uri_list.is_empty() {
             return false;

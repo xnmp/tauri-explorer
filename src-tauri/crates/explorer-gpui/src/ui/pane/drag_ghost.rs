@@ -375,6 +375,49 @@ fn os_image(
     })
 }
 
+/// What a tab pulled off its strip shows outside the window, where the
+/// platform carries it (Wayland): the in-window ghost's chip
+/// (`makeTabGhost`, `tab-strip-dom.ts`) with its title, 12px right of and
+/// below the pointer. `None` when it cannot be drawn.
+pub(crate) fn tab_os_image(title: &str, window: &mut Window, cx: &mut App) -> Option<DragImage> {
+    let tk = Tokens::in_window(window, cx);
+    let scale = tk.scale * window.scale_factor();
+    let family = crate::ui::theme::ui_font_family(cx);
+    let renderer = cx.svg_renderer();
+    let font = SvgTextFont {
+        family: &family,
+        size: 13.0,
+        weight: "400",
+        style: "normal",
+    };
+    let text_w = renderer.measure_text_width(title, &font).unwrap_or(0.0);
+    let (w, h) = ((10.0 + text_w + 12.0).ceil(), 26.0_f32);
+    let escaped = file_icons::xml_escape(title);
+    let family = file_icons::xml_escape(&family);
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{sw}" height="{sh}" viewBox="0 0 {w} {h}"><g opacity="0.92"><rect x="0.5" y="0.5" width="{rw}" height="{rh}" rx="6" {fill} stroke-width="1" {stroke}/><text x="10" y="{mid}" font-family="{family}" font-size="13" dominant-baseline="central" xml:space="preserve" {ink}>{escaped}</text></g></svg>"#,
+        sw = w * scale,
+        sh = h * scale,
+        rw = w - 1.0,
+        rh = h - 1.0,
+        mid = h / 2.0,
+        fill = paint(tk.c(|t| t.card.over(t.background))),
+        stroke = paint(tk.c(|t| t.divider.over(t.background))).replace("fill", "stroke"),
+        ink = paint(tk.c(|t| t.text_primary)),
+    );
+    let parsed = renderer.parse_svg(svg.as_bytes()).ok()?;
+    let device = |v: f32| DevicePixels((v * scale).round().max(1.0) as i32);
+    let image = renderer
+        .render_parsed(&parsed, SvgSize::ExactSize(size(device(w), device(h))))
+        .ok()?;
+    let offset = DevicePixels(-((12.0 * scale).round() as i32));
+    Some(DragImage {
+        size: image.size(0),
+        bgra: Arc::from(image.as_bytes(0)?),
+        hotspot: point(offset, offset),
+    })
+}
+
 /// A picture for the sheet: a PNG data URI, the side it is drawn at inside
 /// its box (design px), and whether it is a cropped, rounded thumbnail.
 struct Art {

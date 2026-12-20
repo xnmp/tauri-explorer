@@ -6384,14 +6384,20 @@ impl Window {
             PlatformInput::FileDrop(file_drop) => match file_drop {
                 FileDropEvent::Entered { position, paths } => {
                     self.mouse_position = position;
-                    let source_window = self.handle.window_id();
-                    if !cx.restore_platform_drag(source_window) && cx.active_drag.is_none() {
+                    let window_id = self.handle.window_id();
+                    // An in-app drag enters with no paths: only its restore
+                    // makes it a drag here (explorer-gpui patch).
+                    if !cx.restore_platform_drag(window_id)
+                        && cx.active_drag.is_none()
+                        && !paths.paths().is_empty()
+                    {
                         cx.active_drag = Some(AnyDrag {
                             value: Arc::new(paths.clone()),
                             view: cx.new(|_| paths).into(),
                             cursor_offset: position,
                             cursor_style: None,
                             external_payload_source: None,
+                            on_unclaimed: None,
                         });
                     }
                     PlatformInput::MouseMove(MouseMoveEvent {
@@ -6426,6 +6432,10 @@ impl Window {
                     PlatformInput::FileDrop(FileDropEvent::Exited)
                 }
                 FileDropEvent::Ended => {
+                    if let Some(unclaimed) = cx.take_unclaimed_platform_drag(self.handle.window_id())
+                    {
+                        unclaimed(None, self, cx);
+                    }
                     cx.end_platform_drag(self.handle.window_id());
                     self.refresh();
                     PlatformInput::FileDrop(FileDropEvent::Ended)
@@ -6514,11 +6524,11 @@ impl Window {
             return;
         };
         // explorer-gpui patch: whether the OS shows the payload's image.
-        let crate::ExternalDragPayload::Files(files) = &payload;
         let image_shown = self.platform_window.can_show_external_drag_image()
-            && files.image().is_some_and(crate::DragImage::is_valid);
+            && payload.image().is_some_and(crate::DragImage::is_valid);
+        let in_app = matches!(payload, crate::ExternalDragPayload::InApp(_));
         if self.platform_window.start_external_drag(&payload)
-            && cx.hand_active_drag_to_platform(self.handle.window_id(), image_shown)
+            && cx.hand_active_drag_to_platform(self.handle.window_id(), image_shown, in_app)
         {
             self.refresh();
         }
@@ -6714,10 +6724,14 @@ impl Window {
                 // If this was a mouse move event, redraw the window so that the
                 // active drag can follow the mouse cursor.
                 self.refresh();
-            } else if event.is::<MouseUpEvent>() {
+            } else if let Some(up) = event.downcast_ref::<MouseUpEvent>() {
                 // If this was a mouse up event, cancel the active drag and redraw
-                // the window.
-                cx.active_drag = None;
+                // the window. explorer-gpui patch: no listener took it, so its
+                // `on_unclaimed` decides what the release means.
+                let position = up.position;
+                if let Some(unclaimed) = cx.active_drag.take().and_then(|drag| drag.on_unclaimed) {
+                    unclaimed(Some(position), self, cx);
+                }
                 self.refresh();
             }
         }

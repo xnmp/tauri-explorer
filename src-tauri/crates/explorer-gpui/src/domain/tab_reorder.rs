@@ -63,6 +63,18 @@ pub fn target_index(slots: &[TabSlot], from: usize, x: f32) -> usize {
     slots.len() - 1
 }
 
+/// Where a tab arriving from another strip lands when dropped at `x`:
+/// before the first tab whose middle lies past `x`, else last.
+pub fn insertion_index(slots: &[TabSlot], x: f32) -> usize {
+    if !x.is_finite() {
+        return slots.len();
+    }
+    slots
+        .iter()
+        .position(|slot| x < slot.left + slot.width / 2.0)
+        .unwrap_or(slots.len())
+}
+
 /// `reorderShifts`: each tab's horizontal displacement while the tab at
 /// `from` is shown at `to`. The tabs it passed close up by its width plus
 /// `gap`; it moves into the room they leave.
@@ -204,6 +216,27 @@ impl TabDrag {
 mod tests {
     use super::*;
     use crate::domain::tab_strip::{layout, TAB_GAP};
+
+    #[test]
+    fn an_arriving_tab_lands_by_the_middles_it_passed() {
+        let slots = [
+            TabSlot {
+                left: 0.,
+                width: 100.,
+            },
+            TabSlot {
+                left: 104.,
+                width: 100.,
+            },
+        ];
+        assert_eq!(insertion_index(&slots, -20.), 0, "before the strip");
+        assert_eq!(insertion_index(&slots, 49.), 0, "first tab's left half");
+        assert_eq!(insertion_index(&slots, 51.), 1, "first tab's right half");
+        assert_eq!(insertion_index(&slots, 160.), 2, "last tab's right half");
+        assert_eq!(insertion_index(&slots, 9e9), 2, "past the end");
+        assert_eq!(insertion_index(&slots, f32::NAN), 2, "malformed");
+        assert_eq!(insertion_index(&[], 10.), 0, "empty strip");
+    }
 
     // Four tabs: an active 120px tab at index 1, the others 60px, 1px gaps.
     fn four() -> Vec<TabSlot> {

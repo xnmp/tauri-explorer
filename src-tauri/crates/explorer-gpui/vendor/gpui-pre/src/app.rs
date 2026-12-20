@@ -871,13 +871,17 @@ struct PlatformOwnedDrag {
     state: PlatformOwnedDragState,
     // explorer-gpui patch: the platform shows the payload's image.
     image_shown: bool,
+    // explorer-gpui patch: an `ExternalDragPayload::InApp` drag, which any
+    // of the app's windows takes back, not only its source.
+    in_app: bool,
 }
 
 enum PlatformOwnedDragState {
     Suspended(AnyDrag),
-    // A source-window drop consumes `active_drag` before AppKit ends the dragging session, so this
-    // marker can outlive the active drag and is cleaned up by `FileDropEvent::Ended`.
-    RestoredInSourceWindow,
+    // A drop consumes `active_drag` before the platform ends the dragging session, so this
+    // marker can outlive the active drag and is cleaned up by `FileDropEvent::Ended`. The window
+    // is the source, or for an in-app drag any of the app's windows (explorer-gpui patch).
+    RestoredIn(WindowId),
 }
 
 /// Contains the state of the full application, and passed as a reference to a variety of callbacks.
@@ -3178,10 +3182,10 @@ impl App {
     pub fn stop_active_drag(&mut self, window: &mut Window) -> bool {
         if self.active_drag.is_some() {
             self.active_drag = None;
-            if self.platform_owned_drag.as_ref().is_some_and(|drag| {
-                drag.source_window == window.window_handle().window_id()
-                    && matches!(&drag.state, PlatformOwnedDragState::RestoredInSourceWindow)
-            }) {
+            let id = window.window_handle().window_id();
+            if self.platform_owned_drag.as_ref().is_some_and(
+                |drag| matches!(&drag.state, PlatformOwnedDragState::RestoredIn(w) if *w == id),
+            ) {
                 self.platform_owned_drag = None;
             }
             window.refresh();
@@ -3191,10 +3195,18 @@ impl App {
         }
     }
 
+    /// explorer-gpui patch: starts `drag` as the app's active drag, as an
+    /// element's `on_drag` does once the pointer travels: for a gesture the
+    /// view tracks itself until it becomes a drag (a tab leaving its strip).
+    pub fn start_drag(&mut self, drag: AnyDrag) {
+        self.active_drag = Some(drag);
+    }
+
     pub(crate) fn hand_active_drag_to_platform(
         &mut self,
         source_window: WindowId,
         image_shown: bool,
+        in_app: bool,
     ) -> bool {
         let Some(drag) = self.active_drag.take() else {
             return false;
@@ -3203,33 +3215,37 @@ impl App {
             source_window,
             state: PlatformOwnedDragState::Suspended(drag),
             image_shown,
+            in_app,
         });
         true
     }
 
-    pub(crate) fn restore_platform_drag(&mut self, source_window: WindowId) -> bool {
+    /// The platform drag comes back over `window`: its source, or any of the
+    /// app's windows for an in-app drag (explorer-gpui patch).
+    pub(crate) fn restore_platform_drag(&mut self, window: WindowId) -> bool {
         let Some(platform_drag) = self
             .platform_owned_drag
             .as_mut()
-            .filter(|drag| drag.source_window == source_window)
+            .filter(|drag| drag.source_window == window || drag.in_app)
         else {
             return false;
         };
         let state = std::mem::replace(
             &mut platform_drag.state,
-            PlatformOwnedDragState::RestoredInSourceWindow,
+            PlatformOwnedDragState::RestoredIn(window),
         );
         let PlatformOwnedDragState::Suspended(drag) = state else {
+            platform_drag.state = state;
             return false;
         };
         self.active_drag = Some(drag);
         true
     }
 
-    pub(crate) fn hand_restored_drag_to_platform(&mut self, source_window: WindowId) -> bool {
+    /// The platform drag leaves `window`, where it was restored.
+    pub(crate) fn hand_restored_drag_to_platform(&mut self, window: WindowId) -> bool {
         let Some(platform_drag) = self.platform_owned_drag.as_mut().filter(|drag| {
-            drag.source_window == source_window
-                && matches!(&drag.state, PlatformOwnedDragState::RestoredInSourceWindow)
+            matches!(&drag.state, PlatformOwnedDragState::RestoredIn(w) if *w == window)
         }) else {
             return false;
         };
@@ -3240,6 +3256,23 @@ impl App {
         true
     }
 
+    /// explorer-gpui patch: the callback of a platform drag from
+    /// `source_window` that ended outside every window of the app (dropped
+    /// elsewhere, or cancelled), taken so it runs once.
+    pub(crate) fn take_unclaimed_platform_drag(
+        &mut self,
+        source_window: WindowId,
+    ) -> Option<UnclaimedDrop> {
+        let drag = self
+            .platform_owned_drag
+            .as_mut()
+            .filter(|drag| drag.source_window == source_window)?;
+        match &mut drag.state {
+            PlatformOwnedDragState::Suspended(drag) => drag.on_unclaimed.take(),
+            PlatformOwnedDragState::RestoredIn(_) => None,
+        }
+    }
+
     /// explorer-gpui patch: whether the drag in flight is an OS drag back
     /// over its source window that shows our drag image (AUD-5), so the
     /// window does not draw the drag's view under it as well. Without our
@@ -3248,7 +3281,7 @@ impl App {
         self.platform_owned_drag.as_ref().is_some_and(|drag| {
             drag.source_window == window
                 && drag.image_shown
-                && matches!(&drag.state, PlatformOwnedDragState::RestoredInSourceWindow)
+                && matches!(&drag.state, PlatformOwnedDragState::RestoredIn(w) if *w == window)
         })
     }
 
@@ -3736,7 +3769,17 @@ pub struct AnyDrag {
     /// Resolves the payload to offer the platform if the drag leaves the window.
     /// Invoked at most once per drag gesture, at promotion time.
     pub external_payload_source: Option<ExternalDragPayloadSource>,
+
+    /// explorer-gpui patch: runs when the drag is released where no drop
+    /// listener takes it: over a window (that window and the pointer there),
+    /// or outside every window once the platform drag ends (the source
+    /// window and no position; it may have been dropped on another app, or
+    /// cancelled).
+    pub on_unclaimed: Option<UnclaimedDrop>,
 }
+
+/// See [`AnyDrag::on_unclaimed`].
+pub type UnclaimedDrop = Box<dyn FnOnce(Option<Point<Pixels>>, &mut Window, &mut App) + 'static>;
 
 /// Lazily resolves the payload handed to the platform when an internal drag is
 /// promoted to a native drag session.

@@ -727,6 +727,28 @@ impl ExternalPaths {
 pub enum ExternalDragPayload {
     /// Real on-disk paths, handed to the platform as an outbound file drag.
     Files(FileDragPaths),
+    /// explorer-gpui patch: a drag only this process's own windows accept
+    /// (a tab moving between windows). It carries no data: the app keeps the
+    /// dragged value, and the window it is dropped on takes it back as its
+    /// active drag. Platforms that cannot offer one refuse it.
+    InApp(InAppDrag),
+}
+
+impl ExternalDragPayload {
+    /// explorer-gpui patch: the picture the platform shows under the pointer.
+    pub fn image(&self) -> Option<&DragImage> {
+        match self {
+            Self::Files(files) => files.image(),
+            Self::InApp(drag) => drag.image.as_ref(),
+        }
+    }
+}
+
+/// explorer-gpui patch: see [`ExternalDragPayload::InApp`].
+#[derive(Debug, Clone, Default, Eq, PartialEq)]
+pub struct InAppDrag {
+    /// The picture under the pointer while the drag is outside every window.
+    pub image: Option<DragImage>,
 }
 
 /// Paths handed to the platform for a native file drag. Directory metadata is

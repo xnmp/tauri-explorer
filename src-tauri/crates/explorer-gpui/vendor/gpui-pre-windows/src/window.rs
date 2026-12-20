@@ -1061,7 +1061,10 @@ impl PlatformWindow for WindowsWindow {
     }
 
     fn start_external_drag(&self, payload: &ExternalDragPayload) -> bool {
-        let ExternalDragPayload::Files(files) = payload;
+        // explorer-gpui patch: no in-app drag here; the app keeps it.
+        let ExternalDragPayload::Files(files) = payload else {
+            return false;
+        };
         if files.entries().is_empty() {
             return false;
         }

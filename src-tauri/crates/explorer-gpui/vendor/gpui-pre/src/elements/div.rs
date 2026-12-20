@@ -3122,6 +3122,7 @@ impl Interactivity {
                                 cursor_offset,
                                 cursor_style: drag_cursor_style,
                                 external_payload_source,
+                                on_unclaimed: None,
                             });
                             pending_mouse_down.take();
                             window.refresh();

@@ -1578,10 +1578,10 @@ fn closing_the_active_tab_publishes_remaining_directory_and_rapid_undo_survives(
 }
 
 /// `new-window-address-selection.spec.ts` ("the actual vertical/desktop tab
-/// tear-off selects the moved path and preserves the other tab"): dragging a
-/// tab past 36 px vertically below the strip detaches it into a new window
-/// with its path selected in a focused address bar, and dragging horizontally
-/// onto the desktop and releasing does the same.
+/// tear-off selects the moved path and preserves the other tab"): a tab
+/// dragged past 36 px below the strip, or out of the window onto the
+/// desktop, floats until released, then becomes a new window with its path
+/// selected in a focused address bar.
 #[cfg(not(target_os = "macos"))]
 #[gpui_kit::test]
 fn vertical_and_desktop_tab_tear_off_gestures_select_moved_path(cx: &mut TestAppContext) {
@@ -1647,14 +1647,22 @@ fn vertical_and_desktop_tab_tear_off_gestures_select_moved_path(cx: &mut TestApp
                 .to_platform_input(),
             );
         }
-        if gesture == "vertical" {
-            // Vertical detach happens during the drag before release.
-            assert_eq!(
-                fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
-                1,
-                "vertical tear-off detached before mouseup"
-            );
-        }
+        // Pulled off its strip, the tab floats as a ghost: no window opens
+        // until the release (Chrome; the maintainer's check 2026-12-20).
+        assert_eq!(
+            fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+            2,
+            "{gesture}: the tab stays until released"
+        );
+        assert_eq!(
+            cx.windows().len(),
+            1,
+            "{gesture}: no window opened mid-drag"
+        );
+        assert!(
+            cx.update(|cx| cx.has_active_drag()),
+            "{gesture}: the tab floats as a drag"
+        );
         dispatch(
             cx,
             MouseUpEvent {
@@ -1764,7 +1772,7 @@ fn last_tab_transfer_closes_source_after_adoption_and_preserves_watchers(cx: &mu
     let main_client = fx.ws.read_with(cx, |ws, _| ws.client_id());
     let moved = cx
         .update_window(source_h, |_, w, cx| {
-            ui::transfer_tab(source_ws.clone(), 0, main_client, w, cx)
+            ui::transfer_tab(source_ws.clone(), 0, main_client, None, w, cx)
         })
         .unwrap();
     assert!(moved, "last-tab transfer succeeded");
@@ -2263,13 +2271,13 @@ fn rejected_tab_transfers_retain_source_and_leave_targets_untouched(cx: &mut Tes
     // 1. Missing target & self-transfer.
     let moved_missing = cx
         .update_window(fx.handle, |_, w, cx| {
-            ui::transfer_tab(fx.ws.clone(), 0, 999_999, w, cx)
+            ui::transfer_tab(fx.ws.clone(), 0, 999_999, None, w, cx)
         })
         .unwrap();
     assert!(!moved_missing);
     let moved_self = cx
         .update_window(fx.handle, |_, w, cx| {
-            ui::transfer_tab(fx.ws.clone(), 0, source_client, w, cx)
+            ui::transfer_tab(fx.ws.clone(), 0, source_client, None, w, cx)
         })
         .unwrap();
     assert!(!moved_self);
@@ -2294,7 +2302,7 @@ fn rejected_tab_transfers_retain_source_and_leave_targets_untouched(cx: &mut Tes
     settle(cx, fx.handle);
     let moved_destroyed = cx
         .update_window(fx.handle, |_, w, cx| {
-            ui::transfer_tab(fx.ws.clone(), 0, destroyed_id, w, cx)
+            ui::transfer_tab(fx.ws.clone(), 0, destroyed_id, None, w, cx)
         })
         .unwrap();
     assert!(!moved_destroyed);
@@ -2316,7 +2324,7 @@ fn rejected_tab_transfers_retain_source_and_leave_targets_untouched(cx: &mut Tes
     cx.update(|cx| AppState::set_window_transfer_state(hidden_id, false, true, cx));
     let moved_hidden = cx
         .update_window(fx.handle, |_, w, cx| {
-            ui::transfer_tab(fx.ws.clone(), 0, hidden_id, w, cx)
+            ui::transfer_tab(fx.ws.clone(), 0, hidden_id, None, w, cx)
         })
         .unwrap();
     assert!(!moved_hidden);
@@ -2353,7 +2361,7 @@ fn rejected_tab_transfers_retain_source_and_leave_targets_untouched(cx: &mut Tes
     );
     let moved_picker = cx
         .update_window(fx.handle, |_, w, cx| {
-            ui::transfer_tab(fx.ws.clone(), 0, picker_id, w, cx)
+            ui::transfer_tab(fx.ws.clone(), 0, picker_id, None, w, cx)
         })
         .unwrap();
     assert!(!moved_picker);
@@ -2375,7 +2383,7 @@ fn rejected_tab_transfers_retain_source_and_leave_targets_untouched(cx: &mut Tes
     cx.update(|cx| AppState::set_window_transfer_state(unready_id, true, false, cx));
     let moved_unready = cx
         .update_window(fx.handle, |_, w, cx| {
-            ui::transfer_tab(fx.ws.clone(), 0, unready_id, w, cx)
+            ui::transfer_tab(fx.ws.clone(), 0, unready_id, None, w, cx)
         })
         .unwrap();
     assert!(!moved_unready);
@@ -2403,7 +2411,7 @@ fn rejected_tab_transfers_retain_source_and_leave_targets_untouched(cx: &mut Tes
     cx.update(|cx| AppState::mark_window_closing(closing_id, cx));
     let moved_closing = cx
         .update_window(fx.handle, |_, w, cx| {
-            ui::transfer_tab(fx.ws.clone(), 0, closing_id, w, cx)
+            ui::transfer_tab(fx.ws.clone(), 0, closing_id, None, w, cx)
         })
         .unwrap();
     assert!(
@@ -3555,4 +3563,215 @@ fn a_zip_made_in_one_window_appears_in_another_on_the_same_folder(cx: &mut TestA
         "the other window lists the archive: {:?}",
         names_in(cx, &other_ws)
     );
+}
+
+/// Presses tab `index` in `handle` and drags it in six steps to `to`
+/// (window pixels), the button held throughout.
+fn drag_tab(cx: &mut TestAppContext, handle: AnyWindowHandle, index: usize, to: Point<Pixels>) {
+    use gpui_kit::{InputEvent as _, Modifiers, MouseDownEvent, MouseMoveEvent};
+    let from = tab_centre(cx, handle, index);
+    let dispatch = |cx: &mut TestAppContext, ev: gpui_kit::PlatformInput| {
+        cx.update_window(handle, |_, w, cx| w.dispatch_event(ev, cx))
+            .unwrap();
+        settle(cx, handle);
+    };
+    let held = |position, pressed_button| MouseMoveEvent {
+        position,
+        pressed_button,
+        modifiers: Modifiers::default(),
+    };
+    dispatch(cx, held(from, None).to_platform_input());
+    dispatch(
+        cx,
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: from,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    for step in 1..=6 {
+        let f = step as f32 / 6.0;
+        let p = point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f);
+        dispatch(cx, held(p, Some(MouseButton::Left)).to_platform_input());
+    }
+}
+
+fn tab_centre(cx: &mut TestAppContext, handle: AnyWindowHandle, index: usize) -> Point<Pixels> {
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.find(("tab", index)).bounds().center()
+    })
+    .unwrap()
+}
+
+fn tab_paths(cx: &mut TestAppContext, ws: &Entity<WorkspaceView>) -> Vec<String> {
+    ws.read_with(cx, |ws, cx| {
+        (0..ws.workspace().tabs().len())
+            .map(|i| {
+                ws.capture_tab(i, cx)
+                    .map(|(saved, _)| saved.active_path().to_string())
+                    .unwrap_or_default()
+            })
+            .collect()
+    })
+}
+
+fn platform_drop(cx: &mut TestAppContext, on: AnyWindowHandle, at: Point<Pixels>) {
+    use gpui_kit::{ExternalPaths, FileDropEvent};
+    let mut vcx = gpui_kit::VisualTestContext::from_window(on, cx);
+    vcx.simulate_event(FileDropEvent::Entered {
+        position: at,
+        paths: ExternalPaths(Default::default()),
+    });
+    vcx.simulate_event(FileDropEvent::Pending { position: at });
+    vcx.simulate_event(FileDropEvent::Submit { position: at });
+    settle(cx, on);
+}
+
+fn platform_drag_ended(cx: &mut TestAppContext, source: AnyWindowHandle) {
+    let ev = gpui_kit::PlatformInput::FileDrop(gpui_kit::FileDropEvent::Ended);
+    cx.update_window(source, |_, w, cx| w.dispatch_event(ev, cx))
+        .unwrap();
+    settle(cx, source);
+}
+
+/// The maintainer's check 2026-12-20 on Hyprland: a tab pulled out of its
+/// window made a window at once, always in the same place, so it could
+/// never reach another window's strip. Now it floats, and where the
+/// platform carries it between windows (Wayland: `InApp`, which only this
+/// process accepts) the window it is dropped on takes it: on its strip
+/// where it was dropped, anywhere else after its tabs (`sendTabToWindow`).
+/// No window opens, and the source keeps its other tab.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_tab_carried_to_another_window_lands_where_it_is_dropped(cx: &mut TestAppContext) {
+    for onto_strip in [true, false] {
+        let fx = fixture(cx);
+        let (alpha, beta) = (fx.root.join("alpha"), fx.root.join("beta"));
+        cx.set_start_external_drag_result(fx.handle, true);
+        run(cx, fx.handle, CommandId::NewTab);
+        navigate(cx, fx.handle, &fx.ws, &alpha);
+        keys(cx, fx.handle, "ctrl-n");
+        let (child, child_ws) = new_window(cx, &[fx.handle]);
+        settle(cx, child);
+        press(cx, child, "escape");
+        navigate(cx, child, &child_ws, &fx.root);
+        run(cx, child, CommandId::NewTab);
+        navigate(cx, child, &child_ws, &beta);
+        let before = tab_paths(cx, &child_ws);
+        assert_eq!(before, [s(&fx.root), s(&beta)]);
+
+        let outside = point(px(1400.), tab_centre(cx, fx.handle, 1).y);
+        drag_tab(cx, fx.handle, 1, outside);
+        let offered = cx.external_drags(fx.handle);
+        assert!(
+            matches!(
+                offered.as_slice(),
+                [gpui_kit::ExternalDragPayload::InApp(_)]
+            ),
+            "the platform carries the tab as an in-app drag: {offered:?}"
+        );
+        assert_eq!(cx.windows().len(), 2, "no window opened mid-drag");
+
+        let first = tab_centre(cx, child, 0);
+        let at = if onto_strip {
+            // The left half of the child's first tab.
+            point(first.x - px(20.), first.y)
+        } else {
+            point(first.x, first.y + px(300.))
+        };
+        platform_drop(cx, child, at);
+        platform_drag_ended(cx, fx.handle);
+        cx.run_until_parked();
+
+        let want: Vec<String> = if onto_strip {
+            vec![s(&alpha), s(&fx.root), s(&beta)]
+        } else {
+            vec![s(&fx.root), s(&beta), s(&alpha)]
+        };
+        assert_eq!(tab_paths(cx, &child_ws), want, "onto strip: {onto_strip}");
+        assert_eq!(
+            tab_paths(cx, &fx.ws),
+            [s(&fx.root)],
+            "the source keeps its other tab"
+        );
+        assert_eq!(cx.windows().len(), 2, "no window opened");
+        assert!(!cx.update(|cx| cx.has_active_drag()));
+        for h in [fx.handle, child] {
+            let _ = cx.update_window(h, |_, w, _| w.remove_window());
+        }
+        drop((fx, child_ws));
+        cx.run_until_parked();
+    }
+}
+
+/// Carried out of every window and dropped there (or cancelled), the tab
+/// becomes a window of its own once the platform ends the drag, with its
+/// path selected; the source keeps its other tab.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_tab_carried_outside_every_window_becomes_a_window_on_release(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    cx.set_start_external_drag_result(fx.handle, true);
+    run(cx, fx.handle, CommandId::NewTab);
+    navigate(cx, fx.handle, &fx.ws, &alpha);
+    let outside = point(px(1400.), tab_centre(cx, fx.handle, 1).y);
+    drag_tab(cx, fx.handle, 1, outside);
+    assert_eq!(cx.windows().len(), 1, "no window before the drag ends");
+    platform_drag_ended(cx, fx.handle);
+    cx.run_until_parked();
+
+    assert_eq!(tab_paths(cx, &fx.ws), [s(&fx.root)]);
+    let (child, child_ws) = new_window(cx, &[fx.handle]);
+    settle(cx, child);
+    assert_eq!(path_of(cx, &child_ws), s(&alpha));
+    let want = s(&alpha);
+    assert_eq!(
+        address(cx, child, &child_ws),
+        Some((want.clone(), 0..want.len(), true)),
+        "the new window selected its moved path"
+    );
+}
+
+/// Pulled off its strip and brought back onto it before the release, the
+/// tab goes where it is dropped, and no window opens.
+#[gpui_kit::test]
+fn a_floating_tab_dropped_back_on_its_strip_moves_there(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent as _, Modifiers, MouseMoveEvent, MouseUpEvent};
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    run(cx, fx.handle, CommandId::NewTab);
+    navigate(cx, fx.handle, &fx.ws, &alpha);
+    let first = tab_centre(cx, fx.handle, 0);
+    let below = point(first.x, first.y + px(200.));
+    drag_tab(cx, fx.handle, 1, below);
+    assert!(cx.update(|cx| cx.has_active_drag()), "the tab floats");
+    let onto = point(first.x - px(20.), first.y);
+    for ev in [
+        MouseMoveEvent {
+            position: onto,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input(),
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: onto,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    ] {
+        cx.update_window(fx.handle, |_, w, cx| w.dispatch_event(ev, cx))
+            .unwrap();
+        settle(cx, fx.handle);
+    }
+    cx.run_until_parked();
+    assert_eq!(tab_paths(cx, &fx.ws), [s(&alpha), s(&fx.root)]);
+    assert_eq!(cx.windows().len(), 1, "no window opened");
+    assert!(!cx.update(|cx| cx.has_active_drag()));
 }

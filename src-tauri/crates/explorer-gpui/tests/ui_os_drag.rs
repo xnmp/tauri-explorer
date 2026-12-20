@@ -139,7 +139,10 @@ fn offered(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Vec<FileDragPath
     cx.update(|_| ());
     cx.external_drags(handle)
         .into_iter()
-        .map(|ExternalDragPayload::Files(files)| files)
+        .filter_map(|payload| match payload {
+            ExternalDragPayload::Files(files) => Some(files),
+            ExternalDragPayload::InApp(_) => None,
+        })
         .collect()
 }
 

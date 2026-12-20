@@ -546,13 +546,15 @@ pub fn open_file_picker(
 /// Transfers `tab_index` from `source` to the explorer window `target_client`
 /// (#2007): the target adopts the tab, then the source removes it. Returns
 /// `true` iff the target adopted it; otherwise `source` keeps the tab
-/// untouched. Admission, adoption and removal run in this one synchronous
+/// untouched. `at` is where it lands in the target's strip (a drop on
+/// it), else after its last tab. Admission, adoption and removal run in this one synchronous
 /// call on the UI thread, so nothing can interleave between them and the
 /// WebView's claim/confirm registry (separate JS contexts) is not needed.
 pub fn transfer_tab(
     source: Entity<WorkspaceView>,
     tab_index: usize,
     target_client: u64,
+    at: Option<usize>,
     source_window: &mut Window,
     cx: &mut App,
 ) -> bool {
@@ -583,7 +585,7 @@ pub fn transfer_tab(
     let adopted = target_handle
         .update(cx, |_, target_window, cx| {
             target_ws.update(cx, |ws, cx| {
-                ws.adopt_tab(saved, peeks, target_window, cx);
+                ws.adopt_tab(saved, peeks, at, target_window, cx);
             });
         })
         .is_ok();

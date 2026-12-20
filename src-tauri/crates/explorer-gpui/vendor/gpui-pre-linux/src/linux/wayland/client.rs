@@ -517,6 +517,12 @@ pub(crate) enum DataSourceKind {
     Drag,
 }
 
+/// explorer-gpui patch: the mime type of an [`ExternalDragPayload::InApp`]
+/// drag, naming this process so another one never accepts it.
+fn in_app_mime_type() -> String {
+    format!("application/x-gpui-in-app-drag-{}", std::process::id())
+}
+
 pub(crate) struct ExternalDrag {
     source: wl_data_source::WlDataSource,
     bytes: Vec<u8>,
@@ -797,20 +803,27 @@ impl WaylandClientStatePtr {
             return false;
         };
 
-        let ExternalDragPayload::Files(paths) = payload;
-        let uri_list = paths.uri_list();
-        if uri_list.is_empty() {
-            return false;
-        }
+        // explorer-gpui patch: an in-app drag offers only a mime type no
+        // other process accepts, and no data.
+        let (mime_type, bytes) = match payload {
+            ExternalDragPayload::Files(paths) => {
+                let uri_list = paths.uri_list();
+                if uri_list.is_empty() {
+                    return false;
+                }
+                (FILE_LIST_MIME_TYPE.to_string(), uri_list.into_bytes())
+            }
+            ExternalDragPayload::InApp(_) => (in_app_mime_type(), Vec::new()),
+        };
 
         let serial = state.serial_tracker.get(SerialKind::MousePress);
         let source =
             data_device_manager.create_data_source(&state.globals.qh, DataSourceKind::Drag);
-        source.offer(FILE_LIST_MIME_TYPE.to_string());
+        source.offer(mime_type);
         // Copy only, as the Tauri app's native handoffs (lesson 29): a
         // target's preferred Move must never take the user's files.
         source.set_actions(DndAction::Copy);
-        let icon = paths
+        let icon = payload
             .image()
             .and_then(|image| DragIcon::new(&state.globals, image, scale));
         data_device.start_drag(
@@ -832,7 +845,7 @@ impl WaylandClientStatePtr {
         }
         state.external_drag = Some(ExternalDrag {
             source,
-            bytes: uri_list.into_bytes(),
+            bytes,
             window,
             icon,
         });
@@ -3035,6 +3048,30 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                         return;
                     };
                     let uri_read_generation = state.drag.begin_uri_read();
+
+                    // explorer-gpui patch: this process's own in-app drag
+                    // (a tab between windows) enters at once with no paths;
+                    // the window takes the app's drag back.
+                    let in_app = in_app_mime_type();
+                    if state.data_offers.iter().any(|offer| {
+                        offer.inner.id() == data_offer.id() && offer.has_mime_type(&in_app)
+                    }) {
+                        data_offer.set_actions(DndAction::Copy, DndAction::Copy);
+                        data_offer.accept(serial, Some(in_app));
+                        let position = Point::new(x.into(), y.into());
+                        let input = state.drag.complete_uri_read(
+                            uri_read_generation,
+                            data_offer,
+                            drag_window,
+                            position,
+                            gpui::ExternalPaths(SmallVec::new()),
+                        );
+                        drop(state);
+                        if let Some((drag_window, input)) = input {
+                            drag_window.handle_input(input);
+                        }
+                        return;
+                    }
 
                     const ACTIONS: DndAction = DndAction::Copy;
                     data_offer.set_actions(ACTIONS, ACTIONS);

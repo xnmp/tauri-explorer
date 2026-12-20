@@ -1343,12 +1343,15 @@ impl WorkspaceView {
         &mut self,
         saved: SavedTab,
         peeks: Vec<ExpandedPaths>,
+        at: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.end_address_edit(window, cx);
         let (root, active, name) = self.materialize_saved_tab(saved, &peeks, true, window, cx);
-        let idx = self.model.tabs().len();
+        let idx = at.map_or(self.model.tabs().len(), |at| {
+            at.min(self.model.tabs().len())
+        });
         self.model.insert_tab_at(idx, root, active);
         self.model.set_tab_name(self.model.active_index(), name);
         self.tabs.clear_reveal();

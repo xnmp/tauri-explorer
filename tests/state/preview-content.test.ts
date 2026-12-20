@@ -7,7 +7,7 @@ vi.mock("$lib/api/archive", () => ({ listArchiveContents: mocks.listArchiveConte
 vi.mock("$lib/api/thumbnails", () => ({ getVideoThumbnailData: mocks.getVideoThumbnailData }));
 vi.mock("$lib/state/preview-image", () => ({ loadPreviewImage: mocks.loadPreviewImage, decodeImage: mocks.decodeImage }));
 vi.mock("$lib/api/frontend-log", () => ({ logFrontendDiagnostic: vi.fn() }));
-import { createPreviewContentLoader, type PreviewContent } from "$lib/state/preview-content";
+import { createPreviewContentLoader, truncationNotice, type PreviewContent } from "$lib/state/preview-content";
 import { renderMarkdown } from "$lib/domain/markdown";
 import type { FrameScheduler } from "$lib/domain/progressive-reveal";
 const file = (name: string, kind: FileEntry["kind"] = "file"): FileEntry => ({ name, path: `/${name}`, kind, size: 12, modified: "today" });
@@ -47,7 +47,7 @@ describe("preview content dispatch and replacement", () => {
     const document = "<!doctype html>\n" + "\n".repeat(220) + "<h1>Last heading</h1>";
     mocks.readTextFile.mockResolvedValue({ ok: true, data: document });
     await s.load(file("page.html"));
-    expect(mocks.readTextFile).toHaveBeenCalledWith("/page.html", 524288);
+    expect(mocks.readTextFile).toHaveBeenCalledWith("/page.html", 524288, { head: false });
     expect(s.content).toEqual({ kind: "html", document });
   });
 
@@ -60,7 +60,7 @@ describe("preview content dispatch and replacement", () => {
     await s.load(file("current.txt"));
     finish({ ok: true, data: "<h1>Obsolete</h1>" });
     await pending;
-    expect(s.content).toEqual({ kind: "text", text: "Current selection", truncatedLines: 0, truncatedLabel: "lines" });
+    expect(s.content).toEqual({ kind: "text", text: "Current selection", truncatedLines: 0, truncatedLabel: "lines", cut: false });
   });
 
   it.each(["LICENSE", "notes.txt", "output.log"])("keeps %s prose literal instead of guessing a code language", async name => {
@@ -68,7 +68,7 @@ describe("preview content dispatch and replacement", () => {
     const text = 'MIT License\nCopyright (c) 2026 <xnmp> & contributors\nPermission is hereby granted, free of charge, to any person.';
     mocks.readTextFile.mockResolvedValue({ ok: true, data: text });
     await s.load(file(name));
-    expect(s.content).toEqual({ kind: "text", text, truncatedLines: 0, truncatedLabel: "lines" });
+    expect(s.content).toEqual({ kind: "text", text, truncatedLines: 0, truncatedLabel: "lines", cut: false });
   });
 
   it("keeps explicit shell syntax highlighting even when the icon category is not code", async () => {
@@ -224,7 +224,7 @@ describe("preview content dispatch and replacement", () => {
     mocks.readTextFile.mockResolvedValueOnce({ ok: true, data: "hello\n".repeat(205) });
     await s.load(file("a.txt"));
     expect(s.content).toMatchObject({ kind: "text", truncatedLabel: "lines", truncatedLines: 206 });
-    expect(mocks.readTextFile).toHaveBeenLastCalledWith("/a.txt", 524288);
+    expect(mocks.readTextFile).toHaveBeenLastCalledWith("/a.txt", 524288, { head: true });
   });
 
   it.each(["a.pdf", "a.mp4"])("loads the lazy viewer for %s with the full file revision", async name => {
@@ -318,7 +318,7 @@ describe("preview content dispatch and replacement", () => {
     const text = "a".repeat(50_000);
     mocks.readTextFile.mockResolvedValueOnce({ ok: true, data: text });
     await s.load(file("a.txt"));
-    expect(s.content).toEqual({ kind: "text", text, truncatedLabel: "lines", truncatedLines: 0 });
+    expect(s.content).toEqual({ kind: "text", text, truncatedLabel: "lines", truncatedLines: 0, cut: false });
   });
 
   it("discards and releases cover art decoded after a newer file revision", async () => {
@@ -446,5 +446,41 @@ describe("Markdown preview navigation (#1418)", () => {
     await settle(frames, s.load(md("old.md")));
     expect(readsOf("/old.md")).toBe(2);
     expect(markdownHtml(s.content)).toBe(renderMarkdown(longDocument("/old.md")));
+  });
+});
+
+describe("large text previews show their start (#2231)", () => {
+  const big = (name: string): FileEntry => ({ ...file(name), size: 744_601 });
+
+  it("reads the head of a CSV over the preview limit and says it is the start", async () => {
+    const s = surface();
+    mocks.readTextFile.mockResolvedValue({ ok: true, data: "a,b\n" + "1,2\n".repeat(300) });
+    await s.load(big("data.csv"));
+    expect(mocks.readTextFile).toHaveBeenCalledWith("/data.csv", 524288, { head: true });
+    expect(s.content).toMatchObject({ kind: "csv", truncatedLines: 300, truncatedLabel: "rows", cut: true });
+    expect(truncationNotice(s.content as never)).toBe("Showing first 200 of more than 300 rows");
+  });
+
+  it("notes a cut file even when its head is under the line limit", async () => {
+    const s = surface();
+    mocks.readTextFile.mockResolvedValue({ ok: true, data: "x".repeat(1000) });
+    await s.load(big("one-line.log"));
+    expect(s.content).toMatchObject({ kind: "text", truncatedLines: 0, cut: true });
+    expect(truncationNotice(s.content as never)).toBe("Showing the first 512 KB of this file");
+  });
+
+  it("keeps a whole small file free of any note", async () => {
+    const s = surface();
+    mocks.readTextFile.mockResolvedValue({ ok: true, data: "short" });
+    await s.load(file("small.txt"));
+    expect(truncationNotice(s.content as never)).toBeNull();
+  });
+
+  it("still refuses an oversized HTML document rather than cutting its structure", async () => {
+    const s = surface();
+    mocks.readTextFile.mockResolvedValue({ ok: false, error: "File too large: 744601 bytes (limit: 524288)" });
+    await s.load(big("page.html"));
+    expect(mocks.readTextFile).toHaveBeenCalledWith("/page.html", 524288, { head: false });
+    expect(s.content).toEqual({ kind: "error", message: "File too large: 744601 bytes (limit: 524288)" });
   });
 });

@@ -3181,8 +3181,11 @@ fn load_more_row(loading: bool, tk: &Tokens) -> AnyElement {
 
 /// A `.ref` chip. `lead` is drawn before the name (the remote-only cloud);
 /// `outline` marks the checked-out branch (`.ref-active { outline: 1px solid
-/// var(--accent) }`): its border takes the colour and a second ring sits
-/// outside it (absolute insets start inside the 1px border, so -2px).
+/// var(--accent) }`): a ring flush outside the chip's own border, which
+/// keeps its colour. Both are literal 1px lines, as WebKit snaps them to
+/// the device grid; absolute insets start inside the border, so the ring's
+/// box is a literal -2px (a zoom-scaled inset rounded to 3 at 140% and
+/// left a gap that read as a double ring).
 fn chip_div(
     id: String,
     text: String,
@@ -3203,7 +3206,7 @@ fn chip_div(
         .rounded(tk.px(8.))
         .border_1()
         .when(style.dashed, |d| d.border_dashed())
-        .border_color(outline.unwrap_or(style.border))
+        .border_color(style.border)
         .bg(style.fill)
         .text_color(style.text)
         .text_size(tk.text_px(11.))
@@ -3214,11 +3217,11 @@ fn chip_div(
                 .id("graph-ref-active-ring")
                 .test_support()
                 .absolute()
-                .top(-tk.px(2.))
-                .bottom(-tk.px(2.))
-                .left(-tk.px(2.))
-                .right(-tk.px(2.))
-                .rounded(tk.px(9.))
+                .top(px(-2.))
+                .bottom(px(-2.))
+                .left(px(-2.))
+                .right(px(-2.))
+                .rounded(tk.px(8.) + px(1.))
                 .border_1()
                 .border_color(ring)
         }))

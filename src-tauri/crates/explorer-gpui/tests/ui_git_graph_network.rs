@@ -632,4 +632,43 @@ fn ref_chips_carry_the_cloud_the_sub_pill_weight_and_the_active_ring(cx: &mut Te
             "the ring is {want}px outside the chip: {ring:?} / {main:?}"
         );
     }
+    // `.ref-active { outline: 1px solid var(--accent) }` sits flush on the
+    // chip's own green border at any zoom: the ring's inset was a scaled,
+    // rounded 2px (3 at 140%), leaving a 1px gap that read as a double ring.
+    cx.update(|cx| {
+        explorer_gpui::ui::app_state::AppState::update_settings(cx, |s| s.zoom_level = 140.)
+    });
+    settle(cx, &fx);
+    let main = bounds(cx, &fx, "graph-ref-branch-main");
+    let ring = bounds(cx, &fx, "graph-ref-active-ring");
+    for got in [
+        main.left() - ring.left(),
+        ring.right() - main.right(),
+        main.top() - ring.top(),
+        ring.bottom() - main.bottom(),
+    ] {
+        assert!(
+            (f32::from(got) - 1.).abs() < 0.6,
+            "140%: the ring is flush outside the chip: {ring:?} / {main:?}"
+        );
+    }
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    let edge = |b: gpui_kit::Bounds<gpui_kit::Pixels>| {
+        let b = common::paint::f32_bounds(b);
+        quads
+            .iter()
+            .find(|q| {
+                (q.bounds.origin.x.0 / scale - b.origin.x).abs() < 0.5
+                    && (q.bounds.origin.y.0 / scale - b.origin.y).abs() < 0.5
+                    && (q.bounds.size.width.0 / scale - b.size.width).abs() < 0.5
+                    && !q.border_color.is_transparent()
+            })
+            .map(|q| q.border_color)
+            .expect("painted outline")
+    };
+    assert_ne!(
+        edge(main),
+        edge(ring),
+        "the chip keeps its own border under the accent ring"
+    );
 }

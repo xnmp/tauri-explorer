@@ -1925,3 +1925,42 @@ fn an_open_dialog_blocks_the_diffs_actions(cx: &mut TestAppContext) {
         "unblocked, it stages"
     );
 }
+
+/// git-lab-scm-diff of parity run 2026-12-19-174145: `.diff-action-btn`
+/// and `.hunk-action` are `<button>`s with `--radius-sm` (8px) corners, and
+/// a `<button>`'s line is `normal` (12px Inter: 15px), not the inherited
+/// one: the toolbar stood 3px taller and pushed the diff down.
+#[gpui_kit::test]
+fn diff_buttons_take_a_buttons_line_and_radius_sm(cx: &mut TestAppContext) {
+    let fx = two_hunks(cx);
+    click(cx, &fx, "scm-row-changes-long.txt");
+    let open = bounds_of(cx, &fx, "diff-open-file");
+    let line = explorer_gpui::domain::dialog::webkit_normal_line(12., 1.);
+    assert!(
+        (f32::from(open.size.height) - (line + 2. * 3. + 2.)).abs() <= 0.5,
+        "Open File {open:?}: a {line}px line, 3px padding and a 1px border"
+    );
+    let hunk = hunk_buttons(cx, &fx, "hunk-stage")[0].clone();
+    let hunk = cx
+        .update_window(fx.handle, |_, w, _| w.try_find(hunk).map(|e| e.bounds()))
+        .unwrap()
+        .expect("a hunk button");
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    for (name, b) in [("Open File", open), ("Stage hunk", hunk)] {
+        let b = common::paint::f32_bounds(b);
+        let edge = quads
+            .iter()
+            .find(|q| {
+                (q.bounds.origin.x.0 / scale - b.origin.x).abs() < 0.5
+                    && (q.bounds.origin.y.0 / scale - b.origin.y).abs() < 0.5
+                    && (q.bounds.size.width.0 / scale - b.size.width).abs() < 0.5
+                    && !q.border_color.is_transparent()
+            })
+            .unwrap_or_else(|| panic!("{name}'s outline is painted"));
+        let radius = edge.corner_radii.top_left.0 / scale;
+        assert!(
+            (radius - 8.).abs() <= 0.25,
+            "{name}: corners {radius}px, CSS --radius-sm 8"
+        );
+    }
+}

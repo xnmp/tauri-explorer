@@ -486,10 +486,11 @@ impl PreviewView {
             .relative()
             .px(tk.px(10.))
             .py(tk.px(3.))
-            .rounded(tk.px(4.))
+            .rounded(tk.px(crate::ui::modal::RADIUS_SM))
             .border_1()
             .border_color(tk.c(|t| t.divider))
             .text_size(tk.text_px(12.))
+            .line_height(tk.px(crate::domain::dialog::webkit_normal_line(12., tk.scale)))
             .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
             .text_color(tk.c(|t| t.text_secondary))
             .cursor_pointer()
@@ -661,7 +662,7 @@ impl PreviewView {
             .relative()
             .px(tk.px(3.))
             .py(tk.px(1.))
-            .rounded(tk.px(4.))
+            .rounded(tk.px(crate::ui::modal::RADIUS_SM))
             .border_1()
             .border_color(tk.c(|t| t.divider))
             .bg(tk.c(|t| t.card.over(t.background)))
@@ -681,11 +682,12 @@ impl PreviewView {
     }
 }
 
-/// `.diff-action-btn` and `.hunk-action` are `<button>`s.
+/// `.diff-action-btn` and `.hunk-action` are `<button>`s with
+/// `--radius-sm` corners.
 fn button_stop(id: SharedString, tk: &Tokens) -> keyed::Stop {
     keyed::Stop {
         id,
-        radius: tk.px(4.),
+        radius: tk.px(crate::ui::modal::RADIUS_SM),
         keys: keyed::Keys::Button,
         click: true,
     }

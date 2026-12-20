@@ -244,3 +244,33 @@ test("Recycle Bin is discoverable through palette and visited Quick Open history
   await page.keyboard.press("Enter");
   await expect(page.locator(".status-path")).toHaveAttribute("title", "trash://");
 });
+
+test("the sidebar's Recycle Bin menu empties the Trash after confirmation (#2234)", async ({ page }) => {
+  await page.goto("/?path=/home/user/Documents");
+  await waitForEntries(page);
+  await trash(page, "/home/user/Documents/notes.md", "/home/user/notes.md");
+  const bin = page.getByRole("button", { name: "Open Recycle Bin" });
+  const emptyItem = page.getByRole("menuitem", { name: "Empty Recycle Bin…" });
+  const dialog = page.getByRole("alertdialog");
+
+  await bin.click({ button: "right" });
+  await emptyItem.click();
+  await expect(dialog).toContainText("permanently deleted");
+  await page.screenshot({ animations: "disabled", path: "screenshots/feat/2234-sidebar-empty-trash/confirm.png" });
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await openTrash(page);
+  await expect(trashRow(page, "notes.md")).toHaveCount(2);
+
+  await bin.click({ button: "right" });
+  await emptyItem.click();
+  await dialog.getByRole("button", { name: /^Delete/ }).click();
+  await expect(page.getByText("The Trash is empty")).toBeVisible();
+  const listed = await mockInvoke(page, "list_trash", {}) as { entries: unknown[] };
+  expect(listed.entries).toHaveLength(0);
+
+  await bin.click({ button: "right" });
+  await emptyItem.click();
+  await expect(page.getByText("The Trash is already empty")).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+});

@@ -2163,6 +2163,24 @@ fn changed_files_overflow_stays_bounded_and_scrolls_to_last_file(cx: &mut TestAp
         list_bounds.size.height <= px(330.),
         "changed-files list must stay bounded (#510): {list_bounds:?}"
     );
+    // `.detail-files { overflow-y: auto }` under the global 8px bar: the
+    // bar shows over the list's right edge and the rows leave its gutter.
+    // A committed `.detail-file` is `width: 100%; margin: 0 -4px` in its
+    // `<li>`: shifted 4px left, so it ends 4px short of the gutter.
+    let strip = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.within("graph-detail-files-vbar")
+                .find("scrollbar-strip")
+                .bounds()
+        })
+        .unwrap();
+    let first = bounds_of(cx, &fx, "graph-file-f00.txt");
+    assert!(
+        (strip.right() - list_bounds.right()).abs() <= px(0.5)
+            && (first.left() - (list_bounds.left() - px(4.))).abs() <= px(0.5)
+            && (first.right() - (strip.left() - px(4.))).abs() <= px(0.5),
+        "bar over the list's right edge, rows clear of it: strip={strip:?} list={list_bounds:?} row={first:?}"
+    );
     let g = graph(cx, &fx);
     cx.update_window(fx.handle, |_, _, cx| {
         g.update(cx, |g, cx| {

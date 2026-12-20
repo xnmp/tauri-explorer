@@ -392,6 +392,9 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
               out_dir: Path, base: dict, monitor: LeakMonitor) -> dict:
     w, h = scene.get("size", (1600, 1000))
     settings = {**base, **scene.get("settings", {}), **scene.get(f"settings_{app}", {})}
+    # A string setting may name a fixture file: "{fixture}" is the fixture root.
+    settings = {k: v.replace("{fixture}", str(fixture_root)) if isinstance(v, str) else v
+                for k, v in settings.items()}
     sb.reset_profile()
     write_profile(sb, settings, fixture_root)
     seed_trash(sb, scene.get("trash", []), fixture_root)

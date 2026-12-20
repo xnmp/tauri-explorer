@@ -219,6 +219,15 @@ scene("preview-plugin-info-bottom-240", "Preview info with the Demo plugin, bott
       steps=select_clicked("landscape"), final_wait=2.5,
       notes="PR1-R1: a short dock scrolls only the section and keeps a usable picture.")
 
+# AUD-1b (6): a wallpaper under the app, its blur and the Background Opacity
+# letting it through, in a light and a dark theme.
+for _theme in ("light", "dark"):
+    scene(f"wallpaper-{_theme}", f"Wallpaper behind the {_theme} theme",
+          settings={"theme": _theme, "backgroundImage": "{fixture}/landscape.jpg",
+                    "backgroundBlur": 8, "backgroundOpacity": 70},
+          final_wait=2.5,
+          notes="AUD-1b (6): backgroundImage (the parity landscape) blurred 8px at 70% opacity; the "
+                "app root's saturate() filter applies over it.")
 # Batch PR1 (preview pane and dock): the dock at each edge, a restored tall
 # vertical dock at 150% in a 1280x900 window (#699), the minimum right dock
 # (frontmatter stacks) and Tiles beside an image preview.

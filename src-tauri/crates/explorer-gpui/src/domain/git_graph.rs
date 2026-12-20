@@ -1462,6 +1462,15 @@ pub const GRAPH_LANES_EXTRA: f32 = 12.0;
 /// Where the lane clip starts (`.graph-clip { left: 10px }`).
 pub const GRAPH_CLIP_LEFT: f32 = 10.0;
 
+/// Centre x of `lane` in device pixels, measured from the lane column's
+/// left edge. One unrounded formula, `(10 + (lane + 1/2) * lane_width) *
+/// scale`: the SVG scales as a whole, so at 140% a 14px lane is 19.6px
+/// wide. Rounding the lane width to 20 drifted lane 3 by 1.2px and made the
+/// S-curves between lanes read wider than the WebView's.
+pub fn lane_centre_x(lane: usize, lane_width: f32, scale: f32) -> f32 {
+    (GRAPH_CLIP_LEFT + lane_width * (lane as f32 + 0.5)) * scale
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GraphColumnWidths {
     pub graph: f32,
@@ -2879,5 +2888,22 @@ mod tests {
         assert_eq!(row_trace_state(0, Some(&trace)), Some(RowTraceState::Lit));
         assert_eq!(row_trace_state(1, Some(&trace)), Some(RowTraceState::Dim));
         assert_eq!(row_trace_state(2, Some(&trace)), Some(RowTraceState::Lit));
+    }
+}
+
+#[cfg(test)]
+mod lane_centre_tests {
+    use super::lane_centre_x;
+
+    #[test]
+    fn lane_centres_follow_the_scaled_svg_without_rounding() {
+        // WebView `x = lane * 14 + 7` inside a clip at left: 10px, zoomed.
+        assert_eq!(lane_centre_x(0, 14., 1.0), 17.);
+        assert_eq!(lane_centre_x(3, 14., 1.0), 59.);
+        // 140%: lane pitch 19.6, not 20.
+        assert!((lane_centre_x(0, 14., 1.4) - 23.8).abs() < 1e-4);
+        assert!((lane_centre_x(3, 14., 1.4) - 82.6).abs() < 1e-4);
+        let pitch = lane_centre_x(4, 14., 1.4) - lane_centre_x(3, 14., 1.4);
+        assert!((pitch - 19.6).abs() < 1e-4);
     }
 }

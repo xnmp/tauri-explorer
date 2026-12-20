@@ -377,9 +377,14 @@ fn os_image(
 
 /// What a tab pulled off its strip shows outside the window, where the
 /// platform carries it (Wayland): the in-window ghost's chip
-/// (`makeTabGhost`, `tab-strip-dom.ts`) with its title, 12px right of and
-/// below the pointer. `None` when it cannot be drawn.
-pub(crate) fn tab_os_image(title: &str, window: &mut Window, cx: &mut App) -> Option<DragImage> {
+/// (`makeTabGhost`, `tab-strip-dom.ts`) with the tab's icon and title, 12px
+/// right of and below the pointer. `None` when it cannot be drawn.
+pub(crate) fn tab_os_image(
+    title: &str,
+    icon: &Artwork,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<DragImage> {
     let tk = Tokens::in_window(window, cx);
     let scale = tk.scale * window.scale_factor();
     let family = crate::ui::theme::ui_font_family(cx);
@@ -391,11 +396,16 @@ pub(crate) fn tab_os_image(title: &str, window: &mut Window, cx: &mut App) -> Op
         style: "normal",
     };
     let text_w = renderer.measure_text_width(title, &font).unwrap_or(0.0);
-    let (w, h) = ((10.0 + text_w + 12.0).ceil(), 26.0_f32);
+    // Padding 10, the 16px icon, a 6px gap, the title, padding 12.
+    let (w, h) = ((10.0 + 16.0 + 6.0 + text_w + 12.0).ceil(), 26.0_f32);
+    let icon = rasterise(icon, (16.0 * scale).round().max(1.0) as u32, cx)
+        .and_then(|image| png_href(&image))
+        .map(|href| format!(r#"<image x="10" y="5" width="16" height="16" href="{href}"/>"#))
+        .unwrap_or_default();
     let escaped = file_icons::xml_escape(title);
     let family = file_icons::xml_escape(&family);
     let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{sw}" height="{sh}" viewBox="0 0 {w} {h}"><g opacity="0.92"><rect x="0.5" y="0.5" width="{rw}" height="{rh}" rx="6" {fill} stroke-width="1" {stroke}/><text x="10" y="{mid}" font-family="{family}" font-size="13" dominant-baseline="central" xml:space="preserve" {ink}>{escaped}</text></g></svg>"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{sw}" height="{sh}" viewBox="0 0 {w} {h}"><g opacity="0.92"><rect x="0.5" y="0.5" width="{rw}" height="{rh}" rx="6" {fill} stroke-width="1" {stroke}/>{icon}<text x="32" y="{mid}" font-family="{family}" font-size="13" dominant-baseline="central" xml:space="preserve" {ink}>{escaped}</text></g></svg>"#,
         sw = w * scale,
         sh = h * scale,
         rw = w - 1.0,
@@ -452,6 +462,15 @@ fn picture_art(
             }
         }
     };
+    Some(Art {
+        href: png_href(&image)?,
+        side,
+        thumb,
+    })
+}
+
+/// `image`'s first frame as a PNG data URI, for an SVG `<image>`.
+fn png_href(image: &RenderImage) -> Option<String> {
     let size = image.size(0);
     let (w, h) = (size.width.0.max(0) as u32, size.height.0.max(0) as u32);
     let mut rgba = image.as_bytes(0)?.to_vec();
@@ -464,11 +483,7 @@ fn picture_art(
         .ok()?;
     use base64::Engine as _;
     let data = base64::engine::general_purpose::STANDARD.encode(png);
-    Some(Art {
-        href: format!("data:image/png;base64,{data}"),
-        side,
-        thumb,
-    })
+    Some(format!("data:image/png;base64,{data}"))
 }
 
 /// The sheet as SVG in design px, drawn at `scale` device px per design px.

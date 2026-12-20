@@ -242,6 +242,22 @@ enum TabLabel {
 }
 
 impl TabLabel {
+    /// The tab's icon as artwork (`TabIcon.svelte`): the branch glyph in a
+    /// repository, a special folder's own icon, else the accent folder. A
+    /// split tab's layout miniature is drawn, not artwork: the folder
+    /// stands in for it where only artwork will do (the OS drag image).
+    fn artwork(&self, tk: &Tokens, cx: &App) -> icons::Artwork {
+        match self {
+            TabLabel::Git(_) => icons::glyph("git-branch", tk.t.accent),
+            TabLabel::Plain { folder, .. }
+                if crate::domain::special_folders::special_folder_kind(folder).is_some() =>
+            {
+                icons::Artwork::for_entry(tk, folder, true, false, false, 16., cx)
+            }
+            _ => icons::glyph("tab-folder", tk.t.accent),
+        }
+    }
+
     fn text(&self) -> String {
         match self {
             TabLabel::Git(g) => match &g.repo {
@@ -812,6 +828,7 @@ impl WorkspaceView {
         };
         let tk = Tokens::in_window(window, cx);
         let title = label.text();
+        let art = label.artwork(&tk, cx);
         let selected = from == self.model.active_index();
         let ghost = cx.new(|_| TabGhost { label, selected });
         let dragged = DraggedTab {
@@ -829,7 +846,7 @@ impl WorkspaceView {
             external_payload_source: Some(Box::new(move |window, cx| {
                 let image = window
                     .can_show_external_drag_image()
-                    .then(|| crate::ui::pane::drag_ghost::tab_os_image(&title, window, cx))
+                    .then(|| crate::ui::pane::drag_ghost::tab_os_image(&title, &art, window, cx))
                     .flatten();
                 Some(ExternalDragPayload::InApp(InAppDrag { image }))
             })),
@@ -838,6 +855,66 @@ impl WorkspaceView {
             })),
         });
         window.refresh();
+    }
+
+    /// Where a floating tab would land if released now, as an accent bar
+    /// between tabs: on this strip where the pointer is over it, and from
+    /// another window anywhere over this one (after the last tab off the
+    /// strip, where `DraggedTab::released` puts it). None over its own
+    /// window off the strip, where the release makes a window instead.
+    fn tab_drop_marker(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let dragged = cx.active_drag_value::<DraggedTab>()?.clone();
+        let at = window.mouse_position();
+        if !Bounds::new(Point::default(), window.viewport_size()).contains(&at) {
+            return None;
+        }
+        let tk = Tokens::get(cx);
+        let scale = tk.scale;
+        let own = dragged.source == cx.entity().downgrade();
+        let x = self.content_x(at, scale);
+        if own && x.is_none() {
+            return None;
+        }
+        let g = self.strip_geometry(scale);
+        let count = self.model.tabs().len();
+        let slots = tab_reorder::slots(&g.layout, count, self.model.active_index(), g.lead);
+        let index = match x {
+            Some(x) if own => {
+                let to = tab_reorder::target_index(&slots, dragged.from, x);
+                // A tab moved right lands after the one it passes.
+                if to > dragged.from {
+                    to + 1
+                } else {
+                    to
+                }
+            }
+            Some(x) => tab_reorder::insertion_index(&slots, x),
+            None => count,
+        };
+        let edge = match slots.get(index) {
+            Some(slot) => slot.left - g.layout.gap / 2.,
+            None => slots
+                .last()
+                .map_or(g.lead, |s| s.left + s.width + g.layout.gap / 2.),
+        };
+        let view = self.tabs.scroll.bounds();
+        let area = self.tabs.area.get();
+        let left = view.left() + px((edge - self.strip_scroll(scale)) * scale - scale);
+        Some(
+            deferred(
+                anchored().position(point(left, area.top())).child(
+                    div()
+                        .id("tab-drop-marker")
+                        .test_support()
+                        .w(tk.px(2.))
+                        .h(area.size.height)
+                        .rounded(tk.px(1.))
+                        .bg(tk.c(|t| t.accent)),
+                ),
+            )
+            .with_priority(2)
+            .into_any_element(),
+        )
     }
 
     /// A floating tab released at `at` over this window's strip goes there:
@@ -2143,6 +2220,7 @@ impl WorkspaceView {
                 .children(self.render_tab_menu(tk, cx))
                 .children(popover)
                 .children(ghost)
+                .children(self.tab_drop_marker(window, cx))
                 .into_any_element(),
         )
     }
@@ -2473,10 +2551,7 @@ fn tab_icon(label: &TabLabel, selected: bool, tk: &Tokens, cx: &App) -> AnyEleme
         TabLabel::Git(_) => div()
             .id("tab-icon-git")
             .test_support()
-            .child(icons::artwork_image(
-                icons::glyph("git-branch", tk.t.accent),
-                size,
-            ))
+            .child(icons::artwork_image(label.artwork(tk, cx), size))
             .into_any_element(),
         TabLabel::Split(split) => split_icon(split, selected, tk),
         TabLabel::Plain { folder, .. }
@@ -2485,7 +2560,7 @@ fn tab_icon(label: &TabLabel, selected: bool, tk: &Tokens, cx: &App) -> AnyEleme
             icons::entry_icon(tk, folder, true, false, false, 16., cx).into_any_element()
         }
         TabLabel::Plain { .. } => {
-            icons::artwork_image(icons::glyph("tab-folder", tk.t.accent), size).into_any_element()
+            icons::artwork_image(label.artwork(tk, cx), size).into_any_element()
         }
     }
 }

@@ -3849,3 +3849,70 @@ fn another_buttons_release_does_not_drop_a_floating_tab(cx: &mut TestAppContext)
     assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 2);
     assert!(cx.update(|cx| cx.has_active_drag()), "the tab still floats");
 }
+
+/// The maintainer's check 2026-12-20: nothing showed that a release would
+/// move the tab into another window. Carried over another window, an
+/// accent bar marks where it would land: between the tabs under the
+/// pointer on its strip, after its last tab over its content. Back over
+/// its own window, the bar shows only over the strip (elsewhere the release
+/// makes a window).
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_carried_tab_marks_where_it_would_land(cx: &mut TestAppContext) {
+    use gpui_kit::{ExternalPaths, FileDropEvent};
+    let fx = fixture(cx);
+    cx.set_start_external_drag_result(fx.handle, true);
+    run(cx, fx.handle, CommandId::NewTab);
+    navigate(cx, fx.handle, &fx.ws, &fx.root.join("alpha"));
+    keys(cx, fx.handle, "ctrl-n");
+    let (child, child_ws) = new_window(cx, &[fx.handle]);
+    settle(cx, child);
+    press(cx, child, "escape");
+    run(cx, child, CommandId::NewTab);
+    navigate(cx, child, &child_ws, &fx.root.join("beta"));
+    let marker = |cx: &mut TestAppContext, h: AnyWindowHandle| {
+        cx.update_window(h, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find("tab-drop-marker").map(|el| el.bounds())
+        })
+        .unwrap()
+    };
+    let tab_box = |cx: &mut TestAppContext, h: AnyWindowHandle, i: usize| {
+        cx.update_window(h, |_, w, cx| {
+            w.render_frame(cx);
+            w.find(("tab", i)).bounds()
+        })
+        .unwrap()
+    };
+    let first = tab_box(cx, child, 0);
+    let last = tab_box(cx, child, 1);
+    let outside = point(px(1400.), tab_centre(cx, fx.handle, 1).y);
+    drag_tab(cx, fx.handle, 1, outside);
+
+    let over_strip = point(first.center().x - px(20.), first.center().y);
+    let mut vcx = gpui_kit::VisualTestContext::from_window(child, cx);
+    vcx.simulate_event(FileDropEvent::Entered {
+        position: over_strip,
+        paths: ExternalPaths(Default::default()),
+    });
+    vcx.simulate_event(FileDropEvent::Pending {
+        position: over_strip,
+    });
+    let bar = marker(cx, child).expect("a bar over the other window's strip");
+    assert!(
+        (bar.center().x - first.left()).abs() <= px(4.),
+        "before the first tab: {bar:?} vs {first:?}"
+    );
+
+    let over_content = point(first.center().x, first.center().y + px(300.));
+    let mut vcx = gpui_kit::VisualTestContext::from_window(child, cx);
+    vcx.simulate_event(FileDropEvent::Pending {
+        position: over_content,
+    });
+    let bar = marker(cx, child).expect("a bar over the other window's content");
+    assert!(
+        (bar.center().x - last.right()).abs() <= px(4.),
+        "after the last tab: {bar:?} vs {last:?}"
+    );
+    assert_eq!(marker(cx, fx.handle), None, "no bar in the window it left");
+}

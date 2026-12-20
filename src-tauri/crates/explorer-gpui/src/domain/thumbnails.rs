@@ -159,6 +159,14 @@ impl TileLayout {
             + bar
     }
 
+    /// The side inset in device px at `scale`, as WebKit lays it out: the
+    /// padding unrounded, the 1px side border floored to the device grid
+    /// (one device pixel at least, `domain::dialog::webkit_hairline`).
+    pub fn inset_x_device(&self, scale: f32) -> f32 {
+        let border = crate::domain::dialog::webkit_hairline(scale) * scale;
+        (self.inset_x - 1.0) * scale + border
+    }
+
     /// The row pitch: `rowHeight` (the tile's reserved height and the gap).
     pub fn row_pitch(&self) -> f32 {
         self.height + self.gap
@@ -586,6 +594,27 @@ mod tests {
         assert_eq!(small.inset_x, 5.0);
         assert_eq!(large.inset_x, 9.0);
         assert_eq!(TileLayout::default().size, ThumbnailSize::Small);
+    }
+
+    /// PIX-2(s), PIX-3(s): WebKit lays a tile's side inset out as its
+    /// padding unrounded and its 1px border floored to the device grid, so
+    /// a Large tile's label at 140% starts 11.2 + 1 = 12.2 device px in
+    /// where a rounded 9 * 1.4 = 13 made every label 1.6px narrower, and
+    /// `photo-11.png` wrapped (preview-tiles-image, images-tiles-narrow).
+    #[test]
+    fn a_tiles_side_inset_is_its_padding_plus_a_device_pixel_border() {
+        let large = tile_layout(ThumbnailSize::Large);
+        let small = tile_layout(ThumbnailSize::Small);
+        for (layout, scale, want) in [
+            (&large, 1.0, 9.0),
+            (&large, 1.4, 8.0 * 1.4 + 1.0),
+            (&large, 2.0, 8.0 * 2.0 + 2.0),
+            (&small, 1.25, 4.0 * 1.25 + 1.0),
+            (&small, 0.8, 4.0 * 0.8 + 1.0),
+        ] {
+            let got = layout.inset_x_device(scale);
+            assert!((got - want).abs() < 1e-4, "{scale}: {got} vs {want}");
+        }
     }
 
     /// PX-T1: a tile's box is `border-top 1px + padding + icon + 4 + 37 +

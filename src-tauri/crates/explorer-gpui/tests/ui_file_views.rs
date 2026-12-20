@@ -2286,6 +2286,18 @@ fn tiles_sit_where_the_webview_lays_out_their_box_and_name(cx: &mut TestAppConte
                     "{tag}: the name's lines are 18.2px apart: {lines:?}"
                 );
             }
+            // PIX-2(s): the name spans the tile less its side padding
+            // (unrounded) and 1px borders floored to the device grid, so
+            // `photo-11.png` wraps where WebKit wraps it.
+            let name = find(cx, &fx, format!("tile-name-{path}")).expect("the name block");
+            let pad_x = if size == "small" { 4. } else { 8. };
+            let inset = pad_x * z + z.floor().max(1.);
+            check!(
+                bad,
+                // Boxes snap to half pixels; a rounded inset missed by 1.4-1.6.
+                near(first.size.width - name.size.width, px(2. * inset), 0.75),
+                "{tag}: the name is {inset}px in from each side: {name:?} in {first:?}"
+            );
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
@@ -5949,7 +5961,10 @@ fn a_tile_name_breaks_where_its_drawn_text_runs_out_of_room(cx: &mut TestAppCont
                 (f32::from(drawn.size.width) - width).abs() < 1.,
                 "{size} {zoom}%: {first:?} draws {drawn:?}, not {width}px"
             );
-            if width > room + 0.1 {
+            // Measured in WebKit's fractional content box (padding
+            // unrounded, PIX-2(s)); the drawn box snaps to whole pixels, so
+            // a line may overhang it by less than half a pixel, unclipped.
+            if width > room + 0.5 {
                 bad.push(format!(
                     "{size} {zoom}%: {first:?} draws {width}px in a {room}px label"
                 ));

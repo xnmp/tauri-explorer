@@ -309,7 +309,7 @@ impl PaneView {
             .items_center()
             .pt(tk.px(layout.pad_top + thumbnails::TILE_TOP_EDGE))
             .pb(tk.px(layout.pad_bottom))
-            .px(tk.px(layout.inset_x))
+            .px(px(layout.inset_x_device(tk.scale)))
             .gap(tk.px(thumbnails::TILE_ICON_GAP))
             .border_b(if self.tile_bar() {
                 tk.px(thumbnails::TILE_SELECTION_BAR)
@@ -410,7 +410,7 @@ impl PaneView {
             // its label. The text is measured as it paints: 13px unrounded,
             // in the body's letter spacing (the tile is a `<div>`).
             let width =
-                tile_width * tk.scale - 2.0 * f32::from(tk.px(self.state.tile_layout.inset_x));
+                tile_width * tk.scale - 2.0 * self.state.tile_layout.inset_x_device(tk.scale);
             let lines = label_lines(&texts.name, width, tk, open, cx);
             // `.name-tiles { padding-top: 1px; line-height: 1.4 }`: each
             // line is one 18.2px box, so lines step WebKit's fractional
@@ -913,7 +913,7 @@ impl PaneView {
         let inset =
             ((b.width - tile_panels::PANEL_PAD_X - cols as f32 * ghost.track) / 2.0).max(0.0);
         let tile_width = ghost.track - layout.gap;
-        let label_width = tile_width * tk.scale - 2.0 * f32::from(tk.px(layout.inset_x));
+        let label_width = tile_width * tk.scale - 2.0 * layout.inset_x_device(tk.scale);
         let tiles = ghost.entries.iter().enumerate().map(|(i, t)| {
             let (row, col) = (ghost.first_row + i / cols, i % cols);
             let lines = label_lines(&t.name, label_width, tk, false, cx);
@@ -927,7 +927,7 @@ impl PaneView {
                 .flex_col()
                 .items_center()
                 .pt(tk.px(layout.pad_top + thumbnails::TILE_TOP_EDGE))
-                .px(tk.px(layout.inset_x))
+                .px(px(layout.inset_x_device(tk.scale)))
                 .gap(tk.px(thumbnails::TILE_ICON_GAP))
                 .child(entry_icon(
                     tk,

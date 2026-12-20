@@ -172,7 +172,7 @@ fn read_image_data_url_impl(path: String, max_bytes: Option<u64>) -> Result<Stri
             path
         )));
     }
-    if metadata.len() > limit && !head {
+    if metadata.len() > limit {
         return Err(AppError::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             format!(
@@ -421,6 +421,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let result = block_on(read_text_file(
             dir.path().to_string_lossy().to_string(),
+            None,
             None,
         ));
         assert!(matches!(result, Err(AppError::InvalidPath(_))));

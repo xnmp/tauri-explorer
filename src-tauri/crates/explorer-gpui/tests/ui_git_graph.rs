@@ -1482,6 +1482,49 @@ fn opening_the_filter_popover_focuses_the_branch_search(cx: &mut TestAppContext)
     assert_eq!(g.read_with(cx, |g, _| g.file_filter().to_string()), "");
 }
 
+/// `.menu-backdrop` (`GitGraphBranchFilter.svelte:90-96`): a press anywhere
+/// outside the card closes it and does not reach what is under it.
+#[gpui_kit::test]
+fn a_click_outside_the_filter_popover_closes_it(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    let before = selected(cx, &fx);
+    click(cx, &fx, "graph-filter-toggle");
+    assert!(exists(cx, &fx, "graph-filter-bar"));
+    click(cx, &fx, &row(&o.second));
+    assert!(!exists(cx, &fx, "graph-filter-bar"), "closed");
+    assert_eq!(
+        selected(cx, &fx),
+        before,
+        "the press did not select the row"
+    );
+}
+
+/// The selects' first option, "First branch\u{2026}" / "Second branch\u{2026}"
+/// (value ""), clears the choice; Jump needs both set and different.
+#[gpui_kit::test]
+fn the_empty_select_option_clears_the_choice_and_disables_jump(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    click(cx, &fx, "graph-filter-toggle");
+    click(cx, &fx, "graph-merge-first");
+    click(cx, &fx, "graph-merge-opt-1-refs/heads/feature");
+    click(cx, &fx, "graph-merge-second");
+    click(cx, &fx, "graph-merge-opt-2-refs/heads/main");
+    assert_eq!(texts_in(cx, &fx, "graph-merge-first"), ["feature"]);
+    click(cx, &fx, "graph-merge-first");
+    click(cx, &fx, "graph-merge-opt-1-");
+    assert_eq!(
+        texts_in(cx, &fx, "graph-merge-first"),
+        ["First branch\u{2026}"],
+        "cleared"
+    );
+    click(cx, &fx, "graph-merge-jump");
+    assert_eq!(
+        texts_in(cx, &fx, "graph-header-message"),
+        ["Message"],
+        "Jump is disabled with a select empty"
+    );
+}
+
 /// Layout invariants: the card's controls and rows sit inside it, never
 /// overlapping, at each zoom.
 #[gpui_kit::test]

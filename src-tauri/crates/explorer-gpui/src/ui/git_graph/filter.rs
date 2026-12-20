@@ -519,96 +519,115 @@ impl GitGraphView {
         // `.branch-popover` (`GitGraphBranchFilter.svelte:256-270`): a 240px
         // card at `top: 27px; left: 6px` under the header's branch glyph,
         // `max-height: 320px`; only `.bf-list` scrolls.
+        let card = div()
+            .id("graph-filter-bar")
+            .test_support()
+            .absolute()
+            .top(tk.px(27.))
+            .left(tk.px(6.))
+            .w(tk.px(POPOVER_WIDTH))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .max_h(tk.px(320.))
+            .flex()
+            .flex_col()
+            .rounded(tk.px(4.))
+            .border_1()
+            .border_color(tk.c(|t| t.divider))
+            .bg(tk.c(|t| t.background))
+            .shadow_lg()
+            .occlude()
+            .child(heading("FORK POINT"))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .gap(tk.px(6.))
+                    .p(tk.px(6.))
+                    .child(picker_1)
+                    .child(picker_2)
+                    .child(
+                        div()
+                            .id("graph-merge-jump")
+                            .test_support()
+                            .flex()
+                            .justify_center()
+                            .px(tk.px(12.))
+                            .py(tk.px(5.))
+                            .rounded(tk.px(6.))
+                            .border_1()
+                            .border_color(tk.c(|t| t.divider))
+                            .bg(tk.c(|t| t.hover))
+                            .text_size(tk.text_px(13.))
+                            .line_height(tk.px(15.))
+                            .when(!can_jump, |d| d.opacity(0.5))
+                            .when(can_jump, |d| {
+                                d.cursor_pointer().on_click(cx.listener(
+                                    |this, _: &ClickEvent, w, cx| {
+                                        this.jump_to_merge_base(w, cx);
+                                    },
+                                ))
+                            })
+                            .child(jump_label.test_text(jump_label)),
+                    )
+                    .child(
+                        div()
+                            .text_size(tk.text_px(11.))
+                            .line_height(tk.px(13.))
+                            .text_color(tk.c(|t| t.text_secondary))
+                            .child("Shows all branches and clears history filters."),
+                    )
+                    .children(mb_error.map(|e| {
+                        div()
+                            .id("graph-merge-error")
+                            .test_support()
+                            .text_size(tk.text_px(11.))
+                            .text_color(tk.c(|t| t.critical))
+                            .child(e.clone().test_text(e))
+                    })),
+            )
+            .child(heading("COMMITS"))
+            .children(
+                self.path_input
+                    .as_ref()
+                    .map(|(i, _)| branch_filter_field("graph-path-filter", i, tk)),
+            )
+            .child(heading("BRANCHES"))
+            .children(
+                self.branch_search_input
+                    .as_ref()
+                    .map(|(i, _)| branch_filter_field("graph-branch-search", i, tk)),
+            )
+            .child(
+                div()
+                    .id("graph-filter-list")
+                    .test_support()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(tk.px(4.))
+                    .pb(tk.px(6.))
+                    .children(rows),
+            );
+        // `.menu-backdrop` (`GitGraphBranchFilter.svelte:90-96`): a press
+        // outside the card closes it and goes no further.
         Some(
             div()
-                .id("graph-filter-bar")
+                .id("graph-filter-backdrop")
                 .test_support()
                 .absolute()
-                .top(tk.px(27.))
-                .left(tk.px(6.))
-                .w(tk.px(POPOVER_WIDTH))
-                .max_h(tk.px(320.))
-                .flex()
-                .flex_col()
-                .rounded(tk.px(4.))
-                .border_1()
-                .border_color(tk.c(|t| t.divider))
-                .bg(tk.c(|t| t.background))
-                .shadow_lg()
-                .occlude()
-                .child(heading("FORK POINT"))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_none()
-                        .gap(tk.px(6.))
-                        .p(tk.px(6.))
-                        .child(picker_1)
-                        .child(picker_2)
-                        .child(
-                            div()
-                                .id("graph-merge-jump")
-                                .test_support()
-                                .flex()
-                                .justify_center()
-                                .px(tk.px(12.))
-                                .py(tk.px(5.))
-                                .rounded(tk.px(6.))
-                                .border_1()
-                                .border_color(tk.c(|t| t.divider))
-                                .bg(tk.c(|t| t.hover))
-                                .text_size(tk.text_px(13.))
-                                .line_height(tk.px(15.))
-                                .when(!can_jump, |d| d.opacity(0.5))
-                                .when(can_jump, |d| {
-                                    d.cursor_pointer().on_click(cx.listener(
-                                        |this, _: &ClickEvent, w, cx| {
-                                            this.jump_to_merge_base(w, cx);
-                                        },
-                                    ))
-                                })
-                                .child(jump_label.test_text(jump_label)),
-                        )
-                        .child(
-                            div()
-                                .text_size(tk.text_px(11.))
-                                .line_height(tk.px(13.))
-                                .text_color(tk.c(|t| t.text_secondary))
-                                .child("Shows all branches and clears history filters."),
-                        )
-                        .children(mb_error.map(|e| {
-                            div()
-                                .id("graph-merge-error")
-                                .test_support()
-                                .text_size(tk.text_px(11.))
-                                .text_color(tk.c(|t| t.critical))
-                                .child(e.clone().test_text(e))
-                        })),
+                .inset_0()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, w, cx| {
+                        this.filter_open = false;
+                        this.merge_picker_open = None;
+                        this.focus.focus(w, cx);
+                        cx.notify();
+                        cx.stop_propagation();
+                    }),
                 )
-                .child(heading("COMMITS"))
-                .children(
-                    self.path_input
-                        .as_ref()
-                        .map(|(i, _)| branch_filter_field("graph-path-filter", i, tk)),
-                )
-                .child(heading("BRANCHES"))
-                .children(
-                    self.branch_search_input
-                        .as_ref()
-                        .map(|(i, _)| branch_filter_field("graph-branch-search", i, tk)),
-                )
-                .child(
-                    div()
-                        .id("graph-filter-list")
-                        .test_support()
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .px(tk.px(4.))
-                        .pb(tk.px(6.))
-                        .children(rows),
-                )
+                .child(card)
                 .into_any_element(),
         )
     }
@@ -648,11 +667,21 @@ impl GitGraphView {
         } else {
             &self.second_merge_ref
         };
+        // The empty first option (`<option value="">First branch...</option>`)
+        // clears the choice; option `ix` is `refs[ix - 1]`.
+        let placeholder = if which == 1 {
+            "First branch\u{2026}"
+        } else {
+            "Second branch\u{2026}"
+        };
         let refs: Vec<String> = entries.iter().map(branch_ref).collect();
-        let options = entries
-            .iter()
-            .zip(&refs)
-            .map(|(b, full)| {
+        let none = (
+            ElementId::from(SharedString::from(format!("graph-merge-opt-{which}-"))),
+            placeholder.to_string(),
+            chosen.is_none(),
+        );
+        let options = std::iter::once(none)
+            .chain(entries.iter().zip(&refs).map(|(b, full)| {
                 let label = if b.remote {
                     format!("{} (remote)", b.name)
                 } else {
@@ -665,7 +694,7 @@ impl GitGraphView {
                     label,
                     chosen.as_deref() == Some(full.as_str()),
                 )
-            })
+            }))
             .collect();
         dropdown(
             Dropdown {
@@ -692,11 +721,11 @@ impl GitGraphView {
                 cx.notify();
             },
             move |this: &mut GitGraphView, ix, _, cx| {
-                let full = refs[ix].clone();
+                let full = ix.checked_sub(1).map(|i| refs[i].clone());
                 if which == 1 {
-                    this.first_merge_ref = Some(full);
+                    this.first_merge_ref = full;
                 } else {
-                    this.second_merge_ref = Some(full);
+                    this.second_merge_ref = full;
                 }
                 this.merge_picker_open = None;
                 this.graph.cancel_merge_base();

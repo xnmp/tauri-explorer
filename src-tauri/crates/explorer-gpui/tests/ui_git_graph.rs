@@ -1420,6 +1420,31 @@ fn the_filter_popover_is_a_240px_card_anchored_under_the_glyph(cx: &mut TestAppC
 /// The card's sections run FORK POINT (two full-width selects, Jump, caption),
 /// COMMITS (path filter), BRANCHES (search, then the list); the selects and
 /// Jump span the card's content width (`.bf-fork-controls`, 6px padding).
+/// `.bf-row` (`GitGraphBranchFilter.svelte`): body text on its 1.5 line
+/// with 3px 6px padding, so a toggle row is 27px, and the list that
+/// overflows the 320px card shows its scrollbar, as the WebView's
+/// `overflow-y: auto` does (git-lab-filter-popover, 2026-12-20: GPUI's rows
+/// were 22px of 12px text with a hand-drawn box, and the list no bar).
+#[gpui_kit::test]
+fn the_filter_list_rows_and_scrollbar_follow_the_webview(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    click(cx, &fx, "graph-filter-toggle");
+    let z = f32::from(bounds_of(cx, &fx, "graph-filter-bar").size.width) / 240.;
+    for id in ["graph-filter-local", "graph-filter-hide-remote"] {
+        let row = bounds_of(cx, &fx, id);
+        assert!(
+            (f32::from(row.size.height) - 27. * z).abs() <= 1.,
+            "{id} is a 27px row: {row:?}"
+        );
+    }
+    let strip = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.within("graph-filter-list-vbar").try_find("scrollbar-strip").map(|e| e.bounds())
+        })
+        .unwrap();
+    assert!(strip.is_some(), "the overflowing branch list shows its scrollbar");
+}
+
 #[gpui_kit::test]
 fn the_filter_popover_sections_and_selects_follow_the_webview(cx: &mut TestAppContext) {
     let (fx, _) = shown(cx);

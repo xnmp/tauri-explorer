@@ -697,6 +697,31 @@ pub fn native_checkbox_colors(t: &ThemeTokens, checked: bool) -> (Rgba, Rgba) {
     }
 }
 
+/// A native checkbox as WebKitGTK draws one ([`native_checkbox_colors`]):
+/// `size` design px square, a white tick when checked. Markdown task items
+/// and the git graph's branch filter rows use it (neither sets
+/// `accent-color`).
+pub fn native_checkbox(checked: bool, size: f32, tk: &Tokens) -> Div {
+    let (fill, stroke) = native_checkbox_colors(&tk.t, checked);
+    div()
+        .flex_none()
+        .size(tk.px(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(tk.px(3.))
+        .border_1()
+        .bg(hsla(fill))
+        .border_color(hsla(stroke))
+        .when(checked, |d| {
+            d.child(
+                gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Check)
+                    .size(tk.px(size - 3.))
+                    .text_color(hsla(Rgba::hex(0xffffff))),
+            )
+        })
+}
+
 /// A list holding task items (`ul` with `li > input[type=checkbox]`):
 /// every item keeps its bullet or number in the 22px gutter, and a task
 /// item shows its box, then its 6px margin and the space `marked` writes
@@ -742,31 +767,10 @@ fn render_tasks(list: &TaskList, font: f32, window: &Window, cx: &App) -> AnyEle
                     .ml(tk.px(TASK_BOX_INSET))
                     .mr(tk.px(6.) + space)
                     .child(
-                        div()
+                        native_checkbox(checked, TASK_BOX, &tk)
                             .id(("md-task-box", task))
                             .test_support()
-                            .size(tk.px(TASK_BOX))
-                            .opacity(TASK_BOX_OPACITY)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(tk.px(3.))
-                            .border_1()
-                            .map(|d| {
-                                let (fill, stroke) = native_checkbox_colors(&tk.t, checked);
-                                let d = d.bg(hsla(fill)).border_color(hsla(stroke));
-                                if checked {
-                                    d.child(
-                                        gpui_kit::component::Icon::new(
-                                            gpui_kit::assets::IconName::Check,
-                                        )
-                                        .size(tk.px(TASK_BOX - 3.))
-                                        .text_color(hsla(Rgba::hex(0xffffff))),
-                                    )
-                                } else {
-                                    d
-                                }
-                            }),
+                            .opacity(TASK_BOX_OPACITY),
                     )
             });
             div()

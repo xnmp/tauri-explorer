@@ -322,6 +322,7 @@ pub struct GitGraphView {
     list: ListState,
     hscroll: ScrollHandle,
     detail_files_scroll: ScrollHandle,
+    filter_list_scroll: ScrollHandle,
     /// Measured viewport width/height and origin of the graph root in window
     /// pixels (updated during prepaint).
     root_origin: Point<Pixels>,
@@ -468,6 +469,7 @@ impl GitGraphView {
             list,
             hscroll: ScrollHandle::new(),
             detail_files_scroll: ScrollHandle::new(),
+            filter_list_scroll: ScrollHandle::new(),
             root_origin: Point::default(),
             pane_width: 1200.0,
             pane_height: 800.0,
@@ -2705,28 +2707,15 @@ impl GitGraphView {
         on: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let accent = tk.c(|t| t.accent);
-        div()
+        filter_row(tk)
             .id(SharedString::from(id))
             .test_support()
-            .flex()
-            .items_center()
-            .gap(tk.px(6.))
-            .h(tk.px(22.))
-            .text_size(tk.text_px(12.))
             .when(disabled, |d| d.opacity(0.5))
             .when(!disabled, |d| {
                 d.cursor_pointer()
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| on(this, cx)))
             })
-            .child(
-                div()
-                    .size(tk.px(12.))
-                    .rounded(px(3.))
-                    .border_1()
-                    .border_color(tk.c(|t| t.text_secondary))
-                    .when(checked, |d| d.bg(accent)),
-            )
+            .child(crate::ui::markdown::native_checkbox(checked, 12., tk))
             .child(label.clone().test_text(label))
             .into_any_element()
     }
@@ -3711,4 +3700,22 @@ pub(super) fn split_path(path: &str) -> (&str, &str) {
         Some(i) => path.split_at(i + 1),
         None => ("", path),
     }
+}
+
+/// `.bf-row` / `.bf-opt` (`GitGraphBranchFilter.svelte`): a branch filter
+/// row, body text on the 1.5 line, `padding: 3px 6px`, a 6px gap, the
+/// `radius-sm` corners and the subtle hover fill.
+pub(super) fn filter_row(tk: &Tokens) -> Div {
+    let hover = tk.c(|t| t.hover);
+    div()
+        .flex()
+        .items_center()
+        .gap(tk.px(6.))
+        .px(tk.px(6.))
+        .py(tk.px(3.))
+        .rounded(tk.px(crate::ui::modal::RADIUS_SM))
+        .text_size(tk.text_px(14.))
+        .line_height(tk.px(14. * 1.5))
+        .text_color(tk.c(|t| t.text_primary))
+        .hover(move |s| s.bg(hover))
 }

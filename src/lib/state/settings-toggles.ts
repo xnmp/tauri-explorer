@@ -36,6 +36,7 @@ export const TOGGLE_SETTINGS: ToggleSettingMeta[] = [
   { key: "showPreviewInfo", id: "view.togglePreviewInfo", label: "Toggle Preview Info" },
   { key: "showStatusBar", id: "view.toggleStatusBar", label: "Toggle Status Bar", shortcut: "Alt+M U" },
   { key: "showGitStatus", id: "view.toggleGitStatus", label: "Toggle Git Status Indicators" },
+  { key: "tileNames", label: "Toggle File Names in Tiles" },
   { key: "rowThumbnails", label: "Toggle Thumbnails in Details and List" },
   { key: "compact", id: "view.toggleCompact", label: "Toggle Compact Mode" },
   { key: "millerHideEmpty", id: "view.toggleMillerHideEmpty", label: "Miller Columns: Toggle Hide Empty Folders" },

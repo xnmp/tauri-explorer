@@ -11,6 +11,7 @@ export const SETTINGS_ROWS = {
   theme: ["Theme", "Choose the color theme for the app"],
   iconTheme: ["Icon Theme", "Choose file icon style"],
   thumbnailSize: ["Thumbnail Size", "Size of image thumbnails in tiles view"],
+  tileNames: ["Show File Names in Tiles", "Show each file's name under its tile. When off, tiles show only thumbnails and icons, and names appear on hover", "hide names", "labels", "filenames", "icon only"],
   rowThumbnails: ["Thumbnails in Details and List", "Show image and video thumbnails in taller Details and List rows", "preview", "image", "video", "row height"],
   showSidebar: ["Show Sidebar", "Display bookmarks and quick access panel"],
   windowControls: ["Show Window Controls", "Display minimize, maximize and close buttons"],
@@ -79,7 +80,7 @@ export interface SettingsPlatform {
 export function settingsSectionRows(platform: SettingsPlatform): SettingsSectionRows {
   const r = SETTINGS_ROWS;
   const appearance = [
-    r.theme, r.layoutTheme, r.compact, r.iconTheme, r.thumbnailSize, r.rowThumbnails, r.showSidebar,
+    r.theme, r.layoutTheme, r.compact, r.iconTheme, r.thumbnailSize, r.tileNames, r.rowThumbnails, r.showSidebar,
     ...(platform.isMac ? [] : [r.windowControls]),
     ...(platform.isMac ? [r.integratedTitleBar] : []),
     ...(platform.translucencyAvailable ? [r.translucency] : []),

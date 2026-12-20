@@ -38,6 +38,11 @@
                  default branch draws: a spinning arc reads as "still working". -->
             <circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.25" opacity="0.25"/>
             <path class="spinner-arc" d="M8 1.5A6.5 6.5 0 0 1 14.5 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          {:else if toast.action}
+            <!-- A notice that offers a way forward explains, it does not
+                 confirm: an info mark, not the success checkmark. -->
+            <circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.25"/>
+            <path d="M8 7.25V11M8 5V5.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
           {:else}
             <circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.25"/>
             <path d="M5.5 8L7 9.5L10.5 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -48,6 +53,12 @@
           <a href={toast.link.url} onclick={(event) => openLink(event, toast.link!.url)}>
             {toast.link.label}
           </a>
+        {/if}
+        {#if toast.action}
+          {@const action = toast.action}
+          <button type="button" class="toast-action" onclick={() => { toastStore.dismiss(toast.id); action.run(); }}>
+            {action.label}
+          </button>
         {/if}
       </div>
     {/each}
@@ -159,6 +170,29 @@
   .toast.success {
     border-color: rgba(15, 123, 15, 0.2);
     color: var(--system-success-text, var(--system-success));
+  }
+
+  .toast-action {
+    /* Sits in the pill's right padding so the pill keeps its height. */
+    margin: -3px -8px -3px 2px;
+    padding: 3px 10px;
+    border: none;
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--accent-text, var(--accent));
+    font: inherit;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .toast-action:hover {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+
+  .toast-action:focus-visible {
+    outline: 2px solid var(--focus-stroke-outer);
+    outline-offset: 1px;
   }
 
   .toast a {

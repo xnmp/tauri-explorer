@@ -2,7 +2,7 @@
  * Tile geometry shared by the Tiles view and the plugin SDK's file tiles.
  */
 import { describe, expect, it } from "vitest";
-import { gridFocusStep, isThumbnailSize, paneTileSize, tileGridMetrics, THUMBNAIL_SIZE_CONFIG, tileLayout, type ThumbnailSize } from "$lib/domain/tile-layout";
+import { canRenameInline, gridFocusStep, isThumbnailSize, paneTileSize, tileGridMetrics, THUMBNAIL_SIZE_CONFIG, tileLayout, type ThumbnailSize } from "$lib/domain/tile-layout";
 
 describe("tileGridMetrics (ui/file-tile)", () => {
   it("exposes every preset's minimum width, allocated height, gap and grid padding", () => {
@@ -143,5 +143,32 @@ describe("gridFocusStep", () => {
     expect(gridFocusStep(99, 5, 2, "ArrowLeft")).toBe(3);
     expect(gridFocusStep(-4, 5, 2, "ArrowRight")).toBe(1);
     expect(gridFocusStep(0, 1e9, 1e6, "ArrowDown")).toBe(1e6);
+  });
+});
+
+describe("tile names hidden (#2226)", () => {
+  it("drops the name row and narrows columns to the icon block", () => {
+    expect(tileLayout("small", false, false)).toMatchObject({ showNames: false, nameHeight: 0, gridMinWidth: 48 + 8 + 12, rowHeight: 12 + 48 + 2 + 2 });
+    expect(tileLayout("medium", false, false)).toMatchObject({ nameHeight: 0, gridMinWidth: 64 + 16 + 12, rowHeight: 22 + 64 + 2 + 6 });
+    expect(tileLayout("medium", true, false)).toMatchObject({ gridMinWidth: 64 + 12 + 12, rowHeight: 17 + 64 + 2 + 5 });
+  });
+
+  it("keeps every other preset value and shows names by default", () => {
+    for (const size of Object.keys(THUMBNAIL_SIZE_CONFIG) as ThumbnailSize[]) {
+      const { gridMinWidth: _w, rowHeight: _r, nameHeight: _n, showNames: _s, ...rest } = tileLayout(size, false, false);
+      const shown = tileLayout(size);
+      expect(shown.showNames).toBe(true);
+      expect(shown).toMatchObject(rest);
+      expect(tileLayout(size, false, false).gridMinWidth).toBeLessThan(shown.gridMinWidth);
+    }
+  });
+
+  it("refuses inline rename only in Tiles with names hidden", () => {
+    expect(canRenameInline("tiles", false)).toBe(false);
+    expect(canRenameInline("tiles", true)).toBe(true);
+    for (const mode of ["details", "list"]) {
+      expect(canRenameInline(mode, false)).toBe(true);
+      expect(canRenameInline(mode, true)).toBe(true);
+    }
   });
 });

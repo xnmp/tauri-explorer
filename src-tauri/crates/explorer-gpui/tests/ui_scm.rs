@@ -370,6 +370,99 @@ fn an_outside_edit_updates_the_diff_shown(cx: &mut TestAppContext) {
     assert!(!lines.contains(&"+/* edited */".to_string()));
 }
 
+/// A tracked Rust file edited on one line: its unstaged diff is open.
+fn rust_diff(cx: &mut TestAppContext) -> Fixture {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("ids.rs"), "pub const ID: u32 = 4;\n").unwrap();
+    git(&fx.root, &["add", "ids.rs"]);
+    git(&fx.root, &["commit", "-q", "-m", "ids", "--", "ids.rs"]);
+    fs::write(fx.root.join("ids.rs"), "pub const ID: u32 = 104;\n").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, &fx);
+    click(cx, &fx, "scm-row-changes-ids.rs");
+    fx
+}
+
+/// Every text drawn inside a `.diff-line`, with its bounds.
+fn diff_line_texts(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+) -> Vec<(String, Bounds<gpui_kit::Pixels>)> {
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.render_frame(cx);
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| {
+                t.path()
+                    .iter()
+                    .any(|id| matches!(id, ElementId::NamedInteger(n, _) if n == "diff-line"))
+            })
+            .map(|t| (t.text().to_string(), t.bounds()))
+            .collect()
+    })
+    .unwrap()
+}
+
+/// `PreviewDiffLines.svelte`: the sign lives in the sigil gutter, and the
+/// content is the code alone (`line.text` has its marker stripped). The
+/// parity capture showed `- -pub const ...`.
+#[gpui_kit::test]
+fn diff_content_carries_no_sign_of_its_own(cx: &mut TestAppContext) {
+    let fx = rust_diff(cx);
+    let texts: Vec<String> = diff_line_texts(cx, &fx)
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect();
+    for code in ["pub const ID: u32 = 4;", "pub const ID: u32 = 104;"] {
+        assert!(texts.iter().any(|t| t == code), "{code:?} in {texts:?}");
+    }
+    assert!(
+        !texts
+            .iter()
+            .any(|t| t.starts_with("-pub") || t.starts_with("+pub")),
+        "{texts:?}"
+    );
+}
+
+/// `highlightDiffLine`: each line is highlighted in the file's language,
+/// so a keyword, a type and a number differ in colour.
+#[gpui_kit::test]
+fn diff_content_is_syntax_coloured_in_the_files_language(cx: &mut TestAppContext) {
+    let fx = rust_diff(cx);
+    let colours = fx.ws.read_with(cx, |ws, cx| {
+        ws.preview().read(cx).diff_content_colors(false)
+    });
+    let (_, runs) = colours
+        .iter()
+        .find(|(t, _)| t == "pub const ID: u32 = 104;")
+        .unwrap_or_else(|| panic!("{colours:?}"));
+    let mut distinct = runs.clone();
+    distinct.dedup();
+    assert!(distinct.len() >= 2, "one colour only: {runs:?}");
+}
+
+/// `.hunk-actions { flex: 1 0 100% }` in a wrapping `.hunk-content`: the
+/// hunk's buttons sit on their own line under its `@@` range, at any width.
+#[gpui_kit::test]
+fn hunk_buttons_sit_under_the_hunk_range(cx: &mut TestAppContext) {
+    let fx = rust_diff(cx);
+    let texts = diff_line_texts(cx, &fx);
+    let at = |label: &dyn Fn(&str) -> bool| {
+        texts
+            .iter()
+            .find(|(t, _)| label(t))
+            .map(|(_, b)| *b)
+            .unwrap_or_else(|| panic!("{texts:?}"))
+    };
+    let range = at(&|t| t.starts_with("@@"));
+    for button in ["Stage hunk", "Discard hunk"] {
+        let b = at(&|t| t == button);
+        assert!(b.top() >= range.bottom(), "{button}: {b:?} under {range:?}");
+    }
+    assert_preview_contained(cx, &fx, 100, "hunk diff");
+}
+
 // ── Containment (`preview-containment.spec.ts`, SCM diffs) ──────────────
 
 const LONG_DIFF_PATH: &str =
@@ -469,6 +562,15 @@ fn scm_diffs_are_contained_in_each_dock(cx: &mut TestAppContext) {
             }
         }
     }
+}
+
+/// `ScmSection.svelte`'s history button is the clock glyph (a circle with a
+/// hand), not a calendar.
+#[test]
+fn the_history_button_is_a_clock() {
+    assert!(explorer_gpui::ui::scm::HISTORY_ICON
+        .path()
+        .ends_with("clock.svg"),);
 }
 
 // ── Per-file history (#518) ──────────────────────────────────────────────

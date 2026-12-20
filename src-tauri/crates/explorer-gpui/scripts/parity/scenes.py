@@ -184,7 +184,10 @@ scene("tabs-overflow-fade-end", "Overflowing tab strip back at its first tab", s
       notes="Ctrl+Tab wraps to the first tab: the end fades under the right arrow; the start "
             "does not.")
 
-PREVIEW = {"showPreviewPane": True, "previewPanePosition": "right"}
+# The dock sizes are pinned to the WebView's defaults (settings-types.ts: 0 means 280 wide, 240 tall):
+# the user's settings.json carries whatever they last dragged the dock to, and a 562px bottom dock
+# left a one-row list that no scene could select from (run 2026-12-19-174145).
+PREVIEW = {"showPreviewPane": True, "previewPanePosition": "right", "previewPaneWidth": 280, "previewPaneHeight": 240}
 scene("preview-image", "Preview pane: image", settings=PREVIEW, steps=select_clicked("landscape"), final_wait=2.0,
              dom_probes=[("checker-origin", "capture")], expect={"regions": ["sidebar", "pane", "preview"]})
 scene("preview-markdown", "Preview pane: Markdown", settings=PREVIEW, steps=select_clicked("notes"), final_wait=2.0)
@@ -210,7 +213,9 @@ scene("preview-top", "Preview docked top: image",
 scene("preview-bottom-zoom150", "Preview docked bottom, 600px at 150% (#699)", size=PR1_SIZE,
       settings={**PREVIEW, "previewPanePosition": "bottom", "previewPaneHeight": 600, "zoomLevel": 150},
       steps=select_clicked("notes"), final_wait=2.0,
-      notes="The dock yields to a 120px file-list floor; the list stays usable.")
+      notes="The dock yields to a 120px file-list floor; the list stays usable. Open: since run "
+            "2026-12-19-174145 the row-click probe finds no selection bar in the one visible row at 150% "
+            "(both apps honour the floor; the scene captures nothing until the probe or steps change).")
 scene("preview-right-minimum", "Preview docked right at its minimum (160px)",
       settings={**PREVIEW, "previewPaneWidth": 160}, steps=select_clicked("notes"), final_wait=2.0,
       notes="Name, badge and info rows truncate inside the pane; frontmatter keys stack over values.")

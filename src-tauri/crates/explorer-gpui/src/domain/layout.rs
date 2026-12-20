@@ -1014,17 +1014,21 @@ const COMPONENT: &[Component] = &[
     c("[data-region=\"pane\"]", "border-radius", "0"),
     c("[data-region=\"pane\"]", "border", "1px solid transparent"),
     c("[data-region=\"pane\"]", "box-shadow", "none"),
-    // ExplorerPane.svelte: `.explorer-pane.active` / `.inactive`, in a split
+    // ExplorerPane.svelte: `.explorer-pane.active` / `.inactive`, in a split:
+    // a soft accent ring round the active pane (the maintainer's pick,
+    // 2026-12-20), both panes rounded.
     c(
         "[data-region=\"pane\"][data-active]",
         "border-color",
-        "var(--accent)",
+        "color-mix(in srgb, var(--accent) 45%, transparent)",
     ),
     c(
         "[data-region=\"pane\"][data-active]",
         "box-shadow",
-        "var(--shadow-card, 0 1px 3px rgba(0, 0, 0, 0.06)), 0 0 6px -2px var(--accent)",
+        "var(--shadow-card, 0 1px 3px rgba(0, 0, 0, 0.06)), 0 0 0 3px color-mix(in srgb, var(--accent) 8%, transparent)",
     ),
+    c("[data-region=\"pane\"][data-active]", "border-radius", "8px"),
+    c("[data-region=\"pane\"]:not([data-active])", "border-radius", "8px"),
     c(
         "[data-region=\"pane\"]:not([data-active])",
         "border-color",
@@ -3043,6 +3047,27 @@ mod tests {
         assert!((z.border.unwrap().width * 1.4 - 1.0).abs() < 1e-5);
         assert!((z.shadows[1].blur * 1.4 - t.terminal.shadows[1].blur).abs() < 1e-5);
         assert_eq!(z.radius, 14.0);
+    }
+
+    /// The maintainer's pick 2026-12-20 (option A of the mocks): in a split
+    /// the active pane wears a soft ring, a 45% accent edge with a faint 3px
+    /// accent halo outside it, and both panes round their corners by 8px,
+    /// instead of a hard full-accent rectangle.
+    #[test]
+    fn a_split_pane_is_lit_by_a_soft_ring() {
+        let themes = ThemeCatalog::default();
+        let theme = themes.tokens("dark", false);
+        let t = tokens(DEFAULT_ID, "dark", CTX);
+        let (lit, rest) = (&t.split_active, &t.split_pane);
+        assert_eq!((lit.radius, rest.radius), (8.0, 8.0));
+        let edge = lit.border.expect("an active edge").color;
+        assert_eq!(edge, theme.accent.mix_transparent(45.0));
+        let halo = lit
+            .shadows
+            .iter()
+            .find(|s| s.spread == 3.0 && s.blur == 0.0 && !s.inset)
+            .expect("a 3px halo");
+        assert_eq!(halo.color, theme.accent.mix_transparent(8.0));
     }
 
     #[test]

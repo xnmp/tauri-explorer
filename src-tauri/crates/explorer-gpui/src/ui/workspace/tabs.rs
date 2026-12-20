@@ -1482,14 +1482,12 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let count = self.model.tabs().len();
-        // `canRenameTab`: a lone tab with two or more panes keeps its label.
-        let renameable = self.model.active_tab().panes().len() > 1;
         let held_open = titlebar::title_row_held_open(
             self.integrated_title_bar,
             AppState::get(cx).settings.show_window_controls,
             AppState::get(cx).window_os.is_mac(),
         );
-        if !titlebar::show_tab_strip(count, renameable, held_open) {
+        if !titlebar::show_tab_strip(count, held_open) {
             self.tabs.drag = None;
             self.tabs.search = None;
             // A strip that appears again mounts with its tabs in place.

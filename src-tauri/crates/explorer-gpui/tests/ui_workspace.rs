@@ -8590,8 +8590,7 @@ fn a_split_uncovers_the_new_pane_from_the_dividers_side(cx: &mut TestAppContext)
             "{split:?}: no held frame once it ends: {held_end:?}"
         );
         assert!(
-            end.iter()
-                .any(|(a, b)| (*a - lo).abs() < 0.5 && (*b - hi).abs() < 0.5),
+            spans_whole(end, *lo, *hi),
             "{split:?}: the new pane shows whole at the end: {end:?} over {lo}..{hi}"
         );
     }
@@ -8604,9 +8603,7 @@ fn a_split_uncovers_the_new_pane_from_the_dividers_side(cx: &mut TestAppContext)
     let ((lo, hi), first, held) = reveal_look(cx, &fx, true, true);
     assert!(held.is_empty(), "reduced motion: no held frame: {held:?}");
     assert!(
-        first
-            .iter()
-            .any(|(a, b)| (*a - lo).abs() < 0.5 && (*b - hi).abs() < 0.5),
+        spans_whole(&first, lo, hi),
         "reduced motion: whole at once: {first:?}"
     );
 }
@@ -8666,9 +8663,7 @@ fn a_closing_pane_is_covered_from_the_dividers_side(cx: &mut TestAppContext) {
         }
         let (((lo, hi), first, _), (s_lo, s_hi)) = &frames[0];
         assert!(
-            first
-                .iter()
-                .any(|(a, b)| (*a - lo).abs() < 0.5 && (*b - hi).abs() < 0.5),
+            spans_whole(first, *lo, *hi),
             "{split:?}: the closing pane shows whole at first: {first:?} over {lo}..{hi}"
         );
         assert!(
@@ -8682,18 +8677,26 @@ fn a_closing_pane_is_covered_from_the_dividers_side(cx: &mut TestAppContext) {
         );
         for (a, b) in mid {
             // Covered from the divider's side: what shows is its far part.
+            // A rounded corner paints as a piece of its own, within it.
             if after {
                 assert!(
-                    *a > lo + 10.0 && (*b - hi).abs() <= 1.5,
+                    *a > lo + 10.0 && *b <= hi + 1.5,
                     "{split:?}: {mid:?} over {lo}..{hi}"
                 );
             } else {
                 assert!(
-                    *b < hi - 10.0 && (*a - lo).abs() <= 1.5,
+                    *b < hi - 10.0 && *a >= lo - 1.5,
                     "{split:?}: {mid:?} over {lo}..{hi}"
                 );
             }
         }
+        // Its far edge still shows.
+        let far = if after {
+            mid.iter().map(|(_, b)| *b).fold(f32::MIN, f32::max) - hi
+        } else {
+            mid.iter().map(|(a, _)| *a).fold(f32::MAX, f32::min) - lo
+        };
+        assert!(far.abs() <= 1.5, "{split:?}: {mid:?} over {lo}..{hi}");
         assert_eq!(panes(cx, &fx), 2, "{split:?}: still in its tab mid-way");
         // It leaves on its own clock, and the window redraws without it.
         let redrawn = std::rc::Rc::new(std::cell::Cell::new(false));
@@ -8803,6 +8806,15 @@ fn a_closing_panes_survivor_lays_out_once(cx: &mut TestAppContext) {
             "{split:?}: and stay there as the closing pane leaves"
         );
     }
+}
+
+/// Whether the drawn `spans` together run from `lo` to `hi`: a rounded
+/// box paints as several pieces (its corners apart from its middle).
+fn spans_whole(spans: &[(f32, f32)], lo: f32, hi: f32) -> bool {
+    let (min, max) = spans.iter().fold((f32::MAX, f32::MIN), |(m, x), (a, b)| {
+        (m.min(*a), x.max(*b))
+    });
+    (min - lo).abs() < 0.5 && (max - hi).abs() < 0.5
 }
 
 /// The new pane's (pane 2's) frame along the split, the drawn spans of its

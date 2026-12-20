@@ -241,10 +241,12 @@ fn sidebar_width_setting(cx: &mut TestAppContext) -> f32 {
 
 // ── The title row ──────────────────────────────────────────────────────────
 
-/// `titlebar.ts`: with Show Window Controls off, one tab of one pane hides
-/// the whole row, so the sidebar and panes start at the window's top. A
-/// second tab, or a second pane (a renameable tab), brings it back, without
-/// controls. With the setting on (the default) the row shows for one tab.
+/// `titlebar.ts`: with Show Window Controls off, one tab hides the whole
+/// row, so the sidebar and panes start at the window's top. A second tab
+/// brings it back, without controls. However many panes the one tab has,
+/// the row stays hidden (the maintainer's request 2026-12-20; the WebView
+/// shows it for a split, renameable, lone tab). With the setting on (the
+/// default) the row shows for one tab.
 #[gpui_kit::test]
 fn the_title_row_shows_only_when_the_strip_has_something_to_show(cx: &mut TestAppContext) {
     let fx = fixture(cx, 1000., |s| s.show_window_controls = false);
@@ -271,9 +273,15 @@ fn the_title_row_shows_only_when_the_strip_has_something_to_show(cx: &mut TestAp
 
     run(cx, &fx, CommandId::ToggleDualPane);
     assert!(
-        find(cx, &fx, "title-bar").is_some(),
-        "a split tab is renameable, so its label stays"
+        find(cx, &fx, "title-bar").is_none(),
+        "one tab split in two still hides the row"
     );
+    run(cx, &fx, CommandId::SplitDown);
+    assert!(
+        find(cx, &fx, "title-bar").is_none(),
+        "nor does a third pane bring it back"
+    );
+    run(cx, &fx, CommandId::ClosePane);
     run(cx, &fx, CommandId::ToggleDualPane);
     assert!(find(cx, &fx, "title-bar").is_none());
 

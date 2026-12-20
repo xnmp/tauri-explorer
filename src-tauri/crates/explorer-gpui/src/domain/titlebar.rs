@@ -2,12 +2,13 @@
 //!
 //! The title row hosts the tab strip, a drag region and, off macOS, the
 //! window controls. It renders while the tab strip has something to show:
-//! more than one tab, a renameable (multi-pane) lone tab, or a row held
-//! open by drawn window controls. Once the controls hold the row open,
+//! more than one tab, or a row held open by drawn window controls. Once the controls hold the row open,
 //! hiding a lone tab saves no space and costs the label of the open folder
 //! (#504), so the strip then shows even for one tab. With the controls off
 //! (`showWindowControls`, which users on tiling compositors turn off) a
-//! lone single-pane tab hides the whole row.
+//! lone tab hides the whole row, however many panes it has: the WebView
+//! keeps it for a split lone tab (renameable, `showWindowTabBar`), which
+//! the maintainer asked not to (2026-12-20).
 //!
 //! On macOS the integrated title bar (`integratedTitleBar`, macOS only in
 //! Settings, applied when a window is built) hides the native title and
@@ -70,19 +71,13 @@ pub fn title_row_held_open(
     integrated_title_bar || effective_window_controls(show_window_controls, is_mac)
 }
 
-/// Whether the strip has content of its own worth a row
-/// (`showWindowTabBar`): more than one tab, or a lone tab that is
-/// renameable (two or more panes, `canRenameTab`).
-pub fn show_window_tab_bar(tab_count: usize, active_tab_renameable: bool) -> bool {
-    tab_count > 1 || active_tab_renameable
-}
-
 /// Whether the tab strip, and with it the title row, renders
 /// (`showTabStrip`; `showTitleBar` adds nothing that `row_held_open` does
-/// not already hold). `row_held_open` is required on purpose; the WebView
-/// lost this clause once when it was defaultable (`5ca49d760`).
-pub fn show_tab_strip(tab_count: usize, active_tab_renameable: bool, row_held_open: bool) -> bool {
-    show_window_tab_bar(tab_count, active_tab_renameable) || row_held_open
+/// not already hold): more than one tab, or a row held open. `row_held_open`
+/// is required on purpose; the WebView lost this clause once when it was
+/// defaultable (`5ca49d760`).
+pub fn show_tab_strip(tab_count: usize, row_held_open: bool) -> bool {
+    tab_count > 1 || row_held_open
 }
 
 /// How a tab whose folder lives in a Git repository labels itself
@@ -223,16 +218,8 @@ mod tests {
 
     #[test]
     fn the_integrated_title_bar_holds_the_row_and_is_macos_only() {
-        assert!(show_tab_strip(
-            1,
-            false,
-            title_row_held_open(true, false, true)
-        ));
-        assert!(!show_tab_strip(
-            1,
-            false,
-            title_row_held_open(false, true, true)
-        ));
+        assert!(show_tab_strip(1, title_row_held_open(true, false, true)));
+        assert!(!show_tab_strip(1, title_row_held_open(false, true, true)));
         assert!(integrated_title_bar(WindowOs::Mac, true));
         assert!(!integrated_title_bar(WindowOs::Mac, false));
         assert!(!integrated_title_bar(WindowOs::Linux, true));
@@ -242,30 +229,25 @@ mod tests {
     #[test]
     fn a_lone_tab_shows_only_while_drawn_controls_hold_the_row_open() {
         let held = |show, mac| title_row_held_open(false, show, mac);
-        assert!(show_tab_strip(1, false, held(true, false)));
+        assert!(show_tab_strip(1, held(true, false)));
         assert!(
-            !show_tab_strip(1, false, held(false, false)),
-            "controls turned off: a lone single-pane tab hides the row"
+            !show_tab_strip(1, held(false, false)),
+            "controls turned off: a lone tab hides the row"
         );
         assert!(
-            !show_tab_strip(1, false, held(true, true)),
+            !show_tab_strip(1, held(true, true)),
             "macOS never draws the controls, whatever the setting"
         );
     }
 
     #[test]
-    fn a_renameable_lone_tab_keeps_the_row() {
-        assert!(show_tab_strip(1, true, false));
-    }
-
-    #[test]
     fn several_tabs_always_show() {
-        assert!(show_tab_strip(2, false, false));
-        assert!(show_tab_strip(usize::MAX, false, true));
+        assert!(show_tab_strip(2, false));
+        assert!(show_tab_strip(usize::MAX, true));
     }
 
     #[test]
     fn no_tabs_and_no_controls_hide_the_strip() {
-        assert!(!show_tab_strip(0, false, false));
+        assert!(!show_tab_strip(0, false));
     }
 }

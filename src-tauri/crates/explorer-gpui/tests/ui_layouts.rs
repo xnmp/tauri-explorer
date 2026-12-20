@@ -513,7 +513,8 @@ fn the_pointer_lifts_an_inactive_split_pane(cx: &mut TestAppContext) {
     let fx = fixture(cx, 1200., DEFAULT_ID);
     set_zoom(cx, &fx, 100);
     run(cx, &fx, CommandId::SplitRight);
-    // The box's edge strips paint after its fill, over the same bounds.
+    // The box's edge paints after its fill, over the same bounds: strips
+    // of fill on square corners, a border on rounded ones.
     let edge = |cx: &mut TestAppContext| {
         let frame = get(cx, &fx, "pane-frame-1");
         let (painted, scale) = quads(cx, &fx);
@@ -526,7 +527,13 @@ fn the_pointer_lifts_an_inactive_split_pane(cx: &mut TestAppContext) {
                     && q.bounds.origin.y.0.round() == device(frame.origin.y)
                     && q.bounds.size.width.0.round() == device(frame.size.width)
             })
-            .and_then(|q| q.background.as_solid())
+            .map(|q| {
+                if q.border_widths.top.0 > 0.0 {
+                    q.border_color
+                } else {
+                    q.background.as_solid().unwrap_or_default()
+                }
+            })
             .expect("the inactive pane's edge")
     };
     let resting = edge(cx);
@@ -1883,14 +1890,14 @@ fn the_hover_pill_follows_the_layout(cx: &mut TestAppContext) {
 /// Review round 4: the section stop's ring is `:focus-visible`'s inset
 /// outline on the pane's box (`outline-offset: -2px`), so it follows the
 /// box's corners: a split pane's own radius (`--layout-radius`: 14px in
-/// Floating Islands, 8px in Soft Cards, none in Default), and a lone
+/// Floating Islands, 8px in Soft Cards and Default), and a lone
 /// pane's square corners as the pane container's rounded clip cuts them
 /// (its radius less its 1px border). The ring covers the box to its outer
 /// edge, border included.
 #[gpui_kit::test]
 fn the_section_ring_follows_the_pane_boxs_corners(cx: &mut TestAppContext) {
     for (layout, lone, split) in [
-        (DEFAULT_ID, 0.0, 0.0),
+        (DEFAULT_ID, 0.0, 8.0),
         (FLOATING_ISLANDS_ID, 13.0, 14.0),
         ("soft-cards", 7.0, 8.0),
     ] {

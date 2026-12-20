@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildNativeQualificationReport,
   createNativeProcessCleanupHooks,
+  startNativeSession,
   createNativeFixtureDirectory,
   executeLoggedQualificationProcess,
   measureProcessTreeRss,
@@ -454,6 +455,47 @@ describe("native qualification process boundaries", () => {
     expect(fs.existsSync(first)).toBe(true);
     expect(fs.existsSync(second)).toBe(true);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  describe("session start failure", () => {
+    const setup = (stop: () => Promise<void>) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-cleanup-hook-"));
+      const environment: NodeJS.ProcessEnv = {};
+      const hooks = createNativeProcessCleanupHooks({
+        environment, stateEnvironmentKey: "NATIVE_CLEANUP_TEST_STATE", temporaryRoot: dir, stop,
+      });
+      hooks.prepare();
+      return { dir, hooks, root: environment.NATIVE_CLEANUP_TEST_STATE! };
+    };
+
+    it("reaps, rethrows and leaves no preserved fixtures when startup throws (WDIO skips afterSession)", async () => {
+      const stop = vi.fn(async () => {});
+      const { dir, hooks, root } = setup(stop);
+      await expect(startNativeSession(hooks, async () => { throw new Error("port busy"); })).rejects.toThrow("port busy");
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(() => hooks.complete()).not.toThrow();
+      expect(fs.existsSync(root)).toBe(false);
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("keeps fixtures when the reap itself fails, and reports both errors", async () => {
+      const { dir, hooks, root } = setup(async () => { throw new Error("still alive"); });
+      const failure = await startNativeSession(hooks, async () => { throw new Error("port busy"); }).catch(e => e);
+      expect((failure as AggregateError).errors.map((e: Error) => e.message)).toEqual(["port busy", "still alive"]);
+      expect(() => hooks.complete()).toThrow("still alive");
+      expect(fs.existsSync(root)).toBe(true);
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("leaves the marker pending after a successful start until afterSession cleanup", async () => {
+      const { dir, hooks, root } = setup(async () => {});
+      await startNativeSession(hooks, async () => {});
+      expect(() => hooks.complete()).toThrow("without confirming process exit");
+      await hooks.cleanup();
+      hooks.complete();
+      expect(fs.existsSync(root)).toBe(false);
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
   });
 
   it("removes owned roots only after a started worker confirms process exit", async () => {

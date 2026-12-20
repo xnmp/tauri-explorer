@@ -526,6 +526,42 @@ fn shortcut_help_blocks_file_navigation_and_app_shortcuts_until_closed(cx: &mut 
     input_is_blocked_then_resumes(cx, &fx);
 }
 
+/// LB:plugin-file-icons-columns: opening the demo's `subfolder` in its
+/// virtual folder lists what the plugin lists there (`listDemo`), as the
+/// WebView's provider does; Back returns to `demo://`.
+#[gpui_kit::test]
+fn opening_a_demo_subfolder_lists_the_plugins_nested_files(cx: &mut TestAppContext) {
+    let fx = notes(cx, Scripted::available());
+    set_enabled(cx, &fx, "demo", true);
+    fx.palette(cx, "Demo: Open Virtual Folder");
+    fx.keys(cx, "enter");
+    fx.keys(cx, "s u b");
+    fx.keys(cx, "enter");
+    let listed = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, cx| {
+            let state = &ws.active_pane().read(cx).state;
+            (
+                state.path().to_string(),
+                (0..state.len())
+                    .map(|i| state.path_at(i))
+                    .collect::<Vec<_>>(),
+            )
+        })
+    };
+    let (path, mut names) = listed(cx);
+    names.sort();
+    assert_eq!(path, "demo://subfolder");
+    assert_eq!(
+        names,
+        [
+            "demo://subfolder/nested-data.json",
+            "demo://subfolder/nested-note.txt"
+        ]
+    );
+    fx.keys(cx, "ctrl-alt-left");
+    assert_eq!(listed(cx).0, "demo://", "Back returns to the folder's root");
+}
+
 /// The demo's "Open Virtual Folder" lists its fixed tree in the active
 /// pane, and its Matchup and Map columns show the recordings' values for
 /// `.demorec` rows only (with the plugin's Length, `lengthSeconds`); none is

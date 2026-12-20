@@ -560,7 +560,14 @@ impl PaneView {
             .text_color(tk.c(|t| t.text_secondary))
             .hover(move |s| s.bg(hover))
             .gtk_tooltip(label.clone())
-            .child(Icon::new(IconName::ArrowRight).with_size(tk.px(14.)))
+            // `PeekOpenButton.svelte`'s own glyph: an arrow into a bracket.
+            .child(
+                svg()
+                    .data(PEEK_OPEN_GLYPH.as_bytes())
+                    .flex_none()
+                    .size(tk.px(14.))
+                    .text_color(tk.c(|t| t.text_secondary)),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
@@ -703,3 +710,6 @@ impl PaneView {
 }
 
 use gpui_kit::base::TestTextExt as _;
+
+/// `PeekOpenButton.svelte`'s icon (16-unit box, 1.4 stroke, round caps).
+const PEEK_OPEN_GLYPH: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M9 2.5h4v11H9M2.5 8h7M6.5 5l3 3-3 3" stroke="black" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;

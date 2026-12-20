@@ -1762,6 +1762,7 @@ impl WorkspaceView {
                 };
                 crate::ui::open_workspace_window(request, cx);
             }
+            Quit => cx.quit(),
             ToggleHidden => AppState::update_settings(cx, |s| s.show_hidden = !s.show_hidden),
             ToggleManuallyHidden => {
                 AppState::update_settings(cx, |s| s.show_manually_hidden = !s.show_manually_hidden)

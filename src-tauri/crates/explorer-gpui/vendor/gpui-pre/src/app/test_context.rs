@@ -232,6 +232,11 @@ impl TestAppContext {
         self.test_platform.did_prompt_for_new_path()
     }
 
+    /// Whether the app asked the platform to quit (`App::quit`).
+    pub fn quit_requested(&self) -> bool {
+        self.test_platform.quit_requested.get()
+    }
+
     /// Returns the number of active idle sleep prevention tokens.
     pub fn active_idle_sleep_preventions(&self) -> usize {
         self.test_platform.active_idle_sleep_preventions()

@@ -122,6 +122,7 @@ pub enum CommandId {
     ClosePane,
     // General
     NewWindow,
+    Quit,
     NewTab,
     CloseSurface,
     CloseTab,
@@ -1047,6 +1048,17 @@ pub const COMMANDS: &[CommandSpec] = &[
         General,
         Some("ctrl-n"),
         ["open window"]
+    ),
+    // Not in the WebView, which quits only as its last window closes. Closing
+    // windows one at a time drops each from the saved session; Quit keeps
+    // them all for the next launch (`AppState::app_quitting`).
+    cmd!(
+        Quit,
+        "window.quit",
+        "Quit",
+        General,
+        Some("ctrl-q"),
+        ["exit", "close all windows"]
     ),
     cmd!(
         NewTab,

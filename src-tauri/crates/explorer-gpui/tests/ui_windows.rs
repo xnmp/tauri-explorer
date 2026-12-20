@@ -1184,6 +1184,29 @@ fn launch(
     opened
 }
 
+/// Linux has no app menu, so closing windows one at a time was the only way
+/// out, and each close drops that window from the saved session. Ctrl+Q
+/// asks the platform to quit from any window; quitting then keeps them all
+/// (`quitting_keeps_every_window_for_the_next_launch_and_pushes_no_closed_window`).
+#[gpui_kit::test]
+fn ctrl_q_quits_the_app_from_any_window(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
+    let store = root.join("gpui-state.json");
+    let first = launch(cx, &store, &root);
+    let (main, _main_ws) = first[0].clone();
+    keys(cx, main, "ctrl-n");
+    let (child, _child_ws) = new_window(cx, &[main]);
+    settle(cx, child);
+    press(cx, child, "escape");
+    assert!(!cx.quit_requested());
+    keys(cx, child, "ctrl-q");
+    assert!(
+        cx.quit_requested(),
+        "Ctrl+Q in a second window quits the app"
+    );
+}
+
 fn closed_stack_len(cx: &mut TestAppContext) -> usize {
     cx.update(|cx| AppState::get(cx).closed_tabs.records().len())
 }

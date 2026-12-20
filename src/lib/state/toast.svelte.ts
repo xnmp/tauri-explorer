@@ -22,6 +22,13 @@ export interface Toast {
   type: ToastType;
   isCut?: boolean; // for clipboard toasts
   link?: { url: string; label: string };
+  /** A button that runs `run` and dismisses the toast. */
+  action?: ToastAction;
+}
+
+export interface ToastAction {
+  label: string;
+  run: () => void;
 }
 
 const DEFAULT_DURATIONS: Record<ToastType, number> = {
@@ -49,9 +56,9 @@ function createToastStore() {
     };
   }
 
-  function show(message: string, type: ToastType = "info", options?: { isCut?: boolean; duration?: number; link?: { url: string; label: string } }): number {
+  function show(message: string, type: ToastType = "info", options?: { isCut?: boolean; duration?: number; link?: { url: string; label: string }; action?: ToastAction }): number {
     const id = nextId++;
-    const toast: Toast = { id, message, type, isCut: options?.isCut, link: options?.link };
+    const toast: Toast = { id, message, type, isCut: options?.isCut, link: options?.link, action: options?.action };
 
     // Replace existing toast of the same type (only one clipboard toast at a time, etc.)
     toasts = [...toasts.filter((t) => t.type !== type), toast];

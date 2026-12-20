@@ -18,7 +18,19 @@ import { createPreviewLifetime, type PreviewRequest } from "./preview-lifetime";
 import { createPreviewImageCache } from "./preview-image-cache";
 import { createFullResolutionUpgrade, type ShownRendition } from "./preview-resolution";
 
-interface Truncation { readonly truncatedLines: number; readonly truncatedLabel: "lines" | "rows" }
+/** `cut`: the source was larger than the preview reads, so only its start
+ *  was read and line or row counts cover that start alone (#2231). */
+interface Truncation { readonly truncatedLines: number; readonly truncatedLabel: "lines" | "rows"; readonly cut: boolean }
+
+/** The most of a text file a preview reads; a larger file shows its start. */
+export const PREVIEW_TEXT_BYTES = 524288;
+
+/** The note under a cut-short text preview, or null when it shows everything. */
+export function truncationNotice(truncation: Truncation): string | null {
+  const { truncatedLines, truncatedLabel, cut } = truncation;
+  if (truncatedLines > 0) return `Showing first 200 of ${cut ? "more than " : ""}${truncatedLines.toLocaleString()} ${truncatedLabel}`;
+  return cut ? `Showing the first ${PREVIEW_TEXT_BYTES / 1024} KB of this file` : null;
+}
 interface Rendition extends ShownRendition { readonly request: PreviewRequest; readonly file: FileEntry }
 export type ImageContent = {
   readonly kind: "image" | "audio-cover";
@@ -79,20 +91,20 @@ const browserFrames: FrameScheduler = {
   }),
 };
 
-function previewLines(text: string): { displayText: string } & Truncation {
+function previewLines(text: string, cut: boolean): { displayText: string } & Truncation {
   const lines = text.split("\n");
   return {
     displayText: lines.length > 200 ? lines.slice(0, 200).join("\n") : text,
-    truncatedLines: lines.length > 200 ? lines.length : 0, truncatedLabel: "lines",
+    truncatedLines: lines.length > 200 ? lines.length : 0, truncatedLabel: "lines", cut,
   };
 }
 
-function textContent(file: FileEntry, kind: PreviewKind, text: string): TextContent {
+function textContent(file: FileEntry, kind: PreviewKind, text: string, cut: boolean): TextContent {
   if (kind === "csv") {
     const csv = parseCsvPreview(text);
-    if (csv) return { kind: "csv", csv, truncatedLines: csv.totalRows > csv.rows.length ? csv.totalRows : 0, truncatedLabel: "rows" };
+    if (csv) return { kind: "csv", csv, truncatedLines: csv.totalRows > csv.rows.length ? csv.totalRows : 0, truncatedLabel: "rows", cut };
   }
-  const { displayText, ...truncation } = previewLines(text);
+  const { displayText, ...truncation } = previewLines(text, cut);
   if (displayText.length < 50_000 && hasLanguageSupport(file.name)) {
     try { return { kind: "code", html: highlightCode(displayText, file.name), ...truncation }; }
     catch { /* Plain text remains previewable if highlighting fails. */ }
@@ -116,9 +128,9 @@ export function createPreviewContentLoader<PdfViewer, VideoViewer>(
    * the selection, and abandoned as soon as another selection replaces it
    * (#1418). Falls back to highlighted/plain text when rendering fails.
    */
-  async function markdownContent(file: FileEntry, text: string, request: PreviewRequest, options: PreviewContentOptions, publish: (content: Content) => void): Promise<Content | null> {
-    const { displayText, ...truncation } = previewLines(text);
-    if (displayText.length >= 200_000) return textContent(file, "markdown", text);
+  async function markdownContent(file: FileEntry, text: string, cut: boolean, request: PreviewRequest, options: PreviewContentOptions, publish: (content: Content) => void): Promise<Content | null> {
+    const { displayText, ...truncation } = previewLines(text, cut);
+    if (displayText.length >= 200_000) return textContent(file, "markdown", text, cut);
     try {
       const rendered = await renderMarkdownBlocks(displayText);
       const blocks = await revealProgressively(
@@ -134,7 +146,7 @@ export function createPreviewContentLoader<PdfViewer, VideoViewer>(
       return content;
     } catch {
       if (!lifetime.isCurrent(request)) return null;
-      return textContent(file, "markdown", text);
+      return textContent(file, "markdown", text, cut);
     }
   }
   const fullResolution = createFullResolutionUpgrade(async (path, bust, owner) => {
@@ -240,13 +252,17 @@ export function createPreviewContentLoader<PdfViewer, VideoViewer>(
         }
       }
       case "html": case "csv": case "markdown": case "code": case "text": {
-        const result = await readTextFile(file.path, 524288);
+        // A larger file shows its start (#2231), except HTML: a cut document
+        // loses its structure, so it stays refused.
+        const head = kind !== "html";
+        const result = await readTextFile(file.path, PREVIEW_TEXT_BYTES, { head });
         if (!lifetime.isCurrent(request)) return null;
         if (!result.ok) return { kind: "error", message: result.error };
         // HTML is already bounded by the reader. Do not truncate its structure
         // at the source-preview line limit or syntax-highlight it on the UI thread.
         if (kind === "html") return { kind, document: result.data };
-        return kind === "markdown" ? markdownContent(file, result.data, request, options, publish) : textContent(file, kind, result.data);
+        const cut = head && file.size > PREVIEW_TEXT_BYTES;
+        return kind === "markdown" ? markdownContent(file, result.data, cut, request, options, publish) : textContent(file, kind, result.data, cut);
       }
       case "unsupported": return { kind };
     }

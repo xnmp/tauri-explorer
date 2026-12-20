@@ -71,3 +71,27 @@ test("a mount refused for want of a polkit agent shows the remedy in full", asyn
   expect(box && viewport && box.x >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height).toBe(true);
   await page.screenshot({ animations: "disabled", path: "screenshots/fix/udisks-auth-message/udisks-auth-toast.png" });
 });
+
+// #2232: a mount can take seconds (UDisks, polkit); the row and a progress
+// notice say it is under way until the drive opens.
+test("a drive being mounted shows a spinner in its row and a progress notice", async ({ page }) => {
+  await page.addInitScript(({ volume }) => {
+    const control = ((window as unknown as VolumeFixture).__mockControl ??= {});
+    control.linuxVolumes = [volume];
+    control.latency = { mount_drive: 1500 };
+  }, { volume });
+  await page.goto(HOME_URL);
+  await waitForEntries(page);
+  const usb = page.locator(".drive-item").filter({ hasText: "USB Backup" });
+  await expect(usb).toContainText("Not mounted");
+  await usb.click();
+  await expect(usb.locator(".drive-detail.mounting")).toHaveText("Mounting…");
+  await expect(usb.locator(".mount-spinner")).toBeVisible();
+  const notice = page.locator(".toast").filter({ hasText: "Mounting USB Backup…" });
+  await expect(notice).toBeVisible();
+  await page.screenshot({ path: "screenshots/fix/2232-drive-mount-spinner/mounting.png" });
+  await expect(page.locator(".entry-item").filter({ hasText: "photo.jpg" })).toBeVisible();
+  await expect(usb.locator(".drive-detail.mounting")).toHaveCount(0);
+  await expect(usb).not.toContainText("Not mounted");
+  await expect(notice).toBeHidden();
+});

@@ -15,8 +15,9 @@
  * arrangement is flat: split dividers stay 6px, the same as the card gap, so
  * split panes read as separate cards without the islands structure.
  *
- * Surfaces are opaque on purpose: the Details column header is sticky over
- * scrolling rows, so the chrome surface behind it must never be transparent.
+ * Surfaces are opaque on an opaque window: the Details column header is
+ * sticky over scrolling rows, so the chrome surface behind it must never be
+ * transparent there. Under a window material they fade (see below, #2225).
  *
  * Dark and light differ only through light-dark(), which follows the colour
  * theme's color-scheme, so no rule names a theme.
@@ -60,16 +61,38 @@
     var(--background-solid);
 }
 
-/* Window backdrop. Native material, when present, shows through instead;
-   the cards themselves stay opaque either way. */
-:root [data-region="app"] {
+/* Window backdrop. Under a window material the page's tint paints it
+   (routes/+page.svelte, acrylic-compensated on Windows). */
+:root:not([data-material]) [data-region="app"] {
   background: var(--soft-cards-backdrop);
+}
+
+:root [data-region="app"] {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
-:root[data-native-backdrop] [data-region="app"] {
-  background: transparent;
+/* Under a window material the cards are translucent too (#2225): opaque
+   cards over a bare material read as tiles on glass. As Floating Islands'
+   islands, each card is its opaque colour (the theme's card over its base)
+   at the alpha that, over the window tint, hides the flat layouts' surface
+   coverage in total: 1 - (1 - surface) / (1 - tint). Chrome on a card (the
+   navigation bar, the column header) paints nothing, as in Default (#1789):
+   stacked translucent layers compound. */
+@supports (color: rgb(from red r g b / calc(alpha * 0.5))) {
+  :root[data-material] {
+    --soft-cards-alpha-l: calc(1 - (1 - var(--material-surface-coverage, 0.82)) / max(0.0001, 1 - var(--material-window-coverage, 0.15)));
+    --soft-cards-alpha-d: calc(1 - (1 - var(--material-surface-coverage, 0.82)) / max(0.0001, 1 - var(--material-window-coverage-dark, 0.55)));
+    --layout-surface: light-dark(
+      rgb(from var(--material-card-opaque) r g b / var(--soft-cards-alpha-l)),
+      rgb(from var(--material-card-opaque) r g b / var(--soft-cards-alpha-d))
+    );
+    --layout-chrome-surface: transparent;
+    --soft-cards-structural: light-dark(
+      rgb(from var(--material-card-secondary-opaque) r g b / var(--soft-cards-alpha-l)),
+      rgb(from var(--material-card-secondary-opaque) r g b / var(--soft-cards-alpha-d))
+    );
+  }
 }
 
 :root [data-region="backdrop"] {

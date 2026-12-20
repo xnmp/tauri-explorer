@@ -18,10 +18,10 @@ let listings: Record<string, FileEntry[]> = {};
 let createExplorerState: typeof import("$lib/state/explorer.svelte").createExplorerState;
 const panes: ExplorerInstance[] = [];
 const effects: (() => void)[] = [];
-function create(entries: FileEntry[]): ExplorerInstance {
+function create(entries: FileEntry[], viewMode: "details" | "tiles" = "details"): ExplorerInstance {
   let pane!: ExplorerInstance;
   effects.push(client.effect_root(() => {
-    pane = createExplorerState({ currentPath: "/r", entries, sortBy: "name", sortAscending: true, viewMode: "details" });
+    pane = createExplorerState({ currentPath: "/r", entries, sortBy: "name", sortAscending: true, viewMode });
   }));
   panes.push(pane);
   return pane;
@@ -103,4 +103,25 @@ it("the renamed row's listing index follows the entry through a refresh", async 
   listings["/r"] = [entry("/r/aaa.txt"), notes, other, folder];
   await pane.refresh({ silent: true }); await settle();
   expect(pane.displayEntries[pane.renameIndex]?.path).toBe(other.path);
+});
+
+it("a Tiles pane with names hidden opens no rename and says why (#2226)", async () => {
+  const { settingsStore } = await import("$lib/state/settings.svelte");
+  const { toastStore } = await import("$lib/state/toast.svelte");
+  const { TILE_NAMES_HIDDEN_NOTICE } = await import("$lib/state/tile-names");
+  settingsStore.update({ tileNames: false });
+  try {
+    const pane = create([notes, other, folder], "tiles");
+    await settle();
+    pane.startRename(notes);
+    expect(pane.renameRequest).toBeNull();
+    expect(toastStore.toasts.at(-1)?.message).toBe(TILE_NAMES_HIDDEN_NOTICE);
+
+    toastStore.toasts.at(-1)!.action!.run();
+    pane.startRename(notes);
+    expect(pane.renameRequest?.entry.path).toBe(notes.path);
+  } finally {
+    settingsStore.update({ tileNames: true });
+    toastStore.clear();
+  }
 });

@@ -29,6 +29,8 @@
   import { getBookmarkDropHint, getEffectiveDragKind } from "$lib/domain/bookmark-drop-feedback";
   import { isExplorerFileTransfer } from "$lib/domain/file-drop";
   import NamedFolderIcon from "./NamedFolderIcon.svelte";
+  import DriveDetail from "./DriveDetail.svelte";
+  import RecycleBinMenu from "./RecycleBinMenu.svelte";
 
   const recentDrag = createHtml5FileDrag(() => {}, "link");
   const sidebarDrag = usesPointerDrag ? useSidebarDrag() : null;
@@ -39,6 +41,10 @@
   const openDrive = createDriveOpener({
     mount: mountDrive, navigate: navigateTo, error: toastStore.error,
     refresh: drivesStore.refresh,
+    progress: (message) => {
+      const id = toastStore.show(message, "progress");
+      return () => toastStore.dismiss(id);
+    },
   });
 
   // The Trash opens in the active pane, not an external file manager (#863).
@@ -197,6 +203,9 @@
     savePersisted("explorer-hidden-system-folders", []);
     bookmarksMenuPos = null;
   }
+
+  // The Recycle Bin item's menu offers to empty it (#2234).
+  let recycleBinMenuPos = $state<{ x: number; y: number } | null>(null);
 
   // Context menu on the Recent header choosing how many entries it lists (#1661).
   let recentMenuPos = $state<{ x: number; y: number } | null>(null);
@@ -430,7 +439,7 @@
         {/each}
 
         {#if settingsStore.showRecycleBin}
-          <button data-region="sidebar-item" class="nav-item recycle-bin-item" onclick={handleOpenRecycleBin} aria-label="Open Recycle Bin">
+          <button data-region="sidebar-item" class="nav-item recycle-bin-item" onclick={handleOpenRecycleBin} oncontextmenu={(e) => { e.preventDefault(); recycleBinMenuPos = { x: e.clientX, y: e.clientY }; }} aria-label="Open Recycle Bin">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" data-region="sidebar-icon" class="nav-icon" style="color: #d97706" aria-hidden="true">
               <path d="M3.5 4.5H12.5L11.7 14H4.3L3.5 4.5ZM6 2H10L10.75 3.5H5.25L6 2ZM2.5 3.5H13.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
               <path d="M6.5 7V11.5M9.5 7V11.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
@@ -439,6 +448,10 @@
           </button>
         {/if}
       </div>
+    {/if}
+
+    {#if recycleBinMenuPos}
+      <RecycleBinMenu position={recycleBinMenuPos} onclose={() => recycleBinMenuPos = null} />
     {/if}
 
     {#if bookmarksMenuPos}
@@ -477,9 +490,7 @@
                 <path d="M4 4V3M6 4V3" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
               </svg>
               <span data-region="sidebar-label" class="drive-name">{drive.name}</span>
-              {#if drive.path === null || drive.detail}
-                <span class="drive-detail">{drive.path === null ? "Not mounted" : drive.detail}</span>
-              {/if}
+              <DriveDetail mounting={openDrive.isMounting(drive)} text={drive.path === null ? "Not mounted" : drive.detail} />
             </button>
           {/each}
         </div>
@@ -523,9 +534,7 @@
                 </svg>
               {/if}
               <span data-region="sidebar-label" class="drive-name">{drive.name}</span>
-              {#if drive.detail}
-                <span class="drive-detail">{drive.detail}</span>
-              {/if}
+              <DriveDetail mounting={openDrive.isMounting(drive)} text={drive.detail} />
             </button>
           {/each}
         </div>
@@ -706,13 +715,6 @@
     white-space: nowrap;
     min-width: 0;
     flex: 1;
-  }
-
-  .drive-detail {
-    flex-shrink: 0;
-    font-size: 11px;
-    color: var(--text-tertiary);
-    letter-spacing: var(--letter-spacing-wide);
   }
 
   .folder-item {

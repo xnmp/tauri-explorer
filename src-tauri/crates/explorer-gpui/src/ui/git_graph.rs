@@ -1787,7 +1787,12 @@ impl GitGraphView {
                 self.branch_search_input = Some((input, sub));
             }
         }
-        match self.path_input.as_ref().filter(|_| self.filter_open) {
+        // `autofocus` on `.bf-search` (`GitGraphBranchFilter.svelte:131-140`).
+        match self
+            .branch_search_input
+            .as_ref()
+            .filter(|_| self.filter_open)
+        {
             Some((input, _)) => input.clone().update(cx, |s, cx| s.focus(window, cx)),
             None => self.focus.focus(window, cx),
         }
@@ -3500,7 +3505,7 @@ fn expanded_lanes_canvas(
 }
 
 impl Render for GitGraphView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         self.painted_rows.borrow_mut().clear();
         let graph_prefs = &AppState::get(cx).store.git_graph;
@@ -3693,14 +3698,7 @@ impl Render for GitGraphView {
                         &tk,
                     )),
             )
-            .children(self.render_filter_popover(&tk, cx).map(|popover| {
-                div()
-                    .absolute()
-                    .top(tk.px(26.))
-                    .left_0()
-                    .right_0()
-                    .child(popover)
-            }))
+            .children(self.render_filter_popover(&tk, window, cx))
             .children(self.render_overlay_menu(&tk, cx))
             .children(self.render_modal(&tk, cx))
             .children(self.render_pr_dialog(&tk, cx))

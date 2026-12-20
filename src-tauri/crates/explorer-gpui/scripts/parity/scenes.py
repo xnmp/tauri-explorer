@@ -114,7 +114,7 @@ for mode in ("details", "list", "tiles"):
           notes="Sidebar, address bar, tab strip (as the user's settings show it), status bar, the fixture root.")
     scene(f"narrow-{mode}", f"Narrow window (900x700), {mode.title()} view", size=NARROW,
           steps=focus_list() + view(mode), notes="Overflow and clipping at a small window.",
-          dom_probes=[("tile-track", "capture")] if mode == "tiles" else [])
+          dom_probes=[("nav-pill", "capture")] + ([("tile-track", "capture")] if mode == "tiles" else []))
 
 scene("images-tiles", "Tiles over an images folder", path="Photography Archive 2026",
       steps=focus_list() + view("tiles"), final_wait=3.0,

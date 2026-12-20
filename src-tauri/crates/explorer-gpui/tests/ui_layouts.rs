@@ -2272,3 +2272,18 @@ fn split_panes_shrink_to_fit_a_narrow_window_and_a_click_moves_none(cx: &mut Tes
     settle(cx, &fx);
     assert_eq!(frames(cx), before, "the click moved no pane");
 }
+
+/// PX-H11: a box at half a device pixel snaps the way WebKit's
+/// `LayoutUnit::round` snaps it, half up. At 140% on a 1x screen the address
+/// pill is centred in the bar at y=7.5 (`.explorer-pane`'s 1px border, the
+/// bar's 5.6px padding, half of the 43.8 - 42 spare), which the WebView
+/// paints from device row 8 (`nav-pill` DOM probe, narrow-list).
+#[gpui_kit::test]
+fn a_half_pixel_box_snaps_half_up_as_webkit_does(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 900., DEFAULT_ID, |s| s.zoom_level = 140.);
+    cx.simulate_window_scale_factor_change(fx.handle, 1.0);
+    cx.run_until_parked();
+    let pill = find(cx, &fx, "breadcrumbs").expect("the address pill drawn");
+    assert_eq!(f32::from(pill.origin.y), 8.0, "{pill:?}");
+    assert_eq!(f32::from(pill.size.height), 42.0, "{pill:?}");
+}

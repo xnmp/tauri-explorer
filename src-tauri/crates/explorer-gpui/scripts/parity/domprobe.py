@@ -94,6 +94,22 @@ PROBES: dict[str, str] = {
         hasFocusVisibleAnywhere: [...document.querySelectorAll(':focus-visible')].map(D),
       };
     })()""",
+    # The address bar and its pill: rects and the box model that centres the pill.
+    "nav-pill": """(() => {
+      const bar = document.querySelector('.navigation-bar');
+      const pill = document.querySelector('.breadcrumbs-container');
+      const box = ['height', 'padding-top', 'padding-bottom', 'border-top-width', 'border-bottom-width',
+        'box-sizing', 'align-items', 'display', 'margin-top', 'margin-bottom', 'line-height'];
+      const kids = bar ? [...bar.children].map((e) => ({el: D(e), rect: R(e),
+        style: CS(e, ['height', 'margin-top', 'align-self'])})) : [];
+      return {bar: bar && {el: D(bar), rect: R(bar), style: CS(bar, box)},
+        pill: pill && {el: D(pill), rect: R(pill), style: CS(pill, box), parent: D(pill.parentElement),
+          parentRect: R(pill.parentElement), parentStyle: CS(pill.parentElement, box)},
+        children: kids,
+        ancestors: (() => { const out = []; for (let e = bar && bar.parentElement; e && out.length < 8; e = e.parentElement)
+          out.push({el: D(e), rect: R(e), style: CS(e, ['border-top-width', 'padding-top', 'margin-top', 'top'])}); return out; })(),
+        devicePixelRatio: window.devicePixelRatio};
+    })()""",
 }
 
 

@@ -131,13 +131,32 @@ pub(crate) fn round_half_toward_zero(value: f32) -> f32 {
     (value.abs() - 0.5).ceil().copysign(value)
 }
 
+/// explorer-gpui patch: rounds to the nearest integer with 0.5 ties up, as
+/// WebKit's and Blink's `LayoutUnit::round` (`floor(v + 0.5)`) snap a box to
+/// device pixels. Upstream ties toward zero, which put every box at half a
+/// device pixel one row or column above where the WebView paints it (PX-H11).
 #[inline]
-pub(crate) fn round_half_toward_zero_f64(value: f64) -> f64 {
-    (value.abs() - 0.5).ceil().copysign(value)
+pub(crate) fn round_half_up(value: f32) -> f32 {
+    (value + 0.5).floor()
+}
+
+/// explorer-gpui patch: f64 variant of [`round_half_up`].
+#[inline]
+pub(crate) fn round_half_up_f64(value: f64) -> f64 {
+    (value + 0.5).floor()
 }
 
 #[inline]
 pub(crate) fn round_to_device_pixel(logical: f32, scale_factor: f32) -> f32 {
+    round_half_up(logical * scale_factor)
+}
+
+/// explorer-gpui patch: a length (a size, padding or gap handed to the
+/// layout engine) keeps upstream's ties toward zero. WebKit lays lengths out
+/// unrounded and snaps only the edges, so neither tie matches it, and ties
+/// up put a 19.5 + 19.5 stack 1px further from WebKit's 39 than ties down.
+#[inline]
+pub(crate) fn round_length_to_device_pixel(logical: f32, scale_factor: f32) -> f32 {
     round_half_toward_zero(logical * scale_factor)
 }
 
@@ -146,7 +165,10 @@ pub(crate) fn round_stroke_to_device_pixel(logical: f32, scale_factor: f32) -> f
     if logical == 0.0 {
         0.0
     } else {
-        round_to_device_pixel(logical.max(0.0), scale_factor).max(1.0)
+        // explorer-gpui patch: a stroke keeps upstream's ties toward zero,
+        // as WebKit floors a border's width to device pixels (1px at 150%
+        // is 1, not 2) while it rounds a box's edges half up.
+        round_half_toward_zero(logical.max(0.0) * scale_factor).max(1.0)
     }
 }
 
@@ -165,6 +187,18 @@ mod tests {
     use crate::TestAppContext;
 
     use super::*;
+
+    #[test]
+    fn test_round_half_up_snaps_as_webkit() {
+        assert_eq!(round_half_up(7.5), 8.0);
+        assert_eq!(round_half_up(0.5), 1.0);
+        assert_eq!(round_half_up(-0.5), 0.0);
+        assert_eq!(round_half_up(-1.5), -1.0);
+        assert_eq!(round_half_up(1.4999), 1.0);
+        assert_eq!(round_half_up(-1.5001), -2.0);
+        assert_eq!(round_half_up(3.0), 3.0);
+        assert_eq!(round_to_device_pixel(3.75, 2.0), 8.0);
+    }
 
     #[test]
     fn test_round_half_toward_zero() {
@@ -217,12 +251,11 @@ mod tests {
     }
 
     #[test]
-    fn test_round_half_toward_zero_f64() {
-        assert_eq!(round_half_toward_zero_f64(0.5), 0.0);
-        assert_eq!(round_half_toward_zero_f64(-0.5), 0.0);
-        assert_eq!(round_half_toward_zero_f64(1.5), 1.0);
-        assert_eq!(round_half_toward_zero_f64(-1.5), -1.0);
-        assert_eq!(round_half_toward_zero_f64(2.5001), 3.0);
+    fn test_round_half_up_f64() {
+        assert_eq!(round_half_up_f64(0.5), 1.0);
+        assert_eq!(round_half_up_f64(-0.5), 0.0);
+        assert_eq!(round_half_up_f64(-1.5), -1.0);
+        assert_eq!(round_half_up_f64(2.4999), 2.0);
     }
 
     #[gpui::test]

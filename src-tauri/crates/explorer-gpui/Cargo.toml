@@ -14,7 +14,10 @@ exclude = ["vendor"]
 # gpui-pre 0.3.15 (gpui-kit's default GPUI) with these patches: FileDrop
 # events set mouse input modality, tests can read the painted shadows and
 # images, views can read the active drag's payload, and a uniform list can
-# place its items on an unrounded pitch (README § Third-party code).
+# place its items on an unrounded pitch (README § Third-party code). A box's
+# edges snap to device pixels with ties up, as WebKit's `LayoutUnit::round`
+# does (upstream ties toward zero, a pixel above the WebView at x.5; PX-H11);
+# lengths and stroke widths keep upstream's ties.
 # Its CursorStyle gains zoom-in, zoom-out and move, so the platform crates
 # that map it (gpui-pre-linux, -macos, -windows 0.3.15) are vendored with
 # those arms. An outbound file drag carries a drag image and an encoded

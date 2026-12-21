@@ -419,9 +419,6 @@
     --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.04);
     --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.06), 0 0 1px rgba(0, 0, 0, 0.04);
 
-    /* Selection indicator */
-    --selection-indicator-width: 3px;
-
     /* Z-index scale — every overlay layer uses these tokens so layers can't
        silently collide. Component-local stacking inside panes stays < 200. */
     --z-modal: 1000;          /* modal dialogs + their backdrops (Modal.svelte) */

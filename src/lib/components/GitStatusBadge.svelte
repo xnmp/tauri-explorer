@@ -44,6 +44,10 @@
     flex-shrink: 0;
   }
 
+  :global(.selected) .git-indicator {
+    color: color-mix(in srgb, var(--git-color), var(--selected-ink) var(--selected-git-ink));
+  }
+
   /* Conflicts need attention: an outline and a heavier letter. The fill stays
      as faint as the other chips', so the letter keeps its contrast. */
   .git-indicator.emphasis {

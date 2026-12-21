@@ -285,10 +285,20 @@
   border-color: transparent;
   border-radius: 0;
   color: var(--background-solid);
+  --selected-ink: var(--background-solid);
+  --text-secondary: var(--background-solid);
+  --text-tertiary: var(--background-solid);
 }
 
 :root [data-region="file-list"][data-view="details"] [data-region="row"][aria-selected="true"] [data-cell] {
   color: inherit;
+}
+
+/* The focus edge sits inside the band, in its own ink's colour: at the row's
+   rim it would be ink on ink. */
+:root [data-region="file-list"][data-view="details"] [data-region="row"][aria-selected="true"]:focus-visible {
+  outline-color: var(--background-solid);
+  outline-offset: -3px;
 }
 
 /* A selected tile or List entry is ruled, not inverted: an inverted tile is a
@@ -297,10 +307,10 @@
    inverted they read as a column of black blocks, never one band (#1789). */
 :root [data-region="file-list"]:not([data-view="details"]) [data-region="row"][aria-selected="true"],
 :root [data-region="file-list"]:not([data-view="details"]) [data-region="row"][aria-selected="true"]:hover {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) var(--selected-fill), transparent);
+  border-color: var(--accent);
   border-radius: 0;
-  box-shadow: inset 0 0 0 1px var(--accent);
+  box-shadow: none;
 }
 
 /* Status bar: one ruled monospaced line. */

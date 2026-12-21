@@ -61,7 +61,6 @@
     padding: var(--tile-padding, 12px 8px 10px);
     background: transparent;
     border: 1px solid transparent;
-    border-bottom-width: var(--selection-indicator-width);
     border-radius: var(--radius-md);
     cursor: pointer;
     text-align: center;
@@ -93,9 +92,9 @@
 
   /* Standalone plugin cells do not have FileList's focus-ring ancestor. */
   .tile-surface:global(.tile-item[role="gridcell"]:focus-visible) {
-    outline: 2px solid var(--focus-stroke-outer);
-    outline-offset: -2px;
-    border-bottom-color: var(--focus-stroke-outer);
+    --selected-fill: var(--selected-focus-fill);
+    outline: 1px solid var(--entry-focus-edge);
+    outline-offset: -1px;
   }
 
   .tile-surface:global(.tile-item:where(:hover)),
@@ -110,15 +109,10 @@
 
   .tile-surface:global(.tile-item:where(.selected)),
   .tile-surface :global(.tile-item:where(.selected)) {
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    background: color-mix(in srgb, var(--accent) var(--selected-fill), transparent);
     border-color: transparent;
-    border-bottom-color: var(--accent);
-    border-radius: var(--radius-md) var(--radius-md) 2px 2px;
-  }
-
-  .tile-surface:global(.tile-item.selected:hover),
-  .tile-surface :global(.tile-item.selected:hover) {
-    background: var(--subtle-fill-tertiary);
+    --text-secondary: var(--selected-muted);
+    --text-tertiary: var(--selected-muted);
   }
 
   /* Ghosted entries (hidden, empty folder, cut) dim their icon and quiet
@@ -200,13 +194,6 @@
   .tile-surface :global(.tile-item:has(.tile-rename)) {
     contain: layout style;
     z-index: 10;
-  }
-
-  /* While renaming, hide the selection accent underline — it otherwise shows as
-     a stray colored line beneath the floating rename box. */
-  .tile-surface:global(.tile-item.selected:has(.tile-rename)),
-  .tile-surface :global(.tile-item.selected:has(.tile-rename)) {
-    border-bottom-color: transparent;
   }
 
   /* Git status indicator — positioned top-right of tile */

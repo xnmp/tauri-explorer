@@ -771,6 +771,7 @@ impl Picker {
         ix: usize,
         height: DefiniteLength,
         tk: &Tokens,
+        settings: &crate::domain::settings::Settings,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selected = ix == self.selected;
@@ -888,7 +889,7 @@ impl Picker {
         match &self.items[ix] {
             Item::Command(id) => {
                 let s = spec(*id);
-                let toggle = commands::toggle_state(*id, &AppState::get(cx).settings);
+                let toggle = commands::toggle_state(*id, settings);
                 base.child(category(s.category.label()))
                     .child(label(s.label.to_string()))
                     .children(toggle.map(|on| toggle_badge(ix, on, selected, tk)))
@@ -1293,6 +1294,11 @@ impl Render for Picker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::in_window(window, cx);
         let commands = self.kind == PickerKind::Commands;
+        // A toggle's badge shows this window's state (#2110's preview pane).
+        let settings = crate::ui::workspace_of(window.window_handle(), cx).map_or_else(
+            || AppState::get(cx).settings.clone(),
+            |w| w.read(cx).effective_settings(cx),
+        );
         let debug = AppState::get(cx).settings.quick_open_debug;
         prompt_placeholder(
             &self.input,
@@ -1339,7 +1345,9 @@ impl Render for Picker {
             list_h,
             frac_rows::OVERSCAN,
         );
-        let column = frac_rows::column(&rows, shown, &tk, |ix, h| self.render_item(ix, h, &tk, cx));
+        let column = frac_rows::column(&rows, shown, &tk, |ix, h| {
+            self.render_item(ix, h, &tk, &settings, cx)
+        });
         let shadow = BoxShadow {
             color: black().opacity(0.25),
             offset: point(px(0.), tk.px(25.)),

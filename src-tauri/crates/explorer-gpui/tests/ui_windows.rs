@@ -3993,6 +3993,23 @@ fn the_preview_pane_toggles_in_one_window_only(cx: &mut TestAppContext) {
     run(cx, fx.handle, CommandId::TogglePreviewPane);
     assert!(shown(cx, fx.handle), "the window that toggled shows it");
     assert!(!shown(cx, child), "the other window is left alone");
+    // The other window's palette badge reads its own pane, not the file.
+    run(cx, child, CommandId::CommandPalette);
+    cx.simulate_input(child, "toggle preview pane");
+    settle(cx, child);
+    let badge = cx
+        .update_window(child, |_, w, _| {
+            let id: gpui_kit::ElementId = ("palette-toggle", 0usize).into();
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.visible() && t.path().contains(&id))
+                .map(|t| t.text().to_string())
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    assert_eq!(badge, ["OFF"], "the child's badge follows its own pane");
+    keys(cx, child, "escape");
+    settle(cx, child);
 
     run(cx, child, CommandId::TogglePreviewPane);
     assert!(shown(cx, child), "its own toggle shows it");

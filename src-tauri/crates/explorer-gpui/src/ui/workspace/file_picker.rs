@@ -88,7 +88,7 @@ impl WorkspaceView {
     /// The settings this window draws and loads by: a picker has its own
     /// sidebar switch, always its address bar, and no status bar or
     /// preview (`FilePicker.svelte`).
-    pub(super) fn effective_settings(&self, cx: &App) -> crate::domain::settings::Settings {
+    pub(crate) fn effective_settings(&self, cx: &App) -> crate::domain::settings::Settings {
         let mut settings = AppState::get(cx).settings.clone();
         if let Some(prefs) = self.picker_prefs() {
             settings.show_sidebar = prefs.show_sidebar;

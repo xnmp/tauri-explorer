@@ -1732,6 +1732,14 @@ impl AppState {
         // An adopted edit is the next generation; the file already counts it
         // (`SharedSettingsFile::reload`).
         let reloaded = file.reload(&state.settings, state.settings_generation);
+        if reloaded
+            .adopt
+            .as_ref()
+            .is_some_and(|s| s.show_preview_pane != state.settings.show_preview_pane)
+        {
+            Self::pin_preview_panes(cx, None);
+        }
+        let state = cx.global_mut::<AppState>();
         if let Some(settings) = reloaded.adopt {
             state.settings = settings;
             state.settings_generation += 1;
@@ -1748,6 +1756,25 @@ impl AppState {
         }
         // A plugin switched in the file starts or stops here too.
         crate::ui::plugins::apply_enabled(cx);
+    }
+
+    /// Every window but `except` keeps showing the preview pane as it is
+    /// now, whatever the shared setting becomes (#2110, `reloadFromDisk`
+    /// keeping this window's `showPreviewPane`).
+    pub fn pin_preview_panes(cx: &mut App, except: Option<u64>) {
+        let shown = AppState::get(cx).settings.show_preview_pane;
+        let windows: Vec<_> = AppState::get(cx)
+            .workspaces
+            .iter()
+            .filter(|(id, _)| Some(**id) != except)
+            .filter_map(|(_, w)| w.upgrade())
+            .collect();
+        for window in windows {
+            window.update(cx, |ws, cx| {
+                ws.preview_pin.get_or_insert(shown);
+                cx.notify();
+            });
+        }
     }
 
     /// `settings.json`'s path, for the config watch.

@@ -4149,3 +4149,37 @@ fn issue_reports_github_token_saves_replaces_and_removes(cx: &mut TestAppContext
         "absent status restored after Remove"
     );
 }
+
+/// #2110 (`reloadFromDisk` keeps this window's `showPreviewPane`): a
+/// `settings.json` edit from outside shows or hides the preview in no open
+/// window, while the next window starts from the file.
+#[gpui_kit::test]
+fn an_outside_edit_of_the_preview_pane_leaves_open_windows_alone(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, Some(r#"{"showPreviewPane": false}"#));
+    let shown = |cx: &mut TestAppContext, h: AnyWindowHandle| {
+        cx.update_window(h, |_, w, _| w.try_find("preview-dock").is_some())
+            .unwrap()
+    };
+    assert!(!shown(cx, fx.handle));
+    fs::write(
+        fx.config.join("settings.json"),
+        r#"{"showPreviewPane": true}"#,
+    )
+    .unwrap();
+    cx.update(AppState::reload_settings);
+    settle(cx, &fx);
+    assert!(
+        cx.read(|cx| AppState::get(cx).settings.show_preview_pane),
+        "the file's value is adopted"
+    );
+    assert!(!shown(cx, fx.handle), "the open window keeps its own");
+
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::NewWindow));
+    let child = cx
+        .windows()
+        .into_iter()
+        .find(|h| *h != fx.handle)
+        .expect("a new window");
+    common::settle(cx, child, 3);
+    assert!(shown(cx, child), "a new window starts from the file");
+}

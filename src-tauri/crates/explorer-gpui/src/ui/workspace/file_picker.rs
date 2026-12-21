@@ -95,6 +95,8 @@ impl WorkspaceView {
             settings.show_address_bar = true;
             settings.show_status_bar = false;
             settings.show_preview_pane = false;
+        } else if let Some(shown) = self.preview_pin {
+            settings.show_preview_pane = shown;
         }
         settings
     }

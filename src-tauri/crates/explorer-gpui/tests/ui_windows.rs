@@ -3973,3 +3973,42 @@ fn a_carried_tab_shows_where_it_would_land(cx: &mut TestAppContext) {
     let (_, child_first, _) = frame(cx, child, 0);
     assert_eq!(child_first, first, "the other strip is back at rest");
 }
+
+/// #2110: `showPreviewPane` lives in the shared settings, yet a window only
+/// changes it through its own toggle: another window's toggle, or an edit
+/// of the file, leaves an open window as it was. A window opened later
+/// starts from the last value written.
+#[gpui_kit::test]
+fn the_preview_pane_toggles_in_one_window_only(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |st| st.settings.show_preview_pane = false);
+    keys(cx, fx.handle, "ctrl-n");
+    let (child, _) = new_window(cx, &[fx.handle]);
+    settle(cx, child);
+    let shown = |cx: &mut TestAppContext, h: AnyWindowHandle| {
+        cx.update_window(h, |_, w, _| w.try_find("preview-dock").is_some())
+            .unwrap()
+    };
+    assert!(!shown(cx, fx.handle) && !shown(cx, child));
+
+    run(cx, fx.handle, CommandId::TogglePreviewPane);
+    assert!(shown(cx, fx.handle), "the window that toggled shows it");
+    assert!(!shown(cx, child), "the other window is left alone");
+
+    run(cx, child, CommandId::TogglePreviewPane);
+    assert!(shown(cx, child), "its own toggle shows it");
+    assert!(shown(cx, fx.handle), "and the first keeps its own");
+    run(cx, child, CommandId::TogglePreviewPane);
+    assert!(!shown(cx, child) && shown(cx, fx.handle));
+
+    // The last value written is the next window's start.
+    run(cx, fx.handle, CommandId::TogglePreviewPane);
+    run(cx, fx.handle, CommandId::TogglePreviewPane);
+    keys(cx, fx.handle, "ctrl-n");
+    let (third, _) = new_window(cx, &[fx.handle, child]);
+    settle(cx, third);
+    assert!(
+        shown(cx, third),
+        "a new window starts from the file's value"
+    );
+    assert!(!shown(cx, child), "and the old ones keep theirs");
+}

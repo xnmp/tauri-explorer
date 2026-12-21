@@ -299,6 +299,10 @@ pub struct WorkspaceView {
     /// lights over the title row): fixed for its life, as the native
     /// title bar style is (`domain::titlebar::integrated_title_bar`).
     pub(crate) integrated_title_bar: bool,
+    /// What this window shows of the shared `showPreviewPane` once another
+    /// window or the file changed it (#2110): only its own toggle moves it.
+    /// `None` follows the setting.
+    pub(crate) preview_pin: Option<bool>,
     /// The integrated terminal (one per window).
     terminal: terminal_dock::TerminalDock,
     /// "Switch Theme...".
@@ -515,6 +519,7 @@ impl WorkspaceView {
             update_installing: false,
             _update_startup: None,
             integrated_title_bar,
+            preview_pin: None,
             terminal: terminal_dock::TerminalDock::default(),
             theme_picker: None,
             option_picker: None,
@@ -1158,10 +1163,19 @@ impl WorkspaceView {
 
     /// Shows the preview (if hidden) docked at `mode`.
     fn dock_preview(&mut self, mode: impl FnOnce(DockMode) -> DockMode, cx: &mut Context<Self>) {
+        self.set_preview_pane(true, cx);
         AppState::update_settings(cx, |s| {
-            s.show_preview_pane = true;
             s.preview_pane_position = mode(s.dock_mode()).as_str().into();
         });
+    }
+
+    /// This window's own change of the preview pane (`settingsStore`'s
+    /// `showPreviewPane`, #2110): written to the shared settings for the next
+    /// window to start from, while every other window keeps what it shows.
+    fn set_preview_pane(&mut self, shown: bool, cx: &mut Context<Self>) {
+        AppState::pin_preview_panes(cx, Some(self.client));
+        self.preview_pin = None;
+        AppState::update_settings(cx, |s| s.show_preview_pane = shown);
     }
 
     /// A pane switch from the keyboard leaves no row focused, so no ring
@@ -1289,8 +1303,8 @@ impl WorkspaceView {
                 self.diff_anchor
                     .replace(Some((id, self.selected_path(id, cx))));
                 // `settingsStore.openPreviewPane()`.
-                if !AppState::get(cx).settings.show_preview_pane {
-                    AppState::update_settings(cx, |s| s.show_preview_pane = true);
+                if !self.effective_settings(cx).show_preview_pane {
+                    self.set_preview_pane(true, cx);
                 }
                 let target = target.clone();
                 self.preview.update(cx, |p, cx| p.open_diff(target, cx));
@@ -1852,7 +1866,8 @@ impl WorkspaceView {
                 AppState::update_settings(cx, |s| s.show_window_controls = !s.show_window_controls)
             }
             TogglePreviewPane => {
-                AppState::update_settings(cx, |s| s.show_preview_pane = !s.show_preview_pane);
+                let shown = !self.effective_settings(cx).show_preview_pane;
+                self.set_preview_pane(shown, cx);
                 // Focus anywhere in the pane stays (Space on its section
                 // stop); focus the preview held, or none, goes to the list.
                 if !self.active_pane().read(cx).holds_focus(window, cx) {

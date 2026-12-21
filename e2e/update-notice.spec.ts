@@ -29,7 +29,7 @@ test("update notice appears when a newer release exists", async ({ page }) => {
 // #2001: a package-managed install updates through the system, not the app.
 for (const [updater, text] of [
   ["apt", "It installs with your system updates (apt)."],
-  ["aur", "Update it with your AUR helper, or run arch_install.sh again."],
+  ["arch", "Run arch_install.sh again to update."],
 ] as const) {
   test(`update notice says how an ${updater} install gets the release`, async ({ page }) => {
     await page.clock.install();

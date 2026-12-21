@@ -7,7 +7,7 @@
 
 import { invoke } from "./common";
 
-export type SystemUpdater = "apt" | "dnf" | "aur";
+export type SystemUpdater = "apt" | "dnf" | "arch";
 
 export interface UpdateOffer {
   version: string;

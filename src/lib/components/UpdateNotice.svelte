@@ -22,7 +22,7 @@
   const HOW_IT_ARRIVES: Record<SystemUpdater, string> = {
     apt: "It installs with your system updates (apt).",
     dnf: "It installs with your system updates (dnf).",
-    aur: "Update it with your AUR helper, or run arch_install.sh again.",
+    arch: "Run arch_install.sh again to update.",
   };
 
   let update = $state<UpdateOffer | null>(null);

@@ -20,8 +20,9 @@ until then releases ship as before and the job logs a warning.
   `/etc/yum.repos.d/tauri-explorer.repo`, without asking, as Chrome does. An existing
   file is never rewritten, so `Enabled: no` / `enabled=0` sticks. Removing the package
   removes the file and the key together: a source without its key breaks `apt update`.
-- The update notice names apt, dnf or the AUR helper when
-  `update_check/system_updater.rs` finds the matching repository enabled.
+- The update notice names apt or dnf when `update_check/system_updater.rs` finds the
+  matching repository enabled, and `arch_install.sh` on Arch. It does not mention the
+  AUR: change that only once `tauri-explorer-bin` is published there.
 
 Someone who installed a package from before this was switched on has no
 repository. They install one newer package by hand, once. The RPM side covers

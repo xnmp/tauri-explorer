@@ -18,6 +18,7 @@ const hasGpg = process.platform === "linux" && spawnSync("gpg", ["--version"]).s
 describe.runIf(hasGpg)("linux-repos.sh", () => {
   let sandbox: string;
   let key: { fingerprint: string; secret: string };
+  let locked: typeof key;
   const exported = () => join(sandbox, "packaging/linux-repos/keys/tauri-explorer.gpg");
 
   const run = (args: string[], env: Record<string, string>) =>
@@ -34,9 +35,14 @@ describe.runIf(hasGpg)("linux-repos.sh", () => {
     mkdirSync(home, { mode: 0o700 });
     const gpg = (...args: string[]) =>
       execFileSync("gpg", ["--homedir", home, "--batch", "--quiet", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-    gpg("--passphrase", "", "--quick-generate-key", "Test", "ed25519", "sign", "never");
-    const fingerprint = /^fpr:+([0-9A-F]{40}):/m.exec(gpg("--with-colons", "--list-secret-keys"))![1];
-    key = { fingerprint, secret: gpg("--armor", "--export-secret-keys") };
+    const newKey = (name: string, passphrase: string) => {
+      const unlock = ["--pinentry-mode", "loopback", "--passphrase", passphrase];
+      gpg(...unlock, "--quick-generate-key", name, "ed25519", "sign", "never");
+      const fingerprint = /^fpr:+([0-9A-F]{40}):/m.exec(gpg("--with-colons", "--list-secret-keys", name))![1];
+      return { fingerprint, secret: gpg(...unlock, "--armor", "--export-secret-keys", name) };
+    };
+    key = newKey("Test", "");
+    locked = newKey("Locked", "passphrase");
     spawnSync("gpgconf", ["--homedir", home, "--kill", "all"]);
   });
   afterAll(() => rmSync(sandbox, { recursive: true, force: true }));
@@ -53,6 +59,7 @@ describe.runIf(hasGpg)("linux-repos.sh", () => {
     ["the secret is missing", () => ({ LINUX_REPO_KEY: key.fingerprint }), /LINUX_REPO_PRIVATE_KEY is not/],
     ["the secret is another key", () => ({ LINUX_REPO_KEY: "A".repeat(40), LINUX_REPO_PRIVATE_KEY: key.secret }), /not the key/],
     ["the secret is not a key", () => ({ LINUX_REPO_KEY: key.fingerprint, LINUX_REPO_PRIVATE_KEY: "nonsense" }), /not a usable key/],
+    ["the key needs a passphrase", () => ({ LINUX_REPO_KEY: locked.fingerprint, LINUX_REPO_PRIVATE_KEY: locked.secret }), /cannot sign/],
     ["the fingerprint is a short id", () => ({ LINUX_REPO_KEY: key.fingerprint.slice(-16), LINUX_REPO_PRIVATE_KEY: key.secret }), /40-digit/],
   ])("fails the release when %s", (_label, env, message) => {
     const result = run(["prepare"], env());

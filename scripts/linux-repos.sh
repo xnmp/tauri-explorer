@@ -32,7 +32,7 @@ import_key() {
     || die "LINUX_REPO_PRIVATE_KEY is not the key LINUX_REPO_KEY names"
 }
 
-sign() { gpg --batch --yes --quiet --local-user "$LINUX_REPO_KEY" --digest-algo SHA256 "$@"; }
+sign() { gpg --batch --yes --quiet --pinentry-mode error --local-user "$LINUX_REPO_KEY" --digest-algo SHA256 "$@"; }
 
 prepare() {
   if [[ -z ${LINUX_REPO_KEY:-} ]]; then
@@ -41,6 +41,8 @@ prepare() {
     return
   fi
   import_key
+  sign --output /dev/null --detach-sign "$0" \
+    || die "the signing key cannot sign; it must have no passphrase and not be expired"
   local keys="$ROOT/packaging/linux-repos/keys"
   mkdir -p "$keys"
   gpg --batch --yes --output "$keys/tauri-explorer.gpg" --export "$LINUX_REPO_KEY"
@@ -52,17 +54,17 @@ build_apt() {
   local deb=$1 apt=$2 dist index sum
   dist=dists/stable
   index=$dist/main/binary-amd64
-  mkdir -p "$apt/pool/main" "$apt/$index/by-hash/SHA256"
+  mkdir -p "$apt/pool/main" "$apt/$index/by-hash/SHA512"
   cp -- "$deb" "$apt/pool/main/"
   (
     cd "$apt"
     apt-ftparchive packages pool > "$index/Packages"
     gzip -9nk "$index/Packages"
     # Pages' CDN can serve a new Release beside a cached old index; apt then
-    # fetches the index by its hash instead of failing on the mismatch.
+    # fetches the index by its strongest hash instead of failing on the mismatch.
     for file in "$index/Packages" "$index/Packages.gz"; do
-      sum=$(sha256sum "$file")
-      cp -- "$file" "$index/by-hash/SHA256/${sum%% *}"
+      sum=$(sha512sum "$file")
+      cp -- "$file" "$index/by-hash/SHA512/${sum%% *}"
     done
     apt-ftparchive \
       -o APT::FTPArchive::Release::Origin="Tauri Explorer" \

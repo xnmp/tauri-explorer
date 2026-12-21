@@ -12,7 +12,7 @@ use serde::Serialize;
 const APT_SOURCE: &str = "/etc/apt/sources.list.d/tauri-explorer.sources";
 const DNF_REPO: &str = "/etc/yum.repos.d/tauri-explorer.repo";
 /// Present on Arch and its derivatives, where a `Deb` binary can only come
-/// from the `tauri-explorer-bin` package repacking the `.deb`.
+/// from `arch_install.sh` (or the AUR) repacking the `.deb`.
 const PACMAN_CONFIG: &str = "/etc/pacman.conf";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -20,7 +20,8 @@ const PACMAN_CONFIG: &str = "/etc/pacman.conf";
 pub enum SystemUpdater {
     Apt,
     Dnf,
-    Aur,
+    /// `arch_install.sh`, which repacks the `.deb` as `tauri-explorer-bin`.
+    Arch,
 }
 
 pub fn detect(facts: &InstallFacts) -> Option<SystemUpdater> {
@@ -34,7 +35,7 @@ fn detect_with(
     let enabled = |path| read(path).is_some_and(|text| !is_disabled(&text));
     match (facts.os, facts.bundle) {
         (Os::Linux, Some(Bundle::Deb)) if enabled(APT_SOURCE) => Some(SystemUpdater::Apt),
-        (Os::Linux, Some(Bundle::Deb)) if read(PACMAN_CONFIG).is_some() => Some(SystemUpdater::Aur),
+        (Os::Linux, Some(Bundle::Deb)) if read(PACMAN_CONFIG).is_some() => Some(SystemUpdater::Arch),
         (Os::Linux, Some(Bundle::Rpm)) if enabled(DNF_REPO) => Some(SystemUpdater::Dnf),
         _ => None,
     }
@@ -95,10 +96,10 @@ mod tests {
     }
 
     #[test]
-    fn a_repacked_deb_on_arch_updates_through_the_aur() {
+    fn a_repacked_deb_on_arch_updates_through_the_install_script() {
         assert_eq!(
             detect_among(Bundle::Deb, &[(PACMAN_CONFIG, "[options]")]),
-            Some(SystemUpdater::Aur)
+            Some(SystemUpdater::Arch)
         );
     }
 

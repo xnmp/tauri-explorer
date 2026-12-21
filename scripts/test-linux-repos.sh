@@ -98,7 +98,9 @@ test_apt() {
 
   sed -i 's|^URIs:.*|URIs: file:/srv/tauri-explorer/apt|' "$list"
   step "apt upgrade installs 2.0.0"
-  publish 2.0.0
+  cp -r "$DIR/2.0.0/site" /srv/tauri-explorer
+  # A CDN may serve the plain index stale; apt must manage with by-hash alone.
+  rm /srv/tauri-explorer/apt/dists/stable/main/binary-amd64/Packages*
   apt-get update --error-on=any
   apt-get upgrade -y
   expect_version 2.0.0

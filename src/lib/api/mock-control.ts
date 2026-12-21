@@ -231,7 +231,7 @@ export const MOCK_LOCAL_KEYS = {
   /** "1" when set: this install can self-update, so `prepare_update` with
    * `autoInstall` reports the release as downloaded (`ready`). */
   updateSelfUpdatable: "mockUpdateSelfUpdatable",
-  /** Reported `systemUpdater` ("apt", "dnf" or "aur") when `updateAvailable` is set. */
+  /** Reported `systemUpdater` ("apt", "dnf" or "arch") when `updateAvailable` is set. */
   updateSystemUpdater: "mockUpdateSystemUpdater",
   /** Last `autoInstall` argument `prepare_update` received ("true"/"false"). */
   updateAutoInstallArg: "mockUpdateAutoInstallArg",

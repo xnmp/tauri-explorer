@@ -20,6 +20,9 @@ export interface Operation {
   startTime: number;
   bytesProcessed?: number;
   totalBytes?: number;
+  /** Top-level items finished, and how many were requested (#2256). */
+  itemsDone?: number;
+  itemsTotal?: number;
   retryHandler?: () => Promise<void>;
 }
 
@@ -114,7 +117,8 @@ function createOperationsManager() {
     operationId: string,
     progress: number,
     bytesProcessed?: number,
-    totalBytes?: number
+    totalBytes?: number,
+    items?: { done: number; total: number },
   ): void {
     operations = operations.map((op) =>
       op.id === operationId
@@ -123,6 +127,8 @@ function createOperationsManager() {
             progress: Math.min(100, Math.max(0, progress)),
             bytesProcessed,
             totalBytes,
+            itemsDone: items?.done ?? op.itemsDone,
+            itemsTotal: items?.total ?? op.itemsTotal,
           }
         : op
     );

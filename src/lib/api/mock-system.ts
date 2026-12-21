@@ -383,6 +383,8 @@ export const systemCommands: Record<string, CommandHandler> = {
     localStorage.setItem("mock-open-with-launch", JSON.stringify(args));
   },
 
+  show_open_with_dialog: () => {},
+
   open_recycle_bin: () => {
     const error = localStorage.getItem(MOCK_LOCAL_KEYS.openRecycleBinError);
     if (error) throw new Error(error);

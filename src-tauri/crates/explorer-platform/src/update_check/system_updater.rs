@@ -35,7 +35,9 @@ fn detect_with(
     let enabled = |path| read(path).is_some_and(|text| !is_disabled(&text));
     match (facts.os, facts.bundle) {
         (Os::Linux, Some(Bundle::Deb)) if enabled(APT_SOURCE) => Some(SystemUpdater::Apt),
-        (Os::Linux, Some(Bundle::Deb)) if read(PACMAN_CONFIG).is_some() => Some(SystemUpdater::Arch),
+        (Os::Linux, Some(Bundle::Deb)) if read(PACMAN_CONFIG).is_some() => {
+            Some(SystemUpdater::Arch)
+        }
         (Os::Linux, Some(Bundle::Rpm)) if enabled(DNF_REPO) => Some(SystemUpdater::Dnf),
         _ => None,
     }

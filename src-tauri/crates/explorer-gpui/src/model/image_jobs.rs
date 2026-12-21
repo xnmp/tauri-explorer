@@ -253,6 +253,13 @@ pub struct Platform;
 
 impl ImageJobs for Platform {
     fn start(&self, request: ImageRequest, key: Secret, sink: JobSink) -> Reply<u64> {
+        if crate::model::parity_hold::active() {
+            // Accepted and never finished: the sink gets no event.
+            static HELD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            let id = HELD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            drop(sink);
+            return Box::pin(std::future::ready(Ok(id)));
+        }
         let events = Events(sink);
         let api_key = key.expose();
         let started = async move {
@@ -363,6 +370,10 @@ pub struct PlatformKeys;
 
 impl PluginKeys for PlatformKeys {
     fn key(&self, plugin: KeyedPlugin) -> Reply<Option<Secret>> {
+        if crate::model::parity_hold::active() {
+            // A held job never reaches a provider, so any key will do.
+            return Box::pin(async { Ok(Some(Secret::new("parity-hold".into()))) });
+        }
         let read = explorer_platform::config::read_config_file(storage_file(plugin));
         Box::pin(async move {
             let document = crate::model::platform::spawn(read)

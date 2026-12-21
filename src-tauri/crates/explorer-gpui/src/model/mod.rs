@@ -24,6 +24,7 @@ pub mod image_jobs;
 pub mod jobs;
 pub mod keybindings_file;
 pub mod launch;
+pub mod parity_hold;
 pub use explorer_platform::launch_args;
 pub mod math_raster;
 pub mod miller;

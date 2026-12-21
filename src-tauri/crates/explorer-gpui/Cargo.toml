@@ -59,6 +59,9 @@ doctest = false
 # feature of the same name does; opt-in there too (ADR 0020). Without it,
 # interrupted replacements are still listed and restorable.
 durable-recovery = ["explorer-platform/durable-recovery"]
+# Parity harness only (`model::parity_hold`): holds clipboard image pastes and
+# image jobs in flight when EXPLORER_GPUI_PARITY_HOLD=1. Never a default.
+parity-hold = []
 
 [dependencies]
 explorer-core = { path = "../explorer-core" }

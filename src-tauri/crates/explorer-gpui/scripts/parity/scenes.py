@@ -998,6 +998,31 @@ scene("progress-failed-copy", "Progress panel with a failed copy",
                                ("pointer", "move", 5, 5), ("wait", 1.0)],
       notes="DLG-8: the panel (min(360px, 100vw - 32px) wide), its 13px/600 title, Clear and the 22px "
             "close cross with nothing running, the failed row's name and its one-line ellipsized error.")
+# LB:clipboard-image-progress, LN:clipboard-image-progress, PS-14a: the paste
+# card while an image paste is in flight. Held in both apps: GPUI by its
+# parity-hold build (`model::parity_hold`, EXPLORER_GPUI_PARITY_HOLD=1, until
+# killed); the WebView by the e2e-hooks delay that run.sh builds in
+# (TAURI_EXPLORER_E2E_CLIPBOARD_IMAGE_DELAY_MS, capped at 10 s by the app, so
+# the capture must settle inside that: no wait after the command).
+HOLD_PASTE = {"gpui": {"EXPLORER_GPUI_PARITY_HOLD": "1"},
+              "webview": {"TAURI_EXPLORER_E2E_CLIPBOARD_IMAGE_DELAY_MS": "10000"}}
+scene("paste-image-progress", "Clipboard image paste in flight", env=HOLD_PASTE,
+      steps=focus_list() + palette("Paste Image from Clipboard"), final_wait=0.3,
+      notes="LB:clipboard-image-progress: the pending card (\"Pasting clipboard image into ...\", the full path, "
+            "the striped bar). The bar's stripes move: expect residual diff there.")
+scene("paste-image-progress-narrow", "Clipboard image paste in flight, narrow window", size=NARROW, env=HOLD_PASTE,
+      steps=focus_list() + palette("Paste Image from Clipboard"), final_wait=0.3,
+      notes="The card at 900x700.")
+# LB:image-generation-progress: a Nano Banana job in flight. GPUI only: the
+# WebView's job needs a provider and a key, and its build has no hold for it
+# (a product change), so its run fails fast instead of staying in flight.
+scene("image-generation-progress", "Image generation job in flight", settings={"pluginsEnabled": {"nano-banana": True}},
+      env={"gpui": {"EXPLORER_GPUI_PARITY_HOLD": "1"}}, webview=None,
+      why_webview="no hold for a provider job in the WebView build",
+      steps=select_clicked("landscape") + palette("Nano Banana: Edit Image") + [("wait", 1.0)]
+      + [("type", "Make it daytime"), ("key", "Return"), ("wait", 2.0)],
+      notes="LB:image-generation-progress: the bottom-right panel with \"Image generation\", elapsed time, the "
+            "estimate and bar (GPUI capture only; compare to e2e/image-generation-progress.spec.ts).")
 # PS-14b (a toast's link) is left out: the only toast with a link is the
 # Report Issue success, which needs a report submitted to GitHub, and the
 # harness runs offline.

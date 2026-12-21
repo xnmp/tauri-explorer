@@ -53,10 +53,11 @@ fi
 
 if [[ $build == 1 ]]; then
   # The WebView release binary needs the custom-protocol feature, or it is a
-  # dev binary that dials localhost:1420.
-  (cd "$crate" && CARGO_TARGET_DIR="$target/gpui" nice -n 19 cargo build --release)
+  # dev binary that dials localhost:1420. e2e-hooks only adds
+  # env-gated delays (the held clipboard paste of the paste-progress scene).
+  (cd "$crate" && CARGO_TARGET_DIR="$target/gpui" nice -n 19 cargo build --release --features parity-hold)
   (cd "$repo" && bun install && nice -n 19 bun run build)
-  (cd "$repo/src-tauri" && CARGO_TARGET_DIR="$target/tauri" nice -n 19 cargo build --release --features tauri/custom-protocol)
+  (cd "$repo/src-tauri" && CARGO_TARGET_DIR="$target/tauri" nice -n 19 cargo build --release --features tauri/custom-protocol,e2e-hooks)
 fi
 
 webview="$target/tauri/release/tauri-explorer"

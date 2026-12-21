@@ -414,6 +414,7 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
     targets = Targets(colours, out_dir.parent / f"{scene['name']}--{app}--probe-failed.png")
     with Compositor(sb, parityctl, w, h) as comp:
         argv, extra = app_command(app, binary, sb, start)
+        extra = {**extra, **scene.get("env", {}).get(app, {})}
         launch = uuid.uuid4().hex
         # One keyboard and one pointer on the seat from before the app maps
         # until it is killed (TILES-R1), as a real session has: the window

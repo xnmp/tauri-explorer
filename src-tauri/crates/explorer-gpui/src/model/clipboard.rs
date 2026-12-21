@@ -127,10 +127,16 @@ impl OsClipboard for Platform {
     }
 
     fn has_image(&self) -> ClipFuture<bool> {
+        if crate::model::parity_hold::active() {
+            return ready(Ok(true));
+        }
         run(explorer_platform::clipboard::clipboard_has_image())
     }
 
     fn paste_image(&self, dir: String) -> ClipFuture<String> {
+        if crate::model::parity_hold::active() {
+            return Box::pin(std::future::pending());
+        }
         run(explorer_platform::clipboard::clipboard_paste_image(dir))
     }
 }

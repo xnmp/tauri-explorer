@@ -16,7 +16,7 @@ export const SETTINGS_ROWS = {
   showSidebar: ["Show Sidebar", "Display bookmarks and quick access panel"],
   windowControls: ["Show Window Controls", "Display minimize, maximize and close buttons"],
   integratedTitleBar: ["Integrated Title Bar", "Show tabs in the title bar alongside window controls (requires restart)"],
-  translucency: ["Translucency", "Frosted-glass window material: macOS vibrancy, Windows acrylic or Mica (applies to new windows)", "vibrancy", "blur", "acrylic", "mica", "backdrop", "transparency", "frosted glass"],
+  translucency: ["Translucency", "Frosted-glass window material: macOS vibrancy, Windows acrylic or Mica (on macOS, applies to new windows)", "vibrancy", "blur", "acrylic", "mica", "backdrop", "transparency", "frosted glass"],
   layoutTheme: ["Layout", "Panel spacing, borders, rounding and density. Add your own CSS layouts to the layouts folder", "floating islands", "hairline ledger", "island", "css", "custom"],
   compact: ["Compact", "Tighter title bar, toolbar, status bar and rows, and closer tiles, in any layout", "density", "dense", "small", "row height", "spacing"],
   premiumTheme: ["Premium Theme Effects", "Aurora-style surface treatment: accent-tinted hairlines, soft glow shadows, breadcrumb pills, translucent panels and a subtle depth backdrop. Off = flatter, higher-contrast look", "aurora", "glow", "gradient", "glass"],

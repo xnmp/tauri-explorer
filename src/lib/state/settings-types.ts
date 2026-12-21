@@ -67,7 +67,7 @@ export interface Settings {
   scmTreeView: boolean; // group SCM file rows by folder hierarchy
   quickOpenDebug: boolean; // show score breakdown in QuickOpen results
   integratedTitleBar: boolean; // macOS: render tabs in title bar with overlay traffic lights
-  translucency: boolean; // window material (macOS vibrancy, Windows acrylic/Mica) where the platform has one; applies to new windows (#1757)
+  translucency: boolean; // window material (macOS vibrancy, Windows acrylic/Mica) where the platform has one; on macOS applies to new windows (#1757, #1923)
   /** @deprecated Superseded by `layoutTheme` (#1306): read by the migration,
    *  mirrored from built-in layout choices for downgraded builds. */
   floatingIslands: boolean;

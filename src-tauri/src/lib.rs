@@ -686,6 +686,7 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             installed_plugins::ai_operation_resolve,
             // Window appearance
             set_window_theme,
+            translucency::set_window_translucent,
             // Pre-warmed window pool
             warm_pool::warm_pool_begin_spawn,
             warm_pool::warm_pool_cancel_spawn,
@@ -839,9 +840,9 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             }
 
             // Translucency (#1757): the platform's window material (macOS
-            // vibrancy, Windows acrylic or Mica). Window transparency is fixed
-            // at creation, so the setting reaches this window on the next
-            // launch. A system backdrop keeps Windows' rounded corners. The
+            // vibrancy, Windows acrylic or Mica). Later changes of the setting
+            // reach this window through `set_window_translucent` on Windows, and
+            // on the next launch on macOS. A system backdrop keeps Windows' rounded corners. The
             // page learns which material this window got from its own
             // initialization script rather than inferring it from settings,
             // which may have changed (or failed to load) since.

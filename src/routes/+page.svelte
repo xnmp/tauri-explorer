@@ -127,7 +127,8 @@
   // background goes transparent so the material shows wherever the layout
   // leaves the window uncovered. Layouts react to [data-native-backdrop]; the
   // material contract (tints, coverages) keys on [data-material], whose value
-  // names the material. The material is this window's, fixed at creation.
+  // names the material. The material is this window's, and can change
+  // while it is open on Windows (#1923).
   //
   // Translucency Opacity (#1735): its coverages go inline on the root so the
   // setting beats a colour theme's own values. Removed without a material so

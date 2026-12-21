@@ -1009,10 +1009,12 @@ scene("progress-failed-copy", "Progress panel with a failed copy",
 HOLD_PASTE = {"gpui": {"EXPLORER_GPUI_PARITY_HOLD": "1"},
               "webview": {"TAURI_EXPLORER_E2E_CLIPBOARD_IMAGE_DELAY_MS": "10000"}}
 scene("paste-image-progress", "Clipboard image paste in flight", env=HOLD_PASTE,
+      clipboard_image="portrait.png", mask=[(1145, 950, 420, 22)],  # the moving stripes
       steps=focus_list() + palette("Paste Image from Clipboard"), final_wait=0.3,
       notes="LB:clipboard-image-progress: the pending card (\"Pasting clipboard image into ...\", the full path, "
             "the striped bar). The bar's stripes move: expect residual diff there.")
 scene("paste-image-progress-narrow", "Clipboard image paste in flight, narrow window", size=NARROW, env=HOLD_PASTE,
+      clipboard_image="portrait.png", mask=[(445, 648, 420, 24)],  # the moving stripes
       steps=focus_list() + palette("Paste Image from Clipboard"), final_wait=0.3,
       notes="The card at 900x700.")
 # LB:image-generation-progress: a Nano Banana job in flight. GPUI only: the
@@ -1020,6 +1022,7 @@ scene("paste-image-progress-narrow", "Clipboard image paste in flight, narrow wi
 # (a product change), so its run fails fast instead of staying in flight.
 scene("image-generation-progress", "Image generation job in flight", settings={"pluginsEnabled": {"nano-banana": True}},
       env={"gpui": {"EXPLORER_GPUI_PARITY_HOLD": "1"}}, webview=None,
+      mask=[(1000, 600, 600, 400)],  # the panel's elapsed time and bar (bottom right)
       why_webview="no hold for a provider job in the WebView build",
       steps=select_clicked("landscape") + palette("Nano Banana: Edit Image") + [("wait", 1.0)]
       + [("type", "Make it daytime"), ("key", "Return"), ("wait", 2.0)],
@@ -1060,12 +1063,12 @@ scene("gh-pr-badge", "Git graph: a PR badge on its branch chip", path=LAB + PR_R
       steps=GG_OPEN + [("wait", 2.0)],
       notes="LB:git-graph-pr-actions, GG2-R2: row 2 carries the open PR's head-branch chip with its badge "
             "(number, state). Needs gh logged in on the host. Scene added (capture pending: coordinator).")
-# The badge's x depends on the head branch's name (chosen at run time), so the
-# click point is unmeasured: check the first capture and adjust PR_BADGE_X.
-PR_BADGE_X = 520
+# The badge's x depends on the head branch's name (chosen at run time):
+# measured on run12, it starts at x≈824 in both apps. Recheck if the PR changes.
+PR_BADGE_X = 850
 scene("gh-pr-conversation", "Git graph: the PR dropdown with its conversation", path=LAB + PR_REPO, settings=GG,
       env=GH_READ, steps=GG_OPEN + [("wait", 2.0), ("pointer", "move", PR_BADGE_X, GH_BADGE_ROW, "click", "left"),
                                     ("wait", 2.5)],
       notes="LB:git-graph-pr-conversation, GG2-R2: a click on the badge opens the inline PR dropdown (title, "
             "description, review threads, checks). READ only; the Merge/Approve buttons are not clicked. "
-            "Click x unmeasured (PR_BADGE_X): confirm the dropdown opened in the first capture.")
+            "PR_BADGE_X measured on run12.")

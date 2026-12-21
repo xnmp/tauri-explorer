@@ -436,6 +436,14 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
             result["theme"] = theme_detail
             result["theme_name"] = theme
             read_dom(result, inspector, probes, "boot")
+            if scene.get("clipboard_image"):
+                # A real image on the cage's clipboard (the paste scenes): a
+                # foreground wl-copy carrying this launch's token, so
+                # kill_launch stops it with the app.
+                image = fixture_root / scene["clipboard_image"]
+                sb.spawn(["sh", "-c", 'exec wl-copy --foreground --type image/png < "$0"', str(image)],
+                         comp.env({}, launch), f"clipboard-{app}-{scene['name']}.log")
+                time.sleep(0.5)
             for step in steps:
                 run_step(comp, step, scratch, targets)
             shot, settled = wait_stable(comp, scratch, scene.get("final_wait", 1.0), 12, mask=scene.get("mask", ()))

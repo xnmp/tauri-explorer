@@ -35,11 +35,13 @@ Caveats: the file:line references drift, because another agent is editing the sh
 
 | Source | Items | N/A-WEBVIEW | N/A-INFRA | DUP | SHARED-BACKEND | RULE: tested | RULE: untested | RULE: VIOLATED | RULE: not ported | RULE: unclear |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Lessons (`docs/lessons/`) | 426 | 85 | 89 | 3 | 57 | 187 | 0 | 0 | 1 | 4 |
+| Lessons (`docs/lessons/`) | 460 | 89 | 96 | 3 | 68 | 199 | 0 | 0 | 1 | 4 |
 | Archive (`lessons_learnt.md`) | 222 | 57 | 19 | 3 | 13 | 129 | 0 | 0 | 0 | 1 |
-| Fix commits on `dev` | 884 | 268 | 148 | 48 | 81 | 335 | 0 | 0 | 0 | 4 |
+| Fix commits on `dev` | 908 | 272 | 150 | 48 | 88 | 346 | 0 | 0 | 0 | 4 |
 | Path-scoped CLAUDE.md rules | 190 | 20 | 113 | 3 | 7 | 46 | 0 | 0 | 1 | 0 |
-| **Total** | 1722 | 430 | 369 | 57 | 158 | 697 | 0 | 0 | 2 | 9 |
+| **Total** | 1780 | 438 | 378 | 57 | 176 | 720 | 0 | 0 | 2 | 9 |
+
+Batch DEVSYNC-7 (2026-12-21: dev lessons #2018-#2249 and the dev fix commits since 2026-12-13 that the index lacked, 34 lessons and 24 commits) indexed 58 rows: 23 HONOURED-TESTED RULE rows (12 lessons, 11 commits), 18 SHARED-BACKEND, 9 N/A-INFRA and 8 N/A-WEBVIEW (lessons and commits together). Every tested row names a test that fails with its honouring line reverted (`L:2046` through the preview cache's version key, `L:2130` through `changed_keys`, `465c88075` through the fullscreen text scroller, whose `modifiers.control` check alone no test catches). One violation: `L:2110-preview-pane-per-window` (all windows read one `AppState` setting, so one toggle opened the pane everywhere), fixed test-first in `a4fe45eec` (+44 lines of src, `USER-15`). `L:2046`'s `ThumbKey` and arena halves have no GPUI test of their own. Counts recomputed from the TSV.
 
 Batch GG2 (2026-12-10: git graph network operations with Cancel, pull, remote branch delete, GitHub PR badges/dropdown/mutations, resolved author avatars with Gravatar consent, shared status scans, cache watch leases) moved 11 rows to HONOURED-TESTED: `L:1082-pr-action-verification`, `L:505-git-graph-tab-cache-capacity`, `L:514-git-avatar-image-validation`, `f6691c7bf`, `3f6b61ed4`, R:gg-04, R:gg-08, R:gg-09, R:gg-10 and R:gg-12 from FEATURE-NOT-PORTED, and A:203 from VIOLATED (the last VIOLATED row). Counts recomputed from the TSV.
 
@@ -293,7 +295,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - R:clipboard-01 (`src-tauri/src/clipboard/CLAUDE.md`): accepted clipboard write publishes invalidation.
 - R:clipboard-02 (`src-tauri/src/clipboard/CLAUDE.md`): mixed image/file clipboard routing.
 
-### preview (23)
+### preview (29)
 
 - [L:1010-fullscreen-pdf-arrows](lessons/1010-fullscreen-pdf-arrows.md): fullscreen PDF Left/Right changes page.
 - [L:1058-video-click-fullscreen](lessons/1058-video-click-fullscreen.md): video click enters fullscreen.
@@ -320,6 +322,12 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - R:comp-30 (`src/lib/components/CLAUDE.md`): PDF arrows page before pan/sibling.
 - R:state-15 (`src/lib/state/CLAUDE.md`): video frame guarded by full revision.
 - R:domain-08 (`src/lib/domain/CLAUDE.md`): only scalar frontmatter becomes panel, else plain Markdown.
+- [L:2194-video-click-pause](lessons/2194-video-click-pause.md): #2194 — a click on a started video pauses it instead of entering fullscreen
+- [L:2231-preview-large-text-head](lessons/2231-preview-large-text-head.md): #2231: a text file over the preview limit showed only an error
+- `9b484f06c`: fix(preview): show the start of a text file over the preview limit (#2231) (#2235)
+- `87917ee15`: fix(video): a click on a started video pauses it (#2194) (#2222)
+- `274fa92e7`: fix(preview): double-click does not fullscreen a folder preview (#2197) (#2216)
+- `465c88075`: fix(preview): plain wheel scrolls fullscreen text, Ctrl+wheel zooms it (#2198) (#2215)
 
 ### undo-redo (23)
 
@@ -347,7 +355,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - `af008e067`: undo/redo must refresh all panes.
 - `efcd206ea`: delete is undoable.
 
-### thumbnails (20)
+### thumbnails (21)
 
 - [L:1267-thumbnail-cache-key-shape](lessons/1267-thumbnail-cache-key-shape.md): #1267: thumbnail-cache invalidation never matched
 - [L:1659-avif-thumbnails](lessons/1659-avif-thumbnails.md): #1659 — AVIF thumbnails missing in release builds
@@ -369,6 +377,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - `85db8b0e7`: thumbnail cache key must include requested size.
 - `4888cb5bb`: detect image format by content.
 - `1ee586c1d`: thumbnail loading must not block list.
+- [L:2046-sub-second-content-versions](lessons/2046-sub-second-content-versions.md): #2046 — a same-second, same-size rewrite kept its stale thumbnail
 
 ### plugins (6)
 
@@ -401,7 +410,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - `4f366b2ad`: fix: prevent diff view blinking on refresh (#98)
 - R:comp-24 (`src/lib/components/CLAUDE.md`): archived files leave Untracked via .gitignore.
 
-### git-graph (10)
+### git-graph (11)
 
 - [L:1082-pr-action-verification](lessons/1082-pr-action-verification.md): PR mutation binds hostname+repo, uncertain outcomes.
 - [L:505-git-graph-tab-cache-capacity](lessons/505-git-graph-tab-cache-capacity.md): remount with valid cache skips reload.
@@ -413,6 +422,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - R:gg-09 (`src/lib/components/git-graph/CLAUDE.md`): PR mutations confirmed and repo-pinned.
 - R:gg-10 (`src/lib/components/git-graph/CLAUDE.md`): failed PR mutation may have succeeded.
 - R:gg-12 (`src/lib/components/git-graph/CLAUDE.md`): avatar failures fall back; consent separate.
+- [L:2101-graph-date-column-wrap](lessons/2101-graph-date-column-wrap.md): #2101 — Git graph Date column wrapped its year into the next row
 
 ### dnd (17)
 
@@ -434,7 +444,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - R:nfd-01 (`src-tauri/src/native_file_drag/CLAUDE.md`): unknown copy intent cancels drop not move.
 - R:nfd-02 (`src-tauri/src/native_file_drag/CLAUDE.md`): verified file:// URIs on drag-out.
 
-### reports-diagnostics (15)
+### reports-diagnostics (16)
 
 - [L:1059-report-video-attachments](lessons/1059-report-video-attachments.md): attachment size caps, bounded reads.
 - [L:497-preview-navigation-diagnostics](lessons/497-preview-navigation-diagnostics.md): navigation/preview failures leave a diagnostic trace (path, elapsed).
@@ -451,6 +461,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - `3823962ef`: fix: upload report images through gh-image (#587)
 - `ade07b3ca`: external URLs host-pinned.
 - R:tauri-04 (`src-tauri/CLAUDE.md`): orderly exits disarm unclean-exit marker.
+- `0ed99a678`: fix(report): drop the reminder paragraph under the diagnostics toggles (#2207) (#2212)
 
 ### ai (10)
 
@@ -497,7 +508,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - R:files-09 (`src-tauri/src/files/CLAUDE.md`): never proof trash view via gio/xdg-open.
 - R:files-10 (`src-tauri/src/files/CLAUDE.md`): restore name from PKEY_FileName.
 
-### multi-window (13)
+### multi-window (14)
 
 - A:122: restore-closed-tab must see other windows' closes.
 - A:164: new window opens at the given path, not restored state.
@@ -512,6 +523,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - `6c9d750f5`: source refreshed after cross-window DnD move.
 - `0687569f4`: clipboard is app-wide across windows.
 - R:state-12 (`src/lib/state/CLAUDE.md`): new window focuses address bar after initial path.
+- [L:2110-preview-pane-per-window](lessons/2110-preview-pane-per-window.md): #2110: preview pane toggled in every window
 
 ### file-ops (12)
 
@@ -528,7 +540,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - `80a841f83`: large transfers stream with byte progress and mid-file cancel.
 - `1dafd3dd6`: fix: dismiss progress dialog on cancel
 
-### themes-zoom (12)
+### themes-zoom (17)
 
 - [L:2022-gpui-layout-tokens](lessons/2022-gpui-layout-tokens.md): Layout themes in the native shell are the WebView's CSS, resolved (#2022)
 - [L:2022-gpui-layout-sweep-raster-cost](lessons/2022-gpui-layout-sweep-raster-cost.md): Rasters keyed by window size made the layout sweep hang (#2022)
@@ -542,6 +554,11 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - `7324c5b0e`: fix: duplicate theme ids and dialog mount crashes no longer soft-lock the app (#585)
 - `ee9a12f75`: fix: theme-dedupe-dialog-crash-guard (#585)
 - `cbd66be53`: fix: theme picker scroll follows keyboard selection
+- [L:2200-reduce-scrollbar-size](lessons/2200-reduce-scrollbar-size.md): #2200 — scrollbar thumb cut off by a rounded card corner
+- [L:2224-flat-layouts-opaque-under-material](lessons/2224-flat-layouts-opaque-under-material.md): #2224, #2225: Soft Cards and Hairline Ledger hid the window material
+- `169a484bd`: fix(scrollbars): hovered thumb keeps clear of a rounded card corner (#2245) (#2247)
+- `bba05fa52`: fix(layouts): Soft Cards and Hairline Ledger surfaces fade under a window material (#2224, #2225) (#2229)
+- `fe9fc735c`: fix(scrollbars): thumb clears rounded card corners (#2200) (#2221)
 
 ### linux-desktop-integration (10)
 
@@ -556,7 +573,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - `bbe1ee481`: fix: suppress hyprpaper stdout/stderr when restarting
 - `da3141f5f`: fix: restart hyprpaper instead of IPC for reliable wallpaper changes
 
-### file-list-views (9)
+### file-list-views (10)
 
 - [L:2022-gpui-vendored-gpui-base](lessons/2022-gpui-vendored-gpui-base.md): Patching the GPUI input element: vendor gpui-base, not gpui-component (#2022)
 - [L:2022-gpui-textarea-wrap-inset](lessons/2022-gpui-textarea-wrap-inset.md): GPUI multi-line editor: its own inset, its wrap reserve, and a frame-late row count (#2022)
@@ -570,6 +587,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - R:comp-02 (`src/lib/components/CLAUDE.md`): extra Details columns resolve lazily not in scans.
 - R:comp-13 (`src/lib/components/CLAUDE.md`): header-only bounded image resolution, never in eager scans.
 - R:comp-15 (`src/lib/components/CLAUDE.md`): columns independent, defaults ordered.
+- [L:2054-inline-new-folder-row-layout](lessons/2054-inline-new-folder-row-layout.md): #2054 — inline new-folder editor did not match rows with thumbnails
 
 ### startup-session (6)
 
@@ -614,12 +632,13 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - R:files-04 (`src-tauri/src/files/CLAUDE.md`): cancel releases watch demand.
 - R:files-05 (`src-tauri/src/files/CLAUDE.md`): recheck demand per root.
 
-### gdrive (4)
+### gdrive (5)
 
 - [L:1894-windows-google-drive-sidebar](lessons/1894-windows-google-drive-sidebar.md): scope presentation filters per platform.
 - [L:731-google-drive-sidebar](lessons/731-google-drive-sidebar.md): #731: Google Drive sidebar presentation
 - `3a4b60f62`: fix: keep Google Drive for desktop in the Windows sidebar (#1894) (#1896)
 - `d9a05427a`: GDrive shortcut hidden when absent.
+- [L:2056-show-google-drive-sidebar-linux](lessons/2056-show-google-drive-sidebar-linux.md): #2056: Google Drive missing from the Linux sidebar
 
 ### image-editor (4)
 
@@ -629,12 +648,14 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - `7d13f05d4`: fix: polish crop editor and reduce opening delay (#982) (#984)
 - [L:2022-gpui-image-editor](lessons/2022-gpui-image-editor.md): GPUI image editor: focus, Tab and orientation (#2022, batch IE)
 
-### sidebar-bookmarks (4)
+### sidebar-bookmarks (6)
 
 - `9ca896d5f`: unmounted volumes listed, mounted before navigation.
 - `ea256aafe`: dropping files on a bookmark moves them; folders pin.
 - `bbff4cd1d`: fix: reload bookmark and folder-view config changes (#613)
 - `441c1658d`: dropping a folder on sidebar pins bookmark.
+- [L:2019-bookmark-drop-hint-layout](lessons/2019-bookmark-drop-hint-layout.md): #2019 — Bookmarks "Drop to pin" badge shifted the sidebar
+- `ccc1b5b8e`: fix(sidebar): show a spinner while a drive mounts (#2232) (#2238)
 
 ### other (4)
 
@@ -648,10 +669,12 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - A:032: each toggle setting has a command.
 - `3d7a9db1c`: About command shows running version.
 
-### tabs-panes (2)
+### tabs-panes (4)
 
 - `c2802e606`: fix: enable git-root tab decoration by default — git icon on repo tabs (#471)
 - `e916e7e64`: fix: multi-pane amendments — titlebar tabs, per-pane miller, surface hotkeys, workspace picker (#229)
+- `fd839918f`: fix(tabs): single-tab-split-hides-bar — a lone tab split into panes keeps the tab bar hidden (#2253) (#2254)
+- `b32885dc4`: fix(soft-ring-active-pane): soft accent ring for the active split pane (#2241) (#2242)
 
 ### navigation-history (2)
 
@@ -667,13 +690,15 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 
 - [L:822-installed-application-chooser](lessons/822-installed-application-chooser.md): stale catalogue results must not reopen chooser; no shell concatenation.
 
-### settings (1)
+### settings (2)
 
 - [L:938-config-watch-nested-root-retarget](lessons/938-config-watch-nested-root-retarget.md): Config symlink retargets can remove surviving inotify watches
+- [L:2130-folder-views-merge-writes](lessons/2130-folder-views-merge-writes.md): #2130 — folder-views.json and manual-hidden.json saves overwrote concurrent edits
 
-### breadcrumbs-address (1)
+### breadcrumbs-address (2)
 
 - `4ae846196`: drop onto breadcrumb moves.
+- [L:2018-trash-address-bar-icon](lessons/2018-trash-address-bar-icon.md): #2018 — Trash address bar showed a folder icon and raw trash://
 
 ## Lessons (`docs/lessons/*.md`)
 
@@ -916,6 +941,8 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:2005-split-panes-shrink-to-fit](lessons/2005-split-panes-shrink-to-fit.md) | panes shrink to fit the window, no workspace scroll. | RULE | HONOURED-TESTED | batch SCAR2: ui_layouts::split_panes_shrink_to_fit_a_narrow_window_and_a_click_moves_none (three panes in 806px); mutation-checked with a 400px pane-frame minimum. |
 | [L:2010-fullscreen-video-double-click](lessons/2010-fullscreen-video-double-click.md) | double-click exits fullscreen video. | RULE | HONOURED-TESTED | A fullscreen double click leaves fullscreen with playback as it was before the sequence (batch PV-b: tests/ui_video_preview.rs clicks_enter_fullscreen_and_toggle_play_and_a_double_click_leaves; domain::video_player clicks_enter_fullscreen_docked_and_toggle_play_in_fullscreen). |
 | [L:2011-webkit-narrow-window-containment](lessons/2011-webkit-narrow-window-containment.md) | #2011 — Preview containment asserted a pane floor #2005 removed | N/A-WEBVIEW | - | Playwright spec asserted stale layout floor; WebKit font-metric flake. |
+| [L:2018-trash-address-bar-icon](lessons/2018-trash-address-bar-icon.md) | the Recycle Bin location needs its own address-bar anchor that absorbs the `trash://` crumb and navigates to the bin root. | RULE | HONOURED-TESTED | DEVSYNC-7: `Grammar::breadcrumbs` (`domain/paths.rs`) answers `trash://` with a bin anchor and no crumbs. `domain::paths::tests::the_recycle_bin_is_an_anchor_with_no_crumbs` fails with the `strip_prefix(TRASH_ROOT)` branch deleted (revert-checked). |
+| [L:2019-bookmark-drop-hint-layout](lessons/2019-bookmark-drop-hint-layout.md) | transient drag feedback (badge, hint, highlight) must not take part in layout: overlay it or reserve its space. | RULE | HONOURED-TESTED | DEVSYNC-7: `drop_hint` (`ui/sidebar.rs`) is absolutely positioned inside the header. `tests/ui_sidebar_drag.rs::the_bookmarks_drop_feedback_keeps_the_section_clean` (180/320px, 150% zoom: rows and header inside the section, none overlapping, hint inside the header) fails with `.absolute()` removed (revert-checked, `tests/common/layout.rs` overlap). |
 | [L:2020-webkitgtk-254-file-drag](lessons/2020-webkitgtk-254-file-drag.md) | #2020 — WebKitGTK 2.54.4+ strips `file://` from `text/uri-list` and non-reactive `useDropTarget` epoch | N/A-WEBVIEW | - | WebKitGTK/wry drag pasteboard and Svelte reactivity bug; GPUI uses native on_drag/on_drop. |
 | [L:2022-gpui-fullscreen-preview-occlusion](lessons/2022-gpui-fullscreen-preview-occlusion.md) | full-window overlays occlude the layers below. | RULE | HONOURED-TESTED | ui/workspace.rs wraps the fullscreen preview in an `occlude()`d layer: tests/ui_preview.rs::a_fullscreen_image_zooms_and_pans asserts a press on the picture leaves the list selection alone (fails without it). |
 | [L:2022-gpui-preview-stale-measurement](lessons/2022-gpui-preview-stale-measurement.md) | size the preview picture from this frame's bounds, never an earlier frame's measurement. | RULE | HONOURED-TESTED | ui/preview/fit.rs lays the picture out in prepaint; fullscreen hides the header and info rows: tests/ui_preview.rs::fullscreen_fits_and_centres_the_picture_in_its_first_frame, leaving_fullscreen_restores_the_docked_picture_in_its_first_frame, fullscreen_covers_the_window_without_the_pane_chrome (all fail on the pre-fix code). |
@@ -927,14 +954,46 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:2022-gpui-layout-sweep-raster-cost](lessons/2022-gpui-layout-sweep-raster-cost.md) | key a raster by what its pixels depend on, never the window size; measure paint cost in a debug build. | RULE | HONOURED-TESTED | domain/island_seam.rs `the_left_piece_survives_a_resize`, `a_wide_strip_rasterises_quickly`; domain/backdrop.rs `an_axis_aligned_body_is_one_picture_at_every_size`; tests/ui_layout_invariants.rs sweep budget (`CASE_BUDGET_SECS`) |
 | [L:2022-gpui-paste-replace-safety](lessons/2022-gpui-paste-replace-safety.md) | re-validate paste/replace at execute time, compare identities. | RULE | HONOURED-TESTED | model/fs_ops.rs:622 replace_refuses_a_target_that_contains_the_source; :653; :803 symlink source |
 | [L:2022-gpui-image-editor](lessons/2022-gpui-image-editor.md) | a dialog cycles Tab in its own key context and scrolls focus into view; EXIF-tagged previews are normalized; a scrolling card reserves its scrollbar gutter; number fields step. | RULE | HONOURED-TESTED | tests/ui_image_crop.rs the_keyboard_reaches_every_control_and_stays_inside, the_editor_fits_every_window_and_zoom, pixel_fields_step_with_arrows_and_spin_buttons; tests/platform_image_crop.rs an_oriented_jpeg_preview_is_upright (each fails with its fix reverted). |
+| [L:2037-fal-timeout-test-race](lessons/2037-fal-timeout-test-race.md) | a flaky platform unit test; no product behaviour. | N/A-INFRA | - | Test-only fix in `explorer-platform`. |
+| [L:2045-shared-ai-native-fixtures](lessons/2045-shared-ai-native-fixtures.md) | a dispatch-only workflow is not a regression gate; the product bugs it hid (shutdown waiting on ledger IO) live in `explorer-platform` installed_plugins/service_state. | SHARED-BACKEND | - | The fixes are `explorer-platform` code the shell calls through ADR 0033; the workflow is CI plumbing. |
+| [L:2046-sub-second-content-versions](lessons/2046-sub-second-content-versions.md) | a version derived from file metadata keeps its full precision (nanoseconds) at every hop, including the equality that decides whether a change is published. | RULE | HONOURED-TESTED | DEVSYNC-7: the arena row carries `mtime_subsec_nanos` (explorer-core, `vfs::tests::a_same_second_same_size_rewrite_is_a_changed_row`); the shell keys `ThumbKey::version`, the preview cache `Version` and `PreviewSubject` by (secs, nanos, size). `domain::preview_image_cache::tests::a_remembered_picture_hits_for_its_version_only` (a same-second rewrite is a miss) fails with `lookup` comparing only size and seconds (revert-checked). The `ThumbKey` tuple has no test of its own. |
+| [L:2047-slow-platform-plugin-suites](lessons/2047-slow-platform-plugin-suites.md) | test-suite speed in `explorer-platform`. | N/A-INFRA | - | Test harness only. |
+| [L:2053-power-loss-oracle-hard-links-and-new-files](lessons/2053-power-loss-oracle-hard-links-and-new-files.md) | a test oracle in `explorer-platform` service_state. | N/A-INFRA | - | Test harness only. |
+| [L:2054-inline-new-folder-row-layout](lessons/2054-inline-new-folder-row-layout.md) | the create row mirrors the row box it sits among: icon box, caret gutter, padding and name x; change it with the row geometry. | RULE | HONOURED-TESTED | DEVSYNC-7: `create_cell` (`ui/pane.rs`) uses the row metrics' icon box and the caret gutter. `tests/ui_file_views.rs::the_new_folder_row_keeps_a_real_rows_layout` (Details and List, peek on and off, 48px thumbnails) fails with the gutter dropped (`let carets = false`, revert-checked). |
+| [L:2056-show-google-drive-sidebar-linux](lessons/2056-show-google-drive-sidebar-linux.md) | a mounted Google Drive lists under Cloud & Remote on every platform; check UI filters before blaming discovery. | RULE | HONOURED-TESTED | DEVSYNC-7: `drive_rows` (`ui/sidebar.rs`) lists every `DriveKind::Cloud` drive. `ui::sidebar::tests::cloud_and_remote_lists_google_drive_on_every_platform_with_its_mark` fails when Google Drive is filtered out (revert-checked). |
+| [L:2065-git-index-same-second-edit](lessons/2065-git-index-same-second-edit.md) | the private index copy keeps its mtime floored to the second so libgit2 smudges racily clean entries as the CLI does. | SHARED-BACKEND | - | Fixed in `explorer-platform` `git_index_lock::whole_second` (`writing_the_index_keeps_a_same_second_same_size_edit_visible_to_git`); the shell's staging calls it, and `model::git::tests::staging_keeps_a_same_second_same_size_edit_modified_for_git` found the bug first (#2022 libgit2 racy index). |
+| [L:2067-refused-port-reuse](lessons/2067-refused-port-reuse.md) | a flaky test helper in `explorer-platform`. | N/A-INFRA | - | Test-only. |
+| [L:2073-name-collation](lessons/2073-name-collation.md) | Name order is the WebView's `Intl.Collator` order, produced once in `explorer-core::collation` (ICU4X). | SHARED-BACKEND | - | The fix is in `explorer-core`; `PaneModel` hands that order to the shell unchanged, so this shell's own sort is the shared one (found by the GPUI port, #2022). |
+| [L:2088-hyprpaper-08-ipc](lessons/2088-hyprpaper-08-ipc.md) | detect the hyprpaper protocol by the daemon's answer, not by version. | SHARED-BACKEND | - | `explorer_platform::wallpaper`; the shell's Set as wallpaper calls `explorer_platform::wallpaper::set_as_wallpaper` (`ui/file_actions.rs`). Not checkable in CI. |
+| [L:2092-macos-refused-loopback](lessons/2092-macos-refused-loopback.md) | a test helper for `explorer-platform` on macOS. | N/A-INFRA | - | Test-only. |
 | [L:2093-settings-merge-writes](lessons/2093-settings-merge-writes.md) | shared config JSON is written per key through `config_merge` (lock, compare-and-retry, seed, refusal). | RULE | HONOURED-TESTED | Batch ST (2026-12-12): `settings.json`, `folder-views.json`, `manual-hidden.json` and the AI plugin keys merge through `explorer_platform::config_merge` (`model/shared_config.rs`, `SettingsFile::save`, `PlatformKeys`). `model::settings_file::tests::a_shell_save_waits_for_a_webview_merge_holding_the_lock_and_both_land` fails with the old unlocked writer; `a_deleted_or_blanked_file_is_recreated_whole_on_the_next_change` fails with it and with the seed dropped; `ui_settings::a_refused_settings_save_is_retried_with_backoff` fails without the retry; `platform_plugin_keys` fails with the old whole-document key write; review fixes `a_failed_legacy_move_stays_fill_only_until_it_lands`, `a_refused_reset_is_retried_as_a_full_reset`, `a_bom_file_left_unchanged_by_a_merge_keeps_its_keys` each fail with their fix reverted. Limit: per top-level key (nested entries merged against a pre-lock read). |
+| [L:2101-graph-date-column-wrap](lessons/2101-graph-date-column-wrap.md) | the Date column's default width fits the widest short date of the locale at the row font, and the cell never wraps. | RULE | HONOURED-TESTED | DEVSYNC-7: `date_column_default` (`domain/git_graph.rs`) is the widest date over all months at the widest glyph advance, the store default. `tests/ui_git_graph.rs::the_date_default_fits_the_widest_date_of_every_locale_and_zoom` (shaped text at 80/100/150%) fails with a fixed 84px (revert-checked). |
+| [L:2102-file-picker-zoom-height](lessons/2102-file-picker-zoom-height.md) | a CSS `zoom` and viewport-unit interaction. | N/A-WEBVIEW | - | The shell has no CSS; its zoom scales layout tokens. |
+| [L:2107-avif-preview-rendition](lessons/2107-avif-preview-rendition.md) | a still AVIF always gets a backend-decoded preview rendition (ICC / cICP kept). | SHARED-BACKEND | - | `explorer_platform::thumbnails::preview_rendition::generate_avif`; the shell's preview loads through `get_preview_image` (`model/preview.rs`), never the webview. |
+| [L:2110-preview-pane-per-window](lessons/2110-preview-pane-per-window.md) | a key in the shared `settings.json` is cross-window by default: a UI state that belongs to one window is excluded where the file is re-adopted, so only the window's own toggle changes it. | RULE | HONOURED-TESTED | DEVSYNC-7: VIOLATED, fixed. All windows read one `AppState` setting, so a toggle opened the pane everywhere. A window now holds `WorkspaceView::preview_pin`, set on the others by `AppState::pin_preview_panes` before this window writes and before an outside edit of the file is adopted; `effective_settings` reads it. `tests/ui_windows.rs::the_preview_pane_toggles_in_one_window_only` failed before the fix ("the other window is left alone") and `tests/ui_settings.rs::an_outside_edit_of_the_preview_pane_leaves_open_windows_alone` fails with the reload pin removed (both revert-checked). Net +44 lines of src, +73 of tests; backlog `USER-15`. |
+| [L:2111-settings-confirm-delete-row](lessons/2111-settings-confirm-delete-row.md) | Svelte component-scoped styles. | N/A-WEBVIEW | - | The shell's settings rows come from one generated descriptor table. |
+| [L:2114-platform-tests-trash-topdir](lessons/2114-platform-tests-trash-topdir.md) | test isolation in `explorer-platform`. | N/A-INFRA | - | Test-only (the GPUI suites' own #2022 lesson covers this shell). |
+| [L:2115-native-picker-probe-drift](lessons/2115-native-picker-probe-drift.md) | WebDriver specs probing DOM classes. | N/A-INFRA | - | No WebDriver in the shell. |
 | [L:2128-symlink-looks-like-copy](lessons/2128-symlink-looks-like-copy.md) | #2127/#2128: a symlink reads as a link: named `name - Link.ext`, a file link wears its target's icon, files and folders both carry the link badge. | RULE | HONOURED-TESTED | DEVSYNC-4: `domain::symlink` (`symlink_name`, `icon_name`); `link_badge` in Details, List and Tiles (tiles.rs top-left). tests/ui_file_views.rs::a_symlink_wears_its_targets_icon_and_the_link_badge_in_every_view (file, folder and broken links, all three views; revert-checked on the icon, the tile badge and the folder badge) and tests/ui_workspace.rs::create_symlink_links_the_entry_beside_it (name keeps the extension; revert-checked). Gap: drag ghosts and the closing-panel ghost tiles draw a file link with its own name. |
 | [L:2106-folder-copy-progress](lessons/2106-folder-copy-progress.md) | #2086/#2106: a folder item's byte total is its tree size so its progress moves while it copies. | SHARED-BACKEND | SHARED | The platform copy worker owns the total. The shell forwards `Progress` to the jobs panel (`Jobs::apply`); tests/platform_transfer_progress.rs::a_folder_copy_advances_the_job_before_it_completes runs a real multi-file folder copy through `Mutations::transfer` and asserts the job percent is between 0 and 100 before completion (revert-checked against the worker fix and against `Jobs::apply` dropping Progress). |
 | [L:2109-rclone-gdrive-delete](lessons/2109-rclone-gdrive-delete.md) | #2109: delete on rclone mounts removes in place instead of staging. | SHARED-BACKEND | SHARED | Platform-only (`permanent_delete::capture_for`, `Mount::is_remote_fuse`). The shell's delete is `Mutations::delete` -> `files::trash::delete` -> `permanent_delete`; no private `std::fs` removal exists. Test: platform `only_remote_fuse_mounts_select_in_place_removal`. |
+| [L:2130-folder-views-merge-writes](lessons/2130-folder-views-merge-writes.md) | per-folder files are written as per-key merges and read as queued merges: only changed folders are sent, a folder another writer removed stays removed, a corrupt file is refused. | RULE | HONOURED-TESTED | DEVSYNC-3: `commit_keyed` / `sync_keyed` (`ui/app_state.rs`) send `changed_keys` through `config_merge`. `tests/ui_file_views.rs::an_external_manual_hidden_edit_applies_live_and_keeps_unsaved_folders` fails when `changed_keys` returns every key (revert-checked, ui_file_views.rs:3693); `domain::folder_views::tests::a_size_change_is_a_per_folder_merge` pins the per-folder payload but did not fail under that revert. |
+| [L:2138-platform-watch-decode-hardening](lessons/2138-platform-watch-decode-hardening.md) | canonical watch roots and a hardened JPEG decode. | SHARED-BACKEND | - | `explorer-platform` `watch_observation` and the thumbnail decoder, both used by the shell. |
 | [L:2142-png-scaled-rendition](lessons/2142-png-scaled-rendition.md) | #2142: a non-interlaced PNG of any colour type past the decode budget gets a row-streamed rendition; interlaced ones keep the whole decode; a bad indexed PLTE is refused before expansion. | RULE | HONOURED-TESTED | DEVSYNC-5: the platform owns the decode; the shell's probe admits such a PNG from a file (`image_budget::png_rows_stream`, `renders_scaled`), never from memory. tests/ui_preview.rs::a_picture_too_large_to_decode_whole_draws_its_rendition (RGBA 8192×8200 PNG; fails with the probe change reverted), picture::tests::only_a_file_draws_a_png_past_the_budget_from_its_rendition (16-bit, interlaced, in-memory). |
 | [L:2144-view-switch-keys](lessons/2144-view-switch-keys.md) | #2144: a view switch that unmounts the focused row must re-seat focus on the cursor row, so type-ahead and Ctrl+C still reach the list. | RULE | HONOURED-TESTED | DEVSYNC-6: the shell's keys never depended on a DOM row keeping focus. tests/ui_clipboard.rs::the_list_takes_keys_after_a_palette_view_switch (palette List/Tiles switch, then type-ahead and Ctrl+C); behaviour already correct, so not revert-checkable. Batch PIX3B (PIX-3(c)): the re-seat is script focus, so the ring follows it as focus returned (`RowFocusRing::focus_returned` in `PaneView::set_view`, where `view_switched` cleared it); `tests/ui_chrome.rs::the_ring_after_the_palette_a_view_switch_and_a_new_tab_follows_the_webview` fails with it reverted. |
 | [L:2146-webview-parity-bugs](lessons/2146-webview-parity-bugs.md) | #2146: a row drawn for a folder other than the pane's keys its Git status by that folder; interface zoom scales an HTML frame's paint, never its layout; menus open at the pointer under zoom; a table that fits never scrolls sideways at fractional zoom; AI Columns asks no rows of an unopened folder and shares the agent quota. | RULE | HONOURED-TESTED | DEVSYNC-6: (1) the shell's `in_panel` copy of the old WebView bug deleted, tests/ui_git.rs::a_repository_peeked_from_outside_shows_its_entries_statuses (fails with `in_panel` restored); (2) tests/ui_html_preview.rs::the_responsive_grid_keeps_three_cards_a_row_at_every_zoom (140% interface zoom); (3) tests/ui_git_graph.rs::the_column_menu_takes_the_webviews_14px_type (corner at the pointer, 100/140%); (4) tests/ui_git_graph.rs::a_table_that_fits_never_scrolls_sideways_at_a_fractional_zoom; (5)(6) tests/ui_ai_columns.rs::{a_peeked_folders_rows_are_asked_once_it_is_opened, columns_beyond_the_agent_quota_take_turns}. (2)-(6) were already correct in the shell. |
 | [L:2022-gpui-dialogs-from-modal-css](lessons/2022-gpui-dialogs-from-modal-css.md) | every dialog draws through one modal ported from `modal.css`; Enter presses a focused button; the conflict All pair shows when any item follows and counts it. | RULE | HONOURED-TESTED | ui/modal.rs (cards, keys, per-window confirmation stack), ui/dialogs.rs, domain/dialog.rs: tests/ui_dialogs.rs::dialogs_keep_long_names_inside_the_card_at_every_width_and_zoom, the_conflict_prompt_offers_all_when_another_item_follows, enter_confirms_the_delete_dialog_unless_a_button_has_focus, the_conflict_prompt_defaults_to_cancel, escape_and_the_backdrop_dismiss_and_focus_returns, stacked_confirmations_answer_top_first (each fails with its code reverted). |
+| [L:2160-copy-start-size-walk](lessons/2160-copy-start-size-walk.md) | never gate an operation's start on its progress bar's prerequisites. | SHARED-BACKEND | - | `copy_session/worker.rs` in `explorer-platform`; the shell copies through `copy_session::Request` (`model/mutations.rs`). |
+| [L:2187-soft-cards-track-clipped](lessons/2187-soft-cards-track-clipped.md) | CSS overflow clipping of a pseudo-element. | N/A-WEBVIEW | - | USER-10 found the shell draws its track inside its own box; nothing to port. |
+| [L:2190-generic-artifact-outputs](lessons/2190-generic-artifact-outputs.md) | one table of verifiable output formats; provider options pass through opaquely. | SHARED-BACKEND | - | `explorer-platform` `service_state`, used through ADR 0033. |
+| [L:2194-video-click-pause](lessons/2194-video-click-pause.md) | docked, a click enters fullscreen only before playback has started; afterwards it plays or pauses; a double click toggles fullscreen when its first click toggled playback. | RULE | HONOURED-TESTED | DEVSYNC-7 (ported in `011712cf4`): `domain::video_player::click_action` / `double_click_action`. `domain::video_player::tests::clicks_enter_fullscreen_until_played_and_toggle_play_after` fails without `|| state.started` (revert-checked); `tests/ui_video_preview.rs` drives it through the window. |
+| [L:2195-video-preview-symlinked-scope](lessons/2195-video-preview-symlinked-scope.md) | the asset-protocol scope is not a file-access policy. | N/A-WEBVIEW | - | The shell opens the file itself (ffmpeg on the path), with no scope. |
+| [L:2200-reduce-scrollbar-size](lessons/2200-reduce-scrollbar-size.md) | a scrollbar track keeps the layout's radius clear at both ends (1.2 times it, so the hovered thumb clears too, #2245); no per-layout rules. | RULE | HONOURED-TESTED | DEVSYNC-7 (ported in `cf03fea51`, `73019aa22`): `Overlay` (`ui/scrollbar.rs`) sets the track margin from `--layout-radius`. `tests/ui_layouts.rs::the_scrollbar_thumb_clears_the_layouts_rounded_corners` fails with a zero margin (revert-checked). |
+| [L:2208-mount-error-hint](lessons/2208-mount-error-hint.md) | classify a catch-all OS error from facts the app holds (filesystem type, driver table). | SHARED-BACKEND | - | `linux_volumes::wrong_fs_type_hint` in `explorer-platform`; the shell mounts through `explorer_platform::files::drives::mount` and toasts its message (`app_drive_mounter`). |
+| [L:2224-flat-layouts-opaque-under-material](lessons/2224-flat-layouts-opaque-under-material.md) | every layout fades its own surfaces under a window material at the material's coverage (0.82 hidden in total); layouts with a backdrop under cards must not compound. | RULE | HONOURED-TESTED | DEVSYNC-7 (ported in `011712cf4`): layouts are read from the WebView's stylesheets, and `layout_css` expands a standalone `:is()` so Hairline Ledger's material rule applies. `domain::layout::tests::material_windows_follow_the_layouts_material_rules` and `domain::layout_css::tests::a_standalone_is_reaches_each_alternative` both fail with `expand_is` returning the selector whole (revert-checked). |
+| [L:2231-preview-large-text-head](lessons/2231-preview-large-text-head.md) | a bound on how much to read is not a reason to refuse: when the consumer shows a prefix, read the prefix (HTML excepted, binaries still refused). | RULE | HONOURED-TESTED | DEVSYNC-7 (ported in `5352de6a5`): `read_text` (`model/preview.rs`) with `head`. `model::preview::tests::text_over_the_read_limit_shows_its_start_and_html_is_refused` fails with the refusal restored for every file (revert-checked). |
+| [L:2233-trash-orphan-records](lessons/2233-trash-orphan-records.md) | report only failures the user can act on. | SHARED-BACKEND | - | `explorer-platform` `trash_inventory::read_item`; the Recycle Bin pane lists through it. |
+| [L:2249-hyprpaper-silent-success](lessons/2249-hyprpaper-silent-success.md) | judge the reply by exit status and stdout; reap daemons you spawn. | SHARED-BACKEND | - | `explorer_platform::wallpaper::hyprctl_reply` / `spawn_reaped`; called by the shell (`ui/file_actions.rs`). |
 | [L:29-drop-policy-differential](lessons/29-drop-policy-differential.md) | drop outcome follows policy matrix. | RULE | HONOURED-TESTED | batch NP1: in-app drops move and the copy modifier copies (`ui_workspace::dragging_onto_a_folder_moves_and_the_copy_modifier_copies`, mutation-checked under A:143), other applications' drops copy (`ui_workspace::a_drop_from_another_application_copies`; deliberate, `docs/lessons/2022-gpui-external-drop-intent.md`), ancestor crumbs always move (`dropping_an_entry_on_an_ancestor_breadcrumb_always_moves_it`), Recent pins only on Bookmarks (`ui_sidebar_drag::a_recent_folder_pins_on_bookmarks_and_moves_nowhere_else`), a path match never makes a foreign drop a move (`ui_windows::a_path_match_never_turns_a_foreign_drop_into_a_move`), the bin's background takes nothing (`ui_trash::a_drop_on_the_bins_background_moves_nothing`). The DOM and plugin routes do not exist (ADR 0033). |
 | [L:29-pane-dialog-lifetimes](lessons/29-pane-dialog-lifetimes.md) | dialog close restores focus to still-active owner, no stuck input. | RULE | HONOURED-TESTED | Closing the pane's tab retires its confirmation and input is free (`ui_windows::closing_the_tab_that_asked_retires_its_confirmation`, revert-checked); close restores focus (`ui_dialogs::escape_and_the_backdrop_dismiss_and_focus_returns`). |
 | [L:426-git-status-cancellation](lessons/426-git-status-cancellation.md) | cancel superseded status scans, discard late results. | RULE | HONOURED-TESTED | batch SCAR3: `model::git::tests::stale_badge_loads_never_land`; mutation-checked by ignoring the ticket check in `apply` (process cancellation is the platform `get_git_status_sync`). |
@@ -1337,6 +1396,30 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 
 | Item | Rule / subject | Class | GPUI status | Evidence |
 |---|---|---|---|---|
+| `fd839918f` | fix(tabs): single-tab-split-hides-bar — a lone tab split into panes keeps the tab bar hidden (#2253) (#2254) | RULE | HONOURED-TESTED | DEVSYNC-7: the shell already hid it (maintainer request 2026-12-20, `a52dfd9d2`), so dev now matches. `tests/ui_chrome.rs::the_title_row_shows_only_when_the_strip_has_something_to_show` fails with a split tab holding the row open in `render_title_bar` (revert-checked, ui_chrome.rs:275). |
+| `a00e70f80` | fix(wallpaper): hyprpaper-wallpaper-ipc: accept 0.8's silent success and reap spawned daemons (#2249) (#2252) | SHARED-BACKEND | - | Same fix as L:2249-hyprpaper-silent-success. |
+| `61b2c3318` | fix(plugins): plugin file view survives unregistration without an uncaught error (#2250) (#2251) | N/A-WEBVIEW | - | A Svelte prop lifecycle; the shell's plugin views are not components that outlive their registration. |
+| `169a484bd` | fix(scrollbars): hovered thumb keeps clear of a rounded card corner (#2245) (#2247) | RULE | HONOURED-TESTED | Same fix as L:2200-reduce-scrollbar-size (ported in `73019aa22`, the track margin is 1.2 times the radius). |
+| `d51e5d2c6` | fix(e2e-tauri): native session start failure leaves tauri-native-cleanup dirs in $HOME (#2246) (#2248) | N/A-INFRA | - | WebDriver test harness. |
+| `b32885dc4` | fix(soft-ring-active-pane): soft accent ring for the active split pane (#2241) (#2242) | RULE | HONOURED-TESTED | DEVSYNC-7: ported with the maintainer's pick of option A (`a52dfd9d2`). `domain::layout::tests::a_split_pane_is_lit_by_a_soft_ring` fails with the 45% edge replaced by the full accent (revert-checked). |
+| `ccc1b5b8e` | fix(sidebar): show a spinner while a drive mounts (#2232) (#2238) | RULE | HONOURED-TESTED | DEVSYNC-7 (ported in `d39b7fa04`, `efbba64db`): `AppState::mounting` is set in `ui::drives::mount`. `tests/ui_volumes.rs::a_drive_row_shows_a_spinner_while_it_mounts` fails with the insert removed (revert-checked, ui_volumes.rs:526). |
+| `7b83170dd` | fix(trash): skip trash records whose file is gone instead of reporting them (#2233) (#2237) | SHARED-BACKEND | - | Same fix as L:2233-trash-orphan-records. |
+| `9b484f06c` | fix(preview): show the start of a text file over the preview limit (#2231) (#2235) | RULE | HONOURED-TESTED | Same fix as L:2231-preview-large-text-head. |
+| `bba05fa52` | fix(layouts): Soft Cards and Hairline Ledger surfaces fade under a window material (#2224, #2225) (#2229) | RULE | HONOURED-TESTED | Same fix as L:2224-flat-layouts-opaque-under-material. |
+| `87917ee15` | fix(video): a click on a started video pauses it (#2194) (#2222) | RULE | HONOURED-TESTED | Same fix as L:2194-video-click-pause. |
+| `43083cdf2` | fix(soft-cards): the segmented-control track is no longer clipped at the top (#2187) (#2223) | N/A-WEBVIEW | - | Same fix as L:2187-soft-cards-track-clipped. |
+| `fe9fc735c` | fix(scrollbars): thumb clears rounded card corners (#2200) (#2221) | RULE | HONOURED-TESTED | Same fix as L:2200-reduce-scrollbar-size. |
+| `8cb842125` | fix(dir-arena): a POSIX-rooted dir joins children with '/' on Windows (#2218) (#2219) | SHARED-BACKEND | - | `explorer-core` `dir_arena`, the listing the shell reads. |
+| `274fa92e7` | fix(preview): double-click does not fullscreen a folder preview (#2197) (#2216) | RULE | HONOURED-TESTED | DEVSYNC-7 (ported in `be3288784`): `PreviewKind::pane_fullscreenable`. `tests/ui_preview.rs::double_clicking_a_folder_or_archive_preview_stays_docked` fails with `enters_fullscreen` ignored (revert-checked, ui_preview.rs:2477). |
+| `465c88075` | fix(preview): plain wheel scrolls fullscreen text, Ctrl+wheel zooms it (#2198) (#2215) | RULE | HONOURED-TESTED | DEVSYNC-7 (ported in `be3288784`): the fullscreen text scrollers stay scrollable and only Ctrl+wheel zooms. `tests/ui_preview.rs::the_plain_wheel_scrolls_fullscreen_text_without_zooming` fails with the scrollers `overflow_hidden` in fullscreen, as before the port (revert-checked). Dropping the `modifiers.control` check alone is not caught: the inner scroller consumes the plain wheel first. |
+| `3d181614e` | fix(drives): explain dirty-NTFS and missing-driver mount failures (#2208) (#2214) | SHARED-BACKEND | - | Same fix as L:2208-mount-error-hint. |
+| `300459965` | fix(drives): drop the redundant "gdrive" detail beside Google Drive (#2206) (#2213) | SHARED-BACKEND | - | The dedupe is in `explorer_platform::files::drives` (`Drive::detail`); the sidebar draws that detail, pinned by `ui_volumes::google_drive_row_shows_only_an_account_distinguishing_detail` (found in `07188a104`). |
+| `0ed99a678` | fix(report): drop the reminder paragraph under the diagnostics toggles (#2207) (#2212) | RULE | HONOURED-TESTED | DEVSYNC-7 (ported in `189e8bfde`): `tests/ui_report.rs::recent_errors_are_opt_in_and_sent_as_previewed` asserts no "Warning and error lines" paragraph; it fails with that commit's source reverted (revert-checked, ui_report.rs:727). |
+| `8d02a4132` | fix(media-preview): drop the asset-scope gate that refused symlinked and hidden video folders (#2195) (#2196) | N/A-WEBVIEW | - | Same fix as L:2195-video-preview-symlinked-scope. |
+| `eb9e570f4` | fix(service-state): generic artifact outputs and provider option pass-through (#2190) (#2191) | SHARED-BACKEND | - | Same fix as L:2190-generic-artifact-outputs. |
+| `547447d15` | fix: commit message textareas draw a horizontal scrollbar at non-100% zoom (#2172) (#2173) | N/A-WEBVIEW | - | CSS zoom rounding; the shell's text fields are laid out by GPUI. |
+| `c18a82106` | fix: custodyless-request-id — the AI operations model uses a fresh request id per reservation attempt (#2165) (#2166) | N/A-INFRA | - | Test-only change in `explorer-platform` `ai_operations_model_tests.rs`. |
+| `4aedfa121` | fix: copy-start-size-walk — count a folder's bytes while it copies, not before (#2160) (#2161) | SHARED-BACKEND | - | Same fix as L:2160-copy-start-size-walk. |
 | `fbfb859f7` | fix: six WebView bugs found by GPUI parity runs (#2146) (#2147) | RULE | HONOURED-TESTED | Same fix as L:2146-webview-parity-bugs. |
 | `963d5b2ea` | fix(file-list): re-seat focus after a view switch unmounts the focused row (#2144) (#2145) | RULE | HONOURED-TESTED | Same fix as L:2144-view-switch-keys. |
 | `504d6fbcf` | fix(platform): oversized PNG previews decode row by row (#2142) (#2143) | RULE | HONOURED-TESTED | Same fix as L:2142-png-scaled-rendition. |

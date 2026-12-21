@@ -310,6 +310,27 @@ export function createNativeSharedMemoryFixtureDirectory(
   });
 }
 
+/** WDIO skips afterSession when beforeSession rejects, so a start failure must
+ * reap whatever it spawned and clear the pending marker itself; otherwise
+ * onComplete preserves the fixture roots forever. The start error stays the
+ * one reported, with a cleanup failure attached. */
+export async function startNativeSession(
+  hooks: { begin: () => void; cleanup: () => Promise<void> },
+  start: () => Promise<void>,
+): Promise<void> {
+  hooks.begin();
+  try {
+    await start();
+  } catch (error) {
+    try {
+      await hooks.cleanup();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], "native session start failed and cleanup failed");
+    }
+    throw error;
+  }
+}
+
 export function createNativeProcessCleanupHooks(options: {
   environment: NodeJS.ProcessEnv;
   stateEnvironmentKey: string;

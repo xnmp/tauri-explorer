@@ -30,7 +30,9 @@
   const iconColor = $derived(getFileIconColor(entry));
 </script>
 
-<div class="tile-icon" style:color={iconColor} data-drag-icon>
+<!-- With names hidden (#2226) the icon carries the name as its tooltip, and
+     the cell keeps it as its accessible name through an off-screen label. -->
+<div class="tile-icon" style:color={iconColor} data-drag-icon title={layout.showNames ? undefined : entry.name}>
   {#if isImageFile(entry)}
     <ThumbnailImage path={entry.path} version={thumbnailVersion(entry)} size={layout.displaySize} genSize={layout.genSize} quality={layout.quality} fallbackColor={iconColor}>
       {#snippet fallback()}<FileIcon {entry} size="large" />{/snippet}
@@ -50,9 +52,23 @@
     <span class="video-thumbnail-marker"><VideoIndicator /></span>
   {/if}
 </div>
-<span data-drag-name>{#if name}{@render name()}{:else}<EntryNameLabel name={entry.name} variant="tiles" />{/if}</span>
+{#if layout.showNames}
+  <span data-drag-name>{#if name}{@render name()}{:else}<EntryNameLabel name={entry.name} variant="tiles" />{/if}</span>
+{:else}
+  <span class="tile-name-hidden">{entry.name}</span>
+{/if}
 
 <style>
+  /* Out of flow, so the tile is its icon block alone. */
+  .tile-name-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
   .video-thumbnail-marker {
     position: absolute;
     bottom: 2px;

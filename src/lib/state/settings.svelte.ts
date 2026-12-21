@@ -80,6 +80,7 @@ const DEFAULT_SETTINGS: Settings = {
   theme: "light",
   premiumTheme: false,
   thumbnailSize: "small",
+  tileNames: true,
   rowThumbnails: false,
   showGitStatus: false,
   recentItemsCount: 6,

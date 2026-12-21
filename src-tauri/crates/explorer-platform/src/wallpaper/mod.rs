@@ -167,13 +167,26 @@ fn set_hyprpaper(path: &str) -> Result<(), AppError> {
     let _ = Command::new("pkill").arg("hyprpaper").output();
     // Small delay to let the process die
     std::thread::sleep(std::time::Duration::from_millis(200));
-    Command::new("hyprpaper")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| AppError::Other(format!("Failed to start hyprpaper: {}", e)))?;
+    spawn_reaped(
+        Command::new("hyprpaper")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+    )
+    .map(drop)
+    .map_err(|e| AppError::Other(format!("Failed to start hyprpaper: {}", e)))
+}
 
-    Ok(())
+/// Spawn a long-lived wallpaper daemon and wait on it in the background.
+/// The next attempt `pkill`s the previous daemon; without a waiter each one
+/// stays a `<defunct>` child of the app until it exits (#2249).
+#[cfg(not(windows))]
+fn spawn_reaped(command: &mut Command) -> std::io::Result<u32> {
+    let mut child = command.spawn()?;
+    let pid = child.id();
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(pid)
 }
 
 /// Run a `hyprctl hyprpaper` subcommand and verify it succeeded.
@@ -186,16 +199,30 @@ fn hyprctl_hyprpaper(args: &[&str]) -> Result<(), AppError> {
         .output()
         .map_err(|e| AppError::Other(format!("hyprctl failed to run: {}", e)))?;
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    if !output.status.success() || !stdout.to_lowercase().contains("ok") {
-        return Err(AppError::Other(format!(
-            "hyprctl hyprpaper {} failed: {}{}",
-            args.join(" "),
-            stdout.trim(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
+    hyprctl_reply(
+        output.status.success(),
+        &String::from_utf8_lossy(&output.stdout),
+        &String::from_utf8_lossy(&output.stderr),
+    )
+    .map_err(|reason| {
+        AppError::Other(format!(
+            "hyprctl hyprpaper {} failed: {reason}",
+            args.join(" ")
+        ))
+    })
+}
+
+/// Judge a `hyprctl hyprpaper` reply. hyprpaper 0.8's client prints nothing on
+/// success and exits non-zero with `error: ...` on failure; before 0.8 it
+/// printed `ok` on success and could exit 0 with an error text. Requiring
+/// `ok` made every 0.8 success look like a failure (#2249).
+#[cfg(not(windows))]
+fn hyprctl_reply(exited_ok: bool, stdout: &str, stderr: &str) -> Result<(), String> {
+    let (stdout, stderr) = (stdout.trim(), stderr.trim());
+    if exited_ok && (stdout.is_empty() || stdout.to_lowercase().contains("ok")) {
+        return Ok(());
     }
-    Ok(())
+    Err(format!("{stdout}{stderr}"))
 }
 
 /// Set the wallpaper on all monitors via hyprpaper IPC, through `hyprctl`
@@ -297,9 +324,7 @@ fn update_hyprpaper_conf(image_path: &str, monitors: &[String]) -> Result<(), Ap
 #[cfg(not(windows))]
 fn set_swaybg(path: &str) -> Result<(), AppError> {
     let _ = Command::new("pkill").arg("swaybg").output();
-    Command::new("swaybg")
-        .args(["-o", "*", "-i", path, "-m", "fill"])
-        .spawn()
+    spawn_reaped(Command::new("swaybg").args(["-o", "*", "-i", path, "-m", "fill"]))
         .map_err(|e| AppError::Other(format!("Failed to start swaybg: {}", e)))?;
     Ok(())
 }
@@ -615,6 +640,34 @@ mod tests {
         assert!(error.contains("wallpaper DP-1,/w/a.png failed"), "{error}");
         assert!(error.contains("pre-0.8 preload also failed"), "{error}");
         assert_eq!(calls, ["wallpaper DP-1,/w/a.png", "preload /w/a.png"]);
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn hyprpaper_0_8_silent_success_is_a_success() {
+        // 0.8's `hyprctl hyprpaper wallpaper ...` exits 0 and prints nothing.
+        assert_eq!(hyprctl_reply(true, "", ""), Ok(()));
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn hyprpaper_replies_that_are_errors_are_failures() {
+        // 0.8: non-zero exit, `error: ...` logged. Pre-0.8: exit 0 with text.
+        assert!(hyprctl_reply(false, "", "error: invalid hyprpaper request").is_err());
+        assert!(hyprctl_reply(true, "wallpaper failed: no such file", "").is_err());
+        assert_eq!(hyprctl_reply(true, "ok\n", ""), Ok(()));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn spawned_wallpaper_daemons_do_not_linger_as_zombies() {
+        let pid = spawn_reaped(&mut Command::new("true")).unwrap();
+        let proc_stat = format!("/proc/{pid}/stat");
+        let gone = (0..200).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            !std::path::Path::new(&proc_stat).exists()
+        });
+        assert!(gone, "child {pid} was never reaped");
     }
 
     #[test]

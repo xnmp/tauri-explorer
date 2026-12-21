@@ -12,6 +12,7 @@ import {
 } from "./native-process-group";
 import {
   createNativeProcessCleanupHooks,
+  startNativeSession,
   resolveNativeApplication,
   stopNativeQualificationProcesses,
 } from "./native-qualification";
@@ -209,10 +210,9 @@ export const config: WebdriverIO.Config = {
     installExternalJobFixture(process.env);
   },
 
-  beforeSession: async (_config, capabilities) => {
-    // WDIO may skip afterSession if creation fails; the pending marker then
-    // keeps fixtures alive even when the exit reaper cannot confirm teardown.
-    processCleanupHooks.begin();
+  // WDIO skips afterSession if creation fails, so startNativeSession reaps
+  // and clears the pending marker itself (a failed reap keeps it).
+  beforeSession: (_config, capabilities) => startNativeSession(processCleanupHooks, async () => {
     if (!isWindows) {
       await assertNativePortsAvailable(driverPorts);
       // WebKitWebDriver inherits tauri-driver's stdio, so its own diagnostics
@@ -255,7 +255,6 @@ export const config: WebdriverIO.Config = {
       },
     });
     if (!(await waitForPort(debugPort, 30_000))) {
-      await processCleanupHooks.cleanup();
       throw new Error(
         `WebView2 debug port ${debugPort} did not become reachable`,
       );
@@ -268,10 +267,9 @@ export const config: WebdriverIO.Config = {
       { stdio: ["ignore", process.stdout, process.stderr] },
     );
     if (!(await waitForPort(driverPort, 10_000))) {
-      await processCleanupHooks.cleanup();
       throw new Error("msedgedriver did not start listening");
     }
-  },
+  }),
 
   afterSession: processCleanupHooks.cleanup,
   onComplete: processCleanupHooks.complete,

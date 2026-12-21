@@ -2,6 +2,29 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.42.0 — 2026-12-21
+
+### Added
+
+- Tiles view can hide file names (Settings → Appearance → "Show File Names in
+  Tiles", or "Toggle File Names in Tiles" in the command palette). Tiles then
+  shrink to their thumbnails, names show on hover, and a "Names hidden" pill in
+  the status bar brings them back (#2226).
+- Right-clicking Recycle Bin in the sidebar offers "Empty Recycle Bin…", and
+  the Trash view's background menu offers "Empty Trash…"; both confirm before
+  permanently deleting everything in the Trash (#2234).
+
+### Fixed
+
+- A text, CSV, Markdown or code file larger than 512 KB previews its start
+  instead of showing "File too large" (#2231).
+- Trash records whose file is gone no longer raise an "items could not be
+  read" error every time the Trash is opened (#2233).
+- Clicking an unmounted drive shows a spinner in its sidebar row and a
+  "Mounting…" notice until the drive opens (#2232).
+- The Soft Cards and Hairline Ledger layouts become translucent under a window
+  material like the Default layout (#2225, part of #2224).
+
 ## v0.41.1 — 2026-12-20
 
 ### Fixed

@@ -3,7 +3,7 @@ import { browser, $, expect } from "@wdio/globals";
 import fs from "node:fs";
 import path from "node:path";
 import { createNativeFixtureDirectory } from "../native-qualification";
-import { navigateTo, entryPathSelector, domText } from "./helpers";
+import { navigateTo, entryPathSelector, domText, setSettingToggle } from "./helpers";
 
 const modes = ["details", "list", "tiles"] as const;
 const proof = path.resolve("screenshots/fix/678-empty-folder-ghost-indicator-remains-eve");
@@ -25,16 +25,14 @@ async function selectView(mode: typeof modes[number]): Promise<void> {
 }
 
 async function setHidden(visible: boolean): Promise<void> {
-  await browser.keys(["Control", ","]);
-  const settings = $(".settings-dialog");
-  await settings.waitForDisplayed();
-  await settings.$(".settings-search").setValue("Show Hidden Files");
-  const row = $("//div[contains(@class,'setting-row')][.//span[text()='Show Hidden Files']]");
-  if (await row.$('input[type="checkbox"]').isSelected() !== visible) {
-    await row.$(".toggle-slider").click();
+  // The partial move leaves its failure in the floating File Operations
+  // panel, which can sit over the Settings toggle: acknowledge it first.
+  const close = $(".progress-dialog .header-btn.close");
+  if (await close.isDisplayed()) {
+    await close.click();
+    await $(".progress-dialog").waitForDisplayed({ reverse: true });
   }
-  await settings.$(".close-btn").click();
-  await settings.waitForDisplayed({ reverse: true });
+  await setSettingToggle("Show Hidden Files", visible);
 }
 
 async function move(sources: string[], destination: string): Promise<{ error: string | null; complete: boolean }> {

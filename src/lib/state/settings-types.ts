@@ -51,6 +51,7 @@ export interface Settings {
   theme: string; // active theme id, e.g. "dark", "golden-hour"
   premiumTheme: boolean; // opt-in "premium/aurora" surface treatment (accent-tinted hairlines, glow shadows, breadcrumb pills, translucent surfaces, static depth backdrop). Off = flatter/high-contrast look (#437)
   thumbnailSize: ThumbnailSize; // tile thumbnail size tier
+  tileNames: boolean; // Tiles show file names; off = icon-only tiles, names in tooltips (#2226)
   rowThumbnails: boolean; // Details/List rows show 48px image/video thumbnails in taller rows (#1465)
   showGitStatus: boolean; // show git indicators on files
   recentItemsCount: number; // number of recent locations in sidebar (0 = hidden)

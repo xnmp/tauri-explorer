@@ -266,6 +266,32 @@ export async function navigateTo(dir: string, resolved = dir): Promise<void> {
 }
 
 /**
+ * Click `element` once nothing covers its centre. WebKitGTK refuses a click
+ * whose centre hits another element ("element click intercepted"), and the
+ * Settings dialog can briefly sit under a transient overlay such as a toast
+ * while its filtered rows settle. On timeout the error names the cover.
+ */
+export async function clickUncovered(element: ReturnType<typeof $>): Promise<void> {
+  const target = await element;
+  let cover = "";
+  try {
+    await browser.waitUntil(async () => {
+      cover = await browser.execute((node: HTMLElement) => {
+        node.scrollIntoView({ block: "nearest" });
+        const box = node.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        if (hit && (hit === node || node.contains(hit))) return "";
+        return hit ? hit.outerHTML.slice(0, 240) : "nothing at its centre";
+      }, target as unknown as HTMLElement);
+      return cover === "";
+    }, { timeout: 10_000, interval: 100 });
+  } catch (error) {
+    throw new Error(`click target stayed covered by ${cover}`, { cause: error });
+  }
+  await target.click();
+}
+
+/**
  * Set a boolean setting through the real Settings dialog. Native settings
  * persist in the profile, so specs that need a non-default value (for example
  * the opt-in commit graph, #1675) set it explicitly rather than assuming it.
@@ -277,7 +303,7 @@ export async function setSettingToggle(label: string, enabled: boolean): Promise
   await search.setValue(label);
   const setting = $(`//div[contains(@class,'setting-row')][.//span[normalize-space()='${label}']]`);
   const checkbox = setting.$("input[type=checkbox]");
-  if ((await checkbox.isSelected()) !== enabled) await setting.$(".toggle-slider").click();
+  if ((await checkbox.isSelected()) !== enabled) await clickUncovered(setting.$(".toggle-slider"));
   await browser.waitUntil(async () => (await checkbox.isSelected()) === enabled, {
     timeout: 5_000, timeoutMsg: `setting "${label}" never became ${enabled ? "enabled" : "disabled"}`,
   });

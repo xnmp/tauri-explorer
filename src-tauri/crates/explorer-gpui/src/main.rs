@@ -2,6 +2,10 @@
 //! user testing only). `explorer-gpui --file-chooser-portal` serves the
 //! FileChooser portal (Linux; `ui::portal`).
 
+// A release build is a GUI app on Windows, so launching it opens no console
+// (as the WebView app's `main.rs`).
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 fn main() {
     // The Wayland clipboard owner is this binary started with a marker
     // argument (#927): serve it before anything else initializes.

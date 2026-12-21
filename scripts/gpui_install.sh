@@ -1,20 +1,26 @@
 #!/usr/bin/env bash
-# Build the latest GPUI shell (branch feat/gpui-migration) and install it in
-# place of the WebView app, on Linux and macOS. Windows: gpui_install.ps1.
+# Build the latest GPUI shell (branch feat/gpui-migration) and install it, on
+# Linux and macOS. Windows: gpui_install.ps1.
 #
 #   scripts/gpui_install.sh                 build the branch's tip and install it
 #   scripts/gpui_install.sh --source DIR    build from an existing checkout instead
+#   scripts/gpui_install.sh --replace       install it in place of the WebView app
 #   scripts/gpui_install.sh --restore       put the backed-up WebView app back
 #
-# Where the WebView app is installed, its executable is replaced, so every
-# launcher (menu entry, Dock, file-chooser portal, `tauri-explorer` on PATH)
-# opens the GPUI shell. The first install keeps the WebView executable beside
-# it as `<name>.webview`, which --restore puts back. With no WebView install,
-# the binary goes to ~/.local/bin/tauri-explorer (Linux) or
-# ~/Applications/tauri-explorer (macOS, a bare executable).
+# By default the shell is a separate install beside the WebView app, which it
+# leaves alone: ~/.local/bin/tauri-explorer-gpui (Linux) or
+# ~/Applications/tauri-explorer-gpui (macOS), both bare executables that
+# self-update does not touch. The two share settings and history.
+#
+# --replace swaps the WebView app's executable instead, so every launcher (menu
+# entry, Dock, file-chooser portal, `tauri-explorer` on PATH) opens the GPUI
+# shell. The first such install keeps the WebView executable beside it as
+# `<name>.webview`, which --restore puts back. With no WebView install, it goes
+# to ~/.local/bin/tauri-explorer or ~/Applications/tauri-explorer.
 #
 # Needs git and rustup (the crate pins its toolchain); Linux also needs the
-# ALSA headers (alsa-lib / libasound2-dev) and Vulkan.
+# ALSA, xkbcommon-x11 and Vulkan libraries (Ubuntu: libasound2-dev
+# libxkbcommon-x11-dev libvulkan1; Arch: alsa-lib libxkbcommon-x11 vulkan-icd-loader).
 set -euo pipefail
 
 BRANCH=feat/gpui-migration
@@ -22,12 +28,14 @@ REPO_URL=https://github.com/xnmp/tauri-explorer.git
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/tauri-explorer-gpui"
 source_dir=""
 restore=0
+replace=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --source) source_dir="$(cd "$2" && pwd)"; shift ;;
+    --replace) replace=1 ;;
     --restore) restore=1 ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     *) echo "gpui_install: unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -59,9 +67,12 @@ as_owner() {
   if [[ -w "$(dirname "$target")" ]]; then "$@"; else sudo "$@"; fi
 }
 
-target="$(webview_target || true)"
-if [[ -z "$target" ]]; then
-  if [[ $os == Darwin ]]; then target="$HOME/Applications/tauri-explorer"; else target="$HOME/.local/bin/tauri-explorer"; fi
+if [[ $os == Darwin ]]; then bin_dir="$HOME/Applications"; else bin_dir="$HOME/.local/bin"; fi
+if [[ $replace == 1 || $restore == 1 ]]; then
+  target="$(webview_target || true)"
+  [[ -n "$target" ]] || target="$bin_dir/tauri-explorer"
+else
+  target="$bin_dir/tauri-explorer-gpui"
 fi
 backup="$target.webview"
 
@@ -100,7 +111,7 @@ built="${CARGO_TARGET_DIR:-$CACHE/target}/release/explorer-gpui"
 [[ -x "$built" ]] || { echo "gpui_install: the build produced no $built" >&2; exit 1; }
 
 # Keep the WebView executable once; a later install replaces only the shell.
-if [[ -f "$target" && ! -f "$backup" ]] && ! grep -aq "explorer-gpui" "$target" 2>/dev/null; then
+if [[ $replace == 1 && -f "$target" && ! -f "$backup" ]] && ! grep -aq "explorer-gpui" "$target" 2>/dev/null; then
   as_owner cp -p "$target" "$backup"
   echo "Kept the WebView app as $backup (scripts/gpui_install.sh --restore puts it back)."
 fi
@@ -108,7 +119,8 @@ as_owner mkdir -p "$(dirname "$target")"
 # install unlinks first, so a running copy keeps its old file.
 as_owner install -m 755 "$built" "$target"
 resign
-echo "Installed the GPUI shell at $target. Restart any open Tauri Explorer windows."
+echo "Installed the GPUI shell at $target. Restart any open GPUI windows."
+[[ $replace == 1 ]] || exit 0
 
 case "$target" in
   /usr/*) command -v pacman >/dev/null && echo "Note: a package upgrade (pacman) puts the WebView app back; rerun this script after one." ;;

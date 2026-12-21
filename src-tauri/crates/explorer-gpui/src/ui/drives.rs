@@ -86,40 +86,54 @@ where
     changed
 }
 
-/// Mounts a discovered volume, then opens it in the active pane.
-pub fn mount(device: &str, window: &mut Window, cx: &mut App) {
+/// Mounts a discovered volume, then opens it in the active pane. While it
+/// runs the volume is in `AppState::mounting`; a second request for it
+/// does nothing. `settled` runs when the mount ends, either way (#2232).
+pub fn mount(
+    device: &str,
+    window: &mut Window,
+    cx: &mut App,
+    settled: impl FnOnce(&mut App) + 'static,
+) {
     let device = device.to_string();
+    if !cx.global_mut::<AppState>().mounting.insert(device.clone()) {
+        return;
+    }
     let work = (AppState::get(cx).drive_mounter)(device.clone());
     window
         .spawn(cx, async move |cx| {
             let mounted = work.await;
-            cx.update(|window, cx| match mounted {
-                Ok(path) => {
-                    let state = cx.global_mut::<AppState>();
-                    if let Some(drive) = state
-                        .drives
-                        .iter_mut()
-                        .find(|d| d.device_id.as_deref() == Some(device.as_str()))
-                    {
-                        drive.path = Some(path.clone());
+            cx.update(|window, cx| {
+                cx.global_mut::<AppState>().mounting.remove(&device);
+                settled(cx);
+                match mounted {
+                    Ok(path) => {
+                        let state = cx.global_mut::<AppState>();
+                        if let Some(drive) = state
+                            .drives
+                            .iter_mut()
+                            .find(|d| d.device_id.as_deref() == Some(device.as_str()))
+                        {
+                            drive.path = Some(path.clone());
+                        }
+                        if let Some(refresh) = state.drives_refresh.clone() {
+                            let _ = refresh.unbounded_send(());
+                        }
+                        cx.refresh_windows();
+                        window.dispatch_action(Box::new(NavigateTo(path)), cx);
                     }
-                    if let Some(refresh) = state.drives_refresh.clone() {
-                        let _ = refresh.unbounded_send(());
+                    Err(e) => {
+                        if let Some(refresh) = AppState::get(cx).drives_refresh.clone() {
+                            let _ = refresh.unbounded_send(());
+                        }
+                        window.dispatch_action(
+                            Box::new(crate::ui::workspace::ShowToast(
+                                crate::ui::pane::ToastKind::Error,
+                                format!("Could not mount the drive: {e}"),
+                            )),
+                            cx,
+                        );
                     }
-                    cx.refresh_windows();
-                    window.dispatch_action(Box::new(NavigateTo(path)), cx);
-                }
-                Err(e) => {
-                    if let Some(refresh) = AppState::get(cx).drives_refresh.clone() {
-                        let _ = refresh.unbounded_send(());
-                    }
-                    window.dispatch_action(
-                        Box::new(crate::ui::workspace::ShowToast(
-                            crate::ui::pane::ToastKind::Error,
-                            format!("Could not mount the drive: {e}"),
-                        )),
-                        cx,
-                    );
                 }
             })
             .ok();

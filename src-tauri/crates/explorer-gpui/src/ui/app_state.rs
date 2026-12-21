@@ -261,6 +261,9 @@ pub struct AppState {
     pub drives: Vec<explorer_platform::files::drives::Drive>,
     /// Mounts a discovered unmounted volume (`ui::drives::mount`, #677, #1660).
     pub drive_mounter: DriveMounter,
+    /// Volumes (by device id) whose mount is running: their sidebar rows
+    /// show a spinner and a second click joins the mount (#2232).
+    pub mounting: std::collections::HashSet<String>,
     /// Pokes `ui::drives::follow` to re-list volumes after a mount attempt.
     pub drives_refresh: Option<futures::channel::mpsc::UnboundedSender<()>>,
     /// The caret-less double-click notice's window-wide rate limit (#1307).
@@ -771,6 +774,7 @@ impl AppState {
             dir_changes: Vec::new(),
             drives: Vec::new(),
             drive_mounter: refusing_drive_mounter(),
+            mounting: Default::default(),
             drives_refresh: None,
             peek_notice: Default::default(),
             crash_dir: None,

@@ -678,6 +678,9 @@ fn render_row(
     let target = row.path.clone();
     let target_path = row.path.clone();
     let mount = row.mount.clone();
+    let mounting = mount
+        .as_ref()
+        .is_some_and(|device| AppState::get(cx).mounting.contains(device));
     let color = row.color.unwrap_or(tk.t.folder);
     let id = SharedString::from(format!("side-{section}-{i}"));
     let row_group = SharedString::from(format!("side-row-{section}-{i}"));
@@ -747,15 +750,35 @@ fn render_row(
                 .text_ellipsis()
                 .child(row.label.clone().test_text(row.label)),
         )
-        .children(row.detail.map(|detail| {
-            div()
-                .flex_none()
-                .text_size(tk.text_px(11.))
-                // `.drive-detail { letter-spacing: var(--letter-spacing-wide) }`.
-                .letter_spacing(tk.tracking(crate::ui::theme::WIDE_TRACKING_EM, 11.))
-                .text_color(tk.c(|t| t.text_tertiary))
-                .child(detail.clone().test_text(detail))
-        }));
+        .children(if mounting {
+            // `DriveDetail.svelte`: a spinner and "Mounting…" replace the note.
+            Some(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(tk.px(4.))
+                    .text_size(tk.text_px(11.))
+                    .letter_spacing(tk.tracking(crate::ui::theme::WIDE_TRACKING_EM, 11.))
+                    .text_color(tk.c(|t| t.text_tertiary))
+                    .child(crate::ui::spinner::spinner(
+                        SharedString::from(format!("side-mount-spinner-{section}-{i}")),
+                        crate::ui::spinner::Size::Mount,
+                        tk,
+                    ))
+                    .child("Mounting\u{2026}".test_text("Mounting\u{2026}")),
+            )
+        } else {
+            row.detail.map(|detail| {
+                div()
+                    .flex_none()
+                    .text_size(tk.text_px(11.))
+                    // `.drive-detail { letter-spacing: var(--letter-spacing-wide) }`.
+                    .letter_spacing(tk.tracking(crate::ui::theme::WIDE_TRACKING_EM, 11.))
+                    .text_color(tk.c(|t| t.text_tertiary))
+                    .child(detail.clone().test_text(detail))
+            })
+        });
     // `role="button" tabindex="0"`, pressed by its `onkeydown`.
     let stop = keyed::Stop {
         id,

@@ -32,6 +32,9 @@ pub enum Size {
     /// A pane's folder load (`FileList.svelte`'s `.spinner`): 24px, 2px,
     /// every 800ms.
     Folder,
+    /// A mounting drive's row (`DriveDetail.svelte`): 12px, 1.5px of a
+    /// 16-unit box, in the row's tertiary text, every 0.9s.
+    Mount,
     /// The AI filter chip's: 9px, 1.5px, the chip's text colour over a 35%
     /// track of it, every 700ms.
     AiChip,
@@ -63,6 +66,7 @@ pub fn look(size: Size, t: &ThemeTokens) -> Look {
         Size::ProgressRow => (14., 2.),
         Size::AiChip => (9., 1.5),
         Size::Folder => (24., 2.),
+        Size::Mount => (12., 1.125),
     };
     let (track, arc, period) = match size {
         Size::Job => (t.text_tertiary, t.accent, Duration::from_secs(1)),
@@ -74,6 +78,12 @@ pub fn look(size: Size, t: &ThemeTokens) -> Look {
             Duration::from_millis(700),
         ),
         Size::Folder => (t.divider, t.accent, Duration::from_millis(800)),
+        // `currentColor` at 25% under `currentColor`.
+        Size::Mount => (
+            t.text_tertiary.mix_transparent(25.),
+            t.text_tertiary,
+            Duration::from_millis(900),
+        ),
         _ => (t.divider, t.accent, PERIOD),
     };
     Look {
@@ -109,6 +119,7 @@ pub fn period(size: Size, l: &Look, reduce_motion: bool) -> Option<Duration> {
         (false, _) => Some(l.period),
         (true, Size::ProgressRow) => None,
         (true, Size::AiChip) => Some(Duration::from_secs(2)),
+        (true, Size::Mount) => Some(Duration::from_millis(2500)),
         (true, _) => Some(l.period),
     }
 }
@@ -245,6 +256,24 @@ mod tests {
         assert_eq!(
             period(Size::AiChip, &chip, false),
             Some(Duration::from_millis(700))
+        );
+    }
+
+    /// `DriveDetail.svelte`: a 12px ring of the tertiary text, a 25% track,
+    /// 0.9s a turn, slowed to 2.5s under reduced motion.
+    #[test]
+    fn the_mount_spinner_is_the_tertiary_text_and_slows_under_reduced_motion() {
+        let l = look(Size::Mount, &LIGHT);
+        assert_eq!(l.side, 12.);
+        assert_eq!(l.arc, LIGHT.text_tertiary);
+        assert_eq!(l.track, LIGHT.text_tertiary.mix_transparent(25.));
+        assert_eq!(
+            super::period(Size::Mount, &l, false),
+            Some(Duration::from_millis(900))
+        );
+        assert_eq!(
+            super::period(Size::Mount, &l, true),
+            Some(Duration::from_millis(2500))
         );
     }
 

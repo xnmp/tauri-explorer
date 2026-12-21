@@ -88,6 +88,26 @@ impl WorkspaceView {
         self.show_toast_for(ToastKind::Progress, message, wait, cx)
     }
 
+    /// Mounts a sidebar drive with a progress toast that stays up until the
+    /// mount settles (#2232).
+    pub fn mount_drive(&mut self, device: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let state = AppState::get(cx);
+        if state.mounting.contains(device) {
+            return;
+        }
+        let name = state
+            .drives
+            .iter()
+            .find(|d| d.device_id.as_deref() == Some(device))
+            .map_or("the drive".to_string(), |d| d.name.clone());
+        let toast = self.show_progress(format!("Mounting {name}\u{2026}"), cx);
+        let this = cx.entity().downgrade();
+        crate::ui::drives::mount(device, window, cx, move |cx| {
+            this.update(cx, |this, cx| this.dismiss_toast(toast, cx))
+                .ok();
+        });
+    }
+
     pub fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
         if self.toasts.dismiss(id) {
             cx.notify();

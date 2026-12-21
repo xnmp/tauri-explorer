@@ -484,3 +484,68 @@ fn recycle_bin_sidebar_row_uses_amber_icon(cx: &mut TestAppContext) {
         "Recycle Bin must use #d97706 amber"
     );
 }
+
+/// #2232: while a drive mounts, its row says "Mounting…" with a spinner in
+/// place of "Not mounted", a progress notice stays up, and a second click
+/// does not start a second mount. Both clear when the mount settles, by
+/// success or failure.
+#[gpui_kit::test]
+fn a_drive_row_shows_a_spinner_while_it_mounts(cx: &mut TestAppContext) {
+    let fx = fixture(
+        cx,
+        (1200., 800.),
+        vec![unmounted(
+            "USB Backup",
+            "/org/freedesktop/UDisks2/block_devices/sdb1",
+        )],
+    );
+    let (release, gate) = futures::channel::oneshot::channel::<Result<String, String>>();
+    let gate = Rc::new(RefCell::new(Some(gate)));
+    let starts = Rc::new(std::cell::Cell::new(0usize));
+    let counted = starts.clone();
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().drive_mounter = Rc::new(move |_| {
+            counted.set(counted.get() + 1);
+            let gate = gate.borrow_mut().take().expect("one mount at a time");
+            Box::pin(async move { gate.await.unwrap_or_else(|_| Err("dropped".into())) })
+        });
+    });
+    let row = SharedString::from("side-Removable Drives-0");
+    assert!(texts(cx, &fx).iter().any(|t| t == "Not mounted"));
+    let spinner = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, _| {
+            w.try_find("side-mount-spinner-Removable Drives-0")
+                .is_some()
+        })
+        .unwrap()
+    };
+    assert!(!spinner(cx), "no spinner before the click");
+
+    click(cx, &fx, row.clone());
+    let shown = texts(cx, &fx);
+    assert!(shown.iter().any(|t| t == "Mounting\u{2026}"), "{shown:?}");
+    assert!(!shown.iter().any(|t| t == "Not mounted"), "{shown:?}");
+    assert!(spinner(cx), "the row draws its spinner");
+    let toasts = fx.ws.read_with(cx, |ws, _| ws.toasts());
+    assert!(
+        toasts
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Progress && m == "Mounting USB Backup\u{2026}"),
+        "{toasts:?}"
+    );
+    click(cx, &fx, row);
+    assert_eq!(starts.get(), 1, "a second click joins the running mount");
+
+    release.send(Err("Not authorized".into())).unwrap();
+    settle(cx, &fx);
+    let shown = texts(cx, &fx);
+    assert!(shown.iter().any(|t| t == "Not mounted"), "{shown:?}");
+    assert!(!shown.iter().any(|t| t == "Mounting\u{2026}"), "{shown:?}");
+    assert!(!spinner(cx));
+    let toasts = fx.ws.read_with(cx, |ws, _| ws.toasts());
+    assert!(
+        !toasts.iter().any(|(k, _)| *k == ToastKind::Progress),
+        "the progress notice is gone: {toasts:?}"
+    );
+    assert!(toasts.iter().any(|(k, _)| *k == ToastKind::Error));
+}

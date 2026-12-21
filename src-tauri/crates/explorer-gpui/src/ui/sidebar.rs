@@ -39,6 +39,9 @@ pub enum SidebarAction {
     /// Mount a discovered, unmounted volume by its UDisks identity, then
     /// open it (ADR 0025).
     MountDrive(String),
+    /// The Recycle Bin row's menu: ask to delete everything in the Trash
+    /// permanently (#2234).
+    EmptyTrash,
 }
 
 /// One rendered row, built from the store and the filesystem.
@@ -269,7 +272,8 @@ pub fn handle(action: &SidebarAction, cx: &mut App) {
             let n = *n;
             AppState::update_settings(cx, |s| s.recent_items_count = n)
         }
-        SidebarAction::MountDrive(_) => {}
+        // Both need the window: the workspace runs them.
+        SidebarAction::MountDrive(_) | SidebarAction::EmptyTrash => {}
     }
 }
 
@@ -316,6 +320,7 @@ pub fn row_menu(action: SidebarAction) -> Vec<MenuEntry<MenuCommand>> {
         SidebarAction::RestoreSystemFolders => "Restore default folders",
         SidebarAction::SetRecentCount(_) => "Recent items to show",
         SidebarAction::MountDrive(_) => "Mount",
+        SidebarAction::EmptyTrash => "Empty Recycle Bin\u{2026}",
     };
     vec![MenuEntry::Item(MenuItem::new(
         label,
@@ -671,6 +676,7 @@ fn render_row(
     cx: &mut Context<WorkspaceView>,
 ) -> AnyElement {
     let target = row.path.clone();
+    let target_path = row.path.clone();
     let mount = row.mount.clone();
     let color = row.color.unwrap_or(tk.t.folder);
     let id = SharedString::from(format!("side-{section}-{i}"));
@@ -766,6 +772,15 @@ fn render_row(
                 MouseButton::Right,
                 on_menu_press(menu_host, MenuStyle::Context, move || {
                     row_menu(action.clone())
+                }),
+            )
+            .into_any_element(),
+        // The Recycle Bin row's menu offers to empty it (#2234).
+        None if crate::model::trash::is_location(&target_path) => row_el
+            .on_mouse_down(
+                MouseButton::Right,
+                on_menu_press(menu_host, MenuStyle::Context, || {
+                    row_menu(SidebarAction::EmptyTrash)
                 }),
             )
             .into_any_element(),

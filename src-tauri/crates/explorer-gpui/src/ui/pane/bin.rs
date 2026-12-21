@@ -29,6 +29,8 @@ pub enum BinAction {
     DeletePermanently,
     /// The background menu's "Open in System File Manager".
     OpenSystemView,
+    /// The background menu's "Empty Trash…" (`trash.empty`, #2234).
+    EmptyTrash,
 }
 
 impl PaneView {
@@ -211,6 +213,7 @@ impl PaneView {
             BinAction::Restore => self.restore_selected(window, cx),
             BinAction::DeletePermanently => self.request_purge(window, cx),
             BinAction::OpenSystemView => crate::ui::file_actions::open_recycle_bin(window, cx),
+            BinAction::EmptyTrash => self.empty_trash(window, cx),
         }
     }
 
@@ -247,6 +250,32 @@ impl PaneView {
             return;
         }
         crate::ui::dialogs::confirm_purge(cx.entity().downgrade(), entries, window, cx);
+    }
+
+    /// Lists the Trash as it is now, then asks before permanently deleting
+    /// all of it, as for a selection; says so when it is already empty
+    /// (`emptyTrash`, #2234). Works from any folder.
+    pub fn empty_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let listed = (AppState::get(cx).trash_lister)();
+        let pane = cx.entity().downgrade();
+        cx.spawn_in(window, async move |this, cx| {
+            let listed = listed.await;
+            this.update_in(cx, |_, window, cx| match listed {
+                Ok(listing) if listing.entries.is_empty() => cx.emit(PaneEvent::Toast(
+                    ToastKind::Info,
+                    crate::domain::trash_label::platform_trash_text("The Trash is already empty"),
+                )),
+                Ok(listing) => crate::ui::dialogs::confirm_purge(pane, listing.entries, window, cx),
+                Err(e) => emit_report(
+                    failed(crate::domain::trash_label::platform_trash_text(&format!(
+                        "Could not read the Trash: {e}"
+                    ))),
+                    cx,
+                ),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Permanently deletes `entries` from the trash, by ID.

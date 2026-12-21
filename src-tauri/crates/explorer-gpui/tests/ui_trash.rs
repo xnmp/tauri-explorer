@@ -329,12 +329,13 @@ fn choose(cx: &mut TestAppContext, fx: &Fixture, label: &str) {
 /// The bin's background menu (`ContextMenu.svelte` with `inTrash` and no
 /// selection, PX6-N9): the file list's View section, then the Trash's
 /// "Open in System File Manager".
-const BIN_BACKGROUND: [&str; 6] = [
+const BIN_BACKGROUND: [&str; 7] = [
     "VIEW",
     "Details",
     "List",
     "Tiles",
     "Show hidden files",
+    "Empty Trash\u{2026}",
     "Open in System File Manager",
 ];
 
@@ -1180,7 +1181,7 @@ fn a_press_off_the_bins_rows_opens_its_background_menu(cx: &mut TestAppContext) 
             0,
             "the press cleared the selection"
         );
-        assert_bin_menu_clean(cx, &fx, zoom, 5);
+        assert_bin_menu_clean(cx, &fx, zoom, 6);
         press(cx, &fx, "escape");
     }
     cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 100.));
@@ -1622,4 +1623,55 @@ fn bin_rows_dropped_on_a_bookmark_restore_into_it_and_pin_nothing(cx: &mut TestA
         bookmarks_before,
         "a restore pins nothing"
     );
+}
+
+/// How many items the private trash holds on disk.
+fn trashed_on_disk() -> usize {
+    fs::read_dir(home_trash().join("files")).map_or(0, |d| d.count())
+}
+
+/// #2234: right-clicking the sidebar's Recycle Bin offers "Empty Recycle
+/// Bin\u{2026}", which asks before permanently deleting everything in the
+/// Trash (Cancel leaves it), and says so when the Trash is already empty.
+/// It works from any folder, not only from the bin.
+#[gpui_kit::test]
+fn the_sidebars_recycle_bin_menu_empties_the_trash_after_confirmation(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let bin = bookmark_row(cx, &fx, "Recycle Bin");
+    // Already empty: a notice, no dialog.
+    cx.update_window(fx.handle, |_, w, cx| w.right_click(bin.clone(), cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        texts_in(cx, &fx, "popup-menu"),
+        ["Empty Recycle Bin\u{2026}"]
+    );
+    choose(cx, &fx, "Empty Recycle Bin\u{2026}");
+    wait_for(cx, &fx, "the notice", |cx, fx| {
+        ws_toasts(cx, fx)
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Info && m == "The Trash is already empty")
+    });
+    assert!(!has_dialog(cx, &fx), "nothing to delete asks nothing");
+
+    trash(cx, &fx, &fx.root.join("notes.txt"));
+    trash(cx, &fx, &fx.root.join("zeta.md"));
+    assert_eq!(trashed_on_disk(), 2);
+    cx.update_window(fx.handle, |_, w, cx| w.right_click(bin.clone(), cx))
+        .unwrap();
+    settle(cx, &fx);
+    choose(cx, &fx, "Empty Recycle Bin\u{2026}");
+    wait_for(cx, &fx, "the dialog", has_dialog);
+    press(cx, &fx, "escape");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx, &fx);
+    assert_eq!(trashed_on_disk(), 2, "Cancel leaves the Trash alone");
+
+    cx.update_window(fx.handle, |_, w, cx| w.right_click(bin, cx))
+        .unwrap();
+    settle(cx, &fx);
+    choose(cx, &fx, "Empty Recycle Bin\u{2026}");
+    wait_for(cx, &fx, "the dialog", has_dialog);
+    confirm(cx, &fx);
+    wait_for(cx, &fx, "the Trash to empty", |_, _| trashed_on_disk() == 0);
 }

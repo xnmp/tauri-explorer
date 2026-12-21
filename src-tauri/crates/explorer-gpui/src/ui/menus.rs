@@ -446,6 +446,11 @@ pub fn file_menu_entries(
             out.extend([
                 Separator,
                 bin(
+                    &crate::domain::trash_label::platform_trash_text("Empty Trash\u{2026}"),
+                    BinAction::EmptyTrash,
+                    "menu-trash-delete",
+                ),
+                bin(
                     "Open in System File Manager",
                     BinAction::OpenSystemView,
                     "menu-trash-open-system",
@@ -1739,8 +1744,13 @@ mod tests {
                 "Tiles",
                 "Show hidden files",
                 "-",
+                "Empty Trash\u{2026}",
                 "Open in System File Manager"
             ]
+        );
+        assert_eq!(
+            item(&off, "Empty Trash\u{2026}").command,
+            dispatch(BinAction::EmptyTrash)
         );
         assert_eq!(
             item(&off, "Open in System File Manager").command,

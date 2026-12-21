@@ -4764,10 +4764,14 @@ impl Render for WorkspaceView {
                 cx.listener(|this, a: &ShowToast, _, cx| this.show_toast(a.0, a.1.clone(), cx)),
             )
             .on_action(
-                cx.listener(|_, a: &crate::ui::sidebar::SidebarAction, window, cx| {
+                cx.listener(|this, a: &crate::ui::sidebar::SidebarAction, window, cx| {
                     match a {
                         crate::ui::sidebar::SidebarAction::MountDrive(device) => {
                             crate::ui::drives::mount(device, window, cx)
+                        }
+                        crate::ui::sidebar::SidebarAction::EmptyTrash => {
+                            let pane = this.active_pane();
+                            pane.update(cx, |p, cx| p.empty_trash(window, cx));
                         }
                         _ => crate::ui::sidebar::handle(a, cx),
                     }

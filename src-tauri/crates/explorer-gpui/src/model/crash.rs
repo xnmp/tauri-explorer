@@ -30,7 +30,7 @@ pub fn start_session(log_dir: PathBuf, request_exit: impl Fn() + Send + 'static)
     }
     #[cfg(not(unix))]
     drop(request_exit);
-    explorer_platform::session_marker::start(log_dir, env!("CARGO_PKG_VERSION"));
+    explorer_platform::session_marker::start(log_dir, env!("EXPLORER_APP_VERSION"));
 }
 
 /// The report body, in the Tauri app's format (`src-tauri/src/crash_report.rs`)
@@ -110,7 +110,7 @@ fn write_report(dir: &Path, info: &std::panic::PanicHookInfo) -> std::io::Result
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let report = panic_report(
-        env!("CARGO_PKG_VERSION"),
+        env!("EXPLORER_APP_VERSION"),
         &explorer_platform::environment::crash_header(),
         epoch_secs,
         &payload_message(info),

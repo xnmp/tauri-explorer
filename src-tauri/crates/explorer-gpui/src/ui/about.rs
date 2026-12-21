@@ -10,9 +10,10 @@ use crate::ui::app_state::AppState;
 use crate::ui::settings::{backdrop, card, DialogEvent};
 use crate::ui::theme::Tokens;
 
-/// The running build's version. This shell is its own binary, so it names
-/// its own crate version rather than the WebView app's package version.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The running build's version: the app's (`build.rs`), since this shell is
+/// the same product as the WebView app and the updater compares it with the
+/// published releases.
+pub const VERSION: &str = env!("EXPLORER_APP_VERSION");
 
 /// `.modal-card { max-width: 480px }`.
 const WIDTH: f32 = 480.;
@@ -161,5 +162,22 @@ impl Render for AboutView {
                 crate::ui::motion::MODAL_CARD_IN,
             ),
         )
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    /// The updater compares this with the published releases: a shell that
+    /// named its own crate version (0.1.0) was offered every release as an
+    /// update to the WebView app's installer.
+    #[test]
+    fn the_shell_reports_the_apps_version() {
+        let app = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml"));
+        let line = format!("\nversion = \"{}\"\n", super::VERSION);
+        assert!(
+            app.contains(&line),
+            "{} is not the app's version",
+            super::VERSION
+        );
     }
 }

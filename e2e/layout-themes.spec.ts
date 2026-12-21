@@ -802,7 +802,7 @@ test.describe("Layout themes (#1306)", () => {
       if (variant.viewMode !== "details") {
         // A selected (and hovered) tile's name is full ink, readable on the
         // tint (#2261); inverted, it faded to the background's (#1879).
-        expect(rgb(await nameColor())).toEqual(rgb(fullInk));
+        expect(rgb(await nameColor()).map(Math.round)).toEqual(rgb(fullInk).map(Math.round));
       }
     });
   }

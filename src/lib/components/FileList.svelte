@@ -519,7 +519,7 @@
     {:else if holdingView && !explorer.error}
       <!-- Neutral background only while eligibility is unresolved. -->
     {:else if pluginView && paneId && !explorer.error}
-      {#key pluginView.id}
+      {#key pluginView}
         <PluginFileView {explorer} {paneId} view={pluginView} onopen={handleDoubleClick} />
       {/key}
     {:else if explorer.loading}

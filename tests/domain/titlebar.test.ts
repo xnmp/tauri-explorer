@@ -26,15 +26,11 @@ describe("showTitleBar", () => {
 });
 
 describe("showWindowTabBar", () => {
-  it("hides with a single non-renameable tab", () => {
-    expect(showWindowTabBar(1, false)).toBe(false);
+  it("hides with a single tab", () => {
+    expect(showWindowTabBar(1)).toBe(false);
   });
 
   it("shows with multiple tabs", () => {
-    expect(showWindowTabBar(2, false)).toBe(true);
-  });
-
-  it("shows for a single renameable (multi-pane) tab so rename stays reachable", () => {
-    expect(showWindowTabBar(1, true)).toBe(true);
+    expect(showWindowTabBar(2)).toBe(true);
   });
 });

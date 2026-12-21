@@ -27,13 +27,13 @@ describe("effectiveWindowControls", () => {
 
   it("does not let the controls hold the lone-tab row open on macOS", () => {
     const controls = effective(true, "MacIntel");
-    expect(showTabStrip(1, false, controls)).toBe(false);
+    expect(showTabStrip(1, controls)).toBe(false);
     expect(showTitleBar(false, controls, false)).toBe(false);
   });
 
   it("still holds the row open on Linux", () => {
     const controls = effective(true, "Linux x86_64");
-    expect(showTabStrip(1, false, controls)).toBe(true);
+    expect(showTabStrip(1, controls)).toBe(true);
     expect(showTitleBar(false, controls, false)).toBe(true);
   });
 
@@ -41,7 +41,7 @@ describe("effectiveWindowControls", () => {
   // lights, so the lone tab stays in it; a Floating Islands window needs that
   // tab, because the active tab owns the top edge of its island.
   const loneTabVisible = (integratedTitleBar: boolean, setting: boolean, platform: string) =>
-    showTabStrip(1, false, titleRowHeldOpen(integratedTitleBar, setting, isMacPlatform(platform)));
+    showTabStrip(1, titleRowHeldOpen(integratedTitleBar, setting, isMacPlatform(platform)));
 
   it.each([true, false])("keeps the lone tab in the integrated macOS row (controls setting %s)", (setting) => {
     expect(loneTabVisible(true, setting, "MacIntel")).toBe(true);

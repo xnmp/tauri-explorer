@@ -79,6 +79,11 @@ test.describe("File-operation progress dialog", () => {
       })).toBeGreaterThanOrEqual(15);
       const box = (await dialog.boundingBox())!;
       expect(Math.abs(width - box.x - box.width - 16)).toBeLessThan(1);
+      // A multi-item copy counts finished items (#2256).
+      await expect(dialog.getByTestId("operation-progress-detail").first()).toContainText(/[12] of 3 items/);
+      if (width === 1280) {
+        await dialog.screenshot({ path: "screenshots/feat-copy-progress-bar/progress-detail.png", animations: "disabled" });
+      }
 
       // The operation transitions to "Complete" (progress reached 100%).
       await expect(dialog.locator(".status-text.success").first()).toHaveText("Complete", {

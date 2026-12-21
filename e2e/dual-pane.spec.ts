@@ -7,7 +7,7 @@
  * shown in the inactive pane must pick up files created in the active one.
  */
 
-import { test, expect, type Page } from "./fixtures";
+import { test, expect, type Page, type Locator } from "./fixtures";
 
 const leftPane = (page: Page) => page.locator(".explorer-pane").first();
 const rightPane = (page: Page) => page.locator(".explorer-pane").nth(1);
@@ -31,6 +31,33 @@ test.describe("Dual pane", () => {
     await page.keyboard.press("Control+\\");
     await expect(page.locator(".pane-split")).toHaveCount(0);
     await expect(page.locator(".explorer-pane")).toHaveCount(1);
+  });
+
+  test("the active pane wears a soft accent ring, the inactive one does not", async ({ page }) => {
+    await openDualPane(page);
+    const ring = (pane: Locator) =>
+      pane.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { radius: cs.borderTopLeftRadius, shadow: cs.boxShadow, border: cs.borderTopColor };
+      });
+    await leftPane(page).locator(".file-list .content").first().click();
+    await expect(leftPane(page)).toHaveClass(/\bactive\b/);
+    await expect(rightPane(page)).toHaveClass(/\binactive\b/);
+
+    // Colours and shadow transition (--transition-fast); wait for them to settle.
+    await expect.poll(async () => (await ring(leftPane(page))).shadow).toMatch(/0px 0px 0px 3px/);
+    const active = await ring(leftPane(page));
+    const inactive = await ring(rightPane(page));
+    expect(active.radius).toBe("8px");
+    expect(inactive.radius).toBe("8px");
+    // Soft halo: a 3px spread ring with zero blur, not a glow.
+    expect(active.shadow).toMatch(/0px 0px 0px 3px/);
+    expect(inactive.shadow).not.toMatch(/0px 0px 0px 3px/);
+    expect(active.border).not.toBe(inactive.border);
+
+    if (process.env.CAPTURE_EVIDENCE) {
+      await page.screenshot({ path: "screenshots/fix/soft-ring-active-pane/after.png" });
+    }
   });
 
   test("panes navigate independently", async ({ page }) => {

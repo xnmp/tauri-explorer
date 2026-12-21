@@ -45,11 +45,10 @@ it("is a palette toggle", async () => {
 
 it("admits rename silently while names show, or outside Tiles", async () => {
   localStorage.clear();
-  const { settingsStore, toastStore, admitInlineRename } = await fresh();
-  expect(admitInlineRename("tiles")).toBe(true);
-  settingsStore.update({ tileNames: false });
-  expect(admitInlineRename("details")).toBe(true);
-  expect(admitInlineRename("list")).toBe(true);
+  const { toastStore, admitInlineRename } = await fresh();
+  expect(admitInlineRename("tiles", true)).toBe(true);
+  expect(admitInlineRename("details", false)).toBe(true);
+  expect(admitInlineRename("list", false)).toBe(true);
   expect(toastStore.toasts).toEqual([]);
 });
 
@@ -57,10 +56,9 @@ it("refuses rename in Tiles with names hidden, with a toast whose action shows t
   localStorage.clear();
   const { settingsStore, toastStore, admitInlineRename, TILE_NAMES_HIDDEN_NOTICE } = await fresh();
   settingsStore.update({ tileNames: false });
-  expect(admitInlineRename("tiles")).toBe(false);
+  expect(admitInlineRename("tiles", false)).toBe(false);
   const [toast] = toastStore.toasts;
   expect(toast).toMatchObject({ message: TILE_NAMES_HIDDEN_NOTICE, type: "info", action: { label: "Show names" } });
   toast.action!.run();
   expect(settingsStore.state.tileNames).toBe(true);
-  expect(admitInlineRename("tiles")).toBe(true);
 });

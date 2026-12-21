@@ -47,7 +47,7 @@
 
   const effectiveThumbnailSize = $derived(folderTileSize(explorer.currentPath));
   // Sizes, spacing and the fixed row height shared with every tile grid.
-  const layout = $derived(tileLayout(effectiveThumbnailSize, layoutStore.compact, settingsStore.state.tileNames));
+  const layout = $derived(tileLayout(effectiveThumbnailSize, layoutStore.compact, explorer.tileNamesShown));
 
   // Column count matching CSS repeat(auto-fill, minmax(gridMinWidth, 1fr)),
   // less the viewport's horizontal padding.

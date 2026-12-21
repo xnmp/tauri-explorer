@@ -14,8 +14,8 @@ export const TILE_NAMES_HIDDEN_NOTICE = "File names are hidden in Tiles view. Sh
 
 /** Whether inline rename may open in a pane showing `viewMode`; when not,
  *  shows the notice instead. */
-export function admitInlineRename(viewMode: ViewMode): boolean {
-  if (canRenameInline(viewMode, settingsStore.state.tileNames)) return true;
+export function admitInlineRename(viewMode: ViewMode, namesShown: boolean): boolean {
+  if (canRenameInline(viewMode, namesShown)) return true;
   toastStore.show(TILE_NAMES_HIDDEN_NOTICE, "info", {
     duration: 6000,
     action: { label: "Show names", run: () => settingsStore.update({ tileNames: true }) },

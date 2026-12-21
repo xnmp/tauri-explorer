@@ -65,6 +65,7 @@ import { createPaneMutations } from "./pane-mutations";
 import { createDeleteRequestState, createPaneDelete } from "./delete-request.svelte";
 import { createRenameRequestState } from "./rename-request.svelte";
 import { admitInlineRename } from "./tile-names";
+import { showsTileNames } from "$lib/domain/tile-layout";
 import { undoActionLabel } from "./undo-helpers";
 import { loadWatchdog, type LoadTraceHandle } from "./load-watchdog";
 import type { LoadReason } from "$lib/domain/load-diagnostics";
@@ -255,6 +256,8 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     });
   });
   const displayEntries = $derived(peekTree.entries as FileEntry[]);
+  // The whole listing, not the filtered one: typing a filter must not toggle names.
+  const tileNamesShown = $derived(showsTileNames(settingsStore.state.tileNames, coreState.entries));
   /** The occurrence key of a visible entry index (its path unless repeated). */
   const keyAt = (index: number): string | null => index >= 0 && index < displayEntries.length ? peekKeyAt(peekTree, index) : null;
   // The cursor and range anchor are paths (what file operations, refresh
@@ -1073,6 +1076,8 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     fileViewPresentation,
     get ownEntries() { return coreState.entries; },
     get ownDisplayEntries() { return ownDisplayEntries; },
+    /** Whether this folder's tiles show their names (#2262). */
+    get tileNamesShown() { return tileNamesShown; },
     /** Depth 0 for typeahead: with lineage grouping, its roots (§4.2). */
     get topLevelEntries(): readonly FileEntry[] { return lineageGrouping ? lineageGrouping.roots : ownDisplayEntries; },
     get entryMeta() { return peekTree.meta; },
@@ -1309,7 +1314,7 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     selectPaths,
     selectAll,
     // Dialogs
-    startRename: (entry: FileEntry) => { if (!showsPluginView() && admitInlineRename(coreState.viewMode)) renameRequest.open(entry); },
+    startRename: (entry: FileEntry) => { if (!showsPluginView() && admitInlineRename(coreState.viewMode, tileNamesShown)) renameRequest.open(entry); },
     get showsPluginView() { return showsPluginView(); },
     startDelete: paneDelete.start,
     startPermanentDelete: paneDelete.startPermanent,

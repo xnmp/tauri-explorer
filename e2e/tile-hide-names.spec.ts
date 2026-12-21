@@ -43,7 +43,10 @@ test.describe("Tiles with hidden names (#2226)", () => {
     await expect(page.getByRole("gridcell", { name, exact: true })).toBeVisible();
     expect((await first.boundingBox())!.height).toBeLessThan(shownHeight - 30);
     expect(await columns(page)).toBeGreaterThan(shownColumns);
-    await expect(page.locator(".status-bar .names-hidden")).toHaveText("Names hidden");
+    const hint = page.getByRole("button", { name: "File names are hidden" });
+    await expect(hint).toBeVisible();
+    // The status bar's first item: the window's lower left corner.
+    expect((await hint.boundingBox())!.x).toBeLessThan(40);
 
     // Selection stays visible without a name: the accent underline.
     await first.click();
@@ -77,10 +80,15 @@ test.describe("Tiles with hidden names (#2226)", () => {
     await expect(page.locator(".tile-rename")).toBeVisible();
   });
 
-  test("the status bar chip and the Settings toggle switch names", async ({ page }) => {
+  test("the status bar hint and the Settings toggle switch names", async ({ page }) => {
     await page.setViewportSize({ width: 1100, height: 720 });
     await openTiles(page, { viewMode: "tiles", thumbnailSize: "medium", tileNames: false });
-    await page.locator(".status-bar .names-hidden").click();
+    const show = page.locator(".status-bar").getByRole("button", { name: "Show names" });
+    await expect(show).toBeHidden();
+    await page.getByRole("button", { name: "File names are hidden" }).hover();
+    await expect(show).toBeVisible();
+    await page.screenshot({ path: "screenshots/feat/file-names-are-hidden/names-hint.png", animations: "disabled" });
+    await show.click();
     await expect(tiles(page).first().locator("[data-drag-name]")).toBeVisible();
 
     await page.keyboard.press("Control+,");
@@ -99,5 +107,17 @@ test.describe("Tiles with hidden names (#2226)", () => {
     await expect(dialog).toBeHidden();
     await expect(tiles(page).first().locator("[data-drag-name]")).toHaveCount(0);
     await expect(page.locator(".status-bar .names-hidden")).toBeVisible();
+  });
+
+  test("a folder without pictures keeps its names, and F2 renames there (#2262)", async ({ page }) => {
+    await openTiles(page, { viewMode: "tiles", thumbnailSize: "medium", tileNames: false });
+    await expect(tiles(page).first().locator("[data-drag-name]")).toHaveCount(0);
+    await page.goto("/?path=/home/user");
+    await tiles(page).first().waitFor();
+    await expect(tiles(page).first().locator("[data-drag-name]")).toBeVisible();
+    await expect(page.locator(".status-bar .names-hidden")).toHaveCount(0);
+    await tiles(page).first().click();
+    await page.keyboard.press("F2");
+    await expect(page.locator(".tile-rename")).toBeVisible();
   });
 });

@@ -63,7 +63,7 @@
   const pointerDrag = usesPointerDrag ? usePointerDrag({ getExplorer: () => explorer, refreshPanes }) : null;
 
   const effectiveThumbnailSize = $derived(folderTileSize(explorer.currentPath));
-  const layout = $derived(tileLayout(effectiveThumbnailSize, layoutStore.compact, settingsStore.state.tileNames));
+  const layout = $derived(tileLayout(effectiveThumbnailSize, layoutStore.compact, explorer.tileNamesShown));
   // The classic view's column count (the pane's content width, not the
   // scrollport's), so turning Folder Peek on or opening a panel never reflows.
   const columns = $derived(autoFillColumns(contentWidth - TILE_GRID_PAD_X, layout.gridMinWidth, layout.gap));

@@ -2061,6 +2061,22 @@ fn a_commit_file_diff_opens_in_the_preview_when_it_is_open(cx: &mut TestAppConte
         exists(cx, &fx, "graph-file-diff"),
         "inline without the preview"
     );
+    click(cx, &fx, "graph-file-f.txt");
+    // Another window hides its pane while this one keeps its own open
+    // (#2110): the diff still goes to this window's preview.
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_preview_pane = true));
+    cx.update(|cx| {
+        AppState::pin_preview_panes(cx, None);
+        AppState::update_settings(cx, |s| s.show_preview_pane = false);
+    });
+    settle(cx, &fx);
+    click(cx, &fx, "graph-file-f.txt");
+    assert!(!exists(cx, &fx, "graph-file-diff"), "not inline");
+    assert!(
+        fx.ws
+            .read_with(cx, |ws, cx| ws.preview().read(cx).diff_target().is_some()),
+        "this window's preview shows it"
+    );
 }
 
 #[gpui_kit::test]

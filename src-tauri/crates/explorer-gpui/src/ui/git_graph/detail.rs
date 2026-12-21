@@ -201,6 +201,7 @@ impl GitGraphView {
         oid: String,
         path: String,
         staged: bool,
+        preview: bool,
         cx: &mut Context<Self>,
     ) {
         let row = self.graph.selected_row();
@@ -208,7 +209,7 @@ impl GitGraphView {
         // (`toggleFileDiff`, #366). Uncommitted files keep the inline diff:
         // the WebView hands those to the SCM store only when it owns this
         // repository, which the shell's per-pane panel does not track here.
-        if oid != UNCOMMITTED_OID && AppState::get(cx).settings.show_preview_pane {
+        if oid != UNCOMMITTED_OID && preview {
             self.graph.close_file_diff();
             self.diff_task = None;
             if let Some(r) = row {
@@ -947,11 +948,19 @@ impl GitGraphView {
                             .when(is_open, |d| d.bg(hover))
                             .when(!is_open, |d| d.hover(move |s| s.bg(hover)))
                             .gtk_tooltip(tooltip_path.clone())
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                // This window's pane, not the shared
+                                // setting another window may have moved
+                                // (#2110).
+                                let preview = crate::ui::workspace_of(window.window_handle(), cx)
+                                    .map_or(AppState::get(cx).settings.show_preview_pane, |w| {
+                                        w.read(cx).effective_settings(cx).show_preview_pane
+                                    });
                                 this.toggle_file_diff(
                                     oid_click.clone(),
                                     path_click.clone(),
                                     staged,
+                                    preview,
                                     cx,
                                 );
                             }))

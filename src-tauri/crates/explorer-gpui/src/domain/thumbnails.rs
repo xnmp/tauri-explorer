@@ -200,7 +200,7 @@ pub fn tile_layout_with(size: ThumbnailSize, compact: bool, show_names: bool) ->
     let pad_top = space(if small { 6.0 } else { 12.0 });
     let pad_bottom = space(if small { 6.0 } else { 10.0 });
     let pad_x = space(if small { 4.0 } else { 8.0 });
-    TileLayout {
+    let layout = TileLayout {
         size,
         tile,
         min_width: if show_names {
@@ -217,20 +217,16 @@ pub fn tile_layout_with(size: ThumbnailSize, compact: bool, show_names: bool) ->
         pad_top,
         pad_bottom,
         inset_x: pad_x + 1.0,
-        // `paddingY + displaySize + 4 + TILE_NAME_HEIGHT + 2`: the
-        // WebView reserves 2px of selection border in the row, though the
-        // underline draws 3px; the overlap falls in the bottom padding.
-        height: pad_top
-            + tile.display as f32
-            + if show_names {
-                TILE_ICON_GAP + TILE_NAME_BLOCK
-            } else {
-                0.0
-            }
-            + pad_bottom
-            + 2.0,
+        height: 0.0,
         show_names,
         show_folder_thumbnails: matches!(size, ThumbnailSize::Large | ThumbnailSize::XLarge),
+    };
+    // `paddingY + displaySize + 4 + TILE_NAME_HEIGHT + 2`: the WebView
+    // reserves 2px of selection border in the row, though the underline
+    // draws 3px; the overlap falls in the bottom padding.
+    TileLayout {
+        height: pad_top + tile.display as f32 + layout.name_row() + pad_bottom + 2.0,
+        ..layout
     }
 }
 

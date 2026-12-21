@@ -561,9 +561,9 @@ impl GitGraphView {
             .border_color(if open { text } else { border })
             .bg(fill)
             .text_color(text)
-            .text_size(tk.text_px(11.))
-            .line_height(relative(1.5))
-            .font_weight(FontWeight::SEMIBOLD)
+            // `.ref-pr { font: inherit }` follows `.ref`'s caption type, so
+            // the badge takes the row's own size, weight and line height.
+            .text_size(tk.text_px(super::GRAPH_ROW_FONT_PX))
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .on_mouse_down(

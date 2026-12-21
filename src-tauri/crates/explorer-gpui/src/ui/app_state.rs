@@ -836,7 +836,7 @@ impl AppState {
             layouts_dir,
             layouts_revision: 0,
             layouts_generation: 0,
-            platform_material: explorer_platform::translucency::platform_material(),
+            platform_material: crate::ui::translucency::shell_material(),
             window_os: crate::domain::titlebar::WindowOs::current(),
             reduced_transparency: false,
             ai: Arc::new(crate::model::ai::Refusing),

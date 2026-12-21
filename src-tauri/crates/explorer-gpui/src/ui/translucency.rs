@@ -1,8 +1,10 @@
 //! The window's native material (`explorer_platform::translucency`, #1757,
 //! #2046) as a GPUI window background: macOS vibrancy and Windows acrylic
-//! blur what is behind the window, Windows 11 21H2 uses Mica, and with the
-//! setting off, or on Linux and Windows 10 (no material), the window is
-//! opaque, as the WebView's is there.
+//! blur what is behind the window, Windows 11 21H2 uses Mica. Linux has no
+//! native material, but GPUI can ask for a blurred background there: the
+//! window goes transparent and the compositor blurs what is behind it
+//! (Hyprland's `decoration:blur`, KDE; GNOME shows it unblurred). With the
+//! setting off, or on Windows 10, the window is opaque.
 //!
 //! A window gets its background when it is built (`ui::window_options`)
 //! and keeps it, as its surfaces keep the material's coverage
@@ -12,7 +14,16 @@
 use explorer_platform::translucency::Material;
 use gpui_kit::WindowBackgroundAppearance;
 
-/// The background for `material` (the platform's, if any) with the
+/// The material this shell puts behind a translucent window: the
+/// platform's, or on Linux the compositor's blur, which draws as the generic
+/// material (the `[data-material]` coverage rules without acrylic's or
+/// Mica's extras), as macOS vibrancy does. The WebView keeps Linux opaque.
+pub fn shell_material() -> Option<Material> {
+    explorer_platform::translucency::platform_material()
+        .or(cfg!(target_os = "linux").then_some(Material::Vibrancy))
+}
+
+/// The background for `material` (the shell's, if any) with the
 /// setting `enabled`.
 pub fn background(material: Option<Material>, enabled: bool) -> WindowBackgroundAppearance {
     match material.filter(|_| enabled) {
@@ -71,10 +82,14 @@ mod tests {
         assert_eq!(background(windows_material(26100), true), B::Blurred);
     }
 
+    /// Linux has no native material: the window goes transparent and the
+    /// compositor blurs what is behind it (Hyprland's `decoration:blur`,
+    /// KDE), so the setting is offered there too.
     #[cfg(target_os = "linux")]
     #[test]
-    fn linux_is_always_opaque() {
-        let linux = explorer_platform::translucency::platform_material();
-        assert_eq!(background(linux, true), B::Opaque);
+    fn linux_blurs_through_the_compositor_when_the_setting_is_on() {
+        let linux = super::shell_material();
+        assert_eq!(background(linux, true), B::Blurred);
+        assert_eq!(background(linux, false), B::Opaque);
     }
 }

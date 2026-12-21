@@ -365,7 +365,7 @@ fn an_overflowing_settings_body_keeps_its_gutter_inside_the_padding(cx: &mut Tes
     );
     // Tall enough to show every row at once: nothing scrolls, no gutter.
     let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
-    vcx.simulate_resize(gpui_kit::size(gpui_kit::px(1100.), gpui_kit::px(6000.)));
+    vcx.simulate_resize(gpui_kit::size(gpui_kit::px(1100.), gpui_kit::px(8000.)));
     settle(cx, &fx);
     let body = bounds(cx, &fx, "settings-body").expect("the body");
     let toggle = bounds(cx, &fx, "setting-toggle-show-hidden").expect("a switch");

@@ -292,15 +292,27 @@ pub const MARKDOWN_RENDER_LIMIT: usize = 200_000;
 /// A preview that shows only the first part of its file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Truncated {
+    /// Lines or rows in what was read; 0 when the preview shows all of it.
     pub total: usize,
     pub unit: &'static str,
+    /// The file was larger than the read limit, so only its start was read
+    /// and `total` counts that start alone (#2231).
+    pub cut: bool,
 }
 
 impl Truncated {
-    /// "Showing first 200 of 1,234 lines".
+    /// "Showing first 200 of 1,234 lines", or for a cut file with nothing
+    /// more to count, "Showing the first 512 KB of this file".
     pub fn note(&self) -> String {
+        if self.total == 0 {
+            return format!(
+                "Showing the first {} KB of this file",
+                TEXT_READ_LIMIT / 1024
+            );
+        }
         format!(
-            "Showing first {LINE_LIMIT} of {} {}",
+            "Showing first {LINE_LIMIT} of {}{} {}",
+            if self.cut { "more than " } else { "" },
             group_thousands(self.total),
             self.unit
         )
@@ -321,10 +333,18 @@ pub fn group_thousands(n: usize) -> String {
 }
 
 /// The first [`LINE_LIMIT`] lines of `text`, and the total when it had more.
-pub fn preview_lines(text: &str) -> (String, Option<Truncated>) {
+/// `cut`: `text` is only the start of a larger file.
+pub fn preview_lines(text: &str, cut: bool) -> (String, Option<Truncated>) {
     let total = text.split('\n').count();
     if total <= LINE_LIMIT {
-        return (text.to_string(), None);
+        return (
+            text.to_string(),
+            cut.then_some(Truncated {
+                total: 0,
+                unit: "lines",
+                cut,
+            }),
+        );
     }
     let shown: Vec<&str> = text.split('\n').take(LINE_LIMIT).collect();
     (
@@ -332,8 +352,24 @@ pub fn preview_lines(text: &str) -> (String, Option<Truncated>) {
         Some(Truncated {
             total,
             unit: "lines",
+            cut,
         }),
     )
+}
+
+/// The cut-off start of a file: drop a UTF-8 sequence split by the cut, then
+/// the partial last line when the head holds a line break. Invalid UTF-8
+/// before the cut stays invalid, so a binary file is still refused.
+pub fn whole_lines_head(mut bytes: Vec<u8>) -> Vec<u8> {
+    if let Err(error) = std::str::from_utf8(&bytes) {
+        if error.error_len().is_none() {
+            bytes.truncate(error.valid_up_to());
+        }
+    }
+    if let Some(end) = bytes.iter().rposition(|&b| b == b'\n') {
+        bytes.truncate(end + 1);
+    }
+    bytes
 }
 
 /// The text of a file read for preview, or the WebView's error for bytes
@@ -351,13 +387,17 @@ pub struct CsvPreview {
     pub rows: Vec<Vec<String>>,
     /// Data rows in the file (rows beyond `max_rows` are not kept).
     pub total_rows: usize,
+    /// The table is the start of a file larger than the read limit (#2231).
+    pub cut: bool,
 }
 
 impl CsvPreview {
     pub fn truncated(&self) -> Option<Truncated> {
-        (self.total_rows > self.rows.len()).then_some(Truncated {
-            total: self.total_rows,
+        let more = self.total_rows > self.rows.len();
+        (more || self.cut).then_some(Truncated {
+            total: if more { self.total_rows } else { 0 },
             unit: "rows",
+            cut: self.cut,
         })
     }
 
@@ -511,6 +551,7 @@ pub fn parse_csv(source: &str, max_rows: usize) -> Option<CsvPreview> {
         header,
         rows: data.into_iter().take(max_rows).collect(),
         total_rows,
+        cut: false,
     })
 }
 
@@ -1008,9 +1049,9 @@ mod tests {
     #[test]
     fn text_is_cut_at_200_lines_with_a_grouped_total() {
         let short = "a\nb";
-        assert_eq!(preview_lines(short), (short.to_string(), None));
+        assert_eq!(preview_lines(short, false), (short.to_string(), None));
         let long: String = (0..1500).map(|i| format!("line {i}\n")).collect();
-        let (shown, truncated) = preview_lines(&long);
+        let (shown, truncated) = preview_lines(&long, false);
         assert_eq!(shown.lines().count(), 200);
         assert!(shown.starts_with("line 0\n") && shown.ends_with("line 199"));
         assert_eq!(
@@ -1019,6 +1060,21 @@ mod tests {
         );
         assert_eq!(group_thousands(0), "0");
         assert_eq!(group_thousands(1_234_567), "1,234,567");
+    }
+
+    #[test]
+    fn a_cut_head_ends_at_its_last_whole_line() {
+        assert_eq!(whole_lines_head(b"a,b\n1,2\n3".to_vec()), b"a,b\n1,2\n");
+        assert_eq!(
+            whole_lines_head(b"abcd".to_vec()),
+            b"abcd",
+            "no break to cut to"
+        );
+        // A multi-byte character split by the cut is dropped, not an error.
+        let mut split = "ab\n\u{e9}".as_bytes().to_vec();
+        split.pop();
+        assert_eq!(whole_lines_head(split), b"ab\n");
+        assert_eq!(whole_lines_head(Vec::new()), b"");
     }
 
     #[test]

@@ -367,8 +367,10 @@ fn read_content(subject: &PreviewSubject) -> PreviewContent {
         PreviewKind::Video => PreviewContent::Video {
             path: subject.path.clone(),
         },
-        kind if kind.reads_text() => match read_text(&path) {
-            Ok(text) => text_content(kind, &subject.name, text),
+        // A larger file shows its start (#2231), except HTML: a cut
+        // document loses its structure, so it stays refused.
+        kind if kind.reads_text() => match read_text(&path, kind != PreviewKind::Html) {
+            Ok((text, cut)) => text_content(kind, &subject.name, text, cut),
             Err(message) => PreviewContent::Error(message),
         },
         _ => PreviewContent::Unsupported,
@@ -396,17 +398,19 @@ pub fn rendition(path: String, max_edge: u32) -> impl Future<Output = Option<Str
 /// longer text shows plain.
 pub const CODE_HIGHLIGHT_LIMIT: usize = 50_000;
 
-fn text_content(kind: PreviewKind, name: &str, text: String) -> PreviewContent {
+fn text_content(kind: PreviewKind, name: &str, text: String, cut: bool) -> PreviewContent {
     match kind {
         PreviewKind::Html => return PreviewContent::Html { source: text },
         PreviewKind::Csv => {
             if let Some(table) = parse_csv(&text, CSV_ROW_LIMIT) {
-                return PreviewContent::Csv { table };
+                return PreviewContent::Csv {
+                    table: CsvPreview { cut, ..table },
+                };
             }
         }
         _ => {}
     }
-    let (shown, truncated) = preview_lines(&text);
+    let (shown, truncated) = preview_lines(&text, cut);
     if kind == PreviewKind::Markdown && shown.chars().count() < MARKDOWN_RENDER_LIMIT {
         let (properties, source) = match crate::domain::frontmatter::extract(&shown) {
             Some((properties, body)) => (properties, body.to_string()),
@@ -436,28 +440,35 @@ fn text_content(kind: PreviewKind, name: &str, text: String) -> PreviewContent {
 }
 
 /// `read_text_file` with the preview's 512 KB limit: regular files only
-/// (a FIFO would block), bounded even if the file grows, UTF-8 only.
-pub fn read_text(path: &Path) -> Result<String, String> {
+/// (a FIFO would block), bounded even if the file grows, UTF-8 only. With
+/// `head`, a larger file yields its start cut back to the last whole line
+/// and `true`; without, it is an error (#2231).
+pub fn read_text(path: &Path, head: bool) -> Result<(String, bool), String> {
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     if !meta.is_file() {
         return Err("Not a regular file".into());
     }
-    if meta.len() > TEXT_READ_LIMIT {
+    if meta.len() > TEXT_READ_LIMIT && !head {
         return Err(format!(
             "File too large: {} bytes (limit: {TEXT_READ_LIMIT})",
             meta.len()
         ));
     }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    let mut bytes = Vec::with_capacity(meta.len().min(TEXT_READ_LIMIT + 1) as usize);
     std::fs::File::open(path)
         .and_then(|f| f.take(TEXT_READ_LIMIT + 1).read_to_end(&mut bytes))
         .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > TEXT_READ_LIMIT {
-        return Err(format!(
-            "File too large: exceeds limit of {TEXT_READ_LIMIT} bytes"
-        ));
+    let cut = bytes.len() as u64 > TEXT_READ_LIMIT;
+    if cut {
+        if !head {
+            return Err(format!(
+                "File too large: exceeds limit of {TEXT_READ_LIMIT} bytes"
+            ));
+        }
+        bytes.truncate(TEXT_READ_LIMIT as usize);
+        bytes = crate::domain::preview::whole_lines_head(bytes);
     }
-    decode_text(bytes)
+    decode_text(bytes).map(|text| (text, cut))
 }
 
 fn read_children(dir: &Path) -> std::io::Result<Vec<FolderChild>> {
@@ -813,15 +824,70 @@ mod tests {
     }
 
     #[test]
-    fn text_over_the_read_limit_is_refused_and_long_text_is_cut() {
+    fn text_over_the_read_limit_shows_its_start_and_html_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let big = dir.path().join("big.txt");
-        let mut f = fs::File::create(&big).unwrap();
-        f.write_all(&vec![b'a'; TEXT_READ_LIMIT as usize + 1])
-            .unwrap();
-        assert!(
-            matches!(load(&subject(&big, false)), PreviewContent::Error(m) if m.starts_with("File too large"))
+        // Just over the limit, in lines that do not divide it evenly.
+        let rows = TEXT_READ_LIMIT as usize / 7 + 10;
+        let big: String = "abcdef\n".repeat(rows);
+        for name in ["big.txt", "big.rs", "big.md"] {
+            let path = dir.path().join(name);
+            fs::write(&path, &big).unwrap();
+            let content = load(&subject(&path, false));
+            let (text, note) = match &content {
+                PreviewContent::Text { text, .. } | PreviewContent::Code { text, .. } => {
+                    (text.clone(), content.truncated().map(|t| t.note()))
+                }
+                PreviewContent::Markdown { source, .. } => {
+                    (source.clone(), content.truncated().map(|t| t.note()))
+                }
+                other => panic!("{name}: {other:?}"),
+            };
+            assert!(text.starts_with("abcdef\nabcdef"), "{name}");
+            let note = note.unwrap_or_default();
+            assert!(
+                note.starts_with("Showing first 200 of more than "),
+                "{name}: {note}"
+            );
+        }
+        // A cut file with few lines says how much it shows.
+        let wide = dir.path().join("wide.txt");
+        fs::write(
+            &wide,
+            format!("{}\n{}", "a".repeat(400_000), "b".repeat(200_000)),
+        )
+        .unwrap();
+        let content = load(&subject(&wide, false));
+        assert_eq!(
+            content.truncated().map(|t| t.note()),
+            Some("Showing the first 512 KB of this file".into())
         );
+        // A CSV cut mid-row keeps whole rows only.
+        let csv = dir.path().join("big.csv");
+        fs::write(&csv, format!("a,b\n{}", "1,2\n".repeat(200_000))).unwrap();
+        match load(&subject(&csv, false)) {
+            PreviewContent::Csv { table } => {
+                assert_eq!(table.rows.len(), 200);
+                assert!(table.truncated().unwrap().note().contains("more than"));
+            }
+            other => panic!("{other:?}"),
+        }
+        let html = dir.path().join("big.html");
+        fs::write(&html, &big).unwrap();
+        assert!(
+            matches!(load(&subject(&html, false)), PreviewContent::Error(m) if m.starts_with("File too large"))
+        );
+        // Binary data over the limit is still refused.
+        let bin = dir.path().join("bin.txt");
+        fs::write(&bin, vec![0xffu8; TEXT_READ_LIMIT as usize + 5]).unwrap();
+        assert!(matches!(
+            load(&subject(&bin, false)),
+            PreviewContent::Error(_)
+        ));
+    }
+
+    #[test]
+    fn long_text_within_the_read_limit_is_cut_at_200_lines() {
+        let dir = tempfile::tempdir().unwrap();
         let long = dir.path().join("long.rs");
         fs::write(&long, "x\n".repeat(300)).unwrap();
         let content = load(&subject(&long, false));

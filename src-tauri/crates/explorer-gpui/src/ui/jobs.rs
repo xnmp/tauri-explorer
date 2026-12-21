@@ -229,16 +229,16 @@ pub fn render(
     };
     // `.operations-list { overflow-y: auto }`: its rows end at the bar's
     // gutter once they overflow.
-    let list = |guttered: bool| {
-        div()
-            .id("jobs-panel-list")
-            .test_support()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&scroll)
-            .when(guttered, |d| d.pr(tk.px(tk.t.scrollbar().gutter)))
-            .children(rows.iter().enumerate().map(|(ix, r)| row(ix, r)))
-    };
+    let list = div()
+        .id("jobs-panel-list")
+        .test_support()
+        .min_h_0()
+        .overflow_y_scroll()
+        .track_scroll(&scroll)
+        .when(crate::ui::scrollbar::shows(&scroll, true), |d| {
+            d.pr(tk.px(tk.t.scrollbar().gutter))
+        })
+        .children(rows.iter().enumerate().map(|(ix, r)| row(ix, r)));
     let viewport = window.viewport_size();
     let (bottom, rise) = (tk.px(16.), tk.px(crate::ui::motion::PANEL_RISE_BY));
     let panel = div()
@@ -296,11 +296,7 @@ pub fn render(
                 .flex_col()
                 .min_h_0()
                 .max_h(tk.px(340.))
-                .child(crate::ui::scrollbar::auto_gutter(
-                    &scroll,
-                    list(false),
-                    list(true),
-                ))
+                .child(list)
                 .child(crate::ui::scrollbar::vertical(
                     "jobs-panel-vbar",
                     &scroll,

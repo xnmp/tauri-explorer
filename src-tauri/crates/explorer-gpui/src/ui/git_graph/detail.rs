@@ -559,190 +559,184 @@ impl GitGraphView {
         let hover = tk.c(|t| t.hover);
         // `.detail-files { overflow-y: auto }` under the global 8px bar: the
         // list leaves the gutter once it overflows and the bar always shows.
+        let guttered = crate::ui::scrollbar::shows(&self.detail_files_scroll, true);
         let gutter = tk.px(tk.t.scrollbar().gutter);
         let this = &*self;
-        let files_col = |guttered: bool, cx: &mut Context<Self>| -> AnyElement {
-            match &detail.files {
-                None => div()
-                    .text_color(tk.c(|t| t.text_secondary))
-                    .child("Loading changed files\u{2026}")
-                    .into_any_element(),
-                Some(Err(e)) => div()
-                    .text_color(tk.c(|t| t.critical))
-                    .child(e.clone())
-                    .into_any_element(),
-                Some(Ok(files)) if synthetic => {
-                    if files.is_empty() {
-                        div()
-                            .text_color(tk.c(|t| t.text_tertiary))
-                            .child("Working tree clean")
-                            .into_any_element()
-                    } else {
-                        let mut groups = Vec::new();
-                        for section in [
-                            WorkingSection::Staged,
-                            WorkingSection::Changes,
-                            WorkingSection::Untracked,
-                            WorkingSection::Merge,
-                        ] {
-                            let section_files: Vec<&ChangedFile> = files
-                                .iter()
-                                .filter(|f| f.section == Some(section))
-                                .collect();
-                            if section_files.is_empty() {
-                                continue;
-                            }
-                            let all_paths: Vec<String> =
-                                section_files.iter().map(|f| f.path.clone()).collect();
-                            let is_staged = section.is_staged();
-                            let section_id = match section {
-                                WorkingSection::Staged => "staged",
-                                WorkingSection::Changes => "changes",
-                                WorkingSection::Untracked => "untracked",
-                                WorkingSection::Merge => "merge",
-                            };
-                            let rows: Vec<AnyElement> = section_files
-                                .into_iter()
-                                .map(|f| {
-                                    this.render_file_entry(
-                                        &oid,
-                                        f,
-                                        detail.open_diff.as_ref(),
-                                        Some(is_staged),
-                                        tk,
-                                        &mono,
-                                        cx,
-                                    )
-                                })
-                                .collect();
-                            let label = section.label().to_uppercase();
-                            let count = all_paths.len().to_string();
-                            // `.stage-group`: 8px apart; its head caption-size
-                            // tertiary uppercase at regular weight (2px 0, 6px
-                            // gaps), then the rows 3px apart (`.detail-files`);
-                            // `letter-spacing: 0.04em`, the Stage all button's
-                            // `normal`.
-                            groups.push(
-                                div()
-                                    .id(SharedString::from(format!(
-                                        "graph-stage-group-{section_id}"
-                                    )))
-                                    .test_support()
-                                    .flex()
-                                    .flex_col()
-                                    .mb(tk.px(8.))
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!(
-                                                "graph-stage-head-{section_id}"
-                                            )))
-                                            .test_support()
-                                            .flex()
-                                            .items_center()
-                                            .gap(tk.px(6.))
-                                            .py(tk.px(2.))
-                                            .text_size(tk.text_px(CAPTION))
-                                            .letter_spacing(tk.tracking(0.04, CAPTION))
-                                            .line_height(tk.px(CAPTION * 1.5))
-                                            .text_color(tk.c(|t| t.text_tertiary))
-                                            .child(
-                                                div()
-                                                    .id(SharedString::from(format!(
-                                                        "graph-stage-label-{section_id}"
-                                                    )))
-                                                    .test_support()
-                                                    .font_weight(FontWeight::NORMAL)
-                                                    .child(label.clone().test_text(label)),
-                                            )
-                                            .child(div().child(count))
-                                            .child(
-                                                div()
-                                                    .id(SharedString::from(format!(
-                                                        "graph-stage-all-{section_id}"
-                                                    )))
-                                                    .test_support()
-                                                    .letter_spacing(px(0.))
-                                                    .ml_auto()
-                                                    .px(tk.px(6.))
-                                                    .rounded(tk.px(3.))
-                                                    .border_1()
-                                                    .border_color(tk.c(|t| t.divider))
-                                                    .text_color(tk.c(|t| t.text_secondary))
-                                                    .cursor_pointer()
-                                                    .hover(move |s| s.bg(hover))
-                                                    .on_click(cx.listener(
-                                                        move |this, _: &ClickEvent, _, cx| {
-                                                            if is_staged {
-                                                                this.unstage_working_paths(
-                                                                    all_paths.clone(),
-                                                                    cx,
-                                                                );
-                                                            } else {
-                                                                this.stage_working_paths(
-                                                                    all_paths.clone(),
-                                                                    cx,
-                                                                );
-                                                            }
-                                                        },
-                                                    ))
-                                                    .child(if is_staged {
-                                                        "Unstage all"
-                                                    } else {
-                                                        "Stage all"
-                                                    }),
-                                            ),
-                                    )
-                                    .child(div().flex().flex_col().gap(tk.px(3.)).children(rows)),
-                            );
+        let files_col: AnyElement = match &detail.files {
+            None => div()
+                .text_color(tk.c(|t| t.text_secondary))
+                .child("Loading changed files\u{2026}")
+                .into_any_element(),
+            Some(Err(e)) => div()
+                .text_color(tk.c(|t| t.critical))
+                .child(e.clone())
+                .into_any_element(),
+            Some(Ok(files)) if synthetic => {
+                if files.is_empty() {
+                    div()
+                        .text_color(tk.c(|t| t.text_tertiary))
+                        .child("Working tree clean")
+                        .into_any_element()
+                } else {
+                    let mut groups = Vec::new();
+                    for section in [
+                        WorkingSection::Staged,
+                        WorkingSection::Changes,
+                        WorkingSection::Untracked,
+                        WorkingSection::Merge,
+                    ] {
+                        let section_files: Vec<&ChangedFile> = files
+                            .iter()
+                            .filter(|f| f.section == Some(section))
+                            .collect();
+                        if section_files.is_empty() {
+                            continue;
                         }
-                        div()
-                            .id("graph-detail-files")
-                            .test_support()
-                            .flex()
-                            .flex_col()
-                            .max_h(tk.px(320.))
-                            .overflow_y_scroll()
-                            .track_scroll(&this.detail_files_scroll)
-                            .when(guttered, |d| d.pr(gutter))
-                            .children(groups)
-                            .into_any_element()
+                        let all_paths: Vec<String> =
+                            section_files.iter().map(|f| f.path.clone()).collect();
+                        let is_staged = section.is_staged();
+                        let section_id = match section {
+                            WorkingSection::Staged => "staged",
+                            WorkingSection::Changes => "changes",
+                            WorkingSection::Untracked => "untracked",
+                            WorkingSection::Merge => "merge",
+                        };
+                        let rows: Vec<AnyElement> = section_files
+                            .into_iter()
+                            .map(|f| {
+                                this.render_file_entry(
+                                    &oid,
+                                    f,
+                                    detail.open_diff.as_ref(),
+                                    Some(is_staged),
+                                    tk,
+                                    &mono,
+                                    cx,
+                                )
+                            })
+                            .collect();
+                        let label = section.label().to_uppercase();
+                        let count = all_paths.len().to_string();
+                        // `.stage-group`: 8px apart; its head caption-size
+                        // tertiary uppercase at regular weight (2px 0, 6px
+                        // gaps), then the rows 3px apart (`.detail-files`);
+                        // `letter-spacing: 0.04em`, the Stage all button's
+                        // `normal`.
+                        groups.push(
+                            div()
+                                .id(SharedString::from(format!(
+                                    "graph-stage-group-{section_id}"
+                                )))
+                                .test_support()
+                                .flex()
+                                .flex_col()
+                                .mb(tk.px(8.))
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "graph-stage-head-{section_id}"
+                                        )))
+                                        .test_support()
+                                        .flex()
+                                        .items_center()
+                                        .gap(tk.px(6.))
+                                        .py(tk.px(2.))
+                                        .text_size(tk.text_px(CAPTION))
+                                        .letter_spacing(tk.tracking(0.04, CAPTION))
+                                        .line_height(tk.px(CAPTION * 1.5))
+                                        .text_color(tk.c(|t| t.text_tertiary))
+                                        .child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "graph-stage-label-{section_id}"
+                                                )))
+                                                .test_support()
+                                                .font_weight(FontWeight::NORMAL)
+                                                .child(label.clone().test_text(label)),
+                                        )
+                                        .child(div().child(count))
+                                        .child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "graph-stage-all-{section_id}"
+                                                )))
+                                                .test_support()
+                                                .letter_spacing(px(0.))
+                                                .ml_auto()
+                                                .px(tk.px(6.))
+                                                .rounded(tk.px(3.))
+                                                .border_1()
+                                                .border_color(tk.c(|t| t.divider))
+                                                .text_color(tk.c(|t| t.text_secondary))
+                                                .cursor_pointer()
+                                                .hover(move |s| s.bg(hover))
+                                                .on_click(cx.listener(
+                                                    move |this, _: &ClickEvent, _, cx| {
+                                                        if is_staged {
+                                                            this.unstage_working_paths(
+                                                                all_paths.clone(),
+                                                                cx,
+                                                            );
+                                                        } else {
+                                                            this.stage_working_paths(
+                                                                all_paths.clone(),
+                                                                cx,
+                                                            );
+                                                        }
+                                                    },
+                                                ))
+                                                .child(if is_staged {
+                                                    "Unstage all"
+                                                } else {
+                                                    "Stage all"
+                                                }),
+                                        ),
+                                )
+                                .child(div().flex().flex_col().gap(tk.px(3.)).children(rows)),
+                        );
                     }
-                }
-                Some(Ok(files)) => {
-                    let rows: Vec<AnyElement> = files
-                        .iter()
-                        .map(|f| {
-                            this.render_file_entry(
-                                &oid,
-                                f,
-                                detail.open_diff.as_ref(),
-                                None,
-                                tk,
-                                &mono,
-                                cx,
-                            )
-                        })
-                        .collect();
                     div()
                         .id("graph-detail-files")
                         .test_support()
                         .flex()
                         .flex_col()
-                        .gap(tk.px(3.))
                         .max_h(tk.px(320.))
                         .overflow_y_scroll()
                         .track_scroll(&this.detail_files_scroll)
                         .when(guttered, |d| d.pr(gutter))
-                        .children(rows)
+                        .children(groups)
                         .into_any_element()
                 }
             }
+            Some(Ok(files)) => {
+                let rows: Vec<AnyElement> = files
+                    .iter()
+                    .map(|f| {
+                        this.render_file_entry(
+                            &oid,
+                            f,
+                            detail.open_diff.as_ref(),
+                            None,
+                            tk,
+                            &mono,
+                            cx,
+                        )
+                    })
+                    .collect();
+                div()
+                    .id("graph-detail-files")
+                    .test_support()
+                    .flex()
+                    .flex_col()
+                    .gap(tk.px(3.))
+                    .max_h(tk.px(320.))
+                    .overflow_y_scroll()
+                    .track_scroll(&this.detail_files_scroll)
+                    .when(guttered, |d| d.pr(gutter))
+                    .children(rows)
+                    .into_any_element()
+            }
         };
-        let files_col = crate::ui::scrollbar::auto_gutter(
-            &self.detail_files_scroll,
-            files_col(false, cx),
-            files_col(true, cx),
-        );
 
         // The close (x) at 8px from the top and 10px from the right
         // (`.detail-close`); WebKitGTK draws the `<button>` with no inline

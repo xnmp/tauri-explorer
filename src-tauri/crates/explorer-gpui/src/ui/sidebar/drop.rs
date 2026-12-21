@@ -97,9 +97,7 @@ impl Seen {
         move |b, _, _| cell.set(Some(b))
     }
 
-    /// Records the row at `place` in the section: its kind and folder. The
-    /// last prepaint wins: the sidebar may lay a build out and discard it
-    /// for its gutter (`scrollbar::auto_gutter`).
+    /// Records the row at `place` in the section: its kind and folder.
     pub(super) fn record_row(
         &self,
         kind: RowDrag,

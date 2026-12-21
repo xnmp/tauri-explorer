@@ -1029,11 +1029,7 @@ impl PreviewView {
         tk: &Tokens,
     ) -> AnyElement {
         let inset = tk.px(info_inset(vertical));
-        let gutter = tk.t.scrollbar().gutter;
-        // `overflow: auto` lays the content out beside the bar once it
-        // overflows, so the region is drawn plain and guttered and
-        // `auto_gutter` keeps the one that fits.
-        let scroller = |extra_right: f32| {
+        let scroller =
             div()
                 .id("preview-sections")
                 .test_support()
@@ -1041,7 +1037,10 @@ impl PreviewView {
                 .min_h_0()
                 .overflow_y_scroll()
                 .track_scroll(&self.sections_scroll)
-                .pr(tk.px(extra_right))
+                .when(
+                    crate::ui::scrollbar::shows(&self.sections_scroll, true),
+                    |d| d.pr(tk.px(tk.t.scrollbar().gutter)),
+                )
                 .child(
                     div()
                         .id("preview-sections-content")
@@ -1049,7 +1048,7 @@ impl PreviewView {
                         .flex_none()
                         .flex()
                         .flex_col()
-                        .children(sections.iter().cloned().map(|(key, section)| {
+                        .children(sections.into_iter().map(|(key, section)| {
                             // `DemoPreviewInfo.svelte`: 10px by the inset, a 13px
                             // semibold heading, 12px paragraphs and a 6rem label
                             // column.
@@ -1107,8 +1106,7 @@ impl PreviewView {
                                     ),
                                 ))
                         })),
-                )
-        };
+                );
         div()
             .relative()
             .map(|d| {
@@ -1125,11 +1123,7 @@ impl PreviewView {
             .flex_col()
             .border_t_1()
             .border_color(tk.c(|t| t.divider))
-            .child(crate::ui::scrollbar::auto_gutter(
-                &self.sections_scroll,
-                scroller(0.),
-                scroller(gutter),
-            ))
+            .child(scroller)
             .child(crate::ui::scrollbar::vertical(
                 "preview-sections-vbar",
                 &self.sections_scroll,
@@ -1859,60 +1853,53 @@ impl PreviewView {
         };
         // `.preview-csv { overflow-x: auto }`: a table wider than the pane
         // ends above the bar's gutter (PIX-4(e)).
-        let gutter = tk.px(tk.t.scrollbar().gutter);
-        let header = || {
-            row(&table.header, preview::csv_row_height(&table.header), true)
-                .id("csv-header")
-                .test_support()
-                .bg(tk.c(|t| t.background))
-                .border_b_1()
-                .border_color(tk.c(|t| t.divider))
-                .font_weight(FontWeight::SEMIBOLD)
-        };
-        let body = |guttered: bool| {
-            div()
-                .id("preview-csv")
-                .test_support()
-                .size_full()
-                .overflow_x_scroll()
-                .restrict_scroll_to_axis()
-                .track_scroll(&self.csv_scroll)
-                .when(guttered, |d| d.pb(gutter))
-                .text_size(tk.text_px(font))
-                .line_height(tk.px(16.))
-                .text_color(tk.c(|t| t.text_secondary))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .min_w_full()
-                        .w(tk.px(total))
-                        .h_full()
-                        .child(header())
-                        .child(
-                            div()
-                                .id("csv-rows")
-                                .test_support()
-                                .flex_1()
-                                .min_h_0()
-                                .overflow_y_scroll()
-                                .track_scroll(&self.text_scroll)
-                                .children(table.rows.iter().enumerate().map(|(i, cells)| {
-                                    row(cells, preview::csv_row_height(cells), false)
-                                        .id(("csv-row", i))
-                                        .test_support()
-                                })),
-                        ),
-                )
-        };
+        let header = row(&table.header, preview::csv_row_height(&table.header), true)
+            .id("csv-header")
+            .test_support()
+            .bg(tk.c(|t| t.background))
+            .border_b_1()
+            .border_color(tk.c(|t| t.divider))
+            .font_weight(FontWeight::SEMIBOLD);
+        let body = div()
+            .id("preview-csv")
+            .test_support()
+            .size_full()
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .track_scroll(&self.csv_scroll)
+            .when(crate::ui::scrollbar::shows(&self.csv_scroll, false), |d| {
+                d.pb(tk.px(tk.t.scrollbar().gutter))
+            })
+            .text_size(tk.text_px(font))
+            .line_height(tk.px(16.))
+            .text_color(tk.c(|t| t.text_secondary))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_full()
+                    .w(tk.px(total))
+                    .h_full()
+                    .child(header)
+                    .child(
+                        div()
+                            .id("csv-rows")
+                            .test_support()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.text_scroll)
+                            .children(table.rows.iter().enumerate().map(|(i, cells)| {
+                                row(cells, preview::csv_row_height(cells), false)
+                                    .id(("csv-row", i))
+                                    .test_support()
+                            })),
+                    ),
+            );
         div()
             .relative()
             .size_full()
-            .child(crate::ui::scrollbar::auto_gutter_horizontal(
-                &self.csv_scroll,
-                body(false),
-                body(true),
-            ))
+            .child(body)
             .child(crate::ui::scrollbar::horizontal(
                 "csv-hbar",
                 &self.csv_scroll,
@@ -2025,19 +2012,6 @@ impl PreviewView {
             )),
             _ => None,
         };
-        let text_body =
-            |this: &Self, gutter: bool, cx: &mut Context<Self>| match (&content, &markdown) {
-                (PreviewContent::Markdown { properties, .. }, Some(view)) => {
-                    this.render_markdown(properties, view.clone(), gutter, font, tk)
-                }
-                (PreviewContent::Text { text, .. }, _) => {
-                    this.render_text(text, None, false, gutter, font, tk, cx)
-                }
-                (PreviewContent::Code { text, tokens, .. }, _) => {
-                    this.render_text(text, tokens.as_deref(), true, gutter, font, tk, cx)
-                }
-                _ => Empty.into_any_element(),
-            };
         let body = match &content {
             PreviewContent::Empty => self.render_empty("Select a file to preview", tk),
             PreviewContent::Loading {
@@ -2086,17 +2060,23 @@ impl PreviewView {
             PreviewContent::Markdown { .. }
             | PreviewContent::Text { .. }
             | PreviewContent::Code { .. } => {
-                // Text scrolls under the shell's bar. Docked, it is laid
-                // out beside the bar once it overflows (`overflow: auto`);
-                // fullscreen keeps the bar over it (the wheel zooms) and no
-                // horizontal one (`overflow-x: hidden`).
-                let body = if self.fullscreen {
-                    text_body(self, false, cx)
-                } else {
-                    let plain = text_body(self, false, cx);
-                    let guttered = text_body(self, true, cx);
-                    crate::ui::scrollbar::auto_gutter(&self.text_scroll, plain, guttered)
-                        .into_any_element()
+                // Text scrolls under the shell's bar. Docked, it leaves the
+                // gutter once it overflows (`overflow: auto`); fullscreen
+                // keeps the bar over it (the wheel zooms) and no horizontal
+                // one (`overflow-x: hidden`).
+                let gutter =
+                    !self.fullscreen && crate::ui::scrollbar::shows(&self.text_scroll, true);
+                let body = match (&content, markdown) {
+                    (PreviewContent::Markdown { properties, .. }, Some(view)) => {
+                        self.render_markdown(properties, view, gutter, font, tk)
+                    }
+                    (PreviewContent::Text { text, .. }, _) => {
+                        self.render_text(text, None, false, gutter, font, tk, cx)
+                    }
+                    (PreviewContent::Code { text, tokens, .. }, _) => {
+                        self.render_text(text, tokens.as_deref(), true, gutter, font, tk, cx)
+                    }
+                    _ => Empty.into_any_element(),
                 };
                 crate::ui::scrollbar::with_vertical(
                     body,

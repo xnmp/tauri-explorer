@@ -1234,78 +1234,71 @@ impl Render for ReportView {
                 .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)))
         };
 
-        // Built with and without the gutter: the scroller lays out the
-        // one its overflow calls for (`overflow-y: auto`).
-        let build_body = |gutter: bool, cx: &mut Context<Self>| {
-            let mut body = div()
-                .id("report-body")
-                .test_support()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .flex()
-                .flex_col()
-                .gap(tk.px(GAP))
-                .when(gutter, |d| d.pr(tk.px(tk.t.scrollbar().gutter)))
-                .child(
-                    // `.kind-toggle`: `--background-card-secondary`, `--radius-md`,
-                    // 2px padding, no gap.
-                    div()
-                        .flex()
-                        .self_start()
-                        .p(tk.px(2.))
-                        .rounded(tk.px(12.))
-                        .bg(tk.c(|t| t.card_secondary.over(t.background)))
-                        .child(kind_button(Kind::Bug, "Bug", cx))
-                        .child(kind_button(Kind::Feature, "Feature", cx)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(tk.px(6.))
-                        .child(label("Title", &tk))
-                        .child(
-                            TextField::new("report-title", FieldClass::Report, &self.title)
-                                .w_full(),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(tk.px(6.))
-                        .child(label("Description (optional)", &tk))
-                        // `<textarea rows="8">`, at least 130px: 8 lines of the 1.5 line.
-                        .child(
-                            TextField::area(
-                                "report-description",
-                                FieldClass::Report,
-                                &self.body,
-                                8,
-                            )
+        // Reserve the scrollbar gutter on the right so overflowing fields
+        // never shift or overlap the overlay bar.
+        let mut body = div()
+            .id("report-body")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .flex()
+            .flex_col()
+            .gap(tk.px(GAP))
+            .pr(tk.px(tk.t.scrollbar().gutter))
+            .child(
+                // `.kind-toggle`: `--background-card-secondary`, `--radius-md`,
+                // 2px padding, no gap.
+                div()
+                    .flex()
+                    .self_start()
+                    .p(tk.px(2.))
+                    .rounded(tk.px(12.))
+                    .bg(tk.c(|t| t.card_secondary.over(t.background)))
+                    .child(kind_button(Kind::Bug, "Bug", cx))
+                    .child(kind_button(Kind::Feature, "Feature", cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(tk.px(6.))
+                    .child(label("Title", &tk))
+                    .child(
+                        TextField::new("report-title", FieldClass::Report, &self.title).w_full(),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(tk.px(6.))
+                    .child(label("Description (optional)", &tk))
+                    // `<textarea rows="8">`, at least 130px: 8 lines of the 1.5 line.
+                    .child(
+                        TextField::area("report-description", FieldClass::Report, &self.body, 8)
                             .resizable(&self.body_resize)
                             .w_full(),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(tk.px(6.))
-                        .child(label(
-                            "How can we reach you? (GitHub handle, email \u{2014} optional)",
-                            &tk,
-                        ))
-                        .child(
-                            TextField::new("report-contact", FieldClass::Report, &self.contact)
-                                .w_full(),
-                        ),
-                );
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(tk.px(6.))
+                    .child(label(
+                        "How can we reach you? (GitHub handle, email \u{2014} optional)",
+                        &tk,
+                    ))
+                    .child(
+                        TextField::new("report-contact", FieldClass::Report, &self.contact)
+                            .w_full(),
+                    ),
+            );
 
-            // Images and videos.
-            let mut media = div()
+        // Images and videos.
+        let mut media = div()
                 .id("report-attachments")
                 .test_support()
                 .flex()
@@ -1379,183 +1372,173 @@ impl Render for ReportView {
                         ),
                 )
                 .child(hint("PNG, JPEG, GIF, MP4, WebM, or MOV. Up to 3 attachments, 2 MiB each and 3 MiB total. Use short clips or lower-quality recordings. Failed attachments can be retried until this window closes.", &tk));
-            if let Some(error) = &self.error {
-                media = media.child(
-                    div()
-                        .id("report-attachment-error")
-                        .test_support()
-                        .text_size(tk.text_px(12.))
-                        .text_color(tk.c(|t| t.critical))
-                        .child(error.clone().test_text(error.clone())),
-                );
-            }
-            for (i, (name, video, thumb)) in attachments.iter().enumerate() {
-                media = media.child(
-                    div()
-                        .id(("report-attachment", i))
-                        .flex()
-                        .items_center()
-                        .gap(tk.px(8.))
-                        .child(
-                            div()
-                                .size(tk.px(32.))
-                                .flex_none()
-                                .overflow_hidden()
-                                .rounded(tk.px(4.))
-                                .bg(tk.c(|t| t.control_fill.over(t.background)))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(tk.text_px(10.))
-                                .when(*video, |d| d.child("\u{25B6} Video"))
-                                .when_some(thumb.clone(), |d, image| {
-                                    d.child(
-                                        img(ImageSource::Render(image))
-                                            .size_full()
-                                            .aspect_ratio(1.0)
-                                            .rounded(tk.px(4.))
-                                            .object_fit(ObjectFit::Cover)
-                                            .id(("report-attachment-thumb", i))
-                                            .test_support(),
-                                    )
-                                }),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(tk.text_px(12.))
-                                .child(name.clone().test_text(name.clone())),
-                        )
-                        .child(
-                            div()
-                                .id(("report-remove", i))
-                                .test_support()
-                                .px(tk.px(6.))
-                                .cursor_pointer()
-                                .child("\u{00D7}".test_text(format!("Remove {name}")))
-                                .when(!submitting, |d| {
-                                    d.on_click(
-                                        cx.listener(move |this, _, _, cx| this.remove(i, cx)),
-                                    )
-                                }),
-                        ),
-                );
-            }
-            body = body.child(media);
-
-            // The crash the notice handed over.
-            if let Some(crash) = &crash {
-                if diagnostics.crash.is_empty() {
-                    body = body.child(hint("The crash report does not fit alongside this description. Shorten the description to include it; it stays saved for your next report otherwise.", &tk));
-                } else {
-                    let toggle = checkbox(
-                        "report-include-crash",
-                        self.include_crash,
-                        "Include the crash report",
-                        &tk,
-                    )
+        if let Some(error) = &self.error {
+            media = media.child(
+                div()
+                    .id("report-attachment-error")
                     .test_support()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.include_crash = !this.include_crash;
-                        cx.notify();
-                    }))
-                    .into_any_element();
-                    let about = if crash.unclean {
-                        format!("Saved on this computer when Tauri Explorer did not exit cleanly ({}): when it happened, the app version and your system details.", crash.file_name)
-                    } else {
-                        format!("Saved on this computer when Tauri Explorer crashed ({}): the error, where in the code it happened, the app version and your system details. It can contain folder paths, which will be public in the issue.", crash.file_name)
-                    };
-                    let preview = diagnostics.crash.clone();
-                    body = body.child(self.section(
-                        DiagnosticKind::CrashReport,
-                        "report-section-crash",
-                        toggle,
-                        Some(about),
-                        preview,
-                        &tk,
-                        cx,
-                    ));
-                }
-            }
-            if !diagnostics.slow_loads.text.is_empty() {
-                let count = diagnostics.slow_loads.included;
-                let toggle_label = if count == 1 {
-                    "Include 1 recent slow folder load".to_string()
-                } else {
-                    format!("Include {count} recent slow folder loads")
-                };
+                    .text_size(tk.text_px(12.))
+                    .text_color(tk.c(|t| t.critical))
+                    .child(error.clone().test_text(error.clone())),
+            );
+        }
+        for (i, (name, video, thumb)) in attachments.iter().enumerate() {
+            media = media.child(
+                div()
+                    .id(("report-attachment", i))
+                    .flex()
+                    .items_center()
+                    .gap(tk.px(8.))
+                    .child(
+                        div()
+                            .size(tk.px(32.))
+                            .flex_none()
+                            .overflow_hidden()
+                            .rounded(tk.px(4.))
+                            .bg(tk.c(|t| t.control_fill.over(t.background)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(tk.text_px(10.))
+                            .when(*video, |d| d.child("\u{25B6} Video"))
+                            .when_some(thumb.clone(), |d, image| {
+                                d.child(
+                                    img(ImageSource::Render(image))
+                                        .size_full()
+                                        .aspect_ratio(1.0)
+                                        .rounded(tk.px(4.))
+                                        .object_fit(ObjectFit::Cover)
+                                        .id(("report-attachment-thumb", i))
+                                        .test_support(),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(tk.text_px(12.))
+                            .child(name.clone().test_text(name.clone())),
+                    )
+                    .child(
+                        div()
+                            .id(("report-remove", i))
+                            .test_support()
+                            .px(tk.px(6.))
+                            .cursor_pointer()
+                            .child("\u{00D7}".test_text(format!("Remove {name}")))
+                            .when(!submitting, |d| {
+                                d.on_click(cx.listener(move |this, _, _, cx| this.remove(i, cx)))
+                            }),
+                    ),
+            );
+        }
+        body = body.child(media);
+
+        // The crash the notice handed over.
+        if let Some(crash) = &crash {
+            if diagnostics.crash.is_empty() {
+                body = body.child(hint("The crash report does not fit alongside this description. Shorten the description to include it; it stays saved for your next report otherwise.", &tk));
+            } else {
                 let toggle = checkbox(
-                    "report-include-slow-loads",
-                    self.include_slow_loads,
-                    &toggle_label,
+                    "report-include-crash",
+                    self.include_crash,
+                    "Include the crash report",
                     &tk,
                 )
                 .test_support()
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.include_slow_loads = !this.include_slow_loads;
+                    this.include_crash = !this.include_crash;
                     cx.notify();
                 }))
                 .into_any_element();
-                let about = "Recorded on this computer in the last 24 hours when a folder took more than 5 seconds to load: which step was slow, timings, entry counts and filesystem type. They include full folder paths (the slow folder, folders loading alongside or ahead of it, and mount points), which will be public in the issue. File names are not included.".to_string();
+                let about = if crash.unclean {
+                    format!("Saved on this computer when Tauri Explorer did not exit cleanly ({}): when it happened, the app version and your system details.", crash.file_name)
+                } else {
+                    format!("Saved on this computer when Tauri Explorer crashed ({}): the error, where in the code it happened, the app version and your system details. It can contain folder paths, which will be public in the issue.", crash.file_name)
+                };
+                let preview = diagnostics.crash.clone();
                 body = body.child(self.section(
-                    DiagnosticKind::SlowLoads,
-                    "report-section-slow-loads",
+                    DiagnosticKind::CrashReport,
+                    "report-section-crash",
                     toggle,
                     Some(about),
-                    diagnostics.slow_loads.text.clone(),
+                    preview,
                     &tk,
                     cx,
                 ));
             }
-            for planned in diagnostics.plan.iter().filter(|p| p.offered) {
-                let kind = planned.section.kind;
-                let on = self.ticked.contains(&kind);
-                let toggle = checkbox(
-                    SharedString::from(format!("report-include-{}", slug(kind))),
-                    on,
-                    planned.section.toggle,
-                    &tk,
-                )
-                .test_support()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(i) = this.ticked.iter().position(|k| *k == kind) {
-                        this.ticked.remove(i);
-                    } else {
-                        this.ticked.push(kind);
-                    }
-                    cx.notify();
-                }))
-                .into_any_element();
-                let id: &'static str = match kind {
-                    DiagnosticKind::RecentErrors => "report-section-recent-errors",
-                    _ => "report-section-recent-actions",
-                };
-                body =
-                    body.child(self.section(kind, id, toggle, None, planned.text.clone(), &tk, cx));
-            }
-            let includes = (!diagnostics.crash.is_empty() && self.include_crash)
-                || (!diagnostics.slow_loads.text.is_empty() && self.include_slow_loads)
-                || diagnostics.plan.iter().any(|p| p.included);
-            let route_notice = rules::route_notice(self.token_state, attachments.len());
-            let disclosure = format!(
+        }
+        if !diagnostics.slow_loads.text.is_empty() {
+            let count = diagnostics.slow_loads.included;
+            let toggle_label = if count == 1 {
+                "Include 1 recent slow folder load".to_string()
+            } else {
+                format!("Include {count} recent slow folder loads")
+            };
+            let toggle = checkbox(
+                "report-include-slow-loads",
+                self.include_slow_loads,
+                &toggle_label,
+                &tk,
+            )
+            .test_support()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.include_slow_loads = !this.include_slow_loads;
+                cx.notify();
+            }))
+            .into_any_element();
+            let about = "Recorded on this computer in the last 24 hours when a folder took more than 5 seconds to load: which step was slow, timings, entry counts and filesystem type. They include full folder paths (the slow folder, folders loading alongside or ahead of it, and mount points), which will be public in the issue. File names are not included.".to_string();
+            body = body.child(self.section(
+                DiagnosticKind::SlowLoads,
+                "report-section-slow-loads",
+                toggle,
+                Some(about),
+                diagnostics.slow_loads.text.clone(),
+                &tk,
+                cx,
+            ));
+        }
+        for planned in diagnostics.plan.iter().filter(|p| p.offered) {
+            let kind = planned.section.kind;
+            let on = self.ticked.contains(&kind);
+            let toggle = checkbox(
+                SharedString::from(format!("report-include-{}", slug(kind))),
+                on,
+                planned.section.toggle,
+                &tk,
+            )
+            .test_support()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(i) = this.ticked.iter().position(|k| *k == kind) {
+                    this.ticked.remove(i);
+                } else {
+                    this.ticked.push(kind);
+                }
+                cx.notify();
+            }))
+            .into_any_element();
+            let id: &'static str = match kind {
+                DiagnosticKind::RecentErrors => "report-section-recent-errors",
+                _ => "report-section-recent-actions",
+            };
+            body = body.child(self.section(kind, id, toggle, None, planned.text.clone(), &tk, cx));
+        }
+        let includes = (!diagnostics.crash.is_empty() && self.include_crash)
+            || (!diagnostics.slow_loads.text.is_empty() && self.include_slow_loads)
+            || diagnostics.plan.iter().any(|p| p.included);
+        let route_notice = rules::route_notice(self.token_state, attachments.len());
+        let disclosure = format!(
                 "Submitting creates a public GitHub issue. {route_notice} Your description, optional contact details, app and OS version, and any images and videos will be public. Attachments are uploaded to public hosting. Local logs are not attached automatically{}.",
                 if includes { "; the diagnostics you included above are" } else { "" }
             );
-            body = body.child(
-                div()
-                    .pb(tk.px(4.))
-                    .text_size(tk.text_px(12.))
-                    .text_color(tk.c(|t| t.text_secondary))
-                    .child(disclosure.clone().test_text(disclosure)),
-            );
-            body
-        };
-        let body = crate::ui::scrollbar::auto_gutter(
-            &self.scroll,
-            build_body(false, cx),
-            build_body(true, cx),
+        body = body.child(
+            div()
+                .pb(tk.px(4.))
+                .text_size(tk.text_px(12.))
+                .text_color(tk.c(|t| t.text_secondary))
+                .child(disclosure.clone().test_text(disclosure)),
         );
 
         let submit_label = if submitting {
@@ -1596,14 +1579,16 @@ impl Render for ReportView {
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close))),
             )
             .child(
-                dialog_button(
+                crate::ui::button::sized_frame_enabled(
                     "report-submit",
+                    crate::ui::button::Family::Modal,
                     ModalKind::Primary,
                     ButtonSize::Regular,
+                    can_submit,
+                    crate::ui::modal::dialog_pane(&tk.t),
                     &tk,
                 )
                 .test_support()
-                .unavailable_over(!can_submit, 0.5, crate::ui::modal::dialog_pane(&tk.t))
                 .child(submit_label.test_text(if can_submit {
                     submit_label.to_string()
                 } else {

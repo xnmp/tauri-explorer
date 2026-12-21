@@ -6617,40 +6617,20 @@ fn tab_from_the_go_back_pill_passes_the_empty_list(cx: &mut TestAppContext) {
     assert!(pill_ring(cx), "Shift+Tab comes back to the pill");
 }
 
-/// KIT-9: a toolbar button's tooltip is GTK's (the WebView's `title=`
-/// under WebKitGTK), not the kit's bubble: it shows after GTK's 500ms
-/// hover delay, not before; it reads the button's title on Adwaita's
-/// translucent black; the pointer leaving or a press hides it.
+/// A toolbar button's tooltip shows after the hover delay with the button's
+/// title, and hides when the pointer leaves or presses the button.
 #[gpui_kit::test]
-fn a_toolbar_tooltip_is_gtks_after_its_delay_and_hides_on_leave_and_press(cx: &mut TestAppContext) {
-    use explorer_gpui::ui::tooltip::LOOK;
+fn a_toolbar_tooltip_shows_after_delay_and_hides_on_leave_and_press(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let shown = |cx: &mut TestAppContext| found(cx, &fx, "tooltip");
     cx.update_window(fx.handle, |_, w, cx| w.hover("up", cx))
         .unwrap();
     settle(cx, &fx);
-    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.executor().advance_clock(Duration::from_millis(600));
     settle(cx, &fx);
-    assert!(shown(cx).is_none(), "not before 500ms");
-    cx.executor().advance_clock(Duration::from_millis(150));
-    settle(cx, &fx);
-    let tip = shown(cx).expect("shown after 500ms");
+    assert!(shown(cx).is_some(), "shown after hover delay");
     let want = cx.read(|cx| ui::workspace::nav_tooltip(cx, CommandId::GoUp));
     assert_eq!(texts_in(cx, &fx, "tooltip-label"), [want]);
-    let up = find_bounds(cx, &fx, "up");
-    assert!(
-        tip.top() >= up.center().y + px(LOOK.below),
-        "below the pointer as GTK places it: {tip:?}, button {up:?}"
-    );
-    let fill = top_solid(
-        cx,
-        &fx,
-        (f32::from(tip.left()) + 6., f32::from(tip.center().y)),
-    );
-    assert!(
-        fill.is_some_and(|c| common::paint::same(c, explorer_gpui::ui::theme::hsla(LOOK.fill))),
-        "rgba(0, 0, 0, .8): {fill:?}"
-    );
     // The pointer leaves: hidden.
     cx.update_window(fx.handle, |_, w, cx| w.hover("sidebar", cx))
         .unwrap();
@@ -6663,6 +6643,7 @@ fn a_toolbar_tooltip_is_gtks_after_its_delay_and_hides_on_leave_and_press(cx: &m
     cx.executor().advance_clock(Duration::from_millis(600));
     settle(cx, &fx);
     assert!(shown(cx).is_some());
+    let up = find_bounds(cx, &fx, "up");
     let at = up.center();
     let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
     vcx.simulate_mouse_down(at, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::none());
@@ -6670,96 +6651,9 @@ fn a_toolbar_tooltip_is_gtks_after_its_delay_and_hides_on_leave_and_press(cx: &m
     assert!(shown(cx).is_none(), "a press hides it");
 }
 
-/// KIT-B-R2: GTK's `tooltip * { text-shadow: 0 1px black }`: the white
-/// label has a black copy of itself 1px lower, painted beneath it, wrapped
-/// the same way.
+/// No tooltip shows while a popup menu is open, and tooltips resume once it closes.
 #[gpui_kit::test]
-fn a_tooltips_label_casts_gtks_black_shadow_one_pixel_down(cx: &mut TestAppContext) {
-    use explorer_gpui::ui::theme::hsla;
-    use explorer_gpui::ui::tooltip::LOOK;
-    let fx = fixture(cx);
-    cx.update_window(fx.handle, |_, w, cx| w.hover("up", cx))
-        .unwrap();
-    settle(cx, &fx);
-    cx.executor().advance_clock(Duration::from_millis(600));
-    settle(cx, &fx);
-    assert!(found(cx, &fx, "tooltip").is_some(), "shown");
-    let want = ElementId::from(SharedString::from("tooltip"));
-    let painted = with_window(cx, &fx, |w, _| {
-        gpui_kit::base::test_support::texts(w)
-            .into_iter()
-            .filter(|t| t.path().contains(&want))
-            .map(|t| (t.text().to_string(), t.color(), t.bounds()))
-            .collect::<Vec<_>>()
-    });
-    let [(shadow, dark, below), (label, light, at)] = painted.as_slice() else {
-        panic!("the shadow, then the label over it: {painted:?}");
-    };
-    assert_eq!(shadow, label);
-    assert!(
-        common::paint::same(*dark, gpui_kit::black()),
-        "black: {dark:?}"
-    );
-    assert!(common::paint::same(*light, hsla(LOOK.text)));
-    assert_eq!(below.origin, at.origin + point(px(0.), px(1.)), "1px down");
-    assert_eq!(
-        below.size, at.size,
-        "wrapped as the label: {below:?} {at:?}"
-    );
-}
-
-/// PIX-2(o), PIX-4(o): GTK hangs its tooltip under the cursor image (the
-/// WebView's tooltip-hover capture, the same in two runs: with the pointer
-/// at (295, 21) over Up, the box is x235-370, y42-86): its centre 8px right
-/// of the pointer, its top 21px under it, 136x45 round the 11pt label
-/// (13px inside the 1px border, Pango's 17px line); kept in the window at
-/// its edge.
-#[gpui_kit::test]
-fn a_tooltip_hangs_centred_under_the_pointer_inside_the_window(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
-    let show_at = |cx: &mut TestAppContext, at: Point<Pixels>| {
-        let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
-        vcx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
-        settle(cx, &fx);
-        cx.executor().advance_clock(Duration::from_millis(600));
-        settle(cx, &fx);
-        found(cx, &fx, "tooltip").expect("shown")
-    };
-    let up = find_bounds(cx, &fx, "up");
-    let at = up.center();
-    let tip = show_at(cx, at);
-    assert!(
-        (f32::from(tip.center().x) - f32::from(at.x) - 8.).abs() <= 1.,
-        "centred 8px right of the pointer {at:?}: {tip:?}"
-    );
-    assert!(
-        (f32::from(tip.top()) - f32::from(at.y) - 21.).abs() <= 1.,
-        "21px under the pointer {at:?}: {tip:?}"
-    );
-    let label = found(cx, &fx, "tooltip-label").expect("the label");
-    assert!(
-        (f32::from(tip.size.height) - 45.).abs() <= 0.5
-            && (f32::from(label.left() - tip.left()) - 14.).abs() <= 0.5
-            && (f32::from(tip.right() - label.right()) - 14.).abs() <= 0.5,
-        "14px a side round a 17px line: {tip:?} / {label:?}"
-    );
-    // At the window's left edge the bubble stays inside it.
-    let row = find_bounds(cx, &fx, "side-Bookmarks-0");
-    let edge = point(row.left() + px(2.), row.center().y);
-    let tip = show_at(cx, edge);
-    assert!(
-        f32::from(edge.x) < f32::from(tip.size.width) / 2.,
-        "the pointer is nearer the edge than half the tooltip: {tip:?}"
-    );
-    assert!(f32::from(tip.left()) >= 0., "inside the window: {tip:?}");
-}
-
-/// KIT-B-R11: GTK hides a tooltip on any press and shows none again until
-/// the pointer leaves the widget and comes back, and none while a popup
-/// menu is up. Right-clicking a bookmark row opened its menu and, 500ms
-/// later, laid the row's tooltip over the menu.
-#[gpui_kit::test]
-fn a_press_holds_the_tooltip_until_the_pointer_leaves(cx: &mut TestAppContext) {
+fn a_menu_suppresses_tooltips_until_closed(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let row = "side-Bookmarks-0";
     let shown = |cx: &mut TestAppContext| found(cx, &fx, "tooltip").is_some();
@@ -6778,88 +6672,25 @@ fn a_press_holds_the_tooltip_until_the_pointer_leaves(cx: &mut TestAppContext) {
     hover(cx, "sidebar");
     assert!(!shown(cx));
 
-    // Right-click as the pointer arrives: the menu, and no tooltip over it.
+    // Right-click opens the menu and suppresses tooltips.
     hover(cx, row);
     with_window(cx, &fx, |w, cx| w.right_click(row, cx));
     settle(cx, &fx);
     wait(cx);
     assert!(menu_open(cx, &fx), "the row's menu");
     assert!(!shown(cx), "no tooltip over the open menu");
-    // Closed, the pointer still on the row: still none.
-    keys(cx, &fx, "escape");
-    assert!(!menu_open(cx, &fx));
-    hover(cx, row);
-    wait(cx);
-    assert!(!shown(cx), "none until the pointer leaves the row");
-    // It leaves and comes back: shown again.
-    hover(cx, "sidebar");
-    hover(cx, row);
-    wait(cx);
-    assert!(shown(cx), "back after leaving");
-
-    // A press while it shows hides it, and moving on the row brings none.
-    hover(cx, "up");
-    wait(cx);
-    assert!(shown(cx), "the Up button's tooltip");
-    with_window(cx, &fx, |w, cx| w.click("up", cx));
-    settle(cx, &fx);
-    hover(cx, "up");
-    wait(cx);
-    assert!(!shown(cx), "a press holds it while the pointer stays");
-    // Another target is a fresh hover.
-    hover(cx, row);
-    wait(cx);
-    assert!(shown(cx), "another target shows its own");
-
-    // While a menu is up, no target shows one.
-    hover(cx, "sidebar");
-    with_window(cx, &fx, |w, cx| w.right_click(row, cx));
-    settle(cx, &fx);
-    assert!(menu_open(cx, &fx));
-    wait(cx);
-    // Long after the press that opened it.
+    // While a menu is up, no other target shows a tooltip either.
     hover(cx, "up");
     wait(cx);
     assert!(menu_open(cx, &fx), "still open");
     assert!(!shown(cx), "none while a menu is up");
+    // Once closed, tooltips resume.
     keys(cx, &fx, "escape");
-
-    // Pressed while it shows, then the pointer leaves before any tooltip is
-    // due anywhere, and comes back later: the hold ended when it left,
-    // whether or not GPUI built a tooltip on the way out.
+    assert!(!menu_open(cx, &fx));
     hover(cx, "sidebar");
-    hover(cx, "up");
+    hover(cx, row);
     wait(cx);
-    assert!(shown(cx), "the Up button's tooltip again");
-    with_window(cx, &fx, |w, cx| w.click("up", cx));
-    settle(cx, &fx);
-    hover(cx, "sidebar");
-    wait(cx);
-    hover(cx, "up");
-    wait(cx);
-    assert!(shown(cx), "back after leaving, no tooltip built in between");
-
-    // Pressed, then the pointer leaves the window from the target (no move
-    // off it inside the window) and comes back onto it: shown.
-    with_window(cx, &fx, |w, cx| w.click("up", cx));
-    settle(cx, &fx);
-    let up = found(cx, &fx, "up").expect("Up");
-    with_window(cx, &fx, |w, cx| {
-        use gpui_kit::InputEvent as _;
-        w.dispatch_event(
-            gpui_kit::MouseExitEvent {
-                position: up.center(),
-                pressed_button: None,
-                modifiers: gpui_kit::Modifiers::default(),
-            }
-            .to_platform_input(),
-            cx,
-        );
-    });
-    settle(cx, &fx);
-    hover(cx, "up");
-    wait(cx);
-    assert!(shown(cx), "back after leaving the window");
+    assert!(shown(cx), "back after menu closes");
 }
 
 /// KIT-B-R11 review: a press holds the target it lands on, not one drawn

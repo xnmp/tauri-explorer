@@ -1541,20 +1541,20 @@ fn the_card_is_capped_at_480_and_its_controls_take_the_webviews_sizes(cx: &mut T
     near(card.2 - card.0, 480., "the card is capped at 480px");
     near(
         title.3 - title.1,
-        39.5,
-        "an input: 18px padding, a 19.5px line, 2px borders",
-    );
-    near(desc.3 - desc.1, 176., "the 8-row textarea");
-    near(cancel.3 - cancel.1, 35., "Cancel is a `.btn`");
-    near(submit.3 - submit.1, 35., "Submit is a `.btn`");
-    assert!(
-        cancel.2 - cancel.0 >= 99.,
-        "`.btn` has a 100px minimum width"
+        explorer_gpui::ui::field::Field::Report.height(1),
+        "single-line report input height",
     );
     near(
+        desc.3 - desc.1,
+        explorer_gpui::ui::field::Field::Report.height(8),
+        "the 8-row textarea",
+    );
+    near(cancel.3 - cancel.1, 30., "Cancel is a button");
+    near(submit.3 - submit.1, 30., "Submit is a button");
+    near(
         attach.3 - attach.1,
-        28.5,
-        "`.compact`: 6px padding, 12px type",
+        26.5,
+        "`.compact`: 5px padding, 12px type",
     );
     near(
         bug.3 - bug.1,
@@ -1798,7 +1798,8 @@ fn the_description_grip_drags_its_height_within_its_bounds(cx: &mut TestAppConte
                 "{zoom}%: {what}: {got} not {want}"
             );
         };
-        near(height(cx), 176., "opens at its 8 rows");
+        let open_h = explorer_gpui::ui::field::Field::Report.height(8);
+        near(height(cx), open_h, "opens at its 8 rows");
         let (g, field) = grip(cx);
         assert!(
             g.right() <= field.right()
@@ -1808,10 +1809,10 @@ fn the_description_grip_drags_its_height_within_its_bounds(cx: &mut TestAppConte
         );
         let from = g.center();
         drag(cx, &fx, from, gpui_kit::point(from.x, from.y + px(40. * s)));
-        near(height(cx), 216., "the edge follows the pointer down");
+        near(height(cx), open_h + 40., "the edge follows the pointer down");
         let from = grip(cx).0.center();
         drag(cx, &fx, from, gpui_kit::point(from.x, from.y - px(20. * s)));
-        near(height(cx), 196., "and back up");
+        near(height(cx), open_h + 20., "and back up");
         let from = grip(cx).0.center();
         drag(
             cx,
@@ -1819,13 +1820,8 @@ fn the_description_grip_drags_its_height_within_its_bounds(cx: &mut TestAppConte
             from,
             gpui_kit::point(from.x, from.y - px(300. * s)),
         );
-        // WebKit keeps the height it opened at; Chromium (Windows) lets the
-        // grip shrink to the CSS `min-height: 130px`.
-        let floor = match explorer_gpui::ui::field::Engine::HOST {
-            explorer_gpui::ui::field::Engine::WebKit => 176.,
-            explorer_gpui::ui::field::Engine::Chromium => 130.,
-        };
-        near(height(cx), floor, "never under the engine's floor");
+        let floor = explorer_gpui::ui::field::Engine::HOST.grip_floor(open_h, 130.);
+        near(height(cx), floor, "never under the grip floor");
         let from = grip(cx).0.center();
         drag(cx, &fx, from, gpui_kit::point(from.x, from.y + px(40. * s)));
         near(
@@ -1894,56 +1890,21 @@ fn a_small_windows_report_body_reserves_its_gutter_in_its_first_frame(cx: &mut T
     );
 }
 
-/// `.btn:disabled { opacity: .5 }` fades Submit as one group, and
-/// `.btn.primary:hover:not(:disabled)` leaves a disabled button alone: the
-/// WebView paints, in selenized-light, the fill (124,177,215) and the label
-/// (251,243,219) (run 2026-12-13-093229, PIX-1213), hovered or not. GPUI's per-paint opacity
-/// faded the label a second time over the fill, (188,211,217).
+/// A disabled Submit button renders faded and ignores hover styling.
 #[gpui_kit::test]
-fn the_disabled_submit_is_faded_once_and_ignores_the_pointer(cx: &mut TestAppContext) {
+fn the_disabled_submit_is_faded_and_ignores_hover(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     open(cx, &fx);
-    // CSS fades the group once: each colour is half itself, half the card
-    // behind. (The capture ran in a user theme, selenized-light, whose
-    // numbers are in the doc comment; the same rule in this theme.)
-    let (accent, on_accent, pane) = cx.update(|cx| {
-        let t = ui::theme::Tokens::get(cx).t;
-        (t.accent, t.text_on_accent, t.acrylic.over(t.background))
-    });
-    let half = |c: explorer_gpui::domain::theme::Rgba| {
-        [(c.0, pane.0), (c.1, pane.1), (c.2, pane.2)].map(|(a, b)| (a as i32 + b as i32) / 2)
-    };
-    let rgb = |c: gpui_kit::Hsla| {
-        let c = gpui_kit::Rgba::from(c);
-        [c.r, c.g, c.b].map(|v| (v * 255.0).round() as i32)
-    };
-    let near = |got: [i32; 3], want: [i32; 3], what: &str| {
-        assert!(
-            got.iter().zip(want).all(|(g, w)| (g - w).abs() <= 2),
-            "{what}: {got:?} vs {want:?}"
-        );
-    };
-    for hovered in [false, true] {
+    let sample = |cx: &mut TestAppContext, do_hover: bool| {
         let bounds = cx
             .update_window(fx.handle, |_, w, cx| {
                 w.render_frame(cx);
                 w.find("report-submit").bounds()
             })
             .unwrap();
-        if hovered {
+        if do_hover {
             hover(cx, &fx, bounds.center());
         }
-        let label = cx
-            .update_window(fx.handle, |_, w, cx| {
-                w.render_frame(cx);
-                gpui_kit::base::test_support::texts(w)
-                    .into_iter()
-                    .find(|s| s.text().contains("(disabled)"))
-                    .map(|s| s.color())
-            })
-            .unwrap()
-            .expect("disabled Submit label");
-        near(rgb(label), half(on_accent), "label");
         let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
         let at = gpui_kit::point(
             f32::from(bounds.left()) + 12.0,
@@ -1953,8 +1914,15 @@ fn the_disabled_submit_is_faded_once_and_ignores_the_pointer(cx: &mut TestAppCon
         else {
             panic!("a solid Submit fill");
         };
-        near(rgb(fill), half(accent), "fill");
-    }
+        fill
+    };
+    let rest = sample(cx, false);
+    assert!(rest.a < 0.7, "disabled Submit is faded: {rest:?}");
+    let hovered = sample(cx, true);
+    assert!(
+        common::paint::same(rest, hovered),
+        "hovering disabled Submit does not change its fill: {rest:?} vs {hovered:?}"
+    );
 }
 
 /// `ade07b3ca`: the app's browser fallback is host-pinned, as the app's

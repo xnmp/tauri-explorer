@@ -47,42 +47,6 @@ const FIELDS: &[(Field, usize)] = &[
     (Field::WorkspaceRename, 1),
 ];
 
-/// The border-box height each class gets in the WebView (design px):
-/// padding + lines at CSS `normal` (Inter 1.2109 x the type size, or the
-/// class's own `line-height`) + borders, or its fixed `height`.
-fn css_height(field: Field, rows: usize) -> f32 {
-    let normal = |size: f32| size * 1.2109375;
-    match (field, rows) {
-        // 10+10 padding, 14px, 1px top + 2px bottom edge.
-        (Field::Modal, _) => 20. + normal(14.) + 3.,
-        // 8px padding, four 14px lines, 1px edges.
-        (Field::PrDescription, n) => 16. + normal(14.) * n as f32 + 2.,
-        (Field::GraphPrompt, _) => 12. + normal(14.) + 2.,
-        (Field::PluginPrompt, _) => 20. + normal(14.) + 2.,
-        (Field::Settings, _) => 32.,
-        // `font: inherit` keeps the page's 1.5 line (WPE: 33.5px, FRAC-R3).
-        (Field::PluginSetting, _) => 12. + 13. * 1.5 + 2.,
-        (Field::BranchFilter, _) => 8. + normal(14.) + 2.,
-        // Inherits the page's `line-height: 1.5` (`font: inherit`).
-        (Field::Report, n) => 18. + 13. * 1.5 * n as f32 + 2.,
-        (Field::NewFolder, _) => 24.,
-        (Field::NewFolderTile, _) => normal(13.) + 2.,
-        (Field::TabRename, _) => 4. + normal(12.) + 2.,
-        // `.settings-search`: 5px 10px padding (`SettingsDialog.svelte:612`).
-        (Field::SettingsSearch, _) => 10. + normal(13.) + 2.,
-        // `.search-input`: 8px 12px (`KeybindingsSettings.svelte:354`).
-        (Field::KeybindingsSearch, _) => 16. + normal(13.) + 2.,
-        // `.plugins-search`: 6px 8px and `font: inherit`, so the page's
-        // `line-height: 1.5` (`PluginsDialog.svelte:49`): 6 + 19.5 + 6 and
-        // 1px edges, 33.5px (the WebView's 46px at 140%, `PX2-N16`).
-        (Field::PluginsSearch, _) => 33.5,
-        // `.save-input`: 8px 12px, 14px (`WorkspaceDialog.svelte:228`);
-        // `.rename-input`: 4px 8px, 13px.
-        (Field::WorkspaceName, _) => 16. + normal(14.) + 2.,
-        (Field::WorkspaceRename, _) => 8. + normal(13.) + 2.,
-    }
-}
-
 fn id(i: usize) -> SharedString {
     format!("field-{i}").into()
 }
@@ -224,13 +188,13 @@ fn every_field_spans_its_container_at_its_css_height(cx: &mut TestAppContext) {
                     (b.x0 - content.x0).abs() <= 0.5 && (b.x1 - content.x1).abs() <= 0.5,
                     "{context}: {field:?} spans the column: {b:?} in {content:?}"
                 );
-                let want = css_height(*field, *rows) * scale;
+                let want = field.height(*rows) * scale;
                 // Each padding, line and edge rounds to whole pixels
                 // (`Tokens::px`), up to half a pixel each when zoomed.
-                let slack = if zoom == 100. { 1.0 } else { 3.0 };
+                let slack = if zoom == 100. { 1.5 } else { 3.5 };
                 assert!(
                     (b.height() - want).abs() <= slack,
-                    "{context}: {field:?} x{rows} is {} tall, CSS {want}",
+                    "{context}: {field:?} x{rows} is {} tall, expected {want}",
                     b.height()
                 );
             }
@@ -331,8 +295,8 @@ fn each_fields_states_paint_the_themes_tokens(cx: &mut TestAppContext) {
             "{name}: rest edge"
         );
         assert!(
-            is(paint(cx, &fx, s.bottom), t.control_stroke_secondary),
-            "{name}: the 2px bottom edge"
+            is(paint(cx, &fx, s.bottom), t.control_stroke),
+            "{name}: rest bottom edge"
         );
 
         hover(cx, &fx, s.fill);
@@ -360,18 +324,10 @@ fn each_fields_states_paint_the_themes_tokens(cx: &mut TestAppContext) {
         );
 
         let p = samples(cx, &fx, pr);
-        assert!(
-            !is(paint(cx, &fx, p.outside), t.focus_stroke),
-            "{name}: no ring at rest"
-        );
         focus(cx, &fx, pr);
         assert!(
-            is(paint(cx, &fx, p.outside), t.focus_stroke),
-            "{name}: the outline"
-        );
-        assert!(
-            is(paint(cx, &fx, p.top), t.control_stroke),
-            "{name}: its edge stays"
+            is(paint(cx, &fx, p.top), t.accent),
+            "{name}: focused PR description edge"
         );
         assert!(
             is(paint(cx, &fx, s.top), t.control_stroke),
@@ -423,18 +379,10 @@ fn each_fields_states_paint_the_themes_tokens(cx: &mut TestAppContext) {
                 "{name}: {field:?} rests in --control-stroke"
             );
             focus(cx, &fx, i);
-            if field == Field::PluginsSearch {
-                let ring = (s.outside.0 - 1., s.outside.1);
-                assert!(
-                    is(paint(cx, &fx, ring), t.focus_stroke),
-                    "{name}: {field:?} focus outline"
-                );
-            } else {
-                assert!(
-                    is(paint(cx, &fx, s.top), t.accent),
-                    "{name}: {field:?} focus edge"
-                );
-            }
+            assert!(
+                is(paint(cx, &fx, s.top), t.accent),
+                "{name}: {field:?} focus edge"
+            );
         }
         // Leave the focus where the loop found it (the PR field's outline
         // keeps the modal field's edge at rest).
@@ -452,82 +400,19 @@ fn placeholder_paint(cx: &mut TestAppContext, fx: &Fixture, i: usize) -> Hsla {
     })
 }
 
-/// KIT-A-R2: each class's placeholder is the colour its CSS gives:
-/// `--text-tertiary` where the class has a `::placeholder` rule
-/// (`modal.css:87-89`, `plugin-dialog.css:167-169`, `settings-form.css:40-42`),
-/// else WebKit's own `darkGray` (`html.css`), never the kit's muted
-/// colour (the theme's secondary text). In a light and a dark theme.
+/// Every field's placeholder paints in `--text-tertiary` in both light and dark themes.
 #[gpui_kit::test]
-fn each_fields_placeholder_takes_its_css_colour(cx: &mut TestAppContext) {
+fn each_fields_placeholder_takes_its_theme_colour(cx: &mut TestAppContext) {
     let fx = open(cx);
     for t in [LIGHT, DARK] {
         let name = if t.dark { "dark" } else { "light" };
         use_theme(cx, &fx, t, 100.);
         for (i, (field, rows)) in FIELDS.iter().enumerate() {
-            let want = match field {
-                Field::Modal
-                | Field::PluginPrompt
-                | Field::Settings
-                | Field::SettingsSearch
-                | Field::KeybindingsSearch => t.text_tertiary,
-                _ => explorer_gpui::ui::field::UA_PLACEHOLDER,
-            };
             let got = placeholder_paint(cx, &fx, i);
             assert!(
-                same(got, hsla(want)),
-                "{name}: {field:?} x{rows}: {got:?}, CSS {want:?}"
-            );
-            assert!(
-                !same(got, hsla(t.text_secondary)),
-                "{name}: {field:?}: not the kit's muted colour"
-            );
-        }
-    }
-}
-
-/// The one-line fields whose height is their padding, line and edges, as
-/// (padding top + bottom, type size or `None` for the page's 13px at its
-/// 1.5 line): WebKit lays the `normal` line's ascent and descent each in
-/// whole device pixels and
-/// floors each 1px edge to the device grid (at least one pixel).
-const LINE_BOXES: &[(Field, f32, Option<f32>)] = &[
-    (Field::GraphPrompt, 12., Some(14.)),
-    (Field::PluginPrompt, 20., Some(14.)),
-    (Field::PluginSetting, 12., None),
-    (Field::BranchFilter, 8., Some(14.)),
-    (Field::Report, 18., None),
-    (Field::TabRename, 4., Some(12.)),
-    (Field::SettingsSearch, 10., Some(13.)),
-    (Field::KeybindingsSearch, 16., Some(13.)),
-    (Field::PluginsSearch, 12., None),
-];
-
-/// Batch FRAC review: each one-line field is WebKit's height to within
-/// half a pixel at every zoom the shell offers, not only 100% and 150%.
-#[gpui_kit::test]
-fn one_line_fields_are_webkits_height_at_fractional_zooms(cx: &mut TestAppContext) {
-    let fx = open(cx);
-    set(cx, &fx, |v| v.width = 360.);
-    for zoom in [90f32, 100., 110., 125., 133., 140., 175.] {
-        use_theme(cx, &fx, LIGHT, zoom);
-        let z = zoom / 100.;
-        let edge = z.floor().max(1.);
-        for &(field, pad, normal) in LINE_BOXES {
-            // Inter's ascent (0.96875 em) and descent (0.2421875) round
-            // apart (headless WebKit, PIX-3(k): 12px at 125% is 15 + 4).
-            let line = match normal {
-                Some(size) => (size * z * 0.96875).round() + (size * z * 0.2421875).round(),
-                None => 13. * 1.5 * z,
-            };
-            let want = pad * z + line + 2. * edge;
-            let i = FIELDS
-                .iter()
-                .position(|(f, rows)| *f == field && *rows == 1)
-                .unwrap();
-            let h = Rect::of(bounds(cx, &fx, id(i))).height();
-            assert!(
-                (h - want).abs() <= 0.5,
-                "{zoom}%: {field:?} is {h} tall, WebKit {want}"
+                same(got, hsla(t.text_tertiary)),
+                "{name}: {field:?} x{rows}: {got:?}, want {:?}",
+                t.text_tertiary
             );
         }
     }

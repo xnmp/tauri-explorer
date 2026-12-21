@@ -804,11 +804,9 @@ impl Render for KeybindingsView {
         // window, both known this frame (its own bounds are the previous
         // layout's: a window that just grew left the list blank below).
         let view = LIST_MAX.min(f32::from(window.viewport_size().height) / tk.scale);
-        let build_body = |cx: &mut Context<Self>| -> Vec<AnyElement> {
-            let mut body: Vec<AnyElement> = Vec::new();
-            let segment = |range: std::ops::Range<usize>,
-                           body: &mut Vec<AnyElement>,
-                           cx: &mut Context<Self>| {
+        let mut body: Vec<AnyElement> = Vec::new();
+        let segment =
+            |range: std::ops::Range<usize>, body: &mut Vec<AnyElement>, cx: &mut Context<Self>| {
                 if range.is_empty() {
                     return;
                 }
@@ -829,55 +827,48 @@ impl Render for KeybindingsView {
                     .into_any_element(),
                 );
             };
-            match active {
-                Some(a) => {
-                    segment(0..a, &mut body, cx);
-                    if let (EditorLine::Row(id), line_h) = lines[a] {
-                        body.push(
-                            div()
-                                .w_full()
-                                .flex_none()
-                                .pb(tk.px((line_h - row_h).max(0.)))
-                                .child(self.render_row(id, flagged.contains(&id), None, &tk, cx))
-                                .into_any_element(),
-                        );
-                    }
-                    segment(a + 1..lines.len(), &mut body, cx);
-                }
-                None => segment(0..lines.len(), &mut body, cx),
-            }
-            body
-        };
-        let list = |gutter: f32, body: Vec<AnyElement>| {
-            div()
-                .id("kb-list")
-                .test_support()
-                .flex_initial()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .pr(tk.px(gutter))
-                .flex()
-                .flex_col()
-                .children(body)
-                .when(empty, |d| {
-                    d.child(
+        match active {
+            Some(a) => {
+                segment(0..a, &mut body, cx);
+                if let (EditorLine::Row(id), line_h) = lines[a] {
+                    body.push(
                         div()
-                            .id("kb-no-results")
-                            .test_support()
-                            .p(tk.px(24.))
-                            .text_center()
-                            .text_size(tk.text_px(13.))
-                            .text_color(tk.c(|t| t.text_tertiary))
-                            .child("No shortcuts found".test_text("No shortcuts found")),
-                    )
-                })
-        };
-        let list = crate::ui::scrollbar::auto_gutter(
-            &self.scroll,
-            list(0., build_body(cx)),
-            list(tk.t.scrollbar().gutter, build_body(cx)),
-        );
+                            .w_full()
+                            .flex_none()
+                            .pb(tk.px((line_h - row_h).max(0.)))
+                            .child(self.render_row(id, flagged.contains(&id), None, &tk, cx))
+                            .into_any_element(),
+                    );
+                }
+                segment(a + 1..lines.len(), &mut body, cx);
+            }
+            None => segment(0..lines.len(), &mut body, cx),
+        }
+        let list = div()
+            .id("kb-list")
+            .test_support()
+            .flex_initial()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .when(crate::ui::scrollbar::shows(&self.scroll, true), |d| {
+                d.pr(tk.px(tk.t.scrollbar().gutter))
+            })
+            .flex()
+            .flex_col()
+            .children(body)
+            .when(empty, |d| {
+                d.child(
+                    div()
+                        .id("kb-no-results")
+                        .test_support()
+                        .p(tk.px(24.))
+                        .text_center()
+                        .text_size(tk.text_px(13.))
+                        .text_color(tk.c(|t| t.text_tertiary))
+                        .child("No shortcuts found".test_text("No shortcuts found")),
+                )
+            });
         backdrop("keybindings-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
             crate::ui::modal::inset_card("keybindings", 680., crate::ui::modal::Card::Panel, &tk, window)
                 .test_support()

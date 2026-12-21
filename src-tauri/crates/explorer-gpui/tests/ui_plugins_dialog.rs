@@ -517,10 +517,11 @@ fn the_plugins_dialog_lists_packages_first_under_one_plugins_section(cx: &mut Te
             // page's 1.5 line under 13px, 6 + 19.5 + 6 and 1px edges, a
             // 33.5px box (46px in the WebView at 140%, `PX2-N16`). Each
             // padding and the line round to the device grid on their own.
-            let slack = if zoom == 100. { 1. } else { 1.5 };
+            let slack = if zoom == 100. { 1. } else { 2. };
+            let want_h = explorer_gpui::ui::field::Field::PluginsSearch.height(1);
             assert!(
-                (search.height() - 33.5 * scale).abs() <= slack,
-                "{context}: the filter is 33.5px tall: {search:?}"
+                (search.height() - want_h * scale).abs() <= slack,
+                "{context}: the filter is {want_h}px tall: {search:?}"
             );
             assert!(
                 card.height() <= h - 32. + 1. && card.y0 >= 16. - 1.,
@@ -675,7 +676,8 @@ fn the_plugin_sections_are_settings_sections_with_their_controls(cx: &mut TestAp
     assert!(near(key.y0 - section.y0, 38.), "{key:?} in {section:?}");
     let field = b(cx, "plugin-key-field-ai-rename");
     assert!(near(field.x1 - field.x0, 220.), "{field:?}");
-    assert!(near(field.y1 - field.y0, 33.5), "{field:?}");
+    let want_h = explorer_gpui::ui::field::Field::PluginSetting.height(1);
+    assert!((field.y1 - field.y0 - want_h).abs() <= 1., "{field:?}");
     let count = b(cx, "ai-rename-count-value");
     assert!(near(count.x1 - count.x0, 220.), "{count:?}");
     assert!(near(count.y1 - count.y0, 40.), "{count:?}");

@@ -232,49 +232,20 @@ pub fn mono_font(cx: &App) -> SharedString {
     cx.global::<Theme>().mono_font_family.clone()
 }
 
-/// CSS's generic `monospace`, as the WebView resolves it (`TILES-R2`):
-/// WebKitGTK asks fontconfig (`fc-match monospace`: Nimbus Mono PS on a
-/// stock Arch, DejaVu Sans Mono on Ubuntu), macOS WebKit maps it to
-/// Courier, WebView2 to Consolas. Resolved once per process; without
-/// `fc-match` (no fontconfig tools installed) it is the theme's mono family
-/// ([`mono_font`]). Only text the WebView sets in a bare `monospace` takes
-/// it (the Quick Open and palette debug blocks).
+/// Monospace family used across previews, diffs, search and code blocks.
 pub fn css_monospace(cx: &App) -> SharedString {
-    static FAMILY: std::sync::OnceLock<Option<SharedString>> = std::sync::OnceLock::new();
-    FAMILY
-        .get_or_init(|| {
-            // A family the text system cannot load would fall back to the
-            // UI face, not a monospace one: keep the theme's then.
-            platform_monospace()
-                .filter(|family| cx.text_system().all_font_names().contains(family))
-                .map(SharedString::from)
-        })
-        .clone()
-        .unwrap_or_else(|| mono_font(cx))
+    mono_font(cx)
 }
 
-/// A monospace stack the WebView names before CSS's `monospace` (TEXT-O3).
 #[derive(Clone, Copy)]
 pub enum MonoStack {
-    /// `PreviewTextDocument.svelte:35,184`: `.preview-text` and Markdown
-    /// `code`.
     Preview,
-    /// `PreviewDiffLines.svelte:62`, `ScmSection.svelte:382`: `ui-monospace,
-    /// SFMono-Regular, Menlo, monospace`. `ui-monospace` names no family
-    /// (WebKit maps it to SF Mono on macOS only), so it is skipped.
     System,
-    /// `ContentSearchDialog.svelte:684`, `.match-row`.
     SearchMatch,
 }
 
 /// Standard (`liga`) and contextual (`calt`) ligatures off, so each
-/// character of monospace text keeps its own cell: xterm.js draws no
-/// ligatures by default, and the WebView's code preview drew `->` as two
-/// characters in Cascadia Code (parity run 2026-12-14-125409, PIX-4(d)).
-/// With them on, a font such as Nimbus Mono PS shapes `fi`/`ffi` to one
-/// glyph and every later terminal column paints left of the cell the
-/// pointer and the cursor use. One shared list, since the terminal builds a
-/// run per span per frame.
+/// character of monospace text keeps its own cell.
 pub fn no_ligatures() -> gpui_kit::FontFeatures {
     static OFF: std::sync::LazyLock<gpui_kit::FontFeatures> = std::sync::LazyLock::new(|| {
         gpui_kit::FontFeatures(std::sync::Arc::new(vec![
@@ -293,71 +264,8 @@ pub fn tabular_nums() -> gpui_kit::FontFeatures {
     TNUM.clone()
 }
 
-/// The first family of `stack` installed, else CSS's `monospace`
-/// ([`css_monospace`]), as WebKit walks a `font-family` list. Resolved once
-/// per process and stack.
-pub fn mono_stack(stack: MonoStack, cx: &App) -> SharedString {
-    static FAMILIES: [std::sync::OnceLock<Option<SharedString>>; 3] =
-        [const { std::sync::OnceLock::new() }; 3];
-    let families: &[&str] = match stack {
-        MonoStack::Preview => &["Cascadia Code", "Fira Code", "Consolas"],
-        MonoStack::System => &["SFMono-Regular", "Menlo"],
-        MonoStack::SearchMatch => &["SF Mono", "Monaco", "Consolas"],
-    };
-    FAMILIES[stack as usize]
-        .get_or_init(|| {
-            let names = cx.text_system().all_font_names();
-            families
-                .iter()
-                .find(|family| names.iter().any(|n| n == *family))
-                .map(|family| SharedString::from(*family))
-        })
-        .clone()
-        .unwrap_or_else(|| css_monospace(cx))
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn fc_match_family(pattern: &str) -> Option<String> {
-    // Runtime detection: a system without fontconfig's tools keeps the
-    // caller's fallback family.
-    let out = std::process::Command::new("fc-match")
-        .args(["-f", "%{family[0]}", "--", pattern])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| fc_family(&String::from_utf8_lossy(&out.stdout)))
-        .flatten()
-}
-
-#[cfg(target_os = "linux")]
-fn platform_monospace() -> Option<String> {
-    fc_match_family("monospace")
-}
-
-#[cfg(target_os = "macos")]
-fn platform_monospace() -> Option<String> {
-    Some("Courier".into())
-}
-
-#[cfg(target_os = "windows")]
-fn platform_monospace() -> Option<String> {
-    Some("Consolas".into())
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-fn platform_monospace() -> Option<String> {
-    None
-}
-
-/// The family `fc-match -f '%{family[0]}'` printed: its first name,
-/// trimmed (fontconfig escapes nothing here; a localized list never
-/// reaches `family[0]`).
-pub fn fc_family(output: &str) -> Option<String> {
-    let name = output.lines().next()?.split(',').next()?.trim();
-    (!name.is_empty()).then(|| name.to_string())
+pub fn mono_stack(_stack: MonoStack, cx: &App) -> SharedString {
+    mono_font(cx)
 }
 
 /// Draws tokens `t` (theme `id`) at `zoom`.
@@ -453,8 +361,6 @@ pub fn apply(t: ThemeTokens, id: &str, zoom: f32, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::fc_family;
-
     /// WebKit lays a line out at its font's ascent and descent each rounded
     /// to a device pixel; painted unrounded, the baseline of 13px type at
     /// 140% sat 0.4px above the WebView's (sidebar rows, breadcrumb: Run 7).
@@ -467,23 +373,5 @@ mod tests {
         // At 100% a whole-pixel font is unchanged.
         let (ascent, _) = gpui_kit::whole_pixel_metrics(gpui_kit::px(12.0), gpui_kit::px(4.0), 1.0);
         assert_eq!(f32::from(ascent), 12.0);
-    }
-
-    #[test]
-    fn fc_match_output_gives_its_first_family() {
-        assert_eq!(
-            fc_family("Nimbus Mono PS").as_deref(),
-            Some("Nimbus Mono PS")
-        );
-        assert_eq!(
-            fc_family("DejaVu Sans Mono\n").as_deref(),
-            Some("DejaVu Sans Mono")
-        );
-        assert_eq!(
-            fc_family("Noto Sans Mono,Noto Sans Mono Regular").as_deref(),
-            Some("Noto Sans Mono")
-        );
-        assert_eq!(fc_family("  \n"), None);
-        assert_eq!(fc_family(""), None);
     }
 }

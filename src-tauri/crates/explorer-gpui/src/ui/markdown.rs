@@ -452,47 +452,46 @@ fn render_code(block: &CodeBlock, font: f32, window: &mut Window, cx: &mut App) 
         })
         .read(cx)
         .clone();
-    let gutter = tk.px(tk.t.scrollbar().gutter);
-    let body = |guttered: bool| {
-        div()
-            .id("md-code-body")
-            .test_support()
-            .w_full()
-            .overflow_x_scroll()
-            .restrict_scroll_to_axis()
-            .track_scroll(&scroll)
-            .when(guttered, |d| d.pb(gutter))
-            // A row, so the lines' column takes its max-content width and
-            // the scroller has something to scroll.
-            .flex()
-            .child(
-                div()
-                    .flex_none()
-                    .min_w_full()
-                    .flex()
-                    .flex_col()
-                    .px(tk.px(12.))
-                    .py(tk.px(10.))
-                    .font_family(code_font.clone())
-                    .font_features(crate::ui::theme::no_ligatures())
-                    .text_size(tk.text_px(font))
-                    .text_color(hsla(base))
-                    .children(block.lines.iter().enumerate().map(|(i, line)| {
-                        let text = StyledText::new(SharedString::from(line.clone()));
-                        let text = match block.tokens.as_ref().and_then(|t| t.get(i)) {
-                            Some(tokens) => text.with_highlights(line_highlights(tokens, dark)),
-                            None => text,
-                        };
-                        div()
-                            .id(("md-code-line", i))
-                            .test_support()
-                            .h(line_h)
-                            .flex_none()
-                            .whitespace_nowrap()
-                            .child(text.test_text(line.clone()))
-                    })),
-            )
-    };
+    let body = div()
+        .id("md-code-body")
+        .test_support()
+        .w_full()
+        .overflow_x_scroll()
+        .restrict_scroll_to_axis()
+        .track_scroll(&scroll)
+        .when(crate::ui::scrollbar::shows(&scroll, false), |d| {
+            d.pb(tk.px(tk.t.scrollbar().gutter))
+        })
+        // A row, so the lines' column takes its max-content width and
+        // the scroller has something to scroll.
+        .flex()
+        .child(
+            div()
+                .flex_none()
+                .min_w_full()
+                .flex()
+                .flex_col()
+                .px(tk.px(12.))
+                .py(tk.px(10.))
+                .font_family(code_font.clone())
+                .font_features(crate::ui::theme::no_ligatures())
+                .text_size(tk.text_px(font))
+                .text_color(hsla(base))
+                .children(block.lines.iter().enumerate().map(|(i, line)| {
+                    let text = StyledText::new(SharedString::from(line.clone()));
+                    let text = match block.tokens.as_ref().and_then(|t| t.get(i)) {
+                        Some(tokens) => text.with_highlights(line_highlights(tokens, dark)),
+                        None => text,
+                    };
+                    div()
+                        .id(("md-code-line", i))
+                        .test_support()
+                        .h(line_h)
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .child(text.test_text(line.clone()))
+                })),
+        );
     div()
         .id(("md-code", block.offset))
         .test_support()
@@ -503,11 +502,7 @@ fn render_code(block: &CodeBlock, font: f32, window: &mut Window, cx: &mut App) 
         .bg(tk.c(|t| t.hover))
         .border_1()
         .border_color(tk.c(|t| t.divider))
-        .child(crate::ui::scrollbar::auto_gutter_horizontal(
-            &scroll,
-            body(false),
-            body(true),
-        ))
+        .child(body)
         .child(crate::ui::scrollbar::horizontal(
             "md-code-hbar",
             &scroll,

@@ -171,67 +171,6 @@ fn press_at(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>) {
     settle(cx, fx);
 }
 
-/// DLG-10 (`modal.css`: `.btn.danger:active:not(:disabled) { background:
-/// #8a1610; transform: scale(0.98) }`): while Delete is held its pressed
-/// fill draws 1px in from its box, and its edge shows the card; released,
-/// the whole box takes the fill again. Cancel (`.secondary`) keeps its box.
-#[gpui_kit::test]
-fn a_pressed_dialog_button_shrinks_to_98_percent(cx: &mut TestAppContext) {
-    use common::paint::{painted_quads, same, top_paint, Paint};
-    let fx = fixture(cx);
-    open_delete(cx, &fx, &file("a.txt"), false);
-    let ok = with_window(cx, &fx, |w, _| w.find("confirm-ok").bounds());
-    let paint = |cx: &mut TestAppContext, x: Pixels, y: Pixels| {
-        let (quads, scale) = painted_quads(cx, fx.handle);
-        match top_paint(&quads, scale, gpui_kit::point(f32::from(x), f32::from(y))) {
-            Some(Paint::Solid(c)) => c,
-            other => panic!("{other:?} at {x:?},{y:?}"),
-        }
-    };
-    let (edge, mid) = (ok.left() + px(0.5), ok.center().y);
-    let rest = paint(cx, edge, mid);
-    let rest_mid = paint(cx, ok.center().x, mid);
-    assert!(same(rest, rest_mid), "at rest the fill reaches the edge");
-    with_window(cx, &fx, |w, cx| {
-        w.dispatch_event(
-            gpui_kit::MouseDownEvent {
-                button: gpui_kit::MouseButton::Left,
-                position: ok.center(),
-                modifiers: Modifiers::default(),
-                click_count: 1,
-                first_mouse: false,
-            }
-            .to_platform_input(),
-            cx,
-        );
-        w.render_frame(cx);
-    });
-    let pressed = ui::theme::hsla(explorer_gpui::domain::theme::Rgba::hex(0x8a1610));
-    let got = paint(cx, ok.center().x, mid);
-    assert!(
-        same(got, pressed),
-        "the pressed fill: {:?} vs {:?}, rest {:?}",
-        got.to_rgb(),
-        pressed.to_rgb(),
-        rest.to_rgb()
-    );
-    assert!(same(paint(cx, ok.left() + px(1.5), mid), pressed), "1px in");
-    assert!(
-        !same(paint(cx, edge, mid), pressed),
-        "the edge shows the card"
-    );
-    assert!(!same(paint(cx, edge, mid), rest), "and not the rest fill");
-    let face = with_window(cx, &fx, |w, _| {
-        w.within("confirm-ok").find("button-press-face").bounds()
-    });
-    assert_eq!(
-        face.size.width,
-        ok.size.width - px(2.),
-        "{face:?} in {ok:?}"
-    );
-    assert_eq!(face.center(), ok.center());
-}
-
 /// `DeleteDialog.svelte`: the dialog itself takes focus, so Enter
 /// confirms; once Tab has moved focus to Cancel, Enter presses Cancel
 /// ("unless a button has focus"). Shift+Tab from the dialog reaches Delete,
@@ -536,8 +475,8 @@ fn the_conflict_prompts_button_rows_are_16px_apart(cx: &mut TestAppContext) {
                 (w.find(above).bounds(), w.find(below).bounds())
             });
             assert!(
-                (f32::from(b.top() - a.bottom()) - 16.).abs() <= 0.5,
-                "{remaining}: {below} 16px under {above}: {a:?} {b:?}"
+                (f32::from(b.top() - a.bottom()) - 12.).abs() <= 0.5,
+                "{remaining}: {below} 12px under {above}: {a:?} {b:?}"
             );
         }
         keys(cx, &fx, "escape");

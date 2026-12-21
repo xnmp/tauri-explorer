@@ -857,7 +857,6 @@ pub fn run(launch: Launch) {
         if let Some(dir) = state.crash_dir.clone() {
             crate::model::crash::install_panic_hook(dir);
         }
-        tooltip::resolve_gtk_family(cx);
         crate::model::platform::install();
         if let Err(e) = explorer_platform::installed_plugins::initialize(std::sync::Arc::new(
             crate::model::plugins::HostSink(events_tx),

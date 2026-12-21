@@ -247,15 +247,16 @@ fn the_widgets_paint_the_themes_tokens(cx: &mut TestAppContext) {
         let over = |c: Rgba| hsla(c.over(base));
 
         let pill = Rect::of(bounds(cx, &fx, "go-up"));
+        let pill_paint = button::paint(Family::GoUp, Kind::Secondary, base, &t);
         let inside = (pill.x1 - 4., (pill.y0 + pill.y1) / 2.);
         let edge = ((pill.x0 + pill.x1) / 2., pill.y0 + 0.5);
         hover(cx, &fx, (900., 700.));
         assert!(
-            is(paint(cx, &fx, inside), hsla(t.control_fill)),
+            is(paint(cx, &fx, inside), pill_paint.fill),
             "{name}: the pill rests on --control-fill"
         );
         assert!(
-            is(paint(cx, &fx, edge), hsla(t.control_stroke)),
+            is(paint(cx, &fx, edge), pill_paint.stroke),
             "{name}: the pill's edge is --control-stroke"
         );
         hover(
@@ -264,8 +265,8 @@ fn the_widgets_paint_the_themes_tokens(cx: &mut TestAppContext) {
             ((pill.x0 + pill.x1) / 2., (pill.y0 + pill.y1) / 2.),
         );
         assert!(
-            is(paint(cx, &fx, inside), hsla(t.hover)),
-            "{name}: the hovered pill fills --subtle-fill-secondary"
+            is(paint(cx, &fx, inside), pill_paint.hover.unwrap()),
+            "{name}: the hovered pill fills --control-fill-secondary"
         );
         hover(cx, &fx, (900., 700.));
 

@@ -456,11 +456,7 @@ pub(crate) fn row(
 impl Render for PluginsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
-        let body = crate::ui::scrollbar::auto_gutter(
-            &self.scroll,
-            self.render_body(false, &tk, cx),
-            self.render_body(true, &tk, cx),
-        );
+        let body = self.render_body(&tk, cx);
         let divider = tk.c(|t| t.divider.over(t.background));
         backdrop("plugins-backdrop", cx, |this: &mut Self, cx| this.close(cx)).child(
             crate::ui::modal::inset_card(
@@ -539,11 +535,10 @@ impl Render for PluginsView {
 }
 
 impl PluginsView {
-    fn render_body(&self, scrolls: bool, tk: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_body(&self, tk: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
         let builtins = self.render_builtins(tk, cx);
         let packages = self.render_packages(tk, cx);
         let divider = tk.c(|t| t.divider.over(t.background));
-        let gutter = if scrolls { tk.t.scrollbar().gutter } else { 0. };
         div()
             .id("plugins-body")
             .test_support()
@@ -552,7 +547,7 @@ impl PluginsView {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .p(tk.px(20.))
-            .pr(tk.px(20. + gutter))
+            .pr(tk.px(20. + tk.t.scrollbar().gutter))
             .flex()
             .flex_col()
             .child(section_title("Plugins", tk))

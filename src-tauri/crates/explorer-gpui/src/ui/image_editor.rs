@@ -1606,61 +1606,61 @@ impl Render for ImageEditorView {
         } else {
             (design_h * 0.5).clamp(STAGE_MIN, STAGE_HEIGHT)
         };
-        // The card scrolls (`overflow: auto`) and its classic scrollbar
-        // takes its gutter from the content: laid out without it, then with
-        // it if that overflows, in the same frame (PIX-4(b): the last
-        // frame's overflow left the first one without the gutter).
-        let build = |gutter: Pixels, window: &Window, cx: &mut Context<Self>| {
-            let stage = if self.session.phase == Phase::Loading {
-                self.render_loading(stage_height, &tk)
-            } else {
-                self.render_canvas(stage_height, &tk, window, cx)
-            };
-            let mut body = div()
-                .id("crop-editor-image")
-                .flex()
-                .flex_col()
-                .min_w_0()
-                .child(stage);
-            if self.session.phase != Phase::Loading && self.picture.is_some() {
-                body = body.child(self.render_view_controls(&tk, window, cx));
-            }
-            let format = self.capture.as_ref().map(|c| c.format);
-            let note = |text: String| {
-                div()
-                    .id("crop-note")
-                    .test_support()
-                    .text_size(tk.text_px(11.))
-                    .text_color(tk.c(|t| t.text_secondary))
-                    .child(text.clone().test_text(text))
-            };
-            // `@media (max-width: 480px)`: 12px padding.
-            let pad = tk.px(if f32::from(viewport.width) <= 480. {
-                12.
-            } else {
-                16.
-            });
-            let mut card = div()
-                .id("image-editor-scroll")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .flex()
-                .flex_col()
-                .p(pad)
-                .pr(pad + gutter)
-                .child(self.render_header(&tk, window, cx))
-                // `.crop-editor`'s 12px gap separates the header, the image
-                // column, the error and the footer. The column (`.editor-image`)
-                // stacks the canvas, its controls, the pixel fields and the
-                // format note with none; they stay separate children so focus can
-                // scroll each into view.
-                .child(body.mt(tk.px(12.)));
-            if let (Some(rect), false) = (self.session.rect, self.session.phase == Phase::Loading) {
-                card = card.child(self.render_dimensions(rect, &tk, window, cx));
-                if let Some(size) = self.session.size {
-                    match format {
+        let gutter = if crate::ui::scrollbar::shows(&self.scroll, true) {
+            tk.px(tk.t.scrollbar().gutter)
+        } else {
+            px(0.)
+        };
+        let stage = if self.session.phase == Phase::Loading {
+            self.render_loading(stage_height, &tk)
+        } else {
+            self.render_canvas(stage_height, &tk, window, cx)
+        };
+        let mut body = div()
+            .id("crop-editor-image")
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(stage);
+        if self.session.phase != Phase::Loading && self.picture.is_some() {
+            body = body.child(self.render_view_controls(&tk, window, cx));
+        }
+        let format = self.capture.as_ref().map(|c| c.format);
+        let note = |text: String| {
+            div()
+                .id("crop-note")
+                .test_support()
+                .text_size(tk.text_px(11.))
+                .text_color(tk.c(|t| t.text_secondary))
+                .child(text.clone().test_text(text))
+        };
+        // `@media (max-width: 480px)`: 12px padding.
+        let pad = tk.px(if f32::from(viewport.width) <= 480. {
+            12.
+        } else {
+            16.
+        });
+        let mut card = div()
+            .id("image-editor-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .flex()
+            .flex_col()
+            .p(pad)
+            .pr(pad + gutter)
+            .child(self.render_header(&tk, window, cx))
+            // `.crop-editor`'s 12px gap separates the header, the image
+            // column, the error and the footer. The column (`.editor-image`)
+            // stacks the canvas, its controls, the pixel fields and the
+            // format note with none; they stay separate children so focus can
+            // scroll each into view.
+            .child(body.mt(tk.px(12.)));
+        if let (Some(rect), false) = (self.session.rect, self.session.phase == Phase::Loading) {
+            card = card.child(self.render_dimensions(rect, &tk, window, cx));
+            if let Some(size) = self.session.size {
+                match format {
                         Some("ICNS") => {
                             card = card.child(note(format!(
                                 "ICNS retains each original icon size. The selected region is centered with transparent padding; largest output canvas: {} \u{d7} {} px.",
@@ -1674,35 +1674,30 @@ impl Render for ImageEditorView {
                         }
                         _ => {}
                     }
-                }
             }
-            if let Some(error) = &self.session.error {
-                // `.modal-card .error-message`'s `modal-shake` (AUD-7).
-                card = card.child(crate::ui::motion::shake(
-                    div()
-                        .id("crop-error")
-                        .mt(tk.px(12.))
-                        .test_support()
-                        .text_size(tk.text_px(11.))
-                        .text_color(tk.c(|t| t.critical))
-                        .child(error.clone().test_text(error.clone())),
-                    "crop-error-shake",
-                    tk.px(1.),
-                ));
-            }
-            card = card.child(
+        }
+        if let Some(error) = &self.session.error {
+            // `.modal-card .error-message`'s `modal-shake` (AUD-7).
+            card = card.child(crate::ui::motion::shake(
                 div()
+                    .id("crop-error")
                     .mt(tk.px(12.))
-                    .child(self.render_footer(&tk, window, cx)),
-            );
-            if self.session.phase == Phase::Saving {
-                card = card.child(note("Saving crop\u{2026}".into()).mt(tk.px(12.)));
-            }
-            card
-        };
-        let plain = build(px(0.), window, cx);
-        let guttered = build(tk.px(tk.t.scrollbar().gutter), window, cx);
-        let card = crate::ui::scrollbar::auto_gutter(&self.scroll, plain, guttered);
+                    .test_support()
+                    .text_size(tk.text_px(11.))
+                    .text_color(tk.c(|t| t.critical))
+                    .child(error.clone().test_text(error.clone())),
+                "crop-error-shake",
+                tk.px(1.),
+            ));
+        }
+        card = card.child(
+            div()
+                .mt(tk.px(12.))
+                .child(self.render_footer(&tk, window, cx)),
+        );
+        if self.session.phase == Phase::Saving {
+            card = card.child(note("Saving crop\u{2026}".into()).mt(tk.px(12.)));
+        }
         // `closeOnBackdrop={false}`: the dimmed layer takes the pointer but
         // never closes; it follows a held drag anywhere in the window.
         div()

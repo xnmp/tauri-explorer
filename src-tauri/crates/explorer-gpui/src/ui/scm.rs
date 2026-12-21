@@ -2314,69 +2314,65 @@ impl Render for ScmPanel {
                     })
             })
         };
-        let no_match = || {
-            (empty == git::ScmEmpty::NoMatch).then(|| {
-                div()
-                    .id("scm-no-match")
-                    .test_support()
-                    .p(tk.px(16.))
-                    .text_center()
-                    .text_size(tk.text_px(12.))
-                    .text_color(tk.c(|t| t.text_secondary))
-                    .child(
-                        "No changed files match the filter"
-                            .test_text("No changed files match the filter"),
-                    )
-            })
-        };
-        let gutter = tk.px(tk.t.scrollbar().gutter);
-        let sections = |guttered: bool, window: &mut Window, cx: &mut Context<Self>| {
-            let banner = self.render_banner(&summary, &tk, window, cx);
-            let commit = self.render_commit(&summary, &tk, window, cx);
-            let this = &*self;
-            let list = frac_rows::column(&rows, shown.clone(), &tk, |k, height| {
-                this.render_line(&lines[k].0, lines[k].1, height, &tk, window, cx)
-            });
-            let above: Vec<_> = above.iter().map(|k| stub(*k, cx)).collect();
-            let below: Vec<_> = below.iter().map(|k| stub(*k, cx)).collect();
-            // `.sidebar-view { overflow-y: auto }`: the whole view scrolls,
-            // laid out with the bar's gutter once it overflows.
+        let no_match = (empty == git::ScmEmpty::NoMatch).then(|| {
             div()
-                .id("scm-view")
+                .id("scm-no-match")
                 .test_support()
-                .size_full()
-                .flex()
-                .flex_col()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .when(guttered, |d| d.pr(gutter))
-                .children(banner)
-                .child(commit)
-                .children(filter(window, cx))
+                .p(tk.px(16.))
+                .text_center()
+                .text_size(tk.text_px(12.))
+                .text_color(tk.c(|t| t.text_secondary))
                 .child(
-                    div()
-                        .flex_none()
-                        .children(above)
-                        .child(list)
-                        .children(below),
+                    "No changed files match the filter"
+                        .test_text("No changed files match the filter"),
                 )
-                .children(no_match())
-                .when(clean, |d| {
-                    d.child(
-                        div()
-                            .id("scm-clean")
-                            .test_support()
-                            .p(tk.px(16.))
-                            .text_center()
-                            .text_size(tk.text_px(12.))
-                            .text_color(tk.c(|t| t.text_secondary))
-                            .child("Working tree clean".test_text("Working tree clean")),
-                    )
-                })
-        };
-        let (plain, guttered) = (sections(false, window, cx), sections(true, window, cx));
+        });
+        let banner = self.render_banner(&summary, &tk, window, cx);
+        let commit = self.render_commit(&summary, &tk, window, cx);
+        let this = &*self;
+        let list = frac_rows::column(&rows, shown, &tk, |k, height| {
+            this.render_line(&lines[k].0, lines[k].1, height, &tk, window, cx)
+        });
+        let above: Vec<_> = above.iter().map(|k| stub(*k, cx)).collect();
+        let below: Vec<_> = below.iter().map(|k| stub(*k, cx)).collect();
+        // `.sidebar-view { overflow-y: auto }`: the whole view scrolls,
+        // laid out with the bar's gutter once it overflows.
+        let view = div()
+            .id("scm-view")
+            .test_support()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .when(crate::ui::scrollbar::shows(&self.scroll, true), |d| {
+                d.pr(tk.px(tk.t.scrollbar().gutter))
+            })
+            .children(banner)
+            .child(commit)
+            .children(filter(window, cx))
+            .child(
+                div()
+                    .flex_none()
+                    .children(above)
+                    .child(list)
+                    .children(below),
+            )
+            .children(no_match)
+            .when(clean, |d| {
+                d.child(
+                    div()
+                        .id("scm-clean")
+                        .test_support()
+                        .p(tk.px(16.))
+                        .text_center()
+                        .text_size(tk.text_px(12.))
+                        .text_color(tk.c(|t| t.text_secondary))
+                        .child("Working tree clean".test_text("Working tree clean")),
+                )
+            });
         root.child(crate::ui::scrollbar::with_vertical(
-            crate::ui::scrollbar::auto_gutter(&self.scroll, plain, guttered),
+            view,
             "scm-vbar",
             &self.scroll,
             &tk,

@@ -139,69 +139,65 @@ impl Render for CheatsheetView {
         let tk = Tokens::get(cx);
         // `width: min(860px, 100vw - 48px)`, capped at 480px by `.modal-card`
         // (`modal.css`), leaving room for one column.
-        let width =
-            (f32::from(window.viewport_size().width) / tk.scale - 48.).min(MODAL_MAX_WIDTH);
+        let width = (f32::from(window.viewport_size().width) / tk.scale - 48.).min(MODAL_MAX_WIDTH);
         let hover = tk.c(|t| t.text_primary);
-        let gutter = tk.t.scrollbar().gutter;
-        let body = |extra_right: f32| {
-            div()
-                .id("cheatsheet-body")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .pl(tk.px(24.))
-                .pr(tk.px(24. + extra_right))
-                .py(tk.px(20.))
-                .child(
-                    // `header`: h2 16px and the editor link
-                    div()
-                        .flex()
-                        .items_baseline()
-                        .gap(tk.px(12.))
-                        .mb(tk.px(14.))
-                        .child(
-                            div()
-                                .text_size(tk.text_px(16.))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(tk.c(|t| t.text_primary))
-                                .child("Keyboard Shortcuts".test_text("Keyboard Shortcuts")),
-                        )
-                        .child(
-                            div()
-                                .id("cheatsheet-edit")
-                                .test_support()
-                                .text_size(tk.text_px(12.))
-                                .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
-                                .text_color(tk.c(|t| t.text_secondary))
-                                .cursor_pointer()
-                                .hover(move |s| s.text_color(hover))
-                                .on_click(
-                                    cx.listener(|_, _, _, cx| {
-                                        cx.emit(DialogEvent::OpenKeybindings)
-                                    }),
-                                )
-                                .child(
-                                    "Edit Keyboard Shortcuts".test_text("Edit Keyboard Shortcuts"),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("cheat-column-0")
-                        .test_support()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .children(
-                            self.groups
-                                .iter()
-                                .enumerate()
-                                .map(|(i, g)| self.render_group(i, g, &tk)),
-                        ),
-                )
+        let extra_right = if crate::ui::scrollbar::shows(&self.scroll, true) {
+            tk.t.scrollbar().gutter
+        } else {
+            0.
         };
-        let (plain, guttered) = (body(0.), body(gutter));
+        let body = div()
+            .id("cheatsheet-body")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .pl(tk.px(24.))
+            .pr(tk.px(24. + extra_right))
+            .py(tk.px(20.))
+            .child(
+                // `header`: h2 16px and the editor link
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(tk.px(12.))
+                    .mb(tk.px(14.))
+                    .child(
+                        div()
+                            .text_size(tk.text_px(16.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(tk.c(|t| t.text_primary))
+                            .child("Keyboard Shortcuts".test_text("Keyboard Shortcuts")),
+                    )
+                    .child(
+                        div()
+                            .id("cheatsheet-edit")
+                            .test_support()
+                            .text_size(tk.text_px(12.))
+                            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
+                            .text_color(tk.c(|t| t.text_secondary))
+                            .cursor_pointer()
+                            .hover(move |s| s.text_color(hover))
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenKeybindings)),
+                            )
+                            .child("Edit Keyboard Shortcuts".test_text("Edit Keyboard Shortcuts")),
+                    ),
+            )
+            .child(
+                div()
+                    .id("cheat-column-0")
+                    .test_support()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .children(
+                        self.groups
+                            .iter()
+                            .enumerate()
+                            .map(|(i, g)| self.render_group(i, g, &tk)),
+                    ),
+            );
         backdrop("cheatsheet-backdrop", cx, |_, cx| {
             cx.emit(DialogEvent::Close)
         })
@@ -226,11 +222,7 @@ impl Render for CheatsheetView {
                         .min_h_0()
                         .flex()
                         .flex_col()
-                        .child(crate::ui::scrollbar::auto_gutter(
-                            &self.scroll,
-                            plain,
-                            guttered,
-                        ))
+                        .child(body)
                         .child(crate::ui::scrollbar::vertical(
                             "cheatsheet-vbar",
                             &self.scroll,

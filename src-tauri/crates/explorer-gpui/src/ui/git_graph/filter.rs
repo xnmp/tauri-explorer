@@ -325,204 +325,195 @@ impl GitGraphView {
                 .child(text.test_text(text))
         };
 
-        // Built twice: without and with the scrollbar's gutter.
-        let build_rows = |cx: &mut Context<Self>| -> Vec<AnyElement> {
-            let mut rows: Vec<AnyElement> = vec![
-                self.check_row(
+        let mut rows: Vec<AnyElement> = vec![
+            self.check_row(
+                CheckRow {
+                    id: "graph-filter-local".into(),
+                    label: "Local branches only".into(),
+                    checked: filter.local_only,
+                    disabled: false,
+                },
+                tk,
+                |this, cx| {
+                    this.set_filter(|f| f.local_only = !f.local_only, cx);
+                    this.persist_repo_filter(cx);
+                },
+                cx,
+            ),
+            self.check_row(
+                CheckRow {
+                    id: "graph-filter-hide-remote".into(),
+                    label: "Hide remote-only branches".into(),
+                    checked: filter.hide_remote_only,
+                    disabled: false,
+                },
+                tk,
+                |this, cx| {
+                    this.set_filter(|f| f.hide_remote_only = !f.hide_remote_only, cx);
+                    this.persist_repo_filter(cx);
+                },
+                cx,
+            ),
+            self.check_row(
+                CheckRow {
+                    id: "graph-filter-all".into(),
+                    label: "All branches".into(),
+                    checked: filter.branches.is_none(),
+                    disabled: false,
+                },
+                tk,
+                |this, cx| {
+                    let next = toggle_all_branches(this.graph.filter.branches.as_deref());
+                    this.set_filter(|f| f.branches = next, cx);
+                    this.persist_repo_filter(cx);
+                },
+                cx,
+            ),
+        ];
+
+        // Authors section (#411, #412, RM-7).
+        if !author_list.is_empty() {
+            rows.push(heading("AUTHORS").into_any_element());
+            for author in author_list.iter().cloned() {
+                let governed =
+                    branches_by_author(&entries, authors_map, &author, &hidden_remote_only);
+                let checked =
+                    is_author_shown(&governed, filter.branches.as_deref(), &hidden_remote_only);
+                let governed_click = governed.clone();
+                rows.push(self.check_row(
                     CheckRow {
-                        id: "graph-filter-local".into(),
-                        label: "Local branches only".into(),
-                        checked: filter.local_only,
-                        disabled: false,
+                        id: format!("graph-filter-author-{author}"),
+                        label: author,
+                        checked,
+                        disabled: governed.is_empty(),
                     },
                     tk,
-                    |this, cx| {
-                        this.set_filter(|f| f.local_only = !f.local_only, cx);
-                        this.persist_repo_filter(cx);
-                    },
-                    cx,
-                ),
-                self.check_row(
-                    CheckRow {
-                        id: "graph-filter-hide-remote".into(),
-                        label: "Hide remote-only branches".into(),
-                        checked: filter.hide_remote_only,
-                        disabled: false,
-                    },
-                    tk,
-                    |this, cx| {
-                        this.set_filter(|f| f.hide_remote_only = !f.hide_remote_only, cx);
-                        this.persist_repo_filter(cx);
-                    },
-                    cx,
-                ),
-                self.check_row(
-                    CheckRow {
-                        id: "graph-filter-all".into(),
-                        label: "All branches".into(),
-                        checked: filter.branches.is_none(),
-                        disabled: false,
-                    },
-                    tk,
-                    |this, cx| {
-                        let next = toggle_all_branches(this.graph.filter.branches.as_deref());
+                    move |this, cx| {
+                        let all = this.all_branch_names();
+                        let next = toggle_author_in_filter(
+                            this.graph.filter.branches.as_deref(),
+                            &all,
+                            &governed_click,
+                        );
                         this.set_filter(|f| f.branches = next, cx);
                         this.persist_repo_filter(cx);
                     },
                     cx,
-                ),
-            ];
-
-            // Authors section (#411, #412, RM-7).
-            if !author_list.is_empty() {
-                rows.push(heading("AUTHORS").into_any_element());
-                for author in author_list.iter().cloned() {
-                    let governed =
-                        branches_by_author(&entries, authors_map, &author, &hidden_remote_only);
-                    let checked =
-                        is_author_shown(&governed, filter.branches.as_deref(), &hidden_remote_only);
-                    let governed_click = governed.clone();
-                    rows.push(self.check_row(
-                        CheckRow {
-                            id: format!("graph-filter-author-{author}"),
-                            label: author,
-                            checked,
-                            disabled: governed.is_empty(),
-                        },
-                        tk,
-                        move |this, cx| {
-                            let all = this.all_branch_names();
-                            let next = toggle_author_in_filter(
-                                this.graph.filter.branches.as_deref(),
-                                &all,
-                                &governed_click,
-                            );
-                            this.set_filter(|f| f.branches = next, cx);
-                            this.persist_repo_filter(cx);
-                        },
-                        cx,
-                    ));
-                }
+                ));
             }
+        }
 
-            if filtered_branches.is_empty() {
-                // `.bf-empty`.
+        if filtered_branches.is_empty() {
+            // `.bf-empty`.
+            rows.push(
+                div()
+                    .px(tk.px(8.))
+                    .py(tk.px(6.))
+                    .text_size(tk.text_px(14.))
+                    .line_height(tk.px(14. * 1.5))
+                    .text_color(tk.c(|t| t.text_tertiary))
+                    .child("No branches")
+                    .into_any_element(),
+            );
+        } else {
+            let accent = tk.c(|t| t.accent);
+            let tertiary = tk.c(|t| t.text_tertiary);
+            for entry in filtered_branches.iter() {
+                let hidden = hidden_remote_only.contains(&entry.name);
+                let shown = is_branch_shown(&entry.name, filter.branches.as_deref(), hidden);
+                let name = entry.name.clone();
+                let only_name = entry.name.clone();
+                // `.bf-row`; `.bf-bulk-hidden` greys a branch the bulk toggle
+                // hides, which keeps its row but takes no click.
                 rows.push(
-                    div()
-                        .px(tk.px(8.))
-                        .py(tk.px(6.))
-                        .text_size(tk.text_px(14.))
-                        .line_height(tk.px(14. * 1.5))
-                        .text_color(tk.c(|t| t.text_tertiary))
-                        .child("No branches")
-                        .into_any_element(),
-                );
-            } else {
-                let accent = tk.c(|t| t.accent);
-                let tertiary = tk.c(|t| t.text_tertiary);
-                for entry in filtered_branches.iter() {
-                    let hidden = hidden_remote_only.contains(&entry.name);
-                    let shown = is_branch_shown(&entry.name, filter.branches.as_deref(), hidden);
-                    let name = entry.name.clone();
-                    let only_name = entry.name.clone();
-                    // `.bf-row`; `.bf-bulk-hidden` greys a branch the bulk toggle
-                    // hides, which keeps its row but takes no click.
-                    rows.push(
-                        super::filter_row(tk)
-                            .group("bf-row")
-                            .when(hidden, |d| d.text_color(tertiary))
-                            .child(
+                    super::filter_row(tk)
+                        .group("bf-row")
+                        .when(hidden, |d| d.text_color(tertiary))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!(
+                                    "graph-filter-branch-{}",
+                                    entry.name
+                                )))
+                                .test_support()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap(tk.px(6.))
+                                .when(!hidden, |d| {
+                                    d.cursor_pointer().on_click(cx.listener(
+                                        move |this, _: &ClickEvent, _, cx| {
+                                            let all = this.all_branch_names();
+                                            let next = toggle_branch_in_filter(
+                                                this.graph.filter.branches.as_deref(),
+                                                &all,
+                                                &name,
+                                            );
+                                            this.set_filter(|f| f.branches = next, cx);
+                                            this.persist_repo_filter(cx);
+                                        },
+                                    ))
+                                })
+                                .child(
+                                    crate::ui::markdown::native_checkbox(shown, 12., tk)
+                                        .when(hidden, |d| d.opacity(0.5)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(entry.name.clone().test_text(entry.name.clone())),
+                                ),
+                        )
+                        // `.bf-remote`: a caption chip.
+                        .when(entry.remote, |d| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .px(tk.px(3.))
+                                    .rounded(tk.px(3.))
+                                    .border_1()
+                                    .border_color(tk.c(|t| t.divider))
+                                    .text_size(tk.text_px(11.))
+                                    .line_height(tk.px(11. * 1.5))
+                                    .text_color(tertiary)
+                                    .child("remote"),
+                            )
+                        })
+                        // `.bf-only`: shown while the row is hovered.
+                        .when(!hidden, |d| {
+                            d.child(
                                 div()
                                     .id(SharedString::from(format!(
-                                        "graph-filter-branch-{}",
-                                        entry.name
+                                        "graph-filter-only-{}",
+                                        only_name
                                     )))
                                     .test_support()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .items_center()
-                                    .gap(tk.px(6.))
-                                    .when(!hidden, |d| {
-                                        d.cursor_pointer().on_click(cx.listener(
-                                            move |this, _: &ClickEvent, _, cx| {
-                                                let all = this.all_branch_names();
-                                                let next = toggle_branch_in_filter(
-                                                    this.graph.filter.branches.as_deref(),
-                                                    &all,
-                                                    &name,
-                                                );
-                                                this.set_filter(|f| f.branches = next, cx);
-                                                this.persist_repo_filter(cx);
-                                            },
-                                        ))
-                                    })
-                                    .child(
-                                        crate::ui::markdown::native_checkbox(shown, 12., tk)
-                                            .when(hidden, |d| d.opacity(0.5)),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .child(
-                                                entry.name.clone().test_text(entry.name.clone()),
-                                            ),
-                                    ),
+                                    .flex_none()
+                                    .px(tk.px(2.))
+                                    .text_size(tk.text_px(11.))
+                                    .text_color(accent)
+                                    .cursor_pointer()
+                                    .opacity(0.)
+                                    .group_hover("bf-row", |s| s.opacity(1.))
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        this.set_filter(
+                                            |f| f.branches = Some(vec![only_name.clone()]),
+                                            cx,
+                                        );
+                                        this.persist_repo_filter(cx);
+                                    }))
+                                    .child("only"),
                             )
-                            // `.bf-remote`: a caption chip.
-                            .when(entry.remote, |d| {
-                                d.child(
-                                    div()
-                                        .flex_none()
-                                        .px(tk.px(3.))
-                                        .rounded(tk.px(3.))
-                                        .border_1()
-                                        .border_color(tk.c(|t| t.divider))
-                                        .text_size(tk.text_px(11.))
-                                        .line_height(tk.px(11. * 1.5))
-                                        .text_color(tertiary)
-                                        .child("remote"),
-                                )
-                            })
-                            // `.bf-only`: shown while the row is hovered.
-                            .when(!hidden, |d| {
-                                d.child(
-                                    div()
-                                        .id(SharedString::from(format!(
-                                            "graph-filter-only-{}",
-                                            only_name
-                                        )))
-                                        .test_support()
-                                        .flex_none()
-                                        .px(tk.px(2.))
-                                        .text_size(tk.text_px(11.))
-                                        .text_color(accent)
-                                        .cursor_pointer()
-                                        .opacity(0.)
-                                        .group_hover("bf-row", |s| s.opacity(1.))
-                                        .on_click(cx.listener(
-                                            move |this, _: &ClickEvent, _, cx| {
-                                                this.set_filter(
-                                                    |f| f.branches = Some(vec![only_name.clone()]),
-                                                    cx,
-                                                );
-                                                this.persist_repo_filter(cx);
-                                            },
-                                        ))
-                                        .child("only"),
-                                )
-                            })
-                            .into_any_element(),
-                    );
-                }
+                        })
+                        .into_any_element(),
+                );
             }
-
-            rows
-        };
+        }
 
         let jump_label = if busy {
             "Finding merge-base\u{2026}"
@@ -534,19 +525,19 @@ impl GitGraphView {
         // `max-height: 320px`; only `.bf-list` scrolls.
         // `.bf-list { overflow-y: auto; padding: 0 4px 6px }`: the bar
         // takes its gutter once the rows overflow.
-        let gutter = tk.px(tk.t.scrollbar().gutter);
-        let list = |guttered: bool, cx: &mut Context<Self>| {
-            div()
-                .id("graph-filter-scroller")
-                .test_support()
-                .size_full()
-                .overflow_y_scroll()
-                .track_scroll(&self.filter_list_scroll)
-                .px(tk.px(4.))
-                .when(guttered, |d| d.pr(tk.px(4.) + gutter))
-                .pb(tk.px(6.))
-                .children(build_rows(cx))
-        };
+        let list = div()
+            .id("graph-filter-scroller")
+            .test_support()
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.filter_list_scroll)
+            .px(tk.px(4.))
+            .when(
+                crate::ui::scrollbar::shows(&self.filter_list_scroll, true),
+                |d| d.pr(tk.px(4. + tk.t.scrollbar().gutter)),
+            )
+            .pb(tk.px(6.))
+            .children(rows);
         let card = div()
             .id("graph-filter-bar")
             .test_support()
@@ -653,11 +644,7 @@ impl GitGraphView {
                     .relative()
                     .flex()
                     .flex_col()
-                    .child(crate::ui::scrollbar::auto_gutter(
-                        &self.filter_list_scroll,
-                        list(false, cx),
-                        list(true, cx),
-                    ))
+                    .child(list)
                     .child(crate::ui::scrollbar::vertical(
                         "graph-filter-list-vbar",
                         &self.filter_list_scroll,

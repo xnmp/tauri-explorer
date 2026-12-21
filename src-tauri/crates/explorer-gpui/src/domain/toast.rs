@@ -63,12 +63,28 @@ pub struct ToastLink {
     pub label: String,
 }
 
+/// What a toast's action button does when clicked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastEffect {
+    /// Turn "Show File Names in Tiles" back on (#2226).
+    ShowTileNames,
+}
+
+/// A toast's action button (`Toast.action`): its text and what it does.
+/// A click runs it and dismisses the toast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToastAction {
+    pub label: String,
+    pub effect: ToastEffect,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Toast {
     pub id: u64,
     pub kind: ToastKind,
     pub message: String,
     pub link: Option<ToastLink>,
+    pub action: Option<ToastAction>,
 }
 
 impl Toast {
@@ -103,6 +119,17 @@ impl Toasts {
         message: impl Into<String>,
         link: Option<ToastLink>,
     ) -> u64 {
+        self.show_with(kind, message, link, None)
+    }
+
+    /// [`Self::show_linked`] with an action button.
+    pub fn show_with(
+        &mut self,
+        kind: ToastKind,
+        message: impl Into<String>,
+        link: Option<ToastLink>,
+        action: Option<ToastAction>,
+    ) -> u64 {
         let id = self.next;
         self.next += 1;
         self.items.retain(|t| !t.kind.same_type(kind));
@@ -111,6 +138,7 @@ impl Toasts {
             kind,
             message: message.into(),
             link,
+            action,
         });
         id
     }
@@ -187,6 +215,7 @@ mod tests {
             kind: ToastKind::Clipboard { cut: false },
             message: "Copied: notes.txt".into(),
             link: None,
+            action: None,
         };
         assert_eq!(t.text(), "Copied: notes.txt \u{2014} Ctrl+V to paste");
         let e = Toast {

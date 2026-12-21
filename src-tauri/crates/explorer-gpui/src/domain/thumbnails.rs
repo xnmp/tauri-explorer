@@ -132,6 +132,8 @@ pub struct TileLayout {
     /// (paddings, icon, the icon-to-name gap, the name block and the
     /// selection border).
     pub height: f32,
+    /// Tiles show their names (#2226); off, a tile is its icon block alone.
+    pub show_names: bool,
     /// Folders show a preview of their images (large and extra large only,
     /// like Windows Explorer).
     pub show_folder_thumbnails: bool,
@@ -143,6 +145,15 @@ impl TileLayout {
         self.tile.display as f32
     }
 
+    /// The icon-to-name gap and the name block; nothing without names.
+    pub fn name_row(&self) -> f32 {
+        if self.show_names {
+            TILE_ICON_GAP + TILE_NAME_BLOCK
+        } else {
+            0.0
+        }
+    }
+
     /// The tile's own box (PX-T1): its 1px top edge, paddings, icon, gap,
     /// name block and 3px underline. `rowHeight` reserves only 2px of
     /// border, so the box is 2px taller than [`TileLayout::height`] and
@@ -150,13 +161,7 @@ impl TileLayout {
     /// touching). A layout that clears the bar has a shorter box.
     pub fn box_height(&self, bar: bool) -> f32 {
         let bar = if bar { TILE_SELECTION_BAR } else { 0.0 };
-        self.pad_top
-            + self.icon()
-            + TILE_ICON_GAP
-            + TILE_NAME_BLOCK
-            + self.pad_bottom
-            + TILE_TOP_EDGE
-            + bar
+        self.pad_top + self.icon() + self.name_row() + self.pad_bottom + TILE_TOP_EDGE + bar
     }
 
     /// The side inset in device px at `scale`, as WebKit lays it out: the
@@ -182,6 +187,13 @@ pub fn tile_layout(size: ThumbnailSize) -> TileLayout {
 /// (#1878) keeps three quarters of a tile's spacing (gap and padding), in
 /// whole px; the icon, name and column widths keep their size.
 pub fn tile_layout_with_density(size: ThumbnailSize, compact: bool) -> TileLayout {
+    tile_layout_with(size, compact, true)
+}
+
+/// [`tile_layout_with_density`] with the names option (#2226): without
+/// names a tile has no name row, and its column is as wide as the icon plus
+/// its padding and 12px of air.
+pub fn tile_layout_with(size: ThumbnailSize, compact: bool, show_names: bool) -> TileLayout {
     let tile = size.tile();
     let small = size == ThumbnailSize::Small;
     let space = |px: f32| if compact { (px * 0.75).round() } else { px };
@@ -191,11 +203,15 @@ pub fn tile_layout_with_density(size: ThumbnailSize, compact: bool) -> TileLayou
     TileLayout {
         size,
         tile,
-        min_width: match size {
-            ThumbnailSize::Small => 84.0,
-            ThumbnailSize::Medium => 108.0,
-            ThumbnailSize::Large => 140.0,
-            ThumbnailSize::XLarge => 172.0,
+        min_width: if show_names {
+            match size {
+                ThumbnailSize::Small => 84.0,
+                ThumbnailSize::Medium => 108.0,
+                ThumbnailSize::Large => 140.0,
+                ThumbnailSize::XLarge => 172.0,
+            }
+        } else {
+            tile.display as f32 + 2.0 * pad_x + 12.0
         },
         gap: space(if small { 2.0 } else { 6.0 }),
         pad_top,
@@ -204,7 +220,16 @@ pub fn tile_layout_with_density(size: ThumbnailSize, compact: bool) -> TileLayou
         // `paddingY + displaySize + 4 + TILE_NAME_HEIGHT + 2`: the
         // WebView reserves 2px of selection border in the row, though the
         // underline draws 3px; the overlap falls in the bottom padding.
-        height: pad_top + tile.display as f32 + TILE_ICON_GAP + TILE_NAME_BLOCK + pad_bottom + 2.0,
+        height: pad_top
+            + tile.display as f32
+            + if show_names {
+                TILE_ICON_GAP + TILE_NAME_BLOCK
+            } else {
+                0.0
+            }
+            + pad_bottom
+            + 2.0,
+        show_names,
         show_folder_thumbnails: matches!(size, ThumbnailSize::Large | ThumbnailSize::XLarge),
     }
 }
@@ -594,6 +619,41 @@ mod tests {
         assert_eq!(small.inset_x, 5.0);
         assert_eq!(large.inset_x, 9.0);
         assert_eq!(TileLayout::default().size, ThumbnailSize::Small);
+    }
+
+    /// #2226 (`tile-layout.test.ts`): without names a tile is its icon
+    /// block alone: no name row or icon-to-name gap in its height, and
+    /// columns only as wide as the icon, its padding and 12px of air. The
+    /// icon, paddings and gap are the shown layout's.
+    #[test]
+    fn hidden_names_drop_the_name_row_and_narrow_the_columns() {
+        let small = tile_layout_with(ThumbnailSize::Small, false, false);
+        assert!(!small.show_names);
+        assert_eq!((small.height, small.min_width), (12.0 + 48.0 + 2.0, 68.0));
+        let medium = tile_layout_with(ThumbnailSize::Medium, false, false);
+        assert_eq!((medium.height, medium.min_width), (22.0 + 64.0 + 2.0, 92.0));
+        let compact = tile_layout_with(ThumbnailSize::Medium, true, false);
+        assert_eq!(
+            (compact.height, compact.min_width, compact.gap),
+            (17.0 + 64.0 + 2.0, 88.0, 5.0)
+        );
+        for size in ThumbnailSize::ALL {
+            let (shown, hidden) = (
+                tile_layout_with(size, false, true),
+                tile_layout_with(size, false, false),
+            );
+            assert_eq!(shown, tile_layout(size), "names show by default");
+            assert!(hidden.min_width < shown.min_width && hidden.height < shown.height);
+            assert_eq!(
+                (hidden.tile, hidden.gap, hidden.pad_top, hidden.inset_x),
+                (shown.tile, shown.gap, shown.pad_top, shown.inset_x)
+            );
+            // The box clears its row as the shown one does.
+            assert_eq!(
+                hidden.box_height(false) - hidden.height,
+                shown.box_height(false) - shown.height
+            );
+        }
     }
 
     /// PIX-2(s), PIX-3(s): WebKit lays a tile's side inset out as its

@@ -80,6 +80,8 @@ pub struct Settings {
     /// The Tiles size tier: `small`, `medium`, `large` or `xlarge`
     /// ([`ThumbnailSize`]).
     pub thumbnail_size: String,
+    /// Tiles show file names; off, tiles are icon-only (#2226).
+    pub tile_names: bool,
     /// Details and List rows show 48px thumbnails in taller rows (#1465).
     pub row_thumbnails: bool,
     /// Percent, any finite 50..=200, fractions included (`zoomLevel`).
@@ -235,6 +237,7 @@ impl Default for Settings {
             list_view_columns: 0,
             list_column_max_width: 250.0,
             thumbnail_size: ThumbnailSize::default().as_str().into(),
+            tile_names: true,
             row_thumbnails: false,
             zoom_level: 100.0,
             theme: "light".into(),
@@ -349,6 +352,7 @@ const WEBVIEW_DEFAULTS: &str = r#"{
         "theme": "light",
         "premiumTheme": false,
         "thumbnailSize": "small",
+        "tileNames": true,
         "rowThumbnails": false,
         "showGitStatus": false,
         "recentItemsCount": 6,
@@ -656,7 +660,7 @@ impl Settings {
     /// The Tiles geometry at `size` (a folder's own Icon Size), with these
     /// settings' density.
     pub fn tile_layout_at(&self, size: ThumbnailSize) -> TileLayout {
-        crate::domain::thumbnails::tile_layout_with_density(size, self.compact)
+        crate::domain::thumbnails::tile_layout_with(size, self.compact, self.tile_names)
     }
 
     /// The Details and List row geometry these settings lay out with.
@@ -686,6 +690,7 @@ impl Settings {
             PremiumTheme => Bool(self.premium_theme),
             Zoom => Number(self.zoom_level),
             ThumbnailSize => Choice(self.thumbnail_size.clone()),
+            TileNames => Bool(self.tile_names),
             RowThumbnails => Bool(self.row_thumbnails),
             ShowSidebar => Bool(self.show_sidebar),
             ShowAddressBar => Bool(self.show_address_bar),
@@ -753,6 +758,7 @@ impl Settings {
         match (row.control, value) {
             (Control::Toggle, SettingValue::Bool(b)) => {
                 let slot = match key {
+                    TileNames => &mut next.tile_names,
                     RowThumbnails => &mut next.row_thumbnails,
                     Compact => &mut next.compact,
                     Translucency => &mut next.translucency,
@@ -873,6 +879,7 @@ pub enum SettingKey {
     PremiumTheme,
     Zoom,
     ThumbnailSize,
+    TileNames,
     RowThumbnails,
     ShowSidebar,
     ShowAddressBar,
@@ -1067,6 +1074,7 @@ impl SettingRow {
             PremiumTheme => "premium-theme",
             Zoom => "zoom",
             ThumbnailSize => "thumbnail-size",
+            TileNames => "tile-names",
             RowThumbnails => "row-thumbnails",
             ShowSidebar => "show-sidebar",
             ShowAddressBar => "show-address-bar",
@@ -1219,6 +1227,14 @@ pub const ROWS: &[SettingRow] = &[
         "Size of image thumbnails in tiles view",
         [],
         Control::Select(THUMBNAIL_SIZE_OPTIONS)
+    ),
+    row!(
+        TileNames,
+        Appearance,
+        "Show File Names in Tiles",
+        "Show each file's name under its tile. When off, tiles show only thumbnails and icons, and names appear on hover",
+        ["hide names", "labels", "filenames", "icon only"],
+        TOGGLE
     ),
     row!(
         RowThumbnails,
@@ -1819,6 +1835,7 @@ mod tests {
                     "Compact",
                     "Icon Theme",
                     "Thumbnail Size",
+                    "Show File Names in Tiles",
                     "Thumbnails in Details and List",
                     "Show Sidebar",
                     "Show Window Controls",

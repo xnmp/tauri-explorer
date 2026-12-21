@@ -67,7 +67,20 @@ impl WorkspaceView {
         duration: Duration,
         cx: &mut Context<Self>,
     ) -> u64 {
-        let id = self.toasts.show_linked(kind, message, link);
+        self.show_toast_with(kind, message, link, None, duration, cx)
+    }
+
+    /// A toast with a trailing link and/or an action button.
+    pub fn show_toast_with(
+        &mut self,
+        kind: ToastKind,
+        message: String,
+        link: Option<toast::ToastLink>,
+        action: Option<toast::ToastAction>,
+        duration: Duration,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let id = self.toasts.show_with(kind, message, link, action);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(duration).await;
             this.update(cx, |this, cx| {
@@ -385,6 +398,7 @@ impl WorkspaceView {
         &self,
         tk: &Tokens,
         window: &Window,
+        me: WeakEntity<Self>,
         cx: &App,
     ) -> Option<AnyElement> {
         let items = self.toasts.items();
@@ -442,7 +456,17 @@ impl WorkspaceView {
                         .line_height(relative(1.5))
                         .text_color(hsla(text))
                         .child(div().flex_none().child(artwork_image(
-                            glyph(t.kind.glyph(), text),
+                            // A notice that offers a way forward explains,
+                            // it does not confirm: an info mark, not the
+                            // checkmark.
+                            glyph(
+                                if t.action.is_some() {
+                                    "toast-info"
+                                } else {
+                                    t.kind.glyph()
+                                },
+                                text,
+                            ),
                             f32::from(tk.px(16.)),
                         )))
                         .child(div().min_w_0().child(message.clone().test_text(message)))
@@ -459,6 +483,36 @@ impl WorkspaceView {
                                 .on_click(move |_, _, cx| {
                                     let opener = AppState::get(cx).url_opener.clone();
                                     let _ = opener(&link.url, cx);
+                                })
+                                .child(label.clone().test_text(label))
+                        }))
+                        // `.toast-action`: an accent pill in the toast's
+                        // right padding; it runs and dismisses the toast.
+                        .children(t.action.clone().map(|action| {
+                            let me = me.clone();
+                            let (id, effect, label) = (t.id, action.effect, action.label.clone());
+                            div()
+                                .id("toast-action")
+                                .test_support()
+                                .flex_none()
+                                .my(-tk.px(3.))
+                                .mr(-tk.px(8.))
+                                .px(tk.px(10.))
+                                .py(tk.px(3.))
+                                .rounded_full()
+                                .bg(tk.c(|t| t.accent.mix_transparent(14.0)))
+                                .text_color(tk.c(|t| t.accent))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .whitespace_nowrap()
+                                .cursor_pointer()
+                                .hover(|d| d.bg(tk.c(|t| t.accent.mix_transparent(22.0))))
+                                .on_click(move |_, _, cx| {
+                                    me.update(cx, |this, cx| this.dismiss_toast(id, cx)).ok();
+                                    match effect {
+                                        toast::ToastEffect::ShowTileNames => {
+                                            AppState::update_settings(cx, |s| s.tile_names = true)
+                                        }
+                                    }
                                 })
                                 .child(label.clone().test_text(label))
                         }));

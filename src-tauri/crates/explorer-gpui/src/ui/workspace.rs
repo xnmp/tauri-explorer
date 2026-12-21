@@ -1264,6 +1264,19 @@ impl WorkspaceView {
                 self.persist_session(cx);
             }
             PaneEvent::Toast(kind, message) => self.show_toast(*kind, message.clone(), cx),
+            PaneEvent::TileNamesHidden => {
+                self.show_toast_with(
+                    crate::domain::toast::ToastKind::Info,
+                    "File names are hidden in Tiles view. Show them to rename.".into(),
+                    None,
+                    Some(crate::domain::toast::ToastAction {
+                        label: "Show names".into(),
+                        effect: crate::domain::toast::ToastEffect::ShowTileNames,
+                    }),
+                    std::time::Duration::from_millis(6000),
+                    cx,
+                );
+            }
             PaneEvent::OpenDiff(target) => {
                 // The diff this replaces loses its row in the panel that
                 // opened it, unless that panel is opening the new one.
@@ -4235,6 +4248,8 @@ impl WorkspaceView {
         let selected = selection_summary(&chosen);
         let path = s.path().to_string();
         let recovery = AppState::get(cx).recovery.notice();
+        let names_hidden =
+            s.view == crate::domain::navigation::ViewMode::Tiles && !s.tile_layout.show_names;
         let status_mono = lt
             .status_bar
             .mono
@@ -4299,30 +4314,88 @@ impl WorkspaceView {
                     // File recovery.
                     .children(recovery.map(|notice| self.recovery_notice(notice, tk, window, cx))),
             )
-            // The path keeps its tail: it truncates at the start
-            // (`direction: rtl` in the WebView).
             .child(
                 div()
-                    .id("status-path")
-                    .test_support()
                     .flex_1()
                     .min_w_0()
                     .flex()
+                    .items_center()
                     .justify_end()
-                    .text_color(tk.c(|t| t.text_tertiary))
+                    .gap(tk.px(12.))
+                    .children(names_hidden.then(|| self.names_hidden_chip(tk, window, cx)))
+                    // The path keeps its tail: it truncates at the start
+                    // (`direction: rtl` in the WebView).
                     .child(
                         div()
+                            .id("status-path")
+                            .test_support()
+                            .flex_1()
                             .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis_start()
-                            .child({
-                                let shown = crate::domain::status::rtl_path(&wire::display(&path));
-                                shown.clone().test_text(shown)
-                            }),
+                            .flex()
+                            .justify_end()
+                            .text_color(tk.c(|t| t.text_tertiary))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis_start()
+                                    .child({
+                                        let shown =
+                                            crate::domain::status::rtl_path(&wire::display(&path));
+                                        shown.clone().test_text(shown)
+                                    }),
+                            ),
                     ),
             )
             .into_any_element()
+    }
+
+    /// `.names-hidden` (`StatusBar.svelte`, #2226): says the active Tiles
+    /// pane shows no names, and brings them back when pressed.
+    fn names_hidden_chip(
+        &self,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let hover = tk.c(|t| t.hover);
+        let el = div()
+            .id("status-names-hidden")
+            .test_support()
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(tk.px(5.))
+            .h(tk.px(20.))
+            .px(tk.px(8.))
+            .border_1()
+            .border_color(tk.c(|t| t.surface_stroke))
+            .rounded_full()
+            .bg(tk.c(|t| t.card_secondary))
+            .text_color(tk.c(|t| t.text_secondary))
+            // A <button>: letter-spacing: normal (UA stylesheet).
+            .letter_spacing(theme::FORM_CONTROL_TRACKING)
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(move |d| d.bg(hover))
+            .gtk_tooltip("File names are hidden in Tiles view. Click to show them.")
+            .child(crate::ui::icons::artwork_image(
+                crate::ui::icons::glyph("names-hidden", tk.t.text_secondary),
+                f32::from(tk.px(14.)),
+            ))
+            .child("Names hidden".test_text("Names hidden"));
+        let stop = keyed::Stop {
+            id: "status-names-hidden".into(),
+            radius: tk.px(10.),
+            keys: keyed::Keys::Button,
+            click: true,
+        };
+        let show = keyed::press(cx, |_, _, cx| {
+            AppState::update_settings(cx, |s| s.tile_names = true)
+        });
+        keyed::control(el, stop, show, tk, window, cx)
     }
 }
 
@@ -4599,7 +4672,7 @@ impl Render for WorkspaceView {
         let confirm = crate::ui::modal::top(self.client, cx);
         let notice = self.render_notice(&tk, cx);
         let update_notice = self.render_update_notice(&tk, cx);
-        let toasts = self.render_toasts(&tk, window, cx);
+        let toasts = self.render_toasts(&tk, window, cx.entity().downgrade(), cx);
         let history_menu = self.render_history_menu(&tk, window, cx);
         let jobs = crate::ui::jobs::render(
             &tk,

@@ -1417,6 +1417,7 @@ fn palette_toggles_flip_every_generated_setting(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let generated = [
         CommandId::ToggleRowThumbnails,
+        CommandId::ToggleTileNames,
         CommandId::ToggleConfirmDelete,
         CommandId::ToggleRecycleBin,
         CommandId::ToggleQuickOpenDebug,

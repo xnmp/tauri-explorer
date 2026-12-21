@@ -1325,3 +1325,108 @@ fn a_tiles_folder_preview_multi_drag_turns_the_preview_into_the_fanned_copies(
     cx.update_window(fx.handle, |_, w, cx| cx.stop_active_drag(w))
         .unwrap();
 }
+
+fn texts_all(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+    .unwrap()
+}
+
+fn has_name_row(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> bool {
+    find(cx, fx, id(format!("tile-name-{}", path(fx, name)))).is_some()
+}
+
+/// #2226: with "Show File Names in Tiles" off a tile is its icon block
+/// alone, in rows shorter than a named tile's and columns narrower; the
+/// status bar says "Names hidden" and clicking it brings the names back.
+#[gpui_kit::test]
+fn hidden_names_leave_icon_only_tiles_and_the_status_bar_offers_them_back(cx: &mut TestAppContext) {
+    let named = fixture(cx, |_| {});
+    assert!(has_name_row(cx, &named, "notes.txt"));
+    assert!(!texts_all(cx, &named).iter().any(|t| t == "Names hidden"));
+    let (shown_icon, shown) = (icon(cx, &named, "notes.txt"), tile(cx, &named, "notes.txt"));
+    let columns = |cx: &mut TestAppContext, fx: &Fixture| {
+        let first = tile(cx, fx, "Documents").top();
+        let names: Vec<String> = (0..30).map(|i| format!("z{i:03}.txt")).collect();
+        ["Documents", "vacation", "notes.txt", "photo.png"]
+            .iter()
+            .map(|n| n.to_string())
+            .chain(names)
+            .filter_map(|n| find(cx, fx, id(format!("entry-{}", path(fx, &n)))))
+            .filter(|b| (b.top() - first).abs() < px(0.5))
+            .count()
+    };
+    let named_columns = columns(cx, &named);
+    let fx = fixture(cx, |s| s.tile_names = false);
+    assert!(!has_name_row(cx, &fx, "notes.txt"), "no name row");
+    assert!(
+        icon(cx, &fx, "notes.txt").size == shown_icon.size,
+        "same icon"
+    );
+    assert!(
+        columns(cx, &fx) > named_columns,
+        "narrower columns fit more tiles per row"
+    );
+    let hidden = tile(cx, &fx, "notes.txt");
+    assert!(
+        hidden.size.height < shown.size.height,
+        "shorter tiles: {hidden:?} vs {shown:?}"
+    );
+    assert!(texts_all(cx, &fx).iter().any(|t| t == "Names hidden"));
+    click_id(cx, &fx, "status-names-hidden");
+    assert!(has_name_row(cx, &fx, "notes.txt"), "names are back");
+    assert!(!texts_all(cx, &fx).iter().any(|t| t == "Names hidden"));
+    assert!(cx.read(|cx| AppState::get(cx).settings.tile_names));
+}
+
+/// #2226: inline rename edits a tile's visible name, so a Tiles pane with
+/// names hidden opens no editor; a notice says why, with a "Show names"
+/// action. Details rows keep their names, so rename works there.
+#[gpui_kit::test]
+fn renaming_in_tiles_without_names_explains_itself_and_can_show_them(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |s| s.tile_names = false);
+    click_id(cx, &fx, &format!("entry-{}", path(&fx, "notes.txt")));
+    keys(cx, &fx, "f2");
+    let editing = |cx: &mut TestAppContext| {
+        fx.ws
+            .read_with(cx, |ws, cx| ws.active_pane().read(cx).state.edit.is_some())
+    };
+    assert!(!editing(cx), "no editor over a name nobody sees");
+    let toasts = fx.ws.read_with(cx, |ws, _| ws.toasts());
+    assert!(
+        toasts
+            .iter()
+            .any(|(_, m)| m == "File names are hidden in Tiles view. Show them to rename."),
+        "{toasts:?}"
+    );
+    let texts = texts_all(cx, &fx);
+    assert!(texts.iter().any(|t| t == "Show names"), "{texts:?}");
+    click_id(cx, &fx, "toast-action");
+    assert!(has_name_row(cx, &fx, "notes.txt"), "the action shows names");
+    assert!(
+        !fx.ws.read_with(cx, |ws, _| ws
+            .toasts()
+            .iter()
+            .any(|(_, m)| m.starts_with("File names"))),
+        "the notice goes with the click"
+    );
+    click_id(cx, &fx, &format!("entry-{}", path(&fx, "notes.txt")));
+    keys(cx, &fx, "f2");
+    assert!(editing(cx), "rename works once names show");
+    keys(cx, &fx, "escape");
+
+    // Details always shows names: rename is unaffected there.
+    let fx = fixture(cx, |s| {
+        s.tile_names = false;
+        s.view_mode = "details".into();
+    });
+    click_id(cx, &fx, &format!("entry-{}", path(&fx, "notes.txt")));
+    keys(cx, &fx, "f2");
+    assert!(fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).state.edit.is_some()));
+}

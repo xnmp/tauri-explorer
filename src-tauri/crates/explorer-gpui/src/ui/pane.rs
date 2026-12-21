@@ -459,6 +459,9 @@ pub enum PaneEvent {
     Visited(String),
     /// A user-visible outcome for the toast layer.
     Toast(ToastKind, String),
+    /// Inline rename refused: Tiles shows no names to edit (#2226). The
+    /// workspace shows the notice with its "Show names" action.
+    TileNamesHidden,
     /// Paste/move into the other pane (Ctrl+Shift+F5 / F6).
     TransferToOther(Vec<PathBuf>, mutations::TransferMode),
     /// The pane's commit graph has new palette targets (#1236).
@@ -2334,6 +2337,12 @@ impl PaneView {
     }
 
     fn rename(&mut self, path: String, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Inline rename edits a tile's visible name: with names hidden
+        // (#2226) there is none, so say why instead.
+        if self.state.view == ViewMode::Tiles && !self.state.tile_layout.show_names {
+            cx.emit(PaneEvent::TileNamesHidden);
+            return;
+        }
         let Some(row) = self
             .state
             .position_of(&path)

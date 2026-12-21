@@ -351,6 +351,13 @@ pub fn glyph_svg(name: &str) -> Option<&'static str> {
         "toast-error" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.25"/><path d="M8 5V8.5M8 11V10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>"#
         }
+        "toast-info" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.25"/><path d="M8 7.25V11M8 5V5.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>"#
+        }
+        // `StatusBar.svelte`'s "Names hidden" chip: an eye, struck through.
+        "names-hidden" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2 8C3.4 5.4 5.5 4 8 4C10.5 4 12.6 5.4 14 8C12.6 10.6 10.5 12 8 12C5.5 12 3.4 10.6 2 8Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.25"/><path d="M3 13L13 3" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>"#
+        }
         "toast-done" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.25"/><path d="M5.5 8L7 9.5L10.5 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
         }
@@ -616,6 +623,8 @@ mod glyph_tests {
             "toast-copy",
             "toast-error",
             "toast-done",
+            "toast-info",
+            "names-hidden",
             "nav-back",
             "nav-forward",
             "nav-up",

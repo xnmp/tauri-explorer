@@ -93,6 +93,7 @@ pub enum CommandId {
     ToggleIntegratedTitleBar,
     ToggleTranslucency,
     // Generated settings toggles (`settings-toggles.ts`, A:032).
+    ToggleTileNames,
     ToggleRowThumbnails,
     ToggleConfirmDelete,
     ToggleRecycleBin,
@@ -737,6 +738,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         []
     ),
     cmd!(
+        ToggleTileNames,
+        "setting.toggle.tileNames",
+        "Toggle File Names in Tiles",
+        View,
+        None,
+        []
+    ),
+    cmd!(
         ToggleRowThumbnails,
         "setting.toggle.rowThumbnails",
         "Toggle Thumbnails in Details and List",
@@ -1317,6 +1326,7 @@ pub const SETTING_TOGGLES: &[(CommandId, crate::domain::settings::SettingKey)] =
         (C::TogglePreviewInfo, K::ShowPreviewInfo),
         (C::ToggleStatusBar, K::ShowStatusBar),
         (C::ToggleGitStatus, K::GitStatus),
+        (C::ToggleTileNames, K::TileNames),
         (C::ToggleRowThumbnails, K::RowThumbnails),
         (C::ToggleCompact, K::Compact),
         (C::ToggleMillerHideEmpty, K::MillerHideEmpty),

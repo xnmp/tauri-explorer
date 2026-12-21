@@ -25,6 +25,7 @@ use crate::domain::tile_panels::{
 };
 use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 
@@ -343,7 +344,9 @@ impl PaneView {
             .border_color(transparent_black())
             .invisible()
             .child(spacer_icon)
-            .child(div().h(tk.px(thumbnails::TILE_NAME_BLOCK)));
+            .when(self.state.tile_layout.show_names, |d| {
+                d.child(div().h(tk.px(thumbnails::TILE_NAME_BLOCK)))
+            });
         let tile = self
             .tile_frame(div().id("create-row").test_support(), tk)
             // `height: fit-content`: it ends under the editor.
@@ -391,56 +394,60 @@ impl PaneView {
             .tile_model_sides()
             .and_then(|sides| sides.get(&texts.path))
             .copied();
-        let label: AnyElement = if editing {
-            // The name's own block stays (the tile keeps its height); the
-            // box floats over it (A:181).
-            self.edit_input
-                .as_ref()
-                .map(|(field, _)| self.editor(field, super::EditPlacement::Tile, cx))
-                .unwrap_or_else(|| div().into_any_element())
-        } else {
-            // `.name-tiles`: two lines at most, broken as the WebView breaks
-            // them (`domain::tile_label`: a word moves whole unless it is
-            // wider than a line, and the clamp's ellipsis ends the natural
-            // second line). The lines are laid out here, in design px,
-            // because GPUI's own wrapping and `line_clamp` do neither.
-            //
-            // Widths are device px: the label sits inside the rounded
-            // insets, so measuring in design px let a line paint wider than
-            // its label. The text is measured as it paints: 13px unrounded,
-            // in the body's letter spacing (the tile is a `<div>`).
-            let width =
-                tile_width * tk.scale - 2.0 * self.state.tile_layout.inset_x_device(tk.scale);
-            let lines = label_lines(&texts.name, width, tk, open, cx);
-            // `.name-tiles { padding-top: 1px; line-height: 1.4 }`: each
-            // line is one 18.2px box, so lines step WebKit's fractional
-            // pitch (25.48 at 140%) where GPUI's text line rounds to 25.
-            let line = px(thumbnails::TILE_NAME_LINE * tk.scale);
-            div()
-                .id(SharedString::from(format!("tile-name-{}", texts.path)))
-                .test_support()
-                .h(tk.px(thumbnails::TILE_NAME_BLOCK))
-                .w_full()
-                .min_w_0()
-                .pt(tk.px(thumbnails::TILE_NAME_PAD_TOP))
-                .flex()
-                .flex_col()
-                .items_center()
-                .text_size(tk.text_px(13.))
-                .line_height(relative(1.4))
-                .text_color(name_color(&texts, tk))
-                .when(open, |d| d.font_weight(FontWeight::SEMIBOLD))
-                .children(lines.into_iter().map(|l| {
-                    div()
-                        .h(line)
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .whitespace_nowrap()
-                        .child(l.clone().test_text(l))
-                }))
-                .into_any_element()
-        };
+        // Without names (#2226) a tile is its icon block alone.
+        let show_names = self.state.tile_layout.show_names;
+        let label: Option<AnyElement> = show_names.then(|| {
+            if editing {
+                // The name's own block stays (the tile keeps its height); the
+                // box floats over it (A:181).
+                self.edit_input
+                    .as_ref()
+                    .map(|(field, _)| self.editor(field, super::EditPlacement::Tile, cx))
+                    .unwrap_or_else(|| div().into_any_element())
+            } else {
+                // `.name-tiles`: two lines at most, broken as the WebView breaks
+                // them (`domain::tile_label`: a word moves whole unless it is
+                // wider than a line, and the clamp's ellipsis ends the natural
+                // second line). The lines are laid out here, in design px,
+                // because GPUI's own wrapping and `line_clamp` do neither.
+                //
+                // Widths are device px: the label sits inside the rounded
+                // insets, so measuring in design px let a line paint wider than
+                // its label. The text is measured as it paints: 13px unrounded,
+                // in the body's letter spacing (the tile is a `<div>`).
+                let width =
+                    tile_width * tk.scale - 2.0 * self.state.tile_layout.inset_x_device(tk.scale);
+                let lines = label_lines(&texts.name, width, tk, open, cx);
+                // `.name-tiles { padding-top: 1px; line-height: 1.4 }`: each
+                // line is one 18.2px box, so lines step WebKit's fractional
+                // pitch (25.48 at 140%) where GPUI's text line rounds to 25.
+                let line = px(thumbnails::TILE_NAME_LINE * tk.scale);
+                div()
+                    .id(SharedString::from(format!("tile-name-{}", texts.path)))
+                    .test_support()
+                    .h(tk.px(thumbnails::TILE_NAME_BLOCK))
+                    .w_full()
+                    .min_w_0()
+                    .pt(tk.px(thumbnails::TILE_NAME_PAD_TOP))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .text_size(tk.text_px(13.))
+                    .line_height(relative(1.4))
+                    .text_color(name_color(&texts, tk))
+                    .when(open, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .children(lines.into_iter().map(|l| {
+                        div()
+                            .h(line)
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .whitespace_nowrap()
+                            .child(l.clone().test_text(l))
+                    }))
+                    .into_any_element()
+            }
+        });
         let row_radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
         let draw_bar = self.tile_bar();
         let tile_radius = if draw_bar { 12.0 } else { row_radius };
@@ -466,6 +473,11 @@ impl PaneView {
                 .child(
                     super::ghost_icon(&texts.path, texts.ghost(), selected)
                         .relative()
+                        // With names hidden the icon carries the name as
+                        // its tooltip (`title`, #2226).
+                        .when(!show_names, |d| {
+                            d.gtk_tooltip(SharedString::from(texts.name.clone()))
+                        })
                         .test_support()
                         .child(
                             match self
@@ -500,7 +512,7 @@ impl PaneView {
                             ))
                         }),
                 )
-                .child(label)
+                .children(label)
                 // `.tile-item .git-indicator { position: absolute; top: 4px;
                 // right: 6px }` is measured from the padding box, inside the
                 // tile's 1px border (GPUI draws none there): 5px and 7px.
@@ -938,7 +950,7 @@ impl PaneView {
                     layout.icon(),
                     cx,
                 ))
-                .child(
+                .children(layout.show_names.then(|| {
                     div()
                         .pt(tk.px(thumbnails::TILE_NAME_PAD_TOP))
                         .flex()
@@ -955,8 +967,8 @@ impl PaneView {
                                 .items_center()
                                 .whitespace_nowrap()
                                 .child(l)
-                        })),
-                )
+                        }))
+                }))
         });
         let message = ghost
             .message

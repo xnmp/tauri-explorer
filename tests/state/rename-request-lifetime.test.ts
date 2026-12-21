@@ -111,7 +111,7 @@ it("a Tiles pane with names hidden opens no rename and says why (#2226)", async 
   const { TILE_NAMES_HIDDEN_NOTICE } = await import("$lib/state/tile-names");
   settingsStore.update({ tileNames: false });
   try {
-    const pane = create([notes, other, folder], "tiles");
+    const pane = create([notes, other, folder, entry("/r/photo.png")], "tiles");
     await settle();
     pane.startRename(notes);
     expect(pane.renameRequest).toBeNull();
@@ -123,5 +123,18 @@ it("a Tiles pane with names hidden opens no rename and says why (#2226)", async 
   } finally {
     settingsStore.update({ tileNames: true });
     toastStore.clear();
+  }
+});
+
+it("a Tiles pane without pictures shows its names, so it renames even with names turned off (#2262)", async () => {
+  const { settingsStore } = await import("$lib/state/settings.svelte");
+  settingsStore.update({ tileNames: false });
+  try {
+    const pane = create([notes, other, folder], "tiles");
+    await settle();
+    pane.startRename(notes);
+    expect(pane.renameRequest?.entry.path).toBe(notes.path);
+  } finally {
+    settingsStore.update({ tileNames: true });
   }
 });

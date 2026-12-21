@@ -2,7 +2,7 @@ name: Linux package repositories
 
 on:
   push:
-    branches: [dev, feat/linux-package-repos]
+    branches: [dev]
     paths:
       - "packaging/linux-repos/**"
       - "scripts/linux-repos.sh"

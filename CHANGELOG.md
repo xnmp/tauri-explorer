@@ -2,6 +2,26 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.43.0 — 2026-12-22
+
+### Added
+
+- Copy and move progress shows how many items are done ("2 of 5 items") and
+  an estimate of the time left (#2256).
+
+### Changed
+
+- The active split pane is marked with a soft accent ring (#2241).
+
+### Fixed
+
+- A single tab split into panes keeps the tab bar hidden (#2253).
+- Setting the wallpaper with hyprpaper 0.8 no longer reports a failure on
+  success, and spawned hyprpaper daemons are reaped (#2249).
+- A plugin file view no longer throws when its plugin is unregistered while
+  it is open (#2250).
+- A hovered scrollbar thumb stays clear of a rounded card corner (#2245).
+
 ## v0.42.0 — 2026-12-21
 
 ### Added

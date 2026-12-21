@@ -12,113 +12,13 @@ use std::pin::Pin;
 use explorer_platform::error::AppError;
 use explorer_platform::github as platform;
 pub use explorer_platform::github::{
-    FailedCiCheck, PrComment, PrInfo, PrReviewComment, PrReviewThread,
+    FailedCiCheck, PrAction as PrRequest, PrComment, PrInfo, PrMergeMethod as MergeMethod,
+    PrReviewComment, PrReviewThread,
 };
 
 use crate::model::platform::spawn;
 
 pub type Reply<T> = Pin<Box<dyn Future<Output = T> + Send>>;
-
-/// How "Merge PR" merges (`gh pr merge --squash|--merge|--rebase`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MergeMethod {
-    Squash,
-    Merge,
-    Rebase,
-}
-
-impl MergeMethod {
-    pub const ALL: [MergeMethod; 3] =
-        [MergeMethod::Squash, MergeMethod::Merge, MergeMethod::Rebase];
-
-    /// The dialog's option label.
-    pub fn label(self) -> &'static str {
-        match self {
-            MergeMethod::Squash => "Squash",
-            MergeMethod::Merge => "Merge commit",
-            MergeMethod::Rebase => "Rebase",
-        }
-    }
-}
-
-/// A PR mutation, with the repository identity the dialog showed (the
-/// platform rechecks it against the repository before spawning `gh`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PrRequest {
-    Create {
-        repo_slug: String,
-        head_branch: String,
-        title: String,
-        body: String,
-        base: String,
-    },
-    Merge {
-        repo_slug: String,
-        pr_number: u64,
-        method: MergeMethod,
-    },
-    Approve {
-        repo_slug: String,
-        pr_number: u64,
-    },
-}
-
-impl PrRequest {
-    pub fn repo_slug(&self) -> &str {
-        match self {
-            PrRequest::Create { repo_slug, .. }
-            | PrRequest::Merge { repo_slug, .. }
-            | PrRequest::Approve { repo_slug, .. } => repo_slug,
-        }
-    }
-
-    pub fn pr_number(&self) -> Option<u64> {
-        match self {
-            PrRequest::Create { .. } => None,
-            PrRequest::Merge { pr_number, .. } | PrRequest::Approve { pr_number, .. } => {
-                Some(*pr_number)
-            }
-        }
-    }
-
-    fn into_platform(self) -> platform::PrAction {
-        match self {
-            PrRequest::Create {
-                repo_slug,
-                head_branch,
-                title,
-                body,
-                base,
-            } => platform::PrAction::Create {
-                repo_slug,
-                head_branch,
-                title,
-                body,
-                base,
-            },
-            PrRequest::Merge {
-                repo_slug,
-                pr_number,
-                method,
-            } => platform::PrAction::Merge {
-                repo_slug,
-                pr_number,
-                method: match method {
-                    MergeMethod::Squash => platform::PrMergeMethod::Squash,
-                    MergeMethod::Merge => platform::PrMergeMethod::Merge,
-                    MergeMethod::Rebase => platform::PrMergeMethod::Rebase,
-                },
-            },
-            PrRequest::Approve {
-                repo_slug,
-                pr_number,
-            } => platform::PrAction::Approve {
-                repo_slug,
-                pr_number,
-            },
-        }
-    }
-}
 
 /// A failed PR mutation. `uncertain`: GitHub may have applied it (the
 /// platform's `pr_mutation_uncertain`), so a retry needs the user to check
@@ -177,7 +77,7 @@ impl GitHub for Platform {
     }
 
     fn act(&self, root: String, request: PrRequest) -> Reply<Result<String, PrFailure>> {
-        let work = spawn(platform::git_pr_action(root, request.into_platform()));
+        let work = spawn(platform::git_pr_action(root, request));
         Box::pin(async move { work.await.map_err(PrFailure::from) })
     }
 
@@ -258,13 +158,5 @@ mod tests {
         };
         assert_eq!(merge.repo_slug(), "o/r");
         assert_eq!(merge.pr_number(), Some(15));
-        assert!(matches!(
-            merge.into_platform(),
-            platform::PrAction::Merge {
-                pr_number: 15,
-                method: platform::PrMergeMethod::Rebase,
-                ..
-            }
-        ));
     }
 }

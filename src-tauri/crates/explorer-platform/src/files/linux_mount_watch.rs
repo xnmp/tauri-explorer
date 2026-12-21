@@ -8,11 +8,12 @@
 //! drives derived from it change, so unrelated mounts (tmpfs, containers)
 //! stay silent. If the file cannot be opened or registered, no watch starts and
 //! the frontend's backstop poll remains the only mount-table source.
-use super::drives::{linux_mount_table_drives, Drive};
+use super::drives::{decode_mountinfo_field, linux_mount_table_drives, Drive};
 use std::{
+    collections::HashMap,
     fs::File,
     io::{self, Read, Seek, SeekFrom},
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 use tokio::io::{unix::AsyncFd, Interest};
@@ -32,6 +33,31 @@ pub fn host_mount_table_drives(mountinfo: &str) -> Vec<Drive> {
     )
 }
 
+/// The mount points named in `mountinfo`, with octal escapes decoded.
+pub fn mount_points(mountinfo: &str) -> Vec<PathBuf> {
+    mountinfo
+        .lines()
+        .filter_map(|line| line.split(' ').nth(4))
+        .map(|field| PathBuf::from(decode_mountinfo_field(field)))
+        .collect()
+}
+
+/// The mount points mounted or unmounted between two tables, counted, so a
+/// mount stacked on a mount point (or taken off it) changes that point.
+pub fn changed_mount_points(before: &[PathBuf], now: &[PathBuf]) -> Vec<PathBuf> {
+    let mut count: HashMap<&PathBuf, i64> = HashMap::new();
+    before
+        .iter()
+        .for_each(|point| *count.entry(point).or_default() -= 1);
+    now.iter()
+        .for_each(|point| *count.entry(point).or_default() += 1);
+    count
+        .into_iter()
+        .filter(|(_, n)| *n != 0)
+        .map(|(point, _)| point.clone())
+        .collect()
+}
+
 /// Change detection over successive derivations of a drive source: a push is
 /// due only when what the sidebar would show differs from the last one.
 pub struct Derived<T> {
@@ -45,9 +71,12 @@ impl<T: PartialEq> Derived<T> {
 
     /// Record the next derivation; true when it differs from the last.
     pub fn observe(&mut self, next: T) -> bool {
-        let changed = next != self.last;
-        self.last = next;
-        changed
+        self.replace(next).is_some()
+    }
+
+    /// Record the next derivation; returns the previous one when it differs.
+    pub fn replace(&mut self, next: T) -> Option<T> {
+        (next != self.last).then(|| std::mem::replace(&mut self.last, next))
     }
 }
 
@@ -68,6 +97,17 @@ impl MountTableWatch {
         T: PartialEq + Send + 'static,
         P: Fn(&str) -> T + Send + 'static,
         N: Fn() + Send + 'static,
+    {
+        Self::spawn_diff(mountinfo, project, move |_, _| notify())
+    }
+
+    /// Start watching `mountinfo`, passing the previous and current
+    /// projections whenever `project` changes.
+    pub fn spawn_diff<T, P, N>(mountinfo: &Path, project: P, notify: N) -> io::Result<Self>
+    where
+        T: PartialEq + Send + 'static,
+        P: Fn(&str) -> T + Send + 'static,
+        N: Fn(&T, &T) + Send + 'static,
     {
         // SAFETY: the `File` is owned by the `AsyncFd` and never closed or
         // replaced while registered, so its raw fd stays valid and refers to
@@ -92,12 +132,28 @@ impl MountTableWatch {
                 guard.clear_ready();
                 drop(guard);
                 match read(fd.get_ref()) {
-                    Ok(table) if state.observe(project(&table)) => notify(),
-                    Ok(_) => {}
+                    Ok(table) => {
+                        if let Some(before) = state.replace(project(&table)) {
+                            notify(&before, &state.last);
+                        }
+                    }
                     Err(error) => log::warn!("Cannot re-read the mount table: {error}"),
                 }
             }
         })))
+    }
+
+    /// Watch `mountinfo` and report mount points that came or went.
+    pub fn spawn_mount_points<N>(mountinfo: &Path, notify: N) -> io::Result<Self>
+    where
+        N: Fn(Vec<PathBuf>) + Send + 'static,
+    {
+        Self::spawn_diff(mountinfo, mount_points, move |before, now| {
+            let changed = changed_mount_points(before, now);
+            if !changed.is_empty() {
+                notify(changed);
+            }
+        })
     }
 }
 
@@ -168,6 +224,19 @@ mod tests {
             state.observe(""),
             "an unreadable-then-empty table drops all"
         );
+    }
+
+    #[test]
+    fn mount_points_that_came_or_went() {
+        let p = |s: &str| PathBuf::from(s);
+        let parsed = mount_points(&format!("{ROOT}{USB}"));
+        assert_eq!(parsed, [p("/"), p("/mnt/USB Stick")]);
+        let before = [p("/"), p("/mnt/a"), p("/mnt/a")];
+        let now = [p("/"), p("/mnt/a"), p("/media/b c")];
+        let mut changed = changed_mount_points(&before, &now);
+        changed.sort();
+        assert_eq!(changed, [p("/media/b c"), p("/mnt/a")]);
+        assert!(changed_mount_points(&before, &before).is_empty());
     }
 
     #[tokio::test]

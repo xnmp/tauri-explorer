@@ -4,57 +4,12 @@
 //! and their cost line (`domain/job-presentation.ts`). Pure: times are
 //! milliseconds since the epoch, passed in.
 
+use explorer_platform::service_state::job;
 use serde::Deserialize;
 use serde_json::Value;
 
-/// A durable job's state (`NativeJobState`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NativeState {
-    Accepting,
-    Running,
-    Recovering,
-    NeedsAttention,
-    Completed,
-    Error,
-    Cancelled,
-    Discarded,
-}
-
-impl NativeState {
-    pub fn terminal(self) -> bool {
-        matches!(
-            self,
-            Self::Completed | Self::Error | Self::Cancelled | Self::Discarded
-        )
-    }
-
-    /// The row's state text (`jobStateLabel`).
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Accepting => "Preparing",
-            Self::Running => "Generating",
-            Self::Recovering | Self::NeedsAttention => "Recovering original operation",
-            Self::Completed => "Complete",
-            Self::Error => "Failed",
-            Self::Cancelled => "Cancelled",
-            Self::Discarded => "Discarded",
-        }
-    }
-
-    /// Whether Cancel is offered (`accepting`, `running`, `recovering`).
-    pub fn cancellable(self) -> bool {
-        matches!(self, Self::Accepting | Self::Running | Self::Recovering)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NativeOwner {
-    pub package_id: String,
-    pub digest: String,
-    pub incarnation: u64,
-}
+pub use explorer_platform::service_state::job::JobState as NativeState;
+pub use explorer_platform::service_state::model::PackageGeneration as NativeOwner;
 
 /// One durable package job (`NativeJobRecord`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -89,8 +44,6 @@ pub struct NativeRecord {
     pub error: Option<String>,
 }
 
-const MAX_SAFE: u64 = (1 << 53) - 1;
-
 fn hex(s: &str, len: usize) -> bool {
     s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -114,26 +67,21 @@ impl NativeRecord {
     /// The host's record shape rules (`validNativeJob`): anything else is
     /// dropped, never drawn.
     pub fn valid(&self) -> bool {
-        let safe = |v: u64| v <= MAX_SAFE;
         hex(&self.job_key, 48)
             && id(&self.owner.package_id, 256)
             && hex(&self.owner.digest, 64)
-            && (1..=MAX_SAFE).contains(&self.owner.incarnation)
+            && self.owner.incarnation >= 1
             && id(&self.operation_id, 128)
             && id(&self.kind, 128)
-            && (1..=MAX_SAFE).contains(&self.job_id)
-            && (1..=MAX_SAFE).contains(&self.revision)
-            && self.ownership_epoch.is_none_or(safe)
-            && safe(self.created_at_ms)
-            && safe(self.updated_at_ms)
-            && self.settled_at_ms.is_none_or(safe)
+            && self.job_id >= 1
+            && self.revision >= 1
             && self
                 .estimate_key
                 .as_deref()
                 .is_none_or(|k| printable(k, 128))
             && self
                 .model_estimate_ms
-                .is_none_or(|ms| (1_000..=3_600_000).contains(&ms))
+                .is_none_or(job::valid_model_estimate_ms)
             && !self.label.is_empty()
             && self.label.chars().count() <= 256
             && !self.label.chars().any(char::is_control)
@@ -172,6 +120,19 @@ impl NativeRecord {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum WireEvent {
+    Updated {
+        job: Box<NativeRecord>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Dismissed {
+        job_key: String,
+        revision: u64,
+    },
+}
+
 /// One `plugin-jobs:changed` payload (`NativeJobEvent`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum NativeEvent {
@@ -182,21 +143,24 @@ pub enum NativeEvent {
 impl NativeEvent {
     /// Reads a payload; a malformed one is `None` (`validNativeEvent`).
     pub fn parse(value: &Value) -> Option<Self> {
-        match value.get("type")?.as_str()? {
-            "updated" => {
-                let record: NativeRecord =
-                    serde_json::from_value(value.get("job")?.clone()).ok()?;
-                record.valid().then(|| Self::Updated(Box::new(record)))
+        match serde_json::from_value::<WireEvent>(value.clone()).ok()? {
+            WireEvent::Updated { job } => job.valid().then_some(Self::Updated(job)),
+            WireEvent::Dismissed { job_key, revision } => {
+                (hex(&job_key, 48) && revision >= 1).then_some(Self::Dismissed {
+                    job_key,
+                    revision,
+                })
             }
-            "dismissed" => {
-                let job_key = value.get("jobKey")?.as_str()?.to_string();
-                let revision = value.get("revision")?.as_u64()?;
-                (hex(&job_key, 48) && (1..=MAX_SAFE).contains(&revision))
-                    .then_some(Self::Dismissed { job_key, revision })
-            }
-            _ => None,
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireSnapshot {
+    origin_window: String,
+    watermark: u64,
+    jobs: Vec<NativeRecord>,
 }
 
 /// One `plugin_jobs_snapshot` reply (`NativeJobSnapshot`).
@@ -209,21 +173,16 @@ pub struct NativeSnapshot {
 impl NativeSnapshot {
     /// Reads a reply; a malformed one is `None` (`validNativeSnapshot`).
     pub fn parse(value: &Value) -> Option<Self> {
-        if !printable(value.get("originWindow")?.as_str()?, 128) {
+        let WireSnapshot {
+            origin_window,
+            watermark,
+            jobs,
+        } = serde_json::from_value(value.clone()).ok()?;
+        if !printable(&origin_window, 128) || jobs.len() > 384 {
             return None;
         }
-        let watermark = value
-            .get("watermark")?
-            .as_u64()
-            .filter(|w| *w <= MAX_SAFE)?;
-        let raw = value.get("jobs")?.as_array()?;
-        if raw.len() > 384 {
-            return None;
-        }
-        let mut jobs: Vec<NativeRecord> = Vec::with_capacity(raw.len());
-        for item in raw {
-            let r: NativeRecord = serde_json::from_value(item.clone()).ok()?;
-            let duplicate = jobs.iter().any(|j| {
+        for (i, r) in jobs.iter().enumerate() {
+            let duplicate = jobs[..i].iter().any(|j| {
                 j.job_key == r.job_key
                     || j.job_id == r.job_id
                     || j.owner.package_id == r.owner.package_id && j.operation_id == r.operation_id
@@ -231,7 +190,6 @@ impl NativeSnapshot {
             if !r.valid() || r.revision > watermark || duplicate {
                 return None;
             }
-            jobs.push(r);
         }
         Some(Self { watermark, jobs })
     }
@@ -506,49 +464,7 @@ pub fn format_duration(ms: u64) -> String {
 /// `formatJobCost`: an exact decimal (never a float), "US$0.08",
 /// "≈<US$0.01"; empty for a malformed cost.
 pub fn format_cost(cost: &Value) -> String {
-    let Some(obj) = cost.as_object() else {
-        return String::new();
-    };
-    if obj
-        .keys()
-        .any(|k| !matches!(k.as_str(), "amount" | "currency" | "estimated" | "source"))
-    {
-        return String::new();
-    }
-    let (Some(amount), Some(currency), Some(estimated), Some(source)) = (
-        obj.get("amount").and_then(Value::as_str),
-        obj.get("currency").and_then(Value::as_str),
-        obj.get("estimated").and_then(Value::as_bool),
-        obj.get("source").and_then(Value::as_str),
-    ) else {
-        return String::new();
-    };
-    let (whole, fraction) = amount.split_once('.').unwrap_or((amount, ""));
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    if !digits(whole)
-        || amount.contains('.') && (!digits(fraction) || fraction.len() > 6)
-        || whole.len() > 12
-        || currency.len() != 3
-        || !currency.bytes().all(|b| b.is_ascii_uppercase())
-        || source.is_empty()
-        || source.chars().count() > 64
-        || source.chars().any(char::is_control)
-    {
-        return String::new();
-    }
-    let micros: u128 = whole.parse::<u128>().unwrap_or(0) * 1_000_000
-        + format!("{fraction:0<6}").parse::<u128>().unwrap_or(0);
-    let prefix = if estimated { "≈" } else { "" };
-    let symbol = if currency == "USD" {
-        "US$".to_string()
-    } else {
-        format!("{currency} ")
-    };
-    if currency == "USD" && micros > 0 && micros < 10_000 {
-        return format!("{prefix}<{symbol}0.01");
-    }
-    let cents = (micros + 5_000) / 10_000;
-    format!("{prefix}{symbol}{}.{:02}", cents / 100, cents % 100)
+    job::cost(cost).map_or_else(String::new, |c| c.format())
 }
 
 #[cfg(test)]

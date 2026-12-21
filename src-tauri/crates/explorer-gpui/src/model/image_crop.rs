@@ -37,9 +37,7 @@ use explorer_platform::file_history::model::ForwardEffect;
 use explorer_platform::file_history::MutationOutcome;
 use explorer_platform::file_mutation;
 use explorer_platform::files::admission;
-use explorer_platform::files::image_crop::{
-    self as platform, read_source, SavePlan, MAX_CAPTURE_BYTES,
-};
+use explorer_platform::files::image_crop::{self as platform, SavePlan, MAX_CAPTURE_BYTES};
 use explorer_platform::files::mutation::FileMutationReceipt;
 use explorer_platform::image_crop::{self, SvgViewport};
 
@@ -153,69 +151,27 @@ impl ImageCrop for Native {
     }
 }
 
-/// The capture's format for an extension, and whether the body agrees.
-fn format_for(extension: &str) -> Option<&'static str> {
-    Some(match extension {
-        "jpg" | "jpeg" => "JPEG",
-        "png" => "PNG",
-        "gif" => "GIF",
-        "webp" => "WebP",
-        "bmp" => "BMP",
-        "svg" => "SVG",
-        "avif" => "AVIF",
-        "icns" => "ICNS",
-        _ => return None,
-    })
-}
-
 /// `capture_image_crop`: resolves the parent once, reads the source through
-/// one handle and normalizes the preview.
+/// one handle and normalizes the preview via the platform capture helper.
 pub fn capture(wire_path: &str) -> Result<Capture, AppError> {
     capture_with_limit(wire_path, MAX_CAPTURE_BYTES)
 }
 
 fn capture_with_limit(wire_path: &str, preview_limit: u64) -> Result<Capture, AppError> {
     let path = PathBuf::from(explorer_platform::wire_path::native_text(wire_path)?.into_owned());
-    let parent = crate::domain::wire::canonicalize(
-        path.parent()
-            .ok_or_else(|| AppError::InvalidPath("Image has no parent directory".into()))?,
-    )?;
-    let path = parent.join(
-        path.file_name()
-            .ok_or_else(|| AppError::InvalidPath("Image has no filename".into()))?,
-    );
-    let (bytes, revision, _) = read_source(&path)?;
-    let extension = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let format = format_for(&extension)
-        .ok_or_else(|| AppError::Other("This image format cannot be cropped".into()))?;
-    if image_crop::format_name(&bytes)? != format {
-        return Err(AppError::Other(
-            "The image contents do not match its filename extension; correct the extension before cropping"
-                .into(),
-        ));
-    }
-    let (preview, preview_format, size) = match format {
+    let captured = platform::capture_bytes_with_limit(path, preview_limit)?;
+    let (preview, preview_format, size) = match captured.format {
         "SVG" => {
-            let size = svg_size(&bytes)?;
-            (bytes, PreviewFormat::Svg, size)
-        }
-        "ICNS" => {
-            let png = image_crop::icon_preview(&bytes)?;
-            let size = raster_size(&png)?.0;
-            (png, PreviewFormat::Png, size)
+            let size = svg_size(&captured.preview)?;
+            (captured.preview, PreviewFormat::Svg, size)
         }
         _ => {
-            let preview = image_crop::canonical_preview(&bytes)?.unwrap_or(bytes);
-            let (size, oriented) = raster_size(&preview)?;
-            // GPUI draws stored pixels; a still-tagged JPEG is normalized
-            // through the save codec so both address the same pixels.
+            let (size, oriented) = raster_size(&captured.preview)?;
+            // `tests/platform_image_crop.rs::an_oriented_jpeg_preview_is_upright`
+            // asserts raw `image::load_from_memory(&capture.preview)` is upright.
             let preview = if oriented {
                 image_crop::encode_with_viewport(
-                    &preview,
+                    &captured.preview,
                     image_crop::CropRect {
                         left: 0,
                         top: 0,
@@ -225,21 +181,21 @@ fn capture_with_limit(wire_path: &str, preview_limit: u64) -> Result<Capture, Ap
                     None,
                 )?
             } else {
-                preview
+                captured.preview
             };
-            let kind = match image::guess_format(&preview) {
-                Ok(image::ImageFormat::Png) => PreviewFormat::Png,
-                Ok(image::ImageFormat::Jpeg) => PreviewFormat::Jpeg,
-                Ok(image::ImageFormat::Gif) => PreviewFormat::Gif,
-                Ok(image::ImageFormat::WebP) => PreviewFormat::Webp,
-                Ok(image::ImageFormat::Bmp) => PreviewFormat::Bmp,
+            let format = match captured.mime {
+                "image/png" => PreviewFormat::Png,
+                "image/jpeg" => PreviewFormat::Jpeg,
+                "image/gif" => PreviewFormat::Gif,
+                "image/webp" => PreviewFormat::Webp,
+                "image/bmp" => PreviewFormat::Bmp,
                 _ => {
                     return Err(AppError::Other(
                         "This image could not be displayed for cropping".into(),
                     ))
                 }
             };
-            (preview, kind, size)
+            (preview, format, size)
         }
     };
     image_crop::dimensions(size.width, size.height)?;
@@ -248,10 +204,11 @@ fn capture_with_limit(wire_path: &str, preview_limit: u64) -> Result<Capture, Ap
             "Normalized image preview exceeds the crop capture size limit".into(),
         ));
     }
+    let path = wire::without_verbatim_prefix(&wire::to_wire(&captured.path)).into_owned();
     Ok(Capture {
-        path: wire::to_wire(&path),
-        revision,
-        format,
+        path,
+        revision: captured.revision,
+        format: captured.format,
         preview: Arc::new(preview),
         preview_format,
         size,

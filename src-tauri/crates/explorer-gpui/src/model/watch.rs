@@ -1,7 +1,7 @@
 //! Directory change notifications behind a seam: `notify` in the app, a
 //! manual source in tests. GPUI's deterministic test scheduler rejects
 //! wakeups from foreign threads such as notify's inotify loop, so view tests
-//! drive changes through [`ManualWatcher`] while [`NotifyWatcher`] is covered
+//! drive changes through `ManualWatcher` while [`NotifyWatcher`] is covered
 //! by its own real-filesystem test below.
 
 use std::any::Any;
@@ -43,9 +43,9 @@ pub type Watched = Option<(WatchGuard, Changes)>;
 pub struct PendingWatch<W = Watched> {
     pub work: Box<dyn FnOnce() -> W + Send>,
     /// Opens when the work may start: a test source's stalled
-    /// registration ([`ManualWatcher::stall`]). `None` starts it at once.
+    /// registration (`ManualWatcher::stall`). `None` starts it at once.
     pub gate: Option<futures::channel::oneshot::Receiver<()>>,
-    /// The work blocks until the test lets it go ([`ManualWatcher::hang`]):
+    /// The work blocks until the test lets it go (`ManualWatcher::hang`):
     /// like a stalled one, it does not keep a headless test from settling.
     pub waits_on_test: bool,
 }
@@ -115,11 +115,10 @@ pub fn repo_change_is_relevant(root: &Path, paths: &[PathBuf]) -> bool {
 /// filesystem's later registrations, releases and recovery, and no other
 /// filesystem's (DV2-R2).
 ///
-/// Repository watches are recursive and must hear content edits, which the
-/// platform's recursive observation (names only, for the search cache)
-/// drops, so each repository root keeps its own native watcher ([`follow`]),
-/// shared by every view on it as the WebView's git watch keeps one per
-/// repository.
+/// Repository watches use the platform's recursive [`Observation`] with
+/// content edits enabled (`Observation::new_recursive_all`), one per
+/// filesystem and separate from folder observations so a recursive walk
+/// never holds up folder navigation on the same filesystem.
 pub struct NotifyWatcher;
 
 impl DirWatcher for NotifyWatcher {
@@ -137,8 +136,6 @@ impl DirWatcher for NotifyWatcher {
         PendingWatch::ready(move || NotifyWatcher.watch_repo(&root))
     }
 
-    /// The recursive registration walks the whole tree, so it runs on the
-    /// watch's own thread.
     fn watch_repo(&self, root: &Path) -> Option<(WatchGuard, Changes)> {
         shared().watch(Kind::Repo, root)
     }
@@ -168,6 +165,21 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 fn announce(listeners: &Listeners, key: Key) {
     for tx in lock(listeners).get(&key).into_iter().flatten() {
         let _ = tx.unbounded_send(());
+    }
+}
+
+fn announce_repo(listeners: &Listeners, id: DeviceId, path: PathBuf) {
+    let paths = [path];
+    for ((kind, dev, root), senders) in lock(listeners).iter() {
+        if *kind == Kind::Repo
+            && *dev == id
+            && paths[0].starts_with(root)
+            && repo_change_is_relevant(root, &paths)
+        {
+            for tx in senders {
+                let _ = tx.unbounded_send(());
+            }
+        }
     }
 }
 
@@ -207,8 +219,8 @@ fn resolve_with(path: &Path, identity: impl Fn(&str) -> String) -> Option<(PathB
 }
 
 struct Shared {
-    /// Locked only to find or add a filesystem.
-    devices: Mutex<HashMap<DeviceId, Arc<Device>>>,
+    /// Locked only to find or add a filesystem's direct or recursive worker.
+    devices: Mutex<HashMap<(Kind, DeviceId), Arc<Device>>>,
     listeners: Listeners,
 }
 
@@ -228,56 +240,24 @@ fn shared() -> &'static Shared {
 /// A filesystem mounted over a watched folder (or above it), or unmounted
 /// from under it, changes the directory its path names without an event
 /// `notify` reports (it drops `IN_UNMOUNT`). On every change to the mount
-/// points (the platform's mount-table watch), the folders at or under a
+/// points (the platform's mount-table watch), the directories at or under a
 /// mount point that came or went register again where their paths now lead
-/// ([`Shared::remounted`]); no other folder hears anything.
+/// ([`Shared::remounted`]); no other directory hears anything.
 #[cfg(target_os = "linux")]
 fn follow_mounts() {
-    use explorer_platform::files::drives::decode_mountinfo_field;
     use explorer_platform::files::linux_mount_watch::MountTableWatch;
-    // The last two projections: the watch projects a table and, if it
-    // changed, notifies at once, on one task.
-    let tables = Arc::new(Mutex::new((Vec::new(), Vec::new())));
-    let projected = tables.clone();
-    let mount_points = move |table: &str| -> Vec<PathBuf> {
-        let fields = table.lines().filter_map(|line| line.split(' ').nth(4));
-        let points: Vec<PathBuf> = fields
-            .map(|field| PathBuf::from(decode_mountinfo_field(field)))
-            .collect();
-        let mut tables = lock(&projected);
-        tables.0 = std::mem::replace(&mut tables.1, points.clone());
-        points
-    };
-    let notify = move || {
-        let (before, now) = lock(&tables).clone();
-        shared().remounted(changed_mount_points(&before, &now));
-    };
     crate::model::platform::spawn_detached(Box::pin(async move {
         let mountinfo = Path::new("/proc/self/mountinfo");
-        match MountTableWatch::spawn(mountinfo, mount_points, notify) {
+        match MountTableWatch::spawn_mount_points(mountinfo, |points| shared().remounted(points)) {
             Ok(_watch) => std::future::pending::<()>().await,
             Err(e) => log::warn!("mount-table watch did not start: {e}"),
         }
     }));
 }
 
-/// The mount points mounted or unmounted between two tables, counted, so a
-/// mount stacked on a mount point (or taken off it) changes that point.
-#[cfg(target_os = "linux")]
-fn changed_mount_points(before: &[PathBuf], now: &[PathBuf]) -> Vec<PathBuf> {
-    let mut count: HashMap<&PathBuf, i64> = HashMap::new();
-    before
-        .iter()
-        .for_each(|point| *count.entry(point).or_default() -= 1);
-    now.iter()
-        .for_each(|point| *count.entry(point).or_default() += 1);
-    let changed = count.into_iter().filter(|(_, n)| *n != 0);
-    changed.map(|(point, _)| point.clone()).collect()
-}
-
 impl Shared {
     /// Mount `points` came or went: every filesystem's worker moves the
-    /// folders it watches at or under one of them. Only Linux follows the
+    /// directories it watches at or under one of them. Only Linux follows the
     /// mount table (`follow_mounts`).
     #[cfg(target_os = "linux")]
     fn remounted(&self, points: Vec<PathBuf>) {
@@ -298,38 +278,31 @@ impl Shared {
         }
     }
 
-    /// The filesystem `id`'s registrations, made (with its worker) on first
-    /// use and kept until its worker finds it idle.
-    fn device(&self, id: DeviceId) -> Arc<Device> {
+    /// The filesystem `id`'s registrations for `kind`, made (with its worker)
+    /// on first use and kept until its worker finds it idle.
+    fn device(&self, kind: Kind, id: DeviceId) -> Arc<Device> {
         lock(&self.devices)
-            .entry(id)
-            .or_insert_with(|| Device::start(id, self.listeners.clone()))
+            .entry((kind, id))
+            .or_insert_with(|| Device::start(kind, id, self.listeners.clone()))
             .clone()
     }
 
     /// A listener on `path`'s shared watch, registering it natively if it
-    /// is the first. `None` when `path` is not a directory now, or the
-    /// platform refuses a repository.
+    /// is the first. `None` when `path` is not a directory now.
     fn watch(&self, kind: Kind, path: &Path) -> Option<(WatchGuard, Changes)> {
         let (path, id) = resolve(path)?;
         let (tx, rx) = unbounded();
-        let registered = self.attach(kind, path, id, std::slice::from_ref(&tx));
-        let listener = Listener(tx);
-        registered.then(|| (WatchGuard(Box::new(listener)), rx))
+        self.attach(kind, path, id, std::slice::from_ref(&tx));
+        Some((WatchGuard(Box::new(Listener(tx))), rx))
     }
 
     /// Adds `senders` to the shared watch of `path` on filesystem `id`,
-    /// registering it natively if it is the first; whether it registered
-    /// (the platform can refuse a repository).
-    fn attach(
-        &self,
-        kind: Kind,
-        path: PathBuf,
-        id: DeviceId,
-        senders: &[UnboundedSender<()>],
-    ) -> bool {
+    /// registering it natively if it is the first. A watch's demand outlives
+    /// a failed registration: the observation retries and reports the root
+    /// changed once it watches it (`Notice::Restored`).
+    fn attach(&self, kind: Kind, path: PathBuf, id: DeviceId, senders: &[UnboundedSender<()>]) {
         loop {
-            let device = self.device(id);
+            let device = self.device(kind, id);
             let mut native = lock(&device.native);
             // Its worker retired it, idle, since the lookup: look up anew.
             if native.retired {
@@ -340,37 +313,22 @@ impl Shared {
                 .entry((kind, id, path.clone()))
                 .or_default()
                 .extend(senders.iter().cloned());
-            return match kind {
-                // A folder's demand outlives a failed registration, as the
-                // WebView's browsing `observe` does: the observation retries and
-                // reports the folder changed once it watches it
-                // (`Notice::Restored`), so no read goes unheard.
-                Kind::Folder => {
-                    if native.watched.insert(path.clone()) {
-                        if let Err(e) = native.folders.add(&path, true) {
-                            log::debug!("watch on {} will retry: {e}", path.display());
-                        }
-                    }
-                    true
+            if native.watched.insert(path.clone()) {
+                if let Err(e) = native.observation.add(&path, true) {
+                    log::debug!("watch on {} will retry: {e}", path.display());
                 }
-                Kind::Repo if native.repos.contains_key(&path) => true,
-                Kind::Repo => {
-                    let (heard, key) = (self.listeners.clone(), (Kind::Repo, id, path.clone()));
-                    follow(&path, move || announce(&heard, key.clone()))
-                        .map(|stop| native.repos.insert(path, stop))
-                        .is_some()
-                }
-            };
+            }
+            return;
         }
     }
 
-    /// The listeners of folder `path`, which filesystem `old` no longer
-    /// watches (a mount came or went at or above it): registered again where
-    /// the path leads now, then told it changed. A folder that is gone is
-    /// only told: its view re-reads it and finds it missing.
-    fn rejoin(&self, path: PathBuf, senders: Vec<UnboundedSender<()>>) {
+    /// The listeners of `path`, which filesystem `old` no longer watches (a
+    /// mount came or went at or above it): registered again where the path
+    /// leads now, then told it changed. A directory that is gone is only
+    /// told: its view re-reads it and finds it missing.
+    fn rejoin(&self, kind: Kind, path: PathBuf, senders: Vec<UnboundedSender<()>>) {
         if let Some((path, id)) = resolve(&path) {
-            self.attach(Kind::Folder, path, id, &senders);
+            self.attach(kind, path, id, &senders);
         }
         for tx in &senders {
             let _ = tx.unbounded_send(());
@@ -381,13 +339,12 @@ impl Shared {
     }
 }
 
-/// One filesystem's native registrations: held while one is made (it may
-/// block), never by a native callback.
+/// One filesystem's native registrations for one [`Kind`]: held while one is
+/// made (it may block), never by a native callback.
 struct Native {
-    folders: Observation,
-    /// The folders `folders` watches for a listener.
+    observation: Observation,
+    /// The directories `observation` watches for a listener.
     watched: HashSet<PathBuf>,
-    repos: HashMap<PathBuf, StopOnDrop>,
     /// Out of the registry: it watched nothing and its worker ended.
     retired: bool,
 }
@@ -404,37 +361,38 @@ struct Device {
 }
 
 impl Device {
-    fn start(id: DeviceId, listeners: Listeners) -> Arc<Self> {
+    fn start(kind: Kind, id: DeviceId, listeners: Listeners) -> Arc<Self> {
         let (wake, woken) = std::sync::mpsc::channel();
         let (heard, waker) = (listeners.clone(), wake.clone());
-        let folder = move |path| (Kind::Folder, id, path);
-        let folders = Observation::new(
-            Mode::Direct,
-            Box::new(native_watcher),
-            Arc::new(move |notice| match notice {
-                Notice::Changed { path, .. } => announce(&heard, folder(path)),
-                // Watching stopped (the folder's identity changed, or the
-                // native watcher failed), or it resumed after such a gap.
-                Notice::Lost(roots)
-                | Notice::Restored {
-                    roots,
-                    refresh: true,
-                } => {
-                    for root in roots {
-                        announce(&heard, folder(root));
-                    }
+        let notify: Arc<dyn Fn(Notice) + Send + Sync> = Arc::new(move |notice| match notice {
+            Notice::Changed { path, .. } => match kind {
+                Kind::Folder => announce(&heard, (Kind::Folder, id, path)),
+                Kind::Repo => announce_repo(&heard, id, path),
+            },
+            // Watching stopped (the directory's identity changed, or the
+            // native watcher failed), or it resumed after such a gap.
+            Notice::Lost(roots)
+            | Notice::Restored {
+                roots,
+                refresh: true,
+            } => {
+                for root in roots {
+                    announce(&heard, (kind, id, root));
                 }
-                Notice::Wake => {
-                    let _ = waker.send(());
-                }
-                Notice::Invalidated(_) | Notice::Restored { .. } => {}
-            }),
-        );
+            }
+            Notice::Wake => {
+                let _ = waker.send(());
+            }
+            Notice::Invalidated(_) | Notice::Restored { .. } => {}
+        });
+        let observation = match kind {
+            Kind::Folder => Observation::new(Mode::Direct, Box::new(native_watcher), notify),
+            Kind::Repo => Observation::new_recursive_all(Box::new(native_watcher), notify),
+        };
         let device = Arc::new(Self {
             native: Mutex::new(Native {
-                folders,
+                observation,
                 watched: HashSet::new(),
-                repos: HashMap::new(),
                 retired: false,
             }),
             wake,
@@ -456,7 +414,7 @@ impl Device {
                         None => {}
                     }
                     while woken.try_recv().is_ok() {}
-                    match worker.settle(id, &listeners) {
+                    match worker.settle(kind, id, &listeners) {
                         ControlFlow::Continue(next) => due = next,
                         ControlFlow::Break(()) => return,
                     }
@@ -469,27 +427,31 @@ impl Device {
     }
 
     /// Drops the native registrations nobody listens to any more, and runs
-    /// the folder observation's due recovery; returns when more is due, or
-    /// breaks once the filesystem watches nothing, leaving the registry.
-    fn settle(&self, id: DeviceId, listeners: &Listeners) -> ControlFlow<(), Option<Instant>> {
+    /// the observation's due recovery; returns when more is due, or breaks
+    /// once the filesystem watches nothing, leaving the registry.
+    fn settle(
+        &self,
+        kind: Kind,
+        id: DeviceId,
+        listeners: &Listeners,
+    ) -> ControlFlow<(), Option<Instant>> {
         let mut native = lock(&self.native);
         let points = std::mem::take(&mut *lock(&self.remounted));
         let Native {
-            folders,
+            observation,
             watched,
-            repos,
             retired,
         } = &mut *native;
-        // A folder at or under a mount point that came or went names another
-        // directory now, maybe on another filesystem: it leaves this one, and
-        // its listeners register again where its path leads, off this lock
-        // (resolving the path can block on the new filesystem).
+        // A directory at or under a mount point that came or went names
+        // another directory now, maybe on another filesystem: it leaves this
+        // one, and its listeners register again where its path leads, off
+        // this lock (resolving the path can block on the new filesystem).
         for dir in watched.extract_if(|dir| points.iter().any(|point| dir.starts_with(point))) {
-            let _ = folders.remove(&dir);
-            let key = (Kind::Folder, id, dir.clone());
+            let _ = observation.remove(&dir);
+            let key = (kind, id, dir.clone());
             let senders = lock(listeners).remove(&key).unwrap_or_default();
             drop(crate::model::platform::spawn_blocking(move || {
-                shared().rejoin(dir, senders);
+                shared().rejoin(kind, dir, senders);
             }));
         }
         // This filesystem's listeners come only under `native`, so none
@@ -502,27 +464,34 @@ impl Device {
             });
             listeners.keys().cloned().collect()
         };
-        watched.retain(|dir| {
-            let keep = heard.contains(&(Kind::Folder, id, dir.clone()));
-            if !keep {
-                // Forgotten even when the unwatch fails: the observation
-                // then rebuilds without it.
-                let _ = folders.remove(dir);
+        let dropped: Vec<PathBuf> = watched
+            .extract_if(|dir| !heard.contains(&(kind, id, dir.clone())))
+            .collect();
+        if !dropped.is_empty() {
+            match kind {
+                Kind::Folder => {
+                    for dir in &dropped {
+                        // Forgotten even when the unwatch fails: the
+                        // observation then rebuilds without it.
+                        let _ = observation.remove(dir);
+                    }
+                }
+                Kind::Repo => {
+                    let _ = observation.remove_recursive_roots(&dropped);
+                }
             }
-            keep
-        });
-        repos.retain(|root, _| heard.contains(&(Kind::Repo, id, root.clone())));
-        if watched.is_empty() && repos.is_empty() {
+        }
+        if watched.is_empty() {
             // Lock order `native` then `devices`, never the reverse.
             *retired = true;
-            lock(&shared().devices).remove(&id);
+            lock(&shared().devices).remove(&(kind, id));
             return ControlFlow::Break(());
         }
         let now = Instant::now();
-        if folders.next_work_at(now).is_some_and(|at| at <= now) {
-            folders.maintain(now);
+        if observation.next_work_at(now).is_some_and(|at| at <= now) {
+            observation.maintain(now);
         }
-        ControlFlow::Continue(folders.next_work_at(Instant::now()))
+        ControlFlow::Continue(observation.next_work_at(Instant::now()))
     }
 }
 
@@ -538,369 +507,177 @@ impl Drop for Listener {
     }
 }
 
-/// How often a repository watch checks that its root is still the
-/// directory it registered on (one `stat`), in case a lost-root event
-/// never came.
-pub const ROOT_CHECK: std::time::Duration = std::time::Duration::from_millis(500);
+#[cfg(any(test, feature = "test-support"))]
+mod manual {
+    use super::*;
 
-/// What a repository watch's thread hears besides changes.
-enum Ctl {
-    /// The registry dropped it.
-    Stop,
-    /// The root (or an ancestor) was removed or renamed, seen by the
-    /// registration of this generation.
-    Lost(u64),
-    /// A directory appeared at the path.
-    Appeared(u64),
-}
+    type Watch = (PathBuf, UnboundedSender<()>);
 
-/// Stops a repository watch when dropped: nothing is reported from then
-/// on, and its thread drops the native watch.
-struct StopOnDrop(std::sync::mpsc::Sender<Ctl>, Stopped);
-
-type Stopped = std::sync::Arc<std::sync::atomic::AtomicBool>;
-
-impl Drop for StopOnDrop {
-    fn drop(&mut self) {
-        self.1.store(true, std::sync::atomic::Ordering::SeqCst);
-        let _ = self.0.send(Ctl::Stop);
+    /// Test watcher: changes are announced explicitly with [`ManualWatcher::changed`].
+    #[derive(Clone, Default)]
+    pub struct ManualWatcher {
+        inner: Arc<Mutex<Manual>>,
     }
-}
 
-/// Whether `event` removes or renames `root` or one of its ancestors
-/// (`git_watch::Target::lost_root`).
-pub fn lost_root(root: &Path, event: &notify::Event) -> bool {
-    (event.kind.is_remove()
-        || matches!(
-            event.kind,
-            notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
-        ))
-        && event.paths.iter().any(|path| root.starts_with(path))
-}
+    #[derive(Default)]
+    struct Manual {
+        watches: Vec<Watch>,
+        /// Folders whose registrations wait, and the gates they wait on.
+        stalled: Vec<(PathBuf, Vec<futures::channel::oneshot::Sender<()>>)>,
+        /// Folders the watcher refuses.
+        refused: Vec<PathBuf>,
+        /// Registrations asked for, per folder.
+        asked: std::collections::HashMap<PathBuf, usize>,
+        /// Folders whose next registration blocks the thread that runs it.
+        hang_next: Vec<PathBuf>,
+        /// What the blocked registrations wait on.
+        hung: Vec<std::sync::mpsc::Sender<()>>,
+    }
 
-/// One registration of a followed repository: its watcher (on the root and
-/// its parent), the identity it was made for and whether the root itself
-/// is watched.
-struct Registration {
-    _watcher: Option<notify::RecommendedWatcher>,
-    identity: Option<(u64, u64)>,
-    registered: bool,
-}
-
-/// Which directory a path names now ([`dir_identity`] in production).
-type Identify = fn(&Path) -> Option<(u64, u64)>;
-
-/// What every registration of one followed repository shares.
-struct Followed {
-    root: PathBuf,
-    report: Arc<dyn Fn() + Send + Sync>,
-    ctl: std::sync::mpsc::Sender<Ctl>,
-    stopped: Stopped,
-    identify: Identify,
-}
-
-fn register(f: &Followed, generation: u64) -> Registration {
-    use notify::Watcher as _;
-    let root = &f.root;
-    let identity = (f.identify)(root);
-    let (report, ctl, event_root, stopped) = (
-        f.report.clone(),
-        f.ctl.clone(),
-        root.clone(),
-        f.stopped.clone(),
-    );
-    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        let Ok(event) = res else { return };
-        if event.kind.is_access() || stopped.load(std::sync::atomic::Ordering::SeqCst) {
-            return;
+    impl ManualWatcher {
+        fn inner(&self) -> std::sync::MutexGuard<'_, Manual> {
+            self.inner.lock().unwrap_or_else(|e| e.into_inner())
         }
-        let paths = &event.paths;
-        if lost_root(&event_root, &event) {
-            let _ = ctl.send(Ctl::Lost(generation));
-            report();
-        } else if event.kind.is_create() && paths.contains(&event_root) {
-            let _ = ctl.send(Ctl::Appeared(generation));
-        } else if (paths.is_empty() || paths.iter().any(|p| p.starts_with(&event_root)))
-            && repo_change_is_relevant(&event_root, paths)
-        {
-            report();
+
+        /// Announces a change in `dir`; returns how many live watches heard it.
+        pub fn changed(&self, dir: &Path) -> usize {
+            let mut inner = self.inner();
+            inner.watches.retain(|(_, tx)| !tx.is_closed());
+            inner
+                .watches
+                .iter()
+                .filter(|(p, _)| p == dir)
+                .filter(|(_, tx)| tx.unbounded_send(()).is_ok())
+                .count()
         }
-    })
-    .ok();
-    // The parent first: a root that vanishes between the two registrations
-    // is then still heard coming back.
-    if let (Some(w), Some(parent)) = (watcher.as_mut(), root.parent()) {
-        let _ = w.watch(parent, notify::RecursiveMode::NonRecursive);
-    }
-    let registered = watcher
-        .as_mut()
-        .is_some_and(|w| w.watch(root, notify::RecursiveMode::Recursive).is_ok());
-    Registration {
-        _watcher: watcher,
-        identity,
-        registered,
-    }
-}
 
-/// Watches the repository at `root` recursively (and its parent, for the
-/// root's own removal or return) until the result drops, calling `report`
-/// for every relevant change. A native watch follows the directory it was
-/// registered on, not its path: when the root is renamed away or deleted
-/// and another directory takes its path, the old watch hears nothing more
-/// (the WebView's `git-cache-lifetime` "root replaced" case). So a remove
-/// or rename of the root (or an ancestor) is a lost root, as `git_watch`'s
-/// `lost_root` is, and the watch registers again on whatever directory then
-/// has the path, reporting a change each time. On ext4 `rm -rf d && mkdir
-/// d` reuses the inode, so identity alone cannot see it; the identity poll
-/// every [`ROOT_CHECK`] is only a backstop for events a backend drops.
-/// The recursive registration walks the tree on the watch's own thread.
-/// `None` when its thread does not start.
-fn follow(root: &Path, report: impl Fn() + Send + Sync + 'static) -> Option<StopOnDrop> {
-    follow_identified(root, dir_identity, report)
-}
+        /// How many watches on `dir` are still listened to (their receiver,
+        /// which the watching task owns, alive): teardown tests check that a closed window let go of its own.
+        pub fn live(&self, dir: &Path) -> usize {
+            let mut inner = self.inner();
+            inner.watches.retain(|(_, tx)| !tx.is_closed());
+            inner.watches.iter().filter(|(p, _)| p == dir).count()
+        }
 
-/// [`follow`] with the identity backstop's notion of "the same directory"
-/// injected (tests pin it to model a reused inode).
-fn follow_identified(
-    root: &Path,
-    identify: Identify,
-    report: impl Fn() + Send + Sync + 'static,
-) -> Option<StopOnDrop> {
-    let (ctl_tx, ctl_rx) = std::sync::mpsc::channel::<Ctl>();
-    let stopped = Stopped::default();
-    let guard = StopOnDrop(ctl_tx.clone(), stopped.clone());
-    let followed = Followed {
-        root: root.to_path_buf(),
-        report: Arc::new(report),
-        ctl: ctl_tx,
-        stopped,
-        identify,
-    };
-    std::thread::Builder::new()
-        .name("repo-watch".into())
-        .stack_size(256 * 1024)
-        .spawn(move || {
-            let mut generation = 1u64;
-            let f = followed;
-            let mut current = register(&f, generation);
-            loop {
-                loop {
-                    match ctl_rx.recv_timeout(ROOT_CHECK) {
-                        Ok(Ctl::Stop) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                            return
-                        }
-                        Ok(Ctl::Lost(g)) if g == generation => break,
-                        Ok(Ctl::Appeared(g)) if g == generation && !current.registered => break,
-                        Ok(_) => {}
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                            let now = (f.identify)(&f.root);
-                            if now != current.identity || (!current.registered && now.is_some()) {
-                                break;
-                            }
-                        }
-                    }
-                }
-                drop(current);
-                generation += 1;
-                current = register(&f, generation);
-                if current.registered && !f.stopped.load(std::sync::atomic::Ordering::SeqCst) {
-                    // The new directory's state was never observed.
-                    (f.report)();
-                }
+        /// Registrations of `dir` hang, as on a hung mount, until
+        /// [`ManualWatcher::release`]. One made on the calling thread
+        /// ([`DirWatcher::watch`]) would block it: that panics.
+        pub fn stall(&self, dir: &Path) {
+            self.inner().stalled.push((dir.to_path_buf(), Vec::new()));
+        }
+
+        /// How many registrations of `dir` were asked for
+        /// ([`DirWatcher::registration`], [`DirWatcher::repo_registration`]):
+        /// a watch set that churns asks again and again.
+        pub fn asked(&self, dir: &Path) -> usize {
+            self.inner().asked.get(dir).copied().unwrap_or(0)
+        }
+
+        /// The next registration of `dir` blocks the thread that runs it, as a
+        /// `stat` or an inotify add on a hard mount that never answers does,
+        /// until [`ManualWatcher::release`]; later ones run as usual (the mount
+        /// was replaced at that path).
+        pub fn hang(&self, dir: &Path) {
+            self.inner().hang_next.push(dir.to_path_buf());
+        }
+
+        /// Lets `dir`'s stalled registrations finish, and every hung one.
+        pub fn release(&self, dir: &Path) {
+            let gates: Vec<_> = {
+                let mut inner = self.inner();
+                inner.hung.clear();
+                let (released, kept) = std::mem::take(&mut inner.stalled)
+                    .into_iter()
+                    .partition::<Vec<_>, _>(|(p, _)| p == dir);
+                inner.stalled = kept;
+                released.into_iter().flat_map(|(_, gates)| gates).collect()
+            };
+            for gate in gates {
+                let _ = gate.send(());
             }
-        })
-        .ok()?;
-    Some(guard)
-}
+        }
 
-/// Which directory `path` names now: device and inode on Unix, creation
-/// time elsewhere; `None` when nothing is there.
-fn dir_identity(path: &Path) -> Option<(u64, u64)> {
-    let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_dir() {
-        return None;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        Some((meta.dev(), meta.ino()))
-    }
-    #[cfg(not(unix))]
-    {
-        let created = meta
-            .created()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .unwrap_or_default();
-        Some((created.as_secs(), u64::from(created.subsec_nanos())))
-    }
-}
-
-type Watch = (PathBuf, UnboundedSender<()>);
-
-/// Test watcher: changes are announced explicitly with [`ManualWatcher::changed`].
-#[derive(Clone, Default)]
-pub struct ManualWatcher {
-    inner: Arc<Mutex<Manual>>,
-}
-
-#[derive(Default)]
-struct Manual {
-    watches: Vec<Watch>,
-    /// Folders whose registrations wait, and the gates they wait on.
-    stalled: Vec<(PathBuf, Vec<futures::channel::oneshot::Sender<()>>)>,
-    /// Folders the watcher refuses.
-    refused: Vec<PathBuf>,
-    /// Registrations asked for, per folder.
-    asked: std::collections::HashMap<PathBuf, usize>,
-    /// Folders whose next registration blocks the thread that runs it.
-    hang_next: Vec<PathBuf>,
-    /// What the blocked registrations wait on.
-    hung: Vec<std::sync::mpsc::Sender<()>>,
-}
-
-impl ManualWatcher {
-    fn inner(&self) -> std::sync::MutexGuard<'_, Manual> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Announces a change in `dir`; returns how many live watches heard it.
-    pub fn changed(&self, dir: &Path) -> usize {
-        let mut inner = self.inner();
-        inner.watches.retain(|(_, tx)| !tx.is_closed());
-        inner
-            .watches
-            .iter()
-            .filter(|(p, _)| p == dir)
-            .filter(|(_, tx)| tx.unbounded_send(()).is_ok())
-            .count()
-    }
-
-    /// How many watches on `dir` are still listened to (their receiver,
-    /// which the watching task owns, alive): teardown tests check that a closed window let go of its own.
-    pub fn live(&self, dir: &Path) -> usize {
-        let mut inner = self.inner();
-        inner.watches.retain(|(_, tx)| !tx.is_closed());
-        inner.watches.iter().filter(|(p, _)| p == dir).count()
-    }
-
-    /// Registrations of `dir` hang, as on a hung mount, until
-    /// [`ManualWatcher::release`]. One made on the calling thread
-    /// ([`DirWatcher::watch`]) would block it: that panics.
-    pub fn stall(&self, dir: &Path) {
-        self.inner().stalled.push((dir.to_path_buf(), Vec::new()));
-    }
-
-    /// How many registrations of `dir` were asked for
-    /// ([`DirWatcher::registration`], [`DirWatcher::repo_registration`]):
-    /// a watch set that churns asks again and again.
-    pub fn asked(&self, dir: &Path) -> usize {
-        self.inner().asked.get(dir).copied().unwrap_or(0)
-    }
-
-    /// The next registration of `dir` blocks the thread that runs it, as a
-    /// `stat` or an inotify add on a hard mount that never answers does,
-    /// until [`ManualWatcher::release`]; later ones run as usual (the mount
-    /// was replaced at that path).
-    pub fn hang(&self, dir: &Path) {
-        self.inner().hang_next.push(dir.to_path_buf());
-    }
-
-    /// Lets `dir`'s stalled registrations finish, and every hung one.
-    pub fn release(&self, dir: &Path) {
-        let gates: Vec<_> = {
+        /// Whether registrations of `dir` fail (an exhausted inotify budget, a
+        /// folder the platform cannot watch).
+        pub fn refuse(&self, dir: &Path, refused: bool) {
             let mut inner = self.inner();
-            inner.hung.clear();
-            let (released, kept) = std::mem::take(&mut inner.stalled)
-                .into_iter()
-                .partition::<Vec<_>, _>(|(p, _)| p == dir);
-            inner.stalled = kept;
-            released.into_iter().flat_map(|(_, gates)| gates).collect()
-        };
-        for gate in gates {
-            let _ = gate.send(());
+            inner.refused.retain(|p| p != dir);
+            if refused {
+                inner.refused.push(dir.to_path_buf());
+            }
         }
-    }
 
-    /// Whether registrations of `dir` fail (an exhausted inotify budget, a
-    /// folder the platform cannot watch).
-    pub fn refuse(&self, dir: &Path, refused: bool) {
-        let mut inner = self.inner();
-        inner.refused.retain(|p| p != dir);
-        if refused {
-            inner.refused.push(dir.to_path_buf());
-        }
-    }
-}
-
-impl DirWatcher for ManualWatcher {
-    fn watch(&self, dir: &Path) -> Option<(WatchGuard, Changes)> {
-        let mut inner = self.inner();
-        assert!(
-            !inner.stalled.iter().any(|(p, _)| p == dir),
-            "a hung registration of {} would block the calling thread",
-            dir.display()
-        );
-        if inner.refused.iter().any(|p| p == dir) {
-            return None;
-        }
-        let (tx, rx) = unbounded();
-        inner.watches.push((dir.to_path_buf(), tx));
-        Some((WatchGuard(Box::new(())), rx))
-    }
-
-    fn registration(&self, dir: &Path) -> PendingWatch {
-        *self.inner().asked.entry(dir.to_path_buf()).or_default() += 1;
-        let gate = self.gate(dir);
-        let hung = {
+        /// The gate a registration of `dir` waits on while `dir` is stalled.
+        fn gate(&self, dir: &Path) -> Option<futures::channel::oneshot::Receiver<()>> {
             let mut inner = self.inner();
-            let at = inner.hang_next.iter().position(|p| p == dir);
-            at.map(|i| {
-                inner.hang_next.remove(i);
-                let (tx, rx) = std::sync::mpsc::channel::<()>();
-                inner.hung.push(tx);
-                rx
-            })
-        };
-        let (watcher, dir) = (self.clone(), dir.to_path_buf());
-        PendingWatch {
-            waits_on_test: hung.is_some(),
-            work: Box::new(move || {
-                if let Some(hung) = hung {
-                    let _ = hung.recv();
-                }
-                watcher.watch(&dir)
-            }),
-            gate,
+            inner
+                .stalled
+                .iter_mut()
+                .find(|(p, _)| p == dir)
+                .map(|(_, gates)| {
+                    let (tx, rx) = futures::channel::oneshot::channel();
+                    gates.push(tx);
+                    rx
+                })
         }
     }
 
-    /// Announced with `changed(root)`.
-    fn watch_repo(&self, root: &Path) -> Option<(WatchGuard, Changes)> {
-        self.watch(root)
-    }
+    impl DirWatcher for ManualWatcher {
+        fn watch(&self, dir: &Path) -> Option<(WatchGuard, Changes)> {
+            let mut inner = self.inner();
+            assert!(
+                !inner.stalled.iter().any(|(p, _)| p == dir),
+                "a hung registration of {} would block the calling thread",
+                dir.display()
+            );
+            if inner.refused.iter().any(|p| p == dir) {
+                return None;
+            }
+            let (tx, rx) = unbounded();
+            inner.watches.push((dir.to_path_buf(), tx));
+            Some((WatchGuard(Box::new(())), rx))
+        }
 
-    /// Stalls, refuses and counts like [`DirWatcher::registration`].
-    fn repo_registration(&self, root: &Path) -> PendingWatch {
-        self.registration(root)
+        fn registration(&self, dir: &Path) -> PendingWatch {
+            *self.inner().asked.entry(dir.to_path_buf()).or_default() += 1;
+            let gate = self.gate(dir);
+            let hung = {
+                let mut inner = self.inner();
+                let at = inner.hang_next.iter().position(|p| p == dir);
+                at.map(|i| {
+                    inner.hang_next.remove(i);
+                    let (tx, rx) = std::sync::mpsc::channel::<()>();
+                    inner.hung.push(tx);
+                    rx
+                })
+            };
+            let (watcher, dir) = (self.clone(), dir.to_path_buf());
+            PendingWatch {
+                waits_on_test: hung.is_some(),
+                work: Box::new(move || {
+                    if let Some(hung) = hung {
+                        let _ = hung.recv();
+                    }
+                    watcher.watch(&dir)
+                }),
+                gate,
+            }
+        }
+
+        /// Announced with `changed(root)`.
+        fn watch_repo(&self, root: &Path) -> Option<(WatchGuard, Changes)> {
+            self.watch(root)
+        }
+
+        /// Stalls, refuses and counts like [`DirWatcher::registration`].
+        fn repo_registration(&self, root: &Path) -> PendingWatch {
+            self.registration(root)
+        }
     }
 }
 
-impl ManualWatcher {
-    /// The gate a registration of `dir` waits on while `dir` is stalled.
-    fn gate(&self, dir: &Path) -> Option<futures::channel::oneshot::Receiver<()>> {
-        let mut inner = self.inner();
-        inner
-            .stalled
-            .iter_mut()
-            .find(|(p, _)| p == dir)
-            .map(|(_, gates)| {
-                let (tx, rx) = futures::channel::oneshot::channel();
-                gates.push(tx);
-                rx
-            })
-    }
-}
+#[cfg(any(test, feature = "test-support"))]
+pub use manual::ManualWatcher;
 
 #[cfg(test)]
 mod tests {
@@ -959,7 +736,7 @@ mod tests {
     #[test]
     fn a_registration_stuck_on_one_filesystem_holds_up_no_other() {
         let healthy = tempfile::tempdir().unwrap();
-        let stuck = super::shared().device(u64::MAX);
+        let stuck = super::shared().device(super::Kind::Folder, u64::MAX);
         let (held_tx, held_rx) = std::sync::mpsc::channel();
         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
         let holder = std::thread::spawn(move || {
@@ -1013,30 +790,16 @@ mod tests {
         let (dir, id) = super::resolve(&dir).unwrap();
         let (tx, _rx) = futures::channel::mpsc::unbounded();
         tx.close_channel();
-        super::shared().rejoin(dir.clone(), vec![tx]);
+        super::shared().rejoin(super::Kind::Folder, dir.clone(), vec![tx]);
         std::thread::sleep(Duration::from_millis(500));
         let left = super::shared()
             .devices
             .lock()
             .unwrap()
-            .get(&id)
+            .get(&(super::Kind::Folder, id))
             .map(|d| super::lock(&d.native).watched.len());
         let _ = std::process::Command::new("umount").arg(&dir).status();
         assert_eq!(left, None, "a closed view's folder is still registered");
-    }
-
-    /// Only mount points that came or went count, stacked ones by number,
-    /// and mountinfo's octal escapes name the real path.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn mount_points_that_came_or_went() {
-        let p = |s: &str| PathBuf::from(s);
-        let before = [p("/"), p("/mnt/a"), p("/mnt/a")];
-        let now = [p("/"), p("/mnt/a"), p("/media/b c")];
-        let mut changed = super::changed_mount_points(&before, &now);
-        changed.sort();
-        assert_eq!(changed, [p("/media/b c"), p("/mnt/a")]);
-        assert!(super::changed_mount_points(&before, &before).is_empty());
     }
 
     #[test]
@@ -1107,17 +870,7 @@ mod tests {
         std::fs::rename(&root, base.path().join("retired")).unwrap();
         std::fs::create_dir_all(root.join("src")).unwrap();
         // The replacement itself is reported once the new root is watched.
-        let deadline = Instant::now() + super::ROOT_CHECK * 4 + Duration::from_secs(2);
-        loop {
-            if let Ok(()) = rx.try_recv() {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "the replacement was not reported"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        reported(&mut rx, "the replacement");
         heard(&mut rx, &root.join("src"), "after replacement");
         heard(&mut rx, &root, "still observing");
         drop(guard);
@@ -1125,7 +878,7 @@ mod tests {
 
     /// Waits until `rx` hears anything (the replacement's own report).
     fn reported(rx: &mut super::Changes, what: &str) {
-        let deadline = Instant::now() + super::ROOT_CHECK * 4 + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(5);
         while rx.try_recv().is_err() {
             assert!(Instant::now() < deadline, "{what}: not reported");
             std::thread::sleep(Duration::from_millis(20));
@@ -1133,39 +886,13 @@ mod tests {
     }
 
     /// The review's case: on ext4 `rm -rf d && mkdir d` usually reuses the
-    /// inode, so only the removal event shows the watch was lost. Whether
-    /// the inode is reused here depends on what else the filesystem is
-    /// doing, so the next test pins the identity to make that case certain.
+    /// inode, so only the removal event shows the watch was lost.
     #[test]
     fn repo_watch_follows_a_deleted_and_recreated_root() {
         let base = tempfile::tempdir().unwrap();
         let root = base.path().join("repo");
         std::fs::create_dir_all(&root).unwrap();
         let (guard, mut rx) = NotifyWatcher.watch_repo(&root).expect("watch");
-        heard(&mut rx, &root, "before deletion");
-
-        std::fs::remove_dir_all(&root).unwrap();
-        std::fs::create_dir_all(&root).unwrap();
-        reported(&mut rx, "the deletion");
-        heard(&mut rx, &root, "after recreation");
-        heard(&mut rx, &root, "still observing");
-        drop(guard);
-    }
-
-    /// A replacement the identity poll cannot tell apart (a reused inode,
-    /// modelled by an identity that only says whether a directory is
-    /// there) is followed through the removal event alone.
-    #[test]
-    fn a_lost_root_is_followed_even_when_its_identity_is_unchanged() {
-        let base = tempfile::tempdir().unwrap();
-        let root = base.path().join("repo");
-        std::fs::create_dir_all(&root).unwrap();
-        let blind: super::Identify = |p| p.is_dir().then_some((0, 0));
-        let (tx, mut rx) = futures::channel::mpsc::unbounded();
-        let guard = super::follow_identified(&root, blind, move || {
-            let _ = tx.unbounded_send(());
-        })
-        .expect("watch");
         heard(&mut rx, &root, "before deletion");
 
         std::fs::remove_dir_all(&root).unwrap();
@@ -1207,41 +934,6 @@ mod tests {
         reported(&mut rx, "the rename");
         heard(&mut rx, &dir, "after replacement");
         drop(guard);
-    }
-
-    #[test]
-    fn only_removing_or_renaming_the_root_or_an_ancestor_loses_it() {
-        use notify::event::{CreateKind, ModifyKind, RemoveKind, RenameMode};
-        use notify::{Event, EventKind};
-        let root = PathBuf::from("/a/repo");
-        let ev = |kind, p: &str| Event::new(kind).add_path(PathBuf::from(p));
-        assert!(super::lost_root(
-            &root,
-            &ev(EventKind::Remove(RemoveKind::Folder), "/a/repo")
-        ));
-        assert!(super::lost_root(
-            &root,
-            &ev(EventKind::Remove(RemoveKind::Any), "/a")
-        ));
-        assert!(super::lost_root(
-            &root,
-            &ev(
-                EventKind::Modify(ModifyKind::Name(RenameMode::From)),
-                "/a/repo"
-            )
-        ));
-        assert!(!super::lost_root(
-            &root,
-            &ev(EventKind::Remove(RemoveKind::File), "/a/repo/f")
-        ));
-        assert!(!super::lost_root(
-            &root,
-            &ev(EventKind::Remove(RemoveKind::Folder), "/a/other")
-        ));
-        assert!(!super::lost_root(
-            &root,
-            &ev(EventKind::Create(CreateKind::Folder), "/a/repo")
-        ));
     }
 
     #[test]

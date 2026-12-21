@@ -659,121 +659,22 @@ mod limits {
         Ok(())
     }
 
-    /// The child's Job object: a memory and CPU-time limit, death without
-    /// an error dialog on an unhandled exception, and death when this
-    /// handle closes (the parent dropped it, or exited).
-    ///
-    /// `explorer_platform::process_ext`'s owned job does the same suspended
-    /// start, but it is private to that crate and sets no memory or CPU
-    /// limit.
+    /// The child's Job object, delegated to `explorer_platform::process_ext::windows_job`.
     #[cfg(windows)]
-    pub struct Job(windows_sys::Win32::Foundation::HANDLE);
-
-    // SAFETY: a Job handle may be used and closed from any thread.
-    #[cfg(windows)]
-    unsafe impl Send for Job {}
+    pub struct Job(explorer_platform::process_ext::windows_job::Job);
 
     #[cfg(windows)]
     impl Job {
-        /// Puts the suspended `child` in a new job with the limits, then
-        /// resumes it: it never runs outside the job.
         pub fn confine(child: &mut std::process::Child) -> std::io::Result<Self> {
             use super::{CPU_SECONDS, MEMORY_LIMIT};
-            use std::os::windows::io::AsRawHandle as _;
-            use windows_sys::Win32::System::JobObjects::{
-                AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-                SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-                JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-                JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOB_OBJECT_LIMIT_PROCESS_TIME,
-            };
-            // SAFETY: plain Win32 calls on a zeroed, correctly sized struct;
-            // the handle is owned by the returned value and closed on drop.
-            unsafe {
-                let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-                if handle.is_null() {
-                    return Err(std::io::Error::last_os_error());
-                }
-                let job = Self(handle);
-                let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY
-                    | JOB_OBJECT_LIMIT_PROCESS_TIME
-                    | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION
-                    | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-                // In 100 ns units.
-                info.BasicLimitInformation.PerProcessUserTimeLimit =
-                    CPU_SECONDS as i64 * 10_000_000;
-                info.ProcessMemoryLimit = MEMORY_LIMIT as usize;
-                let set = SetInformationJobObject(
-                    job.0,
-                    JobObjectExtendedLimitInformation,
-                    &info as *const _ as *const core::ffi::c_void,
-                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-                );
-                if set == 0 || AssignProcessToJobObject(job.0, child.as_raw_handle() as _) == 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                resume(child.id())?;
-                Ok(job)
-            }
-        }
-    }
-
-    /// Resumes process `pid`'s one (suspended, primary) thread.
-    #[cfg(windows)]
-    fn resume(pid: u32) -> std::io::Result<()> {
-        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-            CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
-        };
-        use windows_sys::Win32::System::Threading::{
-            OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
-        };
-        // SAFETY: the snapshot enumerates thread metadata; every handle
-        // opened here is closed here.
-        unsafe {
-            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-            if snapshot == INVALID_HANDLE_VALUE {
-                return Err(std::io::Error::last_os_error());
-            }
-            let mut entry: THREADENTRY32 = std::mem::zeroed();
-            entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
-            // Every thread the snapshot lists for the child, not only the
-            // first found; any failure is reported.
-            let mut resumed_any = false;
-            let mut failed = None;
-            let mut found = Thread32First(snapshot, &mut entry) != 0;
-            while found {
-                if entry.th32OwnerProcessID == pid {
-                    let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
-                    if thread.is_null() {
-                        failed.get_or_insert_with(std::io::Error::last_os_error);
-                    } else {
-                        let resumed = ResumeThread(thread);
-                        if resumed == u32::MAX {
-                            failed.get_or_insert_with(std::io::Error::last_os_error);
-                        } else {
-                            resumed_any = true;
-                        }
-                        CloseHandle(thread);
-                    }
-                }
-                found = Thread32Next(snapshot, &mut entry) != 0;
-            }
-            let result = match failed {
-                Some(error) => Err(error),
-                None if resumed_any => Ok(()),
-                None => Err(std::io::Error::other("its suspended thread is gone")),
-            };
-            CloseHandle(snapshot);
-            result
-        }
-    }
-
-    #[cfg(windows)]
-    impl Drop for Job {
-        fn drop(&mut self) {
-            // SAFETY: the handle is ours and closed once.
-            unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+            use explorer_platform::process_ext::windows_job::{Job as PlatformJob, JobLimits};
+            let job = PlatformJob::with_limits(JobLimits {
+                memory_bytes: Some(MEMORY_LIMIT as usize),
+                cpu_seconds: Some(CPU_SECONDS),
+                die_on_unhandled_exception: true,
+            })?;
+            job.attach_and_resume(child)?;
+            Ok(Self(job))
         }
     }
 }

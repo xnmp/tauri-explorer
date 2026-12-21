@@ -59,15 +59,23 @@ struct Source {
     // entry in its own parent, not at its target.
     spelled: Spelled,
     mode: Mode,
+    content_edits: bool,
     notify: Notify,
 }
 impl Source {
-    fn new(roots: HashSet<PathBuf>, spelled: Spelled, mode: Mode, notify: Notify) -> Arc<Self> {
+    fn new(
+        roots: HashSet<PathBuf>,
+        spelled: Spelled,
+        mode: Mode,
+        content_edits: bool,
+        notify: Notify,
+    ) -> Arc<Self> {
         Arc::new(Self {
             state: AtomicU8::new(0),
             roots: RwLock::new(roots),
             spelled,
             mode,
+            content_edits,
             notify,
         })
     }
@@ -192,7 +200,7 @@ impl Source {
             self.fault();
             return;
         }
-        if self.mode == Mode::Recursive && !names && !registration_change {
+        if self.mode == Mode::Recursive && !self.content_edits && !names && !registration_change {
             return;
         }
         for path in &event.paths {
@@ -355,11 +363,22 @@ fn spelled(mode: Mode, spelled: Spelled, notify: Notify) -> Notify {
     })
 }
 
+fn covers(
+    physical: &HashMap<PathBuf, RecursiveMode>,
+    path: &Path,
+    mode: RecursiveMode,
+) -> bool {
+    physical
+        .get(path)
+        .is_some_and(|&current| current == RecursiveMode::Recursive || current == mode)
+}
+
 /// Native registration keyed by [`Spelling::key`]: `desired`, `physical`,
 /// `covered`, `missing` and the source's roots hold keys, and every notice
 /// names the requested spellings.
 pub struct Observation {
     mode: Mode,
+    content_edits: bool,
     factory: Factory,
     /// Translates key notices into spellings.
     notify: Notify,
@@ -367,7 +386,7 @@ pub struct Observation {
     source: Arc<Source>,
     watcher: Option<Box<dyn Watcher + Send>>,
     desired: HashSet<PathBuf>,
-    physical: HashSet<PathBuf>,
+    physical: HashMap<PathBuf, RecursiveMode>,
     covered: HashSet<PathBuf>,
     missing: HashMap<PathBuf, Retry>,
     rebuild_retry: Option<Retry>,
@@ -388,17 +407,33 @@ impl Observation {
         }
     }
     pub fn new(mode: Mode, factory: Factory, notify: Notify) -> Self {
+        Self::with_options(mode, false, factory, notify)
+    }
+    /// Recursive observation that keeps content/metadata edits (not only
+    /// directory-entry name changes) and watches each root's parent so a root
+    /// removal or rename faults and recovers the watch.
+    pub fn new_recursive_all(factory: Factory, notify: Notify) -> Self {
+        Self::with_options(Mode::Recursive, true, factory, notify)
+    }
+    fn with_options(mode: Mode, content_edits: bool, factory: Factory, notify: Notify) -> Self {
         let spellings = Spelled::default();
         let notify = spelled(mode, spellings.clone(), notify);
         Self {
             mode,
+            content_edits,
             factory,
-            source: Source::new(HashSet::new(), spellings.clone(), mode, notify.clone()),
+            source: Source::new(
+                HashSet::new(),
+                spellings.clone(),
+                mode,
+                content_edits,
+                notify.clone(),
+            ),
             notify,
             spelled: spellings,
             watcher: None,
             desired: HashSet::new(),
-            physical: HashSet::new(),
+            physical: HashMap::new(),
             covered: HashSet::new(),
             missing: HashMap::new(),
             rebuild_retry: None,
@@ -505,38 +540,37 @@ impl Observation {
         result
     }
     fn required(&self, root: &Path) -> Vec<(PathBuf, RecursiveMode)> {
-        match self.mode {
-            Mode::Direct => {
-                // The root's parent and each spelling's (a symlink's own).
-                let spelled = self.spelled.read().unwrap();
-                let entries = spelled
-                    .values()
-                    .filter(|spelled| spelled.key == root)
-                    .map(|spelled| spelled.entry.as_path());
-                let mut paths: Vec<PathBuf> = Vec::new();
-                for parent in std::iter::once(root)
-                    .chain(entries)
-                    .filter_map(Path::parent)
-                {
-                    if !parent.as_os_str().is_empty() && !paths.iter().any(|path| path == parent) {
-                        paths.push(parent.to_path_buf());
-                    }
-                }
-                paths.push(root.to_path_buf());
-                paths
-                    .into_iter()
-                    .map(|path| (path, RecursiveMode::NonRecursive))
-                    .collect()
-            }
-            Mode::Recursive => vec![(root.to_path_buf(), RecursiveMode::Recursive)],
+        if self.mode == Mode::Recursive && !self.content_edits {
+            return vec![(root.to_path_buf(), RecursiveMode::Recursive)];
         }
+        // The root's parent and each spelling's (a symlink's own).
+        let spelled = self.spelled.read().unwrap();
+        let entries = spelled
+            .values()
+            .filter(|spelled| spelled.key == root)
+            .map(|spelled| spelled.entry.as_path());
+        let mut paths: Vec<(PathBuf, RecursiveMode)> = Vec::new();
+        for parent in std::iter::once(root)
+            .chain(entries)
+            .filter_map(Path::parent)
+        {
+            if !parent.as_os_str().is_empty() && !paths.iter().any(|(path, _)| path == parent) {
+                paths.push((parent.to_path_buf(), RecursiveMode::NonRecursive));
+            }
+        }
+        let root_mode = match self.mode {
+            Mode::Direct => RecursiveMode::NonRecursive,
+            Mode::Recursive => RecursiveMode::Recursive,
+        };
+        paths.push((root.to_path_buf(), root_mode));
+        paths
     }
     fn install(&mut self, path: &Path, now: Instant, refresh: bool) -> notify::Result<()> {
         if !self.admitted(path) {
             return Err(unavailable(path));
         }
         for (physical, mode) in self.required(path) {
-            if self.physical.contains(&physical) {
+            if covers(&self.physical, &physical, mode) {
                 continue;
             }
             let result = self.watcher.as_mut().unwrap().watch(&physical, mode);
@@ -554,7 +588,7 @@ impl Observation {
                 (self.notify)(Notice::Wake);
                 return Err(error);
             }
-            self.physical.insert(physical);
+            self.physical.insert(physical, mode);
         }
         if self.source.faulted() {
             return Err(unavailable(path));
@@ -618,7 +652,12 @@ impl Observation {
             .flat_map(|root| self.required(root))
             .map(|(path, _)| path)
             .collect();
-        let obsolete: Vec<PathBuf> = self.physical.difference(&needed).cloned().collect();
+        let obsolete: Vec<PathBuf> = self
+            .physical
+            .keys()
+            .filter(|path| !needed.contains(*path))
+            .cloned()
+            .collect();
         for path in obsolete {
             match self.watcher.as_mut().unwrap().unwatch(&path) {
                 Ok(()) => {
@@ -715,6 +754,7 @@ impl Observation {
                 self.desired.clone(),
                 self.spelled.clone(),
                 self.mode,
+                self.content_edits,
                 self.notify.clone(),
             );
             log::debug!(target: "tauri_explorer_lib::native_watch_diagnostics",
@@ -730,7 +770,7 @@ impl Observation {
                     return Err(error);
                 }
             };
-            let mut physical = HashSet::new();
+            let mut physical = HashMap::new();
             let mut covered = HashSet::new();
             let mut missing = excluded.clone();
             let mut roots: Vec<_> = self
@@ -755,7 +795,7 @@ impl Observation {
                 }
                 let mut complete = true;
                 for (path, mode) in self.required(root) {
-                    if physical.contains(&path) {
+                    if covers(&physical, &path, mode) {
                         continue;
                     }
                     let result = watcher.watch(&path, mode);
@@ -776,7 +816,7 @@ impl Observation {
                         complete = false;
                         break;
                     }
-                    physical.insert(path);
+                    physical.insert(path, mode);
                 }
                 if partial.is_some() {
                     break;

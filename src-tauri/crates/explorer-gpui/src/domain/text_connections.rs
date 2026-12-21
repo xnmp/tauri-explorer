@@ -5,10 +5,11 @@
 //! validates every save; [`validate`] runs the WebView's own checks first,
 //! so a bad field is named before anything is sent. Pure.
 
+use explorer_platform::ai::domain as ai;
 use serde_json::{json, Value};
 
-pub const MAX_PROFILES: usize = 32;
-pub const DEFAULT_TIMEOUT_MS: u64 = 45_000;
+pub use explorer_platform::ai::domain::MAX_PROFILES;
+pub const DEFAULT_TIMEOUT_MS: u64 = ai::MAX_TIMEOUT_MS;
 pub const HELP: &str =
     "One global text connection for plugin language features. Image connections are configured separately.";
 pub const CHECK_HELP: &str = "Save edits before checking or testing. Check connection performs local checks only. Test generation sends a minimal request to the saved provider and may incur a charge.";
@@ -92,67 +93,25 @@ impl Source {
     }
 }
 
-fn bounded(value: &str, max: usize) -> bool {
-    !value.trim().is_empty() && value.chars().count() <= max && !value.chars().any(char::is_control)
-}
-
-fn ident(value: &str, max: usize) -> bool {
-    (1..=max).contains(&value.len())
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-}
-
-/// `new URL(baseUrl)` as the WebView checks it: HTTPS without
-/// credentials, query or fragment; HTTP only to a local host or with
-/// explicit permission.
-fn api_root_ok(base: &str, allow_http: bool) -> bool {
-    if base.len() > 2048 || base.contains(['?', '#']) || base.chars().any(char::is_whitespace) {
-        return false;
-    }
-    let Some((scheme, rest)) = base.split_once("://") else {
-        return false;
-    };
-    let authority = rest.split('/').next().unwrap_or("");
-    if authority.is_empty() || authority.contains('@') {
-        return false;
-    }
-    let host = if authority.starts_with('[') {
-        authority
-            .split_once(']')
-            .map_or(authority, |(h, _)| h)
-            .to_string()
-            + "]"
-    } else {
-        authority.split(':').next().unwrap_or("").to_string()
-    };
-    match scheme.to_ascii_lowercase().as_str() {
-        "https" => true,
-        "http" => allow_http || matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]"),
-        _ => false,
-    }
-}
-
 fn validate_profile(v: &Value) -> Vec<&'static str> {
     let mut errors = Vec::new();
     let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    if !ident(&s("id"), 128) {
+    if !ai::valid_id(&s("id")) {
         errors.push("Profile ID must be between 1 and 128 ASCII letters, digits, dots, underscores or hyphens.");
     }
-    if !bounded(&s("name"), 256) {
+    if !ai::valid_label(&s("name")) {
         errors.push("Name must be between 1 and 256 characters without control characters.");
     }
-    if !bounded(&s("model"), 256) {
+    if !ai::valid_label(&s("model")) {
         errors.push("Enter a model ID of up to 256 characters without control characters.");
     }
     let timeout = v.get("timeoutMs").and_then(Value::as_u64);
-    if !timeout.is_some_and(|t| (1000..=45_000).contains(&t)) {
+    if !timeout.is_some_and(ai::valid_timeout_ms) {
         errors.push("Timeout must be between 1 and 45 seconds.");
     }
     let http = Transport::parse(&s("transport")).is_some_and(Transport::is_http);
     if !http {
-        let path = s("executablePath");
-        if path.len() > 4096 || path.chars().any(char::is_control) {
+        if !ai::valid_executable_path(&s("executablePath")) {
             errors.push("Executable path must be at most 4096 bytes without control characters.");
         }
         return errors;
@@ -161,7 +120,7 @@ fn validate_profile(v: &Value) -> Vec<&'static str> {
         .get("allowInsecureHttp")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    if !api_root_ok(&s("baseUrl"), allow_http) {
+    if ai::api_root(&s("baseUrl"), allow_http).is_err() {
         errors.push("Enter an HTTPS API root without credentials, query or fragment; HTTP requires a local endpoint or explicit permission.");
     }
     let credential = v.get("credential");
@@ -173,19 +132,10 @@ fn validate_profile(v: &Value) -> Vec<&'static str> {
             .to_string()
     };
     match field("kind").as_str() {
-        "environment" => {
-            let name = field("name");
-            let ok = name.len() <= 128
-                && name
-                    .chars()
-                    .next()
-                    .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-            if !ok {
-                errors.push("Enter an environment variable name, such as DEEPSEEK_API_KEY.");
-            }
+        "environment" if !ai::valid_env_var(&field("name")) => {
+            errors.push("Enter an environment variable name, such as DEEPSEEK_API_KEY.");
         }
-        "secret" if !ident(&field("id"), 128) => {
+        "secret" if !ai::valid_id(&field("id")) => {
             errors.push("The saved credential reference is invalid.");
         }
         _ => {}
@@ -609,7 +559,7 @@ mod tests {
             ("example.com", false, false),
             ("", false, false),
         ] {
-            assert_eq!(api_root_ok(url, allow), ok, "{url} allow={allow}");
+            assert_eq!(ai::api_root(url, allow).is_ok(), ok, "{url} allow={allow}");
         }
         let mut d = config();
         d.edit("ds", Edit::Source(Source::Environment));

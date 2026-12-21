@@ -21,6 +21,24 @@ impl JobState {
             Self::Completed | Self::Error | Self::Cancelled | Self::Discarded
         )
     }
+
+    /// The row's state text (`jobStateLabel`).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Accepting => "Preparing",
+            Self::Running => "Generating",
+            Self::Recovering | Self::NeedsAttention => "Recovering original operation",
+            Self::Completed => "Complete",
+            Self::Error => "Failed",
+            Self::Cancelled => "Cancelled",
+            Self::Discarded => "Discarded",
+        }
+    }
+
+    /// Whether Cancel is offered (`accepting`, `running`, `recovering`).
+    pub fn cancellable(self) -> bool {
+        matches!(self, Self::Accepting | Self::Running | Self::Recovering)
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -112,6 +130,31 @@ impl JobCost {
             && !self.source.is_empty()
             && self.source.chars().count() <= 64
             && !self.source.chars().any(char::is_control)
+    }
+
+    /// Exact decimal display ("US$0.08", "≈<US$0.01"); empty if invalid or
+    /// wider than 12 whole digits.
+    pub fn format(&self) -> String {
+        if !self.valid() {
+            return String::new();
+        }
+        let (whole, fraction) = self.amount.split_once('.').unwrap_or((&self.amount, ""));
+        if whole.len() > 12 {
+            return String::new();
+        }
+        let micros: u128 = whole.parse::<u128>().unwrap_or(0) * 1_000_000
+            + format!("{fraction:0<6}").parse::<u128>().unwrap_or(0);
+        let prefix = if self.estimated { "≈" } else { "" };
+        let symbol = if self.currency == "USD" {
+            "US$".to_string()
+        } else {
+            format!("{} ", self.currency)
+        };
+        if self.currency == "USD" && micros > 0 && micros < 10_000 {
+            return format!("{prefix}<{symbol}0.01");
+        }
+        let cents = (micros + 5_000) / 10_000;
+        format!("{prefix}{symbol}{}.{:02}", cents / 100, cents % 100)
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

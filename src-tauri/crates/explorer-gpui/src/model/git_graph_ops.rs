@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use explorer_platform::git_graph_ops::{self as ops, ResetMode};
+use explorer_platform::git_graph_ops as ops;
 pub use explorer_platform::git_graph_ops::{GitUndoAction, HeadMoveOperation};
 
 /// One graph mutation.
@@ -48,30 +48,7 @@ pub enum GraphOp {
     Undo(GitUndoAction),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reset {
-    Soft,
-    Mixed,
-    Hard,
-}
-
-impl Reset {
-    pub fn label(self) -> &'static str {
-        match self {
-            Reset::Soft => "soft",
-            Reset::Mixed => "mixed",
-            Reset::Hard => "hard",
-        }
-    }
-
-    fn mode(self) -> ResetMode {
-        match self {
-            Reset::Soft => ResetMode::Soft,
-            Reset::Mixed => ResetMode::Mixed,
-            Reset::Hard => ResetMode::Hard,
-        }
-    }
-}
+pub use explorer_platform::git_graph_ops::ResetMode as Reset;
 
 impl GraphOp {
     /// The toast on success: `"{label} done"` (the WebView's `run(label)`).
@@ -116,7 +93,7 @@ pub fn run(root: &str, op: &GraphOp) -> Result<Option<GitUndoAction>, String> {
         GraphOp::Revert(oid) => ops::revert(root, oid).map(|()| None),
         GraphOp::Merge(target) => ops::merge(root, target),
         GraphOp::Rebase(oid) => ops::rebase(root, oid).map(|()| None),
-        GraphOp::Reset { oid, mode } => ops::reset(root, oid, mode.mode()).map(|()| None),
+        GraphOp::Reset { oid, mode } => ops::reset(root, oid, *mode).map(|()| None),
         GraphOp::StashApply(s) => ops::stash_apply(root, s).map(|()| None),
         GraphOp::StashPop(s) => ops::stash_pop(root, s).map(|()| None),
         GraphOp::DeleteBranch { name, force } => ops::delete_branch(root, name, *force).map(Some),
@@ -135,26 +112,16 @@ pub fn behind_upstream(root: &str, branch: &str) -> Option<usize> {
 
 /// Outcome of F5 local-branch sync (`explorer_platform::git_actions::git_sync_local_branches`,
 /// #432, #1590).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SyncOutcome {
-    pub fast_forwarded: Vec<String>,
-    pub diverged: Vec<String>,
-    pub skipped: Vec<String>,
-}
+pub use explorer_platform::git_actions::SyncLocalBranchesResult as SyncOutcome;
 
 /// Blocking: fast-forwards every local branch strictly behind its upstream
 /// without moving any branch checked out, rebased, or bisected in any
 /// worktree (#1590). Delegates directly to `explorer_platform::git_actions`.
 pub fn sync_local_branches(root: &str) -> Result<SyncOutcome, String> {
-    let res = futures::executor::block_on(crate::model::platform::spawn(
+    futures::executor::block_on(crate::model::platform::spawn(
         explorer_platform::git_actions::git_sync_local_branches(root.to_string()),
     ))
-    .map_err(|e| e.to_string())?;
-    Ok(SyncOutcome {
-        fast_forwarded: res.fast_forwarded,
-        diverged: res.diverged,
-        skipped: res.skipped,
-    })
+    .map_err(|e| e.to_string())
 }
 
 /// Blocking: stages repo-relative paths from the inline commit panel (#466).

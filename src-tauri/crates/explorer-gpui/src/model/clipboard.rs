@@ -48,34 +48,24 @@ fn entry(path: &str) -> serde_json::Value {
     serde_json::json!({ "path": path, "name": paths::basename(path) })
 }
 
-/// The worker's snapshot, read through its serialized form: the type keeps
-/// its fields private to the platform crate and serializes exactly what the
-/// WebView receives (`NativeClipboardSnapshot`).
-fn parse(snapshot: impl serde::Serialize) -> Result<Snapshot, String> {
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Wire {
-        revision: u64,
-        entries: Option<Vec<serde_json::Value>>,
-        paths: Vec<String>,
-        operation: Option<String>,
-        mirror_error: Option<String>,
+fn from_platform(snapshot: explorer_platform::clipboard::FileClipboardSnapshot) -> Snapshot {
+    let entries = snapshot.entries().map(|entries| {
+        entries
+            .iter()
+            .filter_map(|e| e.get("path")?.as_str().map(str::to_string))
+            .collect()
+    });
+    let operation = snapshot.operation().map(|op| match op {
+        explorer_platform::clipboard::ClipboardOperation::Copy => Op::Copy,
+        explorer_platform::clipboard::ClipboardOperation::Cut => Op::Cut,
+    });
+    Snapshot {
+        revision: snapshot.revision(),
+        entries,
+        paths: snapshot.paths().to_vec(),
+        operation,
+        mirror_error: snapshot.mirror_error().map(str::to_string),
     }
-    let wire: Wire = serde_json::to_value(snapshot)
-        .and_then(serde_json::from_value)
-        .map_err(|e| e.to_string())?;
-    Ok(Snapshot {
-        revision: wire.revision,
-        entries: wire.entries.map(|entries| {
-            entries
-                .iter()
-                .filter_map(|e| e.get("path")?.as_str().map(str::to_string))
-                .collect()
-        }),
-        paths: wire.paths,
-        operation: wire.operation.as_deref().and_then(Op::parse),
-        mirror_error: wire.mirror_error,
-    })
 }
 
 /// The platform worker, run on the platform runtime.
@@ -95,12 +85,12 @@ impl OsClipboard for Platform {
         // Every window of this process shares one state, so the worker's
         // "clipboard changed" notification has nobody else to tell.
         let job = run(clipboard_publish(entries, op.as_str().into(), |_| {}));
-        Box::pin(async move { parse(job.await?) })
+        Box::pin(async move { Ok(from_platform(job.await?)) })
     }
 
     fn snapshot(&self) -> ClipFuture<Snapshot> {
         let job = run(explorer_platform::clipboard::clipboard_snapshot());
-        Box::pin(async move { parse(job.await?) })
+        Box::pin(async move { Ok(from_platform(job.await?)) })
     }
 
     fn compare_and_clear(&self, revision: u64) -> ClipFuture<bool> {
@@ -125,7 +115,7 @@ impl OsClipboard for Platform {
             old,
             entry(&new),
         ));
-        Box::pin(async move { job.await?.map(parse).transpose() })
+        Box::pin(async move { Ok(job.await?.map(from_platform)) })
     }
 
     fn has_image(&self) -> ClipFuture<bool> {
@@ -405,35 +395,6 @@ fn ready<T: Send + 'static>(value: Result<T, String>) -> ClipFuture<T> {
 mod tests {
     use super::*;
     use futures::executor::block_on;
-
-    #[test]
-    fn the_platform_snapshot_reads_through_its_serialized_form() {
-        let json = serde_json::json!({
-            "revision": 7,
-            "entries": [{ "path": "/a/b", "name": "b" }],
-            "paths": ["/a/b"],
-            "operation": "cut",
-            "mirrorError": null,
-        });
-        assert_eq!(
-            parse(json).unwrap(),
-            Snapshot {
-                revision: 7,
-                entries: Some(vec!["/a/b".into()]),
-                paths: vec!["/a/b".into()],
-                operation: Some(Op::Cut),
-                mirror_error: None,
-            }
-        );
-        let external = serde_json::json!({
-            "revision": 8, "entries": null, "paths": ["/x"],
-            "operation": null, "mirrorError": "wl-copy failed",
-        });
-        let s = parse(external).unwrap();
-        assert_eq!((s.entries, s.operation), (None, None));
-        assert_eq!(s.mirror_error.as_deref(), Some("wl-copy failed"));
-        assert!(parse(serde_json::json!({ "revision": "x" })).is_err());
-    }
 
     /// The double keeps the worker's lease rules: one paste per Cut, and a
     /// released Cut can be claimed again.

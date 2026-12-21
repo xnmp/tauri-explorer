@@ -529,8 +529,15 @@ pub async fn spawn(
     ))
     .await
     .map_err(|e| e.to_string())?;
-    let wire = serde_json::to_value(&info).unwrap_or_default();
-    Ok(ShellProfile::from_spawn_info(&wire))
+    let kind = match info.shell_kind.as_str() {
+        "cmd" => crate::domain::terminal_shell::ShellKind::Cmd,
+        "powershell" => crate::domain::terminal_shell::ShellKind::PowerShell,
+        _ => crate::domain::terminal_shell::ShellKind::Posix,
+    };
+    Ok(ShellProfile {
+        kind,
+        wsl_distro: info.wsl_distro,
+    })
 }
 
 #[cfg(test)]

@@ -200,14 +200,32 @@ pub struct Check {
     pub error: Option<ServiceError>,
 }
 
+pub const MAX_PROFILES: usize = 32;
+pub const MIN_TIMEOUT_MS: u64 = 1_000;
+pub const MAX_TIMEOUT_MS: u64 = 45_000;
+
 pub fn valid_id(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
         && s.bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
-fn valid_label(s: &str) -> bool {
+pub fn valid_label(s: &str) -> bool {
     !s.trim().is_empty() && s.chars().count() <= 256 && !s.chars().any(char::is_control)
+}
+pub fn valid_timeout_ms(timeout_ms: u64) -> bool {
+    (MIN_TIMEOUT_MS..=MAX_TIMEOUT_MS).contains(&timeout_ms)
+}
+pub fn valid_executable_path(path: &str) -> bool {
+    path.len() <= 4096 && !path.chars().any(char::is_control)
+}
+pub fn valid_env_var(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name
+            .bytes()
+            .enumerate()
+            .all(|(i, c)| c == b'_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()))
 }
 pub fn validate_request(request: &Request) -> Result<()> {
     if !valid_id(&request.request_id) {
@@ -273,7 +291,7 @@ pub fn validate_configuration(config: &mut Configuration) -> Result<()> {
             "Configuration revision exceeds its supported range",
         ));
     }
-    if config.profiles.len() > 32 {
+    if config.profiles.len() > MAX_PROFILES {
         return Err(ServiceError::invalid(
             "At most 32 text profiles are supported",
         ));
@@ -284,7 +302,7 @@ pub fn validate_configuration(config: &mut Configuration) -> Result<()> {
             || !ids.insert(p.id.clone())
             || !valid_label(&p.name)
             || !valid_label(&p.model)
-            || !(1000..=45_000).contains(&p.timeout_ms)
+            || !valid_timeout_ms(p.timeout_ms)
         {
             return Err(ServiceError::invalid(
                 "Profiles require unique IDs, a name/model and a 1–45 second timeout",
@@ -292,7 +310,7 @@ pub fn validate_configuration(config: &mut Configuration) -> Result<()> {
         }
         match &mut p.connection {
             Connection::Codex { executable_path } | Connection::Claude { executable_path } => {
-                if executable_path.len() > 4096 || executable_path.chars().any(char::is_control) {
+                if !valid_executable_path(executable_path) {
                     return Err(ServiceError::invalid("Invalid CLI executable path"));
                 }
             }
@@ -311,19 +329,10 @@ pub fn validate_configuration(config: &mut Configuration) -> Result<()> {
                     .trim_end_matches('/')
                     .to_owned();
                 match credential {
-                    Credential::Environment { name } => {
-                        if name.len() > 128
-                            || name.is_empty()
-                            || !name.bytes().enumerate().all(|(i, c)| {
-                                c == b'_'
-                                    || c.is_ascii_alphabetic()
-                                    || (i > 0 && c.is_ascii_digit())
-                            })
-                        {
-                            return Err(ServiceError::invalid(
-                                "Invalid credential environment variable name",
-                            ));
-                        }
+                    Credential::Environment { name } if !valid_env_var(name) => {
+                        return Err(ServiceError::invalid(
+                            "Invalid credential environment variable name",
+                        ));
                     }
                     Credential::Secret { id } if !valid_id(id) => {
                         return Err(ServiceError::invalid("Invalid credential reference"));

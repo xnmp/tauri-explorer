@@ -106,114 +106,7 @@ impl LoadOrigin {
     }
 }
 
-/// Phase timer for one directory load's slow-load diagnostic (#1022).
-struct LoadWatch {
-    id: String,
-    path: String,
-    reason: &'static str,
-    started_at_ms: f64,
-    started_mono: std::time::Instant,
-    phases: Vec<explorer_platform::load_diagnostics::FrontendPhase>,
-    active: Option<(&'static str, std::time::Instant)>,
-    recorded_pending: bool,
-    settled: bool,
-}
-
-impl LoadWatch {
-    fn start(
-        ticket: u64,
-        path: String,
-        reason: &'static str,
-        initial_phase: &'static str,
-        now: std::time::Instant,
-    ) -> Self {
-        let started_at_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as f64)
-            .unwrap_or(0.0);
-        let id = explorer_platform::load_diagnostics::report::format_trace_id(
-            started_at_ms as u64,
-            &format!("t{ticket}"),
-        );
-        Self {
-            id,
-            path,
-            reason,
-            started_at_ms,
-            started_mono: now,
-            phases: Vec::new(),
-            active: Some((initial_phase, now)),
-            recorded_pending: false,
-            settled: false,
-        }
-    }
-
-    fn enter(&mut self, phase: &'static str, now: std::time::Instant) {
-        if let Some((prev, start)) = self.active.take() {
-            self.phases
-                .push(explorer_platform::load_diagnostics::FrontendPhase {
-                    phase: prev.into(),
-                    start_ms: start
-                        .saturating_duration_since(self.started_mono)
-                        .as_secs_f64()
-                        * 1000.0,
-                    duration_ms: now.saturating_duration_since(start).as_secs_f64() * 1000.0,
-                    pending: false,
-                });
-        }
-        self.active = Some((phase, now));
-    }
-
-    fn snapshot(
-        &self,
-        now: std::time::Instant,
-        spinner_visible: bool,
-        outcome: &str,
-        entries: Option<u64>,
-    ) -> explorer_platform::load_diagnostics::FrontendRecord {
-        let elapsed_ms = now
-            .saturating_duration_since(self.started_mono)
-            .as_secs_f64()
-            * 1000.0;
-        let is_pending = outcome == "pending";
-        let mut phases = self.phases.clone();
-        let pending_phase = if let Some((phase, start)) = self.active {
-            phases.push(explorer_platform::load_diagnostics::FrontendPhase {
-                phase: phase.into(),
-                start_ms: start
-                    .saturating_duration_since(self.started_mono)
-                    .as_secs_f64()
-                    * 1000.0,
-                duration_ms: now.saturating_duration_since(start).as_secs_f64() * 1000.0,
-                pending: is_pending,
-            });
-            is_pending.then(|| phase.to_string())
-        } else {
-            None
-        };
-        explorer_platform::load_diagnostics::FrontendRecord {
-            id: self.id.clone(),
-            path: self.path.clone(),
-            requested_path: None,
-            pane: None,
-            reason: self.reason.into(),
-            spinner_visible,
-            started_at: self.started_at_ms,
-            captured_at: self.started_at_ms + elapsed_ms,
-            elapsed_ms,
-            threshold_ms: explorer_platform::load_diagnostics::report::SLOW_LOAD_THRESHOLD_MS
-                as f64,
-            outcome: outcome.into(),
-            pending_phase,
-            phases,
-            queued_behind: None,
-            entries,
-            drive_kind: None,
-            since_boot_ms: None,
-            others_in_flight: Vec::new(),
-        }
-    }
-}
+use explorer_platform::load_diagnostics::LoadWatch;
 
 /// Details columns (`detail-columns.ts`), in the WebView's default set and
 /// order. Length, Resolution and Date opened read their values lazily as
@@ -1294,15 +1187,13 @@ impl PaneView {
         let watchdog = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(threshold).await;
             this.update(cx, |this, cx| {
-                let mut w = watch_for_timer.borrow_mut();
-                if w.settled {
-                    return;
-                }
-                w.recorded_pending = true;
                 let now = cx.background_executor().now();
-                let record = w.snapshot(now, this.loading_reveal.1, "pending", None);
-                drop(w);
-                AppState::record_slow_load(cx, record);
+                let record = watch_for_timer
+                    .borrow_mut()
+                    .record_pending(now, this.loading_reveal.1);
+                if let Some(record) = record {
+                    AppState::record_slow_load(cx, record);
+                }
             })
             .ok();
         });
@@ -1329,19 +1220,13 @@ impl PaneView {
             }
             this.update(cx, |this, cx| {
                 let now = cx.background_executor().now();
-                {
-                    let mut w = watch.borrow_mut();
-                    if !w.settled {
-                        w.settled = true;
-                        let elapsed = now.saturating_duration_since(w.started_mono);
-                        if w.recorded_pending || elapsed >= threshold {
-                            let outcome = if result.is_ok() { "ok" } else { "error" };
-                            let entries = result.as_ref().ok().map(|a| a.len() as u64);
-                            let record = w.snapshot(now, this.loading_reveal.1, outcome, entries);
-                            drop(w);
-                            AppState::record_slow_load(cx, record);
-                        }
-                    }
+                let outcome = if result.is_ok() { "ok" } else { "error" };
+                let entries = result.as_ref().ok().map(|a| a.len() as u64);
+                let record = watch
+                    .borrow_mut()
+                    .finish(now, this.loading_reveal.1, outcome, entries);
+                if let Some(record) = record {
+                    AppState::record_slow_load(cx, record);
                 }
                 if this
                     .slow_load

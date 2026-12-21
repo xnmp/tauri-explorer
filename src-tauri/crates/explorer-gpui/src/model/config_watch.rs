@@ -8,7 +8,7 @@
 //! ancestor retirement (#604, #626, #938). It reports config-relative names
 //! (`settings.json`, `bookmarks.json`, `themes/x.css`, …); [`reload_for`]
 //! decides what this shell does with each. Tests announce names through
-//! [`ManualConfigWatcher`], since GPUI's deterministic scheduler cannot run
+//! `ManualConfigWatcher`, since GPUI's deterministic scheduler cannot run
 //! with a foreign watcher thread unless the test opts in.
 //!
 //! `start_config_watcher` is the platform's process-wide wrapper over the
@@ -17,10 +17,9 @@
 //! `settings.json` lives in (a test's temp folder, for one) and debounces
 //! itself, so it takes the per-instance `watch_config_changes` underneath.
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::path::Path;
 
-use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
+use futures::channel::mpsc::{unbounded, UnboundedReceiver};
 
 use crate::model::watch::{PendingWatch, WatchGuard};
 
@@ -109,92 +108,106 @@ impl ConfigWatcher for PlatformConfigWatcher {
     }
 }
 
-type Watch = (PathBuf, UnboundedSender<String>);
+#[cfg(any(test, feature = "test-support"))]
+mod manual {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
 
-/// Test source: changes are announced with [`ManualConfigWatcher::changed`].
-#[derive(Clone, Default)]
-pub struct ManualConfigWatcher {
-    inner: Arc<Mutex<ManualConfig>>,
-}
+    use futures::channel::mpsc::{unbounded, UnboundedSender};
 
-#[derive(Default)]
-struct ManualConfig {
-    watches: Vec<Watch>,
-    /// While set, registrations wait on these gates (a hung mount).
-    stalled: Option<Vec<futures::channel::oneshot::Sender<()>>>,
-}
+    use super::{ConfigWatched, ConfigWatcher};
+    use crate::model::watch::{PendingWatch, WatchGuard};
 
-impl ManualConfigWatcher {
-    fn inner(&self) -> std::sync::MutexGuard<'_, ManualConfig> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    type Watch = (PathBuf, UnboundedSender<String>);
+
+    /// Test source: changes are announced with [`ManualConfigWatcher::changed`].
+    #[derive(Clone, Default)]
+    pub struct ManualConfigWatcher {
+        inner: Arc<Mutex<ManualConfig>>,
     }
 
-    /// Announces that `name` changed; returns how many live watches heard it.
-    pub fn changed(&self, name: &str) -> usize {
-        let mut inner = self.inner();
-        inner.watches.retain(|(_, tx)| !tx.is_closed());
-        inner
-            .watches
-            .iter()
-            .filter(|(_, tx)| tx.unbounded_send(name.to_string()).is_ok())
-            .count()
+    #[derive(Default)]
+    struct ManualConfig {
+        watches: Vec<Watch>,
+        /// While set, registrations wait on these gates (a hung mount).
+        stalled: Option<Vec<futures::channel::oneshot::Sender<()>>>,
     }
 
-    /// The folders watched (live or not).
-    pub fn watched(&self) -> Vec<PathBuf> {
-        self.inner()
-            .watches
-            .iter()
-            .map(|(p, _)| p.clone())
-            .collect()
+    impl ManualConfigWatcher {
+        fn inner(&self) -> std::sync::MutexGuard<'_, ManualConfig> {
+            self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        }
+
+        /// Announces that `name` changed; returns how many live watches heard it.
+        pub fn changed(&self, name: &str) -> usize {
+            let mut inner = self.inner();
+            inner.watches.retain(|(_, tx)| !tx.is_closed());
+            inner
+                .watches
+                .iter()
+                .filter(|(_, tx)| tx.unbounded_send(name.to_string()).is_ok())
+                .count()
+        }
+
+        /// The folders watched (live or not).
+        pub fn watched(&self) -> Vec<PathBuf> {
+            self.inner()
+                .watches
+                .iter()
+                .map(|(p, _)| p.clone())
+                .collect()
+        }
+
+        /// Registrations hang, as on a hung mount, until
+        /// [`ManualConfigWatcher::release`]; one made on the calling thread
+        /// ([`ConfigWatcher::watch`]) would block it, which panics.
+        pub fn stall(&self) {
+            self.inner().stalled.get_or_insert_with(Vec::new);
+        }
+
+        /// Lets stalled registrations finish.
+        pub fn release(&self) {
+            let gates = self.inner().stalled.take().unwrap_or_default();
+            for gate in gates {
+                let _ = gate.send(());
+            }
+        }
     }
 
-    /// Registrations hang, as on a hung mount, until
-    /// [`ManualConfigWatcher::release`]; one made on the calling thread
-    /// ([`ConfigWatcher::watch`]) would block it, which panics.
-    pub fn stall(&self) {
-        self.inner().stalled.get_or_insert_with(Vec::new);
-    }
+    impl ConfigWatcher for ManualConfigWatcher {
+        fn watch(&self, dir: &Path) -> ConfigWatched {
+            let mut inner = self.inner();
+            assert!(
+                inner.stalled.is_none(),
+                "a hung config registration of {} would block the calling thread",
+                dir.display()
+            );
+            let (tx, rx) = unbounded();
+            inner.watches.push((dir.to_path_buf(), tx));
+            Some((WatchGuard::new(Box::new(())), rx))
+        }
 
-    /// Lets stalled registrations finish.
-    pub fn release(&self) {
-        let gates = self.inner().stalled.take().unwrap_or_default();
-        for gate in gates {
-            let _ = gate.send(());
+        fn registration(&self, dir: &Path) -> PendingWatch<ConfigWatched> {
+            let gate = self.inner().stalled.as_mut().map(|gates| {
+                let (tx, rx) = futures::channel::oneshot::channel();
+                gates.push(tx);
+                rx
+            });
+            let (watcher, dir) = (self.clone(), dir.to_path_buf());
+            PendingWatch {
+                work: Box::new(move || {
+                    let _ = std::fs::create_dir_all(&dir);
+                    watcher.watch(&dir)
+                }),
+                gate,
+                waits_on_test: false,
+            }
         }
     }
 }
 
-impl ConfigWatcher for ManualConfigWatcher {
-    fn watch(&self, dir: &Path) -> ConfigWatched {
-        let mut inner = self.inner();
-        assert!(
-            inner.stalled.is_none(),
-            "a hung config registration of {} would block the calling thread",
-            dir.display()
-        );
-        let (tx, rx) = unbounded();
-        inner.watches.push((dir.to_path_buf(), tx));
-        Some((WatchGuard::new(Box::new(())), rx))
-    }
-
-    fn registration(&self, dir: &Path) -> PendingWatch<ConfigWatched> {
-        let gate = self.inner().stalled.as_mut().map(|gates| {
-            let (tx, rx) = futures::channel::oneshot::channel();
-            gates.push(tx);
-            rx
-        });
-        let (watcher, dir) = (self.clone(), dir.to_path_buf());
-        PendingWatch {
-            work: Box::new(move || {
-                let _ = std::fs::create_dir_all(&dir);
-                watcher.watch(&dir)
-            }),
-            gate,
-            waits_on_test: false,
-        }
-    }
-}
+#[cfg(any(test, feature = "test-support"))]
+pub use manual::ManualConfigWatcher;
 
 #[cfg(test)]
 mod tests {

@@ -18,20 +18,8 @@ use std::collections::{HashMap, HashSet};
 use crate::domain::format::compact_relative_time;
 use crate::domain::panel_resize::ResizeSize;
 
-/// One commit row as the graph shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GraphCommit {
-    pub oid: String,
-    pub short_oid: String,
-    pub parents: Vec<String>,
-    pub author_name: String,
-    pub author_email: String,
-    /// Author time, Unix seconds.
-    pub author_time: i64,
-    pub summary: String,
-    /// `stash@{N}` on rows woven in from the stash list.
-    pub stash: Option<String>,
-}
+/// One commit row as the graph shows it (directly re-exported from `explorer-platform`).
+pub use explorer_platform::git_history::CommitInfo as GraphCommit;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GridPoint {
@@ -897,19 +885,7 @@ pub fn step_on_branch_line(
 
 // ── Ref chips ───────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RefKind {
-    LocalBranch,
-    RemoteBranch,
-    Tag,
-    Head,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RefDecoration {
-    pub kind: RefKind,
-    pub name: String,
-}
+pub use explorer_platform::git_history::{RefInfo as RefDecoration, RefKind};
 
 /// A remote branch no local branch groups: keeps its remote/branch split so
 /// the menu can offer a tracking checkout (#432).

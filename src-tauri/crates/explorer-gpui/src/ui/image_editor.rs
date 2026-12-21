@@ -37,7 +37,7 @@ use crate::domain::image_crop::{
 };
 use crate::domain::toast::ToastKind;
 use crate::domain::wire;
-use crate::model::image_crop::{Capture, PreviewFormat, SaveRequest};
+use crate::model::image_crop::{Capture, SaveRequest};
 use crate::ui::actions::Run;
 use crate::ui::app_state::AppState;
 use crate::ui::button::{self, Family, Kind, Unavailable as _};
@@ -270,27 +270,17 @@ impl ImageEditorView {
     fn load(&self, window: &mut Window, cx: &mut Context<Self>) {
         let capture = AppState::get(cx).image_crop.capture(self.source.clone());
         let capture = crate::ui::mutations::tracked(capture, cx);
-        let renderer = cx.svg_renderer();
         let window_handle = window.window_handle();
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
             let result = capture.await;
             let decoded = match &result {
                 Ok(c) => {
-                    let image = Image::from_bytes(
-                        match c.preview_format {
-                            PreviewFormat::Png => ImageFormat::Png,
-                            PreviewFormat::Jpeg => ImageFormat::Jpeg,
-                            PreviewFormat::Gif => ImageFormat::Gif,
-                            PreviewFormat::Webp => ImageFormat::Webp,
-                            PreviewFormat::Bmp => ImageFormat::Bmp,
-                            PreviewFormat::Svg => ImageFormat::Svg,
-                        },
-                        c.preview.as_ref().clone(),
-                    );
-                    let job = cx
-                        .background_executor()
-                        .spawn(async move { image.to_image_data(renderer) });
-                    Some(job.await.map_err(|e| e.to_string()))
+                    let bytes = c.preview.as_ref().clone();
+                    let job = cx.background_executor().spawn(async move {
+                        crate::model::picture::contained(|| crate::model::picture::decode(bytes))
+                            .map(|frames| Arc::new(RenderImage::new(frames)))
+                    });
+                    Some(job.await)
                 }
                 Err(_) => None,
             };

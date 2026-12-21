@@ -942,7 +942,7 @@ fn send(
             sections
                 .iter()
                 .map(|(kind, text)| ReportDiagnostic {
-                    kind: kind.platform(),
+                    kind: *kind,
                     text: text.clone(),
                 })
                 .collect()

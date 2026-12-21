@@ -15,7 +15,7 @@ use std::sync::Arc;
 use explorer_platform::git_branch_status::{self, DEFAULT_LIMITS};
 use explorer_platform::git_common::open_repo_at;
 use explorer_platform::git_history::{
-    self, CommitInfo, GitLogOptions, GitLogPage, GitRefs, STALE_CURSOR_CODE,
+    self, GitLogOptions, GitLogPage, GitRefs, STALE_CURSOR_CODE,
 };
 use explorer_platform::git_scm;
 
@@ -319,45 +319,10 @@ impl Refs {
     }
 }
 
-fn to_commit(c: CommitInfo) -> GraphCommit {
-    GraphCommit {
-        oid: c.oid,
-        short_oid: c.short_oid,
-        parents: c.parents,
-        author_name: c.author_name,
-        author_email: c.author_email,
-        author_time: c.author_time,
-        summary: c.summary,
-        stash: c.stash,
-    }
-}
-
-fn to_kind(kind: git_history::RefKind) -> RefKind {
-    match kind {
-        git_history::RefKind::LocalBranch => RefKind::LocalBranch,
-        git_history::RefKind::RemoteBranch => RefKind::RemoteBranch,
-        git_history::RefKind::Tag => RefKind::Tag,
-        git_history::RefKind::Head => RefKind::Head,
-    }
-}
-
 fn to_page(p: GitLogPage) -> Page {
     Page {
-        commits: p.commits.into_iter().map(to_commit).collect(),
-        decorations: p
-            .refs
-            .into_iter()
-            .map(|(oid, refs)| {
-                let refs = refs
-                    .into_iter()
-                    .map(|r| RefDecoration {
-                        kind: to_kind(r.kind),
-                        name: r.name,
-                    })
-                    .collect();
-                (oid, refs)
-            })
-            .collect(),
+        commits: p.commits,
+        decorations: p.refs,
         has_more: p.has_more,
         next_cursor: p.next_cursor,
         head_branch: p.head_branch,

@@ -6,12 +6,10 @@
 //! Assembly, the native checks and sending are `explorer_platform::user_report`.
 //! Lengths are UTF-16 units, as the WebView and the relay count them.
 
-pub const MAX_ATTACHMENTS: usize = 3;
-pub const MAX_ATTACHMENT_BYTES: usize = 2 * 1024 * 1024;
-pub const MAX_ATTACHMENTS_BYTES: usize = 3 * 1024 * 1024;
-pub const MAX_TITLE_UNITS: usize = 120;
-pub const MAX_DESCRIPTION_UNITS: usize = 8000;
-pub const MAX_CONTACT_UNITS: usize = 100;
+pub use explorer_platform::user_report::{
+    DiagnosticKind, MAX_ATTACHMENTS, MAX_ATTACHMENTS_BYTES, MAX_ATTACHMENT_BYTES,
+    MAX_CONTACT_UNITS, MAX_REPORT_DESCRIPTION_UNITS as MAX_DESCRIPTION_UNITS, MAX_TITLE_UNITS,
+};
 
 /// The issue kind (`UserReportKind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -278,37 +276,6 @@ fn bounded_issue_url(title: &str, body: &str, labels: &str) -> Option<String> {
     (units(&url) <= MAX_GITHUB_ISSUE_URL_CHARS).then_some(url)
 }
 
-/// A reporter-approved diagnostic section (`ReportDiagnostic`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DiagnosticKind {
-    CrashReport,
-    SlowLoads,
-    RecentErrors,
-    RecentActions,
-}
-
-impl DiagnosticKind {
-    fn heading(self) -> &'static str {
-        match self {
-            DiagnosticKind::CrashReport => "Crash report",
-            DiagnosticKind::SlowLoads => "Slow folder-load diagnostics",
-            DiagnosticKind::RecentErrors => "Recent errors",
-            DiagnosticKind::RecentActions => "Recent actions",
-        }
-    }
-
-    /// The platform's kind, for the submission.
-    pub fn platform(self) -> explorer_platform::user_report::DiagnosticKind {
-        use explorer_platform::user_report::DiagnosticKind as P;
-        match self {
-            DiagnosticKind::CrashReport => P::CrashReport,
-            DiagnosticKind::SlowLoads => P::SlowLoads,
-            DiagnosticKind::RecentErrors => P::RecentErrors,
-            DiagnosticKind::RecentActions => P::RecentActions,
-        }
-    }
-}
-
 /// What the fallback needs of a draft.
 #[derive(Debug, Clone, Default)]
 pub struct FallbackDraft<'a> {
@@ -332,7 +299,7 @@ fn fallback_block(kind: DiagnosticKind, text: &str) -> String {
     let fence = "`".repeat(longest + 1);
     format!(
         "<details><summary>{}</summary>\n\n{fence}text\n{text}\n{fence}\n\n</details>",
-        kind.heading()
+        kind.summary()
     )
 }
 

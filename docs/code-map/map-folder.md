@@ -1475,6 +1475,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/src/file_history/model.rs` — pure per-client/shared history admission, reserved forward/opposite ordering, partial settlement, branch/clear retirement and retained-history bounds.
 - `src-tauri/crates/explorer-platform/src/file_history/plan.rs` — owned directional inverse requests and pre-execution refresh projection; preserves invalid leaves in their partial-execution position and derives move parents from recorded effect paths.
 - `src-tauri/crates/explorer-platform/src/file_history/retention.rs` — complete history-entry budget for forward and inverse recovery; preserves unfinished work and a dependency-safe prefix of the opposite execution with explicit warnings.
+- `src-tauri/crates/explorer-platform/src/file_history/service.rs` — shared Tauri-free mutation/history service (`MutationService`, `NativeOperations`, forward/inverse settlement and cross-platform recovery runtime helpers).
 - `src-tauri/crates/explorer-platform/src/shared_history/mod.rs`, `src-tauri/crates/explorer-platform/src/shared_history/model.rs`, `src-tauri/crates/explorer-platform/src/shared_history/store.rs` — pure bounded history policy and cross-process SQLite transactions.
 
 ### src-tauri/crates/explorer-platform/src/ — settings, config watch, reports and load diagnostics (#2044; the app keeps their Tauri commands, the crash/log folders, the panic hook and the emitters).

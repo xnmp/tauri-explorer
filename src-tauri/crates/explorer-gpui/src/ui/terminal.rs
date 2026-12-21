@@ -503,7 +503,7 @@ impl TerminalPanel {
             let Ok(status) = status.await else {
                 return; // the shell is gone
             };
-            let (busy, cwd) = status_fields(&status);
+            let (busy, cwd) = (status.busy, status.cwd);
             this.update(cx, |t, cx| {
                 if t.session.id != Some(id) {
                     return;
@@ -540,7 +540,7 @@ impl TerminalPanel {
                         t.follow.reset();
                         return true;
                     };
-                    let (busy, cwd) = status_fields(status);
+                    let (busy, cwd) = (status.busy, status.cwd.clone());
                     let cwd = cwd.map(|c| terminal_shell::from_shell_cwd(&c, &t.session.profile));
                     let active = t.active.clone();
                     if let Some(path) = t.follow.poll(&active, cwd.as_deref(), busy) {
@@ -1075,14 +1075,6 @@ fn mouse_mods(m: Modifiers) -> mouse::Mods {
         alt: m.alt,
         ctrl: m.control,
     }
-}
-
-/// `TerminalStatus`'s fields through its wire form (they are private).
-fn status_fields(status: &explorer_platform::terminal::TerminalStatus) -> (bool, Option<String>) {
-    let wire = serde_json::to_value(status).unwrap_or_default();
-    let busy = wire.get("busy").and_then(|b| b.as_bool()).unwrap_or(false);
-    let cwd = wire.get("cwd").and_then(|c| c.as_str()).map(str::to_string);
-    (busy, cwd)
 }
 
 impl Focusable for TerminalPanel {

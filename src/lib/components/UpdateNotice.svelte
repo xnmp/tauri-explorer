@@ -9,7 +9,7 @@
 -->
 <script lang="ts">
   import "./modal.css";
-  import { installUpdate, prepareUpdate, type UpdateOffer } from "$lib/api/update";
+  import { installUpdate, prepareUpdate, type SystemUpdater, type UpdateOffer } from "$lib/api/update";
   import { markUpdateChecked } from "$lib/api/update-throttle";
   import { openExternalUrl } from "$lib/api/crash";
   import { extractError } from "$lib/api/common";
@@ -18,6 +18,12 @@
   import { windowTabsManager } from "$lib/state/window-tabs.svelte";
   import { updateRequest } from "$lib/state/update-request.svelte";
   import { untrack } from "svelte";
+
+  const HOW_IT_ARRIVES: Record<SystemUpdater, string> = {
+    apt: "It installs with your system updates (apt).",
+    dnf: "It installs with your system updates (dnf).",
+    aur: "Update it with your AUR helper, or run arch_install.sh again.",
+  };
 
   let update = $state<UpdateOffer | null>(null);
   let installing = $state(false);
@@ -82,7 +88,7 @@
         <button type="button" class="btn secondary" onclick={() => (update = null)} disabled={installing}>Later</button>
       </div>
     {:else}
-      <span>Tauri Explorer {update.version} is available.</span>
+      <span>Tauri Explorer {update.version} is available.{update.systemUpdater ? ` ${HOW_IT_ARRIVES[update.systemUpdater]}` : ""}</span>
       <div class="update-actions dialog-actions">
         <button type="button" class="btn primary" onclick={viewRelease}>View release</button>
         <button type="button" class="btn secondary" onclick={() => (update = null)}>Dismiss</button>

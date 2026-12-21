@@ -26,6 +26,33 @@ test("update notice appears when a newer release exists", async ({ page }) => {
   await expect(notice).not.toBeVisible();
 });
 
+// #2001: a package-managed install updates through the system, not the app.
+for (const [updater, text] of [
+  ["apt", "It installs with your system updates (apt)."],
+  ["aur", "Update it with your AUR helper, or run arch_install.sh again."],
+] as const) {
+  test(`update notice says how an ${updater} install gets the release`, async ({ page }) => {
+    await page.clock.install();
+    await page.addInitScript(([keys, name]) => {
+      localStorage.setItem(keys.updateAvailable, "1");
+      localStorage.setItem(keys.updateSystemUpdater, name);
+    }, [MOCK_LOCAL_KEYS, updater] as const);
+    await page.goto("/");
+    await waitForEntries(page);
+
+    await page.clock.runFor(PAST_STARTUP_DELAY_MS);
+    const notice = page.locator('[data-testid="update-notice"]');
+    await expect(notice).toContainText(`9.9.9 is available. ${text}`);
+    await expect(notice.getByRole("button", { name: "View release" })).toBeVisible();
+    if (updater === "apt" && process.env.CAPTURE_EVIDENCE === "1") {
+      await page.screenshot({
+        path: "screenshots/feat/linux-package-repos/update-notice-package-managed.png",
+        animations: "disabled",
+      });
+    }
+  });
+}
+
 test("update check is throttled after a recent check", async ({ page }) => {
   await page.clock.install();
   await page.addInitScript((key) => {

@@ -1,0 +1,51 @@
+name: Linux package repositories
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - "packaging/linux-repos/**"
+      - "scripts/linux-repos.sh"
+      - "scripts/test-linux-repos.sh"
+      - "src-tauri/tauri.linux-repos.conf.json"
+      - ".github/workflows/linux-repos.yml"
+  # Nightly, against the distributions' current apt and dnf.
+  schedule:
+    - cron: "13 6 * * *"
+  workflow_dispatch:
+
+# Dev pushes share one group, cancelling in progress: a newer commit cancels
+# its superseded run (#1798). Every other event gets a unique run-ID group, so
+# it never cancels or replaces another run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/dev') && 'dev-push' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Stand-in packages with the real maintainer scripts, through real apt and
+  # dnf on clean systems: install, upgrade from the repository, remove (#2001).
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install repository tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends apt-utils createrepo-c gnupg jq rpm
+
+      - name: Build repositories signed by a throwaway key
+        run: scripts/test-linux-repos.sh fixtures "$RUNNER_TEMP/repos"
+
+      - name: Install, upgrade and remove on clean systems
+        run: |
+          status=0
+          for target in apt:debian:stable apt:ubuntu:22.04 apt:ubuntu:latest dnf:fedora:latest; do
+            echo "::group::${target#*:}"
+            docker run --rm -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/repos:/fixtures:ro" "${target#*:}" \
+              /repo/scripts/test-linux-repos.sh "${target%%:*}" /fixtures || status=1
+            echo "::endgroup::"
+          done
+          exit $status

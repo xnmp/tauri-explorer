@@ -279,6 +279,7 @@ export const systemCommands: Record<string, CommandHandler> = {
         localStorage.getItem(MOCK_LOCAL_KEYS.updateUrl) ??
         "https://github.com/xnmp/tauri-explorer/releases/tag/v9.9.9",
       ready,
+      systemUpdater: localStorage.getItem(MOCK_LOCAL_KEYS.updateSystemUpdater),
     };
   },
   install_update: () => {

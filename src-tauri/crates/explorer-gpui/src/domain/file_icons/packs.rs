@@ -304,29 +304,30 @@ pub fn artwork((dir, name): (&str, &str)) -> Option<(&'static str, &'static Symb
     symbol_entry(sprite, name)
 }
 
-/// A Catppuccin palette colour by name: `--ctp-<name>` in
-/// `CatppuccinFileIcon.svelte`'s dark (Mocha, `.catppuccin-file-icon`) or
-/// light (Latte, `.catppuccin-file-icon.light`) rule.
+/// Catppuccin palette colours (`--ctp-<name>` from `CatppuccinFileIcon.svelte`):
+/// Mocha (dark) and Latte (light).
+const CATPPUCCIN_PALETTE: &[(&str, &str, &str)] = &[
+    ("blue", "#89b4fa", "#1e66f5"),
+    ("sapphire", "#74c7ec", "#209fb5"),
+    ("sky", "#89dceb", "#04a5e5"),
+    ("red", "#f38ba8", "#d20f39"),
+    ("peach", "#fab387", "#fe640b"),
+    ("yellow", "#f9e2af", "#df8e1d"),
+    ("green", "#a6e3a1", "#40a02b"),
+    ("mauve", "#cba6f7", "#8839ef"),
+    ("pink", "#f5c2e7", "#ea76cb"),
+    ("text", "#cdd6f4", "#4c4f69"),
+    ("flamingo", "#f2cdcd", "#dd7878"),
+    ("maroon", "#eba0ac", "#e64553"),
+    ("teal", "#94e2d5", "#179299"),
+    ("overlay1", "#7f849c", "#8c8fa1"),
+];
+
 pub fn catppuccin_color(name: &str, light: bool) -> Option<String> {
-    type Palette = std::collections::HashMap<String, String>;
-    static PALETTES: std::sync::OnceLock<[Palette; 2]> = std::sync::OnceLock::new();
-    let palettes = PALETTES.get_or_init(|| {
-        let source = include_str!("../../../../../../src/lib/components/CatppuccinFileIcon.svelte");
-        let css = source.split_once("<style>").map_or("", |(_, css)| css);
-        let palette = |selector: &str| -> Palette {
-            crate::domain::theme_css::rules(css)
-                .into_iter()
-                .filter(|(s, _)| s == selector)
-                .flat_map(|(_, body)| crate::domain::theme_css::declarations(&body))
-                .filter_map(|(n, v)| Some((n.strip_prefix("--ctp-")?.to_string(), v)))
-                .collect()
-        };
-        [
-            palette(".catppuccin-file-icon"),
-            palette(".catppuccin-file-icon.light"),
-        ]
-    });
-    palettes[usize::from(light)].get(name).cloned()
+    CATPPUCCIN_PALETTE
+        .iter()
+        .find(|(k, _, _)| *k == name)
+        .map(|(_, dark, l)| if light { *l } else { *dark }.to_string())
 }
 
 /// Catppuccin artwork with its `var(--vscode-ctp-<name>)` strokes painted:

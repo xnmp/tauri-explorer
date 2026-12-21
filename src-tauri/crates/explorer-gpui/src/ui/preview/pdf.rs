@@ -196,11 +196,13 @@ impl PdfViewer {
 
     // ── What it shows (also what tests read) ─────────────────────────────
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn path(&self) -> &str {
         &self.path
     }
 
     /// The page number shown, 1-based.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn page_number(&self) -> u32 {
         self.page
     }
@@ -221,6 +223,7 @@ impl PdfViewer {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn zoom_label(&self) -> String {
         dv::zoom_label(self.view.zoom)
     }
@@ -236,6 +239,7 @@ impl PdfViewer {
     }
 
     /// Nothing is being read or drawn.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_idle(&self) -> bool {
         self.load_task.is_none() && self.draw_task.is_none() && self.link_task.is_none()
     }
@@ -254,6 +258,7 @@ impl PdfViewer {
     }
 
     /// The colour at the centre of the page drawn, as RGBA (`centerColor`).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn page_center_color(&self) -> Option<[u8; 4]> {
         let drawn = self.drawn.as_ref().filter(|_| self.is_ready())?;
         let size = drawn.image.size(0);
@@ -265,6 +270,7 @@ impl PdfViewer {
     }
 
     /// The drawn page's size in device pixels.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn drawn_pixels(&self) -> Option<(u32, u32)> {
         let size = self.drawn.as_ref()?.image.size(0);
         Some((size.width.0 as u32, size.height.0 as u32))
@@ -278,11 +284,13 @@ impl PdfViewer {
     }
 
     /// Gives the keyboard to the viewport (`.pdf-viewport`, `tabindex=0`).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn focus_viewport(&self, window: &mut Window, cx: &mut App) {
         self.focus.focus(window, cx);
     }
 
     /// Gives the keyboard to a toolbar button (its Tab stop).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn focus_control(&self, control: Control, window: &mut Window, cx: &mut App) {
         if let Some(i) = CONTROLS.iter().position(|c| *c == control) {
             self.controls[i].focus(window, cx);
@@ -290,6 +298,7 @@ impl PdfViewer {
     }
 
     /// The drawn page's link to `url`, by position.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn link_index(&self, url: &str) -> Option<usize> {
         self.drawn
             .as_ref()?
@@ -299,6 +308,7 @@ impl PdfViewer {
     }
 
     /// Gives the keyboard to the drawn page's `index`th link.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn focus_link(&self, index: usize, window: &mut Window, cx: &mut App) {
         if let Some(handle) = self.links.get(index) {
             handle.focus(window, cx);

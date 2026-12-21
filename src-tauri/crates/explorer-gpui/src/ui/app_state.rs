@@ -742,7 +742,10 @@ impl AppState {
             home,
             clipboard: Default::default(),
             image_pastes: Default::default(),
+            #[cfg(any(test, feature = "test-support"))]
             os_clipboard: Rc::new(crate::model::clipboard::Memory::default()),
+            #[cfg(not(any(test, feature = "test-support")))]
+            os_clipboard: Rc::new(crate::model::clipboard::Platform),
             watcher: Rc::new(NotifyWatcher),
             config_watcher: Rc::new(crate::model::config_watch::PlatformConfigWatcher),
             launcher: system_launcher(),
@@ -767,7 +770,10 @@ impl AppState {
             svg: Arc::default(),
             pdf_reader: crate::model::pdf::platform_reader(),
             pdf_links: crate::model::pdf::refusing_links(),
+            #[cfg(any(test, feature = "test-support"))]
             entry_lineage: Arc::new(crate::model::entry_lineage::EmptyEntryLineage),
+            #[cfg(not(any(test, feature = "test-support")))]
+            entry_lineage: Arc::new(crate::model::entry_lineage::PlatformEntryLineage),
             math: Arc::default(),
             decoded: Arc::default(),
             trash_revision: 0,
@@ -839,20 +845,35 @@ impl AppState {
             platform_material: crate::ui::translucency::shell_material(),
             window_os: crate::domain::titlebar::WindowOs::current(),
             reduced_transparency: false,
+            #[cfg(any(test, feature = "test-support"))]
             ai: Arc::new(crate::model::ai::Refusing),
+            #[cfg(not(any(test, feature = "test-support")))]
+            ai: Arc::new(crate::model::ai::Platform),
             github: Arc::new(crate::model::github::Offline),
             avatars: Arc::new(crate::model::avatars::Offline),
             plugins: Default::default(),
+            #[cfg(any(test, feature = "test-support"))]
             packages: Arc::new(crate::model::plugins::Memory::default()),
+            #[cfg(not(any(test, feature = "test-support")))]
+            packages: Arc::new(crate::model::plugins::Platform),
             packages_revision: 0,
             package_failures: Default::default(),
             plugin_events: None,
             ai_owners: Default::default(),
+            #[cfg(any(test, feature = "test-support"))]
             image_jobs: Arc::new(crate::model::image_jobs::Unavailable),
+            #[cfg(not(any(test, feature = "test-support")))]
+            image_jobs: Arc::new(crate::model::image_jobs::Platform),
             preview_loader: Arc::new(crate::model::preview::Native),
             image_crop: Arc::new(crate::model::image_crop::Native),
+            #[cfg(any(test, feature = "test-support"))]
             plugin_keys: Arc::new(crate::model::image_jobs::MemoryKeys::default()),
+            #[cfg(not(any(test, feature = "test-support")))]
+            plugin_keys: Arc::new(crate::model::image_jobs::PlatformKeys),
+            #[cfg(any(test, feature = "test-support"))]
             package_jobs: Arc::new(crate::model::image_jobs::NoPackageJobs),
+            #[cfg(not(any(test, feature = "test-support")))]
+            package_jobs: Arc::new(crate::model::image_jobs::PlatformPackageJobs),
             video_decoder: Arc::new(crate::model::video::NoDecoder),
             audio_sink: Arc::new(crate::model::video::NoSpeaker),
             media_clock: Arc::new(crate::model::video::Monotonic::default()),
@@ -1144,13 +1165,6 @@ impl AppState {
     pub fn update_store_soon(cx: &mut App, f: impl FnOnce(&mut Store)) {
         f(&mut cx.global_mut::<AppState>().store);
         Self::schedule_session_write(cx);
-    }
-
-    /// How many times the store file was written (a write skipped as older
-    /// than one already on disk does not count). For tests of the write
-    /// coalescing.
-    pub fn store_writes(cx: &App) -> usize {
-        AppState::get(cx).store_writer.writes()
     }
 
     /// Writes the whole store now, on this thread. It carries the latest
@@ -1517,6 +1531,7 @@ impl AppState {
     }
 
     /// No draft write is running or waiting (tests).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn report_draft_idle(&self) -> bool {
         self.report_writer.idle()
     }

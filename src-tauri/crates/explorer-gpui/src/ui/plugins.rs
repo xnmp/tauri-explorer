@@ -56,27 +56,8 @@ pub struct Runtime {
     pub stopped: fn(&mut App),
 }
 
-/// Each built-in's manifest (`src/lib/plugins/<id>/index.ts`): the shell
-/// shows the plugin's own `description`, read from it (`PX3-N1`).
-pub mod manifest {
-    pub const DEMO: &str = include_str!("../../../../../src/lib/plugins/demo/index.ts");
-    pub const NANO_BANANA: &str =
-        include_str!("../../../../../src/lib/plugins/nano-banana/index.ts");
-    pub const AI_RENAME: &str = include_str!("../../../../../src/lib/plugins/ai-rename/index.ts");
-    pub const AI_ORGANIZE: &str =
-        include_str!("../../../../../src/lib/plugins/ai-organize/index.ts");
-    pub const AI_COLUMNS: &str = include_str!("../../../../../src/lib/plugins/ai-columns/index.ts");
-    pub const THEME_FROM_IMAGE: &str =
-        include_str!("../../../../../src/lib/plugins/theme-from-image/index.ts");
-    pub const UPSCALE: &str = include_str!("../../../../../src/lib/plugins/upscale/index.ts");
-}
-
-/// A manifest's top-level `description` (empty when it cannot be read as
-/// one plain literal; `tests/ui_plugins_dialog.rs` holds each to the
-/// WebView's words).
-fn described(source: &'static str) -> &'static str {
-    contributions::manifest_field(source, "", "description").unwrap_or_default()
-}
+/// The demo plugin's `.demorec` file icon (`src/lib/plugins/demo/index.ts`).
+const DEMO_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="3" y="5" width="26" height="22" rx="4" fill="#2b5fd9"/><path d="M13 11l9 5-9 5z" fill="#fff"/></svg>"##;
 
 /// The built-in plugins, in the WebView's plugin-list order
 /// (`plugins/registry.svelte.ts`).
@@ -86,7 +67,7 @@ pub fn built_ins() -> Vec<BuiltIn> {
         BuiltIn {
             id: "demo",
             name: "Demo Plugin",
-            description: described(manifest::DEMO),
+            description: "Reference plugin exercising commands, context menu, settings, and a demo:// virtual folder.",
             enabled_by_default: false,
             activate: activate_demo,
             runtime: None,
@@ -94,7 +75,7 @@ pub fn built_ins() -> Vec<BuiltIn> {
         BuiltIn {
             id: "nano-banana",
             name: "Nano Banana",
-            description: described(manifest::NANO_BANANA),
+            description: "AI image editing with Gemini \u{2014} right-click an image to edit it with a text prompt.",
             enabled_by_default: true,
             activate: crate::ui::image_jobs::activate_nano_banana,
             runtime: None,
@@ -102,7 +83,7 @@ pub fn built_ins() -> Vec<BuiltIn> {
         BuiltIn {
             id: "ai-rename",
             name: "AI Rename",
-            description: described(manifest::AI_RENAME),
+            description: "AI-suggested filenames \u{2014} right-click a file and pick a better name, or press Tab in the rename box to accept the inline suggestion. Sends the filename (and, for text files, a short content preview) to Gemini only when you invoke the action.",
             enabled_by_default: true,
             activate: crate::ui::ai::activate_rename,
             runtime: None,
@@ -110,7 +91,7 @@ pub fn built_ins() -> Vec<BuiltIn> {
         BuiltIn {
             id: "ai-organize",
             name: "AI Organize",
-            description: described(manifest::AI_ORGANIZE),
+            description: "AI-suggested destinations \u{2014} right-click a file and pick where it belongs. Sends the filename, candidate folder paths (and, for text files, a short content preview) to Gemini only when you invoke the action.",
             enabled_by_default: true,
             activate: crate::ui::ai::activate_organize,
             runtime: None,
@@ -118,7 +99,7 @@ pub fn built_ins() -> Vec<BuiltIn> {
         BuiltIn {
             id: "ai-columns",
             name: "AI Columns",
-            description: described(manifest::AI_COLUMNS),
+            description: "Details columns filled in by a folder agent: right-click a column header, choose Add AI column\u{2026} and describe what to show. A Claude Code or Codex connection reads only the files it needs, read-only, in the folder you are viewing.",
             enabled_by_default: true,
             activate: crate::ui::ai::columns::activate,
             runtime: Some(Runtime {
@@ -129,7 +110,7 @@ pub fn built_ins() -> Vec<BuiltIn> {
         BuiltIn {
             id: "theme-from-image",
             name: "Theme from Image",
-            description: described(manifest::THEME_FROM_IMAGE),
+            description: "Generate an app theme from any image's dominant colors",
             enabled_by_default: true,
             activate: activate_theme_from_image,
             runtime: None,
@@ -137,7 +118,7 @@ pub fn built_ins() -> Vec<BuiltIn> {
         BuiltIn {
             id: "upscale",
             name: "Upscale",
-            description: described(manifest::UPSCALE),
+            description: "AI image upscaling with SeedVR2 on fal.ai \u{2014} right-click an image to increase its resolution.",
             enabled_by_default: true,
             activate: crate::ui::image_jobs::activate_upscale,
             runtime: None,
@@ -185,7 +166,7 @@ impl Host {
 /// `sectionVisible`).
 pub fn settings_terms() -> &'static [&'static str] {
     static TERMS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
-        use crate::ui::plugin_keys::{rename_count, rename_inline};
+        use crate::ui::plugin_keys::{RENAME_COUNT, RENAME_INLINE};
         let mut terms: Vec<&'static str> = built_ins()
             .into_iter()
             .flat_map(|p| [p.name, p.description])
@@ -194,10 +175,10 @@ pub fn settings_terms() -> &'static [&'static str] {
             terms.extend([title, label, help]);
         }
         terms.extend([
-            rename_count().0,
-            rename_count().1,
-            rename_inline().0,
-            rename_inline().1,
+            RENAME_COUNT.0,
+            RENAME_COUNT.1,
+            RENAME_INLINE.0,
+            RENAME_INLINE.1,
         ]);
         terms
     });
@@ -490,19 +471,13 @@ fn activate_demo(r: &mut Registry<Handler>, owner: &str) {
             .into(),
         },
     ));
-    // Its `.demorec` recordings' icon and Type text (#1523), drawn from
-    // the plugin's own `DEMO_ICON` markup.
-    let at = "registerFileIcon";
-    let icon = contributions::manifest_template(manifest::DEMO, "DEMO_ICON").and_then(|svg| {
-        FileIcon::new(
-            "demo.recording",
-            &["demorec"],
-            svg,
-            contributions::manifest_field(manifest::DEMO, at, "typeName"),
-        )
-        .ok()
-    });
-    if let Some(icon) = icon {
+    // Its `.demorec` recordings' icon and Type text (#1523).
+    if let Ok(icon) = FileIcon::new(
+        "demo.recording",
+        &["demorec"],
+        DEMO_ICON,
+        Some("Demo recording"),
+    ) {
         let _ = r.register(file_icon(owner, "demo.recording", icon));
     }
     // Its recordings' Matchup and Map columns (`registerDetailColumns`).

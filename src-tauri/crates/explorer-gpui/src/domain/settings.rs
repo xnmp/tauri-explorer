@@ -312,85 +312,20 @@ pub fn stored_version(file: &serde_json::Map<String, serde_json::Value>) -> u64 
 /// `{ ...extras, ...DEFAULT_SETTINGS }`), whether this shell models the key
 /// or not. Keys outside it (`sidebarWidth`, `millerWidth`, …) are kept.
 pub fn webview_defaults() -> serde_json::Map<String, serde_json::Value> {
-    let mut map: serde_json::Map<String, serde_json::Value> =
-        serde_json::from_str(WEBVIEW_DEFAULTS).expect("valid JSON");
+    let mut map = match serde_json::to_value(Settings::default()) {
+        Ok(serde_json::Value::Object(m)) => m,
+        _ => serde_json::Map::new(),
+    };
+    for gpui_only in ["sidebarWidth", "millerWidth", "scmPanelWidth"] {
+        map.remove(gpui_only);
+    }
+    map.insert("defaultFileView".into(), serde_json::Value::String(String::new()));
     map.insert(
         "settingsVersion".into(),
         serde_json::Value::from(CURRENT_SETTINGS_VERSION),
     );
     map
 }
-
-const WEBVIEW_DEFAULTS: &str = r#"{
-        "showSidebar": true,
-        "showHidden": false,
-        "showWindowControls": true,
-        "showAddressBar": true,
-        "showPreviewPane": false,
-        "confirmDelete": true,
-        "zoomLevel": 100,
-        "terminalApp": "",
-        "backgroundOpacity": 100,
-        "navBarButtons": {"back": true, "forward": true, "up": true, "refresh": false},
-        "showStatusBar": true,
-        "iconTheme": "default",
-        "backgroundImage": "",
-        "backgroundBlur": 0,
-        "columnVisibility": {
-            "prompt": true, "date": true, "type": true, "size": true,
-            "length": true, "resolution": true, "opened": false
-        },
-        "listViewColumns": 0,
-        "listColumnMaxWidth": 250,
-        "viewMode": "details",
-        "defaultFileView": "",
-        "previewPaneWidth": 0,
-        "previewPaneHeight": 0,
-        "previewPanePosition": "right",
-        "terminalPanelHeight": 240,
-        "terminalShortcuts": {},
-        "theme": "light",
-        "premiumTheme": false,
-        "thumbnailSize": "small",
-        "tileNames": true,
-        "rowThumbnails": false,
-        "showGitStatus": false,
-        "recentItemsCount": 6,
-        "showRecycleBin": true,
-        "millerLayers": 0,
-        "millerLayersPreferred": 2,
-        "millerHideEmpty": false,
-        "showManuallyHidden": false,
-        "showScmPanel": false,
-        "enableTerminal": true,
-        "enableGitGraph": false,
-        "f5SyncsLocalBranches": false,
-        "scmTreeView": false,
-        "quickOpenDebug": false,
-        "integratedTitleBar": false,
-        "translucency": false,
-        "floatingIslands": false,
-        "layoutTheme": "default",
-        "compact": false,
-        "translucencyOpacity": 55,
-        "yaziNavigation": true,
-        "folderPeek": true,
-        "folderPeekCarets": true,
-        "osRecentSources": true,
-        "previewFontSize": 12,
-        "showPreviewInfo": true,
-        "autoEnterSingleSubdir": false,
-        "ffmpegPath": "",
-        "tabTitleGitRoot": true,
-        "autoUpdate": true,
-        "warmWindow": true,
-        "terminalFollowsExplorer": true,
-        "explorerFollowsTerminal": true,
-        "pluginsEnabled": {},
-        "pluginColumnVisibility": {},
-        "defaultPaneLayout": "dwindle",
-        "settingsVersion": 3
-    }"#;
 
 /// A persisted number's rule (`NumericSettingRule`, `settings-numbers.ts`).
 #[derive(Debug, Clone, Copy)]
@@ -679,65 +614,7 @@ impl Settings {
 
     /// The value the Settings dialog shows for `key`.
     pub fn get(&self, key: SettingKey) -> SettingValue {
-        use SettingKey::*;
-        use SettingValue::*;
-        match key {
-            Theme => Choice(self.theme.clone()),
-            Layout => Choice(self.layout_theme.clone()),
-            Compact => Bool(self.compact),
-            Translucency => Bool(self.translucency),
-            TranslucencyOpacity => Number(self.translucency_opacity as f64),
-            PremiumTheme => Bool(self.premium_theme),
-            Zoom => Number(self.zoom_level),
-            ThumbnailSize => Choice(self.thumbnail_size.clone()),
-            TileNames => Bool(self.tile_names),
-            RowThumbnails => Bool(self.row_thumbnails),
-            ShowSidebar => Bool(self.show_sidebar),
-            ShowAddressBar => Bool(self.show_address_bar),
-            ShowStatusBar => Bool(self.show_status_bar),
-            ShowWindowControls => Bool(self.show_window_controls),
-            IntegratedTitleBar => Bool(self.integrated_title_bar),
-            NavBack => Bool(self.nav_bar_buttons.back),
-            NavForward => Bool(self.nav_bar_buttons.forward),
-            NavUp => Bool(self.nav_bar_buttons.up),
-            NavRefresh => Bool(self.nav_bar_buttons.refresh),
-            ShowHidden => Bool(self.show_hidden),
-            MillerHideEmpty => Bool(self.miller_hide_empty),
-            YaziNavigation => Bool(self.yazi_navigation),
-            FolderPeek => Bool(self.folder_peek),
-            FolderPeekCarets => Bool(self.folder_peek_carets),
-            OsRecentSources => Bool(self.os_recent_sources),
-            TabTitleGitRoot => Bool(self.tab_title_git_root),
-            DefaultView => Choice(self.view_mode.clone()),
-            GitStatus => Bool(self.show_git_status),
-            RecentItems => Number(self.recent_items_count as f64),
-            RecycleBin => Bool(self.show_recycle_bin),
-            ConfirmDelete => Bool(self.confirm_delete),
-            PreviewFontSize => Number(self.preview_font_size.round() as f64),
-            ShowPreviewInfo => Bool(self.show_preview_info),
-            PreviewPosition => Choice(self.preview_pane_position.clone()),
-            EnableGitGraph => Bool(self.enable_git_graph),
-            F5SyncsLocalBranches => Bool(self.f5_syncs_local_branches),
-            EnableTerminal => Bool(self.enable_terminal),
-            TerminalFollowsExplorer => Bool(self.terminal_follows_explorer),
-            ExplorerFollowsTerminal => Bool(self.explorer_follows_terminal),
-            // The bindings are edited per action (`with_terminal_shortcut`).
-            TerminalShortcuts => Text(String::new()),
-            // Stored in the OS credential store, never in settings.json (`ST-R1`).
-            GitHubReportToken => Text(String::new()),
-            IconTheme => Choice(self.icon_theme.clone()),
-            AutoEnterSingleSubdir => Bool(self.auto_enter_single_subdir),
-            AutoUpdate => Bool(self.auto_update),
-            DefaultPaneLayout => Choice(self.default_pane_layout.clone()),
-            ShowManuallyHidden => Bool(self.show_manually_hidden),
-            QuickOpenDebug => Bool(self.quick_open_debug),
-            WarmWindow => Bool(self.warm_window),
-            BackgroundOpacity => Number(self.background_opacity),
-            BackgroundImage => Text(self.background_image.clone()),
-            WallpaperBlur => Number(self.background_blur),
-            TerminalApp => Choice(self.terminal_app.clone()),
-            FfmpegPath => Text(self.ffmpeg_path.clone()),
-        }
+        key.get(self)
     }
 
     /// A copy with the boolean `key` flipped (a palette toggle, A:032); a
@@ -752,115 +629,34 @@ impl Settings {
     /// A copy with `key` set to `value`, clamped to the row's bounds. A value
     /// of the wrong kind, or a choice the row does not offer, changes nothing.
     pub fn with(&self, key: SettingKey, value: SettingValue) -> Settings {
-        use SettingKey::*;
         let mut next = self.clone();
-        let row = row(key);
-        match (row.control, value) {
-            (Control::Toggle, SettingValue::Bool(b)) => {
-                let slot = match key {
-                    TileNames => &mut next.tile_names,
-                    RowThumbnails => &mut next.row_thumbnails,
-                    Compact => &mut next.compact,
-                    Translucency => &mut next.translucency,
-                    PremiumTheme => &mut next.premium_theme,
-                    ShowSidebar => &mut next.show_sidebar,
-                    ShowAddressBar => &mut next.show_address_bar,
-                    ShowStatusBar => &mut next.show_status_bar,
-                    ShowWindowControls => &mut next.show_window_controls,
-                    IntegratedTitleBar => &mut next.integrated_title_bar,
-                    NavBack => &mut next.nav_bar_buttons.back,
-                    NavForward => &mut next.nav_bar_buttons.forward,
-                    NavUp => &mut next.nav_bar_buttons.up,
-                    NavRefresh => &mut next.nav_bar_buttons.refresh,
-                    ShowHidden => &mut next.show_hidden,
-                    MillerHideEmpty => &mut next.miller_hide_empty,
-                    YaziNavigation => &mut next.yazi_navigation,
-                    FolderPeek => &mut next.folder_peek,
-                    FolderPeekCarets => &mut next.folder_peek_carets,
-                    OsRecentSources => &mut next.os_recent_sources,
-                    TabTitleGitRoot => &mut next.tab_title_git_root,
-                    GitStatus => &mut next.show_git_status,
-                    RecycleBin => &mut next.show_recycle_bin,
-                    ConfirmDelete => &mut next.confirm_delete,
-                    ShowPreviewInfo => &mut next.show_preview_info,
-                    EnableGitGraph => &mut next.enable_git_graph,
-                    F5SyncsLocalBranches => &mut next.f5_syncs_local_branches,
-                    EnableTerminal => &mut next.enable_terminal,
-                    TerminalFollowsExplorer => &mut next.terminal_follows_explorer,
-                    ExplorerFollowsTerminal => &mut next.explorer_follows_terminal,
-                    AutoEnterSingleSubdir => &mut next.auto_enter_single_subdir,
-                    AutoUpdate => &mut next.auto_update,
-                    ShowManuallyHidden => &mut next.show_manually_hidden,
-                    QuickOpenDebug => &mut next.quick_open_debug,
-                    WarmWindow => &mut next.warm_window,
-                    _ => return next,
-                };
-                *slot = b;
+        match (row(key).control, value) {
+            (Control::Toggle, SettingValue::Bool(b)) => key.set_bool(&mut next, b),
+            (Control::Select(options), SettingValue::Choice(c))
+                if options.iter().any(|(v, _)| *v == c) =>
+            {
+                key.set_str(&mut next, c);
             }
-            (Control::Select(options), SettingValue::Choice(c)) => {
-                if !options.iter().any(|(v, _)| *v == c) {
-                    return next;
-                }
-                match key {
-                    Layout => next.layout_theme = c,
-                    DefaultView => next.view_mode = c,
-                    ThumbnailSize => next.thumbnail_size = c,
-                    PreviewPosition => next.preview_pane_position = c,
-                    IconTheme => next.icon_theme = c,
-                    DefaultPaneLayout => next.default_pane_layout = c,
-                    _ => {}
-                }
-            }
-            // The theme catalog (built-ins plus the user's theme files) and
-            // the installed terminals are only known at run time: any
-            // non-blank theme id is taken (an unknown one draws as light or
-            // dark, `ThemeCatalog::resolve`); a terminal may be empty
-            // (auto-detect) or a custom command.
-            (Control::ThemeSelect, SettingValue::Choice(c)) => {
-                if !c.trim().is_empty() {
-                    next.theme = c;
-                }
+            (Control::ThemeSelect, SettingValue::Choice(c)) if !c.trim().is_empty() => {
+                next.theme = c;
             }
             (Control::TerminalSelect, SettingValue::Choice(c)) => {
                 next.terminal_app = c.trim().to_string();
             }
             (Control::Slider { min, max, step }, SettingValue::Number(n)) if n.is_finite() => {
-                // A drag lands on the slider's step (`<input type="range">`).
                 let (min, step) = (min as f64, step as f64);
                 let n = ((n.clamp(min, max as f64) - min) / step).round() * step + min;
-                match key {
-                    PreviewFontSize => next.preview_font_size = n as f32,
-                    TranslucencyOpacity => next.translucency_opacity = n as u32,
-                    BackgroundOpacity => next.background_opacity = n,
-                    WallpaperBlur => next.background_blur = n,
-                    _ => {}
-                }
+                key.set_num(&mut next, n);
             }
             (Control::Text { .. }, SettingValue::Text(t)) => {
                 let t = t.trim().to_string();
-                match key {
-                    BackgroundImage => {
-                        // Clearing the wallpaper also clears its blur (the
-                        // WebView's clear button).
-                        if t.is_empty() {
-                            next.background_blur = 0.0;
-                        }
-                        next.background_image = t;
-                    }
-                    FfmpegPath => next.ffmpeg_path = t,
-                    _ => {}
+                if key == SettingKey::BackgroundImage && t.is_empty() {
+                    next.background_blur = 0.0;
                 }
+                key.set_str(&mut next, t);
             }
             (Control::Number { min, max, .. }, SettingValue::Number(n)) if n.is_finite() => {
-                // The steppers move by `step` from the current value; zoom
-                // keeps a fraction (`zoomIn`), the integer settings do not
-                // (`NUMERIC_SETTINGS`).
-                let n = n.clamp(min as f64, max as f64);
-                match key {
-                    Zoom => next.zoom_level = n,
-                    RecentItems => next.recent_items_count = n.round() as usize,
-                    _ => {}
-                }
+                key.set_num(&mut next, n.clamp(min as f64, max as f64));
             }
             _ => {}
         }
@@ -868,62 +664,146 @@ impl Settings {
     }
 }
 
-/// One editable setting with a behaviour in this shell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SettingKey {
-    Theme,
-    Layout,
-    Compact,
-    Translucency,
-    TranslucencyOpacity,
-    PremiumTheme,
-    Zoom,
-    ThumbnailSize,
-    TileNames,
-    RowThumbnails,
-    ShowSidebar,
-    ShowAddressBar,
-    ShowStatusBar,
-    ShowWindowControls,
-    IntegratedTitleBar,
-    NavBack,
-    NavForward,
-    NavUp,
-    NavRefresh,
-    ShowHidden,
-    MillerHideEmpty,
-    YaziNavigation,
-    FolderPeek,
-    FolderPeekCarets,
-    OsRecentSources,
-    TabTitleGitRoot,
-    DefaultView,
-    GitStatus,
-    RecentItems,
-    RecycleBin,
-    ConfirmDelete,
-    PreviewFontSize,
-    ShowPreviewInfo,
-    PreviewPosition,
-    EnableGitGraph,
-    F5SyncsLocalBranches,
-    EnableTerminal,
-    TerminalFollowsExplorer,
-    ExplorerFollowsTerminal,
-    TerminalShortcuts,
-    GitHubReportToken,
-    IconTheme,
-    AutoEnterSingleSubdir,
-    AutoUpdate,
-    DefaultPaneLayout,
-    ShowManuallyHidden,
-    QuickOpenDebug,
-    WarmWindow,
-    BackgroundOpacity,
-    BackgroundImage,
-    WallpaperBlur,
-    TerminalApp,
-    FfmpegPath,
+macro_rules! define_setting_keys {
+    (
+        bools: [$( $bk:ident ($bid:literal) => $($bf:ident).+ ),* $(,)?],
+        choices: [$( $ck:ident ($cid:literal) => $cf:ident ),* $(,)?],
+        texts: [$( $tk:ident ($tid:literal) => $tf:ident ),* $(,)?],
+        nums: [$( $nk:ident ($nid:literal) => $get_n:expr, $set_n:expr ),* $(,)?],
+        virtuals: [$( $vk:ident ($vid:literal) ),* $(,)?]
+    ) => {
+        /// One editable setting with a behaviour in this shell.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum SettingKey {
+            $($bk,)*
+            $($ck,)*
+            $($tk,)*
+            $($nk,)*
+            $($vk,)*
+        }
+
+        impl SettingKey {
+            pub fn id(self) -> &'static str {
+                match self {
+                    $(Self::$bk => $bid,)*
+                    $(Self::$ck => $cid,)*
+                    $(Self::$tk => $tid,)*
+                    $(Self::$nk => $nid,)*
+                    $(Self::$vk => $vid,)*
+                }
+            }
+
+            fn get(self, s: &Settings) -> SettingValue {
+                match self {
+                    $(Self::$bk => SettingValue::Bool(s.$($bf).+),)*
+                    $(Self::$ck => SettingValue::Choice(s.$cf.clone()),)*
+                    $(Self::$tk => SettingValue::Text(s.$tf.clone()),)*
+                    $(Self::$nk => SettingValue::Number(($get_n)(s)),)*
+                    $(Self::$vk => SettingValue::Text(String::new()),)*
+                }
+            }
+
+            fn set_bool(self, s: &mut Settings, v: bool) {
+                match self {
+                    $(Self::$bk => s.$($bf).+ = v,)*
+                    _ => {}
+                }
+            }
+
+            fn set_str(self, s: &mut Settings, v: String) {
+                match self {
+                    $(Self::$ck => s.$cf = v,)*
+                    $(Self::$tk => s.$tf = v,)*
+                    _ => {}
+                }
+            }
+
+            fn set_num(self, s: &mut Settings, v: f64) {
+                match self {
+                    $(Self::$nk => ($set_n)(s, v),)*
+                    _ => {}
+                }
+            }
+        }
+    };
+}
+
+define_setting_keys! {
+    bools: [
+        Compact("compact") => compact,
+        Translucency("translucency") => translucency,
+        PremiumTheme("premium-theme") => premium_theme,
+        TileNames("tile-names") => tile_names,
+        RowThumbnails("row-thumbnails") => row_thumbnails,
+        ShowSidebar("show-sidebar") => show_sidebar,
+        ShowAddressBar("show-address-bar") => show_address_bar,
+        ShowStatusBar("show-status-bar") => show_status_bar,
+        ShowWindowControls("show-window-controls") => show_window_controls,
+        IntegratedTitleBar("integrated-title-bar") => integrated_title_bar,
+        NavBack("nav-back") => nav_bar_buttons.back,
+        NavForward("nav-forward") => nav_bar_buttons.forward,
+        NavUp("nav-up") => nav_bar_buttons.up,
+        NavRefresh("nav-refresh") => nav_bar_buttons.refresh,
+        ShowHidden("show-hidden") => show_hidden,
+        MillerHideEmpty("miller-hide-empty") => miller_hide_empty,
+        YaziNavigation("yazi-navigation") => yazi_navigation,
+        FolderPeek("folder-peek") => folder_peek,
+        FolderPeekCarets("folder-peek-carets") => folder_peek_carets,
+        OsRecentSources("os-recent-sources") => os_recent_sources,
+        TabTitleGitRoot("tab-title-git-root") => tab_title_git_root,
+        GitStatus("git-status") => show_git_status,
+        RecycleBin("recycle-bin") => show_recycle_bin,
+        ConfirmDelete("confirm-delete") => confirm_delete,
+        ShowPreviewInfo("preview-info") => show_preview_info,
+        EnableGitGraph("enable-git-graph") => enable_git_graph,
+        F5SyncsLocalBranches("f5-syncs-local-branches") => f5_syncs_local_branches,
+        EnableTerminal("enable-terminal") => enable_terminal,
+        TerminalFollowsExplorer("terminal-follows-explorer") => terminal_follows_explorer,
+        ExplorerFollowsTerminal("explorer-follows-terminal") => explorer_follows_terminal,
+        AutoEnterSingleSubdir("auto-enter-single-subdir") => auto_enter_single_subdir,
+        AutoUpdate("auto-update") => auto_update,
+        ShowManuallyHidden("show-manually-hidden") => show_manually_hidden,
+        QuickOpenDebug("quick-open-debug") => quick_open_debug,
+        WarmWindow("warm-window") => warm_window,
+    ],
+    choices: [
+        Theme("theme") => theme,
+        Layout("layout") => layout_theme,
+        ThumbnailSize("thumbnail-size") => thumbnail_size,
+        DefaultView("default-view") => view_mode,
+        PreviewPosition("preview-position") => preview_pane_position,
+        IconTheme("icon-theme") => icon_theme,
+        DefaultPaneLayout("default-pane-layout") => default_pane_layout,
+        TerminalApp("terminal-app") => terminal_app,
+    ],
+    texts: [
+        BackgroundImage("background-image") => background_image,
+        FfmpegPath("ffmpeg-path") => ffmpeg_path,
+    ],
+    nums: [
+        TranslucencyOpacity("translucency-opacity") =>
+            |s: &Settings| s.translucency_opacity as f64,
+            |s: &mut Settings, v: f64| s.translucency_opacity = v as u32,
+        Zoom("zoom") =>
+            |s: &Settings| s.zoom_level,
+            |s: &mut Settings, v: f64| s.zoom_level = v,
+        RecentItems("recent-items") =>
+            |s: &Settings| s.recent_items_count as f64,
+            |s: &mut Settings, v: f64| s.recent_items_count = v.round() as usize,
+        PreviewFontSize("preview-font-size") =>
+            |s: &Settings| s.preview_font_size.round() as f64,
+            |s: &mut Settings, v: f64| s.preview_font_size = v as f32,
+        BackgroundOpacity("background-opacity") =>
+            |s: &Settings| s.background_opacity,
+            |s: &mut Settings, v: f64| s.background_opacity = v,
+        WallpaperBlur("wallpaper-blur") =>
+            |s: &Settings| s.background_blur,
+            |s: &mut Settings, v: f64| s.background_blur = v,
+    ],
+    virtuals: [
+        TerminalShortcuts("terminal-shortcuts"),
+        GitHubReportToken("github-report-token"),
+    ]
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1064,62 +944,7 @@ pub fn shown_description(row: &SettingRow, shortcut: Option<&str>) -> String {
 impl SettingRow {
     /// Stable id fragment for element ids (`setting-<id>`).
     pub fn id(&self) -> &'static str {
-        use SettingKey::*;
-        match self.key {
-            Theme => "theme",
-            Layout => "layout",
-            Compact => "compact",
-            Translucency => "translucency",
-            TranslucencyOpacity => "translucency-opacity",
-            PremiumTheme => "premium-theme",
-            Zoom => "zoom",
-            ThumbnailSize => "thumbnail-size",
-            TileNames => "tile-names",
-            RowThumbnails => "row-thumbnails",
-            ShowSidebar => "show-sidebar",
-            ShowAddressBar => "show-address-bar",
-            ShowStatusBar => "show-status-bar",
-            ShowWindowControls => "show-window-controls",
-            IntegratedTitleBar => "integrated-title-bar",
-            NavBack => "nav-back",
-            NavForward => "nav-forward",
-            NavUp => "nav-up",
-            NavRefresh => "nav-refresh",
-            ShowHidden => "show-hidden",
-            MillerHideEmpty => "miller-hide-empty",
-            YaziNavigation => "yazi-navigation",
-            FolderPeek => "folder-peek",
-            FolderPeekCarets => "folder-peek-carets",
-            OsRecentSources => "os-recent-sources",
-            TabTitleGitRoot => "tab-title-git-root",
-            DefaultView => "default-view",
-            GitStatus => "git-status",
-            RecentItems => "recent-items",
-            RecycleBin => "recycle-bin",
-            ConfirmDelete => "confirm-delete",
-            PreviewFontSize => "preview-font-size",
-            ShowPreviewInfo => "preview-info",
-            PreviewPosition => "preview-position",
-            EnableGitGraph => "enable-git-graph",
-            F5SyncsLocalBranches => "f5-syncs-local-branches",
-            EnableTerminal => "enable-terminal",
-            TerminalFollowsExplorer => "terminal-follows-explorer",
-            ExplorerFollowsTerminal => "explorer-follows-terminal",
-            TerminalShortcuts => "terminal-shortcuts",
-            GitHubReportToken => "github-report-token",
-            IconTheme => "icon-theme",
-            AutoEnterSingleSubdir => "auto-enter-single-subdir",
-            AutoUpdate => "auto-update",
-            DefaultPaneLayout => "default-pane-layout",
-            ShowManuallyHidden => "show-manually-hidden",
-            QuickOpenDebug => "quick-open-debug",
-            WarmWindow => "warm-window",
-            BackgroundOpacity => "background-opacity",
-            BackgroundImage => "background-image",
-            WallpaperBlur => "wallpaper-blur",
-            TerminalApp => "terminal-app",
-            FfmpegPath => "ffmpeg-path",
-        }
+        self.key.id()
     }
 }
 

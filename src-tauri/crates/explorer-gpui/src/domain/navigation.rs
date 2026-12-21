@@ -99,52 +99,17 @@ pub fn resolve_nav(key: NavKey, mods: NavModifiers, layout: NavLayout) -> Option
     resolve_move(key, mods, layout).map(NavOutcome::Focus)
 }
 
-/// The focus move for `key` ignoring Yazi parent/open semantics.
-pub fn resolve_move(key: NavKey, mods: NavModifiers, layout: NavLayout) -> Option<FocusMove> {
-    if mods.alt || layout.count == 0 {
+fn resolve_with(
+    key: NavKey,
+    mods: NavModifiers,
+    count: usize,
+    cursor: Option<usize>,
+    target: impl FnOnce() -> Option<usize>,
+) -> Option<FocusMove> {
+    if mods.alt || count == 0 || cursor.is_some_and(|c| c >= count) {
         return None;
     }
-    if layout.cursor.is_some_and(|c| c >= layout.count) {
-        return None;
-    }
-    let columns = layout.columns.max(1);
-    let details = layout.view == ViewMode::Details;
-    let row_step = if details { 1 } else { columns };
-    let index = match key {
-        // Only Ctrl+Home/End move in the grid views; plain Home/End are
-        // left to the scroll container (file-list-navigation.ts:56).
-        NavKey::Home | NavKey::End if mods.ctrl => edge(key, layout.count),
-        NavKey::Home | NavKey::End => return None,
-        NavKey::Left | NavKey::Right if details => return None,
-        NavKey::Up | NavKey::Down | NavKey::Left | NavKey::Right => {
-            let step = if matches!(key, NavKey::Left | NavKey::Right) {
-                1
-            } else {
-                row_step
-            };
-            let forward = matches!(key, NavKey::Down | NavKey::Right);
-            match layout.cursor {
-                None => 0,
-                Some(c) if forward => {
-                    let next = c + step;
-                    if next >= layout.count {
-                        return None;
-                    }
-                    next
-                }
-                Some(c) => c.checked_sub(step)?,
-            }
-        }
-        NavKey::PageUp | NavKey::PageDown if mods.ctrl => return None,
-        NavKey::PageUp | NavKey::PageDown => {
-            let page = PAGE_LINES * row_step;
-            match layout.cursor {
-                None => 0,
-                Some(c) if key == NavKey::PageDown => (c + page).min(layout.count - 1),
-                Some(c) => c.saturating_sub(page),
-            }
-        }
-    };
+    let index = target()?;
     let arrow = matches!(
         key,
         NavKey::Up | NavKey::Down | NavKey::Left | NavKey::Right
@@ -157,6 +122,44 @@ pub fn resolve_move(key: NavKey, mods: NavModifiers, layout: NavLayout) -> Optio
         SelectionChange::Replace
     };
     Some(FocusMove { index, change })
+}
+
+/// The focus move for `key` ignoring Yazi parent/open semantics.
+pub fn resolve_move(key: NavKey, mods: NavModifiers, layout: NavLayout) -> Option<FocusMove> {
+    resolve_with(key, mods, layout.count, layout.cursor, || {
+        let columns = layout.columns.max(1);
+        let details = layout.view == ViewMode::Details;
+        let row_step = if details { 1 } else { columns };
+        match key {
+            // Only Ctrl+Home/End move in the grid views; plain Home/End are
+            // left to the scroll container (file-list-navigation.ts:56).
+            NavKey::Home | NavKey::End if mods.ctrl => Some(edge(key, layout.count)),
+            NavKey::Home | NavKey::End => None,
+            NavKey::Left | NavKey::Right if details => None,
+            NavKey::Up | NavKey::Down | NavKey::Left | NavKey::Right => {
+                let step = if matches!(key, NavKey::Left | NavKey::Right) {
+                    1
+                } else {
+                    row_step
+                };
+                let forward = matches!(key, NavKey::Down | NavKey::Right);
+                match layout.cursor {
+                    None => Some(0),
+                    Some(c) if forward => (c + step < layout.count).then_some(c + step),
+                    Some(c) => c.checked_sub(step),
+                }
+            }
+            NavKey::PageUp | NavKey::PageDown if mods.ctrl => None,
+            NavKey::PageUp | NavKey::PageDown => {
+                let page = PAGE_LINES * row_step;
+                Some(match layout.cursor {
+                    None => 0,
+                    Some(c) if key == NavKey::PageDown => (c + page).min(layout.count - 1),
+                    Some(c) => c.saturating_sub(page),
+                })
+            }
+        }
+    })
 }
 
 /// Folder Peek List (column flow, `list-column-flow.ts`): entries fill each
@@ -172,48 +175,22 @@ pub fn resolve_column_flow_move(
     page_columns: usize,
     cursor: Option<usize>,
 ) -> Option<FocusMove> {
-    if mods.alt || count == 0 || cursor.is_some_and(|c| c >= count) {
-        return None;
-    }
-    let rows = rows_per_column.max(1);
-    let index = match (key, cursor) {
-        (NavKey::Home, _) => 0,
-        (NavKey::End, _) => count - 1,
-        (_, None) => 0,
-        (NavKey::Up, Some(c)) => {
-            if c % rows == 0 {
-                return None;
+    resolve_with(key, mods, count, cursor, || {
+        let rows = rows_per_column.max(1);
+        match (key, cursor) {
+            (NavKey::Home, _) => Some(0),
+            (NavKey::End, _) => Some(count - 1),
+            (_, None) => Some(0),
+            (NavKey::Up, Some(c)) => (c % rows != 0).then_some(c - 1),
+            (NavKey::Down, Some(c)) => (c % rows != rows - 1 && c + 1 < count).then_some(c + 1),
+            (NavKey::Left, Some(c)) => c.checked_sub(rows),
+            (NavKey::Right, Some(c)) => {
+                (c / rows != (count - 1) / rows).then_some((c + rows).min(count - 1))
             }
-            c - 1
+            (NavKey::PageUp, Some(c)) => Some(c.saturating_sub(rows * page_columns.max(1))),
+            (NavKey::PageDown, Some(c)) => Some((c + rows * page_columns.max(1)).min(count - 1)),
         }
-        (NavKey::Down, Some(c)) => {
-            if c % rows == rows - 1 || c + 1 >= count {
-                return None;
-            }
-            c + 1
-        }
-        (NavKey::Left, Some(c)) => c.checked_sub(rows)?,
-        (NavKey::Right, Some(c)) => {
-            if c / rows == (count - 1) / rows {
-                return None;
-            }
-            (c + rows).min(count - 1)
-        }
-        (NavKey::PageUp, Some(c)) => c.saturating_sub(rows * page_columns.max(1)),
-        (NavKey::PageDown, Some(c)) => (c + rows * page_columns.max(1)).min(count - 1),
-    };
-    let arrow = matches!(
-        key,
-        NavKey::Up | NavKey::Down | NavKey::Left | NavKey::Right
-    );
-    let change = if mods.shift {
-        SelectionChange::Extend
-    } else if mods.ctrl && arrow {
-        SelectionChange::Preserve
-    } else {
-        SelectionChange::Replace
-    };
-    Some(FocusMove { index, change })
+    })
 }
 
 fn edge(key: NavKey, count: usize) -> usize {

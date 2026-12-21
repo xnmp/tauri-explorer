@@ -545,19 +545,7 @@ impl WorkspaceView {
         }
         if let Some(saved) = restore_window {
             view.next_pane = 1;
-            let active_tab = saved.active_tab.min(saved.tabs.len().saturating_sub(1));
-            let mut built_tabs = Vec::with_capacity(saved.tabs.len());
-            let mut names = Vec::with_capacity(saved.tabs.len());
-            for (idx, tab) in saved.tabs.into_iter().enumerate() {
-                let eager = idx == active_tab;
-                let (root, active, name) = view.materialize_saved_tab(tab, &[], eager, window, cx);
-                built_tabs.push((root, active));
-                names.push(name);
-            }
-            view.model = Workspace::from_tabs(built_tabs, active_tab);
-            for (idx, name) in names.into_iter().enumerate() {
-                view.model.set_tab_name(idx, name);
-            }
+            view.apply_saved_window(saved, window, cx);
         } else if let Some((seed, peeks)) = tab_seed {
             view.next_pane = 1;
             let (root, active, name) = view.materialize_saved_tab(seed, &peeks, true, window, cx);
@@ -619,6 +607,7 @@ impl WorkspaceView {
 
     /// The address field's text line while it is being edited, in window
     /// px: the selection's and the caret's height (`PX3-N6`).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn address_line_height(&self, cx: &App) -> Option<Pixels> {
         self.address
             .as_ref()
@@ -627,6 +616,7 @@ impl WorkspaceView {
 
     /// The address field's text box height while it is being edited, in
     /// window px.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn address_box_height(&self, cx: &App) -> Option<Pixels> {
         self.address.as_ref().and_then(|(input, _)| {
             Some(
@@ -642,6 +632,7 @@ impl WorkspaceView {
 
     /// How far the address field's caret sits from the field's left edge,
     /// in window px (the typed text's advance with the caret at its end).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn address_caret_x(&self, cx: &App) -> Option<Pixels> {
         self.address.as_ref().and_then(|(input, _)| {
             let g = input.read(cx).prepaint_caret_geometry()?;
@@ -658,6 +649,7 @@ impl WorkspaceView {
 
     /// The colour the filter bar's input paints its placeholder in, while
     /// it is open.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn filter_placeholder_colour(&self, cx: &App) -> Option<Hsla> {
         self.filter
             .as_ref()
@@ -710,6 +702,29 @@ impl WorkspaceView {
         self.panes.insert(id, pane.clone());
         self._pane_subs.insert(id, sub);
         pane
+    }
+
+    /// Materializes `saved`'s tabs into `self.model`, loading only the active
+    /// tab eagerly and restoring each tab's name.
+    fn apply_saved_window(
+        &mut self,
+        saved: SavedWindow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let active_tab = saved.active_tab.min(saved.tabs.len().saturating_sub(1));
+        let mut built = Vec::with_capacity(saved.tabs.len());
+        let mut names = Vec::with_capacity(saved.tabs.len());
+        for (idx, tab) in saved.tabs.into_iter().enumerate() {
+            let (root, active, name) =
+                self.materialize_saved_tab(tab, &[], idx == active_tab, window, cx);
+            built.push((root, active));
+            names.push(name);
+        }
+        self.model = Workspace::from_tabs(built, active_tab);
+        for (idx, name) in names.into_iter().enumerate() {
+            self.model.set_tab_name(idx, name);
+        }
     }
 
     /// Materializes a persisted/transferred `SavedTab` into fresh pane entities
@@ -907,10 +922,12 @@ impl WorkspaceView {
     }
 
     /// The wallpaper picture this window draws, if any (AUD-1).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn wallpaper_image(&self, cx: &App) -> Option<std::sync::Arc<RenderImage>> {
         self.backdrop.read(cx).wallpaper_image()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn wallpaper_frame(&self, cx: &App) -> usize {
         self.backdrop.read(cx).wallpaper_frame()
     }
@@ -1423,97 +1440,36 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// Snapshots and closes tab `index`; closes the window when it was the
-    /// last tab, marking the record `from_closed_window = true` (`d9c8e661a`).
-    /// The last tab of the last window is not pushed: closing it ends the
-    /// app, and the next launch restores it from the session
-    /// ([`AppState::window_closed`]), so Ctrl+Shift+T must not reopen it too.
+    /// Snapshots and closes tab `index`.
     fn close_tab_at(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((saved, peeks)) = self.capture_tab(index, cx) else {
-            return;
-        };
-        let is_last = self.model.tabs().len() <= 1;
-        if !is_last || AppState::other_windows_open(self.client, cx) {
-            let seq = AppState::next_close_seq(cx);
-            AppState::push_closed_tab(
-                ClosedTabRecord {
-                    tab: saved,
-                    closed_at: index,
-                    from_closed_window: is_last,
-                    window_tabs: None,
-                    closed_seq: seq,
-                },
-                peeks,
-                cx,
-            );
-        }
-        if is_last {
-            AppState::mark_window_closing(self.client, cx);
-            cx.global_mut::<AppState>()
-                .close_recorded
-                .insert(self.client);
-            window.remove_window();
-            return;
-        }
-        let closed = self.model.close_tab(index);
-        if let Closed::Panes(ids) = closed {
-            self.remove_pane_entities(&ids);
-        }
-        self.prune_closed_panes();
-        self.focus_active(window, cx);
-        self.persist_session(cx);
+        self.close_tab_indices([index], window, cx);
     }
 
-    fn close_other_tabs_at(&mut self, keep: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if keep >= self.model.tabs().len() {
-            return;
-        }
-        let count = self.model.tabs().len();
-        for i in (0..count).rev() {
-            if i == keep {
-                continue;
-            }
-            if let Some((saved, peeks)) = self.capture_tab(i, cx) {
-                let seq = AppState::next_close_seq(cx);
-                AppState::push_closed_tab(
-                    ClosedTabRecord {
-                        tab: saved,
-                        closed_at: i,
-                        from_closed_window: false,
-                        window_tabs: None,
-                        closed_seq: seq,
-                    },
-                    peeks,
-                    cx,
-                );
-            }
-        }
-        if let Closed::Panes(ids) = self.model.close_other_tabs(keep) {
-            self.remove_pane_entities(&ids);
-        }
-        self.prune_closed_panes();
-        self.focus_active(window, cx);
-        self.persist_session(cx);
-    }
-
-    fn close_tabs_to_right_at(
+    /// Snapshots and closes tabs at `indices` (strictly descending); closes the
+    /// window when closing the last remaining tab, marking the record
+    /// `from_closed_window = true` (`d9c8e661a`). The last tab of the last
+    /// window is not pushed: closing it ends the app, and the next launch
+    /// restores it from the session ([`AppState::window_closed`]), so
+    /// Ctrl+Shift+T must not reopen it too.
+    fn close_tab_indices(
         &mut self,
-        index: usize,
+        indices: impl IntoIterator<Item = usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let count = self.model.tabs().len();
-        if index + 1 >= count {
-            return;
-        }
-        for i in (index + 1..count).rev() {
-            if let Some((saved, peeks)) = self.capture_tab(i, cx) {
+        let mut closed_any = false;
+        for index in indices {
+            let Some((saved, peeks)) = self.capture_tab(index, cx) else {
+                continue;
+            };
+            let is_last = self.model.tabs().len() <= 1;
+            if !is_last || AppState::other_windows_open(self.client, cx) {
                 let seq = AppState::next_close_seq(cx);
                 AppState::push_closed_tab(
                     ClosedTabRecord {
                         tab: saved,
-                        closed_at: i,
-                        from_closed_window: false,
+                        closed_at: index,
+                        from_closed_window: is_last,
                         window_tabs: None,
                         closed_seq: seq,
                     },
@@ -1521,13 +1477,24 @@ impl WorkspaceView {
                     cx,
                 );
             }
+            if is_last {
+                AppState::mark_window_closing(self.client, cx);
+                cx.global_mut::<AppState>()
+                    .close_recorded
+                    .insert(self.client);
+                window.remove_window();
+                return;
+            }
+            if let Closed::Panes(ids) = self.model.close_tab(index) {
+                self.remove_pane_entities(&ids);
+            }
+            closed_any = true;
         }
-        if let Closed::Panes(ids) = self.model.close_tabs_to_right(index) {
-            self.remove_pane_entities(&ids);
+        if closed_any {
+            self.prune_closed_panes();
+            self.focus_active(window, cx);
+            self.persist_session(cx);
         }
-        self.prune_closed_panes();
-        self.focus_active(window, cx);
-        self.persist_session(cx);
     }
 
     /// Closes `pane`. One leaving a split with a single other pane in the
@@ -1846,24 +1813,8 @@ impl WorkspaceView {
                 crate::ui::open_workspace_window(request, cx);
             }
             Quit => cx.quit(),
-            ToggleHidden => AppState::update_settings(cx, |s| s.show_hidden = !s.show_hidden),
-            ToggleManuallyHidden => {
-                AppState::update_settings(cx, |s| s.show_manually_hidden = !s.show_manually_hidden)
-            }
-            ToggleSidebar | FocusFilesSidebar => {
+            FocusFilesSidebar => {
                 AppState::update_settings(cx, |s| s.show_sidebar = !s.show_sidebar)
-            }
-            ToggleAddressBar => {
-                AppState::update_settings(cx, |s| s.show_address_bar = !s.show_address_bar)
-            }
-            ToggleStatusBar => {
-                AppState::update_settings(cx, |s| s.show_status_bar = !s.show_status_bar)
-            }
-            ToggleIntegratedTitleBar => {
-                AppState::update_settings(cx, |s| s.integrated_title_bar = !s.integrated_title_bar)
-            }
-            ToggleWindowControls => {
-                AppState::update_settings(cx, |s| s.show_window_controls = !s.show_window_controls)
             }
             TogglePreviewPane => {
                 let shown = !self.effective_settings(cx).show_preview_pane;
@@ -1874,24 +1825,8 @@ impl WorkspaceView {
                     self.focus_active(window, cx);
                 }
             }
-            TogglePreviewInfo => {
-                AppState::update_settings(cx, |s| s.show_preview_info = !s.show_preview_info)
-            }
-            ToggleGitStatus => {
-                AppState::update_settings(cx, |s| s.show_git_status = !s.show_git_status)
-            }
-            ToggleF5SyncsLocalBranches => AppState::update_settings(cx, |s| {
-                s.f5_syncs_local_branches = !s.f5_syncs_local_branches
-            }),
             ToggleScmTreeView => {
                 AppState::update_settings(cx, |s| s.scm_tree_view = !s.scm_tree_view)
-            }
-            ToggleFolderPeek => AppState::update_settings(cx, |s| s.folder_peek = !s.folder_peek),
-            ToggleMillerHideEmpty => {
-                AppState::update_settings(cx, |s| s.miller_hide_empty = !s.miller_hide_empty)
-            }
-            ToggleFolderPeekCarets => {
-                AppState::update_settings(cx, |s| s.folder_peek_carets = !s.folder_peek_carets)
             }
             GitShowGraph => {
                 // `when: settingsStore.enableGitGraph`: keys do nothing
@@ -1967,7 +1902,6 @@ impl WorkspaceView {
                 }
                 .into()
             }),
-            ToggleCompact => AppState::update_settings(cx, |s| s.compact = !s.compact),
             ToggleTranslucency => {
                 let material = AppState::get(cx).platform_material;
                 if material.is_some() {
@@ -2177,19 +2111,7 @@ impl WorkspaceView {
         self.close_filter(cx);
         self.end_address_edit(window, cx);
         let old = self.model.all_panes();
-        let active_tab = saved.active_tab.min(saved.tabs.len() - 1);
-        let mut built = Vec::with_capacity(saved.tabs.len());
-        let mut names = Vec::with_capacity(saved.tabs.len());
-        for (idx, tab) in saved.tabs.into_iter().enumerate() {
-            let (root, active, name) =
-                self.materialize_saved_tab(tab, &[], idx == active_tab, window, cx);
-            built.push((root, active));
-            names.push(name);
-        }
-        self.model = Workspace::from_tabs(built, active_tab);
-        for (idx, name) in names.into_iter().enumerate() {
-            self.model.set_tab_name(idx, name);
-        }
+        self.apply_saved_window(saved, window, cx);
         self.remove_pane_entities(&old);
         // Tab ids restart with the new tabs: old records would name them.
         self.closed_panes.clear();
@@ -3012,8 +2934,16 @@ impl WorkspaceView {
     fn run_tab(&mut self, action: TabAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             TabAction::Close(i) => self.close_tab_at(i, window, cx),
-            TabAction::CloseOthers(i) => self.close_other_tabs_at(i, window, cx),
-            TabAction::CloseRight(i) => self.close_tabs_to_right_at(i, window, cx),
+            TabAction::CloseOthers(keep) => {
+                let count = self.model.tabs().len();
+                if keep < count {
+                    self.close_tab_indices((0..count).rev().filter(|&i| i != keep), window, cx);
+                }
+            }
+            TabAction::CloseRight(index) => {
+                let count = self.model.tabs().len();
+                self.close_tab_indices((index + 1..count).rev(), window, cx);
+            }
             // `duplicateTab`: a copy of the whole pane layout, right after
             // it and active.
             TabAction::Duplicate(i) => {

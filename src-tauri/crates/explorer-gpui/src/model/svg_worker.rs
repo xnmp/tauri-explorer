@@ -47,6 +47,7 @@ pub enum Lane {
     Document,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 const LANES: [Lane; 2] = [Lane::Picture, Lane::Document];
 
 impl Lane {
@@ -77,6 +78,7 @@ pub trait Exchange: Send + Sync + 'static {
 
 /// An [`Exchange`] with its answer's type erased, for the shared queue.
 trait Erased: Send + Sync {
+    #[cfg(any(test, feature = "test-support"))]
     fn lane(&self) -> Lane;
     fn sides(&self) -> &[u32];
     fn write(&self, out: &mut dyn Write, side: u32) -> io::Result<()>;
@@ -84,6 +86,7 @@ trait Erased: Send + Sync {
 }
 
 impl<E: Exchange> Erased for E {
+    #[cfg(any(test, feature = "test-support"))]
     fn lane(&self) -> Lane {
         Exchange::lane(self)
     }
@@ -135,7 +138,8 @@ const EXIT_GRACE: Duration = Duration::from_secs(2);
 /// dropped; one to retry shows its failure until it is drawn afresh).
 const MAX_REMEMBERED: usize = 256;
 
-/// The most recent outcomes kept ([`SvgWorker::outcomes`]).
+/// The most recent outcomes kept (`SvgWorker::outcomes`).
+#[cfg(any(test, feature = "test-support"))]
 const MAX_OUTCOMES: usize = 64;
 
 /// How a job ended.
@@ -180,6 +184,7 @@ struct Queue {
     /// A thread drives the queue.
     driving: bool,
     /// The running child's process id.
+    #[cfg(any(test, feature = "test-support"))]
     child: Option<u32>,
 }
 
@@ -193,6 +198,7 @@ struct State {
     /// Pictures whose last job ended without an answer about them, to draw
     /// again when next shown; oldest first.
     retry: Vec<String>,
+    #[cfg(any(test, feature = "test-support"))]
     outcomes: Vec<Outcome>,
 }
 
@@ -202,10 +208,13 @@ impl State {
     }
 
     fn settle(&mut self, path: Option<String>, outcome: Outcome) {
-        if self.outcomes.len() == MAX_OUTCOMES {
-            self.outcomes.remove(0);
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            if self.outcomes.len() == MAX_OUTCOMES {
+                self.outcomes.remove(0);
+            }
+            self.outcomes.push(outcome);
         }
-        self.outcomes.push(outcome);
         if let Some(path) = path.filter(|_| outcome.retried()) {
             remember(&mut self.retry, path);
         }
@@ -365,28 +374,33 @@ impl SvgWorker {
     }
 
     /// Whether no job waits or runs.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_idle(&self) -> bool {
         let state = self.shared.state.lock_or_recover();
         state.lanes.iter().all(|q| !q.driving && q.jobs.is_empty())
     }
 
     /// A running child's process id (the pictures' lane first).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn child(&self) -> Option<u32> {
         LANES.iter().find_map(|lane| self.child_in(*lane))
     }
 
     /// The child running in `lane`.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn child_in(&self, lane: Lane) -> Option<u32> {
         self.shared.state.lock_or_recover().lanes[lane.index()].child
     }
 
     /// How the most recent jobs ended, oldest first.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn outcomes(&self) -> Vec<Outcome> {
         self.shared.state.lock_or_recover().outcomes.clone()
     }
 
     /// How many previews it remembers as showing something, and pictures
     /// as released or to retry.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn remembered(&self) -> (usize, usize, usize) {
         let state = self.shared.state.lock_or_recover();
         (state.wanted.len(), state.released.len(), state.retry.len())
@@ -403,7 +417,10 @@ fn drive(shared: &Shared, lane: Lane) {
         } = job;
         let (outcome, frame) = draw(shared, path.as_deref(), exchange, &reply);
         let mut state = shared.state.lock_or_recover();
-        state.lanes[lane.index()].child = None;
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            state.lanes[lane.index()].child = None;
+        }
         state.settle(path, outcome);
         drop(state);
         let _ = reply.send(frame.map_err(|_| outcome));
@@ -478,7 +495,10 @@ fn attempt(
         return not_started;
     };
     let child = &mut confined.child;
-    shared.state.lock_or_recover().lanes[exchange.lane().index()].child = Some(child.id());
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        shared.state.lock_or_recover().lanes[exchange.lane().index()].child = Some(child.id());
+    }
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         stop(child);
         return not_started;

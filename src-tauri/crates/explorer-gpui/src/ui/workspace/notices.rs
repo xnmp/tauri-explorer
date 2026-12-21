@@ -128,6 +128,7 @@ impl WorkspaceView {
     }
 
     /// The toasts on screen, oldest first (tests).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn toasts(&self) -> Vec<(ToastKind, String)> {
         self.toasts
             .items()

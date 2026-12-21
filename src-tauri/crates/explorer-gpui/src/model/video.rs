@@ -33,6 +33,7 @@ use crate::domain::video_player::{self as vp, Master, Probe, Transport};
 
 pub mod ffmpeg;
 pub mod speaker;
+#[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 
 /// Why a file cannot be played.

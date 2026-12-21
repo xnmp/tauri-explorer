@@ -35,38 +35,13 @@ pub fn draws_controls(cx: &App) -> bool {
     )
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Control {
-    Minimize,
-    Maximize,
-    Close,
-}
-
-impl Control {
-    fn id(self) -> &'static str {
-        match self {
-            Control::Minimize => "window-minimize",
-            Control::Maximize => "window-maximize",
-            Control::Close => "window-close",
-        }
-    }
-
-    /// The button's name (`title`/`aria-label` in `TitleBar.svelte`).
-    fn label(self, maximized: bool) -> &'static str {
-        match self {
-            Control::Minimize => "Minimize",
-            Control::Maximize => maximize_label(maximized),
-            Control::Close => "Close",
-        }
-    }
-
-    fn area(self) -> WindowControlArea {
-        match self {
-            Control::Minimize => WindowControlArea::Min,
-            Control::Maximize => WindowControlArea::Max,
-            Control::Close => WindowControlArea::Close,
-        }
-    }
+struct ButtonSpec {
+    id: &'static str,
+    label: &'static str,
+    glyph: &'static str,
+    area: WindowControlArea,
+    critical: bool,
+    action: fn(&mut Window, &mut App),
 }
 
 /// The maximise button's name: Restore while the window is maximised.
@@ -87,77 +62,43 @@ pub fn controls(tk: &Tokens, window: &mut Window, cx: &mut App) -> Option<AnyEle
     let maximized = window.is_maximized();
     let lt = crate::ui::layout::tokens(window, cx);
     let ctrl_h = lt.tab.control_height.min(CONTROL_HEIGHT);
-    let mut button = |control: Control| {
-        let glyph = match control {
-            Control::Minimize => "win-minimize",
-            Control::Maximize if maximized => "win-restore",
-            Control::Maximize => "win-maximize",
-            Control::Close => "win-close",
-        };
-        let rest = tk.t.text_secondary;
-        let hover = if control == Control::Close {
-            crate::domain::theme::Rgba(255, 255, 255, 255)
-        } else {
-            tk.t.text_primary
-        };
-        let hover_bg = if control == Control::Close {
-            tk.c(|t| t.critical)
-        } else {
-            tk.c(|t| t.control_fill_secondary)
-        };
-        let size = f32::from(tk.px(10.));
-        let el = div()
-            .id(control.id())
-            .test_support()
-            .group(control.id())
-            .relative()
-            .flex_none()
-            .w(tk.px(CONTROL_WIDTH))
-            .h(tk.px(ctrl_h))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(tk.px(8.))
-            .hover(move |s| s.bg(hover_bg))
-            .gtk_tooltip(control.label(maximized))
-            // Windows hit-tests these areas natively (HTMIN / HTMAX /
-            // HTCLOSE, snap layouts on maximise). It hands the non-client
-            // press to GPUI first, and a press GPUI handles never reaches
-            // the native action, so only Linux listens for the click
-            // (gpui-component's `TitleBar` does the same).
-            .window_control_area(control.area())
-            .when(cfg!(target_os = "linux"), |d| {
-                d.on_mouse_down(MouseButton::Left, |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                })
-            })
-            .children(icons::hover_swap(
-                control.id(),
-                icons::glyph(glyph, rest),
-                icons::glyph(glyph, hover),
-                size,
-            ));
-        let press: crate::ui::keyed::Press = std::rc::Rc::new(move |window, cx| match control {
-            Control::Minimize => window.minimize_window(),
-            Control::Maximize => window.zoom_window(),
-            Control::Close => {
+    let size = f32::from(tk.px(10.));
+    let specs = [
+        ButtonSpec {
+            id: "window-minimize",
+            label: "Minimize",
+            glyph: "win-minimize",
+            area: WindowControlArea::Min,
+            critical: false,
+            action: |w, _| w.minimize_window(),
+        },
+        ButtonSpec {
+            id: "window-maximize",
+            label: maximize_label(maximized),
+            glyph: if maximized {
+                "win-restore"
+            } else {
+                "win-maximize"
+            },
+            area: WindowControlArea::Max,
+            critical: false,
+            action: |w, _| w.zoom_window(),
+        },
+        ButtonSpec {
+            id: "window-close",
+            label: "Close",
+            glyph: "win-close",
+            area: WindowControlArea::Close,
+            critical: true,
+            action: |w, cx| {
                 crate::ui::app_state::AppState::mark_window_closing(
-                    window.window_handle().window_id().as_u64(),
+                    w.window_handle().window_id().as_u64(),
                     cx,
                 );
-                window.remove_window();
-            }
-        });
-        // `.control-btn`s are `<button>`s, Tab stops on every platform.
-        let stop = crate::ui::keyed::Stop {
-            id: control.id().into(),
-            radius: tk.px(8.),
-            keys: crate::ui::keyed::Keys::Button,
-            click: cfg!(target_os = "linux"),
-        };
-        crate::ui::keyed::control(el, stop, press, tk, window, cx)
-    };
+                w.remove_window();
+            },
+        },
+    ];
     Some(
         div()
             .id("window-controls")
@@ -169,9 +110,59 @@ pub fn controls(tk: &Tokens, window: &mut Window, cx: &mut App) -> Option<AnyEle
             .h_full()
             .items_start()
             .ml(tk.px(CONTROLS_GAP))
-            .child(button(Control::Minimize))
-            .child(button(Control::Maximize))
-            .child(button(Control::Close))
+            .children(specs.into_iter().map(|spec| {
+                let hover = if spec.critical {
+                    crate::domain::theme::Rgba(255, 255, 255, 255)
+                } else {
+                    tk.t.text_primary
+                };
+                let hover_bg = if spec.critical {
+                    tk.c(|t| t.critical)
+                } else {
+                    tk.c(|t| t.control_fill_secondary)
+                };
+                let el = div()
+                    .id(spec.id)
+                    .test_support()
+                    .group(spec.id)
+                    .relative()
+                    .flex_none()
+                    .w(tk.px(CONTROL_WIDTH))
+                    .h(tk.px(ctrl_h))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(tk.px(8.))
+                    .hover(move |s| s.bg(hover_bg))
+                    .gtk_tooltip(spec.label)
+                    // Windows hit-tests these areas natively (HTMIN / HTMAX /
+                    // HTCLOSE, snap layouts on maximise). It hands the non-client
+                    // press to GPUI first, and a press GPUI handles never reaches
+                    // the native action, so only Linux listens for the click
+                    // (gpui-component's `TitleBar` does the same).
+                    .window_control_area(spec.area)
+                    .when(cfg!(target_os = "linux"), |d| {
+                        d.on_mouse_down(MouseButton::Left, |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        })
+                    })
+                    .children(icons::hover_swap(
+                        spec.id,
+                        icons::glyph(spec.glyph, tk.t.text_secondary),
+                        icons::glyph(spec.glyph, hover),
+                        size,
+                    ));
+                let press: crate::ui::keyed::Press = std::rc::Rc::new(spec.action);
+                // `.control-btn`s are `<button>`s, Tab stops on every platform.
+                let stop = crate::ui::keyed::Stop {
+                    id: spec.id.into(),
+                    radius: tk.px(8.),
+                    keys: crate::ui::keyed::Keys::Button,
+                    click: cfg!(target_os = "linux"),
+                };
+                crate::ui::keyed::control(el, stop, press, tk, window, cx)
+            }))
             .into_any_element(),
     )
 }
@@ -197,12 +188,7 @@ pub fn title_row(
 ) -> Stateful<Div> {
     let should_move = window.use_keyed_state("title-row-move", cx, |_, _| false);
     let client = matches!(window.window_decorations(), Decorations::Client { .. });
-    let (down, up, out, moved) = (
-        should_move.clone(),
-        should_move.clone(),
-        should_move.clone(),
-        should_move,
-    );
+    let (down, up, out) = (should_move.clone(), should_move.clone(), should_move.clone());
     div()
         .id("title-bar")
         .relative()
@@ -227,10 +213,10 @@ pub fn title_row(
             out.update(cx, |m, _| *m = false);
         })
         .on_mouse_move(move |e: &MouseMoveEvent, window, cx| {
-            if e.pressed_button != Some(MouseButton::Left) || !*moved.read(cx) {
+            if e.pressed_button != Some(MouseButton::Left) || !*should_move.read(cx) {
                 return;
             }
-            moved.update(cx, |m, _| *m = false);
+            should_move.update(cx, |m, _| *m = false);
             window.start_window_move();
         })
         // Windows maximises on a caption double click natively; handling it

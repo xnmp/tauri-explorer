@@ -112,10 +112,12 @@ enum Status {
 
 /// The frame on screen.
 struct Shown {
+    #[cfg(any(test, feature = "test-support"))]
     pts: f64,
     size: (u32, u32),
     image: Arc<RenderImage>,
     /// Its centre pixel, RGBA (what tests read).
+    #[cfg(any(test, feature = "test-support"))]
     center: [u8; 4],
 }
 
@@ -403,11 +405,13 @@ impl VideoPlayer {
 
     // ── What it shows (also what tests read) ─────────────────────────────
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn path(&self) -> &str {
         &self.path
     }
 
     /// Nothing is being probed or sniffed.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_idle(&self) -> bool {
         self.probe_task.is_none()
     }
@@ -436,6 +440,7 @@ impl VideoPlayer {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn save_error(&self) -> Option<&str> {
         self.save_error.as_deref()
     }
@@ -467,21 +472,25 @@ impl VideoPlayer {
         vp::time_label(self.position(), self.duration())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn sound(&self) -> VolumeState {
         self.sound
     }
 
     /// The size frames are decoded at.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn frame_size(&self) -> Option<(u32, u32)> {
         self.playback().map(|p| p.size())
     }
 
     /// The frame shown: its time, size and centre pixel (RGBA).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn shown_frame(&self) -> Option<(f64, (u32, u32), [u8; 4])> {
         self.frames.shown().map(|s| (s.pts, s.size, s.center))
     }
 
     /// The picture of the frame on screen (what the GPU atlas holds).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn shown_image(&self) -> Option<Arc<RenderImage>> {
         self.frames.shown().map(|s| s.image.clone())
     }
@@ -514,6 +523,7 @@ impl VideoPlayer {
     }
 
     /// The volume popup's opacity in the last frame (0 when not drawn).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn volume_popup_opacity(&self) -> f32 {
         self.popup_level
     }
@@ -529,6 +539,7 @@ impl VideoPlayer {
         self.fullscreen = on;
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn focus_player(&self, window: &mut Window, cx: &mut App) {
         self.focus.focus(window, cx);
     }
@@ -674,15 +685,20 @@ impl VideoPlayer {
 
     fn show_frame(&mut self, frame: Frame) {
         let (w, h) = (frame.width, frame.height);
+        #[cfg(any(test, feature = "test-support"))]
         let center = frame.rgba_at(w / 2, h / 2).unwrap_or_default();
+        #[cfg(any(test, feature = "test-support"))]
+        let pts = frame.pts;
         let Some(buffer) = image::RgbaImage::from_raw(w, h, frame.bgra) else {
             return;
         };
         let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
         self.frames.show(Shown {
-            pts: frame.pts,
+            #[cfg(any(test, feature = "test-support"))]
+            pts,
             size: (w, h),
             image,
+            #[cfg(any(test, feature = "test-support"))]
             center,
         });
     }

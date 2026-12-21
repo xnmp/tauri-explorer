@@ -50,24 +50,12 @@ pub const KEY_ROWS: [(KeyedPlugin, &str, &str, &str); 4] = [
 ];
 
 /// AI Rename's section rows after its key (`ai-rename/index.ts:157-171`):
-/// label and help, the help read from the manifest (`PX3-N2`).
-pub fn rename_count() -> (&'static str, &'static str) {
-    manifest_row("Number of suggestions")
-}
-
-pub fn rename_inline() -> (&'static str, &'static str) {
-    manifest_row("Inline rename autocomplete")
-}
-
-fn manifest_row(label: &'static str) -> (&'static str, &'static str) {
-    let anchor = format!("label: \"{label}\"");
-    let help = crate::domain::contributions::manifest_field(
-        crate::ui::plugins::manifest::AI_RENAME,
-        &anchor,
-        "description",
-    );
-    (label, help.unwrap_or_default())
-}
+/// label and help (`PX3-N2`).
+pub const RENAME_COUNT: (&str, &str) = ("Number of suggestions", "How many names to propose.");
+pub const RENAME_INLINE: (&str, &str) = (
+    "Inline rename autocomplete",
+    "Suggest a name in the rename box (press Tab to accept). Queries the model each time a rename starts.",
+);
 
 /// One key row: its plugin, label, help and whether a key is stored
 /// (`None` until read).
@@ -212,8 +200,8 @@ fn rename_rows(
         .unwrap_or(crate::domain::ai_suggest::DEFAULT_RENAME_COUNT)
         .clamp(1, 5);
     let inline = state.store.ai_rename_inline != Some(false);
-    let (count_label, count_help) = rename_count();
-    let (inline_label, inline_help) = rename_inline();
+    let (count_label, count_help) = RENAME_COUNT;
+    let (inline_label, inline_help) = RENAME_INLINE;
     let mut out = Vec::new();
     if shows(count_label, count_help) {
         let select = dropdown(

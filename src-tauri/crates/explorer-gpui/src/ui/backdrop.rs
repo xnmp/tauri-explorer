@@ -94,11 +94,13 @@ impl BackdropView {
 
     /// The wallpaper picture this window draws now, if any (tests: a
     /// painted sprite's pixels cannot be read back).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn wallpaper_image(&self) -> Option<Arc<RenderImage>> {
         self.shown.as_ref().map(|(_, i)| i.clone())
     }
 
     /// The frame index of an animated wallpaper drawn last (tests).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn wallpaper_frame(&self) -> usize {
         self.wallpaper_anim.map_or(0, |(_, index, _)| index)
     }

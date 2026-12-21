@@ -125,7 +125,11 @@ fn webview_defaults_are_the_webviews_default_settings() {
     );
     let expected: Map<String, Value> = parsed.as_object().unwrap().clone();
     let ours = webview_defaults();
-    let keys = |m: &Map<String, Value>| m.keys().cloned().collect::<Vec<_>>();
+    let keys = |m: &Map<String, Value>| {
+        m.keys()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+    };
     assert_eq!(keys(&ours), keys(&expected), "the same keys");
     for (key, value) in &expected {
         // Numbers compare by value (`100` and `100.0` are one JS number).

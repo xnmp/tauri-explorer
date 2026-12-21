@@ -33,7 +33,9 @@ use std::collections::VecDeque;
 use std::io::{BufRead as _, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(any(test, feature = "test-support"))]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -84,6 +86,7 @@ pub struct Ffmpeg {
     /// changed FFmpeg-path setting applies to the next file.
     binary: Option<PathBuf>,
     /// Frames read from every child, shown or not.
+    #[cfg(any(test, feature = "test-support"))]
     decoded: Arc<AtomicU64>,
 }
 
@@ -92,11 +95,13 @@ impl Ffmpeg {
     pub fn platform() -> Self {
         Self {
             binary: None,
+            #[cfg(any(test, feature = "test-support"))]
             decoded: Arc::default(),
         }
     }
 
     /// The binary at `path`.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn at(path: impl Into<PathBuf>) -> Self {
         Self {
             binary: Some(path.into()),
@@ -105,6 +110,7 @@ impl Ffmpeg {
     }
 
     /// Frames its children decoded so far, shown or not.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn frames_decoded(&self) -> u64 {
         self.decoded.load(Ordering::SeqCst)
     }
@@ -241,6 +247,7 @@ impl Ffmpeg {
             slot: slot.clone(),
             tx,
             arrivals: arrivals.clone(),
+            #[cfg(any(test, feature = "test-support"))]
             decoded: self.decoded.clone(),
         };
         let spawned = std::thread::Builder::new()
@@ -399,6 +406,7 @@ struct Reader {
     slot: Slot,
     tx: SyncSender<Message>,
     arrivals: Arc<Arrivals>,
+    #[cfg(any(test, feature = "test-support"))]
     decoded: Arc<AtomicU64>,
 }
 
@@ -473,6 +481,7 @@ impl Reader {
             if bytes == 0 || stdout.read_exact(&mut bgra).is_err() {
                 break;
             }
+            #[cfg(any(test, feature = "test-support"))]
             self.decoded.fetch_add(1, Ordering::SeqCst);
             let frame = Frame {
                 pts: request.start + index as f64 / request.fps.max(1.0),

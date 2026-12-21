@@ -2539,6 +2539,7 @@ dependencies = [
  "ctor",
  "dirs 7.0.0",
  "explorer-core",
+ "explorer-gpui",
  "explorer-platform",
  "flate2",
  "futures",

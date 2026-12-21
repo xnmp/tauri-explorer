@@ -255,6 +255,8 @@ pub enum Sprite {
     Catppuccin,
     /// The special-folder badge glyphs (24-unit, stroked).
     FolderGlyphs,
+    /// Single-colour UI chrome glyphs (`assets/ui-glyphs.svg`).
+    UiGlyphs,
 }
 
 /// A sprite symbol split for nesting in a composed SVG: its viewBox width,
@@ -285,6 +287,10 @@ pub fn symbol_entry(sprite: Sprite, id: &str) -> Option<(&'static str, &'static 
                 (Sprite::Minimal, sprite!("minimal-sprite.svg")),
                 (Sprite::Catppuccin, sprite!("catppuccin-sprite.svg")),
                 (Sprite::FolderGlyphs, sprite!("folder-glyphs-sprite.svg")),
+                (
+                    Sprite::UiGlyphs,
+                    include_str!("../../assets/ui-glyphs.svg"),
+                ),
             ]
             .into_iter()
             .map(|(sprite, text)| (sprite, symbols(text)))

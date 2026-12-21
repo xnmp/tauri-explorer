@@ -48,10 +48,8 @@ pub(super) struct PaneGit {
     /// The graph was replaced or closed without a window at hand: the next
     /// render gives focus back if it went with the old graph.
     refocus: bool,
-    /// The repository lookup a toggle started, by sequence number; a
-    /// second toggle before it lands cancels it.
-    graph_lookup: Option<u64>,
-    lookup_seq: u64,
+    /// The repository lookup a toggle started; dropping it cancels it.
+    graph_lookup: Option<Task<()>>,
     /// When the repository watch last saw a change the next refresh
     /// answers: the SCM panel's status must come from a scan started since
     /// (`model::status_scan`, A:203). Every refresh consumes it, so one seen
@@ -422,20 +420,14 @@ impl PaneView {
         if self.git.graph_lookup.take().is_some() {
             return; // toggled off before the lookup landed
         }
-        self.git.lookup_seq += 1;
-        let seq = self.git.lookup_seq;
-        self.git.graph_lookup = Some(seq);
         let path = self.state.path().to_string();
         let lookup = cx.background_executor().spawn({
             let path = path.clone();
             async move { scope(&path) }
         });
-        cx.spawn_in(window, async move |this, cx| {
+        self.git.graph_lookup = Some(cx.spawn_in(window, async move |this, cx| {
             let repo = lookup.await;
             this.update_in(cx, |this, window, cx| {
-                if this.git.graph_lookup != Some(seq) {
-                    return; // toggled off, or toggled again, meanwhile
-                }
                 this.git.graph_lookup = None;
                 if this.state.path() != path || this.git.graph.is_some() {
                     return; // navigated meanwhile
@@ -453,8 +445,7 @@ impl PaneView {
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        }));
     }
 
     /// `showFileHistoryInPane` (#518): this pane's graph of `root`, opened

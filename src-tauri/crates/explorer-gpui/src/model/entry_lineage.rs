@@ -6,7 +6,10 @@
 //! `explorer_platform::installed_plugins`. Tests install `ManualEntryLineage`
 //! on `AppState` so UI and model tests never touch installed plugins on disk.
 
-use std::collections::{HashMap, HashSet};
+#[cfg(any(test, feature = "test-support"))]
+use std::collections::HashMap;
+use std::collections::HashSet;
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Mutex,
@@ -29,9 +32,11 @@ pub trait EntryLineagePort: Send + Sync {
 }
 
 /// Default port for tests: no providers installed.
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Default)]
 pub struct EmptyEntryLineage;
 
+#[cfg(any(test, feature = "test-support"))]
 impl EntryLineagePort for EmptyEntryLineage {
     fn providers(&self) -> Vec<EntryLineageProvider> {
         Vec::new()
@@ -67,53 +72,61 @@ impl EntryLineagePort for PlatformEntryLineage {
 }
 
 /// Injectable test fake for `AppState::entry_lineage`.
-#[derive(Debug, Default)]
-pub struct ManualEntryLineage {
-    providers: Mutex<Vec<EntryLineageProvider>>,
-    responses: Mutex<HashMap<(String, String), EntryLineage>>,
-    calls: AtomicUsize,
-}
+#[cfg(any(test, feature = "test-support"))]
+mod manual {
+    use super::*;
 
-impl ManualEntryLineage {
-    pub fn new(providers: Vec<EntryLineageProvider>) -> Self {
-        Self {
-            providers: Mutex::new(providers),
-            responses: Mutex::new(HashMap::new()),
-            calls: AtomicUsize::new(0),
+    #[derive(Debug, Default)]
+    pub struct ManualEntryLineage {
+        providers: Mutex<Vec<EntryLineageProvider>>,
+        responses: Mutex<HashMap<(String, String), EntryLineage>>,
+        calls: AtomicUsize,
+    }
+
+    impl ManualEntryLineage {
+        pub fn new(providers: Vec<EntryLineageProvider>) -> Self {
+            Self {
+                providers: Mutex::new(providers),
+                responses: Mutex::new(HashMap::new()),
+                calls: AtomicUsize::new(0),
+            }
+        }
+
+        pub fn set_response(&self, package_id: &str, directory: &str, lineage: EntryLineage) {
+            self.responses
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert((package_id.to_owned(), directory.to_owned()), lineage);
+        }
+
+        pub fn call_count(&self) -> usize {
+            self.calls.load(Ordering::Acquire)
         }
     }
 
-    pub fn set_response(&self, package_id: &str, directory: &str, lineage: EntryLineage) {
-        self.responses
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert((package_id.to_owned(), directory.to_owned()), lineage);
-    }
+    impl EntryLineagePort for ManualEntryLineage {
+        fn providers(&self) -> Vec<EntryLineageProvider> {
+            self.providers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        }
 
-    pub fn call_count(&self) -> usize {
-        self.calls.load(Ordering::Acquire)
+        fn query(&self, package_id: &str, directory: &str) -> Result<EntryLineage, String> {
+            self.calls.fetch_add(1, Ordering::AcqRel);
+            Ok(self
+                .responses
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&(package_id.to_owned(), directory.to_owned()))
+                .cloned()
+                .unwrap_or_default())
+        }
     }
 }
 
-impl EntryLineagePort for ManualEntryLineage {
-    fn providers(&self) -> Vec<EntryLineageProvider> {
-        self.providers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-    }
-
-    fn query(&self, package_id: &str, directory: &str) -> Result<EntryLineage, String> {
-        self.calls.fetch_add(1, Ordering::AcqRel);
-        Ok(self
-            .responses
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&(package_id.to_owned(), directory.to_owned()))
-            .cloned()
-            .unwrap_or_default())
-    }
-}
+#[cfg(any(test, feature = "test-support"))]
+pub use manual::ManualEntryLineage;
 
 /// Per-pane lineage state: offered providers, user hide toggles ("Show <title>"),
 /// and the loaded lineage for the pane's current directory.

@@ -62,6 +62,10 @@ durable-recovery = ["explorer-platform/durable-recovery"]
 # Parity harness only (`model::parity_hold`): holds clipboard image pastes and
 # image jobs in flight when EXPLORER_GPUI_PARITY_HOLD=1. Never a default.
 parity-hold = []
+# Test doubles, fault injection and introspection probes used by integration
+# tests (`tests/`). Enabled automatically by `[dev-dependencies]` for `cargo test`,
+# never compiled into production binaries.
+test-support = []
 
 [dependencies]
 explorer-core = { path = "../explorer-core" }
@@ -174,6 +178,7 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp"] }
 
 [dev-dependencies]
+explorer-gpui = { path = ".", features = ["test-support"] }
 # The FileChooser portal suite's client side on a private bus
 # (tests/portal.rs); both already in the graph through explorer-platform.
 zbus = { version = "5", default-features = false, features = ["tokio"] }

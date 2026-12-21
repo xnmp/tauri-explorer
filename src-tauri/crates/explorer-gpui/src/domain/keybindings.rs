@@ -12,8 +12,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::domain::commands::{
-    display_shortcut, is_git_graph_scoped, shortcut_label, spec, Category, CommandId,
-    ALT_SHORTCUTS, COMMANDS,
+    is_git_graph_scoped, spec, Category, CommandId, ALT_SHORTCUTS, COMMANDS,
 };
 
 /// Command id → override (`None` = explicitly unbound).
@@ -145,15 +144,16 @@ const MODIFIER_KEYS: &[&str] = &[
 /// and a trailing doubled separator is the separator key itself
 /// (`"ctrl--"`, `"Ctrl++"`).
 fn split_step(step: &str, sep: char) -> Option<(Vec<&str>, &str)> {
-    let doubled: String = [sep, sep].iter().collect();
-    let (mods, key) = if step.len() == sep.len_utf8() && step.starts_with(sep) {
-        ("", step)
-    } else if let Some(mods) = step.strip_suffix(doubled.as_str()) {
-        (mods, &step[step.len() - sep.len_utf8()..])
+    let (mods, key) = if let Some(rest) = step.strip_suffix(sep) {
+        if rest.is_empty() {
+            ("", step)
+        } else {
+            (rest.strip_suffix(sep)?, &step[rest.len()..])
+        }
     } else {
         step.rsplit_once(sep).unwrap_or(("", step))
     };
-    let mods: Vec<&str> = if mods.is_empty() {
+    let mods = if mods.is_empty() {
         Vec::new()
     } else {
         mods.split(sep).collect()
@@ -181,16 +181,17 @@ fn stroke_from(mods: &[&str], key: &str, webview: bool) -> Option<Stroke> {
     let lower = key.to_lowercase();
     let key = if webview {
         match lower.as_str() {
-            "arrowleft" => "left".to_string(),
-            "arrowright" => "right".to_string(),
-            "arrowup" => "up".to_string(),
-            "arrowdown" => "down".to_string(),
-            " " | "spacebar" => "space".to_string(),
-            "esc" => "escape".to_string(),
-            "del" => "delete".to_string(),
-            "return" => "enter".to_string(),
-            _ => lower,
+            "arrowleft" => "left",
+            "arrowright" => "right",
+            "arrowup" => "up",
+            "arrowdown" => "down",
+            " " | "spacebar" => "space",
+            "esc" => "escape",
+            "del" => "delete",
+            "return" => "enter",
+            _ => lower.as_str(),
         }
+        .to_string()
     } else {
         // GPUI reads an upper-case letter as Shift + that letter.
         if key.len() == 1 && key.as_bytes()[0].is_ascii_uppercase() {
@@ -213,16 +214,24 @@ fn stroke_from(mods: &[&str], key: &str, webview: bool) -> Option<Stroke> {
     Some(s)
 }
 
-/// Parses GPUI spelling: one or two space-separated steps.
-pub fn parse(keys: &str) -> Option<Vec<Stroke>> {
+fn parse_step(step: &str, sep: char, webview: bool) -> Option<Stroke> {
+    split_step(step, sep).and_then(|(m, k)| stroke_from(&m, k, webview))
+}
+
+fn parse_steps(keys: &str, sep: char, webview: bool) -> Option<Vec<Stroke>> {
     let steps: Vec<&str> = keys.split_whitespace().collect();
     if steps.is_empty() || steps.len() > 2 {
         return None;
     }
     steps
         .into_iter()
-        .map(|step| split_step(step, '-').and_then(|(m, k)| stroke_from(&m, k, false)))
+        .map(|step| parse_step(step, sep, webview))
         .collect()
+}
+
+/// Parses GPUI spelling: one or two space-separated steps.
+pub fn parse(keys: &str) -> Option<Vec<Stroke>> {
+    parse_steps(keys, '-', false)
 }
 
 fn gpui_step(s: &Stroke) -> String {
@@ -244,15 +253,95 @@ fn gpui_step(s: &Stroke) -> String {
 /// A WebView-spelled shortcut in GPUI spelling, keeping its modifier order
 /// where it is one GPUI accepts; `None` when it does not parse.
 pub fn from_webview(shortcut: &str) -> Option<String> {
-    let steps: Vec<&str> = shortcut.split_whitespace().collect();
-    if steps.is_empty() || steps.len() > 2 {
-        return None;
-    }
-    let strokes: Option<Vec<Stroke>> = steps
-        .into_iter()
-        .map(|step| split_step(step, '+').and_then(|(m, k)| stroke_from(&m, k, true)))
-        .collect();
-    Some(strokes?.iter().map(gpui_step).collect::<Vec<_>>().join(" "))
+    let strokes = parse_steps(shortcut, '+', true)?;
+    Some(strokes.iter().map(gpui_step).collect::<Vec<_>>().join(" "))
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum FormatStyle {
+    /// Persisted WebView spelling (`eventToShortcutString`): Ctrl, Meta, Shift, Alt.
+    Webview,
+    /// Display spelling (`Ctrl`, `Cmd`/`Super`, `Alt`, `Shift`), full key names.
+    Display,
+    /// Short display spelling (`formatShortcut` `DISPLAY_NAMES`): arrow glyphs, `Esc`, `Del`.
+    Label,
+}
+
+fn format_key(key: &str, short: bool) -> String {
+    let named = match (key, short) {
+        ("left", true) => "\u{2190}",
+        ("left", false) => "Left",
+        ("right", true) => "\u{2192}",
+        ("right", false) => "Right",
+        ("up", true) => "\u{2191}",
+        ("up", false) => "Up",
+        ("down", true) => "\u{2193}",
+        ("down", false) => "Down",
+        ("escape", true) => "Esc",
+        ("escape", false) => "Escape",
+        ("delete", true) => "Del",
+        ("delete", false) => "Delete",
+        ("enter", _) => "Enter",
+        ("tab", _) => "Tab",
+        ("space", _) => "Space",
+        ("pageup", _) => "PageUp",
+        ("pagedown", _) => "PageDown",
+        ("backspace", _) => "Backspace",
+        ("home", _) => "Home",
+        ("end", _) => "End",
+        ("insert", _) => "Insert",
+        _ => {
+            return KEYPAD
+                .iter()
+                .find(|(n, _)| *n == key)
+                .map_or_else(|| key.to_uppercase(), |(_, c)| c.to_string());
+        }
+    };
+    named.to_string()
+}
+
+pub(crate) fn format_shortcut(keys: &str, style: FormatStyle) -> String {
+    let platform = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Super"
+    };
+    keys.split(' ')
+        .map(|step| {
+            let Some(s) = parse_step(step, '-', false) else {
+                return step.to_string();
+            };
+            let shifted = webview_shifted_key(&s.key);
+            let shift = s.shift || shifted.is_some();
+            let key = shifted.map_or_else(
+                || format_key(&s.key, matches!(style, FormatStyle::Label)),
+                |c| c.to_string(),
+            );
+            let mods = match style {
+                FormatStyle::Webview => [
+                    (s.cmd && !s.ctrl, platform),
+                    (s.ctrl, "Ctrl"),
+                    (s.ctrl && s.cmd, "Meta"),
+                    (shift, "Shift"),
+                    (s.alt, "Alt"),
+                ],
+                FormatStyle::Display | FormatStyle::Label => [
+                    (s.ctrl, "Ctrl"),
+                    (s.cmd, platform),
+                    (s.alt, "Alt"),
+                    (shift, "Shift"),
+                    (false, ""),
+                ],
+            };
+            let mut out: Vec<&str> = mods
+                .into_iter()
+                .filter_map(|(on, m)| on.then_some(m))
+                .collect();
+            out.push(&key);
+            out.join("+")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// GPUI spelling → the WebView's persisted spelling, as
@@ -261,46 +350,7 @@ pub fn from_webview(shortcut: &str) -> Option<String> {
 /// the keypad plus). A Cmd step without Ctrl, which the recorder never
 /// makes (only a default can hold one), keeps `formatShortcut`'s name.
 pub fn to_webview(keys: &str) -> String {
-    keys.split(' ')
-        .map(|step| match parse(step).as_deref() {
-            Some([s]) => webview_step(s),
-            _ => display_shortcut(step),
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn webview_step(s: &Stroke) -> String {
-    // The key alone, Shift included, as the WebView writes it ("A",
-    // "Shift+?", "Shift+1", "+").
-    let alone = display_shortcut(&gpui_step(&Stroke {
-        ctrl: false,
-        alt: false,
-        cmd: false,
-        ..s.clone()
-    }));
-    let (shift, key) = match alone.strip_prefix("Shift+") {
-        Some(rest) if !rest.is_empty() => (true, rest),
-        _ => (false, alone.as_str()),
-    };
-    let platform = if cfg!(target_os = "macos") {
-        "Cmd"
-    } else {
-        "Super"
-    };
-    let mut out: Vec<&str> = [
-        (s.cmd && !s.ctrl, platform),
-        (s.ctrl, "Ctrl"),
-        (s.ctrl && s.cmd, "Meta"),
-        (shift, "Shift"),
-        (s.alt, "Alt"),
-    ]
-    .iter()
-    .filter(|(on, _)| *on)
-    .map(|(_, m)| *m)
-    .collect();
-    out.push(key);
-    out.join("+")
+    format_shortcut(keys, FormatStyle::Webview)
 }
 
 /// A recorded key press in GPUI spelling; `None` for a bare modifier.
@@ -489,9 +539,11 @@ pub fn assign(
     displace: &[CommandId],
 ) -> Overrides {
     let mut next = overrides.clone();
-    let is_default = spec(target)
-        .shortcut
-        .is_some_and(|d| parse(d).is_some() && parse(d) == parse(keys));
+    let parsed = parse(keys);
+    let is_default = parsed.is_some()
+        && spec(target)
+            .shortcut
+            .is_some_and(|d| parse(d) == parsed);
     if is_default {
         next.remove(spec(target).key);
     } else {
@@ -519,7 +571,7 @@ pub fn editor_groups(overrides: &Overrides, query: &str) -> Vec<(Category, Vec<C
     let mut groups: Vec<(Category, Vec<CommandId>)> = Vec::new();
     for c in COMMANDS.iter().filter(|c| c.shortcut.is_some()) {
         let shortcut = effective(overrides, c.id)
-            .map(|k| shortcut_label(&k).to_lowercase())
+            .map(|k| format_shortcut(&k, FormatStyle::Label).to_lowercase())
             .unwrap_or_default();
         let hit = q.is_empty()
             || c.label.to_lowercase().contains(&q)
@@ -595,7 +647,10 @@ pub fn cheatsheet(overrides: &Overrides, available: impl Fn(CommandId) -> bool) 
             continue;
         }
         let label = spec(id).category.label();
-        let entry = (spec(id).label.to_string(), shortcut_label(&keys));
+        let entry = (
+            spec(id).label.to_string(),
+            format_shortcut(&keys, FormatStyle::Label),
+        );
         match groups.iter_mut().find(|g| g.label == label) {
             Some(g) => g.entries.push(entry),
             None => groups.push(CheatGroup {
@@ -667,10 +722,6 @@ pub const IMPORT_NOT_JSON: &str = "Import failed: file is not valid JSON";
 pub const IMPORT_NOT_OBJECT: &str =
     "Import failed: expected an object mapping command ids to shortcuts";
 
-fn command_for_key(key: &str) -> Option<CommandId> {
-    COMMANDS.iter().find(|c| c.key == key).map(|c| c.id)
-}
-
 /// Validates and plans an imported keybindings file over `current`
 /// (`importKeybindings` + `planShortcutImport`). Entries for unknown
 /// commands or with unparseable shortcuts are skipped as invalid. The
@@ -690,7 +741,8 @@ pub fn import(current: &Overrides, text: &str) -> Result<Imported, &'static str>
     // This install's defaults, not the exporter's, decide its stamp.
     let stamp = crate::domain::keybinding_migration::VERSION_FIELD;
     for (key, value) in entries.into_iter().filter(|(k, _)| k != stamp) {
-        let binding = match (command_for_key(&key), &value) {
+        let id = COMMANDS.iter().find(|c| c.key == key.as_str()).map(|c| c.id);
+        let binding = match (id, &value) {
             (Some(id), serde_json::Value::Null) => Some((id, None)),
             (Some(id), serde_json::Value::String(s)) => from_webview(s).map(|k| (id, Some(k))),
             _ => None,
@@ -824,7 +876,10 @@ impl Recording {
             (RecordMode::Single, _) => "Press keys...".into(),
             (RecordMode::Chord, None) => "Press first key\u{2026}".into(),
             (RecordMode::Chord, Some(p)) => {
-                format!("{} \u{2014} Press second key\u{2026}", display_shortcut(p))
+                format!(
+                    "{} \u{2014} Press second key\u{2026}",
+                    format_shortcut(p, FormatStyle::Display)
+                )
             }
         }
     }
@@ -833,6 +888,7 @@ impl Recording {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::commands::shortcut_label;
     use CommandId::*;
 
     fn ov(pairs: &[(&str, Option<&str>)]) -> Overrides {

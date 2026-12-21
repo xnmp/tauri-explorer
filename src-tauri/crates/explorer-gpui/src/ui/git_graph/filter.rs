@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
+#[cfg(any(test, feature = "test-support"))]
 use std::time::Duration;
 
 use gpui_kit::base::TestTextExt as _;
@@ -30,20 +31,24 @@ use super::{CheckRow, GitGraphView, GraphEvent};
 impl GitGraphView {
     /// Sets the file-path filter debounce delay (tests use this to exercise
     /// the #1281 debounced-reload vs merge-base race deterministically).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_path_filter_debounce(&mut self, delay: Duration) {
         self.path_debounce_delay = delay;
     }
 
     /// Sets artificial latency for merge-base lookups (tests use this to
     /// exercise watcher retirement during an in-flight lookup, #1083).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_merge_base_latency(&mut self, delay: Duration) {
         self.merge_base_latency = delay;
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn branch_search_input(&self) -> Option<Entity<InputState>> {
         self.branch_search_input.as_ref().map(|(i, _)| i.clone())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_merge_base_branches(
         &mut self,
         first_ref: Option<String>,
@@ -116,11 +121,13 @@ impl GitGraphView {
             return;
         };
         let root = self.graph.root().to_string();
+        #[cfg(any(test, feature = "test-support"))]
         let latency = self.merge_base_latency;
         let bg = cx.background_executor().clone();
         let path_input = self.path_input.as_ref().map(|(i, _)| i.clone());
         let win_handle = window.window_handle();
         self.merge_base_task = Some(cx.spawn(async move |this, cx| {
+            #[cfg(any(test, feature = "test-support"))]
             if !latency.is_zero() {
                 bg.timer(latency).await;
             }

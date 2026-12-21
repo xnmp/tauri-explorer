@@ -7,14 +7,6 @@ use std::collections::{BTreeSet, HashMap};
 
 pub const APP_WINDOW_TITLE: &str = "Tauri Explorer";
 
-/// Path separators: `\` is one only on Windows; elsewhere it is a legal
-/// name character (#1597, `toNativeSeparators`).
-const SEPARATORS: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
-
-fn segments(path: &str) -> Vec<&str> {
-    path.split(SEPARATORS).filter(|s| !s.is_empty()).collect()
-}
-
 /// Last path segment; `/` for the root.
 pub fn basename(path: &str) -> &str {
     Grammar::HOST.basename(path)
@@ -174,11 +166,7 @@ impl Grammar {
     /// Normalises typed address-bar text: tilde, trailing separators,
     /// `.`/`..`; a bare drive letter is its root, `E:\` (A:070).
     pub fn normalize_input(self, input: &str, home: Option<&str>) -> String {
-        let expanded = match (input.trim(), home) {
-            ("~", Some(h)) => h.to_string(),
-            (s, Some(h)) if s.starts_with("~/") => self.join(h, &s[2..]),
-            (s, _) => s.to_string(),
-        };
+        let expanded = self.expand_tilde(input.trim(), home);
         match self.root(&expanded) {
             Some(mut root) => {
                 if root.label.len() == 2 {
@@ -190,22 +178,59 @@ impl Grammar {
         }
     }
 
+    pub fn expand_tilde(self, input: &str, home: Option<&str>) -> String {
+        match (input, home) {
+            ("~", Some(h)) => h.to_string(),
+            (s, Some(h)) if s.starts_with("~/") => self.join(h, &s[2..]),
+            (s, _) => s.to_string(),
+        }
+    }
+
     /// Leading anchor plus one crumb per segment (`parseBreadcrumbs`, the
     /// navigation bar's anchor). Under `home` the home prefix collapses into
     /// the anchor (labelled "~"); otherwise the anchor is "/", opening a
     /// Windows path's drive or share, which is its first crumb.
     pub fn breadcrumbs(self, path: &str, home: Option<&str>) -> (Crumb, Vec<Crumb>) {
         if let Some(rest) = path.strip_prefix(TRASH_ROOT) {
-            return trash_breadcrumbs(rest);
+            return (
+                Crumb {
+                    label: TRASH_ANCHOR.into(),
+                    path: TRASH_ROOT.into(),
+                },
+                build_crumbs(TRASH_ROOT, self.parts(rest)),
+            );
         }
         let Some(root) = self.root(path) else {
-            return posix_breadcrumbs(path, home);
+            let home = home.filter(|h| !h.is_empty() && *h != "/");
+            let (anchor, rest) = match home {
+                Some(h)
+                    if path == h || path.starts_with(&format!("{}/", h.trim_end_matches('/'))) =>
+                {
+                    (
+                        Crumb {
+                            label: "~".into(),
+                            path: h.to_string(),
+                        },
+                        &path[h.trim_end_matches('/').len()..],
+                    )
+                }
+                _ => (
+                    Crumb {
+                        label: "/".into(),
+                        path: "/".into(),
+                    },
+                    path,
+                ),
+            };
+            let crumbs = build_crumbs(&anchor.path, self.parts(rest));
+            return (anchor, crumbs);
         };
-        let mut crumbs = vec![Crumb {
+        let parts = self.parts(root.rest);
+        let mut crumbs = Vec::with_capacity(1 + parts.len());
+        crumbs.push(Crumb {
             label: root.label.clone(),
             path: root.path.clone(),
-        }];
-        let parts = self.parts(root.rest);
+        });
         for i in 0..parts.len() {
             crumbs.push(Crumb {
                 label: parts[i].to_string(),
@@ -251,11 +276,7 @@ pub fn join(dir: &str, name: &str) -> String {
 
 /// `~` / `~/x` → home-relative absolute path.
 pub fn expand_tilde(input: &str, home: Option<&str>) -> String {
-    match (input, home) {
-        ("~", Some(h)) => h.to_string(),
-        (s, Some(h)) if s.starts_with("~/") => join(h, &s[2..]),
-        (s, _) => s.to_string(),
-    }
+    Grammar::HOST.expand_tilde(input, home)
 }
 
 /// Normalises typed address-bar text (`Grammar::normalize_input`).
@@ -284,49 +305,9 @@ const TRASH_ROOT: &str = "trash://";
 /// scheme.
 pub const TRASH_ANCHOR: &str = "trash";
 
-fn trash_breadcrumbs(rest: &str) -> (Crumb, Vec<Crumb>) {
-    let mut current = TRASH_ROOT.to_string();
-    let crumbs = segments(rest)
-        .into_iter()
-        .map(|seg| {
-            current = format!("{}/{seg}", current.trim_end_matches('/'));
-            Crumb {
-                label: seg.to_string(),
-                path: current.clone(),
-            }
-        })
-        .collect();
-    (
-        Crumb {
-            label: TRASH_ANCHOR.into(),
-            path: TRASH_ROOT.into(),
-        },
-        crumbs,
-    )
-}
-
-/// POSIX crumbs: under `home` the home prefix collapses into the anchor
-/// (labelled "~"); otherwise the anchor is "/".
-fn posix_breadcrumbs(path: &str, home: Option<&str>) -> (Crumb, Vec<Crumb>) {
-    let home = home.filter(|h| !h.is_empty() && *h != "/");
-    let (anchor, rest) = match home {
-        Some(h) if path == h || path.starts_with(&format!("{}/", h.trim_end_matches('/'))) => (
-            Crumb {
-                label: "~".into(),
-                path: h.to_string(),
-            },
-            &path[h.trim_end_matches('/').len()..],
-        ),
-        _ => (
-            Crumb {
-                label: "/".into(),
-                path: "/".into(),
-            },
-            path,
-        ),
-    };
-    let mut current = anchor.path.trim_end_matches('/').to_string();
-    let crumbs = segments(rest)
+fn build_crumbs(base: &str, parts: Vec<&str>) -> Vec<Crumb> {
+    let mut current = base.trim_end_matches('/').to_string();
+    parts
         .into_iter()
         .map(|seg| {
             current = format!("{current}/{seg}");
@@ -335,8 +316,7 @@ fn posix_breadcrumbs(path: &str, home: Option<&str>) -> (Crumb, Vec<Crumb>) {
                 path: current.clone(),
             }
         })
-        .collect();
-    (anchor, crumbs)
+        .collect()
 }
 
 /// The navigation bar's horizontal padding (`.navigation-bar`: 10px each
@@ -407,7 +387,7 @@ pub fn disambiguate_titles(paths: &[String]) -> Vec<String> {
         if distinct.len() == 1 {
             continue;
         }
-        let segs: Vec<Vec<&str>> = distinct.iter().map(|p| segments(p)).collect();
+        let segs: Vec<Vec<&str>> = distinct.iter().map(|p| Grammar::HOST.parts(p)).collect();
         let max_len = segs.iter().map(Vec::len).max().unwrap_or(0);
         let mut k = 2;
         while k < max_len {

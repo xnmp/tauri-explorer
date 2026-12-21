@@ -26,6 +26,7 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+#[cfg(any(test, feature = "test-support"))]
 use gpui_kit::component::scroll::ScrollbarHandle as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -341,6 +342,7 @@ pub struct GitGraphView {
     merge_base_task: Option<Task<()>>,
     path_debounce_task: Option<Task<()>>,
     path_debounce_delay: Duration,
+    #[cfg(any(test, feature = "test-support"))]
     merge_base_latency: Duration,
     /// Held by the running mutation; the next one waits for it.
     ops: Rc<futures::lock::Mutex<()>>,
@@ -380,6 +382,7 @@ pub struct GitGraphView {
     /// A commit-box grip drag: the pointer's start y and the height then.
     commit_grip: Option<(f32, f32)>,
     hovered_oid: Option<String>,
+    #[cfg(any(test, feature = "test-support"))]
     hydrated_from_cache: bool,
     /// The floor of the next reload's status scan (A:203): when its
     /// repository change was seen. `None`: the reload's own request time.
@@ -485,6 +488,7 @@ impl GitGraphView {
             merge_base_task: None,
             path_debounce_task: None,
             path_debounce_delay,
+            #[cfg(any(test, feature = "test-support"))]
             merge_base_latency: Duration::ZERO,
             ops: Rc::default(),
             fetching: false,
@@ -521,6 +525,7 @@ impl GitGraphView {
             commit_box_height: None,
             commit_grip: None,
             hovered_oid: None,
+            #[cfg(any(test, feature = "test-support"))]
             hydrated_from_cache: hydrated,
             change_floor: None,
             resize_drag: None,
@@ -553,10 +558,12 @@ impl GitGraphView {
         &self.graph
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn hydrated_from_cache(&self) -> bool {
         self.hydrated_from_cache
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn trace_computations(&self) -> usize {
         self.graph.trace_computations()
     }
@@ -571,6 +578,7 @@ impl GitGraphView {
 
     /// Focuses one of the column resize handles (`"graph"`, `"author"`, `"date"`)
     /// for keyboard resizing (tests and accessibility).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn focus_resize_handle(&self, which: &str, window: &mut Window, cx: &mut App) {
         let ix = match which {
             "graph" => 0,
@@ -588,6 +596,7 @@ impl GitGraphView {
     }
 
     /// Directly injects branch statuses (for presentational badge tests, #1081).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_branch_statuses(
         &mut self,
         statuses: model::BranchStatusSnapshot,
@@ -601,6 +610,7 @@ impl GitGraphView {
     /// or `None` when branch tracing is off or no row is hovered/selected.
     /// Delegates to the exact same [`row_trace_state`] domain function and
     /// cached trace that `render_row` draws.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn row_trace_state(&self, oid: &str, cx: &App) -> Option<&'static str> {
         if !AppState::get(cx).store.git_graph.branch_tracing {
             return None;
@@ -613,6 +623,7 @@ impl GitGraphView {
     /// Effective text opacity for `oid` (1.0 normal, 0.5 generic merge muted,
     /// 0.32 base-update merge muted; #458, #527). Delegates to the exact same
     /// [`row_text_opacity`] domain function that `render_row` draws.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn row_text_opacity(&self, oid: &str, cx: &App) -> Option<f32> {
         let commit = self.graph.rows().iter().find(|r| r.oid == oid)?;
         let prefs = AppState::get(cx).store.git_graph.clone();
@@ -657,6 +668,7 @@ impl GitGraphView {
 
     /// Scroll the changed-files list inside an open detail panel to the bottom
     /// (for overflow testing, #510).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn scroll_detail_files_to_bottom(&self) {
         let max_y = f32::from(self.detail_files_scroll.max_offset().y);
         self.detail_files_scroll
@@ -664,6 +676,7 @@ impl GitGraphView {
     }
 
     /// Scroll the horizontal table scroller (tests & #1082).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_horizontal_scroll(&mut self, left: f32, cx: &mut Context<Self>) {
         let max_x = f32::from(self.hscroll.max_offset().x).max(0.0);
         let clamped = left.clamp(0.0, max_x);
@@ -672,15 +685,18 @@ impl GitGraphView {
         cx.notify();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn horizontal_scroll_left(&self) -> f32 {
         -f32::from(self.hscroll.offset().x)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn horizontal_max_scroll(&self) -> f32 {
         f32::from(self.hscroll.max_offset().x).max(0.0)
     }
 
     /// Scroll the vertical commit list by a pixel delta (tests & #1082).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn scroll_vertical_by(&mut self, delta_y: f32, cx: &mut Context<Self>) {
         let current = self.list.offset();
         let next_y = (f32::from(current.y) - delta_y).min(0.0);
@@ -690,12 +706,14 @@ impl GitGraphView {
     }
 
     /// Simulates hovering a commit row for lineage tracing tests.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_hovered_oid(&mut self, oid: Option<String>, cx: &mut Context<Self>) {
         self.hovered_oid = oid;
         cx.notify();
     }
 
     /// The open prompt's input (tests type into it).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn prompt_input(&self) -> Option<Entity<InputState>> {
         match &self.modal {
             Some(Modal::Prompt { input, .. }) => Some(input.clone()),
@@ -703,6 +721,7 @@ impl GitGraphView {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn path_filter_input(&self) -> Option<Entity<InputState>> {
         self.path_input.as_ref().map(|(i, _)| i.clone())
     }
@@ -1747,6 +1766,7 @@ impl GitGraphView {
     }
 
     /// The file path the history is filtered to ("" for all).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn file_filter(&self) -> &str {
         &self.graph.filter.file_path
     }

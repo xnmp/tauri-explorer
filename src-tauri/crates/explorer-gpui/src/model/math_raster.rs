@@ -54,8 +54,9 @@ pub struct Request {
     pub formulas: Vec<Formula>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl Request {
-    /// What the debug build's test faults read (`svg_raster::fault`).
+    /// What the test build's faults read (`svg_raster::fault`).
     pub fn faults(&self) -> String {
         self.formulas.iter().map(|f| f.tex.as_str()).collect()
     }

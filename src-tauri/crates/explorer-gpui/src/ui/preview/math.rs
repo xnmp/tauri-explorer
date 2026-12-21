@@ -188,6 +188,7 @@ struct CacheInner {
     /// Pictures no longer held, for a preview to drop from GPUI's atlas.
     retired: Vec<Arc<RenderImage>>,
     /// How many pictures have been sent out of GPUI's atlas.
+    #[cfg(any(test, feature = "test-support"))]
     dropped: usize,
 }
 
@@ -203,6 +204,7 @@ impl MathCache {
             inner: Mutex::new(CacheInner {
                 formulas: FormulaCache::new(max_entries, max_bytes),
                 retired: Vec::new(),
+                #[cfg(any(test, feature = "test-support"))]
                 dropped: 0,
             }),
             document_budget: MAX_DOCUMENT_BYTES,
@@ -210,6 +212,7 @@ impl MathCache {
     }
 
     /// The same, with each document's working set at most `bytes`.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_document_budget(self, bytes: u64) -> Self {
         Self {
             document_budget: bytes,
@@ -221,11 +224,13 @@ impl MathCache {
         self.inner.lock_or_recover().formulas.get(key).cloned()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn contains(&self, key: &MathKey) -> bool {
         self.inner.lock_or_recover().formulas.contains(key)
     }
 
     /// Whether it holds `tex` typeset at any size.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn holds(&self, tex: &str) -> bool {
         let inner = self.inner.lock_or_recover();
         let held = inner.formulas.keys().any(|k| &*k.tex == tex);
@@ -233,10 +238,12 @@ impl MathCache {
     }
 
     /// How many formulas it holds.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn len(&self) -> usize {
         self.inner.lock_or_recover().formulas.len()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -258,17 +265,22 @@ impl MathCache {
     fn take_retired(&self) -> Vec<Arc<RenderImage>> {
         let mut inner = self.inner.lock_or_recover();
         let images = std::mem::take(&mut inner.retired);
-        inner.dropped += images.len();
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            inner.dropped += images.len();
+        }
         images
     }
 
     /// How many pictures previews have dropped from GPUI's atlas.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn dropped_count(&self) -> usize {
         self.inner.lock_or_recover().dropped
     }
 
     /// How many pictures wait to leave GPUI's atlas (PV-a-R2: none once a
     /// preview has drawn, or been released, after letting them go).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn retired_count(&self) -> usize {
         self.inner.lock_or_recover().retired.len()
     }
@@ -378,6 +390,7 @@ impl Wants {
         self.settle(&keys);
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn is_empty(&self) -> bool {
         self.inner.lock_or_recover().queue.is_empty()
     }
@@ -409,6 +422,7 @@ pub struct Typesetter {
     /// The document's formulas were asked for at these parameters.
     requested: Option<Params>,
     /// The document shown and its body text's parameters.
+    #[cfg(any(test, feature = "test-support"))]
     document: Option<(Arc<Prepared>, Params)>,
 }
 
@@ -426,6 +440,7 @@ impl Typesetter {
     }
 
     /// Whether no job runs or waits.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_idle(&self) -> bool {
         self.task.is_none() && self.wants.is_empty()
     }
@@ -448,6 +463,7 @@ impl Typesetter {
 }
 
 /// One formula of the shown document, as tests see it.
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shown {
     pub tex: String,
@@ -456,6 +472,7 @@ pub struct Shown {
     pub state: State,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, PartialEq)]
 pub enum State {
     /// Shown as its source until the helper answers.
@@ -485,7 +502,10 @@ impl PreviewView {
     ) -> gpui_kit::component::text::TextView {
         let cache = AppState::get(cx).math.clone();
         self.math.sync(self.generation, &cache);
-        self.math.document = Some((document.clone(), body));
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.math.document = Some((document.clone(), body));
+        }
         if self.math.requested != Some(body) {
             // Another size, scale or colour: what was held is not shown.
             if self.math.requested.is_some() {
@@ -583,11 +603,13 @@ impl PreviewView {
     }
 
     /// Whether no math job runs or waits.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn math_idle(&self) -> bool {
         self.math.is_idle()
     }
 
     /// The shown document's formulas at its body text's size and colour.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn math(&self, _: &App) -> Vec<Shown> {
         let Some((document, body)) = self.math.document.as_ref() else {
             return Vec::new();

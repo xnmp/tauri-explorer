@@ -9,12 +9,14 @@
 
 use std::future::Future;
 use std::pin::Pin;
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::{Arc, Mutex};
 
 use explorer_platform::config_merge::ConfigChanges;
 use serde_json::{Map, Value};
 
 use crate::model::ai::Secret;
+#[cfg(any(test, feature = "test-support"))]
 use crate::model::LockExt;
 
 pub type Reply<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send>>;
@@ -470,87 +472,95 @@ impl PackageJobs for PlatformPackageJobs {
     }
 }
 
-// ── Without the platform (tests, and the state before `ui::run`) ─────────
+// ── Without the platform (tests) ─────────────────────────────────────────
 
-/// Refuses every start: no provider is reachable.
-pub struct Unavailable;
+#[cfg(any(test, feature = "test-support"))]
+mod fakes {
+    use super::*;
 
-impl ImageJobs for Unavailable {
-    fn start(&self, _: ImageRequest, _: Secret, _: JobSink) -> Reply<u64> {
-        Box::pin(async { Err("Image jobs are not available".to_string()) })
-    }
-}
+    /// Refuses every start: no provider is reachable.
+    pub struct Unavailable;
 
-/// Keys in memory: never the user's storage.
-#[derive(Clone, Default)]
-pub struct MemoryKeys(
-    pub Arc<Mutex<std::collections::HashMap<KeyedPlugin, String>>>,
-    /// Other plugin storage documents, by plugin id.
-    pub Arc<Mutex<std::collections::HashMap<String, Map<String, Value>>>>,
-);
-
-impl PluginKeys for MemoryKeys {
-    fn key(&self, plugin: KeyedPlugin) -> Reply<Option<Secret>> {
-        let key = self.0.lock_or_recover().get(&plugin).cloned();
-        Box::pin(async move { Ok(key.filter(|k| !k.is_empty()).map(Secret::new)) })
-    }
-
-    fn set_key(&self, plugin: KeyedPlugin, key: Secret) -> Reply<()> {
-        let key = if key.is_blank() {
-            String::new()
-        } else {
-            key.expose()
-        };
-        self.0.lock_or_recover().insert(plugin, key);
-        Box::pin(async { Ok(()) })
-    }
-
-    fn seed_ai_organize_key(&self) -> Reply<()> {
-        let mut keys = self.0.lock_or_recover();
-        if !keys.contains_key(&KeyedPlugin::AiOrganize) {
-            if let Some(key) = keys
-                .get(&KeyedPlugin::AiRename)
-                .filter(|k| !k.is_empty())
-                .cloned()
-            {
-                keys.insert(KeyedPlugin::AiOrganize, key);
-            }
+    impl ImageJobs for Unavailable {
+        fn start(&self, _: ImageRequest, _: Secret, _: JobSink) -> Reply<u64> {
+            Box::pin(async { Err("Image jobs are not available".to_string()) })
         }
-        Box::pin(async { Ok(()) })
     }
 
-    fn storage(&self, id: &'static str) -> Reply<String> {
-        let doc = self.1.lock_or_recover().get(id).cloned();
-        let text = doc
-            .map(|d| Value::Object(d).to_string())
-            .unwrap_or_default();
-        Box::pin(async move { Ok(text) })
+    /// Keys in memory: never the user's storage.
+    #[derive(Clone, Default)]
+    pub struct MemoryKeys(
+        pub Arc<Mutex<std::collections::HashMap<KeyedPlugin, String>>>,
+        /// Other plugin storage documents, by plugin id.
+        pub Arc<Mutex<std::collections::HashMap<String, Map<String, Value>>>>,
+    );
+
+    impl PluginKeys for MemoryKeys {
+        fn key(&self, plugin: KeyedPlugin) -> Reply<Option<Secret>> {
+            let key = self.0.lock_or_recover().get(&plugin).cloned();
+            Box::pin(async move { Ok(key.filter(|k| !k.is_empty()).map(Secret::new)) })
+        }
+
+        fn set_key(&self, plugin: KeyedPlugin, key: Secret) -> Reply<()> {
+            let key = if key.is_blank() {
+                String::new()
+            } else {
+                key.expose()
+            };
+            self.0.lock_or_recover().insert(plugin, key);
+            Box::pin(async { Ok(()) })
+        }
+
+        fn seed_ai_organize_key(&self) -> Reply<()> {
+            let mut keys = self.0.lock_or_recover();
+            if !keys.contains_key(&KeyedPlugin::AiOrganize) {
+                if let Some(key) = keys
+                    .get(&KeyedPlugin::AiRename)
+                    .filter(|k| !k.is_empty())
+                    .cloned()
+                {
+                    keys.insert(KeyedPlugin::AiOrganize, key);
+                }
+            }
+            Box::pin(async { Ok(()) })
+        }
+
+        fn storage(&self, id: &'static str) -> Reply<String> {
+            let doc = self.1.lock_or_recover().get(id).cloned();
+            let text = doc
+                .map(|d| Value::Object(d).to_string())
+                .unwrap_or_default();
+            Box::pin(async move { Ok(text) })
+        }
+
+        fn merge_storage(&self, id: &'static str, changes: ConfigChanges) -> Reply<()> {
+            let mut docs = self.1.lock_or_recover();
+            let doc = docs
+                .entry(id.to_string())
+                .or_insert_with(|| changes.seed.clone().unwrap_or_default());
+            changes.apply_to(doc);
+            Box::pin(async { Ok(()) })
+        }
     }
 
-    fn merge_storage(&self, id: &'static str, changes: ConfigChanges) -> Reply<()> {
-        let mut docs = self.1.lock_or_recover();
-        let doc = docs
-            .entry(id.to_string())
-            .or_insert_with(|| changes.seed.clone().unwrap_or_default());
-        changes.apply_to(doc);
-        Box::pin(async { Ok(()) })
+    /// No durable jobs.
+    pub struct NoPackageJobs;
+
+    impl PackageJobs for NoPackageJobs {
+        fn snapshot(&self, label: String) -> Reply<Value> {
+            Box::pin(async move {
+                Ok(serde_json::json!({"originWindow": label, "watermark": 0, "jobs": []}))
+            })
+        }
+
+        fn control(&self, _: Control, _: String) -> Reply<()> {
+            Box::pin(async { Err("Background operation is no longer retained".to_string()) })
+        }
     }
 }
 
-/// No durable jobs.
-pub struct NoPackageJobs;
-
-impl PackageJobs for NoPackageJobs {
-    fn snapshot(&self, label: String) -> Reply<Value> {
-        Box::pin(async move {
-            Ok(serde_json::json!({"originWindow": label, "watermark": 0, "jobs": []}))
-        })
-    }
-
-    fn control(&self, _: Control, _: String) -> Reply<()> {
-        Box::pin(async { Err("Background operation is no longer retained".to_string()) })
-    }
-}
+#[cfg(any(test, feature = "test-support"))]
+pub use fakes::{MemoryKeys, NoPackageJobs, Unavailable};
 
 #[cfg(test)]
 mod tests {

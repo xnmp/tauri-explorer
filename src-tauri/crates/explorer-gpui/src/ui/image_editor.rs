@@ -222,26 +222,32 @@ impl ImageEditorView {
 
     // ── Accessors for tests ──────────────────────────────────────────────
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn phase(&self) -> Phase {
         self.session.phase
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn rect(&self) -> Option<CropRect> {
         self.session.rect
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn size(&self) -> Option<PixelSize> {
         self.session.size
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn error(&self) -> Option<&str> {
         self.session.error.as_deref()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn view_zoom(&self) -> f32 {
         self.zoom
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn confirming(&self) -> bool {
         self.confirm
     }
@@ -254,6 +260,7 @@ impl ImageEditorView {
             .find(|t| self.target_focus(*t, cx).contains_focused(window, cx))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn field_text(&self, edge: Edge, cx: &App) -> String {
         self.field(edge).read(cx).value().to_string()
     }

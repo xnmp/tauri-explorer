@@ -46,51 +46,43 @@ pub const MAX_BYTES: u64 = config_merge::MAX_CONFIG_BYTES;
 #[derive(Debug)]
 pub enum ReadError {
     Missing,
-    Unreadable(std::io::Error),
-    TooLarge,
-    NotAnObject,
+    Refused(MergeError),
 }
 
 impl std::fmt::Display for ReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ReadError::Missing => write!(f, "settings file is missing"),
-            ReadError::Unreadable(e) => write!(f, "settings file is unreadable: {e}"),
-            ReadError::TooLarge => write!(f, "settings file is larger than {MAX_BYTES} bytes"),
-            ReadError::NotAnObject => write!(f, "settings file is not a JSON object"),
+            ReadError::Refused(e) => write!(f, "settings file: {e}"),
         }
     }
 }
 
 impl ReadError {
-    /// The platform merge's refusal of the same file, so a save refused
-    /// before it reaches the merge reports what the merge would.
     fn refusal(self) -> MergeError {
         match self {
             ReadError::Missing => MergeError::Unreadable(std::io::ErrorKind::NotFound.into()),
-            ReadError::Unreadable(e) => MergeError::Unreadable(e),
-            ReadError::TooLarge => MergeError::TooLarge,
-            ReadError::NotAnObject => MergeError::NotAnObject,
+            ReadError::Refused(e) => e,
         }
     }
 }
 
 /// Reads the file as a JSON object; `None` when it is blank. Judged as the
-/// platform's merge judges it: a leading UTF-8 BOM (PowerShell 5, older
-/// Notepad) is accepted, anything over [`MAX_BYTES`] is refused.
+/// platform's merge judges it: a leading UTF-8 BOM is accepted, anything
+/// over [`MAX_BYTES`] is refused.
 fn read_file(path: &Path) -> Result<Option<Map<String, Value>>, ReadError> {
     use std::io::Read as _;
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(ReadError::Missing),
-        Err(e) => return Err(ReadError::Unreadable(e)),
+        Err(e) => return Err(ReadError::Refused(MergeError::Unreadable(e))),
     };
     let mut bytes = Vec::new();
     file.take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)
-        .map_err(ReadError::Unreadable)?;
+        .map_err(|e| ReadError::Refused(MergeError::Unreadable(e)))?;
     if bytes.len() as u64 > MAX_BYTES {
-        return Err(ReadError::TooLarge);
+        return Err(ReadError::Refused(MergeError::TooLarge));
     }
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
     if bytes.iter().all(u8::is_ascii_whitespace) {
@@ -98,7 +90,7 @@ fn read_file(path: &Path) -> Result<Option<Map<String, Value>>, ReadError> {
     }
     match serde_json::from_slice::<Value>(bytes) {
         Ok(Value::Object(map)) => Ok(Some(map)),
-        _ => Err(ReadError::NotAnObject),
+        _ => Err(ReadError::Refused(MergeError::NotAnObject)),
     }
 }
 

@@ -294,9 +294,7 @@ impl WorkspaceView {
         })
     }
 
-    /// The seam the strip paints over `bar` (the title bar's box) at
-    /// `device` pixels per window pixel, for the selected tab and strip
-    /// viewport the last frame recorded.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn seam(
         &self,
         t: &crate::domain::layout::TabSeam,
@@ -610,12 +608,9 @@ impl WorkspaceView {
         }
     }
 
-    pub fn tab_search_open(&self) -> bool {
-        self.tabs.search.is_some()
-    }
-
     /// Where the island seam drew the selected tab's hole last frame (its
     /// recorded bounds), if the layout draws the seam.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn seam_tab_bounds(&self) -> Option<Bounds<Pixels>> {
         self.tabs.active_bounds.get()
     }
@@ -1142,11 +1137,6 @@ impl WorkspaceView {
             self.focus_active(window, cx);
             cx.notify();
         }
-    }
-
-    /// The tab being renamed, if any.
-    pub fn renaming_tab(&self) -> Option<u64> {
-        self.tabs.rename.as_ref().map(|r| r.tab)
     }
 
     /// A right press on tab `index` opens its menu at the pointer, its first

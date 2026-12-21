@@ -2565,7 +2565,7 @@ impl PaneView {
             // unpainted for a frame, which GPUI reports as a blur
             // though the box keeps the focus: not the user's blur.
             InputEvent::Blur
-                if window.is_window_active() && !this.editor_keeps_focus(window, cx) =>
+                if window.is_window_active() && !this.edit_focused(window, cx) =>
             {
                 this.commit_edit_on_blur(window, cx)
             }
@@ -2633,14 +2633,6 @@ impl PaneView {
     /// The inline rename/create box has the keyboard: an exclusive field
     /// (#1960), which keeps every window command for itself.
     pub fn edit_focused(&self, window: &Window, cx: &App) -> bool {
-        self.edit_input
-            .as_ref()
-            .is_some_and(|(field, _)| field.focus_handle(cx).is_focused(window))
-    }
-
-    /// Whether the window's focus is still the editor's (it went unpainted,
-    /// not elsewhere).
-    fn editor_keeps_focus(&self, window: &Window, cx: &App) -> bool {
         self.edit_input
             .as_ref()
             .is_some_and(|(field, _)| field.focus_handle(cx).is_focused(window))
@@ -2904,7 +2896,7 @@ impl PaneView {
                     // A plugin's own cells: offered while a file they apply
                     // to is listed; the AI columns: real folders only.
                     let offered = match fixed {
-                        Some(f) => lists(f),
+                        Some(f) => lists(&f),
                         None => !barred,
                     };
                     offered.then(|| PluginColumn {

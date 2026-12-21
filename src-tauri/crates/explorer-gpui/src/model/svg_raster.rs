@@ -21,6 +21,7 @@
 //! file beside the SVG (`picture::svg_options`), and has no network code
 //! path; a panic in it writes no crash report (its hook is silent).
 
+#[cfg(any(test, feature = "test-support"))]
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
@@ -67,8 +68,9 @@ const KEPT_ENV: &[&str] = &[
     "USERPROFILE",
 ];
 
-/// Debug builds only: with this set to a scratch folder, the child
+/// Test builds only: with this set to a scratch folder, the child
 /// misbehaves as a source's `<!--te-fault:…-->` comment asks (tests).
+#[cfg(any(test, feature = "test-support"))]
 pub const FAULTS_ENV: &str = "TE_SVG_RASTER_TEST_FAULTS";
 
 /// The response does not follow the protocol (garbage, a short frame, a
@@ -267,6 +269,7 @@ pub fn read_response(
 #[derive(Debug, Clone)]
 pub struct Helper {
     program: PathBuf,
+    #[cfg(any(test, feature = "test-support"))]
     env: Vec<(OsString, OsString)>,
 }
 
@@ -286,11 +289,13 @@ impl Helper {
     pub fn at(program: impl Into<PathBuf>) -> Self {
         Self {
             program: program.into(),
+            #[cfg(any(test, feature = "test-support"))]
             env: Vec::new(),
         }
     }
 
     /// The same with `key` set in the child's environment.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
         self.env.push((key.into(), value.into()));
         self
@@ -311,11 +316,12 @@ impl Helper {
                     .filter_map(|key| Some((*key, std::env::var_os(key)?))),
             )
             .env(PARENT_ENV, std::process::id().to_string())
-            .envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .no_console();
+        #[cfg(any(test, feature = "test-support"))]
+        command.envs(self.env.iter().map(|(k, v)| (k, v)));
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt as _;
@@ -401,7 +407,7 @@ fn child() -> i32 {
             let Ok(request) = read_svg_body(&mut input) else {
                 return 65;
             };
-            #[cfg(debug_assertions)]
+            #[cfg(any(test, feature = "test-support"))]
             fault(&request.source);
             let frame = picture::render_svg_within(&request.source, request.max_side as f32).ok();
             write_response(&mut out, frame.as_ref())
@@ -410,7 +416,7 @@ fn child() -> i32 {
             let Ok(bytes) = pdf_raster::read_info_request(&mut input) else {
                 return 65;
             };
-            #[cfg(debug_assertions)]
+            #[cfg(any(test, feature = "test-support"))]
             fault(&bytes);
             pdf_raster::write_info(&mut out, &pdf_raster::info(&bytes))
         }
@@ -418,10 +424,10 @@ fn child() -> i32 {
             let Ok(request) = pdf_raster::read_page_request(&mut input) else {
                 return 65;
             };
-            #[cfg(debug_assertions)]
+            #[cfg(any(test, feature = "test-support"))]
             fault(&request.bytes);
             let page = pdf_raster::page(&request);
-            #[cfg(debug_assertions)]
+            #[cfg(any(test, feature = "test-support"))]
             let page = page_fault(&request.bytes, page);
             pdf_raster::write_page(&mut out, &page)
         }
@@ -429,7 +435,7 @@ fn child() -> i32 {
             let Ok(request) = math_raster::read_request(&mut input) else {
                 return 65;
             };
-            #[cfg(debug_assertions)]
+            #[cfg(any(test, feature = "test-support"))]
             fault(request.faults().as_bytes());
             math_raster::write_response(&mut out, &math_raster::render(&request))
         }
@@ -437,7 +443,7 @@ fn child() -> i32 {
             let Ok(request) = html_raster::read_request(&mut input) else {
                 return 65;
             };
-            #[cfg(debug_assertions)]
+            #[cfg(any(test, feature = "test-support"))]
             fault(request.faults());
             html_raster::write_response(&mut out, &html_raster::render(&request))
         }
@@ -449,9 +455,9 @@ fn child() -> i32 {
     }
 }
 
-/// Test misbehaviours, in debug builds with [`FAULTS_ENV`] set (to a
+/// Test misbehaviours, in test builds with [`FAULTS_ENV`] set (to a
 /// scratch folder) only.
-#[cfg(debug_assertions)]
+#[cfg(any(test, feature = "test-support"))]
 fn fault(source: &[u8]) {
     let Some(scratch) = std::env::var_os(FAULTS_ENV) else {
         return;
@@ -526,11 +532,11 @@ fn fault(source: &[u8]) {
     }
 }
 
-/// Test misbehaviours of a PDF page's answer, in debug builds with
+/// Test misbehaviours of a PDF page's answer, in test builds with
 /// [`FAULTS_ENV`] set only: `te-fault:link-past-end` moves every page link
 /// a thousand pages on; `te-fault:page-error-once:<name>` fails the first
 /// page drawn for `<name>`.
-#[cfg(debug_assertions)]
+#[cfg(any(test, feature = "test-support"))]
 fn page_fault(
     bytes: &[u8],
     page: Result<pdf_raster::Page, String>,

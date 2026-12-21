@@ -94,13 +94,13 @@ pub struct Store {
     /// Built-in plugin switches from before they moved to `settings.json`'s
     /// `pluginsEnabled`; `ui::plugins::start` moves them there once and
     /// empties this.
-    #[serde(deserialize_with = "lenient_flags")]
+    #[serde(deserialize_with = "lenient_or_default")]
     pub plugins: std::collections::BTreeMap<String, bool>,
     /// AI Rename's settings: suggestions per request (1-5) and the rename
     /// box's suggestion (`plugin.ai-rename`'s `count`, `inlineAutocomplete`).
-    #[serde(deserialize_with = "lenient_option")]
+    #[serde(deserialize_with = "lenient_or_default")]
     pub ai_rename_count: Option<u8>,
-    #[serde(deserialize_with = "lenient_option")]
+    #[serde(deserialize_with = "lenient_or_default")]
     pub ai_rename_inline: Option<bool>,
     /// Persisted git-graph layout preferences and per-repo filter curation
     /// (`state/git-graph-view-prefs.svelte.ts`, `git-graph-col-*`, #341, #372,
@@ -109,19 +109,19 @@ pub struct Store {
     pub git_graph: GitGraphPrefs,
     /// Persisted open windows and their tabs/split trees for cold-start
     /// session restore (`window-tabs.svelte.ts`, RM-30).
-    #[serde(default, deserialize_with = "lenient_session")]
+    #[serde(default, deserialize_with = "lenient_or_default")]
     pub session: Vec<crate::domain::window_session::SavedWindow>,
     /// Recently closed tabs and closed windows shared across windows and
     /// restarts (`closed-tabs.ts`, A:122, `d9c8e661a`).
-    #[serde(default, deserialize_with = "lenient_closed_tabs")]
+    #[serde(default, deserialize_with = "lenient_or_default")]
     pub closed_tabs: Vec<crate::domain::window_session::ClosedTabRecord>,
     /// Per-folder sorts (`explorer-sort-prefs`, RM-21), in the WebView's
     /// shape (`domain::sort_prefs`).
-    #[serde(default, deserialize_with = "lenient_sort_prefs")]
+    #[serde(default, deserialize_with = "lenient_or_default")]
     pub sort_prefs: crate::domain::sort_prefs::SortPrefs,
     /// Saved named workspaces (`explorer-workspaces`, #228): renaming a
     /// split tab saves one; "Workspaces: Open..." restores it.
-    #[serde(default, deserialize_with = "lenient_workspaces")]
+    #[serde(default, deserialize_with = "lenient_or_default")]
     pub workspaces: Vec<crate::domain::window_session::SavedWorkspace>,
     /// The file picker's sidebar and Miller switches
     /// (`explorer-file-picker-prefs`, a `localStorage` key in the WebView,
@@ -130,7 +130,7 @@ pub struct Store {
     /// Epoch milliseconds of the last update check (`updateCheck.lastCheckedAt`, #185).
     #[serde(
         default,
-        deserialize_with = "lenient_option",
+        deserialize_with = "lenient_or_default",
         skip_serializing_if = "Option::is_none"
     )]
     pub last_update_check_ms: Option<u64>,
@@ -226,81 +226,21 @@ pub struct SavedGraphFilter {
     pub hide_remote_only: bool,
 }
 
-/// A value of the wrong type reads as unset instead of failing the store.
-fn lenient_option<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(
+/// A value of the wrong type reads as `T::default()` instead of failing the
+/// store. Untagged buffering preserves JSON map insertion order (`sortPrefs`).
+fn lenient_or_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(
     d: D,
-) -> Result<Option<T>, D::Error> {
-    let value = serde_json::Value::deserialize(d)?;
-    Ok(serde_json::from_value(value).ok())
-}
-
-/// Keeps the boolean entries of a flag map; anything else is dropped, so a
-/// hand edit cannot reset the whole store.
-fn lenient_flags<'de, D: Deserializer<'de>>(
-    d: D,
-) -> Result<std::collections::BTreeMap<String, bool>, D::Error> {
-    let value = serde_json::Value::deserialize(d)?;
-    Ok(value
-        .as_object()
-        .map(|m| {
-            m.iter()
-                .filter_map(|(k, v)| v.as_bool().map(|b| (k.clone(), b)))
-                .collect()
-        })
-        .unwrap_or_default())
-}
-
-/// A `sortPrefs` that is not an object reads as none remembered.
-fn lenient_sort_prefs<'de, D: Deserializer<'de>>(
-    d: D,
-) -> Result<crate::domain::sort_prefs::SortPrefs, D::Error> {
-    // Untagged buffering keeps the map's order (a `serde_json::Value`
-    // object would sort it) and swallows any other value.
+) -> Result<T, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
-    enum Either {
-        Prefs(crate::domain::sort_prefs::SortPrefs),
+    enum Either<T> {
+        Value(T),
         Other(serde::de::IgnoredAny),
     }
     Ok(match Either::deserialize(d)? {
-        Either::Prefs(prefs) => prefs,
-        Either::Other(_) => Default::default(),
+        Either::Value(v) => v,
+        Either::Other(_) => T::default(),
     })
-}
-
-fn lenient_workspaces<'de, D: Deserializer<'de>>(
-    d: D,
-) -> Result<Vec<crate::domain::window_session::SavedWorkspace>, D::Error> {
-    let value = serde_json::Value::deserialize(d)?;
-    // Each entry on its own, so one malformed workspace drops alone.
-    let raw: Vec<crate::domain::window_session::SavedWorkspace> = value
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|v| serde_json::from_value(v.clone()).ok())
-                .collect()
-        })
-        .unwrap_or_default();
-    Ok(crate::domain::window_session::normalize_workspaces(raw))
-}
-
-fn lenient_session<'de, D: Deserializer<'de>>(
-    d: D,
-) -> Result<Vec<crate::domain::window_session::SavedWindow>, D::Error> {
-    let value = serde_json::Value::deserialize(d)?;
-    let raw: Vec<crate::domain::window_session::SavedWindow> =
-        serde_json::from_value(value).unwrap_or_default();
-    Ok(crate::domain::window_session::normalize_session(raw))
-}
-
-fn lenient_closed_tabs<'de, D: Deserializer<'de>>(
-    d: D,
-) -> Result<Vec<crate::domain::window_session::ClosedTabRecord>, D::Error> {
-    let value = serde_json::Value::deserialize(d)?;
-    let raw: Vec<crate::domain::window_session::ClosedTabRecord> =
-        serde_json::from_value(value).unwrap_or_default();
-    Ok(crate::domain::window_session::normalize_closed_tabs(raw))
 }
 
 /// Default system bookmark rows, in order, with their accent colours
@@ -350,7 +290,10 @@ impl Store {
                 crate::model::atomic_file::was_set_aside(path),
             ),
             Ok(bytes) => match serde_json::from_slice::<Store>(&bytes) {
-                Ok(store) => (Opened::fresh(store), false),
+                Ok(mut store) => {
+                    store.normalize();
+                    (Opened::fresh(store), false)
+                }
                 Err(e) => (Opened::corrupt(path, now_ms, e.to_string()), true),
             },
         };
@@ -385,14 +328,27 @@ impl Store {
         )
     }
 
+    fn normalize(&mut self) {
+        self.session =
+            crate::domain::window_session::normalize_session(std::mem::take(&mut self.session));
+        self.closed_tabs = crate::domain::window_session::normalize_closed_tabs(std::mem::take(
+            &mut self.closed_tabs,
+        ));
+        self.workspaces = crate::domain::window_session::normalize_workspaces(std::mem::take(
+            &mut self.workspaces,
+        ));
+    }
+
     /// Reads the file as it is, tolerating a missing or malformed one
     /// (defaults instead) and changing nothing on disk. The app opens its
     /// store with [`Store::open`]; this is for reading a snapshot back.
     pub fn load(path: &Path) -> Self {
-        std::fs::read(path)
+        let mut store: Self = std::fs::read(path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        store.normalize();
+        store
     }
 
     /// Atomic write (temp file + rename).

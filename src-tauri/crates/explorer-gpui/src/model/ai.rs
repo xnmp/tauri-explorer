@@ -294,67 +294,74 @@ impl TextService for Platform {
     }
 }
 
-/// A service that refuses everything: [`crate::ui::app_state::AppState::new`]
-/// installs it, so only `ui::run` wires the platform and a test that forgets
-/// its fake cannot reach a provider.
-pub struct Refusing;
+#[cfg(any(test, feature = "test-support"))]
+mod refusing {
+    use super::*;
 
-fn refused<T: Send + 'static>() -> Reply<T> {
-    Box::pin(async {
-        Err(AiError::new(
-            "unavailable",
-            "Language models are not available in this build",
-        ))
-    })
-}
+    /// A service that refuses everything: [`crate::ui::app_state::AppState::new`]
+    /// installs it in test builds, so a test that forgets its fake cannot reach a provider.
+    pub struct Refusing;
 
-impl TextService for Refusing {
-    fn describe(&self, _: OwnerCheck) -> Reply<Described> {
+    fn refused<T: Send + 'static>() -> Reply<T> {
         Box::pin(async {
-            Ok(Described {
-                enabled: false,
-                available: false,
-                revision: 0,
-                profile: None,
-                error: Some(AiError::new(
-                    "unavailable",
-                    "Language models are not available in this build",
-                )),
-            })
+            Err(AiError::new(
+                "unavailable",
+                "Language models are not available in this build",
+            ))
         })
     }
-    fn generate(&self, _: String, _: OwnerCheck, _: TextRequest) -> Reply<String> {
-        refused()
-    }
-    fn describe_agent(&self, _: OwnerCheck) -> Reply<bool> {
-        Box::pin(async { Ok(false) })
-    }
-    fn run_agent(&self, _: String, _: OwnerCheck, _: AgentRequest) -> Reply<String> {
-        refused()
-    }
-    fn cancel(&self, _: &str, _: &str) -> bool {
-        false
-    }
-    fn cancel_caller(&self, _: &str) {}
-    fn read(&self) -> Reply<Value> {
-        refused()
-    }
-    fn save(&self, _: Value, _: u64) -> Reply<Value> {
-        refused()
-    }
-    fn set_credential(&self, _: String, _: Secret, _: u64) -> Reply<Value> {
-        refused()
-    }
-    fn clear_credential(&self, _: String, _: u64) -> Reply<Value> {
-        refused()
-    }
-    fn check(&self, _: String) -> Reply<Check> {
-        refused()
-    }
-    fn test(&self, _: String, _: String, _: String, _: u64, _: OwnerCheck) -> Reply<String> {
-        refused()
+
+    impl TextService for Refusing {
+        fn describe(&self, _: OwnerCheck) -> Reply<Described> {
+            Box::pin(async {
+                Ok(Described {
+                    enabled: false,
+                    available: false,
+                    revision: 0,
+                    profile: None,
+                    error: Some(AiError::new(
+                        "unavailable",
+                        "Language models are not available in this build",
+                    )),
+                })
+            })
+        }
+        fn generate(&self, _: String, _: OwnerCheck, _: TextRequest) -> Reply<String> {
+            refused()
+        }
+        fn describe_agent(&self, _: OwnerCheck) -> Reply<bool> {
+            Box::pin(async { Ok(false) })
+        }
+        fn run_agent(&self, _: String, _: OwnerCheck, _: AgentRequest) -> Reply<String> {
+            refused()
+        }
+        fn cancel(&self, _: &str, _: &str) -> bool {
+            false
+        }
+        fn cancel_caller(&self, _: &str) {}
+        fn read(&self) -> Reply<Value> {
+            refused()
+        }
+        fn save(&self, _: Value, _: u64) -> Reply<Value> {
+            refused()
+        }
+        fn set_credential(&self, _: String, _: Secret, _: u64) -> Reply<Value> {
+            refused()
+        }
+        fn clear_credential(&self, _: String, _: u64) -> Reply<Value> {
+            refused()
+        }
+        fn check(&self, _: String) -> Reply<Check> {
+            refused()
+        }
+        fn test(&self, _: String, _: String, _: String, _: u64, _: OwnerCheck) -> Reply<String> {
+            refused()
+        }
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+pub use refusing::Refusing;
 
 /// One window's life, as AI requests see it: [`WindowOwner::check`] turns
 /// true once [`WindowOwner::close`] runs, so a request the window started

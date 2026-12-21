@@ -11,10 +11,12 @@
 
 use std::future::Future;
 use std::pin::Pin;
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::{Arc, Mutex};
 
 use crate::domain::clipboard::{Op, Snapshot};
 use crate::domain::paths;
+#[cfg(any(test, feature = "test-support"))]
 use crate::model::LockExt;
 
 pub type ClipFuture<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send>>;
@@ -141,63 +143,63 @@ impl OsClipboard for Platform {
     }
 }
 
-/// An in-process clipboard with the worker's revision and Cut-lease rules
-/// (`coordinator.rs`), for tests and as the default. Tests act as "another
-/// program" through [`Memory::replace_externally`] and friends.
-#[derive(Clone, Default)]
-pub struct Memory {
-    state: Arc<Mutex<MemoryState>>,
-    /// Serializes overlapping `publish` calls in FIFO queue order, matching
-    /// `explorer-platform`'s clipboard worker (#835).
-    publish_queue: Arc<futures::lock::Mutex<()>>,
-}
+#[cfg(any(test, feature = "test-support"))]
+mod memory {
+    use super::*;
 
-type PublishGate = (
-    futures::channel::oneshot::Sender<()>,
-    futures::channel::oneshot::Receiver<()>,
-);
+    /// An in-process clipboard with the worker's revision and Cut-lease rules
+    /// (`coordinator.rs`), for tests and as the default. Tests act as "another
+    /// program" through [`Memory::replace_externally`] and friends.
+    #[derive(Clone, Default)]
+    pub struct Memory {
+        state: Arc<Mutex<MemoryState>>,
+        /// Serializes overlapping `publish` calls in FIFO queue order, matching
+        /// `explorer-platform`'s clipboard worker (#835).
+        publish_queue: Arc<futures::lock::Mutex<()>>,
+    }
 
-#[derive(Default)]
-struct MemoryState {
-    revision: u64,
-    selection: Option<(Vec<String>, Op)>,
-    paths: Vec<String>,
-    leased: Option<u64>,
-    unreadable: bool,
-    refuse_cut: Option<String>,
-    claim_error: Option<String>,
-    image: Option<Vec<u8>>,
-    image_probe_error: Option<String>,
-    image_paste_error: Option<String>,
-    image_gate: Option<futures::channel::oneshot::Receiver<()>>,
-    publish_gates: std::collections::HashMap<String, PublishGate>,
-}
+    type PublishGate = (
+        futures::channel::oneshot::Sender<()>,
+        futures::channel::oneshot::Receiver<()>,
+    );
 
-impl MemoryState {
-    fn current(&self) -> Snapshot {
-        Snapshot {
-            revision: self.revision,
-            entries: self.selection.as_ref().map(|(p, _)| p.clone()),
-            paths: self.paths.clone(),
-            operation: self.selection.as_ref().map(|(_, op)| *op),
-            mirror_error: None,
+    #[derive(Default)]
+    struct MemoryState {
+        revision: u64,
+        selection: Option<(Vec<String>, Op)>,
+        paths: Vec<String>,
+        leased: Option<u64>,
+        unreadable: bool,
+        refuse_cut: Option<String>,
+        claim_error: Option<String>,
+        image: Option<Vec<u8>>,
+        image_probe_error: Option<String>,
+        image_paste_error: Option<String>,
+        image_gate: Option<futures::channel::oneshot::Receiver<()>>,
+        publish_gates: std::collections::HashMap<String, PublishGate>,
+    }
+
+    impl MemoryState {
+        fn current(&self) -> Snapshot {
+            Snapshot {
+                revision: self.revision,
+                entries: self.selection.as_ref().map(|(p, _)| p.clone()),
+                paths: self.paths.clone(),
+                operation: self.selection.as_ref().map(|(_, op)| *op),
+                mirror_error: None,
+            }
         }
     }
-}
 
-fn ready<T: Send + 'static>(value: Result<T, String>) -> ClipFuture<T> {
-    Box::pin(std::future::ready(value))
-}
+    impl Memory {
+        fn with<R>(&self, f: impl FnOnce(&mut MemoryState) -> R) -> R {
+            f(&mut self.state.lock_or_recover())
+        }
 
-impl Memory {
-    fn with<R>(&self, f: impl FnOnce(&mut MemoryState) -> R) -> R {
-        f(&mut self.state.lock_or_recover())
-    }
-
-    /// Another program put `paths` (wire) on the clipboard.
-    pub fn replace_externally(&self, paths: Vec<String>) {
-        self.with(|s| {
-            s.revision += 1;
+        /// Another program put `paths` (wire) on the clipboard.
+        pub fn replace_externally(&self, paths: Vec<String>) {
+            self.with(|s| {
+                s.revision += 1;
             s.selection = None;
             s.paths = paths;
         });
@@ -389,6 +391,14 @@ impl OsClipboard for Memory {
             }
         })
     }
+}
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub use memory::Memory;
+
+fn ready<T: Send + 'static>(value: Result<T, String>) -> ClipFuture<T> {
+    Box::pin(std::future::ready(value))
 }
 
 #[cfg(test)]

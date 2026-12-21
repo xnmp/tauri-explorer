@@ -1,9 +1,8 @@
 //! The shortcut cheatsheet (`ShortcutCheatsheet.svelte`, Ctrl+/ or
 //! "Keyboard Shortcut Reference"): the live bindings, user overrides
-//! included, grouped by category. The column flow is ported, but the
-//! WebView's 480px modal card leaves room for one column, and its
-//! `80vh` height is scaled by the app zoom (see `render`). Grouping is
-//! `domain::keybindings::cheatsheet`.
+//! included, grouped by category. The WebView's 480px modal card leaves
+//! room for one column, and its `80vh` height is scaled by the app zoom
+//! (see `render`). Grouping is `domain::keybindings::cheatsheet`.
 
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::*;
@@ -15,8 +14,6 @@ use crate::ui::app_state::AppState;
 use crate::ui::settings::{backdrop, card, DialogEvent};
 use crate::ui::theme::Tokens;
 
-/// `column-width: 250px`.
-const COLUMN_WIDTH: f32 = 250.;
 /// `.modal-card { max-width: 480px }`.
 const MODAL_MAX_WIDTH: f32 = 480.;
 
@@ -137,38 +134,13 @@ impl CheatsheetView {
     }
 }
 
-/// Splits groups into `columns` stacks of similar height, keeping each
-/// group whole (`break-inside: avoid`) and in order.
-fn balance(groups: &[CheatGroup], columns: usize) -> Vec<Vec<usize>> {
-    let columns = columns.max(1);
-    let weight = |g: &CheatGroup| g.entries.len() + 2;
-    let total: usize = groups.iter().map(weight).sum();
-    let target = total.div_ceil(columns);
-    let mut out: Vec<Vec<usize>> = vec![Vec::new()];
-    let mut height = 0;
-    for (i, g) in groups.iter().enumerate() {
-        if height >= target && out.len() < columns {
-            out.push(Vec::new());
-            height = 0;
-        }
-        out.last_mut().expect("non-empty").push(i);
-        height += weight(g);
-    }
-    out
-}
-
 impl Render for CheatsheetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
-        // `width: min(860px, 100vw - 48px)`, but the shared `.modal-card`
-        // caps it at 480px (`modal.css`), so the WebView draws one 250px-
-        // wide column flow in a 480px card. 24px side padding, 28px gaps.
-        let width = (f32::from(window.viewport_size().width) / tk.scale - 48.)
-            .min(860.)
-            .min(MODAL_MAX_WIDTH);
-        let inner = width - 48.;
-        let columns = (((inner + 28.) / (COLUMN_WIDTH + 28.)).floor() as usize).max(1);
-        let stacks = balance(&self.groups, columns);
+        // `width: min(860px, 100vw - 48px)`, capped at 480px by `.modal-card`
+        // (`modal.css`), leaving room for one column.
+        let width =
+            (f32::from(window.viewport_size().width) / tk.scale - 48.).min(MODAL_MAX_WIDTH);
         let hover = tk.c(|t| t.text_primary);
         let gutter = tk.t.scrollbar().gutter;
         let body = |extra_right: f32| {
@@ -216,23 +188,17 @@ impl Render for CheatsheetView {
                 )
                 .child(
                     div()
+                        .id("cheat-column-0")
+                        .test_support()
                         .w_full()
                         .flex()
-                        .items_start()
-                        .gap(tk.px(28.))
-                        .children(stacks.iter().enumerate().map(|(c, ixs)| {
-                            div()
-                                .id(SharedString::from(format!("cheat-column-{c}")))
-                                .test_support()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .children(
-                                    ixs.iter()
-                                        .map(|&i| self.render_group(i, &self.groups[i], &tk)),
-                                )
-                        })),
+                        .flex_col()
+                        .children(
+                            self.groups
+                                .iter()
+                                .enumerate()
+                                .map(|(i, g)| self.render_group(i, g, &tk)),
+                        ),
                 )
         };
         let (plain, guttered) = (body(0.), body(gutter));
@@ -275,29 +241,5 @@ impl Render for CheatsheetView {
             tk.px(1.),
             crate::ui::motion::MODAL_CARD_IN,
         ))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{balance, CheatGroup};
-
-    fn group(n: usize) -> CheatGroup {
-        CheatGroup {
-            label: "G",
-            entries: (0..n).map(|i| (format!("e{i}"), "K".into())).collect(),
-        }
-    }
-
-    #[test]
-    fn balance_keeps_order_and_spreads_groups() {
-        let groups = vec![group(10), group(2), group(8), group(4)];
-        let cols = balance(&groups, 3);
-        assert_eq!(cols.len(), 3);
-        let flat: Vec<usize> = cols.iter().flatten().copied().collect();
-        assert_eq!(flat, [0, 1, 2, 3]);
-        assert_eq!(balance(&groups, 1), vec![vec![0, 1, 2, 3]]);
-        assert_eq!(balance(&[], 3), vec![Vec::<usize>::new()]);
-        assert_eq!(balance(&groups, 0).len(), 1);
     }
 }

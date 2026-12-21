@@ -7,8 +7,10 @@
 
 use std::future::Future;
 use std::pin::Pin;
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::{Arc, Mutex};
 
+#[cfg(any(test, feature = "test-support"))]
 use crate::model::LockExt;
 use serde_json::Value;
 
@@ -98,79 +100,82 @@ impl Packages for Platform {
     }
 }
 
-/// An in-memory catalogue (tests, and the state before `ui::run` wires the
-/// platform). `failures` makes an operation on a package id fail.
-#[derive(Clone, Default)]
-pub struct Memory(pub Arc<Mutex<MemoryInner>>);
+#[cfg(any(test, feature = "test-support"))]
+mod memory {
+    use super::*;
 
-#[derive(Default)]
-pub struct MemoryInner {
-    pub packages: Vec<Package>,
-    /// Package id -> the error enabling it returns; the package stays off.
-    pub enable_errors: std::collections::HashMap<String, String>,
-    /// Package id -> the error its start returns once enabled (the
-    /// package is enabled but could not start).
-    pub start_errors: std::collections::HashMap<String, String>,
-    /// Paths `install` accepts, with the package each installs.
-    pub installable: Vec<(String, Package)>,
-    pub calls: Vec<String>,
-}
+    /// An in-memory catalogue (tests). `failures` makes an operation on a package id fail.
+    #[derive(Clone, Default)]
+    pub struct Memory(pub Arc<Mutex<MemoryInner>>);
 
-fn ready<T: Send + 'static>(v: Result<T, String>) -> Reply<T> {
-    Box::pin(async move { v })
-}
-
-impl Packages for Memory {
-    fn list(&self) -> Reply<Vec<Package>> {
-        let inner = self.0.lock_or_recover();
-        ready(Ok(inner.packages.clone()))
+    #[derive(Default)]
+    pub struct MemoryInner {
+        pub packages: Vec<Package>,
+        pub enable_errors: std::collections::HashMap<String, String>,
+        pub start_errors: std::collections::HashMap<String, String>,
+        pub installable: Vec<(String, Package)>,
+        pub calls: Vec<String>,
     }
 
-    fn install(&self, path: String) -> Reply<Package> {
-        let mut inner = self.0.lock_or_recover();
-        inner.calls.push(format!("install {path}"));
-        let found = inner
-            .installable
-            .iter()
-            .find(|(p, _)| *p == path)
-            .map(|(_, pkg)| pkg.clone());
-        match found {
-            Some(pkg) => {
-                inner.packages.retain(|p| p.id != pkg.id);
-                inner.packages.push(pkg.clone());
-                ready(Ok(pkg))
-            }
-            None => ready(Err("Not a plugin package".into())),
+    fn ready<T: Send + 'static>(v: Result<T, String>) -> Reply<T> {
+        Box::pin(async move { v })
+    }
+
+    impl Packages for Memory {
+        fn list(&self) -> Reply<Vec<Package>> {
+            let inner = self.0.lock_or_recover();
+            ready(Ok(inner.packages.clone()))
         }
-    }
 
-    fn set_enabled(&self, id: String, enabled: bool) -> Reply<()> {
-        let mut inner = self.0.lock_or_recover();
-        inner.calls.push(format!("enable {id} {enabled}"));
-        if enabled {
-            if let Some(e) = inner.enable_errors.get(&id) {
-                return ready(Err(e.clone()));
+        fn install(&self, path: String) -> Reply<Package> {
+            let mut inner = self.0.lock_or_recover();
+            inner.calls.push(format!("install {path}"));
+            let found = inner
+                .installable
+                .iter()
+                .find(|(p, _)| *p == path)
+                .map(|(_, pkg)| pkg.clone());
+            match found {
+                Some(pkg) => {
+                    inner.packages.retain(|p| p.id != pkg.id);
+                    inner.packages.push(pkg.clone());
+                    ready(Ok(pkg))
+                }
+                None => ready(Err("Not a plugin package".into())),
             }
         }
-        let start_error = enabled
-            .then(|| inner.start_errors.get(&id).cloned())
-            .flatten();
-        match inner.packages.iter_mut().find(|p| p.id == id) {
-            Some(p) => {
-                p.enabled = enabled;
-                ready(start_error.map_or(Ok(()), Err))
+
+        fn set_enabled(&self, id: String, enabled: bool) -> Reply<()> {
+            let mut inner = self.0.lock_or_recover();
+            inner.calls.push(format!("enable {id} {enabled}"));
+            if enabled {
+                if let Some(e) = inner.enable_errors.get(&id) {
+                    return ready(Err(e.clone()));
+                }
             }
-            None => ready(Err("Plugin package is not installed".into())),
+            let start_error = enabled
+                .then(|| inner.start_errors.get(&id).cloned())
+                .flatten();
+            match inner.packages.iter_mut().find(|p| p.id == id) {
+                Some(p) => {
+                    p.enabled = enabled;
+                    ready(start_error.map_or(Ok(()), Err))
+                }
+                None => ready(Err("Plugin package is not installed".into())),
+            }
+        }
+
+        fn uninstall(&self, id: String) -> Reply<()> {
+            let mut inner = self.0.lock_or_recover();
+            inner.calls.push(format!("uninstall {id}"));
+            inner.packages.retain(|p| p.id != id);
+            ready(Ok(()))
         }
     }
-
-    fn uninstall(&self, id: String) -> Reply<()> {
-        let mut inner = self.0.lock_or_recover();
-        inner.calls.push(format!("uninstall {id}"));
-        inner.packages.retain(|p| p.id != id);
-        ready(Ok(()))
-    }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+pub use memory::{Memory, MemoryInner};
 
 /// Per-package failures shown on their rows (#1597): a failure is a fact
 /// about one enabled install, so a listing where the package is disabled

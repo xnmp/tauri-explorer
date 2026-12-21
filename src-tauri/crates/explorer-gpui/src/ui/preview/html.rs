@@ -123,6 +123,7 @@ impl Painted {
 }
 
 /// How the shown document is drawn.
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HtmlEngine {
     /// The helper has not answered yet: the page is blank, as the frame
@@ -218,6 +219,7 @@ impl Page {
 }
 
 /// What tests see of the helper's page.
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, PartialEq)]
 pub struct HtmlPageInfo {
     pub engine: HtmlEngine,
@@ -252,6 +254,7 @@ const CONTROLS: [HtmlControl; 5] = [
 
 impl PreviewView {
     /// Gives the keyboard to a bar button.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn focus_html_control(&self, control: HtmlControl, window: &mut Window, cx: &mut App) {
         if let Some(i) = CONTROLS.iter().position(|c| *c == control) {
             if let Some(handle) = self.html.controls.get(i) {
@@ -261,16 +264,19 @@ impl PreviewView {
     }
 
     /// Whether a bar button holds the keyboard.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn html_control_focused(&self, window: &Window) -> bool {
         self.html.controls.iter().any(|h| h.is_focused(window))
     }
 
     /// The zoom choice shown, and the viewport width it was measured at.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn html_zoom(&self) -> (Zoom, f32) {
         (self.html.zoom, self.html.pane.get())
     }
 
     /// The helper's page of the shown document.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn html_page(&self) -> HtmlPageInfo {
         let page = &self.html.page;
         let engine = if page.failed {
@@ -308,6 +314,7 @@ impl PreviewView {
     }
 
     /// The page's pixel (RGBA) at `(x, y)` CSS pixels, from the tiles held.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn html_pixel(&self, x: f32, y: f32) -> Option<[u8; 4]> {
         let current = self.html.page.current.as_ref()?;
         let (px, py) = (x * current.paint.scale, y * current.paint.scale);
@@ -340,12 +347,14 @@ impl PreviewView {
     }
 
     /// How far the page is scrolled down, in the page's CSS pixels.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn html_scroll_top(&self) -> f32 {
         -f32::from(self.html.page_scroll.offset().y) / self.html.css.get().max(0.001)
     }
 
     /// The pixel (RGBA) of the fixed boxes' layer at `(x, y)` viewport CSS
     /// pixels; `None` when the page has none there.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn html_pinned_pixel(&self, x: f32, y: f32) -> Option<[u8; 4]> {
         let current = self.html.page.current.as_ref()?;
         let image = current.pinned.as_ref()?;
@@ -364,6 +373,7 @@ impl PreviewView {
 
     /// The tiles held (the current paint's and the last one's), as GPUI
     /// draws them: tests look them up in the window's atlas.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn html_tile_images(&self) -> Vec<Arc<RenderImage>> {
         let page = &self.html.page;
         page.current
@@ -390,6 +400,7 @@ impl PreviewView {
     }
 
     /// Whether no page job runs.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn html_idle(&self) -> bool {
         self.html.page.task.is_none()
     }
@@ -1002,6 +1013,7 @@ impl PreviewView {
     }
 
     /// The document's links, each with its `href` and boxes.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn html_link_urls(&self) -> Vec<String> {
         self.html
             .page

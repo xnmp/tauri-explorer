@@ -59,6 +59,7 @@ impl PreviewView {
 
     /// The drawn diff lines as `+text`, `-text`, ` text` or the hunk header
     /// (tests).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn diff_lines(&self) -> Vec<String> {
         self.diff
             .parsed
@@ -69,6 +70,7 @@ impl PreviewView {
 
     /// Each visible code line's text with the colours of its drawn runs
     /// (empty when it is unhighlighted) (tests).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn diff_content_colors(&self, dark: bool) -> Vec<(String, Vec<gpui_kit::Hsla>)> {
         self.diff
             .parsed
@@ -693,6 +695,7 @@ fn button_stop(id: SharedString, tk: &Tokens) -> keyed::Stop {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn line_text(line: &diff::DiffLine) -> String {
     match line.kind {
         LineKind::Add => format!("+{}", line.text),

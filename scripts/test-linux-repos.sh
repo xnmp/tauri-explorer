@@ -89,7 +89,7 @@ test_apt() {
   # Only this repository matters here: the system's own would need a network,
   # and `apt upgrade` would spend its time on the rest of the system.
   mkdir /srv/system-sources
-  find /etc/apt/sources.list /etc/apt/sources.list.d -type f -exec mv -t /srv/system-sources {} +
+  find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) -exec mv -t /srv/system-sources {} +
   step "installing 1.0.0 registers the repository"
   apt-get install -y "$DIR/1.0.0/tauri-explorer_1.0.0_amd64.deb"
   grep -qx 'URIs: https://xnmp.github.io/tauri-explorer/apt' "$list" || fail "no repository registered"

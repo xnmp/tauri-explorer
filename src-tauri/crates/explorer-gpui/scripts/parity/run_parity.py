@@ -36,7 +36,7 @@ import locate  # noqa: E402
 import scenes as scene_defs  # noqa: E402
 from sandbox import (  # noqa: E402
     Compositor, LeakMonitor, Sandbox, SafetyAbort, assert_jailed, become_subreaper, capture_digest, kill_launch,
-    kill_pids, kill_tree, reap_orphans, tagged,
+    kill_pids, kill_tree, reap_orphans, resolve_env, tagged,
 )
 
 CRATE = HERE.parents[1]
@@ -414,7 +414,7 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
     targets = Targets(colours, out_dir.parent / f"{scene['name']}--{app}--probe-failed.png")
     with Compositor(sb, parityctl, w, h) as comp:
         argv, extra = app_command(app, binary, sb, start)
-        extra = {**extra, **scene.get("env", {}).get(app, {})}
+        extra = {**extra, **resolve_env(scene.get("env", {}).get(app, {}))}
         launch = uuid.uuid4().hex
         # One keyboard and one pointer on the seat from before the app maps
         # until it is killed (TILES-R1), as a real session has: the window

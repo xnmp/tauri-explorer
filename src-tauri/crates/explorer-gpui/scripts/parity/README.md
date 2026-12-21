@@ -199,3 +199,7 @@ app crashed, never settled, or captured blank is recorded as an error
 (exit 1, report still built) and its old images are removed, never reused.
 On a machine without Hyprland the monitor has nothing to read and says so;
 the environment rules still keep every child off the user's display.
+
+## GitHub scenes (`gh-pr-*`)
+
+Read-only, online. A scene's `env` of `HOST_GH_TOKEN` is replaced at launch by the host's `gh auth token` (child environment only, never written anywhere) and `ONLINE_ENV` empties the proxy variables that otherwise keep captures offline (the jail shares the host network). `fixtures.open_pr_head` picks an open PR's head branch on xnmp/tauri-explorer with `gh pr list` on the host. Never add a scene that creates, merges, approves or comments.

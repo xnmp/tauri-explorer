@@ -32,6 +32,8 @@ which both shells share.
 
 from __future__ import annotations
 
+from sandbox import HOST_GH_TOKEN, ONLINE_ENV
+
 # Pinned for every scene: no update checks or warm windows (fewer processes,
 # nothing that can pop up), plain type-ahead (yazi keys would eat typing),
 # and the status bar on, since it is one of the compared surfaces.
@@ -1039,3 +1041,31 @@ def describe() -> list[dict]:
         out.append(d)
     return out
 
+# GG2-R2, LB:git-graph-pr-actions, LB:git-graph-pr-conversation: the graph's
+# GitHub PR UI, READ-ONLY, against the public repo xnmp/tauri-explorer. The
+# fixture repo `explorer-git-pr` has origin = that repo and a local branch named
+# after one open PR's head (`fixtures.open_pr_head`). Both apps read the open
+# PRs through `explorer_platform::github` (GraphQL with GITHUB_TOKEN/GH_TOKEN,
+# else REST): these scenes alone get the host's `gh auth token` in the child
+# env (never on disk) and empty proxy variables (the harness's offline
+# switch; the jail itself shares the host network). The scenes only look: no
+# PR is created, merged, approved or commented on. The mutation-repair rows
+# (LB:git-graph-pr-mutation-repair) are mutations with no read state, so there
+# is no scene for them. Needs `gh` logged in on the host and an open PR; without
+# one the graph shows no badge.
+PR_REPO = "explorer-git-pr"
+GH_READ = {app: {"GH_TOKEN": HOST_GH_TOKEN, "GH_PROMPT_DISABLED": "1", **ONLINE_ENV} for app in ("gpui", "webview")}
+GH_BADGE_ROW = gg_row(2)  # the PR branch's commit: row 0 Uncommitted, row 1 main's tip
+scene("gh-pr-badge", "Git graph: a PR badge on its branch chip", path=LAB + PR_REPO, settings=GG, env=GH_READ,
+      steps=GG_OPEN + [("wait", 2.0)],
+      notes="LB:git-graph-pr-actions, GG2-R2: row 2 carries the open PR's head-branch chip with its badge "
+            "(number, state). Needs gh logged in on the host. Scene added (capture pending: coordinator).")
+# The badge's x depends on the head branch's name (chosen at run time), so the
+# click point is unmeasured: check the first capture and adjust PR_BADGE_X.
+PR_BADGE_X = 520
+scene("gh-pr-conversation", "Git graph: the PR dropdown with its conversation", path=LAB + PR_REPO, settings=GG,
+      env=GH_READ, steps=GG_OPEN + [("wait", 2.0), ("pointer", "move", PR_BADGE_X, GH_BADGE_ROW, "click", "left"),
+                                    ("wait", 2.5)],
+      notes="LB:git-graph-pr-conversation, GG2-R2: a click on the badge opens the inline PR dropdown (title, "
+            "description, review threads, checks). READ only; the Merge/Approve buttons are not clicked. "
+            "Click x unmeasured (PR_BADGE_X): confirm the dropdown opened in the first capture.")

@@ -209,6 +209,28 @@ def _die_with_parent() -> None:
     libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
 
 
+# Scenes that read GitHub (GG2-R2) put this in their `env`; the harness swaps
+# in the host's `gh auth token` for the one launch, in memory only.
+HOST_GH_TOKEN = "@host-gh-token"
+ONLINE_ENV = {k: "" for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")}
+
+
+def resolve_env(extra: dict[str, str]) -> dict[str, str]:
+    """`extra` with HOST_GH_TOKEN replaced by the host's `gh auth token`.
+    The token goes into the child's environment only: never a file, a log,
+    argv or the report. Fails the scene when `gh` has no login."""
+    out = dict(extra)
+    for key, value in extra.items():
+        if value == HOST_GH_TOKEN:
+            done = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=15,
+                                  stdin=subprocess.DEVNULL)
+            token = done.stdout.strip()
+            if done.returncode != 0 or not token:
+                raise SafetyAbort("scene needs `gh auth token` on the host and it printed nothing")
+            out[key] = token
+    return out
+
+
 def assert_private_env(env: dict[str, str], runtime_dir: Path, socket: str | None) -> None:
     for key in FORBIDDEN_ENV:
         if key == "WAYLAND_DISPLAY" and socket is not None and env.get(key) == socket:

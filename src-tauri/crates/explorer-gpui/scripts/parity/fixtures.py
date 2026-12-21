@@ -6,6 +6,7 @@ same entries with the same dates, sizes and git states.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -37,6 +38,7 @@ LAB_DIR = ".parity-git-lab"
 LAB_REPO = "explorer-git-lab"  # lanes, merges, 38 references on one commit, a 30-file commit, a stash, SCM changes
 CONFLICT_REPO = "explorer-git-conflict"  # a merge stopped on a conflict
 NET_REPO = "explorer-git-net"  # origin is a local bare remote whose upload-pack never answers
+PR_REPO = "explorer-git-pr"  # origin is github.com/xnmp/tauri-explorer; a local branch carries an open PR's head name
 SYNC_REPO = "explorer-git-sync"  # origin answers; `behind` is behind its upstream
 TITLE_MARKERS = [ROOT_NAME, REPO_NAME, IMAGES_NAME, VIDEO_NAME, *LONG_NAMES,
                  LAB_REPO, CONFLICT_REPO, NET_REPO, SYNC_REPO]
@@ -428,6 +430,7 @@ def _make_git_lab(lab: Path, home: Path) -> None:
     _conflict_repo(_Git(lab / CONFLICT_REPO, home))
     _remote_repo(lab, home, NET_REPO, hangs=True)
     _remote_repo(lab, home, SYNC_REPO, hangs=False)
+    _pr_repo(_Git(lab / PR_REPO, home))
     os.utime(lab, (BASE_MTIME, BASE_MTIME))
 
 
@@ -483,6 +486,40 @@ def _lab_repo(g: _Git) -> None:
     (g.repo / "src/alpha.rs").unlink()
     g.write("notes-untracked.txt", "not yet tracked\n")
     g.write("scratch/draft-untracked.md", "# Draft\n")
+
+
+PR_SLUG = "xnmp/tauri-explorer"
+PR_FALLBACK_BRANCH = "parity-no-open-pr"
+
+
+def open_pr_head() -> str:
+    """The head branch of one open PR on the public repo, read on the host
+    with the user's `gh` login: a READ (`gh pr list`), nothing is created or
+    changed. The shortest name keeps the chip narrow. Without `gh`, a login
+    or an open PR the scenes still run, with no badge."""
+    try:
+        done = subprocess.run(
+            ["gh", "pr", "list", "--repo", PR_SLUG, "--state", "open", "--limit", "30",
+             "--json", "headRefName,isCrossRepository"],
+            capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        heads = [p["headRefName"] for p in json.loads(done.stdout) if not p["isCrossRepository"]]
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        heads = []
+    return min(heads, key=len) if heads else PR_FALLBACK_BRANCH
+
+
+def _pr_repo(g: _Git) -> None:
+    """GG2-R2: three commits, an untracked file (so row 0 is Uncommitted
+    Changes), `main` on the tip and the open PR's head branch one commit
+    behind, in row 2. origin is the real GitHub URL, set in config only:
+    nothing is fetched or pushed, the apps read the open PRs themselves."""
+    g.init()
+    g.commit("Initial commit", {"README.md": "# explorer-git-pr\n"})
+    g.commit("Add a feature", {"feature.txt": "feature\n"})
+    g.run("branch", open_pr_head())
+    g.commit("Follow-up on main", {"notes.txt": "notes\n"})
+    g.run("remote", "add", "origin", f"https://github.com/{PR_SLUG}.git")
+    g.write("local-note.txt", "an untracked file\n")
 
 
 def _conflict_repo(g: _Git) -> None:

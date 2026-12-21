@@ -1272,7 +1272,7 @@ pub const ROWS: &[SettingRow] = &[
         Translucency,
         Appearance,
         "Translucency",
-        "Frosted-glass window material: macOS vibrancy, Windows acrylic or Mica (applies to new windows)",
+        "Frosted-glass window material: macOS vibrancy, Windows acrylic or Mica, or the compositor's blur on Linux (applies to new windows)",
         [
             "vibrancy",
             "blur",
@@ -1908,7 +1908,7 @@ mod tests {
         let shown = |k: SettingKey, shortcut: Option<&str>| shown_description(row(k), shortcut);
         assert_eq!(
             shown(SettingKey::Translucency, None),
-            "Frosted-glass window material: macOS vibrancy, Windows acrylic or Mica (applies to new windows)"
+            "Frosted-glass window material: macOS vibrancy, Windows acrylic or Mica, or the compositor's blur on Linux (applies to new windows)"
         );
         assert_eq!(
             shown(SettingKey::ShowHidden, Some("Ctrl+H")),

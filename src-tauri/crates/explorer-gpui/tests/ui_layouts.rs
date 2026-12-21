@@ -654,15 +654,15 @@ fn a_user_layout_applies_its_own_tokens(cx: &mut TestAppContext) {
     assert!(near(sidebar.left(), 6.0), "its base's insets: {sidebar:?}");
 }
 
-/// `e2e/translucency-opacity.spec.ts`: on Linux (no platform material)
-/// neither Translucency row shows; on macOS/Windows both show when enabled,
+/// `e2e/translucency-opacity.spec.ts`: with no platform material (Windows
+/// 10) neither Translucency row shows; on macOS/Windows both show when enabled,
 /// changing opacity updates island alpha live, and toggling Translucency
 /// leaves the live window alone, saying so on Windows only.
 #[gpui_kit::test]
 fn translucency_opacity_setting_and_toggle_follow_platform_material(cx: &mut TestAppContext) {
     use explorer_platform::translucency::Material;
 
-    // Linux (no material): Settings hides both translucency rows.
+    // No material: Settings hides both translucency rows.
     let linux = fixture(cx, 1200., FLOATING_ISLANDS_ID);
     cx.update(|cx| cx.global_mut::<AppState>().platform_material = None);
     run(cx, &linux, CommandId::OpenSettings);
@@ -703,6 +703,21 @@ fn translucency_opacity_setting_and_toggle_follow_platform_material(cx: &mut Tes
         handle,
         ws,
     };
+    settle(cx, &fx);
+    // Over the material no overlay colour matches what shows through, so
+    // a tab title has no fade overlay (it painted a pale block before).
+    run(cx, &fx, CommandId::NewTab);
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, ("tab-title", 0usize)).is_some(),
+        "the strip shows"
+    );
+    assert!(
+        find(cx, &fx, ("tab-fade", 0usize)).is_none()
+            && find(cx, &fx, ("tab-fade", 1usize)).is_none(),
+        "no title fade over a window material"
+    );
+    run(cx, &fx, CommandId::CloseTab);
     settle(cx, &fx);
 
     let island_alpha = |cx: &mut TestAppContext| {

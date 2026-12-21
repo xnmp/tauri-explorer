@@ -1507,6 +1507,9 @@ impl WorkspaceView {
         // under the strip, and whether quads draw it (a flat seam) or the
         // island raster does (`ui::layout::raster_seam`).
         let lt = crate::ui::layout::tokens(window, cx);
+        // Over a window material what lies beneath a title is see-through,
+        // so no overlay colour can fade into it (`tab_title`).
+        let faded = crate::ui::layout::window_material(window, cx).is_none();
         let raster = crate::ui::layout::raster_seam(&lt);
         let base_row = lt.tab.base_row;
         let bar_h = lt.tab.titlebar_height;
@@ -1853,17 +1856,19 @@ impl WorkspaceView {
                                 this.run_tab(TabAction::Close(i), w, cx);
                             }))
                             .child(Icon::new(IconName::X).with_size(tk.px(12.)));
-                        let fade = if selected {
-                            TitleFade::Fixed(pane_fill)
+                        let fade = if !faded {
+                            None
+                        } else if selected {
+                            Some(TitleFade::Fixed(pane_fill))
                         } else {
-                            TitleFade::Hover {
+                            Some(TitleFade::Hover {
                                 rest: crate::ui::theme::hsla(behind),
                                 hover: if hover_pill {
                                     pill
                                 } else {
                                     crate::ui::theme::hsla(behind_hovered)
                                 },
-                            }
+                            })
                         };
                         let d = match rename_field.clone() {
                             Some(input) => d.child(
@@ -2781,12 +2786,14 @@ fn split_icon(split: &titlebar::SplitTabLabel, selected: bool, tk: &Tokens) -> A
 /// smoothly. Under an inactive tab's hovered close button the fade widens
 /// to 34px, solid from 16px. GPUI has no masks, so the fade is a gradient
 /// from transparent to the colour beneath the title laid over the text's
-/// end; any other colour shows as a block where the title has no ink.
+/// end; any other colour shows as a block where the title has no ink. Over
+/// a window material that colour is see-through, so there is no fade
+/// (`fade` is `None`) and a long title ends in an ellipsis instead.
 fn tab_title(
     label: TabLabel,
     i: usize,
     selected: bool,
-    fade: TitleFade,
+    fade: Option<TitleFade>,
     tk: &Tokens,
 ) -> AnyElement {
     let ramp = |c: Hsla, solid_from: f32| {
@@ -2796,27 +2803,30 @@ fn tab_title(
             linear_color_stop(c, solid_from),
         )
     };
-    let (rest, hover) = match fade {
-        TitleFade::Fixed(c) => (c, None),
-        TitleFade::Hover { rest, hover } => (rest, Some(hover)),
-    };
-    let overlay = div()
-        .id(("tab-fade", i))
-        .test_support()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .right_0()
-        .w(tk.px(TITLE_FADE))
-        .bg(ramp(rest, 1.))
-        .when_some(hover, |d, hover| {
-            d.group_hover("tab", move |s| {
-                s.w(tk.px(TITLE_FADE_HOVER)).bg(ramp(
-                    hover,
-                    (TITLE_FADE_HOVER - TITLE_FADE) / TITLE_FADE_HOVER,
-                ))
+    let overlay = fade.map(|fade| {
+        let (rest, hover) = match fade {
+            TitleFade::Fixed(c) => (c, None),
+            TitleFade::Hover { rest, hover } => (rest, Some(hover)),
+        };
+        div()
+            .id(("tab-fade", i))
+            .test_support()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .w(tk.px(TITLE_FADE))
+            .bg(ramp(rest, 1.))
+            .when_some(hover, |d, hover| {
+                d.group_hover("tab", move |s| {
+                    s.w(tk.px(TITLE_FADE_HOVER)).bg(ramp(
+                        hover,
+                        (TITLE_FADE_HOVER - TITLE_FADE) / TITLE_FADE_HOVER,
+                    ))
+                })
             })
-        });
+    });
+    let clip = overlay.is_none();
     let title = div()
         .id(("tab-title", i))
         .test_support()
@@ -2830,9 +2840,12 @@ fn tab_title(
         .overflow_hidden()
         .whitespace_nowrap();
     let title = match label {
-        TabLabel::Plain { title: text, .. } => {
-            title.child(div().flex_none().child(text.clone().test_text(text)))
-        }
+        TabLabel::Plain { title: text, .. } => title.child(
+            div()
+                .when(!clip, |d| d.flex_none())
+                .when(clip, |d| d.min_w_0().overflow_hidden().text_ellipsis())
+                .child(text.clone().test_text(text)),
+        ),
         TabLabel::Git(git) => title
             .when_some(git.repo, |d, repo| {
                 d.child(
@@ -2899,7 +2912,7 @@ fn tab_title(
             title
         }
     };
-    title.child(overlay).into_any_element()
+    title.children(overlay).into_any_element()
 }
 
 /// The seam over `bounds` (window pixels) with the selected tab at

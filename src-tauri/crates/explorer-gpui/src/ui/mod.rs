@@ -382,8 +382,7 @@ pub struct WindowRequest {
 /// The workspace of the window `handle`, while it is open.
 pub fn workspace_of(handle: AnyWindowHandle, cx: &App) -> Option<Entity<WorkspaceView>> {
     AppState::get(cx)
-        .workspaces
-        .get(&handle.window_id().as_u64())
+        .workspace(handle.window_id().as_u64())
         .and_then(|w| w.upgrade())
 }
 
@@ -566,17 +565,13 @@ pub fn transfer_tab(
     };
     let (target_handle, target_ws) = {
         let state = AppState::get(cx);
-        let Some(entry) = state.windows.get(&target_client) else {
+        let Some(entry) = state.window(target_client) else {
             return false;
         };
-        if !entry.visible || !entry.accepts_transfers || entry.closing {
+        if !entry.visible || !entry.accepts_transfers || entry.closing() {
             return false;
         }
-        let Some(ws) = state
-            .workspaces
-            .get(&target_client)
-            .and_then(|w| w.upgrade())
-        else {
+        let Some(ws) = state.workspace(target_client).and_then(|w| w.upgrade()) else {
             return false;
         };
         (entry.handle, ws)
@@ -642,26 +637,26 @@ pub fn route_launch(request: crate::domain::launch_routing::LaunchRequest, cx: &
     }
     let active = cx.active_window().map(|w| w.window_id().as_u64());
     let (candidates, recent) = {
-        let state = AppState::get(cx);
-        let candidates: Vec<Candidate> = state
-            .window_order
+        // A file picker takes no launches.
+        let mut windows: Vec<_> = AppState::get(cx)
+            .windows
             .iter()
-            // A file picker is never in `window_order` (it is no part of
-            // the session), so it takes no launches.
-            .filter(|id| state.workspaces.contains_key(id))
-            .filter_map(|&id| {
-                let entry = state.windows.get(&id)?;
-                Some(Candidate {
-                    id,
-                    visible: entry.visible && !entry.closing,
-                    focused: active == Some(entry.handle.window_id().as_u64()),
-                })
+            .filter(|w| w.is_explorer())
+            .collect();
+        let candidates: Vec<Candidate> = windows
+            .iter()
+            .map(|w| Candidate {
+                id: w.id,
+                visible: w.visible && !w.closing(),
+                focused: active == Some(w.handle.window_id().as_u64()),
             })
             .collect();
-        (candidates, state.focus_history.clone())
+        windows.retain(|w| w.focused > 0);
+        windows.sort_by_key(|w| w.focused);
+        (candidates, windows.iter().map(|w| w.id).collect::<Vec<_>>())
     };
     let target = choose_target(&candidates, &recent).and_then(|id| {
-        let handle = AppState::get(cx).windows.get(&id)?.handle;
+        let handle = AppState::get(cx).window(id)?.handle;
         Some((handle, workspace_of(handle, cx)?))
     });
     match (request.new_tab, target) {
@@ -765,16 +760,12 @@ pub fn reopen(cx: &mut App) -> Vec<(AnyWindowHandle, Entity<WorkspaceView>)> {
     if !accepts_launches(cx) {
         return Vec::new();
     }
-    let existing = {
-        let state = AppState::get(cx);
-        state
-            .focus_history
-            .iter()
-            .rev()
-            .chain(state.window_order.iter().rev())
-            .filter(|id| state.workspaces.contains_key(id))
-            .find_map(|id| state.windows.get(id).map(|w| w.handle))
-    };
+    let existing = AppState::get(cx)
+        .windows
+        .iter()
+        .filter(|w| w.is_explorer() || w.focused > 0)
+        .max_by_key(|w| w.focused)
+        .map(|w| w.handle);
     if let Some(handle) = existing {
         let _ = handle.update(cx, |_, window, _| window.activate_window());
         cx.activate(true);

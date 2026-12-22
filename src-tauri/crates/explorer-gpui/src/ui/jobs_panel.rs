@@ -36,7 +36,7 @@ fn run(action: JobAction, client: u64, window: &mut Window, cx: &mut App) {
         JobAction::Retry(id) => jobs::retry(id, cx),
         JobAction::Dismiss(job) => jobs::dismiss(client, job, cx),
         JobAction::Reveal(path) => {
-            let workspace = AppState::get(cx).workspaces.get(&client).cloned();
+            let workspace = AppState::get(cx).workspace(client);
             if let Some(ws) = workspace {
                 ws.update(cx, |ws, cx| ws.reveal_job_output(path, window, cx))
                     .ok();

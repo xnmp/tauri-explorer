@@ -539,3 +539,40 @@ fn the_chooser_stays_laid_out_when_narrow_scaled_or_themed(cx: &mut TestAppConte
         assert!(chooser_open(cx, &fx), "{at}: still open");
     }
 }
+
+/// A Date opened save that fails keeps its opens for the next one, and a
+/// save merges over what the other shell stored meanwhile.
+#[gpui_kit::test]
+fn a_failed_date_opened_save_keeps_its_opens_for_the_next(cx: &mut TestAppContext) {
+    use explorer_gpui::model::open_history::Persistence;
+    let (memory, stored) = Persistence::memory();
+    let fails = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (write, failing) = (memory.write.clone(), fails.clone());
+    let file = Persistence {
+        read: memory.read,
+        write: Arc::new(move |document| {
+            if failing.load(std::sync::atomic::Ordering::SeqCst) {
+                Box::pin(async { Err("disk full".into()) })
+            } else {
+                write(document)
+            }
+        }),
+    };
+    let fx = fixture(cx, Ok(()), |state| state.open_history_file = file);
+    cx.update(|cx| ui::opened::record("/w/first", cx));
+    let save = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        settle(cx, &fx);
+    };
+    save(cx);
+    assert_eq!(*stored.lock().unwrap(), "", "the save failed");
+    fails.store(false, std::sync::atomic::Ordering::SeqCst);
+    *stored.lock().unwrap() = r#"{"version":1,"entries":{"/w/theirs":5}}"#.into();
+    cx.update(|cx| ui::opened::record("/w/second", cx));
+    save(cx);
+    let saved: serde_json::Value = serde_json::from_str(&stored.lock().unwrap()).unwrap();
+    for path in ["/w/first", "/w/second", "/w/theirs"] {
+        assert!(saved["entries"][path].is_i64(), "{path}: {saved}");
+    }
+}

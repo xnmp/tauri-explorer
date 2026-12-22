@@ -11,7 +11,7 @@
 //!   mutation, keyed by `directoryKey` ([`key`]), with the WebView's names,
 //!   kinds and millisecond timestamps.
 //! - Changes reach the database in order, one at a time, off the UI thread
-//!   ([`Link`], the WebView's per-renderer FIFO); each returns the database's
+//!   ([`Job`], the WebView's per-renderer FIFO); each returns the database's
 //!   snapshot, which replaces the view once no later change is waiting.
 //! - A database that cannot be opened, is locked past its timeout or does
 //!   not parse leaves the view as it is: the session goes on in memory.
@@ -21,7 +21,6 @@
 //! there, the runs made while a flush is out going together in the next one,
 //! and the list replaces `Store::command_frecency` as the folder lists do.
 
-use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -340,57 +339,6 @@ pub struct Job {
     pub done: Option<futures::channel::oneshot::Sender<bool>>,
 }
 
-/// The per-process queue to the database: one request at a time, in the
-/// order they were made.
-#[derive(Default)]
-pub struct Link {
-    queue: VecDeque<Job>,
-    busy: bool,
-    failing: bool,
-}
-
-/// What became of a reply.
-#[derive(Debug, PartialEq)]
-pub enum Landed {
-    /// The snapshot is the newest the view can get: show it.
-    Show,
-    /// A later request is waiting; its reply will be shown instead.
-    Superseded,
-    /// The database failed; `report` is set the first time in a row.
-    Failed { report: bool },
-}
-
-impl Link {
-    pub fn push(&mut self, job: Job) {
-        self.queue.push_back(job);
-    }
-
-    /// The next request to run, unless one is running.
-    pub fn take_next(&mut self) -> Option<Job> {
-        if self.busy {
-            return None;
-        }
-        let job = self.queue.pop_front()?;
-        self.busy = true;
-        Some(job)
-    }
-
-    /// The running request returned.
-    pub fn landed(&mut self, ok: bool) -> Landed {
-        self.busy = false;
-        if !ok {
-            let report = !std::mem::replace(&mut self.failing, true);
-            return Landed::Failed { report };
-        }
-        self.failing = false;
-        if self.queue.is_empty() {
-            Landed::Show
-        } else {
-            Landed::Superseded
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,24 +473,5 @@ mod tests {
         assert!(
             matches!(&sent[..], [Mutation::Access { path, key, .. }] if path == "C:/" && key == "c:")
         );
-    }
-
-    #[test]
-    fn the_link_runs_one_request_at_a_time_and_shows_only_the_newest_reply() {
-        let job = || Job {
-            mutation: None,
-            done: None,
-        };
-        let mut link = Link::default();
-        link.push(job());
-        link.push(job());
-        assert!(link.take_next().is_some());
-        assert!(link.take_next().is_none(), "one at a time");
-        assert_eq!(link.landed(false), Landed::Failed { report: true });
-        assert!(link.take_next().is_some());
-        link.push(job());
-        assert_eq!(link.landed(true), Landed::Superseded);
-        assert!(link.take_next().is_some());
-        assert_eq!(link.landed(true), Landed::Show);
     }
 }

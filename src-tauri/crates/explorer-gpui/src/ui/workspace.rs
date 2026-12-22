@@ -15,7 +15,6 @@ use gpui_kit::*;
 
 use crate::ui::button::Unavailable as _;
 
-use crate::domain::coalesce::Coalesce;
 use crate::domain::commands::{available, Availability, CommandId};
 use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::ExpandedPaths;
@@ -34,22 +33,32 @@ use crate::model::pane::PaneState;
 use crate::model::peek::PeekSession;
 use crate::model::preview::preview_file_for;
 use crate::model::workspace::{Axis, Closed, Node, PaneId, Side, Workspace};
+use crate::ui::about::AboutView;
 use crate::ui::actions::{self, Run, WORKSPACE};
+use crate::ui::ai::{columns::AiColumnView, suggest::SuggestView};
 use crate::ui::app_state::AppState;
 use crate::ui::cheatsheet::CheatsheetView;
 use crate::ui::content_search::{ContentSearchView, OpenMatch};
 use crate::ui::field;
+use crate::ui::image_editor::ImageEditorView;
+use crate::ui::image_jobs::ImageJobView;
+use crate::ui::jobs_panel::JobsView;
 use crate::ui::keybindings::KeybindingsView;
 use crate::ui::keyed;
 use crate::ui::layout;
+use crate::ui::open_with::OpenWithView;
 use crate::ui::pane::{EntryDrag, PaneEvent, PaneView};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind};
+use crate::ui::plugins_dialog::PluginsView;
 use crate::ui::preview::{self, PreviewEvent, PreviewView};
+use crate::ui::recovery::RecoveryView;
+use crate::ui::report::ReportView;
 use crate::ui::settings::{DialogEvent, SettingsView};
 use crate::ui::sidebar;
 use crate::ui::tab_keys;
 use crate::ui::theme::{self, Tokens};
 use crate::ui::theme_picker::Kind as ThemePickerKind;
+use crate::ui::workspaces_dialog::WorkspacesView;
 
 mod ai_filter;
 mod caret_picker;
@@ -129,39 +138,28 @@ pub enum Overlay {
     Keybindings(Entity<KeybindingsView>),
     Cheatsheet(Entity<CheatsheetView>),
     ContentSearch(Entity<ContentSearchView>),
-    Recovery(Entity<crate::ui::recovery::RecoveryView>),
-    OpenWith(Entity<crate::ui::open_with::OpenWithView>),
-    About(Entity<crate::ui::about::AboutView>),
-    Report(Entity<crate::ui::report::ReportView>),
-    AiSuggest(Entity<crate::ui::ai::suggest::SuggestView>),
-    Plugins(Entity<crate::ui::plugins_dialog::PluginsView>),
-    Jobs(Entity<crate::ui::jobs_panel::JobsView>),
-    ImageJob(Entity<crate::ui::image_jobs::ImageJobView>),
-    AiColumn(Entity<crate::ui::ai::columns::AiColumnView>),
-    ImageEditor(Entity<crate::ui::image_editor::ImageEditorView>),
-    Workspaces(Entity<crate::ui::workspaces_dialog::WorkspacesView>),
+    Recovery(Entity<RecoveryView>),
+    OpenWith(Entity<OpenWithView>),
+    About(Entity<AboutView>),
+    Report(Entity<ReportView>),
+    AiSuggest(Entity<SuggestView>),
+    Plugins(Entity<PluginsView>),
+    Jobs(Entity<JobsView>),
+    ImageJob(Entity<ImageJobView>),
+    AiColumn(Entity<AiColumnView>),
+    ImageEditor(Entity<ImageEditorView>),
+    Workspaces(Entity<WorkspacesView>),
 }
 
-impl Overlay {
-    fn view(&self) -> AnyView {
-        match self {
-            Overlay::Settings(v) => v.clone().into(),
-            Overlay::Keybindings(v) => v.clone().into(),
-            Overlay::Cheatsheet(v) => v.clone().into(),
-            Overlay::ContentSearch(v) => v.clone().into(),
-            Overlay::Recovery(v) => v.clone().into(),
-            Overlay::OpenWith(v) => v.clone().into(),
-            Overlay::About(v) => v.clone().into(),
-            Overlay::Report(v) => v.clone().into(),
-            Overlay::AiSuggest(v) => v.clone().into(),
-            Overlay::Plugins(v) => v.clone().into(),
-            Overlay::Jobs(v) => v.clone().into(),
-            Overlay::ImageJob(v) => v.clone().into(),
-            Overlay::AiColumn(v) => v.clone().into(),
-            Overlay::ImageEditor(v) => v.clone().into(),
-            Overlay::Workspaces(v) => v.clone().into(),
-        }
-    }
+/// The dialog on screen.
+struct OpenOverlay {
+    dialog: Overlay,
+    view: AnyView,
+    /// What held focus when File recovery opened: closing it hands focus
+    /// back there (`FileRecoveryDialog.svelte`), any other dialog to the
+    /// active pane.
+    opener: Option<gpui_kit::WeakFocusHandle>,
+    _events: Subscription,
 }
 
 /// Navigate the active pane (sidebar rows, breadcrumbs).
@@ -244,10 +242,11 @@ pub struct WorkspaceView {
     /// The debounce before the next address-bar listing; replacing it
     /// drops the older one.
     suggest_task: Option<Task<()>>,
-    /// Address-bar listings: one `read_dir` in flight (a hung mount must
-    /// not park a pool thread per typing pause), the latest wanted text and
-    /// its generation. Results of an older generation are dropped.
-    suggest_listing: Coalesce<()>,
+    /// Address-bar listings: whether a `read_dir` is in flight (one at a
+    /// time: a hung mount must not park a pool thread per typing pause), the
+    /// latest wanted text and its generation. Results of an older generation
+    /// are dropped.
+    suggest_listing: bool,
     suggest_want: Option<String>,
     suggest_gen: u64,
     filter: Option<(Entity<InputState>, Subscription)>,
@@ -261,9 +260,7 @@ pub struct WorkspaceView {
     preview: Entity<PreviewView>,
     _preview_sub: Subscription,
     /// Settings, keybinding editor or shortcut cheatsheet.
-    overlay: Option<(Overlay, Subscription)>,
-    /// The Search in Files dialog's second subscription (its matches).
-    content_search_open: Option<Subscription>,
+    overlay: Option<OpenOverlay>,
     /// The settings this window last applied (theme, panes, git, graph).
     applied: Settings,
     _settings_subs: [Subscription; 5],
@@ -284,9 +281,6 @@ pub struct WorkspaceView {
     toasts: Toasts,
     /// The crash report the notice banner offers.
     notice: Option<crate::model::crash::Offered>,
-    /// What held focus when File recovery opened: Escape hands it back
-    /// (`FileRecoveryDialog.svelte`).
-    recovery_opener: Option<gpui_kit::WeakFocusHandle>,
     /// The update offer shown by the update notice banner (#185, #1679).
     update_offer: Option<explorer_platform::update_check::UpdateOffer>,
     update_checking: bool,
@@ -369,8 +363,7 @@ impl WorkspaceView {
             }),
             cx,
         );
-        cx.global_mut::<AppState>().workspaces.insert(client, me);
-        AppState::register_window(client, window.window_handle(), cx);
+        AppState::register_window(client, window.window_handle(), me, cx);
         // Whichever comes first: the window closing, or the view's release
         // (a strong handle elsewhere keeps a closed window's view alive;
         // docs/lessons/2022-gpui-window-close-vs-release.md).
@@ -479,7 +472,7 @@ impl WorkspaceView {
             suggestions: Vec::new(),
             suggestion: None,
             suggest_task: None,
-            suggest_listing: Coalesce::default(),
+            suggest_listing: false,
             suggest_want: None,
             suggest_gen: 0,
             filter: None,
@@ -496,7 +489,6 @@ impl WorkspaceView {
             preview,
             _preview_sub: preview_sub,
             overlay: None,
-            content_search_open: None,
             applied,
             _settings_subs: settings_subs,
             sidebar_collapsed: Default::default(),
@@ -507,7 +499,6 @@ impl WorkspaceView {
             caret: caret_picker::CaretPicker::new(cx),
             viewport: window.viewport_size(),
             notice: None,
-            recovery_opener: None,
             update_offer: None,
             update_checking: false,
             update_installing: false,
@@ -893,7 +884,7 @@ impl WorkspaceView {
 
     /// The open Settings / Keyboard Shortcuts / cheatsheet dialog, if any.
     pub fn overlay(&self) -> Option<&Overlay> {
-        self.overlay.as_ref().map(|(o, _)| o)
+        self.overlay.as_ref().map(|o| &o.dialog)
     }
 
     /// Applies settings that changed since this window last looked: list
@@ -1338,7 +1329,7 @@ impl WorkspaceView {
 
     /// Removes a tab whose ownership has already been confirmed by another
     /// window (#2007). Does NOT push onto `closed_tabs`. If it was the last
-    /// tab, marks `close_by_transfer` and closes this window.
+    /// tab, closes this window without recording it there either.
     pub fn remove_transferred_tab(
         &mut self,
         index: usize,
@@ -1349,10 +1340,7 @@ impl WorkspaceView {
             return;
         }
         if self.model.tabs().len() <= 1 {
-            AppState::mark_window_closing(self.client, cx);
-            cx.global_mut::<AppState>()
-                .close_by_transfer
-                .insert(self.client);
+            AppState::mark_window_closing_recorded(self.client, cx);
             window.remove_window();
             return;
         }
@@ -1404,10 +1392,7 @@ impl WorkspaceView {
                 );
             }
             if is_last {
-                AppState::mark_window_closing(self.client, cx);
-                cx.global_mut::<AppState>()
-                    .close_recorded
-                    .insert(self.client);
+                AppState::mark_window_closing_recorded(self.client, cx);
                 window.remove_window();
                 return;
             }
@@ -1663,9 +1648,7 @@ impl WorkspaceView {
             OpenWorkspace => self.open_workspace_picker(window, cx),
             // `workspace.open` and `workspace.saveQuick` both open the
             // dialog on its list.
-            ManageWorkspaces | SaveWorkspace => {
-                self.open_overlay(OverlayKind::Workspaces, window, cx)
-            }
+            ManageWorkspaces | SaveWorkspace => self.open_workspaces(window, cx),
             NextTab => {
                 self.end_address_edit(window, cx);
                 self.model.next_tab();
@@ -1838,9 +1821,13 @@ impl WorkspaceView {
                     );
                 }
             }
-            About => self.open_overlay(OverlayKind::About, window, cx),
+            About => {
+                self.open_dialog(Overlay::About, AboutView::new, window, cx);
+            }
             CheckForUpdates => self.check_for_updates(true, cx),
-            ReportIssue => self.open_overlay(OverlayKind::Report, window, cx),
+            ReportIssue => {
+                self.open_dialog(Overlay::Report, ReportView::new, window, cx);
+            }
             OpenLogs => {
                 if let Some(dir) = AppState::get(cx).log_dir.clone() {
                     let _ = std::fs::create_dir_all(&dir);
@@ -1859,14 +1846,18 @@ impl WorkspaceView {
                 ZoomOut => s.zoom_by(-10.),
                 _ => s.zoom_level = 100.,
             }),
-            OpenSettings => self.open_overlay(OverlayKind::Settings, window, cx),
-            OpenKeybindings => self.open_overlay(OverlayKind::Keybindings, window, cx),
-            OpenPlugins => self.open_overlay(OverlayKind::Plugins, window, cx),
-            OpenJobsPanel => self.open_overlay(OverlayKind::Jobs, window, cx),
+            OpenSettings => self.open_settings(window, cx),
+            OpenKeybindings => self.open_keybindings(window, cx),
+            OpenPlugins => self.open_plugins(window, cx),
+            OpenJobsPanel => {
+                let me = cx.entity().downgrade();
+                let new = |w: &mut Window, cx: &mut Context<_>| JobsView::new(me, w, cx);
+                self.open_dialog(Overlay::Jobs, new, window, cx);
+            }
             CropImage => self.open_image_editor(window, cx),
             InstallPlugin => {
-                self.open_overlay(OverlayKind::Plugins, window, cx);
-                let err = if let Some((Overlay::Plugins(v), _)) = &self.overlay {
+                self.open_plugins(window, cx);
+                let err = if let Some(Overlay::Plugins(v)) = self.overlay() {
                     v.update(cx, |v, cx| v.install(window, cx))
                 } else {
                     None
@@ -1875,8 +1866,19 @@ impl WorkspaceView {
                     self.show_toast(crate::ui::pane::ToastKind::Error, error, cx);
                 }
             }
-            ShortcutCheatsheet => self.open_overlay(OverlayKind::Cheatsheet, window, cx),
-            FileRecovery => self.open_overlay(OverlayKind::Recovery, window, cx),
+            ShortcutCheatsheet => {
+                let available = self.availability(cx);
+                let new =
+                    |w: &mut Window, cx: &mut Context<_>| CheatsheetView::new(available, w, cx);
+                self.open_dialog(Overlay::Cheatsheet, new, window, cx);
+            }
+            FileRecovery => {
+                let opener = window.focused(cx).map(|h| h.downgrade());
+                self.open_dialog(Overlay::Recovery, RecoveryView::new, window, cx);
+                if let Some(open) = &mut self.overlay {
+                    open.opener = opener;
+                }
+            }
             // A hidden address bar has no field to focus (`admits` refuses
             // it): an unrendered input would swallow every key.
             FocusAddressBar => self.begin_address_edit(window, cx),
@@ -2234,137 +2236,57 @@ impl WorkspaceView {
         }
     }
 
-    fn open_overlay(&mut self, kind: OverlayKind, window: &mut Window, cx: &mut Context<Self>) {
-        let available = self.availability(cx);
-        self.recovery_opener = (kind == OverlayKind::Recovery)
-            .then(|| window.focused(cx).map(|h| h.downgrade()))
-            .flatten();
-        let overlay = match kind {
-            OverlayKind::Settings => Overlay::Settings(cx.new(|cx| SettingsView::new(window, cx))),
-            OverlayKind::Keybindings => {
-                Overlay::Keybindings(cx.new(|cx| KeybindingsView::new(window, cx)))
-            }
-            OverlayKind::Cheatsheet => {
-                Overlay::Cheatsheet(cx.new(|cx| CheatsheetView::new(available, window, cx)))
-            }
-            OverlayKind::Recovery => {
-                Overlay::Recovery(cx.new(|cx| crate::ui::recovery::RecoveryView::new(window, cx)))
-            }
-            OverlayKind::About => {
-                Overlay::About(cx.new(|cx| crate::ui::about::AboutView::new(window, cx)))
-            }
-            OverlayKind::Report => {
-                Overlay::Report(cx.new(|cx| crate::ui::report::ReportView::new(window, cx)))
-            }
-            OverlayKind::Plugins => Overlay::Plugins(
-                cx.new(|cx| crate::ui::plugins_dialog::PluginsView::new(window, cx)),
-            ),
-            OverlayKind::Jobs => {
-                let me = cx.entity().downgrade();
-                Overlay::Jobs(cx.new(|cx| crate::ui::jobs_panel::JobsView::new(me, window, cx)))
-            }
-            OverlayKind::Workspaces => {
-                let me = cx.entity().downgrade();
-                Overlay::Workspaces(
-                    cx.new(|cx| crate::ui::workspaces_dialog::WorkspacesView::new(me, window, cx)),
-                )
-            }
-        };
-        self.set_overlay(overlay, window, cx);
+    fn open_keybindings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_dialog(Overlay::Keybindings, KeybindingsView::new, window, cx);
     }
 
-    /// Shows `overlay`, closing the palette; its `DialogEvent`s close it or
-    /// open the overlay they name.
-    fn set_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
-        let on_event = |this: &mut Self,
-                        ev: &DialogEvent,
-                        window: &mut Window,
-                        cx: &mut Context<Self>| {
-            this.overlay = None;
-            let opener = this.recovery_opener.take().and_then(|h| h.upgrade());
+    fn open_plugins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_dialog(Overlay::Plugins, PluginsView::new, window, cx);
+    }
+
+    fn open_workspaces(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
+        let new = |w: &mut Window, cx: &mut Context<_>| WorkspacesView::new(me, w, cx);
+        self.open_dialog(Overlay::Workspaces, new, window, cx);
+    }
+
+    /// Makes a dialog and shows it as `overlay`, in place of the palette or
+    /// the dialog on screen; its `DialogEvent`s close it or open the dialog
+    /// they name. Returns its view.
+    fn open_dialog<V: Render + EventEmitter<DialogEvent>>(
+        &mut self,
+        overlay: fn(Entity<V>) -> Overlay,
+        new: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<V> {
+        let view = cx.new(|cx| new(window, cx));
+        let events = cx.subscribe_in(&view, window, |this, _, ev: &DialogEvent, window, cx| {
+            if let Some(Overlay::ImageEditor(v)) = this.overlay().cloned() {
+                v.update(cx, |v, cx| v.release(window, cx));
+            }
+            let opener = this.overlay.take().and_then(|o| o.opener?.upgrade());
             match ev {
                 DialogEvent::Close => match opener {
                     Some(opener) => opener.focus(window, cx),
                     None => this.focus_active(window, cx),
                 },
-                DialogEvent::OpenKeybindings => {
-                    this.open_overlay(OverlayKind::Keybindings, window, cx)
-                }
-                DialogEvent::OpenSettings => this.open_overlay(OverlayKind::Settings, window, cx),
-                DialogEvent::OpenPlugins => this.open_overlay(OverlayKind::Plugins, window, cx),
+                DialogEvent::OpenKeybindings => this.open_keybindings(window, cx),
+                DialogEvent::OpenSettings => this.open_settings(window, cx),
+                DialogEvent::OpenPlugins => this.open_plugins(window, cx),
                 DialogEvent::OpenLayoutsFolder => this.open_layouts_folder(window, cx),
             }
             cx.notify();
-        };
-        let sub = match &overlay {
-            Overlay::Settings(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| {
-                on_event(this, ev, w, cx)
-            }),
-            Overlay::Keybindings(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| {
-                on_event(this, ev, w, cx)
-            }),
-            Overlay::Cheatsheet(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| {
-                on_event(this, ev, w, cx)
-            }),
-            Overlay::ContentSearch(v) => {
-                cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
-                    on_event(this, ev, w, cx)
-                })
-            }
-            Overlay::Recovery(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| {
-                on_event(this, ev, w, cx)
-            }),
-            Overlay::About(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| {
-                on_event(this, ev, w, cx)
-            }),
-            Overlay::Report(v) => cx.subscribe_in(v, window, move |this, _, ev, w, cx| {
-                on_event(this, ev, w, cx)
-            }),
-            Overlay::OpenWith(v) => {
-                cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
-                    on_event(this, ev, w, cx)
-                })
-            }
-            Overlay::AiSuggest(v) => {
-                cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
-                    on_event(this, ev, w, cx)
-                })
-            }
-            Overlay::Plugins(v) => {
-                cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
-                    on_event(this, ev, w, cx)
-                })
-            }
-            Overlay::Jobs(v) => {
-                cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
-                    on_event(this, ev, w, cx)
-                })
-            }
-            Overlay::ImageJob(v) => {
-                cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
-                    on_event(this, ev, w, cx)
-                })
-            }
-            Overlay::AiColumn(v) => {
-                cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
-                    on_event(this, ev, w, cx)
-                })
-            }
-            Overlay::Workspaces(v) => {
-                cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
-                    on_event(this, ev, w, cx)
-                })
-            }
-            Overlay::ImageEditor(v) => {
-                cx.subscribe_in(v, window, move |this, v, ev: &DialogEvent, w, cx| {
-                    v.update(cx, |v, cx| v.release(w, cx));
-                    on_event(this, ev, w, cx)
-                })
-            }
-        };
+        });
         self.picker = None;
-        self.overlay = Some((overlay, sub));
+        self.overlay = Some(OpenOverlay {
+            dialog: overlay(view.clone()),
+            view: view.clone().into(),
+            opener: None,
+            _events: events,
+        });
         cx.notify();
+        view
     }
 
     /// Search in Files over the active pane's folder. A chosen match opens
@@ -2372,13 +2294,9 @@ impl WorkspaceView {
     /// the match's folder instead (`selectResult`).
     fn open_content_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let root = self.active_pane().read(cx).state.path().to_string();
-        let view = cx.new(|cx| ContentSearchView::new(root, window, cx));
-        let close = cx.subscribe_in(&view, window, |this, _, _: &DialogEvent, window, cx| {
-            this.overlay = None;
-            this.focus_active(window, cx);
-            cx.notify();
-        });
-        let open = cx.subscribe_in(&view, window, |this, _, ev: &OpenMatch, window, cx| {
+        let new = |w: &mut Window, cx: &mut Context<_>| ContentSearchView::new(root, w, cx);
+        let view = self.open_dialog(Overlay::ContentSearch, new, window, cx);
+        cx.subscribe_in(&view, window, |this, _, ev: &OpenMatch, window, cx| {
             this.overlay = None;
             this.focus_active(window, cx);
             let launch = AppState::get(cx).launcher.clone();
@@ -2403,11 +2321,8 @@ impl WorkspaceView {
             })
             .detach();
             cx.notify();
-        });
-        self.picker = None;
-        self.overlay = Some((Overlay::ContentSearch(view), close));
-        self.content_search_open = Some(open);
-        cx.notify();
+        })
+        .detach();
     }
 
     /// Runs plugin contribution `key` on the active pane's folder and
@@ -2467,18 +2382,14 @@ impl WorkspaceView {
                 .ai_rename_count
                 .unwrap_or(crate::domain::ai_suggest::DEFAULT_RENAME_COUNT),
         };
-        let view = cx.new(|cx| crate::ui::ai::suggest::SuggestView::new(purpose, ctx, window, cx));
-        self.set_overlay(Overlay::AiSuggest(view), window, cx);
+        let new = |w: &mut Window, cx: &mut Context<_>| SuggestView::new(purpose, ctx, w, cx);
+        self.open_dialog(Overlay::AiSuggest, new, window, cx);
     }
 
     /// Open with… for one file (`OpenWithDialog.svelte`, #822).
     fn open_with(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.new(|cx| crate::ui::open_with::OpenWithView::new(path, window, cx));
-        let close = cx.subscribe_in(&view, window, |this, _, _: &DialogEvent, window, cx| {
-            this.overlay = None;
-            this.focus_active(window, cx);
-            cx.notify();
-        });
+        let new = |w: &mut Window, cx: &mut Context<_>| OpenWithView::new(path, w, cx);
+        let view = self.open_dialog(Overlay::OpenWith, new, window, cx);
         // A successful launch is an open (`onFileLaunched`, #1525).
         cx.subscribe(
             &view,
@@ -2487,15 +2398,12 @@ impl WorkspaceView {
             },
         )
         .detach();
-        self.picker = None;
-        self.overlay = Some((Overlay::OpenWith(view), close));
-        cx.notify();
     }
 
     /// The open Search in Files dialog, if any.
     pub fn content_search(&self) -> Option<Entity<ContentSearchView>> {
-        match &self.overlay {
-            Some((Overlay::ContentSearch(v), _)) => Some(v.clone()),
+        match self.overlay() {
+            Some(Overlay::ContentSearch(v)) => Some(v.clone()),
             _ => None,
         }
     }
@@ -2604,7 +2512,7 @@ impl WorkspaceView {
             }
             this.update(cx, |this, cx| {
                 this.suggest_want = Some(text);
-                if this.suggest_listing.request(None) {
+                if !std::mem::replace(&mut this.suggest_listing, true) {
                     this.run_suggest_listing(cx);
                 }
             })
@@ -2612,14 +2520,10 @@ impl WorkspaceView {
         }));
     }
 
-    /// Runs the wanted listing; one started while another is in flight
-    /// waits for it (`domain::coalesce`).
+    /// Runs the wanted listing, then the one wanted meanwhile, if any.
     fn run_suggest_listing(&mut self, cx: &mut Context<Self>) {
         let Some(text) = self.suggest_want.take() else {
-            // Nothing new was wanted after all; settle the run.
-            if self.suggest_listing.finish().1 {
-                self.run_suggest_listing(cx);
-            }
+            self.suggest_listing = false;
             return;
         };
         let gen = self.suggest_gen;
@@ -2640,9 +2544,7 @@ impl WorkspaceView {
                     this.suggestion = None;
                     cx.notify();
                 }
-                if this.suggest_listing.finish().1 {
-                    this.run_suggest_listing(cx);
-                }
+                this.run_suggest_listing(cx);
             })
             .ok();
         })
@@ -4442,7 +4344,7 @@ impl Render for WorkspaceView {
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
         let theme_picker = self.theme_picker.as_ref().map(|(p, _)| p.clone());
         let option_picker = self.option_picker.as_ref().map(|(p, _)| p.clone());
-        let overlay = self.overlay.as_ref().map(|(o, _)| o.view());
+        let overlay = self.overlay.as_ref().map(|o| o.view.clone());
         let confirm = crate::ui::modal::top(self.client, cx);
         let notice = self.render_notice(&tk, cx);
         let update_notice = self.render_update_notice(&tk, cx);
@@ -4722,19 +4624,6 @@ enum OptionPurpose {
     Workspace,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OverlayKind {
-    Settings,
-    Keybindings,
-    Cheatsheet,
-    Recovery,
-    About,
-    Report,
-    Plugins,
-    Jobs,
-    Workspaces,
-}
-
 impl WorkspaceView {
     /// Nano Banana's or Upscale's dialog for one image.
     pub fn open_image_job(
@@ -4745,20 +4634,18 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         let me = cx.entity().downgrade();
-        let view =
-            cx.new(|cx| crate::ui::image_jobs::ImageJobView::new(kind, source, me, window, cx));
-        self.set_overlay(Overlay::ImageJob(view), window, cx);
+        let new = |w: &mut Window, cx: &mut Context<_>| ImageJobView::new(kind, source, me, w, cx);
+        self.open_dialog(Overlay::ImageJob, new, window, cx);
     }
 
     /// AI Columns' "Add AI column…" dialog.
     pub fn open_ai_column(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.new(|cx| crate::ui::ai::columns::AiColumnView::new(window, cx));
-        self.set_overlay(Overlay::AiColumn(view), window, cx);
+        self.open_dialog(Overlay::AiColumn, AiColumnView::new, window, cx);
     }
 
     /// Settings, for a feature that needs a language model.
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_overlay(OverlayKind::Settings, window, cx);
+        self.open_dialog(Overlay::Settings, SettingsView::new, window, cx);
     }
 
     /// "Crop Image…" for the active pane's one croppable image.
@@ -4766,8 +4653,8 @@ impl WorkspaceView {
         let Some(source) = self.crop_target(cx) else {
             return;
         };
-        let view = cx.new(|cx| crate::ui::image_editor::ImageEditorView::new(source, window, cx));
-        self.set_overlay(Overlay::ImageEditor(view), window, cx);
+        let new = |w: &mut Window, cx: &mut Context<_>| ImageEditorView::new(source, w, cx);
+        self.open_dialog(Overlay::ImageEditor, new, window, cx);
     }
 
     /// `selectedCropImage`: exactly one selected file the crop encoder
@@ -4796,7 +4683,7 @@ impl WorkspaceView {
     /// Closes the Jobs dialog (if open) and reveals `path` in the active pane
     /// (`JobsPanel.svelte:115`, "Show image").
     pub fn reveal_job_output(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.overlay, Some((Overlay::Jobs(_), _))) {
+        if matches!(self.overlay(), Some(Overlay::Jobs(_))) {
             self.overlay = None;
             self.focus_active(window, cx);
         }

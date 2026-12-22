@@ -77,7 +77,7 @@ fn keep_ticking(cx: &mut App) {
                         .jobs
                         .busy_windows()
                         .iter()
-                        .filter_map(|window| state.workspaces.get(window).cloned())
+                        .filter_map(|window| state.workspace(*window))
                         .collect();
                     for ws in busy {
                         ws.update(cx, |_, cx| cx.notify()).ok();

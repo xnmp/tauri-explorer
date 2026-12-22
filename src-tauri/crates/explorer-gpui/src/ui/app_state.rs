@@ -1,7 +1,7 @@
 //! Process-wide state shared by every window: settings, the persisted
 //! store, the home directory and the file clipboard.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::path::Path;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -124,7 +124,6 @@ pub fn app_update_checker() -> UpdateChecker {
     })
 }
 
-use crate::domain::coalesce::Coalesce;
 use crate::domain::keybindings::Overrides;
 use crate::domain::settings::Settings;
 use crate::model::git_graph_ops::UndoLedger;
@@ -140,8 +139,13 @@ pub struct AppState {
     /// Counts changes of `settings`; a write of an older generation never
     /// lands over a newer one ([`SharedSettingsFile`]).
     settings_generation: u64,
-    /// The background settings write ([`AppState::update_settings_soon`]).
-    settings_write: SoonWrite,
+    /// `settings` changed and a background write is to save it
+    /// ([`AppState::update_settings_soon`]).
+    settings_due: bool,
+    /// Failed saves since the last one that landed: the retry's backoff.
+    settings_failures: u32,
+    /// A retry of a failed save is waiting for its backoff.
+    settings_retrying: bool,
     /// Why the last settings save failed (shown in the Settings dialog).
     pub settings_error: Option<String>,
     pub store: Store,
@@ -207,22 +211,28 @@ pub struct AppState {
     /// Test seam: each folder listing returns this much (executor) time
     /// after it read the disk, as a slow mount would. Zero in the app.
     pub listing_latency: std::time::Duration,
-    /// History prunes: one existence probe in flight at a time.
-    prune: Coalesce<futures::channel::oneshot::Sender<bool>>,
+    /// The background lines with a piece of work running.
+    busy_lanes: HashSet<Lane>,
+    /// Who waits for the history prune not started yet; `None` when none is
+    /// wanted.
+    prune: Option<Vec<futures::channel::oneshot::Sender<bool>>>,
     /// The shared recent-files and frecency history (`model::history`,
     /// PICK2-R2): `None` keeps it in this process and `gpui-state.json`
     /// (tests); the app installs the database both shells use (`ui::run`).
     pub history: Option<crate::model::history::Access>,
-    /// Requests to `history`, in order, one at a time.
-    history_link: crate::model::history::Link,
+    /// Requests to `history`, in the order they were made.
+    history_queue: VecDeque<crate::model::history::Job>,
+    /// The last request to `history` failed (reported once in a row).
+    history_failing: bool,
     /// The palette's command history in the same database (PICK2-R1):
     /// `None` keeps it in this process (tests); the app installs the one
     /// both shells use (`ui::run`).
     pub command_history: Option<crate::model::history::CommandAccess>,
     /// Command runs not yet in `command_history`; they go in one flush,
-    /// after the one out (`command_busy`), and stay here if it fails.
+    /// after the one out, and stay here if it fails.
     command_pending: Vec<crate::model::history::CommandRecord>,
-    command_busy: bool,
+    /// A flush or a fresh read of `command_history` is wanted.
+    command_due: bool,
     /// Bumped when a reply changed `store.command_frecency`: an open
     /// palette ranks again.
     pub command_history_revision: u64,
@@ -280,31 +290,9 @@ pub struct AppState {
     /// by every window; each window is one history client
     /// (`ui::mutations::session`).
     pub mutations: Arc<crate::model::mutations::Mutations>,
-    /// Window id -> its workspace, for toasts that must reach it whatever
-    /// has focus (`ui::mutations::toast`).
-    pub(crate) workspaces:
-        std::collections::HashMap<u64, gpui_kit::WeakEntity<crate::ui::workspace::WorkspaceView>>,
-    /// Live explorer window ids in creation order, for deterministic session
-    /// persistence (`RM-30`).
-    pub(crate) window_order: Vec<u64>,
-    /// Explorer windows in the order they were last focused, most recent
-    /// last: a handed-over `--new-tab` launch goes to the last one
-    /// (`FocusHistory`, #1478).
-    pub(crate) focus_history: Vec<u64>,
-    /// Live window registry (`A:182`, #2007): both explorer windows and
-    /// non-explorer windows (e.g. pickers) for drop hit-testing and transfer
-    /// admission.
-    pub(crate) windows: std::collections::HashMap<u64, WindowEntry>,
-    /// Latest persisted-shape snapshot of each live explorer window, updated
-    /// on tab/pane/navigation changes without re-entering entity borrows.
-    pub(crate) live_sessions:
-        std::collections::HashMap<u64, crate::domain::window_session::SavedWindow>,
-    /// Windows whose close snapshot was already pushed to `closed_tabs` (e.g.
-    /// via Ctrl+W on the last tab), so `on_window_closed` does not duplicate it.
-    pub(crate) close_recorded: std::collections::HashSet<u64>,
-    /// Windows closing because their last tab transferred elsewhere; their
-    /// tab still lives, so it must not enter `closed_tabs`.
-    pub(crate) close_by_transfer: std::collections::HashSet<u64>,
+    /// Every open window, explorer or not (e.g. pickers), oldest first
+    /// (`A:182`, #2007).
+    pub(crate) windows: Vec<WindowEntry>,
     /// App-wide shared LIFO stack of recently closed tabs and windows
     /// (`closed-tabs.ts`, A:122, `d9c8e661a`, RM-29).
     pub closed_tabs: crate::domain::window_session::ClosedTabStack,
@@ -412,8 +400,8 @@ pub struct AppState {
     pub themes_dir: Option<PathBuf>,
     /// Bumped when the theme catalog changes, so windows redraw with it.
     pub themes_revision: u64,
-    /// The newest user-theme read; an older one landing late is dropped.
-    themes_generation: u64,
+    /// The newest user-theme read; it replaces an older one still running.
+    themes_reload: Option<Task<()>>,
     /// The layout themes: the built-ins and the user's
     /// (`<config>/layouts/*.css`, `domain::layout`).
     pub layouts: crate::domain::layout::LayoutCatalog,
@@ -421,7 +409,7 @@ pub struct AppState {
     pub layouts_dir: Option<PathBuf>,
     /// Bumped when the layout catalog changes.
     pub layouts_revision: u64,
-    layouts_generation: u64,
+    layouts_reload: Option<Task<()>>,
     /// The native window material offered on this platform (macOS vibrancy,
     /// Windows 11 acrylic/Mica, `None` on Linux). Overridable in tests.
     pub platform_material: Option<explorer_platform::translucency::Material>,
@@ -490,14 +478,45 @@ pub struct AppState {
     pub(crate) clock_base: std::cell::Cell<Option<(u64, std::time::Instant)>>,
 }
 
-/// Entry in the live window registry (`A:182`, #2007), keyed by window id.
-/// Tracks both explorer windows and non-explorer windows (e.g. pickers) so
-/// tab drop hit-testing and transfer admission use live registry state.
+/// An open window (`A:182`, #2007): what the session, tab drops, launches
+/// and toasts know of it. Gone once the window closed.
 pub struct WindowEntry {
+    pub id: u64,
     pub handle: gpui_kit::AnyWindowHandle,
     pub visible: bool,
     pub accepts_transfers: bool,
-    pub closing: bool,
+    life: WindowLife,
+    /// Its workspace, for toasts that must reach it whatever has focus
+    /// (`ui::mutations::toast`).
+    workspace: Option<gpui_kit::WeakEntity<crate::ui::workspace::WorkspaceView>>,
+    /// The latest persisted-shape snapshot of an explorer window, updated on
+    /// tab/pane/navigation changes without re-entering entity borrows. A
+    /// file picker has none: it is no part of the session (`RM-30`).
+    session: Option<crate::domain::window_session::SavedWindow>,
+    /// Its place in the order windows were last focused, 0 for never: a
+    /// handed-over `--new-tab` launch goes to the highest (`FocusHistory`,
+    /// #1478).
+    pub(crate) focused: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WindowLife {
+    Open,
+    Closing,
+    /// Closing, and not to be put on the closed-window stack: its last tab
+    /// is there already (Ctrl+W), or lives on in another window.
+    ClosingRecorded,
+}
+
+impl WindowEntry {
+    pub fn closing(&self) -> bool {
+        self.life != WindowLife::Open
+    }
+
+    /// Whether this is an explorer window rather than a picker.
+    pub fn is_explorer(&self) -> bool {
+        self.session.is_some()
+    }
 }
 
 /// A recovery storage folder of this process's own, under the temp
@@ -543,19 +562,15 @@ impl Drop for PrivateStorage {
     }
 }
 
-/// The state of [`AppState::update_settings_soon`]'s background write.
-#[derive(Debug, Default)]
-struct SoonWrite {
-    /// A write is deferred to the end of this effect cycle.
-    scheduled: bool,
-    /// A write is running off the UI thread.
-    in_flight: bool,
-    /// Settings changed while it ran: write again when it lands.
-    again: bool,
-    /// Failed saves since the last one that landed: the retry's backoff.
-    failures: u32,
-    /// A retry of a failed save is waiting for its backoff.
-    retry_scheduled: bool,
+/// A line of background work that runs one piece at a time
+/// ([`AppState::run_lane`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Lane {
+    Settings,
+    Store,
+    History,
+    Commands,
+    Prune,
 }
 
 /// First retry of a failed settings save (`config-merge-sync.ts`'s
@@ -688,27 +703,8 @@ impl AppState {
                 }
             }
         }
-        let (mut folder_views, mut manual_hidden) = Default::default();
-        sync_keyed(
-            config_dir
-                .as_ref()
-                .map(|d| d.join(FOLDER_VIEWS_FILE))
-                .as_deref(),
-            &mut folder_views,
-            &mut BTreeSet::new(),
-            None,
-        )
-        .ok();
-        sync_keyed(
-            config_dir
-                .as_ref()
-                .map(|d| d.join(MANUAL_HIDDEN_FILE))
-                .as_deref(),
-            &mut manual_hidden,
-            &mut BTreeSet::new(),
-            None,
-        )
-        .ok();
+        let folder_views = load_keyed(config_dir.as_deref(), FOLDER_VIEWS_FILE);
+        let manual_hidden = load_keyed(config_dir.as_deref(), MANUAL_HIDDEN_FILE);
         let layouts_dir = themes_dir
             .as_ref()
             .and_then(|d| d.parent())
@@ -733,7 +729,9 @@ impl AppState {
             settings,
             settings_file,
             settings_generation: 0,
-            settings_write: SoonWrite::default(),
+            settings_due: false,
+            settings_failures: 0,
+            settings_retrying: false,
             settings_error: None,
             store,
             store_path: saved_to,
@@ -763,12 +761,14 @@ impl AppState {
             status_scans: Arc::default(),
             git_commit_files: Default::default(),
             listing_latency: std::time::Duration::ZERO,
-            prune: Coalesce::default(),
+            busy_lanes: Default::default(),
+            prune: None,
             history: None,
-            history_link: Default::default(),
+            history_queue: Default::default(),
+            history_failing: false,
             command_history: None,
             command_pending: Vec::new(),
-            command_busy: false,
+            command_due: false,
             command_history_revision: 0,
             blocking: BlockingPool::Platform,
             svg: Arc::default(),
@@ -808,13 +808,7 @@ impl AppState {
             log_dir: None,
             slow_loads: Vec::new(),
             attached_crash: None,
-            workspaces: Default::default(),
-            window_order: Vec::new(),
-            focus_history: Vec::new(),
-            windows: Default::default(),
-            live_sessions: Default::default(),
-            close_recorded: Default::default(),
-            close_by_transfer: Default::default(),
+            windows: Vec::new(),
             closed_tabs,
             platform_work: Default::default(),
             platform_prompts: Default::default(),
@@ -839,11 +833,11 @@ impl AppState {
             themes: Default::default(),
             themes_dir,
             themes_revision: 0,
-            themes_generation: 0,
+            themes_reload: None,
             layouts: Default::default(),
             layouts_dir,
             layouts_revision: 0,
-            layouts_generation: 0,
+            layouts_reload: None,
             platform_material: crate::ui::translucency::shell_material(),
             window_os: crate::domain::titlebar::WindowOs::current(),
             reduced_transparency: false,
@@ -902,76 +896,57 @@ impl AppState {
     /// 512 KiB, FIFOs and anything unreadable.
     pub fn load_user_themes_now(&mut self) {
         if let Some(dir) = &self.themes_dir {
-            let files = read_user_themes(dir);
-            self.themes = crate::domain::theme::ThemeCatalog::new(&files);
+            self.themes = crate::domain::theme::ThemeCatalog::new(&read_user_styles(dir));
         }
     }
 
-    /// A user theme file changed: re-reads the folder off the UI thread.
-    /// Reads overlap freely; only the newest one's result is adopted, so a
-    /// slow read can never replace a newer catalog.
+    /// A user theme file changed: re-reads and parses the folder off the UI
+    /// thread. A newer read replaces one still running, so a slow read can
+    /// never replace a newer catalog.
     pub fn reload_user_themes(cx: &mut App) {
         let Some(dir) = AppState::get(cx).themes_dir.clone() else {
             return;
         };
-        let state = cx.global_mut::<AppState>();
-        state.themes_generation += 1;
-        let generation = state.themes_generation;
-        // Reading and parsing both stay off the UI thread.
-        let read = AppState::spawn_blocking(cx, move || {
-            crate::domain::theme::ThemeCatalog::new(&read_user_themes(&dir))
-        });
-        cx.spawn(async move |cx| {
-            let catalog = read.await;
-            cx.update(|cx| {
-                if AppState::get(cx).themes_generation != generation {
-                    return;
-                }
+        let read = Self::off_thread(
+            cx,
+            move || crate::domain::theme::ThemeCatalog::new(&read_user_styles(&dir)),
+            |cx, catalog| {
                 let state = cx.global_mut::<AppState>();
                 if state.themes != catalog {
                     state.themes = catalog;
                     state.themes_revision += 1;
                 }
-            })
-        })
-        .detach();
+            },
+        );
+        cx.global_mut::<AppState>().themes_reload = Some(read);
     }
 
     /// Reads the user layouts before the first window draws, so a user
     /// layout paints on the first frame.
     pub fn load_user_layouts_now(&mut self) {
         if let Some(dir) = &self.layouts_dir {
-            self.layouts = crate::domain::layout::LayoutCatalog::new(&read_user_layouts(dir));
+            self.layouts = crate::domain::layout::LayoutCatalog::new(&read_user_styles(dir));
         }
     }
 
-    /// A user layout file changed: re-reads the folder off the UI thread;
-    /// only the newest read is adopted (as [`Self::reload_user_themes`]).
+    /// A user layout file changed (as [`Self::reload_user_themes`]).
     pub fn reload_user_layouts(cx: &mut App) {
         let Some(dir) = AppState::get(cx).layouts_dir.clone() else {
             return;
         };
-        let state = cx.global_mut::<AppState>();
-        state.layouts_generation += 1;
-        let generation = state.layouts_generation;
-        let read = AppState::spawn_blocking(cx, move || {
-            crate::domain::layout::LayoutCatalog::new(&read_user_layouts(&dir))
-        });
-        cx.spawn(async move |cx| {
-            let catalog = read.await;
-            cx.update(|cx| {
-                if AppState::get(cx).layouts_generation != generation {
-                    return;
-                }
+        let read = Self::off_thread(
+            cx,
+            move || crate::domain::layout::LayoutCatalog::new(&read_user_styles(&dir)),
+            |cx, catalog| {
                 let state = cx.global_mut::<AppState>();
                 if state.layouts != catalog {
                     state.layouts = catalog;
                     state.layouts_revision += 1;
                     cx.refresh_windows();
                 }
-            })
-        })
-        .detach();
+            },
+        );
+        cx.global_mut::<AppState>().layouts_reload = Some(read);
     }
 
     /// The app's file mutations: the Tauri app's recovery storage (so an
@@ -1038,6 +1013,66 @@ impl AppState {
         })
     }
 
+    /// [`AppState::spawn_blocking`], then `landed` with its result on the UI
+    /// thread, unless the task was dropped first.
+    fn off_thread<R: Send + 'static>(
+        cx: &App,
+        work: impl FnOnce() -> R + Send + 'static,
+        landed: impl FnOnce(&mut App, R) + 'static,
+    ) -> Task<()> {
+        let work = Self::spawn_blocking(cx, work);
+        cx.spawn(async move |cx| {
+            let result = work.await;
+            cx.update(|cx| landed(cx, result));
+        })
+    }
+
+    /// Runs `lane`'s work, one piece at a time, until it has none left;
+    /// nothing when it is running already. A piece can block for as long as
+    /// a hung mount does, so what is asked for during one waits for it and
+    /// goes together in the next.
+    fn run_lane(cx: &mut App, lane: Lane) {
+        if !cx.global_mut::<AppState>().busy_lanes.insert(lane) {
+            return;
+        }
+        let next = move |cx: &mut App| {
+            let work = match lane {
+                Lane::Settings => Self::next_settings_write(cx),
+                Lane::Store => Self::next_store_write(cx),
+                Lane::History => Self::next_history_request(cx),
+                Lane::Commands => Self::next_command_flush(cx),
+                Lane::Prune => Self::next_prune(cx),
+            };
+            if work.is_none() {
+                cx.global_mut::<AppState>().busy_lanes.remove(&lane);
+            }
+            work
+        };
+        // The first piece starts now, not once this update is over: a quit
+        // may follow it.
+        let Some(mut work) = next(cx) else {
+            return;
+        };
+        cx.spawn(async move |cx| loop {
+            work.await;
+            match cx.update(next) {
+                Some(more) => work = more,
+                None => break,
+            }
+        })
+        .detach();
+    }
+
+    /// Runs `f` after `delay`.
+    fn after(cx: &App, delay: std::time::Duration, f: impl FnOnce(&mut App) + 'static) {
+        let timer = cx.background_executor().timer(delay);
+        cx.spawn(async move |cx| {
+            timer.await;
+            cx.update(f);
+        })
+        .detach();
+    }
+
     /// Runs a watch registration ([`crate::model::watch::PendingWatch`])
     /// off the UI thread: its gate (a test's stalled registration), then
     /// its work on the blocking pool, since a registration `stat`s the
@@ -1079,35 +1114,24 @@ impl AppState {
         cx: &mut App,
         f: impl FnOnce(&mut crate::domain::manual_hidden::ManualHidden) -> bool,
     ) {
-        let path = AppState::get(cx).config_file(MANUAL_HIDDEN_FILE);
-        let state = cx.global_mut::<AppState>();
-        let mut next = (*state.manual_hidden).clone();
+        let mut next = (*AppState::get(cx).manual_hidden).clone();
         if f(&mut next) {
-            commit_keyed(
-                path.as_deref(),
-                &mut state.manual_hidden,
-                &mut state.manual_hidden_unsaved,
-                next,
-            );
-            cx.refresh_windows();
+            commit_keyed(cx, MANUAL_HIDDEN_FILE, Self::manual_hidden_slot, next);
         }
+    }
+
+    fn manual_hidden_slot(&mut self) -> KeyedSlot<'_, crate::domain::manual_hidden::ManualHidden> {
+        (&mut self.manual_hidden, &mut self.manual_hidden_unsaved)
+    }
+
+    fn folder_views_slot(&mut self) -> KeyedSlot<'_, crate::domain::folder_views::FolderViews> {
+        (&mut self.folder_views, &mut self.folder_views_unsaved)
     }
 
     /// Adopts another writer's `manual-hidden.json` (the WebView's
     /// `manualHiddenStore.reloadFromDisk`).
     pub fn reload_manual_hidden(cx: &mut App) {
-        let path = AppState::get(cx).config_file(MANUAL_HIDDEN_FILE);
-        let state = cx.global_mut::<AppState>();
-        if sync_keyed(
-            path.as_deref(),
-            &mut state.manual_hidden,
-            &mut state.manual_hidden_unsaved,
-            None,
-        )
-        .unwrap_or(false)
-        {
-            cx.refresh_windows();
-        }
+        reload_keyed(cx, MANUAL_HIDDEN_FILE, Self::manual_hidden_slot);
     }
 
     /// `name` in the config folder, beside `settings.json`; `None` keeps
@@ -1123,34 +1147,15 @@ impl AppState {
         folder: &str,
         size: crate::domain::thumbnails::ThumbnailSize,
     ) {
-        let path = AppState::get(cx).config_file(FOLDER_VIEWS_FILE);
-        let state = cx.global_mut::<AppState>();
-        let mut next = (*state.folder_views).clone();
+        let mut next = (*AppState::get(cx).folder_views).clone();
         next.set_tile_size(folder, size);
-        commit_keyed(
-            path.as_deref(),
-            &mut state.folder_views,
-            &mut state.folder_views_unsaved,
-            next,
-        );
-        cx.refresh_windows();
+        commit_keyed(cx, FOLDER_VIEWS_FILE, Self::folder_views_slot, next);
     }
 
     /// Adopts another writer's `folder-views.json` (the WebView's
     /// `folderViewsStore.reloadFromDisk`).
     pub fn reload_folder_views(cx: &mut App) {
-        let path = AppState::get(cx).config_file(FOLDER_VIEWS_FILE);
-        let state = cx.global_mut::<AppState>();
-        if sync_keyed(
-            path.as_deref(),
-            &mut state.folder_views,
-            &mut state.folder_views_unsaved,
-            None,
-        )
-        .unwrap_or(false)
-        {
-            cx.refresh_windows();
-        }
+        reload_keyed(cx, FOLDER_VIEWS_FILE, Self::folder_views_slot);
     }
 
     /// Mutates and persists the store.
@@ -1176,68 +1181,55 @@ impl AppState {
     }
 
     fn save_store_now(&mut self) {
-        let Some(path) = self.store_path.clone() else {
-            return;
-        };
+        if let Some(write) = self.store_write() {
+            write().ok();
+        }
+    }
+
+    /// The write of the store as it is now, for any thread; `None` when it
+    /// is kept in memory. It carries every change so far, and a newer one
+    /// written before it runs (any [`AppState::update_store`], or quitting)
+    /// is never overwritten by it.
+    fn store_write(&mut self) -> Option<impl FnOnce() -> std::io::Result<()> + Send> {
+        let path = self.store_path.clone()?;
         self.session_dirty = false;
         self.store_generation += 1;
-        let written = self.store.to_bytes().and_then(|bytes| {
-            self.store_writer
-                .write(&path, &bytes, self.store_generation)
-        });
-        if let Err(e) = written {
-            eprintln!("explorer-gpui: failed to save state: {e}");
-        }
+        let (writer, generation) = (self.store_writer.clone(), self.store_generation);
+        let bytes = self.store.to_bytes();
+        Some(move || {
+            bytes
+                .and_then(|bytes| writer.write(&path, &bytes, generation))
+                .inspect_err(|e| eprintln!("explorer-gpui: failed to save state: {e}"))
+        })
     }
 
     /// Writes the session changes recorded during this effect cycle off the
     /// UI thread, once: navigation and tab switches record the session
-    /// often, and a whole-file write each time stalled the UI thread. The
-    /// snapshot is taken here, so a newer one written meanwhile (any
-    /// [`AppState::update_store`], or quitting) is never overwritten by it.
+    /// often, and a whole-file write each time stalled the UI thread.
     fn schedule_session_write(cx: &mut App) {
+        cx.global_mut::<AppState>().session_dirty = true;
+        cx.defer(|cx| Self::run_lane(cx, Lane::Store));
+    }
+
+    fn next_store_write(cx: &mut App) -> Option<Task<()>> {
         let state = cx.global_mut::<AppState>();
-        if state.session_dirty || state.store_path.is_none() {
-            state.session_dirty = true;
-            return;
+        if !state.session_dirty {
+            return None; // a synchronous save already carried it
         }
-        state.session_dirty = true;
-        cx.defer(|cx| {
-            let state = cx.global_mut::<AppState>();
-            if !std::mem::take(&mut state.session_dirty) {
-                return; // a synchronous save already carried it
-            }
-            let Some(path) = state.store_path.clone() else {
+        let write = state.store_write()?;
+        let generation = state.store_generation;
+        Some(Self::off_thread(cx, write, move |cx, written| {
+            if written.is_ok() {
                 return;
-            };
-            let bytes = match state.store.to_bytes() {
-                Ok(bytes) => bytes,
-                Err(e) => {
-                    eprintln!("explorer-gpui: failed to save state: {e}");
-                    return;
+            }
+            // Tried again with the latest snapshot, unless a newer write has
+            // started since: it carries this change (W-R5).
+            Self::after(cx, SESSION_WRITE_RETRY, move |cx| {
+                if AppState::get(cx).store_generation == generation {
+                    Self::schedule_session_write(cx);
                 }
-            };
-            state.store_generation += 1;
-            let generation = state.store_generation;
-            let writer = state.store_writer.clone();
-            let write =
-                AppState::spawn_blocking(cx, move || writer.write(&path, &bytes, generation));
-            cx.spawn(async move |cx| {
-                let Err(e) = write.await else {
-                    return;
-                };
-                eprintln!("explorer-gpui: failed to save state: {e}");
-                // Tried again with the latest snapshot, unless a newer write
-                // has started since: it carries this change (W-R5).
-                cx.background_executor().timer(SESSION_WRITE_RETRY).await;
-                cx.update(|cx| {
-                    if cx.global::<AppState>().store_generation == generation {
-                        Self::schedule_session_write(cx);
-                    }
-                });
-            })
-            .detach();
-        });
+            });
+        }))
     }
 
     /// The app is quitting (an `on_app_quit` observer, which runs before
@@ -1303,61 +1295,96 @@ impl AppState {
         cx: &mut App,
     ) {
         let state = cx.global_mut::<AppState>();
-        if state.quitting || !state.windows.contains_key(&client) {
+        if state.quitting {
             return;
         }
-        if !state.window_order.contains(&client) {
-            state.window_order.push(client);
-        }
-        state.live_sessions.insert(client, snapshot);
-        let session: Vec<_> = state
-            .window_order
-            .iter()
-            .filter_map(|id| state.live_sessions.get(id).cloned())
-            .collect();
-        if !session.is_empty() && state.store.session != session {
+        let Some(entry) = state.window_mut(client) else {
+            return;
+        };
+        entry.session = Some(snapshot);
+        let session = state.live_session();
+        if state.store.session != session {
             state.store.session = session;
             AppState::schedule_session_write(cx);
         }
+    }
+
+    /// The open explorer windows, oldest first, as the session keeps them.
+    fn live_session(&self) -> Vec<crate::domain::window_session::SavedWindow> {
+        self.windows
+            .iter()
+            .filter_map(|w| w.session.clone())
+            .collect()
     }
 
     /// Whether an explorer window other than `client` is open and not
     /// closing: when none is, `client` closing ends the app, and the next
     /// launch restores it from the session rather than the closed stack.
     pub fn other_windows_open(client: u64, cx: &App) -> bool {
-        let state = Self::get(cx);
-        state
-            .window_order
+        Self::get(cx)
+            .windows
             .iter()
-            .any(|&id| id != client && state.windows.get(&id).is_some_and(|e| !e.closing))
+            .any(|w| w.id != client && w.is_explorer() && !w.closing())
     }
 
     /// Whether `client` is currently registered in the live window registry.
     pub fn has_window(client: u64, cx: &App) -> bool {
-        Self::get(cx).windows.contains_key(&client)
+        Self::get(cx).window(client).is_some()
+    }
+
+    pub(crate) fn window(&self, client: u64) -> Option<&WindowEntry> {
+        self.windows.iter().find(|w| w.id == client)
+    }
+
+    fn window_mut(&mut self, client: u64) -> Option<&mut WindowEntry> {
+        self.windows.iter_mut().find(|w| w.id == client)
+    }
+
+    /// The workspace of window `client`, a picker's included.
+    pub(crate) fn workspace(
+        &self,
+        client: u64,
+    ) -> Option<gpui_kit::WeakEntity<crate::ui::workspace::WorkspaceView>> {
+        self.window(client)?.workspace.clone()
     }
 
     /// `client` gained focus (`FocusHistory::record`).
     pub fn window_focused(client: u64, cx: &mut App) {
-        let history = &mut cx.global_mut::<AppState>().focus_history;
-        history.retain(|&id| id != client);
-        history.push(client);
-        if history.len() > 64 {
-            history.remove(0);
+        let state = cx.global_mut::<AppState>();
+        let last = state.windows.iter().map(|w| w.focused).max().unwrap_or(0);
+        if let Some(entry) = state.window_mut(client) {
+            entry.focused = last + 1;
         }
     }
 
-    /// Registers a live explorer window in the process window registry (`A:182`, #2007).
-    pub fn register_window(client: u64, handle: gpui_kit::AnyWindowHandle, cx: &mut App) {
-        cx.global_mut::<AppState>().windows.insert(
-            client,
-            WindowEntry {
-                handle,
-                visible: true,
-                accepts_transfers: true,
-                closing: false,
-            },
-        );
+    /// Registers a live window showing `workspace` (`A:182`, #2007).
+    pub fn register_window(
+        client: u64,
+        handle: gpui_kit::AnyWindowHandle,
+        workspace: gpui_kit::WeakEntity<crate::ui::workspace::WorkspaceView>,
+        cx: &mut App,
+    ) {
+        Self::add_window(client, handle, Some(workspace), cx);
+    }
+
+    fn add_window(
+        client: u64,
+        handle: gpui_kit::AnyWindowHandle,
+        workspace: Option<gpui_kit::WeakEntity<crate::ui::workspace::WorkspaceView>>,
+        cx: &mut App,
+    ) {
+        let windows = &mut cx.global_mut::<AppState>().windows;
+        windows.retain(|w| w.id != client);
+        windows.push(WindowEntry {
+            id: client,
+            handle,
+            visible: true,
+            accepts_transfers: true,
+            life: WindowLife::Open,
+            workspace,
+            session: None,
+            focused: 0,
+        });
     }
 
     /// Registers a non-explorer window (such as a picker or unready native
@@ -1369,15 +1396,10 @@ impl AppState {
         visible: bool,
         cx: &mut App,
     ) {
-        cx.global_mut::<AppState>().windows.insert(
-            client,
-            WindowEntry {
-                handle,
-                visible,
-                accepts_transfers: false,
-                closing: false,
-            },
-        );
+        if !Self::has_window(client, cx) {
+            Self::add_window(client, handle, None, cx);
+        }
+        Self::set_window_transfer_state(client, visible, false, cx);
     }
 
     /// Updates a registered window's visibility and transfer readiness (for
@@ -1388,7 +1410,7 @@ impl AppState {
         accepts_transfers: bool,
         cx: &mut App,
     ) {
-        if let Some(entry) = cx.global_mut::<AppState>().windows.get_mut(&client) {
+        if let Some(entry) = cx.global_mut::<AppState>().window_mut(client) {
             entry.visible = visible;
             entry.accepts_transfers = accepts_transfers;
         }
@@ -1397,9 +1419,21 @@ impl AppState {
     /// Marks a window as closing before `window.remove_window()` finishes
     /// asynchronously, fencing out any in-flight tab transfer admission.
     pub fn mark_window_closing(client: u64, cx: &mut App) {
-        if let Some(entry) = cx.global_mut::<AppState>().windows.get_mut(&client) {
-            entry.closing = true;
+        if let Some(entry) = cx.global_mut::<AppState>().window_mut(client) {
+            if !entry.closing() {
+                entry.life = WindowLife::Closing;
+            }
             entry.accepts_transfers = false;
+        }
+    }
+
+    /// [`AppState::mark_window_closing`] for a window whose last tab is on
+    /// the closed-tab stack already, or moved to another window: closing it
+    /// puts nothing there.
+    pub fn mark_window_closing_recorded(client: u64, cx: &mut App) {
+        Self::mark_window_closing(client, cx);
+        if let Some(entry) = cx.global_mut::<AppState>().window_mut(client) {
+            entry.life = WindowLife::ClosingRecorded;
         }
     }
 
@@ -1408,8 +1442,8 @@ impl AppState {
         Self::get(cx)
             .windows
             .iter()
-            .find(|(_, entry)| entry.handle == handle)
-            .map(|(client, _)| *client)
+            .find(|w| w.handle == handle)
+            .map(|w| w.id)
     }
 
     /// Returns the window a tab dragged out of `current` lands in at screen
@@ -1431,19 +1465,14 @@ impl AppState {
         cx: &mut App,
     ) -> Option<u64> {
         let candidates: Vec<(u64, gpui_kit::AnyWindowHandle, bool)> = {
-            let state = AppState::get(cx);
-            let mut order: Vec<u64> = state.window_order.iter().copied().rev().collect();
-            for &id in state.windows.keys() {
-                if !order.contains(&id) {
-                    order.push(id);
-                }
-            }
-            order
-                .into_iter()
-                .filter_map(|id| {
-                    let e = state.windows.get(&id)?;
-                    (!e.closing).then_some((id, e.handle, e.visible))
-                })
+            let open = || {
+                let windows = AppState::get(cx).windows.iter().rev();
+                windows.filter(|w| !w.closing())
+            };
+            open()
+                .filter(|w| w.is_explorer())
+                .chain(open().filter(|w| !w.is_explorer()))
+                .map(|w| (w.id, w.handle, w.visible))
                 .collect()
         };
         let mut rects = Vec::with_capacity(candidates.len());
@@ -1482,54 +1511,41 @@ impl AppState {
         if !cx.has_global::<AppState>() {
             return;
         }
-        let (snapshot, should_record, remaining_session) = {
-            let state = cx.global_mut::<AppState>();
-            state.windows.remove(&client);
-            let recorded = state.close_recorded.remove(&client);
-            let transferred = state.close_by_transfer.remove(&client);
-            state.window_order.retain(|&id| id != client);
-            state.focus_history.retain(|&id| id != client);
-            let snapshot = state.live_sessions.remove(&client);
-            if state.quitting {
-                return;
-            }
-            let remaining: Vec<_> = state
-                .window_order
-                .iter()
-                .filter_map(|id| state.live_sessions.get(id).cloned())
-                .collect();
-            let last = remaining.is_empty();
-            (snapshot, !recorded && !transferred && !last, remaining)
+        let state = cx.global_mut::<AppState>();
+        let Some(at) = state.windows.iter().position(|w| w.id == client) else {
+            return;
         };
-        if should_record {
-            if let Some(win) = snapshot {
-                if let Some(active_tab) = win
-                    .tabs
-                    .get(win.active_tab)
-                    .or_else(|| win.tabs.first())
-                    .cloned()
-                {
-                    let window_tabs = (win.tabs.len() > 1).then_some(win.clone());
-                    let seq = AppState::next_close_seq(cx);
-                    AppState::push_closed_tab(
-                        crate::domain::window_session::ClosedTabRecord {
-                            tab: active_tab,
-                            closed_at: win.active_tab,
-                            from_closed_window: true,
-                            window_tabs,
-                            closed_seq: seq,
-                        },
-                        Vec::new(),
-                        cx,
-                    );
-                }
+        let closed = state.windows.remove(at);
+        let remaining = state.live_session();
+        // Closing the last window keeps its snapshot for the next launch.
+        if state.quitting || remaining.is_empty() {
+            return;
+        }
+        if let Some(win) = closed
+            .session
+            .filter(|_| closed.life != WindowLife::ClosingRecorded)
+        {
+            if let Some(active_tab) = win
+                .tabs
+                .get(win.active_tab)
+                .or_else(|| win.tabs.first())
+                .cloned()
+            {
+                let seq = AppState::next_close_seq(cx);
+                AppState::push_closed_tab(
+                    crate::domain::window_session::ClosedTabRecord {
+                        tab: active_tab,
+                        closed_at: win.active_tab,
+                        from_closed_window: true,
+                        window_tabs: (win.tabs.len() > 1).then_some(win),
+                        closed_seq: seq,
+                    },
+                    Vec::new(),
+                    cx,
+                );
             }
         }
-        // Only overwrite persisted session while other windows remain open:
-        // closing the last window keeps its snapshot for next launch.
-        if !remaining_session.is_empty() {
-            AppState::update_store(cx, |s| s.session = remaining_session);
-        }
+        AppState::update_store(cx, |s| s.session = remaining);
     }
 
     /// No draft write is running or waiting (tests).
@@ -1589,16 +1605,9 @@ impl AppState {
     /// Mutates the settings and persists the change to `settings.json`.
     /// Window views observe `AppState` and apply what changed.
     pub fn update_settings(cx: &mut App, f: impl FnOnce(&mut Settings)) {
-        let state = cx.global_mut::<AppState>();
-        let mut next = state.settings.clone();
-        f(&mut next);
-        next.sanitize();
-        if next == state.settings {
-            return;
+        if Self::change_settings(cx, f) {
+            Self::save_settings(cx);
         }
-        state.settings = next;
-        state.settings_generation += 1;
-        Self::save_settings(cx);
     }
 
     /// As [`AppState::update_settings`] for a change made many times a
@@ -1606,52 +1615,43 @@ impl AppState {
     /// at most one write at a time, with the newest settings (the WebView's
     /// `writeConfigQueued`, latest wins).
     pub fn update_settings_soon(cx: &mut App, f: impl FnOnce(&mut Settings)) {
+        if Self::change_settings(cx, f) {
+            cx.global_mut::<AppState>().settings_due = true;
+            cx.defer(|cx| Self::run_lane(cx, Lane::Settings));
+        }
+    }
+
+    /// Changes the live settings; whether that changed anything.
+    fn change_settings(cx: &mut App, f: impl FnOnce(&mut Settings)) -> bool {
         let state = cx.global_mut::<AppState>();
         let mut next = state.settings.clone();
         f(&mut next);
         next.sanitize();
         if next == state.settings {
-            return;
+            return false;
         }
         state.settings = next;
         state.settings_generation += 1;
-        if std::mem::replace(&mut state.settings_write.scheduled, true) {
-            return;
-        }
-        cx.defer(Self::write_settings_soon);
+        true
     }
 
-    /// Starts the background write [`AppState::update_settings_soon`]
-    /// scheduled, or leaves it for the one in flight to start when it lands.
-    fn write_settings_soon(cx: &mut App) {
+    fn next_settings_write(cx: &mut App) -> Option<Task<()>> {
         let state = cx.global_mut::<AppState>();
-        state.settings_write.scheduled = false;
-        if state.settings_write.in_flight {
-            state.settings_write.again = true;
-            return;
+        if !std::mem::take(&mut state.settings_due) {
+            return None;
         }
-        let Some(file) = state.settings_file.clone() else {
-            return;
-        };
-        state.settings_write.in_flight = true;
+        let file = state.settings_file.clone()?;
         let (settings, generation) = (state.settings.clone(), state.settings_generation);
-        let write = AppState::spawn_blocking(cx, move || file.save(&settings, generation));
-        cx.spawn(async move |cx| {
-            let result = write.await;
-            cx.update(|cx| {
-                let state = cx.global_mut::<AppState>();
-                state.settings_write.in_flight = false;
-                let again = std::mem::take(&mut state.settings_write.again);
+        Some(Self::off_thread(
+            cx,
+            move || file.save(&settings, generation),
+            move |cx, result| {
                 // A newer change reports its own outcome.
-                if generation == state.settings_generation {
+                if generation == AppState::get(cx).settings_generation {
                     Self::settings_saved(cx, result);
                 }
-                if again {
-                    Self::write_settings_soon(cx);
-                }
-            })
-        })
-        .detach();
+            },
+        ))
     }
 
     /// Reset All Settings (`settingsStore.reset()`): the file ends as the
@@ -1702,7 +1702,7 @@ impl AppState {
         match result {
             Ok(()) => {
                 state.settings_error = None;
-                state.settings_write.failures = 0;
+                state.settings_failures = 0;
             }
             Err(e) => {
                 eprintln!("explorer-gpui: settings not saved: {e}");
@@ -1716,27 +1716,20 @@ impl AppState {
     /// is running or the app is quitting.
     fn schedule_settings_retry(cx: &mut App) {
         let state = cx.global_mut::<AppState>();
-        if state.quitting || std::mem::replace(&mut state.settings_write.retry_scheduled, true) {
+        if state.quitting || std::mem::replace(&mut state.settings_retrying, true) {
             return;
         }
-        let delay = settings_retry_delay(state.settings_write.failures);
-        state.settings_write.failures = state.settings_write.failures.saturating_add(1);
-        let executor = cx.background_executor().clone();
-        cx.spawn(async move |cx| {
-            executor.timer(delay).await;
-            cx.update(|cx| {
-                let state = cx.global_mut::<AppState>();
-                state.settings_write.retry_scheduled = false;
-                let pending = state
-                    .settings_file
-                    .as_ref()
-                    .is_some_and(|f| f.pending(&state.settings));
-                if pending && !std::mem::replace(&mut state.settings_write.scheduled, true) {
-                    Self::write_settings_soon(cx);
-                }
-            })
-        })
-        .detach();
+        let delay = settings_retry_delay(state.settings_failures);
+        state.settings_failures = state.settings_failures.saturating_add(1);
+        Self::after(cx, delay, |cx| {
+            let state = cx.global_mut::<AppState>();
+            state.settings_retrying = false;
+            state.settings_due |= state
+                .settings_file
+                .as_ref()
+                .is_some_and(|f| f.pending(&state.settings));
+            Self::run_lane(cx, Lane::Settings);
+        });
     }
 
     /// Re-reads `settings.json` after it changed on disk (the other shell or
@@ -1781,10 +1774,10 @@ impl AppState {
     pub fn pin_preview_panes(cx: &mut App, except: Option<u64>) {
         let shown = AppState::get(cx).settings.show_preview_pane;
         let windows: Vec<_> = AppState::get(cx)
-            .workspaces
+            .windows
             .iter()
-            .filter(|(id, _)| Some(**id) != except)
-            .filter_map(|(_, w)| w.upgrade())
+            .filter(|w| Some(w.id) != except)
+            .filter_map(|w| w.workspace.as_ref()?.upgrade())
             .collect();
         for window in windows {
             window.update(cx, |ws, cx| {
@@ -1871,30 +1864,28 @@ impl AppState {
     /// focus and after this shell removes or renames entries.
     ///
     /// A probe can block for as long as a hung mount does, so at most one
-    /// runs at a time; requests made meanwhile share one follow-up run
-    /// (`domain::coalesce`).
+    /// runs at a time; requests made meanwhile share one follow-up run.
     pub fn prune_history(cx: &mut App) -> impl std::future::Future<Output = bool> {
         let (tx, rx) = futures::channel::oneshot::channel();
-        Self::request_prune_with(cx, Some(tx));
+        cx.global_mut::<AppState>()
+            .prune
+            .get_or_insert_default()
+            .push(tx);
+        Self::run_lane(cx, Lane::Prune);
         async move { rx.await.unwrap_or(false) }
     }
 
     /// [`AppState::prune_history`] when nobody waits for the outcome.
     pub fn request_prune(cx: &mut App) {
-        Self::request_prune_with(cx, None);
+        drop(Self::prune_history(cx));
     }
 
-    fn request_prune_with(cx: &mut App, waiter: Option<futures::channel::oneshot::Sender<bool>>) {
-        if cx.global_mut::<AppState>().prune.request(waiter) {
-            Self::run_prune(cx);
-        }
-    }
-
-    fn run_prune(cx: &mut App) {
+    fn next_prune(cx: &mut App) -> Option<Task<()>> {
+        let waiters = cx.global_mut::<AppState>().prune.take()?;
         // The shared history first, as the WebView's Quick Open refreshes
         // it before pruning: what another shell recorded is probed too.
         let refreshed = Self::refresh_history(cx);
-        cx.spawn(async move |cx| {
+        Some(cx.spawn(async move |cx| {
             let refreshed = refreshed.await;
             let (seen, check) = cx.update(|cx| {
                 let store = &AppState::get(cx).store;
@@ -1913,24 +1904,15 @@ impl AppState {
                 (seen, probe)
             });
             let missing = check.await;
-            cx.update(|cx| {
-                let mut changed = refreshed;
-                if !missing.is_empty() {
-                    changed |= Self::update_history(
-                        cx,
-                        [crate::model::history::Op::Prune { missing, seen }],
-                    );
-                }
-                let (served, again) = cx.global_mut::<AppState>().prune.finish();
-                for waiter in served {
-                    waiter.send(changed).ok();
-                }
-                if again {
-                    Self::run_prune(cx);
-                }
-            });
-        })
-        .detach();
+            let mut changed = refreshed;
+            if !missing.is_empty() {
+                let prune = crate::model::history::Op::Prune { missing, seen };
+                changed |= cx.update(|cx| Self::update_history(cx, [prune]));
+            }
+            for waiter in waiters {
+                waiter.send(changed).ok();
+            }
+        }))
     }
 
     /// Changes the recent files and folder frecency (`model::history`): the
@@ -1950,7 +1932,7 @@ impl AppState {
             for mutation in crate::model::history::apply(&mut state.store, &op, now) {
                 made = true;
                 if shared {
-                    state.history_link.push(crate::model::history::Job {
+                    state.history_queue.push_back(crate::model::history::Job {
                         mutation: Some(mutation),
                         done: None,
                     });
@@ -1959,7 +1941,7 @@ impl AppState {
             }
         }
         if sent {
-            Self::run_history(cx);
+            Self::run_lane(cx, Lane::History);
         }
         made
     }
@@ -1971,60 +1953,58 @@ impl AppState {
         let (tx, rx) = futures::channel::oneshot::channel();
         let state = cx.global_mut::<AppState>();
         if state.history.is_some() {
-            state.history_link.push(crate::model::history::Job {
+            state.history_queue.push_back(crate::model::history::Job {
                 mutation: None,
                 done: Some(tx),
             });
-            Self::run_history(cx);
+            Self::run_lane(cx, Lane::History);
         } else {
             tx.send(false).ok();
         }
         async move { rx.await.unwrap_or(false) }
     }
 
-    /// Runs the next queued history request, unless one is running.
-    fn run_history(cx: &mut App) {
+    fn next_history_request(cx: &mut App) -> Option<Task<()>> {
         let state = cx.global_mut::<AppState>();
-        let Some(access) = state.history.clone() else {
-            return;
-        };
-        let Some(job) = state.history_link.take_next() else {
-            return;
-        };
-        let crate::model::history::Job { mutation, done } = job;
-        let task = Self::spawn_blocking(cx, move || access(mutation));
-        cx.spawn(async move |cx| {
-            let reply = task.await;
-            cx.update(|cx| Self::history_landed(cx, reply, done));
-        })
-        .detach();
+        let access = state.history.clone()?;
+        let crate::model::history::Job { mutation, done } = state.history_queue.pop_front()?;
+        Some(Self::off_thread(
+            cx,
+            move || access(mutation),
+            move |cx, reply| {
+                let changed = Self::history_landed(cx, reply);
+                if let Some(done) = done {
+                    done.send(changed).ok();
+                }
+            },
+        ))
     }
 
+    /// Shows a reply's snapshot, unless a later request is waiting: its
+    /// reply will be shown instead. Returns whether the view changed.
     fn history_landed(
         cx: &mut App,
         reply: Result<explorer_platform::shared_history::model::Snapshot, String>,
-        done: Option<futures::channel::oneshot::Sender<bool>>,
-    ) {
-        use crate::model::history::{Landed, Lists};
+    ) -> bool {
         let state = cx.global_mut::<AppState>();
-        let landed = state.history_link.landed(reply.is_ok());
-        let mut changed = false;
-        match (landed, reply) {
-            (Landed::Failed { report: true }, Err(e)) => {
-                log::warn!("shared history unavailable, recents stay in this session: {e}");
+        let was_failing = std::mem::replace(&mut state.history_failing, reply.is_err());
+        let changed = match reply {
+            Ok(snapshot) => {
+                state.history_queue.is_empty()
+                    && crate::model::history::Lists::from_snapshot(snapshot)
+                        .show_in(&mut state.store)
             }
-            (Landed::Show, Ok(snapshot)) => {
-                changed = Lists::from_snapshot(snapshot).show_in(&mut state.store);
+            Err(e) => {
+                if !was_failing {
+                    log::warn!("shared history unavailable, recents stay in this session: {e}");
+                }
+                false
             }
-            _ => {}
-        }
+        };
         if changed {
             cx.refresh_windows();
         }
-        if let Some(done) = done {
-            done.send(changed).ok();
-        }
-        Self::run_history(cx);
+        changed
     }
 
     /// The palette ran command `id` (its WebView id; `trackCommandUsage`):
@@ -2041,31 +2021,33 @@ impl AppState {
     }
 
     /// Reads the shared command history again, flushing every pending run in
-    /// the same request, unless one is out (its reply is as fresh). At startup
+    /// the same request, once the one out has landed. At startup
     /// and when the palette opens (another window or shell may have run
     /// commands), as the WebView's `refreshCommandHistory`. Until a flush
     /// has succeeded, each carries the store's legacy history for the
     /// one-time import.
     pub fn refresh_command_history(cx: &mut App) {
+        cx.global_mut::<AppState>().command_due = true;
+        Self::run_lane(cx, Lane::Commands);
+    }
+
+    fn next_command_flush(cx: &mut App) -> Option<Task<()>> {
         let state = cx.global_mut::<AppState>();
-        let Some(access) = state.command_history.clone() else {
-            return;
-        };
-        if std::mem::replace(&mut state.command_busy, true) {
-            return;
+        if !std::mem::take(&mut state.command_due) {
+            return None;
         }
+        let access = state.command_history.clone()?;
         let records = std::mem::take(&mut state.command_pending);
         let seed = state.store.legacy_command_history();
         let seeded = seed.is_some();
-        let task = Self::spawn_blocking(cx, move || {
-            let reply = access(seed, &records);
-            (records, reply)
-        });
-        cx.spawn(async move |cx| {
-            let (records, reply) = task.await;
-            cx.update(|cx| Self::command_history_landed(cx, records, reply, seeded));
-        })
-        .detach();
+        Some(Self::off_thread(
+            cx,
+            move || {
+                let reply = access(seed, &records);
+                (records, reply)
+            },
+            move |cx, (records, reply)| Self::command_history_landed(cx, records, reply, seeded),
+        ))
     }
 
     fn command_history_landed(
@@ -2075,7 +2057,6 @@ impl AppState {
         seeded: bool,
     ) {
         let state = cx.global_mut::<AppState>();
-        state.command_busy = false;
         let history = match reply {
             Ok(history) => history,
             // The runs that did not land go first in the next flush, which
@@ -2100,9 +2081,6 @@ impl AppState {
                     .remove(crate::model::store::LEGACY_COMMAND_HISTORY);
             });
         }
-        if !cx.global::<AppState>().command_pending.is_empty() {
-            Self::refresh_command_history(cx);
-        }
     }
 
     pub fn now_ms() -> i64 {
@@ -2113,21 +2091,14 @@ impl AppState {
     }
 }
 
-/// The user layouts in `dir`. The platform's theme listing applies the
-/// layouts folder's per-file rules too (512 KiB, regular UTF-8 files, a bad
-/// file skipped without hiding the others); a skipped layout then reads as
-/// missing, which falls back to Default as an invalid one does.
-fn read_user_layouts(dir: &Path) -> Vec<(String, String)> {
+/// The user stylesheets in `dir`: its themes, or its layouts, to which the
+/// platform's theme listing applies the same per-file rules (512 KiB,
+/// regular UTF-8 files, a bad file skipped without hiding the others). None
+/// when it cannot be listed; a skipped layout then reads as missing, which
+/// falls back to Default as an invalid one does.
+fn read_user_styles(dir: &Path) -> Vec<(String, String)> {
     explorer_platform::config::list_user_themes_in(dir).unwrap_or_else(|e| {
-        eprintln!("explorer-gpui: user layouts not read: {e}");
-        Vec::new()
-    })
-}
-
-/// The user themes in `dir` (none when it cannot be listed).
-fn read_user_themes(dir: &Path) -> Vec<(String, String)> {
-    explorer_platform::config::list_user_themes_in(dir).unwrap_or_else(|e| {
-        eprintln!("explorer-gpui: user themes not read: {e}");
+        eprintln!("explorer-gpui: {} not read: {e}", dir.display());
         Vec::new()
     })
 }
@@ -2141,19 +2112,48 @@ pub const MANUAL_HIDDEN_FILE: &str = "manual-hidden.json";
 /// How long a failed deferred session write waits before it is tried again.
 pub const SESSION_WRITE_RETRY: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// A per-folder document's live value and the folders of it no merge has
+/// written yet.
+type KeyedSlot<'a, T> = (&'a mut Arc<T>, &'a mut BTreeSet<String>);
+
+/// The per-folder document `name` in `dir` as this process starts.
+fn load_keyed<T: KeyedDocument + Default>(dir: Option<&Path>, name: &str) -> Arc<T> {
+    let mut live = Arc::default();
+    let path = dir.map(|d| d.join(name));
+    sync_keyed(path.as_deref(), &mut live, &mut BTreeSet::new(), None).ok();
+    live
+}
+
 /// Puts `next` live and merges the folders it changed, with any still
-/// unsaved, into `path` (`keyed-config-document.ts`'s `commit`, #2130).
+/// unsaved, into the file `name` (`keyed-config-document.ts`'s `commit`,
+/// #2130).
 fn commit_keyed<T: KeyedDocument>(
-    path: Option<&Path>,
-    live: &mut Arc<T>,
-    unsaved: &mut BTreeSet<String>,
+    cx: &mut App,
+    name: &str,
+    slot: fn(&mut AppState) -> KeyedSlot<'_, T>,
     next: T,
 ) {
+    let path = AppState::get(cx).config_file(name);
+    let (live, unsaved) = slot(cx.global_mut::<AppState>());
     if path.is_some() {
         unsaved.extend(shared_config::changed_keys(&live.object(), &next.object()));
     }
     *live = Arc::new(next);
-    let _ = sync_keyed(path, live, unsaved, None);
+    let _ = sync_keyed(path.as_deref(), live, unsaved, None);
+    cx.refresh_windows();
+}
+
+/// Adopts what another writer left in the file `name`.
+fn reload_keyed<T: KeyedDocument>(
+    cx: &mut App,
+    name: &str,
+    slot: fn(&mut AppState) -> KeyedSlot<'_, T>,
+) {
+    let path = AppState::get(cx).config_file(name);
+    let (live, unsaved) = slot(cx.global_mut::<AppState>());
+    if sync_keyed(path.as_deref(), live, unsaved, None).unwrap_or(false) {
+        cx.refresh_windows();
+    }
 }
 
 /// Merges this window's unsaved folders into the per-folder file at `path`

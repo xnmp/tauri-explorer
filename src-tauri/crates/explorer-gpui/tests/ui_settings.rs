@@ -1063,6 +1063,30 @@ fn a_refused_settings_save_is_retried_with_backoff(cx: &mut TestAppContext) {
     assert_eq!(cx.read(|cx| AppState::get(cx).settings_error.clone()), None);
 }
 
+/// A slider step's background write is retried like any other refused save,
+/// and carries the steps made while it waited.
+#[gpui_kit::test]
+fn a_refused_background_settings_write_is_retried(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let file = fx.config.join("settings.json");
+    fs::write(&file, "{oops").unwrap();
+    cx.update(|cx| AppState::update_settings_soon(cx, |s| s.background_opacity = 40.));
+    settle(cx, &fx);
+    assert!(cx.read(|cx| AppState::get(cx).settings_error.is_some()));
+    cx.update(|cx| AppState::update_settings_soon(cx, |s| s.background_opacity = 45.));
+    settle(cx, &fx);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "{oops");
+    fs::write(&file, r#"{"settingsVersion": 3, "theme": "dark"}"#).unwrap();
+    cx.executor().advance_clock(Duration::from_millis(1100));
+    settle(cx, &fx);
+    let on_disk = settings_file(&fx);
+    assert_eq!(
+        (&on_disk["backgroundOpacity"], &on_disk["theme"]),
+        (&Value::from(45), &Value::from("dark"))
+    );
+    assert_eq!(cx.read(|cx| AppState::get(cx).settings_error.clone()), None);
+}
+
 fn settings_file_or_empty(fx: &Fixture) -> serde_json::Map<String, Value> {
     fs::read(fx.config.join("settings.json"))
         .ok()

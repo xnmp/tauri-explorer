@@ -10,7 +10,6 @@ pub mod bg_animation;
 pub mod bookmark_drop;
 pub mod button_keys;
 pub mod clipboard;
-pub mod coalesce;
 pub mod commands;
 pub mod content_search;
 pub mod contributions;

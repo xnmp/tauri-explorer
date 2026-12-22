@@ -53,7 +53,6 @@ pub fn retire(client: ClientId, cx: &mut App) {
     }
     crate::ui::modal::retire(client, cx);
     let state = cx.global_mut::<AppState>();
-    state.workspaces.remove(&client);
     state.jobs.close_window(client);
     if let Some(owner) = state.sessions.remove(&client) {
         owner.retire();
@@ -261,7 +260,7 @@ pub fn run_history(direction: Direction, window: &mut Window, cx: &mut App) {
 /// Shows a toast in the window of history client `client`, whatever has
 /// focus there (a conflict prompt would swallow a dispatched action).
 pub fn toast(client: ClientId, kind: ToastKind, message: String, cx: &mut App) {
-    let workspace = AppState::get(cx).workspaces.get(&client).cloned();
+    let workspace = AppState::get(cx).workspace(client);
     if let Some(workspace) = workspace {
         workspace
             .update(cx, |ws, cx| ws.show_toast(kind, message, cx))

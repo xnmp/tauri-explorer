@@ -459,3 +459,84 @@ fn command_runs_survive_a_failed_flush(cx: &mut TestAppContext) {
         ]
     );
 }
+
+/// Changes made together reach the database one at a time, in the order
+/// they were made, and the reply to an earlier one, which lacks the later
+/// ones, is never shown over them.
+#[gpui_kit::test]
+fn changes_made_together_are_sent_in_order_and_an_older_reply_never_shows(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_, _, _| {});
+    let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (log, inner) = (sent.clone(), history::at(fx.db.clone()));
+    let names = ["one", "two", "three"];
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().history = Some(Arc::new(move |mutation| {
+            if let Some(Mutation::Recent { entry, .. }) = &mutation {
+                log.lock().unwrap().push(entry.name.clone());
+            }
+            inner(mutation)
+        }));
+        for name in names {
+            let visit = history::Op::Visit {
+                path: format!("/w/{name}"),
+                is_dir: false,
+            };
+            AppState::update_history(cx, [visit]);
+            // The database orders by millisecond.
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    });
+    let newest = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            let recent = &AppState::get(cx).store.recent;
+            recent.iter().take(3).map(|e| e.path.clone()).collect()
+        })
+    };
+    let expected: Vec<String> = ["/w/three", "/w/two", "/w/one"].map(String::from).into();
+    let shown: Vec<String> = newest(cx);
+    assert_eq!(shown, expected, "at once");
+    while cx.executor().tick() {
+        let shown: Vec<String> = newest(cx);
+        assert_eq!(shown, expected);
+    }
+    settle(cx, &fx);
+    assert_eq!(*sent.lock().unwrap(), names);
+    assert_eq!(recent_paths(&webview_reads(&fx.db))[..3], expected);
+}
+
+/// Prunes asked for while one runs share one follow-up run (a probe can
+/// hang with its mount), and each is answered by the run that served it.
+#[gpui_kit::test]
+fn prunes_asked_for_during_a_run_share_one_follow_up(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_, _, _| {});
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (count, inner) = (reads.clone(), history::at(fx.db.clone()));
+    let answers: Vec<_> = cx.update(|cx| {
+        AppState::update_history(
+            cx,
+            [history::Op::Visit {
+                path: s(&fx.root.join("gone")),
+                is_dir: true,
+            }],
+        );
+        cx.global_mut::<AppState>().history = Some(Arc::new(move |mutation| {
+            if mutation.is_none() {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            inner(mutation)
+        }));
+        (0..5).map(|_| AppState::prune_history(cx)).collect()
+    });
+    settle(cx, &fx);
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+    let answers: Vec<bool> = answers
+        .into_iter()
+        .map(|a| {
+            use futures::FutureExt as _;
+            a.now_or_never().expect("answered")
+        })
+        .collect();
+    assert_eq!(answers, [true, false, false, false, false]);
+    let gone = s(&fx.root.join("gone"));
+    assert!(!recent_paths(&webview_reads(&fx.db)).contains(&gone));
+}

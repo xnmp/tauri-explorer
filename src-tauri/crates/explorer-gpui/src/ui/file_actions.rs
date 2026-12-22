@@ -183,7 +183,7 @@ pub fn set_wallpaper(path: String, window: &Window, cx: &mut App) {
                 cx,
             ),
             Ok(Some(notice)) => {
-                let workspace = AppState::get(cx).workspaces.get(&client).cloned();
+                let workspace = AppState::get(cx).workspace(client);
                 if let Some(ws) = workspace {
                     ws.update(cx, |ws, cx| {
                         ws.show_toast_for(

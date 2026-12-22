@@ -1013,7 +1013,7 @@ fn linked_toast(
     ms: u64,
     cx: &mut App,
 ) {
-    if let Some(ws) = AppState::get(cx).workspaces.get(&client).cloned() {
+    if let Some(ws) = AppState::get(cx).workspace(client) {
         ws.update(cx, |ws, cx| {
             let wait = std::time::Duration::from_millis(ms);
             ws.show_linked_toast(kind, message, link, wait, cx);
@@ -1023,13 +1023,13 @@ fn linked_toast(
 }
 
 fn show_progress(client: u64, message: &str, cx: &mut App) -> Option<u64> {
-    let ws = AppState::get(cx).workspaces.get(&client).cloned()?;
+    let ws = AppState::get(cx).workspace(client)?;
     ws.update(cx, |ws, cx| ws.show_progress(message.into(), cx))
         .ok()
 }
 
 fn dismiss(client: u64, id: Option<u64>, cx: &mut App) {
-    let (Some(id), Some(ws)) = (id, AppState::get(cx).workspaces.get(&client).cloned()) else {
+    let (Some(id), Some(ws)) = (id, AppState::get(cx).workspace(client)) else {
         return;
     };
     ws.update(cx, |ws, cx| ws.dismiss_toast(id, cx)).ok();

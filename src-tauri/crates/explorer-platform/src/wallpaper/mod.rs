@@ -12,6 +12,8 @@ mod macos;
 mod macos_store;
 #[cfg(any(target_os = "macos", test))]
 mod plist_bounds;
+#[cfg(any(windows, test))]
+mod windows_picture;
 
 use crate::error::AppError;
 use std::path::PathBuf;
@@ -429,13 +431,17 @@ fn set_feh(path: &str) -> Result<(), AppError> {
 ///
 /// Shells out to PowerShell (always present as `powershell.exe`) rather than
 /// linking user32 directly, so no unsafe FFI or extra crate is needed. The
-/// path is passed in an env var, never interpolated into the script. Windows 7+
-/// accepts JPG/PNG here (no BMP conversion required).
+/// path is passed in an env var, never interpolated into the script. It must
+/// be a plain path, not the verbatim one `fs::canonicalize` yields: for a
+/// share, a mapped drive or WSL that is `\\?\UNC\...`, which names no file
+/// once its prefix is cut off (#2129).
 #[cfg(windows)]
-fn set_windows(path: &str) -> Result<(), AppError> {
-    // `fs::canonicalize` yields a verbatim `\\?\C:\...` path on Windows, which
-    // SystemParametersInfo rejects — strip the prefix back to a plain path.
-    let clean = path.strip_prefix(r"\\?\").unwrap_or(path);
+fn set_windows(path: &std::path::Path) -> Result<(), AppError> {
+    let converted = dirs::data_local_dir()
+        .ok_or_else(|| AppError::Other("Could not determine the app data folder".into()))?
+        .join("tauri-explorer")
+        .join("wallpaper.png");
+    let picture = windows_picture::displayable(&std::path::absolute(path)?, &converted)?;
 
     const SPI_SETDESKWALLPAPER: i32 = 0x0014; // 20
     const SPIF_UPDATEINIFILE_SENDCHANGE: i32 = 0x03; // persist + broadcast
@@ -452,7 +458,7 @@ if (-not $ok) {{ exit 1 }}
     let output = Command::new("powershell")
         .no_console()
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .env("WALLPAPER_PATH", clean)
+        .env("WALLPAPER_PATH", &picture)
         .output()
         .map_err(|e| AppError::Other(format!("powershell failed: {}", e)))?;
 
@@ -499,6 +505,7 @@ fn set_as_wallpaper_sync(path: String) -> Result<WallpaperOutcome, AppError> {
         ));
     }
 
+    #[cfg(not(windows))]
     let abs_path = std::fs::canonicalize(&file_path)
         .map_err(|e| AppError::Other(format!("Failed to resolve path: {}", e)))?
         .to_string_lossy()
@@ -523,7 +530,7 @@ fn set_as_wallpaper_sync(path: String) -> Result<WallpaperOutcome, AppError> {
         #[cfg(not(windows))]
         WallpaperBackend::Feh => complete(set_feh(&abs_path)),
         #[cfg(windows)]
-        WallpaperBackend::Windows => complete(set_windows(&abs_path)),
+        WallpaperBackend::Windows => complete(set_windows(&file_path)),
         #[cfg(not(windows))]
         WallpaperBackend::Unknown => Err(AppError::Other(
             "Could not detect desktop environment. Supported: macOS, Hyprland (hyprpaper), Sway, GNOME, KDE, XFCE, feh".to_string(),

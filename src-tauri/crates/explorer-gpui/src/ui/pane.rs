@@ -881,7 +881,7 @@ impl PaneView {
         self.remember_sort(cx);
     }
 
-    /// [`Self::sort_by`] for Length or Date opened.
+    /// [`Self::sort_by`] for Length, Resolution or Date opened.
     pub fn sort_by_meta(&mut self, field: MetaField, cx: &mut Context<Self>) {
         self.state.click_meta_sort(field);
         self.remember_sort(cx);
@@ -3922,7 +3922,7 @@ impl PaneView {
         }
     }
 
-    /// Orders a folder sorted by Length or Date opened with the values known
+    /// Orders a folder sorted by a [`MetaField`] with the values known
     /// now, asking for every row's (not only the drawn ones': the order
     /// needs them all). Each answer that lands redraws, and so reorders.
     fn refresh_meta_order(&mut self, cx: &mut Context<Self>) {
@@ -3958,6 +3958,13 @@ impl PaneView {
                     }
                 }
                 MetaField::Length => AppState::get(cx).plugins.registry.plugin_length(&name),
+                MetaField::Resolution if image_resolution::supported(&name) => {
+                    match crate::ui::resolutions::resolution(&key, viewer, cx) {
+                        image_resolution::Lookup::Ready(size) => image_resolution::pixels(size),
+                        image_resolution::Lookup::Pending => None,
+                    }
+                }
+                MetaField::Resolution => None,
                 MetaField::Opened => {
                     crate::ui::opened::last_opened(&key.path, viewer, cx).map(|ms| ms as f64)
                 }
@@ -5018,7 +5025,7 @@ impl PaneView {
                     .gap(tk.px(6.))
                     .px(tk.px(8.))
                     // Compact's `[data-region="column-header"] button`
-                    // padding misses Type's and Resolution's `<div>`s.
+                    // padding misses Type's `<div>`.
                     .py(tk.px(if sorts { btn_pad_y } else { 4. }))
                     .rounded(tk.px(btn_radius))
                     .text_size(tk.text_px(11.))
@@ -5069,8 +5076,8 @@ impl PaneView {
                             .relative()
                             .hover(move |s| s.bg(hover).text_color(primary))
                     });
-                // A sorting column's header is a `<button>` (Type and
-                // Resolution are `<div>`s): a Tab stop ahead of its
+                // A sorting column's header is a `<button>` (Type is a
+                // `<div>`): a Tab stop ahead of its
                 // separator, pressed by Enter and Space.
                 let button: AnyElement = if sorts {
                     let pane = cx.weak_entity();

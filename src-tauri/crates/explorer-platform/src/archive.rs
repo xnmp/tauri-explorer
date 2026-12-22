@@ -7,7 +7,6 @@
 //! forward [`MutationOutcome`] the shell's file history settles; the Tauri
 //! app keeps the commands, the renderer owner and its history service.
 //! Issue: tauri-explorer-0xr, tauri-explorer-kez
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 use crate::error::AppError;
 use crate::file_history::{ForwardEffect, MutationOutcome};
@@ -281,7 +280,7 @@ fn run_plan(
         Request::Extract { archive, here } => {
             if !archive.exists() {
                 return (
-                    Err(AppError::NotFound(archive.to_string_lossy().into_owned())),
+                    Err(AppError::NotFound(archive.display().to_string())),
                     false,
                 );
             }
@@ -320,7 +319,7 @@ fn run_plan(
         // Report the caller's spelling: the renderer derives its refresh
         // broadcast from this path, and native publication already covers the
         // resolved parent through `affected_dirs`.
-        result.map(|()| plan.presented_output().to_string_lossy().into_owned()),
+        result.map(|()| crate::wire_path::encode_path(plan.presented_output()).into_owned()),
         touched,
     )
 }
@@ -365,16 +364,22 @@ fn estimate_total_bytes(paths: &[PathBuf]) -> u64 {
     total
 }
 
+/// The name an entry gets in the archive. ZIP names are text to every reader,
+/// so bytes that are not text become U+FFFD; two names that then coincide are
+/// refused by the writer (a duplicate entry), never merged.
+fn entry_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.display().to_string())
+        .unwrap_or_default()
+}
+
 /// `file` is the exclusively created output; the caller owns its removal.
 fn write_zip(file: fs::File, paths: &[PathBuf], tracker: &mut ZipTracker) -> Result<(), AppError> {
     let mut zip_writer = zip::ZipWriter::new(file);
     let options = FileOptions::<()>::default().compression_method(zip::CompressionMethod::Deflated);
 
     for path in paths {
-        let entry_name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
+        let entry_name = entry_name(path);
 
         if path.is_dir() {
             add_directory_to_zip(&mut zip_writer, path, &entry_name, options, tracker)?;
@@ -450,9 +455,7 @@ fn extract_entries(
         // exists()) so a dangling symlink at the target also counts as
         // occupied instead of being silently followed on create.
         if !entry.is_dir() && fs::symlink_metadata(&entry_path).is_ok() {
-            return Err(AppError::AlreadyExists(
-                entry_path.to_string_lossy().to_string(),
-            ));
+            return Err(AppError::AlreadyExists(entry_path.display().to_string()));
         }
 
         if !entry.is_dir() {
@@ -615,10 +618,7 @@ fn add_directory_to_zip(
 
     for entry in entries.flatten() {
         let entry_path = entry.path();
-        let entry_name = entry_path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
+        let entry_name = entry_name(&entry_path);
         let full_name = format!("{}/{}", prefix, entry_name);
 
         // Don't follow symlinks: following can recurse forever on cycles
@@ -639,14 +639,19 @@ fn add_directory_to_zip(
     Ok(())
 }
 
-/// Find a unique path by appending (2), (3), etc. if needed.
+/// Find a unique path by appending (2), (3), etc. if needed. `base_name` is
+/// the wire form of an existing file's stem.
 fn find_unique_path(dir: &Path, base_name: &str, extension: &str) -> PathBuf {
+    let base_name = crate::wire_path::decode_name(base_name)
+        .unwrap_or_else(|_| std::borrow::Cow::Borrowed(base_name.as_ref()));
     let make_path = |suffix: &str| {
-        if extension.is_empty() {
-            dir.join(format!("{}{}", base_name, suffix))
-        } else {
-            dir.join(format!("{}{}.{}", base_name, suffix, extension))
+        let mut name = base_name.clone().into_owned();
+        name.push(suffix);
+        if !extension.is_empty() {
+            name.push(".");
+            name.push(extension);
         }
+        dir.join(name)
     };
 
     let first = make_path("");

@@ -511,8 +511,7 @@ pub async fn latest_offer(
         let prepared = crate::executor::spawn_blocking(move || {
             job.prepare(&Updater::production()?, current_version)
         })
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {e}")))?;
+        .await?;
         match prepared {
             Ok(Some(version)) => {
                 return Ok(Some(UpdateOffer {

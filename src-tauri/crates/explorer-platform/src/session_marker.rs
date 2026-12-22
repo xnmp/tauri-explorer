@@ -28,7 +28,6 @@
 //!
 //! The marker lives here (#2044); every orderly exit path that disarms it is
 //! the shell's (`release_process_resources` in the Tauri app).
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read, Write};
@@ -620,7 +619,10 @@ fn build_identity() -> Option<String> {
     } else {
         "release"
     };
-    Some(format!("{profile}:{}", executable.to_string_lossy()))
+    Some(format!(
+        "{profile}:{}",
+        crate::wire_path::encode_path(&executable)
+    ))
 }
 
 /// Wait (bounded) for the startup review, so the crash notice sees an unclean

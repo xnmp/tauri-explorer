@@ -54,7 +54,7 @@ where
     let handle = crate::executor::spawn_blocking(move || f(cancelled));
     let result = handle.await;
     GIT_LOG_TASKS.cleanup(id);
-    result.map_err(|e| AppError::Other(format!("git log task join: {e}")))?
+    result?
 }
 
 /// Return a page of commit history in topological order, with refs decoration.

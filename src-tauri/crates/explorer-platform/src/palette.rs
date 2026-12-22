@@ -95,8 +95,7 @@ pub async fn extract_palette(path: String, count: u8) -> Result<Vec<String>, App
         let pixels: Vec<[u8; 3]> = rgb.pixels().map(|p| [p[0], p[1], p[2]]).collect();
         Ok(median_cut(pixels, count).into_iter().map(to_hex).collect())
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {e}")))?
+    .await?
 }
 
 #[cfg(test)]

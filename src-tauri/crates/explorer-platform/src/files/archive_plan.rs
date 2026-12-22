@@ -4,8 +4,8 @@
 //! its result is handed to the plan. Everything here is pure: admission,
 //! execution and refresh therefore cannot disagree about which paths an
 //! archive operation owns.
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 use crate::error::AppError;
+use crate::wire_path::ToWire;
 use std::{
     collections::HashSet,
     path::{Component, Path, PathBuf},
@@ -17,11 +17,7 @@ const MAX_SOURCES: usize = 32_768;
 const MAX_PATH_BYTES: usize = 8 * 1024 * 1024;
 
 fn validate(path: &str) -> Result<PathBuf, AppError> {
-    // Phase 1 of #1592: archives take native text paths, refusing non-UTF-8
-    // before any probe.
-    let path = crate::wire_path::native_text(path)?;
-    let path = &*path;
-    let native = Path::new(path);
+    let native = crate::wire_path::decode(path)?;
     if path.len() > 128 * 1024
         || path.contains('\0')
         || !native.is_absolute()
@@ -31,10 +27,11 @@ fn validate(path: &str) -> Result<PathBuf, AppError> {
             .any(|part| matches!(part, Component::ParentDir | Component::CurDir))
     {
         return Err(AppError::InvalidPath(format!(
-            "Archive requires bounded absolute non-root paths without traversal or NUL bytes: {path}"
+            "Archive requires bounded absolute non-root paths without traversal or NUL bytes: {}",
+            crate::wire_path::lossy(path)
         )));
     }
-    Ok(PathBuf::from(path))
+    Ok(native.into_owned())
 }
 
 fn parent_of(path: &Path) -> Result<PathBuf, AppError> {
@@ -47,6 +44,7 @@ fn parent_of(path: &Path) -> Result<PathBuf, AppError> {
 pub struct CompressRequest {
     sources: Vec<PathBuf>,
     parent: PathBuf,
+    /// Wire form, as `folder_name` below.
     base_name: String,
 }
 
@@ -81,7 +79,7 @@ impl CompressRequest {
         let base_name = if sources.len() == 1 {
             first
                 .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
+                .map(ToWire::to_wire)
                 .unwrap_or_else(|| "Archive".to_owned())
         } else {
             "Archive".to_owned()
@@ -126,7 +124,7 @@ impl ExtractRequest {
         let parent = parent_of(&archive)?;
         let folder_name = archive
             .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
+            .map(ToWire::to_wire)
             .unwrap_or_else(|| "extracted".to_owned());
         Ok(Self {
             archive,
@@ -225,10 +223,7 @@ impl ArchivePlan {
                 dirs.extend(archive.parent().map(Path::to_path_buf));
             }
         }
-        let mut dirs: Vec<_> = dirs
-            .into_iter()
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect();
+        let mut dirs: Vec<_> = dirs.into_iter().map(|path| path.to_wire()).collect();
         dirs.sort_unstable();
         dirs.dedup();
         dirs

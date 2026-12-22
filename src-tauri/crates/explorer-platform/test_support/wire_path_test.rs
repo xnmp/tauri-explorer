@@ -105,7 +105,6 @@ fn valid_utf8_without_reserved_characters_is_borrowed_unchanged() {
         assert!(matches!(decode_bytes(text).unwrap(), Cow::Borrowed(b) if b == text.as_bytes()));
         assert!(matches!(decode(text).unwrap(), Cow::Borrowed(p) if p == Path::new(text)));
         assert!(matches!(lossy(text), Cow::Borrowed(t) if t == text));
-        assert_eq!(refuse_escaped(text).unwrap(), text);
         assert!(matches!(native_text(text).unwrap(), Cow::Borrowed(t) if t == text));
     }
 }
@@ -128,18 +127,6 @@ fn native_text_decodes_genuine_reserved_characters_and_refuses_invalid_bytes() {
         native_text("caf\u{EFC3}\u{EFA9}"),
         Err(AppError::InvalidPath(message)) if message != UNSUPPORTED_ENCODING
     ));
-}
-
-#[test]
-fn refuse_escaped_rejects_every_reserved_character() {
-    for c in (0xEF80..=0xEFFF).map(|code| char::from_u32(code).unwrap()) {
-        let text = format!("name{c}.txt");
-        let error = refuse_escaped(&text).unwrap_err();
-        assert!(
-            matches!(&error, AppError::InvalidPath(message) if message == UNSUPPORTED_ENCODING),
-            "{error:?}"
-        );
-    }
 }
 
 /// Byte strings biased towards the interesting region: ASCII structure,

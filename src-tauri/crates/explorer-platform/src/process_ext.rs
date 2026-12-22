@@ -13,6 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::error::{AppError, ProcessRunError};
+#[path = "process_ext/owned_tree.rs"]
+pub mod owned_tree;
 #[path = "process_ext/pipe_capture.rs"]
 pub mod pipe_capture;
 #[cfg(windows)]

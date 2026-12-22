@@ -1061,8 +1061,7 @@ pub async fn fuzzy_search(
     coverage: &'static dyn SearchCacheCoverage,
 ) -> Result<SearchResponse, AppError> {
     tokio::task::spawn_blocking(move || fuzzy_search_sync(query, root, limit, filter, coverage))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+        .await?
 }
 
 pub fn fuzzy_search_sync(
@@ -1153,9 +1152,7 @@ pub async fn start_streaming_search<S: SearchResultsSink>(
     // Stat off the calling thread — a dead network mount can hang here.
     let (exists, is_dir) = {
         let p = root_path.clone();
-        tokio::task::spawn_blocking(move || (p.exists(), p.is_dir()))
-            .await
-            .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+        tokio::task::spawn_blocking(move || (p.exists(), p.is_dir())).await?
     };
     if !exists {
         return Err(AppError::NotFound(root));

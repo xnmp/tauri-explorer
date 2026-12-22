@@ -161,34 +161,12 @@ fn get_cached_thumbnail(cache_key: &str) -> Option<PathBuf> {
     }
 }
 
-/// Write bytes to `dest` atomically: write a temp file in the same directory,
-/// then rename over the destination so readers never see a half-written file.
-fn write_file_atomic(dest: &Path, data: &[u8]) -> std::io::Result<()> {
-    let parent = dest
-        .parent()
-        .ok_or_else(|| std::io::Error::other("Cache path has no parent directory"))?;
-    let file_name = dest
-        .file_name()
-        .ok_or_else(|| std::io::Error::other("Cache path has no file name"))?
-        .to_str()
-        .ok_or_else(|| std::io::Error::other("Cache file name is not UTF-8"))?
-        .to_owned();
-    let tmp = parent.join(format!(".{}.tmp-{}", file_name, std::process::id()));
-    if let Err(e) = fs::write(&tmp, data) {
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
-    }
-    fs::rename(&tmp, dest).inspect_err(|_| {
-        let _ = fs::remove_file(&tmp);
-    })
-}
-
 /// Save raw JPEG bytes to cache (atomic write), occasionally pruning the cache.
 fn save_to_cache(cache_key: &str, data: &[u8]) {
     if let Some(cache_dir) = get_cache_dir() {
         let _ = fs::create_dir_all(&cache_dir);
         let cache_path = cache_dir.join(format!("{}.jpg", cache_key));
-        let _ = write_file_atomic(&cache_path, data);
+        let _ = crate::config::write_cache_at(&cache_path, data);
         maybe_prune_disk_cache(&cache_dir, data.len() as u64);
     }
 }
@@ -1532,9 +1510,7 @@ pub async fn get_thumbnail_data(
     size: Option<u32>,
     quality: Option<u8>,
 ) -> Result<String, AppError> {
-    tokio::task::spawn_blocking(move || get_thumbnail_data_sync(path, size, quality))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    tokio::task::spawn_blocking(move || get_thumbnail_data_sync(path, size, quality)).await?
 }
 
 /// Get a tiny 16x16 micro thumbnail for progressive loading.
@@ -1547,8 +1523,7 @@ pub async fn get_micro_thumbnail(
     tokio::task::spawn_blocking(move || {
         get_micro_thumbnail_sync(path, prewarm_size, prewarm_quality)
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    .await?
 }
 
 /// Get a video thumbnail (extracted frame) as a base64 data URI.
@@ -1559,9 +1534,7 @@ pub async fn get_video_thumbnail_data(
     size: Option<u32>,
     quality: Option<u8>,
 ) -> Result<String, AppError> {
-    tokio::task::spawn_blocking(move || get_video_thumbnail_data_sync(path, size, quality))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    tokio::task::spawn_blocking(move || get_video_thumbnail_data_sync(path, size, quality)).await?
 }
 
 /// Configure an explicit ffmpeg binary path (from Settings). Pass an empty
@@ -1578,9 +1551,7 @@ pub async fn set_ffmpeg_path(path: String) {
 /// tile, plus a change fingerprint. Empty `image_paths` (not an error) means
 /// the folder has no eligible images and the UI shows the plain folder icon.
 pub async fn get_folder_preview(path: String) -> Result<FolderPreview, AppError> {
-    tokio::task::spawn_blocking(move || get_folder_preview_sync(path))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    tokio::task::spawn_blocking(move || get_folder_preview_sync(path)).await?
 }
 
 #[cfg(test)]

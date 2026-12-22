@@ -379,92 +379,133 @@ fn assert_unsupported<T>(result: Result<T, AppError>) {
     }
 }
 
+/// Wallpaper setters take the path as a text argument and open it
+/// themselves, so a name that is not text is refused, never respelled.
 #[test]
-fn surfaces_without_phase_one_support_refuse_escaped_paths_before_effects() {
+fn wallpaper_refuses_a_name_its_setters_cannot_take() {
+    let fixture = Fixture::new();
+    let listed = fixture.listed(&fixture.dir, RAW_WIRE);
+    assert_unsupported(block(crate::wallpaper::set_as_wallpaper(listed)));
+    assert_eq!(fs::read(fixture.raw_path()).unwrap(), b"raw bytes");
+}
+
+#[test]
+fn save_a_copy_reads_and_writes_the_exact_names() {
     let fixture = Fixture::new();
     let listed = fixture.listed(&fixture.dir, RAW_WIRE);
     let directory = fixture.dir.join(raw(b"out\xfe"));
     fs::create_dir(&directory).unwrap();
-    let escaped_dir = wire(&directory);
-    let before = names(&fixture.dir);
-
-    assert_unsupported(archive_plan::CompressRequest::new(vec![listed.clone()]));
-    assert_unsupported(archive_plan::ExtractRequest::new(listed.clone()));
-    let copy_target = fixture.dir.join("copy.txt");
-    assert_unsupported(block(super::video_info::save_file_copy(
-        listed.clone(),
-        wire(&copy_target),
-    )));
-    assert_unsupported(block(super::video_info::save_file_copy(
-        wire(&fixture.lookalike_path()),
-        format!("{escaped_dir}/copy.txt"),
-    )));
-    assert_unsupported(explorer_platform::plugin_job::validate_output_target(
-        &escaped_dir,
-        "out.png",
-    ));
-    assert_unsupported(explorer_platform::plugin_job::validate_output_target(
-        &wire(&fixture.dir),
-        "out\u{EFFE}.png",
-    ));
-    assert_unsupported(block(crate::wallpaper::set_as_wallpaper(listed.clone())));
-    let crop: super::image_crop::SaveRequest = serde_json::from_value(serde_json::json!({
-        "path": listed,
-        "revision": {
-            "digest": "0", "size": 9, "modifiedSeconds": 0, "modifiedNanos": 0,
-            "identity": "0", "readonly": false
-        },
-        "rect": { "left": 0, "top": 0, "right": 1, "bottom": 1 },
-        "viewport": { "width": 1, "height": 1 },
-        "destination": { "kind": "replace" }
-    }))
-    .unwrap();
-    assert_unsupported(super::image_crop::SavePlan::new(crop));
-
-    assert_eq!(names(&fixture.dir), before);
-    assert!(fs::read_dir(&directory).unwrap().next().is_none());
-    assert_eq!(fs::read(fixture.raw_path()).unwrap(), b"raw bytes");
+    let target = directory.join(raw(b"copy\xfd.txt"));
+    block(super::video_info::save_file_copy(listed, wire(&target))).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"raw bytes");
+    assert_eq!(names(&directory), vec![b"copy\xfd.txt".to_vec()]);
+    fixture.assert_bystander_intact();
 }
 
 #[test]
-fn mutating_git_commands_refuse_escaped_repo_relative_paths() {
+fn plugin_output_targets_name_the_exact_directory_and_file() {
+    let fixture = Fixture::new();
+    let directory = fixture.dir.join(raw(b"out\xfe"));
+    fs::create_dir(&directory).unwrap();
+    let output =
+        explorer_platform::plugin_job::validate_output_target(&wire(&directory), "art\u{EFFD}.png")
+            .unwrap();
+    assert_eq!(output, directory.join(raw(b"art\xfd.png")));
+}
+
+#[test]
+fn archive_and_crop_requests_accept_the_exact_names() {
+    let fixture = Fixture::new();
+    let listed = fixture.listed(&fixture.dir, RAW_WIRE);
+    archive_plan::CompressRequest::new(vec![listed.clone()]).unwrap();
+    let crop = |destination: serde_json::Value| -> super::image_crop::SaveRequest {
+        serde_json::from_value(serde_json::json!({
+            "path": listed,
+            "revision": {
+                "digest": "0", "size": 9, "modifiedSeconds": 0, "modifiedNanos": 0,
+                "identity": "0", "readonly": false
+            },
+            "rect": { "left": 0, "top": 0, "right": 1, "bottom": 1 },
+            "viewport": { "width": 1, "height": 1 },
+            "destination": destination
+        }))
+        .unwrap()
+    };
+    // A text file is not a croppable image, but the refusal is about its
+    // type: the name itself was understood.
+    if let Err(error) =
+        super::image_crop::SavePlan::new(crop(serde_json::json!({"kind": "replace"})))
+    {
+        assert!(!error.to_string().contains(wire_path::UNSUPPORTED_ENCODING));
+    }
+}
+
+fn index_paths(repo: &git2::Repository) -> Vec<Vec<u8>> {
+    let mut index = repo.index().unwrap();
+    index.read(true).unwrap();
+    index.iter().map(|entry| entry.path).collect()
+}
+
+/// Every mutating git command acts on `bad\xff.txt` and leaves its
+/// look-alike alone.
+#[test]
+fn mutating_git_commands_act_on_the_exact_repo_relative_path() {
     let fixture = Fixture::new();
     let repo = git2::Repository::init(&fixture.dir).unwrap();
     let repo_path = wire(&fixture.dir);
-    let index_before = fs::read(repo.path().join("index")).ok();
     let escaped = vec![RAW_WIRE.to_owned()];
-    assert_unsupported(block(crate::git::git_stage(
+
+    block(crate::git::git_stage(repo_path.clone(), escaped.clone())).unwrap();
+    assert_eq!(index_paths(&repo), vec![RAW.to_vec()]);
+
+    block(crate::git::git_unstage(repo_path.clone(), escaped.clone())).unwrap();
+    assert!(index_paths(&repo).is_empty());
+
+    block(crate::git::git_add_to_gitignore(
         repo_path.clone(),
-        escaped.clone(),
-    )));
-    assert_unsupported(block(crate::git::git_unstage(
-        repo_path.clone(),
-        escaped.clone(),
-    )));
-    assert_unsupported(block(crate::git::git_discard(
-        repo_path.clone(),
-        escaped.clone(),
-        None,
-    )));
-    assert_unsupported(block(crate::git::git_archive_untracked(
-        repo_path.clone(),
-        escaped,
-    )));
-    assert_unsupported(block(crate::git::git_add_to_gitignore(
-        repo_path,
         RAW_WIRE.to_owned(),
-    )));
-    assert_eq!(fs::read(repo.path().join("index")).ok(), index_before);
-    assert!(!fixture.dir.join(".gitignore").exists());
-    assert!(!fixture.dir.join(".archive").exists());
+    ))
+    .unwrap();
+    let ignored = fs::read(fixture.dir.join(".gitignore")).unwrap();
+    assert!(ignored.windows(RAW.len()).any(|bytes| bytes == RAW));
+    fs::remove_file(fixture.dir.join(".gitignore")).unwrap();
+
+    block(crate::git::git_archive_untracked(repo_path, escaped)).unwrap();
+    assert!(!fixture.raw_path().exists());
+    assert_eq!(
+        fs::read(fixture.dir.join(".archive").join(raw(RAW))).unwrap(),
+        b"raw bytes"
+    );
+    fixture.assert_bystander_intact();
+}
+
+#[test]
+fn git_discard_restores_the_exact_file() {
+    let fixture = Fixture::new();
+    let repo = git2::Repository::init(&fixture.dir).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(raw(RAW))).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let author = git2::Signature::now("t", "t@example.invalid").unwrap();
+    repo.commit(Some("HEAD"), &author, &author, "base", &tree, &[])
+        .unwrap();
+    fs::write(fixture.raw_path(), b"edited").unwrap();
+
+    block(crate::git::git_discard(
+        wire(&fixture.dir),
+        vec![RAW_WIRE.to_owned()],
+        None,
+    ))
+    .unwrap();
     assert_eq!(fs::read(fixture.raw_path()).unwrap(), b"raw bytes");
     fixture.assert_bystander_intact();
 }
 
-/// Text-only surfaces decode a genuine U+EF80–U+EFFF name (whose wire form is
+/// These surfaces decode a genuine U+EF80–U+EFFF name (whose wire form is
 /// escaped too) and act on its exact native spelling, never the wire text.
 #[test]
-fn text_only_surfaces_accept_genuine_reserved_characters_at_their_native_names() {
+fn surfaces_accept_genuine_reserved_characters_at_their_native_names() {
     let fixture = Fixture::new();
     let source = fixture.dir.join("res\u{EF80}.txt");
     fs::write(&source, b"reserved").unwrap();

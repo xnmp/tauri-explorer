@@ -98,8 +98,7 @@ impl SelfUpdateJob {
             let result = ready.update.install(&ready.bytes);
             (result, ready)
         })
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {e}")))?;
+        .await?;
         if let Err(e) = result {
             *slot = Some(ready);
             return Err(AppError::Other(format!("Update install failed: {e}")));

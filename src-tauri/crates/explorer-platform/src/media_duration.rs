@@ -339,7 +339,7 @@ pub async fn get_media_durations(paths: Vec<String>) -> Result<Vec<Option<f64>>,
             .collect()
     })
     .await
-    .map_err(|e| AppError::Other(format!("Task join error: {}", e)))
+    .map_err(AppError::from)
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 # ADR 0033: Plugin and AI hosting in the native GPUI shell
 
-Status: Accepted 2026-12-07 by the maintainer (GPUI branch only, #2022). Rich plugin UI waits for the plugin SDK v4 declarative toolbox, a Stage C decision (ADR 0032) not yet designed or built.
+Status: Accepted 2026-12-07 by the maintainer (GPUI branch only, #2022). Rich plugin UI, left open here, is the plugin SDK v4 toolbox of [ADR 0034](0034-plugin-sdk-v4-toolbox.md): point 3 below describes SDK v3 packages, and point 5 is superseded by it.
 
 Governs: `src-tauri/crates/explorer-gpui/src/domain/contributions.rs`,
 `src-tauri/crates/explorer-gpui/src/model/plugins.rs`,

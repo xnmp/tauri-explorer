@@ -11,7 +11,6 @@
 //!
 //! Every line is redacted (`$HOME` becomes `~`) and bounded before it is
 //! stored or read, and the excerpt is size-capped so it fits the report body.
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 use crate::diagnostics_cli::{quote_line, warn_error_tail, LOG_FILE};
 use crate::report_redaction::Redactor;

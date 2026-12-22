@@ -24,7 +24,9 @@ use std::path::Path;
 use git2::{IndexEntry, IndexEntryExtendedFlag, IndexTime, ObjectType, Oid, Repository, Tree};
 
 use crate::error::AppError;
-use crate::git_common::{literal_repo_path, to_app_err, LiteralRepoPath};
+use crate::git_common::{
+    index_bytes, index_path as native_path, literal_repo_path, to_app_err, LiteralRepoPath,
+};
 use crate::git_index_lock::{with_locked_index_hooked, IndexCase, IndexUpdate};
 
 const GITLINK_MODE: u32 = 0o160000;
@@ -86,7 +88,8 @@ fn tree_leaves_under(
     }: LiteralRepoPath<'_>,
     out: &mut BTreeMap<Vec<u8>, Leaf>,
 ) -> Result<(), AppError> {
-    let entry = match tree.get_path(Path::new(target)) {
+    let target_bytes = index_bytes(target);
+    let entry = match tree.get_path(&native_path(target)) {
         Ok(entry) => entry,
         Err(e) if e.code() == git2::ErrorCode::NotFound => return Ok(()),
         Err(e) => return Err(to_app_err(e)),
@@ -94,14 +97,14 @@ fn tree_leaves_under(
     if let Some(leaf) = leaf_of(&entry) {
         // git's pathspecs treat a gitlink as a directory.
         if !dir_only || leaf.mode == GITLINK_MODE {
-            out.insert(target.as_bytes().to_vec(), leaf);
+            out.insert(target_bytes.into_owned(), leaf);
         }
         return Ok(());
     }
     if entry.kind() != Some(ObjectType::Tree) {
         return Ok(());
     }
-    let mut stack = vec![(target.as_bytes().to_vec(), entry.id())];
+    let mut stack = vec![(target_bytes.into_owned(), entry.id())];
     while let Some((prefix, id)) = stack.pop() {
         let subtree = repo.find_tree(id).map_err(to_app_err)?;
         for child in subtree.iter() {
@@ -128,15 +131,16 @@ fn index_paths_under(
     }: LiteralRepoPath<'_>,
     out: &mut BTreeSet<Vec<u8>>,
 ) -> Result<(), AppError> {
+    let target_bytes = index_bytes(target);
     if (0..=3).any(|stage| {
-        exact_entry(index, target.as_bytes(), stage)
+        exact_entry(index, &target_bytes, stage)
             .is_some_and(|e| !dir_only || e.mode == GITLINK_MODE)
     }) {
-        out.insert(target.as_bytes().to_vec());
+        out.insert(target_bytes.to_vec());
     }
-    let prefix = format!("{target}/");
+    let prefix = [&*target_bytes, b"/"].concat();
     let start =
-        match index.find_prefix(CString::new(prefix.as_bytes()).map_err(|_| {
+        match index.find_prefix(CString::new(&*prefix).map_err(|_| {
             AppError::InvalidPath(format!("repository path contains NUL: {target:?}"))
         })?) {
             Ok(pos) => pos,
@@ -145,10 +149,9 @@ fn index_paths_under(
         };
     // The index is exact-case (`IndexCase::Exact`), so it is sorted bytewise
     // like git's and the descendants form one exact run.
-    let prefix = prefix.as_bytes();
     for pos in start..index.len() {
         let Some(entry) = index.get(pos) else { break };
-        if !entry.path.starts_with(prefix) {
+        if !entry.path.starts_with(&prefix) {
             break;
         }
         out.insert(entry.path);

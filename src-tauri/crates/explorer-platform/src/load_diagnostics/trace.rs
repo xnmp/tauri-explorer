@@ -7,7 +7,6 @@
 //! it is stuck. Untraced listings carry an empty [`TraceHandle`] whose
 //! operations are no-ops; traced listings pay one registry insert/remove,
 //! a handful of span pushes and two relaxed atomic stores per entry.
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -263,7 +262,7 @@ impl TraceState {
             .get()
             .and_then(|names| names.get(index))
             .and_then(|path| path.file_name())
-            .map(|name| bounded(&name.to_string_lossy(), MAX_NAME_CHARS))
+            .map(|name| bounded(&name.display().to_string(), MAX_NAME_CHARS))
             .unwrap_or_default()
     }
 

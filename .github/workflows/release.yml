@@ -523,7 +523,10 @@ jobs:
           path: artifacts
 
       - name: Install repository tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends apt-utils createrepo-c gnupg rpm
+        timeout-minutes: 10
+        uses: ./.github/actions/tauri-linux-deps
+        with:
+          packages: apt-utils createrepo-c gnupg rpm
 
       - name: Build the signed repositories
         env:

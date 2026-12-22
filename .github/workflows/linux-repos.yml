@@ -34,7 +34,10 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install repository tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends apt-utils createrepo-c gnupg jq rpm
+        timeout-minutes: 10
+        uses: ./.github/actions/tauri-linux-deps
+        with:
+          packages: apt-utils createrepo-c gnupg jq rpm
 
       - name: Build repositories signed by a throwaway key
         run: scripts/test-linux-repos.sh fixtures "$RUNNER_TEMP/repos"

@@ -100,7 +100,8 @@ The maintainer accepted the switch with the open gates below as known gaps.
 
 - One executable, built by `scripts/build-app.sh`, takes the WebView app's
   identity (`tauri-explorer`, `io.github.xnmp.tauri-explorer`), so installed
-  copies update into it and keep their settings, session and bookmarks.
+  copies update into it and keep their settings and bookmarks. Open tabs and
+  saved workspaces lived in the WebView's storage and start afresh.
   Windows and macOS packages still come from `cargo tauri bundle`; Linux ones
   from `scripts/linux-packages.sh`, since Tauri's bundler always adds WebKitGTK.
 - `gpui-platforms.yml` tests and packs it on all three systems on every dev

@@ -107,7 +107,7 @@ bun install
 
 echo "Building (compiles Rust in release mode, this takes a while)..."
 scripts/build-app.sh
-bunx tauri bundle
+env -u CARGO_TARGET_DIR bunx tauri bundle
 
 APP_BUNDLE_DIR="$REPO_DIR/src-tauri/target/release/bundle/macos"
 SRC_APP="$(find "$APP_BUNDLE_DIR" -maxdepth 1 -name '*.app' -print -quit 2>/dev/null || true)"

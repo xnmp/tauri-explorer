@@ -3074,6 +3074,7 @@ impl PaneView {
             mask: self.edit_clip.clone(),
             painted: self.edit_painted_clip.clone(),
             shift,
+            mask_of: None,
             reveal: None,
         };
         match placement {

@@ -7,6 +7,9 @@ use std::rc::Rc;
 
 use gpui_kit::*;
 
+/// A mask worked out from the bounds it clips.
+pub type MaskOf = Rc<dyn Fn(Bounds<Pixels>) -> Bounds<Pixels>>;
+
 /// `child` painted (and hit) only inside `mask`, the clip its anchor sat
 /// in: a floating rename box is drawn after the list (`deferred`, so it
 /// rises over the neighbouring columns), which would otherwise drop the
@@ -27,6 +30,10 @@ pub struct Clipped {
     /// and its clip's final outset: the child is lifted by `reveal_lift`
     /// and the mask follows its lifted box instead of `mask`'s value.
     pub reveal: Option<(f32, Pixels, Pixels)>,
+    /// The mask worked out from the child's own bounds as it is placed,
+    /// in place of `mask`'s value: a split's new pane, uncovered from the
+    /// divider's side (`ui::workspace`, RN-11). It clips the pointer too.
+    pub mask_of: Option<MaskOf>,
 }
 
 impl Clipped {
@@ -69,6 +76,9 @@ impl Element for Clipped {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if let Some(mask_of) = &self.mask_of {
+            self.mask.set(Some(mask_of(bounds)));
+        }
         let lift = self.reveal.map_or(px(0.), |(t, drop, outset)| {
             let lift = crate::ui::motion::reveal_lift(t, drop);
             let lifted = Bounds {

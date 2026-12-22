@@ -11,3 +11,6 @@
   specificity (`:where(:root)`), so a theme overrides one by setting it in its
   `[data-theme]` block. Keep light shades at >= 4.5:1 against the list and its
   selected rows; `domain/git-status-presentation.ts` maps statuses to them.
+- Selected and keyboard-focused entries take their fill, muted ink and focus edge
+  from `selection.css` (#2261). A stronger fill lowers text contrast in every
+  theme: run `tests/themes/theme-token-contrast.test.ts` after changing it.

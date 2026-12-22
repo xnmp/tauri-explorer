@@ -70,7 +70,6 @@
     margin: calc(var(--tile-gap) / 2);
     padding: var(--tile-padding);
     border: 1px solid transparent;
-    border-bottom-width: var(--selection-indicator-width);
     font-size: 13px;
     color: var(--text-primary);
     text-align: center;

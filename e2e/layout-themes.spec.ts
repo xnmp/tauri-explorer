@@ -9,6 +9,7 @@
  * failure.
  */
 import { test, expect, type Page } from "./fixtures";
+import type { Locator } from "@playwright/test";
 import { HOME_URL, MULTI_SELECT_MODIFIER, VIEW_VARIANTS, applySettingsAndReload, pressShortcut, runPaletteCommand, seedSettings, switchViewMode, waitForEntries } from "./helpers";
 
 const SEED_KEY = "mock-config-files";
@@ -74,6 +75,14 @@ const nameCellOffset = (page: Page) =>
   });
 const firstRowHeight = (page: Page) =>
   page.locator(".details-view:visible .entry-item").first().evaluate(el => el.getBoundingClientRect().height);
+
+/** Whether an entry draws the same visible 1px frame on all four sides. */
+const evenFrame = (entry: Locator): Promise<boolean> => entry.evaluate(el => {
+  const style = getComputedStyle(el);
+  const sides = ["top", "right", "bottom", "left"].map(side =>
+    `${style.getPropertyValue(`border-${side}-width`)} ${style.getPropertyValue(`border-${side}-color`)}`);
+  return new Set(sides).size === 1 && sides[0].startsWith("1px ") && style.borderTopColor !== "rgba(0, 0, 0, 0)";
+});
 
 test.describe("Layout themes (#1306)", () => {
   test("built-in layouts are selectable, change geometry, and persist", async ({ page }) => {
@@ -411,8 +420,8 @@ test.describe("Layout themes (#1306)", () => {
       expect(row.left - card.left).toBeGreaterThanOrEqual(4);
       expect(card.right - row.right).toBeGreaterThanOrEqual(4);
       expect(parseFloat(await focused.evaluate(el => getComputedStyle(el).borderTopLeftRadius))).toBe(4);
-      // Selection is an accent wash with a thin accent ring, not a side bar.
-      expect(await focused.evaluate(el => getComputedStyle(el).boxShadow)).toMatch(/0px 0px 0px 1px inset/);
+      // Selection is an accent wash with a thin accent frame, not a side bar.
+      expect(await evenFrame(focused)).toBe(true);
       expect(await focused.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
       if (variant.viewMode === "details") {
         // The header text moves with the inset rows: columns keep Default's
@@ -759,26 +768,26 @@ test.describe("Layout themes (#1306)", () => {
       const entry = page.locator(".entry-item:visible").first();
       await expect(entry).toBeVisible();
       const nameColor = () => entry.locator('[data-region="entry-name"]').first().evaluate(el => getComputedStyle(el).color);
-      const unselectedName = await nameColor();
       await entry.click();
       const selected = page.locator('[data-region="row"][aria-selected="true"]:visible').first();
       await expect(selected).toBeVisible();
-      const [bg, fg, ring, ink] = await selected.evaluate(el => {
+      const [bg, fg, ink] = await selected.evaluate(el => {
         const style = getComputedStyle(el);
-        return [style.backgroundColor, style.color, style.boxShadow, getComputedStyle(document.documentElement).getPropertyValue("--text-primary")];
+        return [style.backgroundColor, style.color, getComputedStyle(document.documentElement).getPropertyValue("--text-primary")];
       });
       expect(bg).not.toBe("rgba(0, 0, 0, 0)");
       expect(bg).not.toBe(fg);
+      const fullInk = await page.evaluate(c => { const el = document.createElement("i"); el.style.color = c; document.body.append(el); const out = getComputedStyle(el).color; el.remove(); return out; }, ink);
       if (variant.viewMode !== "details") {
         // A selected tile or List entry is ruled, not inverted: no block of
         // ink (white in dark themes) round its picture (#1871), nor a column
         // of separate blocks down a List (#1789).
-        expect(rgb(bg)).not.toEqual(rgb(await page.evaluate(c => { const el = document.createElement("i"); el.style.color = c; document.body.append(el); const out = getComputedStyle(el).color; el.remove(); return out; }, ink)));
-        expect(ring).toContain("inset");
+        expect(rgb(bg)).not.toEqual(rgb(fullInk));
+        expect(await evenFrame(selected)).toBe(true);
       } else {
         // A selected Details row inverts ink and background.
         expect(rgb(fg)).not.toEqual(rgb(bg));
-        expect(ring).not.toContain("inset 0px 0px 0px 1px");
+        expect(await evenFrame(selected)).toBe(false);
       }
       expect(parseFloat(await selected.evaluate(el => getComputedStyle(el).borderTopLeftRadius))).toBe(0);
       await expect(page.locator(`[data-region="file-list"][data-view="${variant.viewMode}"]:visible`)).toHaveCount(1);
@@ -791,9 +800,9 @@ test.describe("Layout themes (#1306)", () => {
       const names = page.locator('[data-region="entry-name"]:visible');
       expect(await names.first().evaluate(el => getComputedStyle(el).fontFamily)).toMatch(/^"Inter Variable"/);
       if (variant.viewMode !== "details") {
-        // A selected (and hovered) tile's name keeps its own colour, readable
-        // on the tint; inverted, it faded to the background's (#1879).
-        expect(rgb(await nameColor())).toEqual(rgb(unselectedName));
+        // A selected (and hovered) tile's name is full ink, readable on the
+        // tint (#2261); inverted, it faded to the background's (#1879).
+        expect(rgb(await nameColor()).map(Math.round)).toEqual(rgb(fullInk).map(Math.round));
       }
     });
   }
@@ -821,10 +830,10 @@ test.describe("Layout themes (#1306)", () => {
       const ink = await page.evaluate(() => { const el = document.createElement("i"); el.style.color = "var(--text-primary)"; document.body.append(el); const out = getComputedStyle(el).color; el.remove(); return out; });
       for (const row of [top, child]) {
         await expect(row).toHaveAttribute("aria-selected", "true");
-        const [bg, ring] = await row.evaluate(el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).boxShadow]);
+        const bg = await row.evaluate(el => getComputedStyle(el).backgroundColor);
         expect(bg).not.toBe("rgba(0, 0, 0, 0)");
         expect(rgb(bg), "no block of ink behind a selected List entry").not.toEqual(rgb(ink));
-        expect(ring).toMatch(/0px 0px 0px 1px inset/);
+        expect(await evenFrame(row)).toBe(true);
       }
       // The name keeps its own colour, readable on the tint.
       expect(rgb(await name.evaluate(el => getComputedStyle(el).color))).toEqual(rgb(unselectedName));

@@ -73,12 +73,12 @@ test.describe("Plugin SDK file tiles", () => {
     await expect(tile("photo2.jpg")).toHaveAttribute("aria-selected", "true");
     await expect(tile("photo2.jpg")).toHaveClass(/selected/);
     await expect(tile("photo1.jpg")).toHaveAttribute("aria-selected", "false");
-    // The selected underline is the accent-coloured bottom edge.
-    const [selectedEdge, plainEdge] = await Promise.all([
-      tile("photo2.jpg").evaluate((el) => getComputedStyle(el).borderBottomColor),
-      tile("photo1.jpg").evaluate((el) => getComputedStyle(el).borderBottomColor),
+    // A selected tile is filled with the accent.
+    const [selectedFill, plainFill] = await Promise.all([
+      tile("photo2.jpg").evaluate((el) => getComputedStyle(el).backgroundColor),
+      tile("photo1.jpg").evaluate((el) => getComputedStyle(el).backgroundColor),
     ]);
-    expect(selectedEdge).not.toBe(plainEdge);
+    expect(selectedFill).not.toBe(plainFill);
 
     await tile("photo1.jpg").click({ modifiers: ["Control"] });
     await tile("screenshot.png").dblclick();

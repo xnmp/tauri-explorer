@@ -52,10 +52,14 @@
     pointer-events: none;
   }
 
-  /* Git status tint (#1852). Selected rows keep it: their accent wash is a
-     light 8% tint, so the theme's --git-* shades stay readable on it. */
+  /* Git status tint (#1852). On a selected entry's fill it moves toward
+     the ink to stay readable (themes/selection.css). */
   .git-tinted {
     color: var(--git-color);
+  }
+
+  :global(.selected) .git-tinted {
+    color: color-mix(in srgb, var(--git-color), var(--selected-ink) var(--selected-git-ink));
   }
 
   .name-details {

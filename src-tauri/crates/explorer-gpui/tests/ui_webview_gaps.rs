@@ -232,7 +232,7 @@ fn a_graph_is_not_read_ahead_for_a_pane_passing_through(cx: &mut TestAppContext)
 
     // The cache keeps the graph just closed; only the read-ahead is asked.
     cx.update(|cx| {
-        let root = common::wire(&fx.root);
+        let root = common::slashed(&fx.root);
         cx.global_mut::<AppState>()
             .git_graph_cache
             .evict_repo(&root)

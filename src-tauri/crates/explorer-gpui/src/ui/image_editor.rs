@@ -841,7 +841,7 @@ impl ImageEditorView {
             el.track_focus(handle)
         };
         el.when(focused, |d| d.child(button::focus_ring(Family::Modal, tk)))
-            .unavailable_over(!enabled, 0.5, tk.t.background)
+            .unavailable(!enabled, 0.5)
     }
 
     fn render_header(&self, tk: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> Div {

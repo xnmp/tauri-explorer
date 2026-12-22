@@ -1541,14 +1541,10 @@ fn the_card_is_capped_at_480_and_its_controls_take_the_webviews_sizes(cx: &mut T
     near(card.2 - card.0, 480., "the card is capped at 480px");
     near(
         title.3 - title.1,
-        explorer_gpui::ui::field::Field::Report.height(1),
-        "single-line report input height",
+        35.,
+        "an input: 16px padding, a 17px line, 1px edges",
     );
-    near(
-        desc.3 - desc.1,
-        explorer_gpui::ui::field::Field::Report.height(8),
-        "the 8-row textarea",
-    );
+    near(desc.3 - desc.1, 153.6, "the 8-row textarea");
     near(cancel.3 - cancel.1, 30., "Cancel is a button");
     near(submit.3 - submit.1, 30., "Submit is a button");
     near(
@@ -1798,7 +1794,7 @@ fn the_description_grip_drags_its_height_within_its_bounds(cx: &mut TestAppConte
                 "{zoom}%: {what}: {got} not {want}"
             );
         };
-        let open_h = explorer_gpui::ui::field::Field::Report.height(8);
+        let open_h = 153.6;
         near(height(cx), open_h, "opens at its 8 rows");
         let (g, field) = grip(cx);
         assert!(
@@ -1809,7 +1805,11 @@ fn the_description_grip_drags_its_height_within_its_bounds(cx: &mut TestAppConte
         );
         let from = g.center();
         drag(cx, &fx, from, gpui_kit::point(from.x, from.y + px(40. * s)));
-        near(height(cx), open_h + 40., "the edge follows the pointer down");
+        near(
+            height(cx),
+            open_h + 40.,
+            "the edge follows the pointer down",
+        );
         let from = grip(cx).0.center();
         drag(cx, &fx, from, gpui_kit::point(from.x, from.y - px(20. * s)));
         near(height(cx), open_h + 20., "and back up");
@@ -1820,7 +1820,8 @@ fn the_description_grip_drags_its_height_within_its_bounds(cx: &mut TestAppConte
             from,
             gpui_kit::point(from.x, from.y - px(300. * s)),
         );
-        let floor = explorer_gpui::ui::field::Engine::HOST.grip_floor(open_h, 130.);
+        // Windows (Chromium) lets the grip shrink to the 130px minimum.
+        let floor = if cfg!(windows) { 130. } else { open_h };
         near(height(cx), floor, "never under the grip floor");
         let from = grip(cx).0.center();
         drag(cx, &fx, from, gpui_kit::point(from.x, from.y + px(40. * s)));

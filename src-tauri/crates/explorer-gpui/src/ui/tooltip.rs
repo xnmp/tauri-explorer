@@ -134,10 +134,6 @@ impl Gate {
     }
 }
 
-pub fn pointer_moved(_window: &Window, _at: Point<Pixels>, _cx: &mut App) {}
-
-pub fn pointer_left(_window: &Window, _cx: &mut App) {}
-
 pub fn forget(client: u64, cx: &mut App) {
     if let Some(gate) = cx.try_global::<Gate>() {
         if gate.0.contains_key(&client) {

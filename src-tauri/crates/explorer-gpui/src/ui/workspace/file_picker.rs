@@ -675,11 +675,7 @@ impl WorkspaceView {
                         dialog_button("picker-confirm", Kind::Primary, ButtonSize::Regular, tk)
                             .test_support()
                             .child(label.test_text(label))
-                            .unavailable_over(
-                                !can_confirm,
-                                0.5,
-                                crate::ui::modal::dialog_pane(&tk.t),
-                            )
+                            .unavailable(!can_confirm, 0.5)
                             .when(can_confirm, |b| {
                                 b.on_click(cx.listener(|this, _, w, cx| this.picker_confirm(w, cx)))
                             }),

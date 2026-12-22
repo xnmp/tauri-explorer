@@ -167,8 +167,8 @@ pub fn wrapped_rows(state: &TextareaState) -> Vec<String> {
 /// Default placeholder colour for bare inputs without a theme token.
 pub const UA_PLACEHOLDER: Rgba = Rgba::hex(0xa9a9a9);
 
-/// Compatibility shim for callers referencing `Engine::HOST.grip_floor`;
-/// native GPUI uses unified resize metrics across all platforms.
+/// The engine whose textarea resizing the shell follows here: WebView2's
+/// Chromium on Windows, WebKit elsewhere (`TXT-R4`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
     WebKit,
@@ -176,14 +176,21 @@ pub enum Engine {
 }
 
 impl Engine {
-    pub const HOST: Engine = Engine::WebKit;
+    pub const HOST: Engine = if cfg!(windows) {
+        Engine::Chromium
+    } else {
+        Engine::WebKit
+    };
 
-    pub const fn placeholder(self) -> Rgba {
-        UA_PLACEHOLDER
-    }
-
+    /// The least a corner grip makes a textarea (border box, design px),
+    /// from its height when first dragged and its minimum height: WebKit
+    /// keeps it at least as tall as it opened; Chromium lets it shrink to
+    /// the minimum, else to 15px.
     pub fn grip_floor(self, first: f32, css_min: f32) -> f32 {
-        first.max(css_min)
+        match self {
+            Engine::WebKit => first.max(css_min),
+            Engine::Chromium => css_min.max(15.),
+        }
     }
 }
 
@@ -382,7 +389,7 @@ impl RenderOnce for TextField {
         let grip = match (&self.editor, &self.resize) {
             (Editor::Area(_, rows), Some(resize)) => {
                 let natural = self.field.height(*rows);
-                let floor = natural.max(self.field.min_height());
+                let floor = Engine::HOST.grip_floor(natural, self.field.min_height());
                 Some(area_grip_with_id("area-grip", resize, natural, floor, &tk))
             }
             _ => None,
@@ -620,7 +627,15 @@ mod tests {
         assert_eq!(dragged_height(200., f32::NAN, 176.), 200.);
         assert_eq!(dragged_height(200., f32::INFINITY, 176.), 200.);
         assert_eq!(dragged_height(200., f32::NEG_INFINITY, 176.), 200.);
-        assert_eq!(Engine::HOST.grip_floor(176., 130.), 176.);
-        assert_eq!(Engine::HOST.grip_floor(48., 130.), 130.);
+    }
+
+    #[test]
+    fn a_grip_shrinks_below_the_opening_height_only_on_windows() {
+        assert_eq!(Engine::WebKit.grip_floor(48., 44.), 48.);
+        assert_eq!(Engine::WebKit.grip_floor(48., 130.), 130.);
+        assert_eq!(Engine::Chromium.grip_floor(48., 44.), 44.);
+        assert_eq!(Engine::Chromium.grip_floor(98., 0.), 15.);
+        let host = Engine::HOST.grip_floor(48., 44.);
+        assert_eq!(host, if cfg!(windows) { 44. } else { 48. });
     }
 }

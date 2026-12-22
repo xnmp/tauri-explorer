@@ -2822,8 +2822,8 @@ fn the_address_field_edits_inside_the_address_bars_pill(cx: &mut TestAppContext)
     );
 }
 
-/// In Tiles, the new-folder input takes its unified `Field::NewFolderTile`
-/// height at every zoom.
+/// In Tiles, the new-folder input is one line tall at every zoom: 2px
+/// padding, a 13px line (15.7px) and 1px edges.
 #[gpui_kit::test]
 fn the_tiles_new_folder_box_is_one_line_tall(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -2833,7 +2833,7 @@ fn the_tiles_new_folder_box_is_one_line_tall(cx: &mut TestAppContext) {
         cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
         settle(cx, &fx);
         let b = find_bounds(cx, &fx, "new-folder-input");
-        let want = explorer_gpui::ui::field::Field::NewFolderTile.height(1) * zoom / 100.;
+        let want = 21.7 * zoom / 100.;
         assert!(
             near(b.size.height, px(want), 1.5),
             "{zoom}%: {want}px: {b:?}"
@@ -2856,8 +2856,7 @@ fn the_new_folder_box_is_accent_edged_and_red_when_refused(cx: &mut TestAppConte
         top_colour(cx, &fx, top)
     };
     let b = find_bounds(cx, &fx, "new-folder-input");
-    let want_h = explorer_gpui::ui::field::Field::NewFolder.height(1);
-    assert!(near(b.size.height, px(want_h), 1.0), "{want_h}px: {b:?}");
+    assert!(near(b.size.height, px(21.7), 1.0), "21.7px: {b:?}");
     assert!(
         edge(cx).is_some_and(|c| common::paint::same(c, hsla(t.accent))),
         "the accent edge at rest"
@@ -5602,8 +5601,7 @@ fn an_empty_folder_shows_the_webviews_empty_state_and_go_back_returns(cx: &mut T
     assert_eq!(path(cx, &fx), s(&fx.root), "back, not up to beta");
 }
 
-/// DV-P4: `.go-up-button:hover` fills the pill with `--subtle-fill-secondary`
-/// (the theme's hover fill), not the control's own secondary fill.
+/// DV-P4: the hovered pill fills with the control's secondary fill.
 #[gpui_kit::test]
 fn the_empty_states_go_back_pill_takes_the_hover_fill(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -5625,14 +5623,7 @@ fn the_empty_states_go_back_pill_takes_the_hover_fill(cx: &mut TestAppContext) {
         f32::from(button.top()) + f32::from(button.size.height) / 2.,
     );
     let tk = cx.read(explorer_gpui::ui::theme::Tokens::get);
-    let want = explorer_gpui::ui::button::paint(
-        explorer_gpui::ui::button::Family::GoUp,
-        explorer_gpui::ui::button::Kind::Secondary,
-        tk.t.background,
-        &tk.t,
-    )
-    .hover
-    .unwrap();
+    let want = tk.c(|t| t.control_fill_secondary.over(t.background));
     match common::paint::top_paint(&quads, scale, probe) {
         Some(common::paint::Paint::Solid(c)) => assert!(
             common::paint::same(c, want),
@@ -6297,12 +6288,6 @@ fn a_failed_listing_offers_the_go_up_pill(cx: &mut TestAppContext) {
         "6px padding, a 13px line, 1px edges: {height}"
     );
     let tk = cx.read(explorer_gpui::ui::theme::Tokens::get);
-    let p = explorer_gpui::ui::button::paint(
-        explorer_gpui::ui::button::Family::GoUp,
-        explorer_gpui::ui::button::Kind::Secondary,
-        tk.t.background,
-        &tk.t,
-    );
     // Away from the pill, so it shows its rest fill.
     cx.update_window(fx.handle, |_, w, cx| w.hover("sidebar", cx))
         .unwrap();
@@ -6310,12 +6295,12 @@ fn a_failed_listing_offers_the_go_up_pill(cx: &mut TestAppContext) {
     let mid = f32::from(button.center().y);
     let fill = top_solid(cx, &fx, (f32::from(button.right()) - 4., mid));
     assert!(
-        fill.is_some_and(|c| common::paint::same(c, p.fill)),
+        fill.is_some_and(|c| common::paint::same(c, tk.c(|t| t.control_fill.over(t.background)))),
         "--control-fill: {fill:?}"
     );
     let edge = top_solid(cx, &fx, (f32::from(button.right()) - 0.5, mid));
     assert!(
-        edge.is_some_and(|c| common::paint::same(c, p.stroke)),
+        edge.is_some_and(|c| common::paint::same(c, tk.c(|t| t.control_stroke.over(t.background)))),
         "--control-stroke: {edge:?}"
     );
     cx.update_window(fx.handle, |_, w, cx| w.click("go-back", cx))
@@ -6615,9 +6600,12 @@ fn a_toolbar_tooltip_shows_after_delay_and_hides_on_leave_and_press(cx: &mut Tes
     assert!(shown(cx).is_none(), "a press hides it");
 }
 
-/// No tooltip shows while a popup menu is open, and tooltips resume once it closes.
+/// KIT-B-R11: GTK hides a tooltip on any press and shows none again until
+/// the pointer leaves the widget and comes back, and none while a popup
+/// menu is up. Right-clicking a bookmark row opened its menu and, 500ms
+/// later, laid the row's tooltip over the menu.
 #[gpui_kit::test]
-fn a_menu_suppresses_tooltips_until_closed(cx: &mut TestAppContext) {
+fn a_press_holds_the_tooltip_until_the_pointer_leaves(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let row = "side-Bookmarks-0";
     let shown = |cx: &mut TestAppContext| found(cx, &fx, "tooltip").is_some();
@@ -6636,25 +6624,88 @@ fn a_menu_suppresses_tooltips_until_closed(cx: &mut TestAppContext) {
     hover(cx, "sidebar");
     assert!(!shown(cx));
 
-    // Right-click opens the menu and suppresses tooltips.
+    // Right-click as the pointer arrives: the menu, and no tooltip over it.
     hover(cx, row);
     with_window(cx, &fx, |w, cx| w.right_click(row, cx));
     settle(cx, &fx);
     wait(cx);
     assert!(menu_open(cx, &fx), "the row's menu");
     assert!(!shown(cx), "no tooltip over the open menu");
-    // While a menu is up, no other target shows a tooltip either.
+    // Closed, the pointer still on the row: still none.
+    keys(cx, &fx, "escape");
+    assert!(!menu_open(cx, &fx));
+    hover(cx, row);
+    wait(cx);
+    assert!(!shown(cx), "none until the pointer leaves the row");
+    // It leaves and comes back: shown again.
+    hover(cx, "sidebar");
+    hover(cx, row);
+    wait(cx);
+    assert!(shown(cx), "back after leaving");
+
+    // A press while it shows hides it, and moving on the row brings none.
+    hover(cx, "up");
+    wait(cx);
+    assert!(shown(cx), "the Up button's tooltip");
+    with_window(cx, &fx, |w, cx| w.click("up", cx));
+    settle(cx, &fx);
+    hover(cx, "up");
+    wait(cx);
+    assert!(!shown(cx), "a press holds it while the pointer stays");
+    // Another target is a fresh hover.
+    hover(cx, row);
+    wait(cx);
+    assert!(shown(cx), "another target shows its own");
+
+    // While a menu is up, no target shows one.
+    hover(cx, "sidebar");
+    with_window(cx, &fx, |w, cx| w.right_click(row, cx));
+    settle(cx, &fx);
+    assert!(menu_open(cx, &fx));
+    wait(cx);
+    // Long after the press that opened it.
     hover(cx, "up");
     wait(cx);
     assert!(menu_open(cx, &fx), "still open");
     assert!(!shown(cx), "none while a menu is up");
-    // Once closed, tooltips resume.
     keys(cx, &fx, "escape");
-    assert!(!menu_open(cx, &fx));
+
+    // Pressed while it shows, then the pointer leaves before any tooltip is
+    // due anywhere, and comes back later: the hold ended when it left,
+    // whether or not GPUI built a tooltip on the way out.
     hover(cx, "sidebar");
-    hover(cx, row);
+    hover(cx, "up");
     wait(cx);
-    assert!(shown(cx), "back after menu closes");
+    assert!(shown(cx), "the Up button's tooltip again");
+    with_window(cx, &fx, |w, cx| w.click("up", cx));
+    settle(cx, &fx);
+    hover(cx, "sidebar");
+    wait(cx);
+    hover(cx, "up");
+    wait(cx);
+    assert!(shown(cx), "back after leaving, no tooltip built in between");
+
+    // Pressed, then the pointer leaves the window from the target (no move
+    // off it inside the window) and comes back onto it: shown.
+    with_window(cx, &fx, |w, cx| w.click("up", cx));
+    settle(cx, &fx);
+    let up = found(cx, &fx, "up").expect("Up");
+    with_window(cx, &fx, |w, cx| {
+        use gpui_kit::InputEvent as _;
+        w.dispatch_event(
+            gpui_kit::MouseExitEvent {
+                position: up.center(),
+                pressed_button: None,
+                modifiers: gpui_kit::Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    settle(cx, &fx);
+    hover(cx, "up");
+    wait(cx);
+    assert!(shown(cx), "back after leaving the window");
 }
 
 /// KIT-B-R11 review: a press holds the target it lands on, not one drawn

@@ -233,7 +233,7 @@ fn the_widgets_keep_their_css_sizes_and_the_layout_invariants(cx: &mut TestAppCo
 }
 
 /// The pill fills `--control-fill` inside `--control-stroke` and hovers to
-/// `--subtle-fill-secondary`; the buttons take their kind's paint; the
+/// `--control-fill-secondary`; the buttons take their kind's paint; the
 /// range's rail left of the thumb is `--accent`, right of it WebKitGTK's
 /// track tone, the thumb its white disc. In a light and a dark theme, so
 /// no colour is fixed.
@@ -247,16 +247,15 @@ fn the_widgets_paint_the_themes_tokens(cx: &mut TestAppContext) {
         let over = |c: Rgba| hsla(c.over(base));
 
         let pill = Rect::of(bounds(cx, &fx, "go-up"));
-        let pill_paint = button::paint(Family::GoUp, Kind::Secondary, base, &t);
         let inside = (pill.x1 - 4., (pill.y0 + pill.y1) / 2.);
         let edge = ((pill.x0 + pill.x1) / 2., pill.y0 + 0.5);
         hover(cx, &fx, (900., 700.));
         assert!(
-            is(paint(cx, &fx, inside), pill_paint.fill),
+            is(paint(cx, &fx, inside), over(t.control_fill)),
             "{name}: the pill rests on --control-fill"
         );
         assert!(
-            is(paint(cx, &fx, edge), pill_paint.stroke),
+            is(paint(cx, &fx, edge), over(t.control_stroke)),
             "{name}: the pill's edge is --control-stroke"
         );
         hover(
@@ -265,18 +264,18 @@ fn the_widgets_paint_the_themes_tokens(cx: &mut TestAppContext) {
             ((pill.x0 + pill.x1) / 2., (pill.y0 + pill.y1) / 2.),
         );
         assert!(
-            is(paint(cx, &fx, inside), pill_paint.hover.unwrap()),
+            is(paint(cx, &fx, inside), over(t.control_fill_secondary)),
             "{name}: the hovered pill fills --control-fill-secondary"
         );
         hover(cx, &fx, (900., 700.));
 
-        for (id, kind) in [
-            ("secondary", Kind::Secondary),
-            ("primary", Kind::Primary),
-            ("danger", Kind::Danger),
+        for (id, fill) in [
+            ("secondary", t.control_fill),
+            ("primary", t.accent),
+            ("danger", t.critical),
         ] {
             let b = Rect::of(bounds(cx, &fx, id));
-            let want = button::paint(Family::Modal, kind, base, &t).fill;
+            let want = over(fill);
             assert!(
                 is(paint(cx, &fx, (b.x1 - 4., (b.y0 + b.y1) / 2.)), want),
                 "{name}: {id} fills its kind's token"

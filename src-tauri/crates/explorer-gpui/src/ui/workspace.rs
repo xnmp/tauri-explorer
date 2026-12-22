@@ -4377,9 +4377,7 @@ fn record_visit(path: &str, cx: &mut App) {
 /// `capture_any_mouse_down` fires only while its own hitbox is hovered, and
 /// an overlay (Settings, a dialog) occludes the workspace's (KIT-B-R7). A
 /// right press is the row's own (`PaneView::row_mouse_down`): on the row
-/// that already has focus it moves no focus. The tooltip rules follow the
-/// pointer here too (KIT-B-R11): a pressed target stays held until a move
-/// or the pointer leaving the window finds it off the target, as GTK does.
+/// that already has focus it moves no focus.
 fn pointer_modality() -> impl IntoElement {
     canvas(
         |_, _, _| {},
@@ -4388,16 +4386,6 @@ fn pointer_modality() -> impl IntoElement {
                 if phase == DispatchPhase::Capture && e.button != MouseButton::Right {
                     let client = window.window_handle().window_id().as_u64();
                     crate::ui::pane::FocusRing::apply(client, RowFocusRing::pointer_press, cx)
-                }
-            });
-            window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture {
-                    crate::ui::tooltip::pointer_moved(window, e.position, cx);
-                }
-            });
-            window.on_mouse_event(|_: &MouseExitEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture {
-                    crate::ui::tooltip::pointer_left(window, cx);
                 }
             });
             // The OS drag this window handed out (an entry drag that left

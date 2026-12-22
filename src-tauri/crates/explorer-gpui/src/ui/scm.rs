@@ -1649,7 +1649,7 @@ impl ScmPanel {
             .text_color(tk.c(|t| t.text_on_accent))
             .cursor_pointer()
             .hover(move |s| s.bg(commit_hover))
-            .unavailable_over(!enabled, 0.4, tk.t.card.over(tk.t.background))
+            .unavailable(!enabled, 0.4)
             .child(Icon::new(IconName::Check).with_size(tk.px(12.)))
             .child(if amend { "Commit (Amend)" } else { "Commit" });
         let commit = if enabled {

@@ -827,30 +827,43 @@ fn the_commit_panel_and_filter_sit_where_webkit_lays_them_out(cx: &mut TestAppCo
     }
 }
 
-/// `.commit-btn:disabled { opacity: .4 }` fades the whole button as one
-/// group (PX-H3): the label stays as readable against the fill as 40% of
-/// the enabled contrast. GPUI's `opacity` faded the label over the already
-/// faded fill, so the harness saw it almost vanish. The painted fill is
-/// the group's result, opaque.
+/// `.commit-btn:disabled { opacity: .4 }`: the disabled Commit button is
+/// faded, and `:hover:not(:disabled)` leaves it alone.
 #[gpui_kit::test]
-fn the_disabled_commit_button_fades_fill_and_label(cx: &mut TestAppContext) {
+fn the_disabled_commit_button_is_faded_and_ignores_hover(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let commit = bounds_of(cx, &fx, "scm-commit").expect("commit");
-    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
     let at = gpui_kit::point(
         f32::from(commit.left()) + 12.0,
         f32::from(commit.center().y),
     );
-    let paint = common::paint::top_paint(&quads, scale, at);
-    let Some(common::paint::Paint::Solid(got)) = paint else {
-        panic!("a solid fill, got {paint:?}");
+    let fill = |cx: &mut TestAppContext| {
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        match common::paint::top_paint(&quads, scale, at) {
+            Some(common::paint::Paint::Solid(c)) => c,
+            other => panic!("a solid fill, got {other:?}"),
+        }
     };
-    assert!(got.a < 0.5, "disabled commit button is faded: {got:?}");
+    let rest = fill(cx);
+    let accent = cx.update(|cx| ui::theme::Tokens::get(cx).c(|t| t.accent));
+    assert!(
+        common::paint::same(rest, accent.opacity(0.4)),
+        "the accent at 40%: {rest:?}"
+    );
+    hover(cx, &fx, commit.center());
+    let hovered = fill(cx);
+    assert!(
+        common::paint::same(rest, hovered),
+        "the pointer changes nothing: {rest:?} vs {hovered:?}"
+    );
 }
 
-/// Clicking the view toggle updates its tooltip title from tree view to flat list.
+/// KIT-B-R11 review: a press holds the element pressed whatever its
+/// tooltip then says. The Tree toggle's title changes with the press
+/// ("Switch to tree view" to "Switch to flat list"); keyed by text, the
+/// new title counted as another target and showed under the pointer.
 #[gpui_kit::test]
-fn a_toggle_whose_title_changes_on_its_press_updates_its_tooltip(cx: &mut TestAppContext) {
+fn a_toggle_whose_title_changes_on_its_press_stays_held(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let toggle = bounds_of(cx, &fx, "scm-view-toggle").expect("toggle");
     let wait = |cx: &mut TestAppContext| {
@@ -862,6 +875,16 @@ fn a_toggle_whose_title_changes_on_its_press_updates_its_tooltip(cx: &mut TestAp
     wait(cx);
     assert_eq!(texts_in(cx, &fx, "tooltip-label"), ["Switch to tree view"]);
     click(cx, &fx, "scm-view-toggle");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(100));
+    // The pointer moves on the toggle: its new title stays held.
+    hover(cx, &fx, toggle.center() + gpui_kit::point(px(1.), px(0.)));
+    wait(cx);
+    assert!(
+        texts_in(cx, &fx, "tooltip-label").is_empty(),
+        "held until the pointer leaves"
+    );
+    // It leaves and comes back: the new title shows.
     hover(cx, &fx, toggle.center() + gpui_kit::point(px(0.), px(200.)));
     hover(cx, &fx, toggle.center());
     wait(cx);

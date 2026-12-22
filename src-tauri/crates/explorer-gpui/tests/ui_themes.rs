@@ -900,14 +900,9 @@ fn theme_picker_rows_step_the_css_pitch_and_open_on_the_nearest_edge(cx: &mut Te
         let (i0, first) = rows[0];
         for &(i, r) in &rows[1..] {
             let want = (i - i0) as f32 * 61. * scale;
-            let slack = if zoom == 100. {
-                1.
-            } else {
-                (i - i0) as f32 * 0.5 + 1.
-            };
             assert!(
-                ((r.y0 - first.y0) - want).abs() <= slack,
-                "{zoom}%: row {i} starts {} below row {i0}, expected ~{want}",
+                ((r.y0 - first.y0) - want).abs() <= 1.,
+                "{zoom}%: row {i} starts {} below row {i0}, CSS {want}",
                 r.y0 - first.y0
             );
         }
@@ -1033,6 +1028,80 @@ fn the_theme_list_reserves_the_scrollbar_gutter(cx: &mut TestAppContext) {
             ((list.x1 - row.x1) - want).abs() <= 1.5,
             "{zoom}%: the row stops 8px + the 8px gutter inside: {row:?} in {list:?}"
         );
+        keys(cx, &fx, "escape");
+    }
+}
+
+/// `PX3-N4` windowing: a catalogue of 300 themes builds only the rows the
+/// 400px list shows and the overscan, opened at the end and scrolled by
+/// the wheel to the middle, and the rows it builds cover the view. A frame
+/// costs the view, not the catalogue.
+#[gpui_kit::test]
+fn a_long_theme_list_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
+    let css: Vec<(String, String)> = (0..300)
+        .map(|i| {
+            (
+                format!("t{i:03}.css"),
+                format!(
+                    "[data-theme=\"t{i:03}\"] {{ color-scheme: dark; --theme-name: \"T {i:03}\"; --theme-description: \"Theme {i}\"; --accent: #ff8800; }}"
+                ),
+            )
+        })
+        .collect();
+    let refs: Vec<(&str, &str)> = css.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let fx = fixture_with(cx, &refs);
+    for zoom in [100f32, 140.] {
+        open_picker_on(cx, &fx, "t299", zoom);
+        let n = fx.ws.read_with(cx, |ws, cx| {
+            ws.theme_picker().unwrap().read(cx).names().len()
+        });
+        assert!(n >= 300, "{zoom}%: {n} themes listed");
+        // 400px over 61px rows: at most 8 meet the view, plus 3 a side.
+        let bound = 400 / 61 + 2 + 2 * 3;
+        let check = |cx: &mut TestAppContext, what: &str| {
+            let rows = picker_rows(cx, &fx);
+            assert!(
+                rows.len() <= bound,
+                "{zoom}%, {what}: {} rows built of {n}",
+                rows.len()
+            );
+            let list = cx
+                .update_window(fx.handle, |_, w, _| {
+                    common::layout::Rect::of(w.find("theme-picker-list").bounds())
+                })
+                .unwrap();
+            for y in [list.y0 + 1., (list.y0 + list.y1) / 2., list.y1 - 1.] {
+                assert!(
+                    rows.iter().any(|(_, r)| r.y0 <= y && r.y1 > y),
+                    "{zoom}%, {what}: a row covers y{y}: {rows:?}"
+                );
+            }
+        };
+        check(cx, "opened at the end");
+        // What a frame costs here, for the report (debug build).
+        let started = std::time::Instant::now();
+        for _ in 0..10 {
+            cx.update_window(fx.handle, |_, w, _| w.refresh()).unwrap();
+            cx.run_until_parked();
+        }
+        eprintln!(
+            "{zoom}%: {n} themes, {:.2} ms a frame",
+            started.elapsed().as_secs_f64() * 100.
+        );
+        let centre = cx
+            .update_window(fx.handle, |_, w, _| {
+                w.find("theme-picker-list").bounds().center()
+            })
+            .unwrap();
+        gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_event(
+            gpui_kit::ScrollEvent {
+                position: centre,
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(9000.))),
+                ..Default::default()
+            },
+        );
+        settle(cx, &fx);
+        check(cx, "wheeled up");
         keys(cx, &fx, "escape");
     }
 }

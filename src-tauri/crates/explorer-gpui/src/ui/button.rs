@@ -195,23 +195,19 @@ pub fn sized_frame_enabled(
         .when(size == Size::Crop, |d| d.h(tk.px(32.)))
 }
 
-/// Disabled styling for buttons: dims the element and switches to `not-allowed`.
-pub trait Unavailable: Styled + Sized {
+/// Disabled styling for buttons: dims the element, switches to `not-allowed`
+/// and drops any hover and press styles set before it.
+pub trait Unavailable: Styled + InteractiveElement + Sized {
     fn unavailable(mut self, disabled: bool, opacity: f32) -> Self {
         if disabled {
             self = self.opacity(opacity).cursor_not_allowed();
+            self.interactivity().clear_pointer_styles();
         }
         self
     }
-
-    /// Delegates to [`Self::unavailable`] (native GPUI opacity instead of
-    /// manual RGBA pre-blending).
-    fn unavailable_over(self, disabled: bool, opacity: f32, _pane: Rgba) -> Self {
-        self.unavailable(disabled, opacity)
-    }
 }
 
-impl<E: Styled> Unavailable for E {}
+impl<E: Styled + InteractiveElement> Unavailable for E {}
 
 /// Keyboard `:focus-visible` ring around a button frame.
 pub fn focus_ring(family: Family, tk: &Tokens) -> impl IntoElement {
@@ -252,7 +248,6 @@ pub fn go_up(id: impl Into<ElementId>, tk: &Tokens) -> Stateful<Div> {
 #[cfg(test)]
 mod tests {
     use super::Unavailable as _;
-    use crate::domain::theme::Rgba;
     use gpui_kit::{div, CursorStyle, Styled as _};
 
     #[test]
@@ -263,15 +258,6 @@ mod tests {
             Some(CursorStyle::OperationNotAllowed)
         );
         assert_eq!(off.style().opacity, Some(0.5));
-
-        let mut over = div()
-            .cursor_pointer()
-            .unavailable_over(true, 0.5, Rgba::hex(0x000000));
-        assert_eq!(
-            over.style().mouse_cursor,
-            Some(CursorStyle::OperationNotAllowed)
-        );
-        assert_eq!(over.style().opacity, Some(0.5));
 
         let mut on = div().cursor_pointer().unavailable(false, 0.5);
         assert_eq!(on.style().mouse_cursor, Some(CursorStyle::PointingHand));

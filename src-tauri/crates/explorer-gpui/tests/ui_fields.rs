@@ -47,6 +47,35 @@ const FIELDS: &[(Field, usize)] = &[
     (Field::WorkspaceRename, 1),
 ];
 
+/// Each class's border-box height (design px): twice its vertical padding,
+/// its lines (Inter's normal line, 1.2109375 x the type size) and 1px edges.
+fn expected_height(field: Field, rows: usize) -> f32 {
+    match (field, rows) {
+        (Field::Report, 8) => 153.6,
+        (Field::PrDescription, 4) => 85.8,
+        (
+            Field::Modal
+            | Field::GraphPrompt
+            | Field::PluginPrompt
+            | Field::Report
+            | Field::KeybindingsSearch
+            | Field::WorkspaceName,
+            1,
+        ) => 35.,
+        (
+            Field::Settings
+            | Field::PluginSetting
+            | Field::BranchFilter
+            | Field::SettingsSearch
+            | Field::PluginsSearch
+            | Field::WorkspaceRename,
+            1,
+        ) => 27.7,
+        (Field::NewFolder | Field::NewFolderTile | Field::TabRename, 1) => 21.7,
+        other => panic!("no expected height for {other:?}"),
+    }
+}
+
 fn id(i: usize) -> SharedString {
     format!("field-{i}").into()
 }
@@ -188,7 +217,7 @@ fn every_field_spans_its_container_at_its_css_height(cx: &mut TestAppContext) {
                     (b.x0 - content.x0).abs() <= 0.5 && (b.x1 - content.x1).abs() <= 0.5,
                     "{context}: {field:?} spans the column: {b:?} in {content:?}"
                 );
-                let want = field.height(*rows) * scale;
+                let want = expected_height(*field, *rows) * scale;
                 // Each padding, line and edge rounds to whole pixels
                 // (`Tokens::px`), up to half a pixel each when zoomed.
                 let slack = if zoom == 100. { 1.5 } else { 3.5 };

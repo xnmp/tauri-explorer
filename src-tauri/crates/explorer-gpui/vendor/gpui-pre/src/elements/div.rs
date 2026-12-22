@@ -3316,16 +3316,49 @@ impl Interactivity {
                     .get_or_insert_with(Default::default)
                     .clone();
 
+                // explorer-gpui patch: a press on the element holds its
+                // tooltip back until the pointer leaves the element.
+                let tooltip_held = element_state
+                    .tooltip_held
+                    .get_or_insert_with(Default::default)
+                    .clone();
+
                 let tooltip_is_hoverable = tooltip_builder.hoverable;
+                if !tooltip_is_hoverable {
+                    window.on_mouse_event({
+                        let (held, hitbox) = (tooltip_held.clone(), hitbox.clone());
+                        let active_tooltip = active_tooltip.clone();
+                        move |_: &MouseDownEvent, phase, window, _| {
+                            if phase.capture() && hitbox.is_hovered(window) {
+                                held.set(true);
+                                clear_active_tooltip(&active_tooltip, window);
+                            }
+                        }
+                    });
+                    window.on_mouse_event({
+                        let (held, bounds) = (tooltip_held.clone(), hitbox.bounds);
+                        move |event: &MouseMoveEvent, phase, _, _| {
+                            if phase.capture() && !bounds.contains(&event.position) {
+                                held.set(false);
+                            }
+                        }
+                    });
+                    window.on_mouse_event({
+                        let held = tooltip_held.clone();
+                        move |_: &MouseExitEvent, _, _, _| held.set(false)
+                    });
+                }
                 let build_tooltip = Rc::new(move |window: &mut Window, cx: &mut App| {
                     Some(((tooltip_builder.build)(window, cx), tooltip_is_hoverable))
                 });
                 // Use bounds instead of testing hitbox since this is called during prepaint.
                 let check_is_hovered_during_prepaint = Rc::new({
                     let pending_mouse_down = pending_mouse_down.clone();
+                    let tooltip_held = tooltip_held.clone();
                     let source_bounds = hitbox.bounds;
                     move |window: &Window| {
                         !window.last_input_was_keyboard()
+                            && !tooltip_held.get()
                             && pending_mouse_down.borrow().is_none()
                             && source_bounds.contains(&window.mouse_position())
                     }
@@ -3333,7 +3366,9 @@ impl Interactivity {
                 let check_is_hovered = Rc::new({
                     let hitbox = hitbox.clone();
                     move |window: &Window| {
-                        pending_mouse_down.borrow().is_none() && hitbox.is_hovered(window)
+                        !tooltip_held.get()
+                            && pending_mouse_down.borrow().is_none()
+                            && hitbox.is_hovered(window)
                     }
                 });
                 register_tooltip_mouse_handlers(
@@ -3755,6 +3790,8 @@ pub struct InteractiveElementState {
     ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
     pub(crate) active_tooltip: Option<Rc<RefCell<Option<ActiveTooltip>>>>,
     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
+    /// explorer-gpui patch: pressed, and the pointer has not left since.
+    tooltip_held: Option<Rc<Cell<bool>>>,
 }
 
 /// Whether or not the element or a group that contains it is clicked by the mouse.

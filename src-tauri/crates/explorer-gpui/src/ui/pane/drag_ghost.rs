@@ -927,23 +927,8 @@ pub(crate) fn rotate_bgra(
 
 /// Clears the pixmap outside its rounded rectangle (anti-aliased).
 fn round_corners(pixmap: &mut tiny_skia::Pixmap, radius: f32) {
-    let (w, h) = (pixmap.width() as f32, pixmap.height() as f32);
-    let r = radius.min(w / 2.0).min(h / 2.0);
-    // Quarter circles as cubics (the control offset 0.5523 r).
-    let k = r * (1.0 - 0.552_284_7);
-    let mut pb = tiny_skia::PathBuilder::new();
-    pb.move_to(r, 0.0);
-    pb.line_to(w - r, 0.0);
-    pb.cubic_to(w - k, 0.0, w, k, w, r);
-    pb.line_to(w, h - r);
-    pb.cubic_to(w, h - k, w - k, h, w - r, h);
-    pb.line_to(r, h);
-    pb.cubic_to(k, h, 0.0, h - k, 0.0, h - r);
-    pb.line_to(0.0, r);
-    pb.cubic_to(0.0, k, k, 0.0, r, 0.0);
-    pb.close();
     let (Some(path), Some(mut mask)) = (
-        pb.finish(),
+        folder_preview::rounded_rect(pixmap.width() as f32, pixmap.height() as f32, radius),
         tiny_skia::Mask::new(pixmap.width(), pixmap.height()),
     ) else {
         return;

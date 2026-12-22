@@ -44,13 +44,6 @@ pub fn file_readable(len: u64) -> bool {
     len <= MAX_IMAGE_FILE_BYTES
 }
 
-/// An animation's canvas and the frames it holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Animation {
-    pub canvas: (u32, u32),
-    pub frames: u32,
-}
-
 /// How a raster picture is decoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Plan {
@@ -571,15 +564,6 @@ impl JpegFrame {
 
 // ── Container walks ───────────────────────────────────────────────────────
 
-fn u16_le(b: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
-}
-
-fn u24_le(b: &[u8], at: usize) -> Option<u32> {
-    let s = b.get(at..at + 3)?;
-    Some(s[0] as u32 | (s[1] as u32) << 8 | (s[2] as u32) << 16)
-}
-
 fn u32_le(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
@@ -588,15 +572,13 @@ fn u32_be(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
 
-/// A GIF's logical screen (the canvas each decoded frame fills) and its
-/// image descriptors. `None` when `bytes` is not a GIF or holds no frame.
-/// A truncated or malformed stream counts the frames begun before it ends,
-/// as many as a decoder could yield.
-pub fn gif_animation(bytes: &[u8]) -> Option<Animation> {
+/// A GIF's frames, one per image descriptor. `None` when `bytes` is not a
+/// GIF or holds no frame. A truncated or malformed stream counts the frames
+/// begun before it ends, as many as a decoder could yield.
+pub fn gif_frames(bytes: &[u8]) -> Option<u32> {
     if !(bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
         return None;
     }
-    let canvas = (u16_le(bytes, 6)? as u32, u16_le(bytes, 8)? as u32);
     let table = |packed: u8| {
         if packed & 0x80 != 0 {
             3usize << ((packed & 0x07) + 1)
@@ -638,7 +620,7 @@ pub fn gif_animation(bytes: &[u8]) -> Option<Animation> {
             _ => break, // The trailer, or bytes no decoder reads on from.
         }
     }
-    (frames > 0).then_some(Animation { canvas, frames })
+    (frames > 0).then_some(frames)
 }
 
 /// A WebP container that names its canvas twice (`VP8X`): the decoder
@@ -646,32 +628,21 @@ pub fn gif_animation(bytes: &[u8]) -> Option<Animation> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Malformed;
 
-/// An animated WebP's canvas (its first `VP8X`, the one a decoder reads)
-/// and `ANMF` frames. `Ok(None)` for a still WebP (no animation flag) or
-/// bytes that are not WebP; an error for a container with more than one
-/// `VP8X`.
-pub fn webp_animation(bytes: &[u8]) -> Result<Option<Animation>, Malformed> {
+/// An animated WebP's `ANMF` frames. `Ok(None)` for a still WebP (no
+/// animation flag) or bytes that are not WebP; an error for a container
+/// with more than one `VP8X`.
+pub fn webp_frames(bytes: &[u8]) -> Result<Option<u32>, Malformed> {
     if bytes.get(0..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WEBP") {
         return Ok(None);
     }
     let mut at = 12;
-    let mut canvas = None;
-    let mut headers = 0;
-    let mut animated = false;
+    let mut animated = None;
     let mut frames = 0u32;
     while let (Some(fourcc), Some(len)) = (bytes.get(at..at + 4), u32_le(bytes, at + 4)) {
         let data = at + 8;
         match fourcc {
-            b"VP8X" => {
-                headers += 1;
-                if headers > 1 {
-                    return Err(Malformed);
-                }
-                animated = bytes.get(data).is_some_and(|flags| flags & 0x02 != 0);
-                canvas = u24_le(bytes, data + 4)
-                    .zip(u24_le(bytes, data + 7))
-                    .map(|(w, h)| (w + 1, h + 1));
-            }
+            b"VP8X" if animated.is_some() => return Err(Malformed),
+            b"VP8X" => animated = Some(bytes.get(data).is_some_and(|flags| flags & 0x02 != 0)),
             b"ANMF" => frames = frames.saturating_add(1),
             _ => {}
         }
@@ -680,44 +651,29 @@ pub fn webp_animation(bytes: &[u8]) -> Result<Option<Animation>, Malformed> {
             .saturating_add(len as usize)
             .saturating_add(len as usize & 1);
     }
-    Ok(canvas.filter(|_| animated).map(|canvas| Animation {
-        canvas,
-        frames: frames.max(1),
-    }))
+    Ok((animated == Some(true)).then_some(frames.max(1)))
 }
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
-/// An APNG's canvas and frames (its `fcTL` chunks, at least the `acTL`
-/// count). `None` for a still PNG (no `acTL` before the image data) or
-/// bytes that are not PNG.
-pub fn apng_animation(bytes: &[u8]) -> Option<Animation> {
+/// An APNG's declared frames (`acTL`), the most its decoder yields however
+/// many the file holds. `None` for a still PNG (no `acTL` before the image
+/// data) or bytes that are not PNG.
+pub fn apng_frames(bytes: &[u8]) -> Option<u32> {
     if bytes.get(0..8)? != PNG_SIGNATURE {
         return None;
     }
     let mut at = 8;
-    let mut canvas = None;
-    let mut declared = None;
-    let mut controls = 0u32;
-    let mut seen_data = false;
     while let (Some(len), Some(kind)) = (u32_be(bytes, at), bytes.get(at + 4..at + 8)) {
-        let data = at + 8;
         match kind {
-            b"IHDR" => canvas = Some((u32_be(bytes, data)?, u32_be(bytes, data + 4)?)),
-            b"acTL" if !seen_data => declared = Some(u32_be(bytes, data)?),
-            b"fcTL" => controls = controls.saturating_add(1),
-            b"IDAT" => seen_data = true,
-            b"IEND" => break,
+            b"acTL" => return Some(u32_be(bytes, at + 8)?.max(1)),
+            b"IDAT" => return None,
             _ => {}
         }
         // Length, type, data and CRC.
-        at = data.saturating_add(len as usize).saturating_add(4);
+        at = at.saturating_add(len as usize).saturating_add(12);
     }
-    let declared = declared?;
-    Some(Animation {
-        canvas: canvas?,
-        frames: controls.max(declared).max(1),
-    })
+    None
 }
 
 #[cfg(test)]
@@ -875,28 +831,16 @@ mod tests {
 
     #[test]
     fn gif_frames_are_counted_from_their_descriptors() {
-        assert_eq!(
-            gif_animation(&gif(8192, 8192, 1000)),
-            Some(Animation {
-                canvas: (8192, 8192),
-                frames: 1000
-            })
-        );
-        assert_eq!(
-            gif_animation(&gif(3, 2, 1)),
-            Some(Animation {
-                canvas: (3, 2),
-                frames: 1
-            })
-        );
-        assert_eq!(gif_animation(&gif(3, 2, 0)), None, "no frame");
-        assert_eq!(gif_animation(b"GIF89a"), None, "truncated header");
-        assert_eq!(gif_animation(b"\x89PNG\r\n\x1a\n"), None);
+        assert_eq!(gif_frames(&gif(8192, 8192, 1000)), Some(1000));
+        assert_eq!(gif_frames(&gif(3, 2, 1)), Some(1));
+        assert_eq!(gif_frames(&gif(3, 2, 0)), None, "no frame");
+        assert_eq!(gif_frames(b"GIF89a"), None, "truncated header");
+        assert_eq!(gif_frames(b"\x89PNG\r\n\x1a\n"), None);
         // A stream cut inside its third frame (22 bytes each, then the
         // trailer) counts the frame begun.
         let whole = gif(4, 4, 5);
         let cut = &whole[..whole.len() - 1 - 2 * 22 - 3];
-        assert_eq!(gif_animation(cut).map(|a| a.frames), Some(3));
+        assert_eq!(gif_frames(cut), Some(3));
     }
 
     #[test]
@@ -905,7 +849,7 @@ mod tests {
         let bytes = gif(3, 2, 7);
         let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(&bytes)).unwrap();
         let decoded = decoder.into_frames().collect_frames().unwrap().len() as u32;
-        assert_eq!(gif_animation(&bytes).map(|a| a.frames), Some(decoded));
+        assert_eq!(gif_frames(&bytes), Some(decoded));
     }
 
     fn chunk(fourcc: &[u8; 4], data: &[u8]) -> Vec<u8> {
@@ -936,16 +880,10 @@ mod tests {
 
     #[test]
     fn animated_webp_frames_are_counted_from_their_chunks() {
-        assert_eq!(
-            webp_animation(&webp(0x02, (16_000, 9000), 300)),
-            Ok(Some(Animation {
-                canvas: (16_000, 9000),
-                frames: 300
-            }))
-        );
-        assert_eq!(webp_animation(&webp(0x00, (10, 10), 0)), Ok(None), "still");
-        assert_eq!(webp_animation(b"RIFF\0\0\0\0WEBPVP8 "), Ok(None));
-        assert_eq!(webp_animation(b"GIF89a"), Ok(None));
+        assert_eq!(webp_frames(&webp(0x02, (16_000, 9000), 300)), Ok(Some(300)));
+        assert_eq!(webp_frames(&webp(0x00, (10, 10), 0)), Ok(None), "still");
+        assert_eq!(webp_frames(b"RIFF\0\0\0\0WEBPVP8 "), Ok(None));
+        assert_eq!(webp_frames(b"GIF89a"), Ok(None));
     }
 
     /// A second `VP8X` naming a small canvas once made the walk plan 30
@@ -958,7 +896,7 @@ mod tests {
         spoof.extend(chunk(b"VP8X", &small));
         let len = (spoof.len() - 8) as u32;
         spoof[4..8].copy_from_slice(&len.to_le_bytes());
-        assert_eq!(webp_animation(&spoof), Err(Malformed));
+        assert_eq!(webp_frames(&spoof), Err(Malformed));
     }
 
     #[test]
@@ -1222,24 +1160,16 @@ mod tests {
     }
 
     #[test]
-    fn apng_frames_are_its_frame_controls_or_its_declared_count() {
-        let frames = |b: &[u8]| apng_animation(b).map(|a| (a.canvas, a.frames));
-        assert_eq!(frames(&apng(3, 3)), Some(((4000, 3000), 3)));
-        assert_eq!(
-            frames(&apng(1, 40)),
-            Some(((4000, 3000), 40)),
-            "more than declared"
-        );
-        assert_eq!(frames(&apng(40, 1)), Some(((4000, 3000), 40)));
+    fn apng_frames_are_its_declared_count() {
+        assert_eq!(apng_frames(&apng(3, 3)), Some(3));
+        assert_eq!(apng_frames(&apng(1, 40)), Some(1), "more than declared");
+        assert_eq!(apng_frames(&apng(40, 1)), Some(40));
+        assert_eq!(apng_frames(&apng(3, 3)[..40]), None, "cut short");
         let mut still = b"\x89PNG\r\n\x1a\n".to_vec();
         still.extend(png_chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]));
         still.extend(png_chunk(b"IDAT", &[0; 4]));
         still.extend(png_chunk(b"acTL", &[0, 0, 0, 9, 0, 0, 0, 0]));
-        assert_eq!(
-            apng_animation(&still),
-            None,
-            "acTL after the data is not APNG"
-        );
+        assert_eq!(apng_frames(&still), None, "acTL after the data is not APNG");
     }
 
     #[test]

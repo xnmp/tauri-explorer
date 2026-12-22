@@ -4,6 +4,8 @@
 //! (`explorer_platform::thumbnails::get_folder_preview`); this module holds
 //! the glyph's two layers and where the photos sit. Pure.
 
+use resvg::{tiny_skia, usvg};
+
 use crate::domain::file_icons::{emblem_svg, FolderDecoration, RepositoryGlyph, FOLDER_BACK};
 use crate::domain::thumbnails::{ThumbForm, ThumbKey};
 
@@ -216,98 +218,93 @@ impl Tilt {
         self.canvas_px() as f32 / self.scale()
     }
 
-    /// The turned photo from a `width` x `height` BGRA (straight alpha)
-    /// thumbnail, cropped to its centre square as `object-fit: cover` does:
-    /// a [`Tilt::canvas_px`]-square BGRA bitmap, transparent around the
-    /// photo and its shadow, its edges antialiased.
+    /// The turned photo from a `width` x `height` opaque BGRA thumbnail,
+    /// cropped to its centre square as `object-fit: cover` does: a
+    /// [`Tilt::canvas_px`]-square BGRA bitmap (straight alpha), transparent
+    /// around the photo and its shadow, its edges antialiased.
     pub fn render(self, bgra: &[u8], width: u32, height: u32) -> Vec<u8> {
-        let canvas = self.canvas_px();
-        let mut out = vec![0u8; (canvas * canvas * 4) as usize];
-        if width == 0 || height == 0 || bgra.len() < (width * height * 4) as usize {
-            return out;
-        }
-        let (side, a) = (self.photo_px(), self.radians());
-        let (sin, cos) = a.sin_cos();
-        let half = side / 2.0;
-        let radius = PHOTO_RADIUS * self.scale();
-        let (dy, sigma) = (SHADOW_DY * self.scale(), SHADOW_SIGMA * self.scale());
+        self.paint(bgra, width, height).map_or_else(
+            || vec![0; self.canvas_px().pow(2) as usize * 4],
+            |canvas| {
+                let straight = canvas.pixels().iter().map(|px| px.demultiply());
+                straight
+                    .flat_map(|px| {
+                        let alpha = (px.alpha() as f32 * BACK_OPACITY).round() as u8;
+                        [px.red(), px.green(), px.blue(), alpha]
+                    })
+                    .collect()
+            },
+        )
+    }
+
+    /// The photo over its shadow, before its opacity. Its bytes keep the
+    /// thumbnail's BGRA order (the shadow is black). `None` for an empty or
+    /// short thumbnail.
+    fn paint(self, bgra: &[u8], width: u32, height: u32) -> Option<tiny_skia::Pixmap> {
+        let bytes = bgra.get(..width as usize * height as usize * 4)?;
+        let photo = tiny_skia::PixmapRef::from_bytes(bytes, width, height)?;
+        let mut canvas = tiny_skia::Pixmap::new(self.canvas_px(), self.canvas_px())?;
+        resvg::render(
+            &self.shadow()?,
+            tiny_skia::Transform::identity(),
+            &mut canvas.as_mut(),
+        );
+        let (side, centre) = (self.photo_px(), canvas.width() as f32 / 2.0);
         let crop = width.min(height) as f32;
-        let (x0, y0) = ((width as f32 - crop) / 2.0, (height as f32 - crop) / 2.0);
-        let centre = canvas as f32 / 2.0;
-        for j in 0..canvas {
-            for i in 0..canvas {
-                let (px, py) = (i as f32 + 0.5 - centre, j as f32 + 0.5 - centre);
-                // Back into the photo's own frame (CSS turns it clockwise).
-                let (lx, ly) = (px * cos + py * sin, -px * sin + py * cos);
-                let cover = (0.5 - rounded_box(lx, ly, half, radius)).clamp(0.0, 1.0);
-                let shade = SHADOW_ALPHA
-                    * 0.5
-                    * erfc(
-                        rounded_box(lx, ly - dy, half, radius) / (sigma * std::f32::consts::SQRT_2),
-                    );
-                let alpha = cover + shade * (1.0 - cover);
-                if alpha <= 0.0 {
-                    continue;
-                }
-                let colour = if cover > 0.0 {
-                    let u = x0 + (lx + half) / side * crop;
-                    let v = y0 + (ly + half) / side * crop;
-                    bilinear(bgra, width, height, u, v)
-                } else {
-                    [0.0; 3]
-                };
-                let k = cover / alpha;
-                let o = ((j * canvas + i) * 4) as usize;
-                for c in 0..3 {
-                    out[o + c] = (colour[c] * k).round().clamp(0.0, 255.0) as u8;
-                }
-                out[o + 3] = (alpha * BACK_OPACITY * 255.0).round().clamp(0.0, 255.0) as u8;
-            }
-        }
-        out
+        let cover = tiny_skia::Transform::from_scale(side / crop, side / crop)
+            .pre_translate((crop - width as f32) / 2.0, (crop - height as f32) / 2.0);
+        let paint = tiny_skia::Paint {
+            shader: tiny_skia::Pattern::new(
+                photo,
+                tiny_skia::SpreadMode::Pad,
+                tiny_skia::FilterQuality::Bilinear,
+                1.0,
+                cover,
+            ),
+            ..Default::default()
+        };
+        // Filled as a path: `draw_pixmap` leaves a turned edge jagged.
+        canvas.fill_path(
+            &rounded_rect(side, side, PHOTO_RADIUS * self.scale())?,
+            &paint,
+            tiny_skia::FillRule::Winding,
+            tiny_skia::Transform::from_rotate_at(self.degrees as f32, centre, centre)
+                .pre_translate(centre - side / 2.0, centre - side / 2.0),
+            None,
+        );
+        Some(canvas)
+    }
+
+    /// The shadow alone, on the bitmap's canvas.
+    fn shadow(self) -> Option<usvg::Tree> {
+        let (canvas, side, scale) = (self.canvas_px(), self.photo_px(), self.scale());
+        let (degrees, centre) = (self.degrees, canvas as f32 / 2.0);
+        let (x, y) = (centre - side / 2.0, centre - side / 2.0 + SHADOW_DY * scale);
+        let (radius, sigma) = (PHOTO_RADIUS * scale, SHADOW_SIGMA * scale);
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{canvas}" height="{canvas}"><filter id="blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="{sigma}"/></filter><g transform="rotate({degrees} {centre} {centre})"><rect x="{x}" y="{y}" width="{side}" height="{side}" rx="{radius}" fill-opacity="{SHADOW_ALPHA}" filter="url(#blur)"/></g></svg>"#
+        );
+        usvg::Tree::from_str(&svg, &usvg::Options::default()).ok()
     }
 }
 
-/// Signed distance from (x, y) to a `half`-wide square rounded by `r`,
-/// centred on the origin: negative inside.
-fn rounded_box(x: f32, y: f32, half: f32, r: f32) -> f32 {
-    let (qx, qy) = (x.abs() - (half - r), y.abs() - (half - r));
-    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
-    outside + qx.max(qy).min(0.0) - r
-}
-
-/// The complementary error function (Abramowitz and Stegun 7.1.26, to
-/// 1.5e-7): a Gaussian-blurred edge's profile.
-fn erfc(x: f32) -> f32 {
-    let z = x.abs();
-    let t = 1.0 / (1.0 + 0.327_591_1 * z);
-    let poly = t
-        * (0.254_829_6
-            + t * (-0.284_496_74 + t * (1.421_413_7 + t * (-1.453_152_1 + t * 1.061_405_4))));
-    let tail = poly * (-z * z).exp();
-    if x >= 0.0 {
-        tail
-    } else {
-        2.0 - tail
-    }
-}
-
-/// The BGR at (u, v) in pixel units, blended from its four neighbours,
-/// edges clamped.
-fn bilinear(bgra: &[u8], width: u32, height: u32, u: f32, v: f32) -> [f32; 3] {
-    let (fx, fy) = (u - 0.5, v - 0.5);
-    let (x0, y0) = (fx.floor(), fy.floor());
-    let (tx, ty) = (fx - x0, fy - y0);
-    let at = |x: f32, y: f32, c: usize| {
-        let x = (x.max(0.0) as u32).min(width - 1);
-        let y = (y.max(0.0) as u32).min(height - 1);
-        bgra[((y * width + x) * 4) as usize + c] as f32
-    };
-    std::array::from_fn(|c| {
-        let top = at(x0, y0, c) * (1.0 - tx) + at(x0 + 1.0, y0, c) * tx;
-        let bottom = at(x0, y0 + 1.0, c) * (1.0 - tx) + at(x0 + 1.0, y0 + 1.0, c) * tx;
-        top * (1.0 - ty) + bottom * ty
-    })
+/// A `w` x `h` rectangle at the origin, its corners rounded by `radius`.
+pub(crate) fn rounded_rect(w: f32, h: f32, radius: f32) -> Option<tiny_skia::Path> {
+    let r = radius.min(w / 2.0).min(h / 2.0);
+    // Quarter circles as cubics (the control offset 0.5523 r).
+    let k = r * (1.0 - 0.552_284_7);
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(r, 0.0);
+    pb.line_to(w - r, 0.0);
+    pb.cubic_to(w - k, 0.0, w, k, w, r);
+    pb.line_to(w, h - r);
+    pb.cubic_to(w, h - k, w - k, h, w - r, h);
+    pb.line_to(r, h);
+    pb.cubic_to(k, h, 0.0, h - k, 0.0, h - r);
+    pb.line_to(0.0, r);
+    pb.cubic_to(0.0, k, k, 0.0, r, 0.0);
+    pb.close();
+    pb.finish()
 }
 
 /// A folder's preview: its images with their content versions, so a

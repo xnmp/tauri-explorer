@@ -234,14 +234,11 @@ fn probe_raster<R: BufRead + Seek>(
 /// picture. A GIF is always an animation, as its decoder reads it.
 fn walk_frames(bytes: &[u8], format: ImageFormat) -> Result<Option<(Animated, u32)>, NoPicture> {
     Ok(match format {
-        ImageFormat::Gif => Some((
-            Animated::Gif,
-            image_budget::gif_animation(bytes).map_or(1, |a| a.frames),
-        )),
-        ImageFormat::WebP => image_budget::webp_animation(bytes)
+        ImageFormat::Gif => Some((Animated::Gif, image_budget::gif_frames(bytes).unwrap_or(1))),
+        ImageFormat::WebP => image_budget::webp_frames(bytes)
             .map_err(fail)?
-            .map(|a| (Animated::WebP, a.frames)),
-        ImageFormat::Png => image_budget::apng_animation(bytes).map(|a| (Animated::Apng, a.frames)),
+            .map(|frames| (Animated::WebP, frames)),
+        ImageFormat::Png => image_budget::apng_frames(bytes).map(|frames| (Animated::Apng, frames)),
         _ => None,
     })
 }
@@ -626,45 +623,24 @@ fn rgba8_in_place(buf: &mut [u8], color: image::ColorType, pixels: usize) -> Res
     Ok(())
 }
 
-/// Applies an EXIF orientation in place, as `DynamicImage::apply_orientation`
-/// does; a quarter turn transposes in place rather than copying.
+/// Applies an EXIF orientation in place. `DynamicImage::apply_orientation`
+/// flips in place but copies the picture for a quarter turn, so that is a
+/// [`transpose`] and the flip that completes it.
 fn orient_in_place(
-    mut image: image::RgbaImage,
+    image: image::RgbaImage,
     orientation: image::metadata::Orientation,
 ) -> image::RgbaImage {
-    use image::imageops::{flip_horizontal_in_place, flip_vertical_in_place, rotate180_in_place};
     use image::metadata::Orientation as O;
-    match orientation {
-        O::NoTransforms => image,
-        O::Rotate180 => {
-            rotate180_in_place(&mut image);
-            image
-        }
-        O::FlipHorizontal => {
-            flip_horizontal_in_place(&mut image);
-            image
-        }
-        O::FlipVertical => {
-            flip_vertical_in_place(&mut image);
-            image
-        }
-        O::Rotate90 => {
-            let mut image = transpose(image);
-            flip_horizontal_in_place(&mut image);
-            image
-        }
-        O::Rotate270 => {
-            let mut image = transpose(image);
-            flip_vertical_in_place(&mut image);
-            image
-        }
-        O::Rotate90FlipH => transpose(image),
-        O::Rotate270FlipH => {
-            let mut image = transpose(image);
-            rotate180_in_place(&mut image);
-            image
-        }
-    }
+    let (image, flip) = match orientation {
+        O::Rotate90 => (transpose(image), O::FlipHorizontal),
+        O::Rotate270 => (transpose(image), O::FlipVertical),
+        O::Rotate90FlipH => (transpose(image), O::NoTransforms),
+        O::Rotate270FlipH => (transpose(image), O::Rotate180),
+        in_place => (image, in_place),
+    };
+    let mut image = image::DynamicImage::ImageRgba8(image);
+    image.apply_orientation(flip);
+    image.into_rgba8()
 }
 
 /// Transposes `image` in place by following the permutation's cycles,
@@ -861,42 +837,44 @@ mod tests {
         out
     }
 
+    /// Appends a PNG chunk with its CRC.
+    fn png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend((data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend(kind);
+        out.extend(data);
+        let crc = crc32(&out[start..]);
+        out.extend(crc.to_be_bytes());
+    }
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &b in bytes {
+            crc ^= b as u32;
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+
     /// A PNG whose header claims `w`×`h` (`depth`-bit RGBA): one empty
     /// IDAT, valid CRCs, so only the claimed size can refuse it.
     fn claimed_png(w: u32, h: u32, depth: u8, interlace: u8) -> Vec<u8> {
-        fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
-            out.extend((data.len() as u32).to_be_bytes());
-            let start = out.len();
-            out.extend(kind);
-            out.extend(data);
-            let crc = crc32(&out[start..]);
-            out.extend(crc.to_be_bytes());
-        }
-        fn crc32(bytes: &[u8]) -> u32 {
-            let mut crc = !0u32;
-            for &b in bytes {
-                crc ^= b as u32;
-                for _ in 0..8 {
-                    crc = if crc & 1 != 0 {
-                        (crc >> 1) ^ 0xEDB8_8320
-                    } else {
-                        crc >> 1
-                    };
-                }
-            }
-            !crc
-        }
         let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
         let mut ihdr = w.to_be_bytes().to_vec();
         ihdr.extend(h.to_be_bytes());
         ihdr.extend([depth, 6, 0, 0, interlace]);
-        chunk(&mut out, b"IHDR", &ihdr);
-        chunk(
+        png_chunk(&mut out, b"IHDR", &ihdr);
+        png_chunk(
             &mut out,
             b"IDAT",
             &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01],
         );
-        chunk(&mut out, b"IEND", &[]);
+        png_chunk(&mut out, b"IEND", &[]);
         out
     }
 
@@ -986,6 +964,56 @@ mod tests {
         let small = decode(gif(30, 20, 12)).unwrap();
         assert_eq!(small.len(), 12, "a small one animates");
         assert_eq!(decoded_pixels(&small), 30 * 20 * 12);
+    }
+
+    /// A 3×2 APNG that declares `declared` frames and holds `held`.
+    fn apng(declared: u32, held: u32) -> Vec<u8> {
+        let still = png(3, 2);
+        let data_at = still.windows(4).position(|w| w == b"IDAT").unwrap() + 4;
+        let len = u32::from_be_bytes(still[data_at - 8..data_at - 4].try_into().unwrap());
+        let data = &still[data_at..data_at + len as usize];
+        // The signature and IHDR.
+        let mut out = still[..33].to_vec();
+        png_chunk(
+            &mut out,
+            b"acTL",
+            &[declared.to_be_bytes(), [0; 4]].concat(),
+        );
+        let mut sequence = 0u32..;
+        let mut next = || sequence.next().unwrap().to_be_bytes();
+        for i in 0..held {
+            let mut control = next().to_vec();
+            for v in [3u32, 2, 0, 0] {
+                control.extend(v.to_be_bytes());
+            }
+            control.extend([0, 1, 0, 10, 0, 0]);
+            png_chunk(&mut out, b"fcTL", &control);
+            if i == 0 {
+                png_chunk(&mut out, b"IDAT", data);
+            } else {
+                png_chunk(&mut out, b"fdAT", &[&next()[..], data].concat());
+            }
+        }
+        png_chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
+    /// The declared count plans the decode: the decoder yields no more,
+    /// whatever the file holds.
+    #[test]
+    fn an_apng_draws_the_frames_it_declares() {
+        for (declared, held, drawn) in [(3, 3, 3), (2, 4, 2), (4, 2, 2)] {
+            let bytes = apng(declared, held);
+            let (_, frames) = frames_decoder(&bytes, ImageFormat::Png).unwrap();
+            assert_eq!(
+                frames.take_while(Result::is_ok).count(),
+                drawn,
+                "the decoder: {declared} declared, {held} held"
+            );
+            assert_eq!(probe(&bytes).unwrap().pixels, Some((3, 2)));
+            assert_eq!(decode(bytes).unwrap().len(), drawn);
+        }
+        assert_eq!(decode(png(3, 2)).unwrap().len(), 1, "a still");
     }
 
     /// The probe refuses what the decoder could not hold: a GIF decoder

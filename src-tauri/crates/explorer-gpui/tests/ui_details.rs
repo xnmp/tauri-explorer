@@ -1327,6 +1327,11 @@ fn stop(cx: &mut TestAppContext, fx: &Fixture) -> Stop {
     if with_window(cx, fx, |w, _| sidebar.is_focused(w)) {
         return Stop::Sidebar;
     }
+    let nav = (0..explorer_gpui::ui::pane::NAV_BUTTONS)
+        .find(|i| with_window(cx, fx, |w, cx| pane.read(cx).nav_focus(*i).is_focused(w)));
+    if let Some(i) = nav {
+        return Stop::Nav(i);
+    }
     let ring_in = |cx: &mut TestAppContext, region: &'static str| {
         with_window(cx, fx, |w, _| {
             w.try_find(region)
@@ -1341,11 +1346,6 @@ fn stop(cx: &mut TestAppContext, fx: &Fixture) -> Stop {
     }
     if find(cx, fx, "control-ring").is_some() {
         return Stop::Control;
-    }
-    let nav = (0..explorer_gpui::ui::pane::NAV_BUTTONS)
-        .find(|i| with_window(cx, fx, |w, cx| pane.read(cx).nav_focus(*i).is_focused(w)));
-    if let Some(i) = nav {
-        return Stop::Nav(i);
     }
     (0..8)
         .find(|i| find(cx, fx, ("col-sep-ring", *i)).is_some())

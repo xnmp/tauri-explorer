@@ -116,6 +116,7 @@ pub mod vibrancy_opacity;
 pub mod video_player;
 pub mod virtual_folder;
 pub mod wallpaper;
+pub mod weighted_lru;
 pub mod window_keys;
 pub mod window_session;
 pub mod wire;

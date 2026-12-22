@@ -23,7 +23,8 @@ use gpui_kit::component::text::{
 };
 use gpui_kit::*;
 
-use crate::domain::markdown_math::{placeholder, FormulaCache, Found, Placeholder, Prepared};
+use crate::domain::markdown_math::{placeholder, Found, Placeholder, Prepared};
+use crate::domain::weighted_lru::WeightedLru;
 use crate::model::math_raster::{self, Formula, MathJob, Request, MAX_FORMULAS};
 use crate::model::LockExt;
 use crate::ui::app_state::AppState;
@@ -184,7 +185,7 @@ pub struct MathCache {
 }
 
 struct CacheInner {
-    formulas: FormulaCache<MathKey, Arc<Typeset>>,
+    formulas: WeightedLru<MathKey, Arc<Typeset>>,
     /// Pictures no longer held, for a preview to drop from GPUI's atlas.
     retired: Vec<Arc<RenderImage>>,
     /// How many pictures have been sent out of GPUI's atlas.
@@ -202,7 +203,7 @@ impl MathCache {
     pub fn new(max_entries: usize, max_bytes: u64) -> Self {
         Self {
             inner: Mutex::new(CacheInner {
-                formulas: FormulaCache::new(max_entries, max_bytes),
+                formulas: WeightedLru::new(max_entries, max_bytes),
                 retired: Vec::new(),
                 #[cfg(any(test, feature = "test-support"))]
                 dropped: 0,
@@ -233,7 +234,7 @@ impl MathCache {
     #[cfg(any(test, feature = "test-support"))]
     pub fn holds(&self, tex: &str) -> bool {
         let inner = self.inner.lock_or_recover();
-        let held = inner.formulas.keys().any(|k| &*k.tex == tex);
+        let held = inner.formulas.iter().any(|(k, _)| &*k.tex == tex);
         held
     }
 

@@ -19,6 +19,9 @@ use crate::ui::field::{Field as FieldClass, TextField};
 use crate::ui::settings::{dropdown, form_switch, text_button, Dropdown};
 use crate::ui::theme::Tokens;
 
+/// The form's inputs and selects share one height (`settings-form.css`).
+const CONTROL_HEIGHT: f32 = 32.;
+
 /// The editor's text fields, bound to the selected profile.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Field {
@@ -553,7 +556,7 @@ fn choices(
             max_width: None,
             fit_options: false,
             width: None,
-            height: Some(32.),
+            height: Some(CONTROL_HEIGHT),
         },
         tk,
         window,
@@ -834,7 +837,8 @@ impl Render for LanguageModelsView {
                             FieldClass::Settings,
                             this.input(f),
                         )
-                        .w_full(),
+                        .w_full()
+                        .h(tk.px(CONTROL_HEIGHT)),
                     ),
                     &tk,
                 )
@@ -941,7 +945,8 @@ impl Render for LanguageModelsView {
                         "Replacement API key",
                         div().w_full().child(
                             TextField::new("lm-key-input", FieldClass::Settings, &self.key)
-                                .w_full(),
+                                .w_full()
+                                .h(tk.px(CONTROL_HEIGHT)),
                         ),
                         &tk,
                     )

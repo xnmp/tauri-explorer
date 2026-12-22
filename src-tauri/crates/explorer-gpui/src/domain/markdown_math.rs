@@ -15,11 +15,7 @@
 //! inline, a `$$` fence around `b2` for a block), and every other dollar is
 //! escaped, so mdast finds exactly those. The preview's plugins
 //! (`ui::preview::math`) draw the placeholders from [`Prepared::formulas`].
-//!
-//! [`FormulaCache`] is the per-expression cache of typeset formulas (#1418):
-//! bounded by entries and by weight (pixels), least recently used first.
 
-use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::Range;
 use std::sync::Arc;
@@ -394,92 +390,6 @@ pub fn verbatim_ranges(source: &str) -> Vec<Range<usize>> {
     merged
 }
 
-// ── The per-expression cache ──────────────────────────────────────────────
-
-/// A cache of typeset formulas: at most `max_entries` entries and
-/// `max_weight` total weight, the least recently used evicted first. The
-/// newest entry stays even when it alone is over the weight bound.
-pub struct FormulaCache<K, V> {
-    entries: HashMap<K, (V, u64, u64)>,
-    max_entries: usize,
-    max_weight: u64,
-    weight: u64,
-    clock: u64,
-}
-
-impl<K: Hash + Eq + Clone, V> FormulaCache<K, V> {
-    pub fn new(max_entries: usize, max_weight: u64) -> Self {
-        Self {
-            entries: HashMap::new(),
-            max_entries: max_entries.max(1),
-            max_weight,
-            weight: 0,
-            clock: 0,
-        }
-    }
-
-    /// The entry for `key`, now the most recently used.
-    pub fn get(&mut self, key: &K) -> Option<&V> {
-        self.clock += 1;
-        let clock = self.clock;
-        self.entries.get_mut(key).map(|(value, _, used)| {
-            *used = clock;
-            &*value
-        })
-    }
-
-    /// Whether `key` has an entry (not counted as a use).
-    pub fn contains(&self, key: &K) -> bool {
-        self.entries.contains_key(key)
-    }
-
-    /// Stores `value` of `weight`; returns the values it evicted (and any
-    /// value it replaced), for the caller to release.
-    pub fn insert(&mut self, key: K, value: V, weight: u64) -> Vec<V> {
-        self.clock += 1;
-        let mut evicted = Vec::new();
-        if let Some((old, old_weight, _)) = self.entries.remove(&key) {
-            self.weight -= old_weight;
-            evicted.push(old);
-        }
-        self.weight += weight;
-        self.entries
-            .insert(key.clone(), (value, weight, self.clock));
-        while self.entries.len() > self.max_entries
-            || (self.weight > self.max_weight && self.entries.len() > 1)
-        {
-            let oldest = self
-                .entries
-                .iter()
-                .filter(|(k, _)| **k != key)
-                .min_by_key(|(_, (_, _, used))| *used)
-                .map(|(k, _)| k.clone());
-            let Some(oldest) = oldest else { break };
-            if let Some((value, weight, _)) = self.entries.remove(&oldest) {
-                self.weight -= weight;
-                evicted.push(value);
-            }
-        }
-        evicted
-    }
-
-    pub fn keys(&self) -> impl Iterator<Item = &K> {
-        self.entries.keys()
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    pub fn weight(&self) -> u64 {
-        self.weight
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -669,27 +579,5 @@ mod tests {
         assert_eq!(placeholder("i", true), None);
         assert_eq!(placeholder("i1a", true), None);
         assert_eq!(placeholder("", false), None);
-    }
-
-    #[test]
-    fn the_cache_keeps_the_recent_within_its_bounds() {
-        let mut cache = FormulaCache::new(3, 100);
-        assert!(cache.insert("a", 1, 10).is_empty());
-        assert!(cache.insert("b", 2, 10).is_empty());
-        assert!(cache.insert("c", 3, 10).is_empty());
-        assert_eq!(cache.get(&"a"), Some(&1));
-        // Over the entry bound: `b` is the least recently used.
-        assert_eq!(cache.insert("d", 4, 10), vec![2]);
-        assert!(!cache.contains(&"b"));
-        // Over the weight bound: the oldest go until it fits.
-        assert_eq!(cache.insert("e", 5, 85), vec![3, 1]);
-        assert_eq!(cache.weight(), 95);
-        // A lone entry over the bound stays: it is the one on screen.
-        assert_eq!(cache.insert("f", 6, 500), vec![4, 5]);
-        assert_eq!(cache.len(), 1);
-        assert_eq!(cache.get(&"f"), Some(&6));
-        // Replacing an entry hands the old value back.
-        assert_eq!(cache.insert("f", 7, 1), vec![6]);
-        assert_eq!(cache.weight(), 1);
     }
 }

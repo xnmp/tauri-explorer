@@ -2,6 +2,55 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.50.0 — 2026-12-23
+
+Tauri Explorer is now a native app. It draws its own interface with GPUI
+instead of a web page in a WebView, so it no longer needs WebView2 on Windows
+or WebKitGTK on Linux (#2281). It installs over earlier versions and updates
+from them.
+
+**When you update:** settings, bookmarks and plugins carry over. Tabs and
+workspaces start afresh. Plugin windows built as web pages do not open; update
+TraceExplorer and Image Generation to versions made for v0.50.0.
+
+### Added
+
+- The app downloads and verifies an update in the background, then restarts
+  into it.
+- Settings has a section sidebar and grouped cards (#2271).
+- Plugins can show native dialogs with searchable grouped dropdowns, menus,
+  thumbnails and several jobs at once (#2281).
+- The Resolution column in Details view sorts (#2275).
+- The address bar marks Google Drive, WSL and removable drives (#2277, #2278).
+
+### Changed
+
+- Selected rows use a soft accent fill instead of bars and a heavy focus ring
+  (#2261).
+- A column's resize handle matches the app's other handles (#2260).
+- Hiding file names in Tiles only hides them beside pictures, and says so
+  (#2262).
+- On Windows, Open With shows Windows' own chooser (#2199), and Translucency
+  changes open windows (#1923).
+- The Demo, Nano Banana, Upscale and Theme from Image built-in plugins are
+  gone. The Image Generation and TraceExplorer plugins generate and edit
+  images.
+
+### Fixed
+
+- Settings search matches words, not scattered letters (#2273).
+- On Windows, several Recycle Bin items can be deleted in one go (#2009).
+- On Windows, deleting from a drive without a Recycle Bin offers to delete
+  permanently (#2276).
+- On Windows, WebP, GIF and network images can be set as wallpaper (#2129),
+  and a zoomable preview shows a magnifying glass (#2270).
+
+### Known gaps
+
+- Trace view, the graph of how images were made, is not in the native app yet.
+- Screen readers and input methods for languages such as Chinese and Japanese
+  have not been verified.
+
 ## v0.43.0 — 2026-12-22
 
 ### Added

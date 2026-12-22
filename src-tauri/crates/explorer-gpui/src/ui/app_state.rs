@@ -21,8 +21,8 @@ pub type UpdateChecker = Rc<
     >,
 >;
 
-/// Applies a prepared self-update and relaunches (`install_update`, #1679).
-pub type UpdateInstaller = Rc<dyn Fn() -> LocalBoxFuture<'static, Result<(), String>>>;
+/// Installs the update the checker prepared (`install_update`, #1679).
+pub type UpdateInstaller = Rc<dyn Fn() -> LocalBoxFuture<'static, Result<AfterInstall, String>>>;
 
 /// Mounts a discovered unmounted removable drive by device id and returns its
 /// mount path (`drives::mount`, #677, #1660).
@@ -54,74 +54,59 @@ pub fn refusing_update_installer() -> UpdateInstaller {
     Rc::new(|| Box::pin(async { Err("Self-update is not available in this build".into()) }))
 }
 
-/// What the shell does after `self_update::install_latest` (#2209, #1679).
-#[derive(Debug, PartialEq, Eq)]
+/// How the app ends once an update is installed (#2209, #1679).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AfterInstall {
-    /// Start this (the replaced AppImage or `.app`) and exit.
+    /// Quit, then start this (the replaced AppImage or `.app`).
     Relaunch(std::path::PathBuf),
-    /// The Windows installer is running: exit so it can replace our files.
-    Exit,
+    /// The Windows installer is running: quit so it can replace our files.
+    /// It starts the new version.
+    Quit,
 }
 
 /// Maps the installer's outcome to the shell's next step, or the message the
 /// failed-install toast shows.
 pub fn after_install(
-    outcome: Option<explorer_platform::self_update::InstallOutcome>,
+    outcome: explorer_platform::self_update::InstallOutcome,
 ) -> Result<AfterInstall, String> {
     use explorer_platform::self_update::InstallOutcome;
     match outcome {
-        Some(InstallOutcome::Replaced(path)) => Ok(AfterInstall::Relaunch(path)),
-        Some(InstallOutcome::InstallerLaunched) => Ok(AfterInstall::Exit),
-        Some(InstallOutcome::ManagedExternally) => {
+        InstallOutcome::Replaced(path) => Ok(AfterInstall::Relaunch(path)),
+        InstallOutcome::InstallerLaunched => Ok(AfterInstall::Quit),
+        InstallOutcome::ManagedExternally => {
             Err("this copy is managed by your system; update it with your package manager".into())
         }
-        None => Err("no newer release is available".into()),
     }
 }
 
-/// App wiring: downloads, verifies and installs the newer release through
-/// `explorer_platform::self_update`, then relaunches (or exits for the
-/// Windows installer). The session was flushed before this runs.
-pub fn app_update_installer() -> UpdateInstaller {
-    Rc::new(|| {
-        Box::pin(async {
-            let outcome = crate::model::platform::spawn(
-                explorer_platform::self_update::install_latest(crate::ui::about::VERSION),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-            match after_install(outcome)? {
-                AfterInstall::Relaunch(path) => {
-                    let mut relaunch = if cfg!(target_os = "macos") {
-                        let mut open = std::process::Command::new("open");
-                        open.arg("-n").arg(&path);
-                        open
-                    } else {
-                        std::process::Command::new(&path)
-                    };
-                    relaunch
-                        .spawn()
-                        .map_err(|e| format!("installed, but could not restart: {e}"))?;
-                    std::process::exit(0)
-                }
-                AfterInstall::Exit => std::process::exit(0),
-            }
-        })
-    })
-}
-
-/// App wiring: checks the shared update channel (`latest_release_notice`) for
-/// a newer release than this shell's version.
-pub fn app_update_checker() -> UpdateChecker {
-    Rc::new(|_auto_update| {
-        Box::pin(async {
-            crate::model::platform::spawn(explorer_platform::update_check::latest_release_notice(
+/// App wiring: checks the update channel for a newer release, downloading it
+/// when the setting and this copy allow, and installs what was downloaded.
+pub fn app_updates() -> (UpdateChecker, UpdateInstaller) {
+    use explorer_platform::self_update;
+    let job = self_update::Job::default();
+    let checked = job.clone();
+    let checker: UpdateChecker = Rc::new(move |auto_update| {
+        let job = checked.clone();
+        Box::pin(async move {
+            crate::model::platform::spawn(self_update::latest_offer(
+                job,
                 crate::ui::about::VERSION,
+                auto_update,
             ))
             .await
             .map_err(|e| e.to_string())
         })
-    })
+    });
+    let installer: UpdateInstaller = Rc::new(move || {
+        let job = job.clone();
+        Box::pin(async move {
+            crate::model::platform::spawn_blocking(move || job.install())
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(after_install)
+        })
+    });
+    (checker, installer)
 }
 
 use crate::domain::keybindings::Overrides;
@@ -2209,23 +2194,21 @@ mod after_install_tests {
     use std::path::PathBuf;
 
     #[test]
-    fn a_replaced_image_relaunches_it_and_the_windows_installer_exits() {
+    fn a_replaced_image_relaunches_it_and_the_windows_installer_quits() {
         let image = PathBuf::from("/opt/Tauri_Explorer.AppImage");
         assert_eq!(
-            after_install(Some(InstallOutcome::Replaced(image.clone()))),
+            after_install(InstallOutcome::Replaced(image.clone())),
             Ok(AfterInstall::Relaunch(image))
         );
         assert_eq!(
-            after_install(Some(InstallOutcome::InstallerLaunched)),
-            Ok(AfterInstall::Exit)
+            after_install(InstallOutcome::InstallerLaunched),
+            Ok(AfterInstall::Quit)
         );
     }
 
     #[test]
-    fn a_system_managed_copy_or_no_release_keeps_running_with_a_reason() {
-        let managed = after_install(Some(InstallOutcome::ManagedExternally)).unwrap_err();
+    fn a_system_managed_copy_keeps_running_with_a_reason() {
+        let managed = after_install(InstallOutcome::ManagedExternally).unwrap_err();
         assert!(managed.contains("package manager"), "{managed}");
-        let none = after_install(None).unwrap_err();
-        assert!(none.contains("no newer release"), "{none}");
     }
 }

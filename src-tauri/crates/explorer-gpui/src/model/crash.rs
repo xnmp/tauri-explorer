@@ -44,7 +44,7 @@ pub fn panic_report(
     backtrace: &str,
 ) -> String {
     format!(
-        "tauri-explorer-gpui {version} crash report\n\
+        "tauri-explorer {version} crash report\n\
          {environment}\n\
          time: {epoch_secs} (unix)\n\
          panic: {message}\n\
@@ -162,7 +162,7 @@ mod tests {
     #[test]
     fn a_report_carries_the_panic_and_where() {
         let r = panic_report("0.1.0", "os: linux", 7, "boom", "a.rs:1:2", "bt");
-        assert!(r.starts_with("tauri-explorer-gpui 0.1.0 crash report\nos: linux\n"));
+        assert!(r.starts_with("tauri-explorer 0.1.0 crash report\nos: linux\n"));
         assert!(r.contains("panic: boom\nlocation: a.rs:1:2\n"));
         assert!(r.ends_with("backtrace:\nbt\n"));
         assert_eq!(
@@ -197,7 +197,7 @@ mod tests {
     #[test]
     fn the_shell_has_its_own_folder() {
         if let Some(dir) = default_dir() {
-            assert!(dir.ends_with("tauri-explorer-gpui/crashes"));
+            assert!(dir.starts_with(crate::model::app_log::default_dir().unwrap()));
         }
     }
 }

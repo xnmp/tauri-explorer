@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the latest GPUI shell (branch feat/gpui-migration) and install it, on
+# Build the newest development version (branch dev) and install it, on
 # Linux and macOS. Windows: gpui_install.ps1.
 #
 #   scripts/gpui_install.sh                 build the branch's tip and install it
@@ -23,7 +23,7 @@
 # libxkbcommon-x11-dev libvulkan1; Arch: alsa-lib libxkbcommon-x11 vulkan-icd-loader).
 set -euo pipefail
 
-BRANCH=feat/gpui-migration
+BRANCH=dev
 REPO_URL=https://github.com/xnmp/tauri-explorer.git
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/tauri-explorer-gpui"
 source_dir=""
@@ -123,6 +123,6 @@ echo "Installed the GPUI shell at $target. Restart any open GPUI windows."
 [[ $replace == 1 ]] || exit 0
 
 case "$target" in
-  /usr/*) command -v pacman >/dev/null && echo "Note: a package upgrade (pacman) puts the WebView app back; rerun this script after one." ;;
+  /usr/*) command -v pacman >/dev/null && echo "Note: a package upgrade (pacman) puts the released version back; rerun this script after one." ;;
 esac
-echo "Note: the shell's self-update installs the WebView release; turn off 'Install Updates Automatically' in Settings to keep the GPUI shell."
+echo "Note: self-update installs the released version; turn off 'Install Updates Automatically' in Settings to keep this build."

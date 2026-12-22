@@ -1,27 +1,35 @@
-# The GPUI shell's Rust suites on Windows and macOS (#2022). The shell lives
-# on feat/gpui-migration only until user testing, so this runs on pushes to
-# that branch; local runs cover Linux, and `cargo xwin` only cross-checks
-# Windows. Platform-only scar rows (docs/gpui-scar-tissue-ledger.md,
-# HONOURED-UNTESTED-PLATFORM) get their host here.
+# The released app (the GPUI shell, ADR 0032): its Rust suites and packages on
+# Linux, macOS and Windows. A release needs a successful dev push run
+# (scripts/release-ci-gate.mjs), so dev pushes have no path filter. PRs run
+# the Linux suites only. Platform-only scar rows
+# (docs/gpui-scar-tissue-ledger.md, HONOURED-UNTESTED-PLATFORM) get their host
+# here.
 name: GPUI platforms
 
 on:
-  push:
-    branches: [feat/gpui-migration]
+  pull_request:
+    branches: [dev]
     paths:
-      - "src-tauri/crates/explorer-gpui/**"
-      - "src-tauri/crates/explorer-platform/**"
-      - "src-tauri/crates/explorer-core/**"
+      - "src-tauri/crates/**"
       - "src-tauri/vendor/**"
       - ".github/workflows/gpui-platforms.yml"
+  push:
+    branches: [dev, "feat/gpui-**"]
   workflow_dispatch:
+
+# PRs share a group per PR ref and dev pushes one group per workflow, both
+# cancelling in progress: a newer commit cancels its superseded run (#1798).
+# Every other event gets a unique run-ID group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/dev') && 'dev-push' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
 
 jobs:
   rust:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     defaults:
@@ -31,6 +39,16 @@ jobs:
         working-directory: src-tauri/crates/explorer-gpui
     steps:
       - uses: actions/checkout@v7
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        timeout-minutes: 25
+        uses: ./.github/actions/tauri-linux-deps
+        with:
+          packages: >-
+            libasound2-dev libdbus-1-dev libglib2.0-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
+            libwayland-dev libfontconfig-dev libvulkan-dev cmake nasm ffmpeg
+            xclip wl-clipboard
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -63,3 +81,145 @@ jobs:
       - name: Vendored Windows platform tests
         if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && runner.os == 'Windows' }}
         run: cargo test -p gpui-pre-windows --lib
+
+  # The release's own packaging, unsigned, so a packaging fault shows on dev
+  # and not in release.yml. Each package is installed and started.
+  package:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri/crates/explorer-gpui
+          key: package
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        timeout-minutes: 25
+        uses: ./.github/actions/tauri-linux-deps
+        with:
+          packages: >-
+            libasound2-dev libdbus-1-dev libglib2.0-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
+            libwayland-dev libfontconfig-dev libvulkan-dev cmake nasm patchelf file
+
+      - name: Install tauri-cli
+        if: runner.os != 'Linux'
+        shell: bash
+        run: cargo install tauri-cli --locked
+
+      - name: Pack for Linux
+        if: runner.os == 'Linux'
+        run: |
+          scripts/build-app.sh
+          scripts/linux-packages.sh
+
+      - name: Pack for macOS
+        if: runner.os == 'macOS'
+        run: scripts/macos-release-build.sh aarch64-apple-darwin
+
+      - name: Pack for Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          scripts/build-app.sh
+          cargo tauri bundle
+          # The runner has the VC++ runtime installed; users may not.
+          dumpbin=$(find "/c/Program Files/Microsoft Visual Studio" -path '*Hostx64/x64/dumpbin.exe' -print -quit)
+          imports=$("$dumpbin" -nologo -dependents src-tauri/target/release/tauri-explorer.exe)
+          echo "$imports"
+          grep -qi 'KERNEL32' <<<"$imports"
+          if grep -qiE 'VCRUNTIME|MSVCP' <<<"$imports"; then
+            echo "::error::the app needs the VC++ runtime, which its installers do not ship"
+            exit 1
+          fi
+
+      - name: Install and start the Linux packages
+        if: runner.os == 'Linux'
+        working-directory: src-tauri/target/release/bundle
+        run: |
+          sudo apt-get install -y ./deb/*.deb xvfb
+          tauri-explorer --diagnostics
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          ./appimage/*.AppImage --diagnostics
+          # 124: timeout stopped an app that was still running.
+          for app in tauri-explorer ./appimage/*.AppImage; do
+            status=0
+            WAYLAND_DISPLAY= xvfb-run -a timeout 20 "$app" /tmp || status=$?
+            [[ $status == 124 ]] || { echo "::error::$app exited with $status"; exit 1; }
+          done
+
+      - name: Start the macOS app
+        if: runner.os == 'macOS'
+        working-directory: src-tauri/target/aarch64-apple-darwin/release/bundle
+        run: |
+          mount=$(mktemp -d)
+          hdiutil attach dmg/*.dmg -nobrowse -readonly -mountpoint "$mount" -quiet
+          "$mount"/*.app/Contents/MacOS/tauri-explorer --diagnostics
+          "$mount"/*.app/Contents/MacOS/tauri-explorer & app=$!
+          sleep 15
+          kill "$app"
+
+      # Over the latest release, as users update: one installed copy remains,
+      # it is this build, and it stays running.
+      - name: Upgrade the released Windows app and start it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          function Install-Msi($path) {
+            $setup = Start-Process msiexec -ArgumentList '/i', "`"$path`"", '/qn', '/norestart' -Wait -PassThru
+            if ($setup.ExitCode -ne 0) { throw "msiexec exited $($setup.ExitCode) for $path" }
+          }
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern '*_x64_en-US.msi' --dir released
+          Install-Msi (Get-Item released/*.msi).FullName
+          Install-Msi (Get-Item src-tauri/target/release/bundle/msi/*.msi).FullName
+          $entries = @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+            Where-Object DisplayName -eq 'tauri-explorer')
+          if ($entries.Count -ne 1) { throw "expected one installed copy, found $($entries.Count)" }
+          $exe = Join-Path $env:ProgramFiles 'tauri-explorer/tauri-explorer.exe'
+          $built = 'src-tauri/target/release/tauri-explorer.exe'
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash $built).Hash) { throw 'the installed app is not this build' }
+          $app = Start-Process $exe -PassThru
+          Start-Sleep 15
+          if ($app.HasExited) { throw "the app exited with $($app.ExitCode)" }
+          Stop-Process $app
+
+      # The setup.exe pair, with the updater's /UPDATE.
+      - name: Upgrade a copy installed by setup.exe
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          function Install-Setup($path, $options) {
+            $setup = Start-Process $path -ArgumentList $options -Wait -PassThru
+            if ($setup.ExitCode -ne 0) { throw "$path exited $($setup.ExitCode)" }
+          }
+          $msi = (Get-Item src-tauri/target/release/bundle/msi/*.msi).FullName
+          Start-Process msiexec -ArgumentList '/x', "`"$msi`"", '/qn', '/norestart' -Wait
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern '*_x64-setup.exe' --dir released
+          Install-Setup (Get-Item released/*-setup.exe).FullName '/S'
+          Install-Setup (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe).FullName '/S', '/UPDATE'
+          $entries = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+            Where-Object DisplayName -eq 'tauri-explorer')
+          if ($entries.Count -ne 1) { throw "expected one installed copy, found $($entries.Count)" }
+          $exe = Join-Path $entries[0].InstallLocation.Trim('"') 'tauri-explorer.exe'
+          $built = 'src-tauri/target/release/tauri-explorer.exe'
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash $built).Hash) { throw 'the installed app is not this build' }
+          & $exe --diagnostics | Out-String
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-${{ runner.os }}
+          path: |
+            src-tauri/target/release/bundle/*/*.*
+            src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+          retention-days: 5

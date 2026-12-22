@@ -187,15 +187,7 @@ fn the_plugin_is_listed_in_the_webviews_order(cx: &mut TestAppContext) {
     fx.palette(cx, "Plugins");
     fx.keys(cx, "enter");
     let texts = fx.texts_in(cx, "plugins-body");
-    let webview = [
-        "Demo Plugin",
-        "Nano Banana",
-        "AI Rename",
-        "AI Organize",
-        "AI Columns",
-        "Theme from Image",
-        "Upscale",
-    ];
+    let webview = ["AI Rename", "AI Organize", "AI Columns"];
     let at: Vec<usize> = webview
         .iter()
         .map(|name| {

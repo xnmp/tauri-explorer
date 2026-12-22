@@ -209,7 +209,7 @@ impl Manifest {
         }
         if self.sdk_version >= 4 {
             if let Some(proto) = self.ui_protocol {
-                if proto != super::ui_protocol::UI_PROTOCOL_VERSION {
+                if !super::ui_protocol::supports_ui_protocol(proto) {
                     return Err(invalid("Incompatible plugin UI protocol version"));
                 }
             }
@@ -257,9 +257,7 @@ impl Manifest {
                 ));
             }
         } else if self.files.len() != 1 || !self.files.contains_key(&self.backend) {
-            return Err(invalid(
-                "Native-UI plugin must declare its backend payload",
-            ));
+            return Err(invalid("Native-UI plugin must declare its backend payload"));
         }
         let mut total = 0u64;
         for (name, file) in &self.files {
@@ -775,7 +773,9 @@ pub(super) mod tests {
 
     #[test]
     fn sdk_v4_supports_dual_mode_and_native_only_packages_and_rejects_misuse() {
-        use super::super::ui_protocol::{CommandAction, CommandDecl, Contributes, DialogDecl, UI_PROTOCOL_VERSION};
+        use super::super::ui_protocol::{
+            CommandAction, CommandDecl, Contributes, DialogDecl, UI_PROTOCOL_VERSION,
+        };
         let profile = tempfile::tempdir().unwrap();
         let root = profile.path().join("plugins");
 

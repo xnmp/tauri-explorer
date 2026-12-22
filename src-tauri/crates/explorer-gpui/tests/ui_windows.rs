@@ -3618,6 +3618,7 @@ fn tab_paths(cx: &mut TestAppContext, ws: &Entity<WorkspaceView>) -> Vec<String>
     })
 }
 
+#[cfg(target_os = "linux")]
 fn platform_drop(cx: &mut TestAppContext, on: AnyWindowHandle, at: Point<Pixels>) {
     use gpui_kit::{ExternalPaths, FileDropEvent};
     let mut vcx = gpui_kit::VisualTestContext::from_window(on, cx);
@@ -3630,6 +3631,7 @@ fn platform_drop(cx: &mut TestAppContext, on: AnyWindowHandle, at: Point<Pixels>
     settle(cx, on);
 }
 
+#[cfg(target_os = "linux")]
 fn platform_drag_ended(cx: &mut TestAppContext, source: AnyWindowHandle) {
     let ev = gpui_kit::PlatformInput::FileDrop(gpui_kit::FileDropEvent::Ended);
     cx.update_window(source, |_, w, cx| w.dispatch_event(ev, cx))

@@ -22,10 +22,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin
@@ -48,11 +44,7 @@ jobs:
         shell: bash
         run: cargo install tauri-cli --locked || true
 
-      - name: Install frontend dependencies
-        shell: bash
-        run: bun install --frozen-lockfile
-
-      - name: Build, sign and notarize Tauri app
+      - name: Build, sign and notarize the app
         shell: bash
         timeout-minutes: 75
         env:

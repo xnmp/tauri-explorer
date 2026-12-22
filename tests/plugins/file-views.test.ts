@@ -138,7 +138,7 @@ describe("pane persistence and SDK versions", () => {
     }
   });
 
-  it("runs SDK 1, SDK 2 and SDK 3 packages", () => {
-    expect(SUPPORTED_SDK_VERSIONS).toEqual([1, 2, 3]);
+  it("runs SDK 1 to SDK 4 packages", () => {
+    expect(SUPPORTED_SDK_VERSIONS).toEqual([1, 2, 3, 4]);
   });
 });

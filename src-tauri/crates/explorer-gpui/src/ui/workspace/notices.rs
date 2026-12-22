@@ -14,7 +14,7 @@ use gpui_kit::*;
 use super::WorkspaceView;
 use crate::domain::toast::{self, ToastKind};
 use crate::model::crash::Offered;
-use crate::ui::app_state::AppState;
+use crate::ui::app_state::{AfterInstall, AppState};
 use crate::ui::button::Unavailable as _;
 use crate::ui::icons::{artwork_image, glyph};
 use crate::ui::modal::{dialog_button, ButtonSize, Card as ModalCard, Kind as ModalKind};
@@ -250,8 +250,17 @@ impl WorkspaceView {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = install.await;
-            this.update(cx, |this, cx| {
-                if let Err(err) = result {
+            this.update(cx, |this, cx| match result {
+                Ok(AfterInstall::Relaunch(path)) => {
+                    // The relaunch inherits every descriptor native code left
+                    // open, the old AppImage's mount among them.
+                    #[cfg(target_os = "linux")]
+                    explorer_platform::update_check::restart_fds::mark_all_cloexec();
+                    cx.set_restart_path(path);
+                    cx.restart();
+                }
+                Ok(AfterInstall::Quit) => cx.quit(),
+                Err(err) => {
                     this.update_installing = false;
                     this.show_toast(
                         ToastKind::Error,

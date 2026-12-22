@@ -267,7 +267,10 @@ pub struct WgpuRenderer {
     #[cfg(not(target_family = "wasm"))]
     compositor_gpu: Option<CompositorGpuHint>,
     state: RendererState,
+    /// What the surface should be; [`Self::draw`] applies it.
     surface_config: wgpu::SurfaceConfiguration,
+    /// What it was last configured as.
+    applied_config: wgpu::SurfaceConfiguration,
     atlas: Arc<WgpuAtlas>,
     transparent_alpha_mode: wgpu::CompositeAlphaMode,
     opaque_alpha_mode: wgpu::CompositeAlphaMode,
@@ -497,6 +500,7 @@ impl WgpuRenderer {
             context: gpu_context,
             compositor_gpu,
             state: RendererState::Ready { surface, core },
+            applied_config: surface_config.clone(),
             surface_config,
             atlas,
             transparent_alpha_mode,
@@ -1022,7 +1026,7 @@ impl Compiling<'_> {
 }
 
 impl WgpuRenderer {
-    /// Records the new drawable size and reconfigures the surface when one is present.
+    /// Records the new drawable size, for the next frame.
     /// The size is kept even without GPU resources so that recovery restores it.
     pub fn update_drawable_size(&mut self, size: Size<DevicePixels>) {
         let width = size.width.0 as u32;
@@ -1043,10 +1047,6 @@ impl WgpuRenderer {
         }
         self.surface_config.width = clamped_width.max(1);
         self.surface_config.height = clamped_height.max(1);
-
-        if let RendererState::Ready { surface, core } = &self.state {
-            surface.configure(&core.resources.device, &self.surface_config);
-        }
     }
 
     pub fn set_subpixel_layout(&mut self, is_bgr: bool) {
@@ -1057,19 +1057,11 @@ impl WgpuRenderer {
     }
 
     pub fn update_transparency(&mut self, transparent: bool) {
-        let new_alpha_mode = if transparent {
+        self.surface_config.alpha_mode = if transparent {
             self.transparent_alpha_mode
         } else {
             self.opaque_alpha_mode
         };
-        if new_alpha_mode == self.surface_config.alpha_mode {
-            return;
-        }
-        self.surface_config.alpha_mode = new_alpha_mode;
-
-        if let RendererState::Ready { surface, core } = &self.state {
-            surface.configure(&core.resources.device, &self.surface_config);
-        }
     }
 
     #[allow(dead_code)]
@@ -1145,6 +1137,13 @@ impl WgpuRenderer {
             }
         } else {
             self.failed_frame_count = 0;
+        }
+
+        // explorer-gpui patch: applied once here, so changes that cancel out before a frame
+        // (a window opening asks for its decorations, then hears which it gets) cost nothing.
+        if self.applied_config != self.surface_config {
+            surface.configure(&core.resources.device, &self.surface_config);
+            self.applied_config = self.surface_config.clone();
         }
 
         let frame = match surface.get_current_texture() {
@@ -2203,6 +2202,7 @@ impl WgpuRenderer {
             }
         };
         surface.configure(&core.resources.device, &self.surface_config);
+        self.applied_config = self.surface_config.clone();
         self.state = RendererState::Ready { surface, core };
 
         Ok(())

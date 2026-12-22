@@ -582,7 +582,12 @@ impl WaylandWindowState {
                     width: DevicePixels(f32::from(options.bounds.size.width) as i32),
                     height: DevicePixels(f32::from(options.bounds.size.height) as i32),
                 },
-                transparent: true,
+                // explorer-gpui patch: what the first configure will most likely ask for.
+                // A compositor that offers decorations usually draws them, and a window
+                // is transparent only with its own or a translucent background. A wrong
+                // guess costs a second configuration of the surface.
+                transparent: options.window_background != WindowBackgroundAppearance::Opaque
+                    || globals.decoration_manager.is_none(),
                 // Prefer Mailbox to avoid blocking. Falls back to FIFO if Mailbox is unsupported.
                 preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
             };

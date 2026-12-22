@@ -2846,6 +2846,10 @@ pub struct WindowParams {
     #[cfg_attr(feature = "wayland", allow(dead_code))]
     pub app_id: Option<String>,
 
+    /// explorer-gpui patch: what `set_background_appearance` is about to get, for
+    /// Wayland's first surface configuration.
+    pub window_background: WindowBackgroundAppearance,
+
     pub window_min_size: Option<Size<Pixels>>,
 
     #[cfg(target_os = "macos")]

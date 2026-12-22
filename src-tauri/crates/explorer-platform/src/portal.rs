@@ -15,7 +15,6 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -125,11 +124,11 @@ pub fn opt_path_bytes(options: &HashMap<String, OwnedValue>, key: &str) -> Optio
     }
 }
 
-/// Convert absolute paths to file:// URIs (percent-encoded).
+/// Convert absolute wire paths to file:// URIs (percent-encoded bytes).
 pub fn paths_to_uris(paths: &[String]) -> Vec<String> {
     paths
         .iter()
-        .filter_map(|p| url::Url::from_file_path(Path::new(p)).ok())
+        .filter_map(|p| url::Url::from_file_path(crate::wire_path::decode(p).ok()?).ok())
         .map(|u| u.to_string())
         .collect()
 }

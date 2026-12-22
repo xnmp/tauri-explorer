@@ -1,4 +1,3 @@
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 use super::{model::*, rules::*};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
@@ -291,7 +290,7 @@ impl Store {
             .filter_map(std::result::Result::ok);
         for entry in entries {
             let name = entry.file_name();
-            let name = name.to_string_lossy();
+            let name = crate::wire_path::encode(&name);
             let inert =
                 matches!(
                     name.as_ref(),
@@ -1212,7 +1211,7 @@ impl Store {
             ));
         }
         self.transaction(|tx| {
-            tx.execute("INSERT INTO roots(package,path)VALUES(?1,?2)ON CONFLICT(package)DO UPDATE SET path=excluded.path", params![package, path.to_string_lossy()])
+            tx.execute("INSERT INTO roots(package,path)VALUES(?1,?2)ON CONFLICT(package)DO UPDATE SET path=excluded.path", params![package, crate::wire_path::encode_path(&path)])
                 .map_err(sql)?;
             Ok(())
         })

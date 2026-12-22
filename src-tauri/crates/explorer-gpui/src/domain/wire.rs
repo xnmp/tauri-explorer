@@ -37,6 +37,46 @@ pub fn display(wire: &str) -> String {
     wire_path::lossy(wire).into_owned()
 }
 
+/// The wire name an edit of `original`'s display text means. Display text
+/// cannot spell bytes that are not text, so what the edit left alone at
+/// either end keeps its own bytes: `bad\xff.txt` renamed to `bad\u{FFFD}.md`
+/// is `bad\xff.md`. The rest is taken as typed.
+pub fn edited_name(original: &str, draft: &str) -> String {
+    let typed = |text: &str| wire_path::encode_bytes(text.as_bytes()).into_owned();
+    let Ok(bytes) = wire_path::decode_bytes(original) else {
+        return typed(draft);
+    };
+    // Each shown character with the bytes it stands for.
+    let shown: Vec<(char, &[u8])> = bytes
+        .utf8_chunks()
+        .flat_map(|chunk| {
+            let valid = chunk.valid();
+            let invalid = chunk.invalid();
+            valid
+                .char_indices()
+                .map(move |(at, c)| (c, &valid.as_bytes()[at..at + c.len_utf8()]))
+                .chain((!invalid.is_empty()).then_some((char::REPLACEMENT_CHARACTER, invalid)))
+        })
+        .collect();
+    let draft: Vec<char> = draft.chars().collect();
+    let same = |(a, b): &(&(char, &[u8]), &char)| a.0 == **b;
+    let head = shown.iter().zip(&draft).take_while(same).count();
+    let tail = shown[head..]
+        .iter()
+        .rev()
+        .zip(draft[head..].iter().rev())
+        .take_while(same)
+        .count();
+    let kept = |part: &[(char, &[u8])]| part.iter().flat_map(|(_, b)| b.to_vec()).collect();
+    let middle: String = draft[head..draft.len() - tail].iter().collect();
+    let name: [Vec<u8>; 3] = [
+        kept(&shown[..head]),
+        middle.into_bytes(),
+        kept(&shown[shown.len() - tail..]),
+    ];
+    wire_path::encode_bytes(&name.concat()).into_owned()
+}
+
 /// `std::fs::canonicalize` with the Windows verbatim prefix removed where
 /// the plain form names the same file (`dunce::canonicalize`): the form the
 /// shell shows, stores and compares. Identical to `canonicalize` elsewhere.
@@ -134,6 +174,31 @@ mod tests {
         assert_ne!(wire, display(&wire), "the wire form is not display text");
         assert_eq!(native(&wire), raw, "decoding restores the exact bytes");
         assert!(display(&wire).contains('\u{FFFD}'));
+    }
+
+    #[test]
+    fn an_edit_keeps_the_bytes_it_did_not_touch() {
+        let wire = |bytes: &[u8]| wire_path::encode_bytes(bytes).into_owned();
+        let cases: [(&[u8], &str, &[u8]); 9] = [
+            (b"bad\xff.txt", "bad\u{FFFD}.md", b"bad\xff.md"),
+            (b"bad\xff.txt", "good\u{FFFD}.txt", b"good\xff.txt"),
+            (b"bad\xff.txt", "bad.txt", b"bad.txt"),
+            (b"bad\xff.txt", "new.txt", b"new.txt"),
+            (b"a\xffb\xfec", "a\u{FFFD}X\u{FFFD}c", b"a\xffX\xfec"),
+            (b"\xff\xff", "\u{FFFD}", b"\xff"),
+            (b"plain.txt", "\u{FFFD}.txt", "\u{FFFD}.txt".as_bytes()),
+            // Typed characters the wire form reserves are escaped.
+            (b"plain", "p\u{EFFF}n", "p\u{EFFF}n".as_bytes()),
+            // Joining a lead byte to its continuation makes one letter.
+            (b"\xc3-\xa9", "\u{FFFD}\u{FFFD}", "\u{e9}".as_bytes()),
+        ];
+        for (original, draft, expected) in cases {
+            assert_eq!(
+                edited_name(&wire(original), draft),
+                wire(expected),
+                "{original:?} edited to {draft:?}"
+            );
+        }
     }
 
     #[test]

@@ -3,7 +3,6 @@
 //! the platform crate (`explorer_platform::archive`, #2068); the app supplies
 //! the renderer owner, the window's recovery runtime, its forward file
 //! history and the Tauri progress events.
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 use crate::error::AppError;
 use crate::file_history::{self, MutationReply};
@@ -32,7 +31,7 @@ pub(crate) async fn compress_to_zip(
     // Validation is pure and precedes admission: an invalid selection must not
     // acquire native ownership or reserve a history position.
     let request = CompressRequest::new(paths)?;
-    let directories = vec![request.parent().to_string_lossy().into_owned()];
+    let directories = vec![crate::wire_path::encode_path(request.parent()).into_owned()];
     run_archive(
         &window,
         session_id,
@@ -68,7 +67,7 @@ pub(crate) async fn extract_archive(
     job_id: Option<u64>,
 ) -> Result<MutationReply<String>, AppError> {
     let request = ExtractRequest::new(archive_path)?;
-    let directories = vec![request.parent().to_string_lossy().into_owned()];
+    let directories = vec![crate::wire_path::encode_path(request.parent()).into_owned()];
     run_archive(
         &window,
         session_id,

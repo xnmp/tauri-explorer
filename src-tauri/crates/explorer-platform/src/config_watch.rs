@@ -20,7 +20,6 @@
 //!   layer (`write_atomic` renames a temp file over the destination, exactly
 //!   as a careful editor does). The frontend already knows what it last wrote
 //!   and whether a write is in flight, so it decides; here we just report.
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::{HashMap, HashSet};
@@ -562,10 +561,7 @@ where
     }
 
     spawn_flush_thread(on_settled);
-    log::info!(
-        "Config autoreload watching {}",
-        config_dir.to_string_lossy()
-    );
+    log::info!("Config autoreload watching {}", config_dir.display());
 }
 
 /// Report a file once it has been quiet for the debounce window, so one

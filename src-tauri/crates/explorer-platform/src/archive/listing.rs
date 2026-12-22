@@ -1,6 +1,5 @@
 //! Read-only ZIP archive listing for the Preview pane. Compress and extract
 //! are the parent module's admitted mutations (`archive::run`).
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 use crate::error::AppError;
 use crate::files::{FileEntry, FileKind};
@@ -116,7 +115,7 @@ pub fn list_archive_contents_sync(archive_path: &str) -> Result<ArchiveListing, 
         };
         let comps: Vec<String> = enclosed
             .components()
-            .map(|c| c.as_os_str().to_string_lossy().to_string())
+            .map(|c| c.as_os_str().display().to_string())
             .filter(|c| !c.is_empty())
             .collect();
         if comps.is_empty() {

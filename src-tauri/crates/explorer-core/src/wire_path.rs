@@ -12,9 +12,10 @@ const FIRST_ESCAPE: u32 = 0xEF80;
 const LAST_ESCAPE: u32 = 0xEFFF;
 const ESCAPE_BASE: u32 = 0xEF00;
 
-/// User-facing refusal for commands that do not support escaped names yet.
+/// User-facing refusal where a name must be text: arguments of other programs,
+/// paths plugins open themselves.
 pub const UNSUPPORTED_ENCODING: &str =
-    "This action does not support names with invalid text encoding yet";
+    "This action does not support names with invalid text encoding";
 const NON_CANONICAL: &str = "non-canonical path encoding";
 
 fn is_reserved(c: char) -> bool {
@@ -84,13 +85,11 @@ pub fn encode(native: &OsStr) -> Cow<'_, str> {
     encode_bytes(native.as_bytes())
 }
 
+/// `as_encoded_bytes` is UTF-8 with each unpaired surrogate as its own three
+/// bytes (WTF-8), so a name that is not valid UTF-16 escapes those bytes.
 #[cfg(not(unix))]
-#[allow(clippy::disallowed_methods)]
 pub fn encode(native: &OsStr) -> Cow<'_, str> {
-    match native.to_string_lossy() {
-        Cow::Borrowed(text) => encode_bytes(text.as_bytes()),
-        Cow::Owned(text) => Cow::Owned(encode_bytes(text.as_bytes()).into_owned()),
-    }
+    encode_bytes(native.as_encoded_bytes())
 }
 
 /// Wire form of a native path.
@@ -129,12 +128,49 @@ pub fn decode_name(wire: &str) -> Result<Cow<'_, OsStr>, CoreError> {
 pub fn decode_name(wire: &str) -> Result<Cow<'_, OsStr>, CoreError> {
     Ok(match decode_bytes(wire)? {
         Cow::Borrowed(_) => Cow::Borrowed(OsStr::new(wire)),
-        Cow::Owned(bytes) => Cow::Owned(
-            String::from_utf8(bytes)
-                .map_err(|_| CoreError::InvalidPath(UNSUPPORTED_ENCODING.into()))?
-                .into(),
-        ),
+        Cow::Owned(bytes) => Cow::Owned(native_from_encoded(bytes)?),
     })
+}
+
+#[cfg(not(unix))]
+fn native_from_encoded(bytes: Vec<u8>) -> Result<std::ffi::OsString, CoreError> {
+    let bytes = match String::from_utf8(bytes) {
+        Ok(text) => return Ok(text.into()),
+        Err(error) => error.into_bytes(),
+    };
+    #[cfg(windows)]
+    if let Some(wide) = wtf8_to_wide(&bytes) {
+        use std::os::windows::ffi::OsStringExt;
+        let native = std::ffi::OsString::from_wide(&wide);
+        // A surrogate pair spelled as two halves is another name's encoding.
+        if native.as_encoded_bytes() == bytes {
+            return Ok(native);
+        }
+    }
+    drop(bytes);
+    Err(CoreError::InvalidPath(UNSUPPORTED_ENCODING.into()))
+}
+
+/// The UTF-16 a WTF-8 byte string stands for; `None` when it is not WTF-8.
+#[cfg(any(windows, test))]
+fn wtf8_to_wide(mut bytes: &[u8]) -> Option<Vec<u16>> {
+    let mut wide = Vec::with_capacity(bytes.len());
+    loop {
+        let valid = match std::str::from_utf8(bytes) {
+            Ok(text) => {
+                wide.extend(text.encode_utf16());
+                return Some(wide);
+            }
+            Err(error) => error.valid_up_to(),
+        };
+        let (text, rest) = bytes.split_at(valid);
+        wide.extend(std::str::from_utf8(text).ok()?.encode_utf16());
+        let [0xED, high @ 0xA0..=0xBF, low @ 0x80..=0xBF, tail @ ..] = rest else {
+            return None;
+        };
+        wide.push(0xD000 | u16::from(high & 0x3F) << 6 | u16::from(low & 0x3F));
+        bytes = tail;
+    }
 }
 
 /// The native path a canonical wire string names.
@@ -196,9 +232,36 @@ pub fn native_text(wire: &str) -> Result<Cow<'_, str>, CoreError> {
     }
 }
 
-pub fn refuse_escaped(wire: &str) -> Result<&str, CoreError> {
-    if has_escape(wire) {
-        return Err(CoreError::InvalidPath(UNSUPPORTED_ENCODING.into()));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wtf8_becomes_the_utf16_it_stands_for() {
+        let cases: [(&[u8], Option<&[u16]>); 6] = [
+            (b"a.txt", Some(&[0x61, 0x2E, 0x74, 0x78, 0x74])),
+            (b"a\xED\xA0\x80b", Some(&[0x61, 0xD800, 0x62])),
+            (b"\xED\xBF\xBF", Some(&[0xDFFF])),
+            ("\u{1F600}".as_bytes(), Some(&[0xD83D, 0xDE00])),
+            (b"a\xFF", None),
+            (b"\xED\xA0", None),
+        ];
+        for (bytes, wide) in cases {
+            assert_eq!(wtf8_to_wide(bytes).as_deref(), wide, "{bytes:?}");
+        }
     }
-    Ok(wire)
+
+    #[cfg(windows)]
+    #[test]
+    fn unpaired_surrogates_round_trip() {
+        use std::os::windows::ffi::OsStringExt;
+        for units in [&[0x61, 0xD800, 0x62][..], &[0xDFFF], &[0xDC00, 0xD800]] {
+            let native = std::ffi::OsString::from_wide(units);
+            let wire = encode(&native).into_owned();
+            assert_eq!(decode_name(&wire).unwrap().as_ref(), native, "{units:x?}");
+        }
+        // D83D DE00 as two halves is not how U+1F600 is encoded.
+        let halves = encode_bytes(b"\xED\xA0\xBD\xED\xB8\x80").into_owned();
+        assert!(decode_name(&halves).is_err());
+    }
 }

@@ -627,9 +627,16 @@ impl EditCommit {
     fn plan(self) -> Result<explorer_platform::files::entry_plan::EntryPlan, String> {
         use explorer_platform::files::entry_plan::EntryPlan;
         match self {
-            EditCommit::Rename(path, name) => EntryPlan::rename(path, name),
-            EditCommit::CreateDir(dir, name) => EntryPlan::create_directory(dir, name),
-            EditCommit::CreateFile(dir, name) => EntryPlan::create_empty_file(dir, name),
+            EditCommit::Rename(path, name) => {
+                let name = wire::edited_name(crate::domain::paths::basename(&path), &name);
+                EntryPlan::rename(path, name)
+            }
+            EditCommit::CreateDir(dir, name) => {
+                EntryPlan::create_directory(dir, wire::edited_name("", &name))
+            }
+            EditCommit::CreateFile(dir, name) => {
+                EntryPlan::create_empty_file(dir, wire::edited_name("", &name))
+            }
         }
         .map_err(|e| e.to_string())
     }
@@ -2091,7 +2098,8 @@ impl PaneView {
         else {
             return;
         };
-        // The editor edits display text; the typed name is literal UTF-8.
+        // The editor edits display text; `wire::edited_name` maps the edit
+        // back to the name's own bytes.
         let (name, is_dir) = (wire::display(&row.name_wire()), row.is_dir());
         let range = naming::rename_selection(&name, is_dir);
         let suggest_for = (!is_dir).then(|| (path.clone(), name.clone()));

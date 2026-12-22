@@ -4,7 +4,6 @@
 //! Reads and writes the JSON config files, user themes and layouts in the
 //! shell's config directory (~/.config/tauri-explorer/ on Linux). Moved from
 //! the Tauri app (#2044); its `config` module keeps only the commands.
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 use crate::error::AppError;
 use std::fs;
@@ -94,8 +93,7 @@ impl StagedWrite {
         let file_name = target
             .file_name()
             .ok_or_else(|| std::io::Error::other("Config path has no file name"))?
-            .to_string_lossy()
-            .into_owned();
+            .display();
         let (tmp, mut file) = loop {
             let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
             let candidate = parent.join(format!(
@@ -517,7 +515,7 @@ pub async fn ensure_layouts_dir() -> Result<String, AppError> {
         let dir = config_dir()?.join(LAYOUTS_DIR);
         fs::create_dir_all(&dir)
             .map_err(|e| AppError::Other(format!("Failed to create layouts dir: {e}")))?;
-        Ok(dir.to_string_lossy().into_owned())
+        Ok(crate::wire_path::encode_path(&dir).into_owned())
     })
     .await
     .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?

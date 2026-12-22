@@ -670,16 +670,19 @@ fn add_to_gitignore(root: &Path, entry: &str) -> Result<String, AppError> {
     } = literal_repo_path(entry)?;
     let escaped = escape_gitignore_pattern(normalized);
     let suffix = if is_dir { "/" } else { "" };
-    let pattern = format!("/{escaped}{suffix}");
     // Lines that already ignore exactly this path: anchored, or the legacy
     // unanchored spelling (with or without the directory slash).
-    let mut equivalent = vec![pattern.clone(), format!("{escaped}{suffix}")];
+    let mut equivalent = vec![format!("/{escaped}{suffix}"), format!("{escaped}{suffix}")];
     if is_dir {
         // A bare name also ignores the directory.
         equivalent.push(format!("/{escaped}"));
         equivalent.push(escaped.clone());
     }
-    let shown = format!("{normalized}{suffix}");
+    let equivalent = equivalent
+        .iter()
+        .map(|line| crate::wire_path::decode_bytes(line))
+        .collect::<Result<Vec<_>, _>>()?;
+    let shown = crate::wire_path::lossy(&format!("{normalized}{suffix}")).into_owned();
     let gitignore_path = root.join(".gitignore");
     // Bytes, not a String: a .gitignore that is not UTF-8 (or unreadable) must
     // be appended to or refused, never silently replaced by our one line.
@@ -708,7 +711,7 @@ fn add_to_gitignore(root: &Path, entry: &str) -> Result<String, AppError> {
         .collect();
     let last_equivalent = lines
         .iter()
-        .rposition(|l| equivalent.iter().any(|e| e.as_bytes() == *l));
+        .rposition(|l| equivalent.iter().any(|e| **e == **l));
     let last_negation = lines.iter().rposition(|l| l.starts_with(b"!"));
     let already_present = match (last_equivalent, last_negation) {
         (Some(eq), Some(neg)) => eq > neg,
@@ -722,7 +725,7 @@ fn add_to_gitignore(root: &Path, entry: &str) -> Result<String, AppError> {
     if !existing.is_empty() && !existing.ends_with(b"\n") {
         addition.push(b'\n');
     }
-    addition.extend_from_slice(pattern.as_bytes());
+    addition.extend_from_slice(&equivalent[0]);
     addition.push(b'\n');
     (&file)
         .write_all(&addition)
@@ -751,8 +754,7 @@ fn untracked_worktree_paths(
     let mut relative_paths = Vec::with_capacity(paths.len());
     let mut seen = HashSet::with_capacity(paths.len());
     for path in paths {
-        let native = crate::wire_path::native_text(path)?;
-        let relative = Path::new(&*native);
+        let relative = &*crate::wire_path::decode(path)?;
         if relative.as_os_str().is_empty()
             || relative.is_absolute()
             || relative.components().any(|component| {

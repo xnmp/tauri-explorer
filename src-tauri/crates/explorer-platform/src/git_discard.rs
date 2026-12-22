@@ -48,7 +48,7 @@ use std::path::{Path, PathBuf};
 use git2::{Index, Repository};
 
 use crate::error::AppError;
-use crate::git_common::{literal_repo_path, to_app_err, LiteralRepoPath};
+use crate::git_common::{index_bytes, index_path, literal_repo_path, to_app_err, LiteralRepoPath};
 use crate::git_index_lock::{with_locked_index_mapped, IndexCase, IndexUpdate};
 use crate::git_index_reset::{head_tree, index_differs_from_tree};
 
@@ -111,7 +111,7 @@ fn shown(rel: &Path) -> String {
 
 /// Whether the index tracks anything below `dir/`.
 fn tracks_anything_under(index: &Index, dir: &str) -> Result<bool, AppError> {
-    match index.find_prefix(format!("{dir}/")) {
+    match index.find_prefix(&*index_bytes(&format!("{dir}/"))) {
         Ok(_) => Ok(true),
         Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(false),
         Err(e) => Err(to_app_err(e)),
@@ -143,7 +143,7 @@ fn check_ancestors(workdir: &Path, rel: &str) -> Result<(), AppError> {
     let mut ancestor = workdir.to_path_buf();
     let segments: Vec<&str> = rel.split('/').collect();
     for (i, segment) in segments[..segments.len() - 1].iter().enumerate() {
-        ancestor.push(segment);
+        ancestor.push(index_path(segment));
         let shown = segments[..=i].join("/");
         match lstat(&ancestor)? {
             None => return Ok(()),
@@ -172,7 +172,7 @@ fn check_not_inside_another_repository(workdir: &Path, rel: &str) -> Result<(), 
     let mut ancestor = workdir.to_path_buf();
     let segments: Vec<&str> = rel.split('/').collect();
     for i in 0..segments.len() - 1 {
-        ancestor.push(segments[i]);
+        ancestor.push(index_path(segments[i]));
         if lstat(&ancestor.join(".git"))?.is_some() {
             let git_dir = format!("{}/.git", segments[..=i].join("/"));
             return Err(AppError::Other(foreign_repository(rel, &git_dir)));
@@ -212,7 +212,7 @@ fn scan_untracked_directory(
     workdir: &Path,
     target: &str,
 ) -> Result<(), AppError> {
-    let mut stack: Vec<(PathBuf, usize)> = vec![(PathBuf::from(target), 1)];
+    let mut stack: Vec<(PathBuf, usize)> = vec![(index_path(target).into_owned(), 1)];
     while let Some((dir, depth)) = stack.pop() {
         for entry in fs::read_dir(workdir.join(&dir))? {
             let entry = entry?;
@@ -238,14 +238,14 @@ fn plan_one<'a>(
     }: LiteralRepoPath<'a>,
 ) -> Result<Option<Plan<'a>>, AppError> {
     check_ancestors(workdir, rel)?;
-    let abs = workdir.join(rel);
+    let abs = workdir.join(index_path(rel));
     let on_disk = lstat(&abs)?;
     if dir_only && on_disk.as_ref().is_some_and(|m| !m.is_dir()) {
         return Err(AppError::Other(format!(
             "cannot discard '{rel}/': it is no longer a directory"
         )));
     }
-    let Some(entry) = index.get_path(Path::new(rel), 0) else {
+    let Some(entry) = index.get_path(&index_path(rel), 0) else {
         if tracks_anything_under(index, rel)? {
             return Err(AppError::Other(format!(
                 "cannot remove '{rel}': it contains tracked files; discard them individually"
@@ -295,7 +295,7 @@ fn remove_entry(
 ) -> Result<(), AppError> {
     use crate::files::contained_removal::{remove_contained, ContainedRemovalError};
 
-    let result = remove_contained(workdir, Path::new(rel), |entry| {
+    let result = remove_contained(workdir, &index_path(rel), |entry| {
         if entry.depth == 1 {
             let observed = if entry.symlink {
                 Kind::Symlink
@@ -335,7 +335,8 @@ fn remove_untracked(
     rel: &str,
     kind: Kind,
 ) -> Result<(), AppError> {
-    let parent = Path::new(rel).parent().unwrap_or(Path::new(""));
+    let native = index_path(rel);
+    let parent = native.parent().unwrap_or(Path::new(""));
     remove_entry(
         workdir,
         rel,
@@ -374,7 +375,7 @@ fn remove_untracked(
     kind: Kind,
 ) -> Result<(), AppError> {
     check_ancestors(workdir, rel)?;
-    let abs = workdir.join(rel);
+    let abs = workdir.join(index_path(rel));
     let Some(meta) = lstat(&abs)? else {
         return Ok(());
     };
@@ -395,7 +396,7 @@ fn remove_untracked(
 
 #[cfg(not(unix))]
 fn clear_obstacle(workdir: &Path, rel: &str, obstacle: Obstacle) -> Result<(), AppError> {
-    let abs = workdir.join(rel);
+    let abs = workdir.join(index_path(rel));
     let expected = match obstacle {
         Obstacle::None => return Ok(()),
         Obstacle::Symlink => Kind::Symlink,
@@ -432,7 +433,7 @@ fn remove_symlink(abs: &Path) -> std::io::Result<()> {
 /// stands at it.
 fn recheck_restore(workdir: &Path, rel: &str, gitlink: bool) -> Result<(), AppError> {
     check_ancestors(workdir, rel)?;
-    match lstat(&workdir.join(rel))?.as_ref().map(kind_of) {
+    match lstat(&workdir.join(index_path(rel)))?.as_ref().map(kind_of) {
         None | Some(Kind::File) => Ok(()),
         Some(Kind::Directory) if gitlink => Ok(()),
         Some(_) => Err(AppError::Other(changed_while_discarding(rel))),
@@ -490,7 +491,7 @@ fn not_writable(target: &str, dir: &Path, workdir: &Path) -> AppError {
 /// refused earlier still: the whole batch runs under `index.lock`, #1617.)
 fn preflight(workdir: &Path, plans: &[Plan<'_>]) -> Result<(), AppError> {
     let parent_of = |rel: &str| {
-        Path::new(rel)
+        index_path(rel)
             .parent()
             .map(|p| workdir.join(p))
             .unwrap_or_else(|| workdir.to_path_buf())
@@ -503,7 +504,7 @@ fn preflight(workdir: &Path, plans: &[Plan<'_>]) -> Result<(), AppError> {
                     return Err(not_writable(path, &parent, workdir));
                 }
                 if kind == Kind::Directory {
-                    let mut stack = vec![workdir.join(path)];
+                    let mut stack = vec![workdir.join(index_path(path))];
                     while let Some(dir) = stack.pop() {
                         if !can_modify_directory(&dir) {
                             return Err(not_writable(path, &dir, workdir));
@@ -526,7 +527,7 @@ fn preflight(workdir: &Path, plans: &[Plan<'_>]) -> Result<(), AppError> {
                 if gitlink {
                     continue;
                 }
-                let abs = workdir.join(path);
+                let abs = workdir.join(index_path(path));
                 let writable = match (obstacle, lstat(&abs)?) {
                     (Obstacle::None, Some(_)) => {
                         can_write_file(&abs) || can_modify_directory(&parent_of(path))
@@ -606,7 +607,7 @@ pub fn discard_paths_with(
         // untracked and be deleted. Discarding a conflict has no single correct
         // resolution: the user resolves it or aborts the operation.
         for &LiteralRepoPath { path: p, .. } in &requested {
-            if (1..=3).any(|stage| index.get_path(Path::new(p), stage).is_some()) {
+            if (1..=3).any(|stage| index.get_path(&index_path(p), stage).is_some()) {
                 return Err(AppError::Other(format!(
                     "cannot discard '{p}': it has an unresolved merge conflict. \
                      Resolve the conflict (stage the file) or abort the operation."
@@ -677,7 +678,7 @@ pub fn discard_paths_with(
             // User-selected names are literal files, never globs (#1589).
             co.disable_pathspec_match(true);
             for p in &restore {
-                co.path(*p);
+                co.path(&*index_path(p));
             }
             repo.checkout_head(Some(&mut co))
                 .map_err(|e| effect_error(&restore.join("', '"), removed, to_app_err(e)))?;
@@ -736,7 +737,7 @@ fn runs_filter_driver(
     let Some(head) = head else {
         return Ok(false);
     };
-    let blob = match head.get_path(Path::new(rel)) {
+    let blob = match head.get_path(&index_path(rel)) {
         Ok(entry) => entry.kind() == Some(git2::ObjectType::Blob) && entry.filemode() != 0o120000,
         Err(e) if e.code() == git2::ErrorCode::NotFound => false,
         Err(e) => return Err(to_app_err(e)),
@@ -747,7 +748,7 @@ fn runs_filter_driver(
     // Checkout reads attributes from the index first, as git does.
     let value = repo
         .get_attr(
-            Path::new(rel),
+            &index_path(rel),
             "filter",
             git2::AttrCheckFlags::INDEX_THEN_FILE,
         )
@@ -803,7 +804,7 @@ fn checkout_with_git_cli(workdir: &Path, paths: &[&str]) -> Result<(), AppError>
         .map_err(|e| AppError::Other(format!("could not run git to apply filters: {e}")))?;
     let mut input = Vec::new();
     for p in paths {
-        input.extend_from_slice(p.as_bytes());
+        input.extend_from_slice(&index_bytes(p));
         input.push(0);
     }
     let written = child

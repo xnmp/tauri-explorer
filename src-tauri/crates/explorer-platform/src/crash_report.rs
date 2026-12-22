@@ -8,7 +8,6 @@
 //! The crash folder, its publication and the report bodies live here (#2044);
 //! the shell resolves the folder and installs the panic hook
 //! (`src-tauri/src/crash_report.rs`).
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 use crate::error::AppError;
 use serde::Serialize;
@@ -280,7 +279,7 @@ pub async fn take_crash_report(dir: PathBuf) -> Result<Option<CrashReport>, AppE
             .map_err(|e| AppError::Other(format!("Failed to read crash report: {}", e)))?;
         let file_name = path
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
+            .map(|n| n.display().to_string())
             .unwrap_or_default();
         mark_seen(&path)
             .map_err(|e| AppError::Other(format!("Failed to mark crash report seen: {}", e)))?;

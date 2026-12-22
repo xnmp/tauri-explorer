@@ -809,7 +809,8 @@ impl PluginSurfaceView {
         let kind = match btn.variant {
             ButtonVariant::Primary => button::Kind::Primary,
             ButtonVariant::Danger => button::Kind::Danger,
-            ButtonVariant::Secondary | ButtonVariant::Ghost => button::Kind::Secondary,
+            ButtonVariant::Secondary => button::Kind::Secondary,
+            ButtonVariant::Ghost => button::Kind::Quiet,
         };
         let label = btn.label.clone();
         let el = button::sized_frame_enabled(
@@ -822,10 +823,8 @@ impl PluginSurfaceView {
             tk,
         )
         .test_support()
-        .when(btn.variant == ButtonVariant::Ghost && enabled, |d| {
-            d.bg(transparent_black())
-                .border_color(transparent_black())
-                .hover(|s| s.bg(tk.c(|t| t.hover.over(t.background))))
+        .when(btn.variant == ButtonVariant::Ghost, |d| {
+            d.bg(transparent_black()).border_color(transparent_black())
         })
         .when(enabled, |d| {
             d.on_click(cx.listener(move |this, _, window, cx| {
@@ -1036,6 +1035,8 @@ impl PluginSurfaceView {
                 .when_some(body.clone(), |d, b| {
                     d.child(
                         div()
+                            .max_w(tk.px(420.))
+                            .text_center()
                             .text_size(tk.text_px(12.))
                             .text_color(tk.c(|t| t.text_secondary))
                             .child(b.clone().test_text(b)),

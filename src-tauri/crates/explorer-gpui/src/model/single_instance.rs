@@ -23,14 +23,13 @@
 //! beside it on the same profile ([`Claim::Unanswered`] when the owner
 //! never answers nor exits).
 //!
-//! The listener reads one connection at a time, so a request can wait in
-//! the kernel's queue past its sender's patience, and the sender retries.
-//! Two rules keep one launch from opening twice: every attempt of one
-//! launch carries the same id, and the owner answers a retry of an id it
-//! already took without opening it again; and the main thread takes a
-//! request only while its sender is still connected, so a launch that gave
-//! up (and exited with an error) never opens late. Linux only, like the
-//! Tauri shell's routing.
+//! A request can wait for the main thread past its sender's patience, and
+//! the sender retries. Two rules keep one launch from opening twice: every
+//! attempt of one launch carries the same id, and the owner answers a retry
+//! of an id it already took without opening it again; and the main thread
+//! takes a request only while it is fresh and its sender still connected,
+//! so a launch that gave up (and exited with an error) never opens late.
+//! Linux only, like the Tauri shell's routing.
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -40,7 +39,7 @@ use std::os::unix::io::AsRawFd as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -65,8 +64,8 @@ pub struct Timing {
     /// How long one attempt waits for the answer (longer than
     /// `accept_wait`, so an owner that accepted late is still heard).
     pub answer_wait: Duration,
-    /// How long the owner's listener waits for its main thread to take a
-    /// request before dropping the connection unanswered.
+    /// How long after it arrived the owner's main thread may still take a
+    /// request.
     pub accept_wait: Duration,
 }
 
@@ -122,64 +121,37 @@ struct Envelope {
 }
 
 /// A request handed over by another launch, waiting for the main thread.
+/// Dropped, it hangs up and the sender tries again.
 pub struct Delivery {
     pub request: LaunchRequest,
     id: String,
-    /// The connection it came on, to see whether its sender still waits.
+    /// The connection it came on, answered once the request is taken.
     peer: UnixStream,
-    answer: Arc<Mutex<Answer>>,
-    decided: mpsc::Sender<()>,
-    taken: Arc<Mutex<TakenIds>>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Answer {
-    Pending,
-    Accepted,
-    /// The listener stopped waiting, or the sender hung up; the request
-    /// must not be opened (the sender retries, or has given up).
-    Abandoned,
-}
-
-/// The ids of launches the owner took, newest last, bounded.
-#[derive(Default)]
-struct TakenIds(VecDeque<String>);
-
-impl TakenIds {
-    fn contains(&self, id: &str) -> bool {
-        self.0.iter().any(|taken| taken == id)
-    }
-
-    fn remember(&mut self, id: String) {
-        if self.0.len() == REMEMBERED_IDS {
-            self.0.pop_front();
-        }
-        self.0.push_back(id);
-    }
+    /// When its sender may have stopped waiting for the answer.
+    deadline: Instant,
+    /// The ids of launches the owner took, newest last, bounded.
+    taken: Arc<Mutex<VecDeque<String>>>,
 }
 
 impl Delivery {
     /// Takes the request: the sender is answered and exits. `false` when
-    /// the listener already gave up on it or the sender hung up (it
-    /// retries, or gave up and exited), in which case the request must
-    /// not be opened.
-    pub fn accept(self) -> bool {
-        let mut answer = self.answer.lock().unwrap_or_else(|e| e.into_inner());
-        if *answer != Answer::Pending {
-            return false;
+    /// the request must not be opened: the sender hung up or is about to
+    /// (it retries, or gave up and exited), or this is a retry of a launch
+    /// already taken, whose sender missed the answer and gets it now.
+    pub fn accept(mut self) -> bool {
+        let mut taken = self.taken.lock().unwrap_or_else(|e| e.into_inner());
+        let retry = taken.contains(&self.id);
+        if !retry {
+            if Instant::now() >= self.deadline || hung_up(&self.peer) {
+                return false;
+            }
+            if taken.len() == REMEMBERED_IDS {
+                taken.pop_front();
+            }
+            taken.push_back(self.id);
         }
-        if hung_up(&self.peer) {
-            *answer = Answer::Abandoned;
-            let _ = self.decided.send(());
-            return false;
-        }
-        *answer = Answer::Accepted;
-        self.taken
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remember(self.id);
-        let _ = self.decided.send(());
-        true
+        let _ = self.peer.write_all(ANSWER);
+        !retry
     }
 }
 
@@ -187,23 +159,6 @@ impl Delivery {
 /// line and then only waits for the answer, so anything readable now is
 /// its hang-up.
 fn hung_up(stream: &UnixStream) -> bool {
-    let mut poll = libc::pollfd {
-        fd: stream.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    // SAFETY: one valid `pollfd` for a descriptor `stream` keeps open;
-    // a zero timeout never blocks.
-    let ready = unsafe { libc::poll(&mut poll, 1, 0) };
-    if ready < 0 {
-        return true;
-    }
-    if poll.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
-        return true;
-    }
-    if poll.revents & libc::POLLIN == 0 {
-        return false;
-    }
     let mut byte = [0u8; 1];
     // SAFETY: peeks at most one byte into a local buffer, without blocking.
     let n = unsafe {
@@ -221,7 +176,8 @@ fn hung_up(stream: &UnixStream) -> bool {
 /// the app, until the process exits); [`Serving::stop`] stops answering
 /// without letting go of the profile.
 pub struct Serving {
-    lock: Option<File>,
+    /// Held for the profile: dropped after `Drop` stopped serving.
+    _lock: File,
     stopped: Arc<AtomicBool>,
     /// Shared with the listener thread, so the descriptor [`Serving::stop`]
     /// shuts down is never closed (and its number reused) under it.
@@ -418,7 +374,7 @@ impl Owner {
         let stopped = Arc::new(AtomicBool::new(false));
         let listener = Arc::new(self.listener);
         let serving = Serving {
-            lock: Some(self.lock),
+            _lock: self.lock,
             stopped: stopped.clone(),
             listener: listener.clone(),
             socket: self.socket,
@@ -439,7 +395,7 @@ fn listen(
     accept_wait: Duration,
     deliver: impl Fn(Delivery),
 ) {
-    let taken = Arc::new(Mutex::new(TakenIds::default()));
+    let taken = Arc::new(Mutex::new(VecDeque::new()));
     let mut failures = 0u32;
     loop {
         let accepted = listener.accept();
@@ -462,42 +418,14 @@ fn listen(
                 continue;
             }
         };
-        let Some((envelope, mut stream)) = read_request(stream) else {
-            continue;
-        };
-        let retry_of_taken = taken
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(&envelope.id);
-        if retry_of_taken {
-            // Opened already; its sender missed the answer and retried.
-            let _ = stream.write_all(ANSWER);
-            continue;
-        }
-        let Ok(peer) = stream.try_clone() else {
-            continue;
-        };
-        let answer = Arc::new(Mutex::new(Answer::Pending));
-        let (decided, decision) = mpsc::channel();
-        deliver(Delivery {
-            request: envelope.request,
-            id: envelope.id,
-            peer,
-            answer: answer.clone(),
-            decided,
-            taken: taken.clone(),
-        });
-        // Wakes on a decision, a dropped delivery (refused) or the wait.
-        let _ = decision.recv_timeout(accept_wait);
-        let took = {
-            let mut answer = answer.lock().unwrap_or_else(|e| e.into_inner());
-            if *answer == Answer::Pending {
-                *answer = Answer::Abandoned;
-            }
-            *answer == Answer::Accepted
-        };
-        if took {
-            let _ = stream.write_all(ANSWER);
+        if let Some((envelope, peer)) = read_request(stream) {
+            deliver(Delivery {
+                request: envelope.request,
+                id: envelope.id,
+                peer,
+                deadline: Instant::now() + accept_wait,
+                taken: taken.clone(),
+            });
         }
     }
 }
@@ -544,7 +472,6 @@ impl Serving {
 impl Drop for Serving {
     fn drop(&mut self) {
         self.stop();
-        drop(self.lock.take());
     }
 }
 
@@ -552,6 +479,7 @@ impl Drop for Serving {
 mod tests {
     use super::*;
     use std::os::fd::FromRawFd as _;
+    use std::sync::mpsc;
 
     /// Short waits: an answer within 500ms, an accept within 400ms.
     const FAST: Timing = Timing {
@@ -759,6 +687,33 @@ mod tests {
         let late = held_rx.recv_timeout(Duration::from_secs(1)).unwrap();
         std::thread::sleep(FAST.accept_wait + Duration::from_millis(200));
         assert!(!late.accept(), "abandoned by the listener");
+    }
+
+    /// A request the main thread reaches after the accept wait is refused
+    /// although its sender is still there: the sender is about to give up,
+    /// and must not be told so after its launch opened.
+    #[test]
+    fn a_stale_request_is_refused_before_its_sender_gives_up() {
+        let rt = runtime();
+        let profile = tempfile::tempdir().unwrap();
+        let owner = own(rt.path(), profile.path());
+        let socket = owner.socket().to_path_buf();
+        let (held_tx, held_rx) = mpsc::channel();
+        let _serving = owner.serve_with(FAST.accept_wait, move |d| {
+            held_tx.send(d).unwrap();
+        });
+        let sender = std::thread::spawn(move || {
+            let envelope = Envelope {
+                id: launch_id(),
+                request: request("/stale", false),
+            };
+            forward(&socket, &envelope, Duration::from_secs(10))
+        });
+        let stale = held_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        std::thread::sleep(FAST.accept_wait + Duration::from_millis(50));
+        assert!(!hung_up(&stale.peer), "its sender still waits");
+        assert!(!stale.accept());
+        assert!(!sender.join().unwrap(), "and is not answered");
     }
 
     /// Review repro (`opened=["/C","/B","/C"]`): the owner's main thread

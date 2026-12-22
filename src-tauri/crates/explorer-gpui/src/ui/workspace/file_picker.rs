@@ -46,9 +46,9 @@ pub(crate) struct FilePicker {
     /// The requester's end; taken by the one answer, so a later attempt
     /// (a second confirm, a check landing after Cancel) answers nothing.
     answer: Option<oneshot::Sender<Answer>>,
-    /// `intentRevision`: each navigation, selection and answer attempt
-    /// moves it, so a check started before one answers nothing (#1003).
-    intent: u64,
+    /// An answer being checked: each navigation, selection and answer
+    /// attempt drops it, so it answers nothing (`intentRevision`, #1003).
+    check: Option<Task<()>>,
     /// Where the picker started: Quick Open searches from here
     /// (`searchRoot`).
     pub(super) root: String,
@@ -174,7 +174,7 @@ impl WorkspaceView {
             prefs,
             name,
             answer: Some(answer),
-            intent: 0,
+            check: None,
             root,
             _closed: closed,
         });
@@ -200,47 +200,36 @@ impl WorkspaceView {
     /// Answers with `paths` once an open request's choice is checked to
     /// still exist as that kind (`respond`).
     fn picker_respond(&mut self, paths: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(asked) = self.picker_intent() else {
+        let Some(picker) = self.file_picker.as_mut() else {
             return;
         };
-        let Some(picker) = self.file_picker.as_ref() else {
-            return;
-        };
-        let check = (picker.request.mode == PickerMode::Open).then(|| {
-            let (paths, directory) = (paths.clone(), picker.request.directory);
-            AppState::spawn_blocking(cx, move || still_there(&paths, directory))
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let present = match check {
-                Some(check) => check.await,
-                None => true,
-            };
-            this.update_in(cx, |this, window, cx| {
-                // A newer intention since the choice drops it (#1003).
-                if this.file_picker.as_ref().map(|p| p.intent) != Some(asked) {
-                    return;
-                }
-                if present {
-                    this.picker_finish(Some(paths), window, cx);
-                } else {
-                    this.show_toast(
-                        ToastKind::Error,
-                        "The selected file or folder no longer exists or has changed type.".into(),
-                        cx,
-                    );
-                }
+        picker.check = None;
+        if picker.request.mode == PickerMode::Save {
+            return self.picker_finish(Some(paths), window, cx);
+        }
+        let directory = picker.request.directory;
+        let check =
+            AppState::spawn_blocking(cx, move || still_there(&paths, directory).then_some(paths));
+        picker.check = Some(cx.spawn_in(window, async move |this, cx| {
+            let present = check.await;
+            this.update_in(cx, |this, window, cx| match present {
+                Some(paths) => this.picker_finish(Some(paths), window, cx),
+                None => this.show_toast(
+                    ToastKind::Error,
+                    "The selected file or folder no longer exists or has changed type.".into(),
+                    cx,
+                ),
             })
             .ok();
-        })
-        .detach();
+        }));
     }
 
     /// `noteUserIntent`: the user moved on; a choice still being checked
-    /// answers nothing. Returns the new revision.
-    pub(super) fn picker_intent(&mut self) -> Option<u64> {
-        let picker = self.file_picker.as_mut()?;
-        picker.intent += 1;
-        Some(picker.intent)
+    /// answers nothing.
+    pub(super) fn picker_intent(&mut self) {
+        if let Some(picker) = self.file_picker.as_mut() {
+            picker.check = None;
+        }
     }
 
     /// Cancel, Escape and the close button.

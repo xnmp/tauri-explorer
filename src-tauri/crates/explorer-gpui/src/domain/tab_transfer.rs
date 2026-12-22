@@ -63,33 +63,6 @@ pub fn should_vertical_detach(
     outside_strip && (current_y - start_y).abs() > DETACH_THRESHOLD_PX * scale.max(0.5)
 }
 
-/// What happens when a dragged tab is released outside its source tab strip.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum OutsideDrop {
-    /// Released over the source window (below vertical detach threshold): stay.
-    Stay,
-    /// Released over another visible window: attempt transfer to `target`.
-    TransferTo(u64),
-    /// Released on the desktop (no visible window under cursor): tear off.
-    TearOff { origin_x: f32, origin_y: f32 },
-}
-
-pub fn resolve_outside_drop(
-    source_id: u64,
-    target_id: Option<u64>,
-    screen_x: f32,
-    screen_y: f32,
-) -> OutsideDrop {
-    match target_id {
-        Some(id) if id == source_id => OutsideDrop::Stay,
-        Some(id) => OutsideDrop::TransferTo(id),
-        None => OutsideDrop::TearOff {
-            origin_x: screen_x - TEAR_OFF_OFFSET_X,
-            origin_y: screen_y - TEAR_OFF_OFFSET_Y,
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,21 +127,5 @@ mod tests {
         assert!(!should_vertical_detach(20.0, 50.0, true, 1.0));
         assert!(should_vertical_detach(20.0, 57.0, true, 1.0));
         assert!(!should_vertical_detach(20.0, 100.0, false, 1.0));
-
-        assert_eq!(
-            resolve_outside_drop(1, Some(1), 200.0, 200.0),
-            OutsideDrop::Stay
-        );
-        assert_eq!(
-            resolve_outside_drop(1, Some(3), 950.0, 100.0),
-            OutsideDrop::TransferTo(3)
-        );
-        assert_eq!(
-            resolve_outside_drop(1, None, 1500.0, 100.0),
-            OutsideDrop::TearOff {
-                origin_x: 1380.0,
-                origin_y: 84.0
-            }
-        );
     }
 }

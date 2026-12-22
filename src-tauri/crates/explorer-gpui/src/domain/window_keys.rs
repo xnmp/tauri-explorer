@@ -34,6 +34,13 @@ pub struct KeyScope {
     pub filter_open: bool,
 }
 
+impl KeyScope {
+    /// The terminal, a dialog or the rename box takes every key itself.
+    fn keeps_its_keys(&self) -> bool {
+        self.terminal || self.modal || (self.input && self.exclusive_field)
+    }
+}
+
 /// A key as GPUI names it, with its modifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WindowKey<'a> {
@@ -62,10 +69,6 @@ impl<'a> WindowKey<'a> {
             ..Self::default()
         }
     }
-
-    fn primary(&self) -> bool {
-        self.ctrl || self.platform
-    }
 }
 
 /// A surface key the shell resolves itself.
@@ -83,68 +86,26 @@ pub enum SurfaceKey {
     ToggleDualPane,
 }
 
-/// Keys a focused text field keeps under any modifier (`FIELD_EDITING_KEYS`).
-const FIELD_EDITING_KEYS: &[&str] = &[
-    "left",
-    "right",
-    "up",
-    "down",
-    "home",
-    "end",
-    "backspace",
-    "delete",
-    "insert",
-    "enter",
-    "space",
-];
-
-/// Ctrl/Cmd clipboard, select-all and undo/redo letters
-/// (`FIELD_EDITING_LETTERS`).
-const FIELD_EDITING_LETTERS: &[&str] = &["a", "c", "v", "x", "y", "z"];
-
-/// Whether `key` pressed in a focused text field is a window shortcut
-/// rather than the field's (`isWindowShortcutInField`): only with Ctrl or
-/// Cmd, never Ctrl+Alt without Cmd (AltGr), never the field's editing keys
-/// and letters; Ctrl+Page Up/Down are tab navigation.
-pub fn window_shortcut_in_field(key: WindowKey) -> bool {
-    if !key.primary() || (key.ctrl && key.alt && !key.platform) {
-        return false;
-    }
-    if FIELD_EDITING_KEYS.contains(&key.key) {
-        return false;
-    }
-    !FIELD_EDITING_LETTERS.contains(&key.key.to_ascii_lowercase().as_str())
-}
-
 /// The surface action for `key`, in `resolveWindowKey`'s order; `None`
-/// leaves the key to the bindings.
+/// leaves the key to the bindings, or to the terminal, dialog, rename box
+/// or chord that has it.
 pub fn surface_key(key: WindowKey, scope: KeyScope) -> Option<SurfaceKey> {
-    if scope.terminal {
+    if scope.keeps_its_keys() || scope.chord_pending || scope.chord_prefix {
         return None;
     }
-    if key.key == "escape" && scope.modal {
-        return None; // "close-dialogs": the dialog's own Escape.
+    if key.key == "escape" {
+        return (!scope.input && scope.filter_open).then_some(SurfaceKey::CloseFilter);
     }
-    if scope.input && scope.exclusive_field && !scope.modal {
-        return None; // the rename box keeps every key
-    }
-    let field_shortcut = scope.input && window_shortcut_in_field(key);
-    let chord = scope.chord_pending || scope.chord_prefix;
-    if chord && !scope.modal && (!scope.input || scope.chord_pending || field_shortcut) {
-        return None; // "command": the chord's
-    }
-    let primary = key.primary();
-    // Repeated Ctrl+F is consumed even inside the filter field.
-    if key.key.eq_ignore_ascii_case("f") && primary && !key.shift && !key.alt && !scope.modal {
-        return Some(SurfaceKey::OpenFilter);
-    }
-    if key.key == "escape" && !scope.input && scope.filter_open {
-        return Some(SurfaceKey::CloseFilter);
-    }
-    if (scope.input && !field_shortcut) || scope.modal || !primary {
+    if !(key.ctrl || key.platform) {
         return None;
     }
+    // Ctrl+Alt without Cmd is AltGr, which types `\` and `|` on some
+    // layouts (`isWindowShortcutInField`).
+    let typed = scope.input && key.ctrl && key.alt && !key.platform;
     match key.key {
+        // Repeated Ctrl+F is consumed even inside the filter field.
+        "f" | "F" if !key.shift && !key.alt => Some(SurfaceKey::OpenFilter),
+        _ if typed => None,
         "j" if !key.shift => Some(SurfaceKey::OpenJobs),
         "," if !key.shift => Some(SurfaceKey::OpenSettings),
         "\\" | "|" => Some(SurfaceKey::ToggleDualPane),
@@ -161,12 +122,7 @@ pub fn surface_key(key: WindowKey, scope: KeyScope) -> Option<SurfaceKey> {
 /// gets the key itself (the WebView cancels the chord there), the rename
 /// box keeps every key, and a bare modifier keeps the chord waiting.
 pub fn swallows_unmatched_suffix(scope: KeyScope, continues: bool, modifier: bool) -> bool {
-    scope.chord_pending
-        && !continues
-        && !modifier
-        && !scope.terminal
-        && !scope.modal
-        && !(scope.input && scope.exclusive_field)
+    scope.chord_pending && !continues && !modifier && !scope.keeps_its_keys()
 }
 
 #[cfg(test)]
@@ -342,19 +298,31 @@ mod tests {
         assert_eq!(surface_key(WindowKey::ctrl("a"), in_field), None);
     }
 
+    /// AltGr (Ctrl+Alt) types `\` and `|` in a field on some layouts, so
+    /// the field keeps it; Cmd with it is a shortcut, as is the list's.
     #[test]
-    fn field_shortcuts_follow_the_webview() {
-        assert!(window_shortcut_in_field(WindowKey::ctrl("j")));
-        assert!(window_shortcut_in_field(WindowKey::ctrl("pagedown")));
-        for key in ["a", "c", "v", "x", "y", "z", "left", "backspace", "space"] {
-            assert!(!window_shortcut_in_field(WindowKey::ctrl(key)), "{key}");
-        }
-        assert!(!window_shortcut_in_field(WindowKey::plain("j")));
-        let altgr = WindowKey {
+    fn altgr_in_a_field_types_and_runs_nothing() {
+        let altgr = |key| WindowKey {
             alt: true,
-            ..WindowKey::ctrl("j")
+            ..WindowKey::ctrl(key)
         };
-        assert!(!window_shortcut_in_field(altgr));
+        for key in ["\\", "|", "j", ","] {
+            assert_eq!(surface_key(altgr(key), field()), None, "{key}");
+            let cmd = WindowKey {
+                platform: true,
+                ..altgr(key)
+            };
+            assert!(surface_key(cmd, field()).is_some(), "cmd {key}");
+            assert!(surface_key(altgr(key), KeyScope::default()).is_some());
+        }
+    }
+
+    /// The field's editing keys and letters stay its own.
+    #[test]
+    fn editing_keys_in_a_field_are_never_surface_keys() {
+        for key in ["a", "c", "v", "x", "y", "z", "left", "backspace", "space"] {
+            assert_eq!(surface_key(WindowKey::ctrl(key), field()), None, "{key}");
+        }
     }
 
     #[test]

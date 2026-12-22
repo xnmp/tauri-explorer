@@ -26,8 +26,8 @@ use crate::domain::settings::Settings;
 use crate::domain::status::{listing_summary, selection_summary, StatusItem};
 use crate::domain::toast::Toasts;
 use crate::domain::window_session::{
-    prefers_pane_restore, push_closed_pane, ClosedPaneRecord, ClosedTabRecord, SavedAxis,
-    SavedNode, SavedSide, SavedTab, SavedWindow,
+    prefers_pane_restore, push_closed_pane, ClosedPaneRecord, ClosedTabRecord, SavedLeaf, SavedTab,
+    SavedWindow,
 };
 use crate::domain::{paths, wire};
 use crate::model::pane::PaneState;
@@ -730,136 +730,69 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Node, PaneId, Option<String>) {
-        let mut leaf_ids = Vec::new();
-        let root = self.materialize_node(saved.layout, peeks, eager, &mut leaf_ids, window, cx);
-        let active = leaf_ids
-            .get(saved.active_leaf)
-            .copied()
-            .unwrap_or_else(|| leaf_ids[0]);
+        let mut peeks = peeks.iter();
+        let root = saved
+            .layout
+            .map(&mut |leaf| self.materialize_leaf(leaf, peeks.next(), eager, window, cx));
+        let panes = root.panes();
+        let active = *panes.get(saved.active_leaf).unwrap_or(&panes[0]);
         (root, active, saved.name)
     }
 
-    fn materialize_node(
+    fn materialize_leaf(
         &mut self,
-        node: SavedNode,
-        peeks: &[ExpandedPaths],
+        leaf: SavedLeaf,
+        peeks: Option<&ExpandedPaths>,
         eager: bool,
-        leaf_ids: &mut Vec<PaneId>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Node {
-        match node {
-            SavedNode::Leaf {
-                path,
-                view,
-                git_graph,
-            } => {
-                let leaf_idx = leaf_ids.len();
-                let id = self.alloc_pane();
-                let mut state = self.initial_pane_state(&path, cx);
-                if let Some(mode) = view {
-                    state.view = mode;
-                }
-                if let Some(expanded) = peeks.get(leaf_idx).filter(|p| !p.is_empty()) {
-                    state.peek = PeekSession::seeded(expanded.clone());
-                }
-                let pane = self.insert_pane(id, state, eager, window, cx);
-                // The graph comes back with its pane, hidden while the
-                // feature is off.
-                if let Some(root) = git_graph {
-                    pane.update(cx, |p, cx| p.restore_graph_or_hide(&root, cx));
-                }
-                leaf_ids.push(id);
-                Node::Leaf(id)
-            }
-            SavedNode::Split {
-                axis,
-                ratio,
-                first,
-                second,
-            } => {
-                let axis = match axis {
-                    SavedAxis::Row => Axis::Row,
-                    SavedAxis::Column => Axis::Column,
-                };
-                let first = self.materialize_node(*first, peeks, eager, leaf_ids, window, cx);
-                let second = self.materialize_node(*second, peeks, eager, leaf_ids, window, cx);
-                Node::Split {
-                    axis,
-                    ratio: ratio.clamp(
-                        crate::model::workspace::MIN_RATIO,
-                        crate::model::workspace::MAX_RATIO,
-                    ),
-                    first: Box::new(first),
-                    second: Box::new(second),
-                }
-            }
+    ) -> PaneId {
+        let id = self.alloc_pane();
+        let mut state = self.initial_pane_state(&leaf.path, cx);
+        if let Some(mode) = leaf.view {
+            state.view = mode;
         }
+        if let Some(expanded) = peeks.filter(|p| !p.is_empty()) {
+            state.peek = PeekSession::seeded(expanded.clone());
+        }
+        let pane = self.insert_pane(id, state, eager, window, cx);
+        // The graph comes back with its pane, hidden while the feature is
+        // off.
+        if let Some(root) = leaf.git_graph {
+            pane.update(cx, |p, cx| p.restore_graph_or_hide(&root, cx));
+        }
+        id
     }
 
-    fn capture_node(&self, node: &Node, cx: &App) -> (SavedNode, Vec<ExpandedPaths>) {
-        match node {
-            Node::Leaf(id) => {
-                let (path, view, peeks, git_graph) = self.panes.get(id).map_or_else(
-                    || {
-                        (
-                            AppState::get(cx).home.clone(),
-                            None,
-                            ExpandedPaths::default(),
-                            None,
-                        )
-                    },
-                    |p| {
-                        let pane = p.read(cx);
-                        let st = &pane.state;
-                        (
-                            st.path().to_string(),
-                            Some(st.view),
-                            st.peek.expanded.clone(),
-                            // `persistTab` keeps the pane's `gitGraph` (#272).
-                            pane.saved_graph(cx),
-                        )
-                    },
-                );
-                (
-                    SavedNode::Leaf {
-                        path,
-                        view,
-                        git_graph,
-                    },
-                    vec![peeks],
-                )
-            }
-            Node::Split {
-                axis,
-                ratio,
-                first,
-                second,
-            } => {
-                let (f_node, mut peeks) = self.capture_node(first, cx);
-                let (s_node, s_peeks) = self.capture_node(second, cx);
-                peeks.extend(s_peeks);
-                (
-                    SavedNode::Split {
-                        axis: match axis {
-                            Axis::Row => SavedAxis::Row,
-                            Axis::Column => SavedAxis::Column,
-                        },
-                        ratio: *ratio,
-                        first: Box::new(f_node),
-                        second: Box::new(s_node),
-                    },
-                    peeks,
-                )
-            }
-        }
+    /// `pane` as a session saves it, and its Folder Peek expansions.
+    fn capture_leaf(&self, pane: PaneId, cx: &App) -> (SavedLeaf, ExpandedPaths) {
+        let Some(pane) = self.panes.get(&pane).map(|p| p.read(cx)) else {
+            let leaf = SavedLeaf {
+                path: AppState::get(cx).home.clone(),
+                view: None,
+                git_graph: None,
+            };
+            return (leaf, ExpandedPaths::default());
+        };
+        let leaf = SavedLeaf {
+            path: pane.state.path().to_string(),
+            view: Some(pane.state.view),
+            // `persistTab` keeps the pane's `gitGraph` (#272).
+            git_graph: pane.saved_graph(cx),
+        };
+        (leaf, pane.state.peek.expanded.clone())
     }
 
     /// Captures the tab at `index` as a serializable `SavedTab` plus its
     /// transient Folder Peek expansions per leaf.
     pub fn capture_tab(&self, index: usize, cx: &App) -> Option<(SavedTab, Vec<ExpandedPaths>)> {
         let tab = self.model.tabs().get(index)?;
-        let (layout, peeks) = self.capture_node(&tab.root, cx);
+        let mut peeks = Vec::new();
+        let layout = tab.root.clone().map(&mut |pane| {
+            let (leaf, expanded) = self.capture_leaf(pane, cx);
+            peeks.push(expanded);
+            leaf
+        });
         let active_leaf = tab
             .panes()
             .iter()
@@ -1554,12 +1487,7 @@ impl WorkspaceView {
             let record = ClosedPaneRecord {
                 tab_id,
                 sibling_leaves,
-                side: match side {
-                    Side::Left => SavedSide::Left,
-                    Side::Right => SavedSide::Right,
-                    Side::Up => SavedSide::Up,
-                    Side::Down => SavedSide::Down,
-                },
+                side,
                 ratio,
                 path: st.path().to_string(),
                 view: st.view,
@@ -1592,17 +1520,11 @@ impl WorkspaceView {
                     state.peek = PeekSession::seeded(record.peeks);
                 }
                 self.insert_pane(id, state, true, window, cx);
-                let side = match record.side {
-                    SavedSide::Left => Side::Left,
-                    SavedSide::Right => Side::Right,
-                    SavedSide::Up => Side::Up,
-                    SavedSide::Down => Side::Down,
-                };
                 if self.model.reinsert_pane(
                     record.tab_id,
                     &record.sibling_leaves,
                     id,
-                    side,
+                    record.side,
                     record.ratio,
                 ) {
                     self.focus_active(window, cx);

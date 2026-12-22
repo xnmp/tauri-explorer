@@ -2,23 +2,13 @@
 //! (`pane-layout.ts`, `window-tabs.svelte.ts`). Panes are opaque ids here;
 //! the view layer owns their state.
 
+use crate::domain::pane_tree;
+pub use crate::domain::pane_tree::{Axis, Side};
+use crate::domain::pane_tree::{MAX_RATIO, MIN_RATIO};
+
 pub type PaneId = u64;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Axis {
-    /// Children side by side.
-    Row,
-    /// Children stacked.
-    Column,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Side {
-    Left,
-    Right,
-    Up,
-    Down,
-}
+/// A live tab's layout.
+pub type Node = pane_tree::Node<PaneId>;
 
 impl Side {
     fn axis(self) -> Axis {
@@ -33,35 +23,9 @@ impl Side {
     }
 }
 
-pub const MIN_RATIO: f32 = 0.1;
-pub const MAX_RATIO: f32 = 0.9;
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Node {
-    Leaf(PaneId),
-    Split {
-        axis: Axis,
-        ratio: f32,
-        first: Box<Node>,
-        second: Box<Node>,
-    },
-}
-
 impl Node {
-    pub fn leaves(&self) -> Vec<PaneId> {
-        let mut out = Vec::new();
-        self.collect(&mut out);
-        out
-    }
-
-    fn collect(&self, out: &mut Vec<PaneId>) {
-        match self {
-            Node::Leaf(id) => out.push(*id),
-            Node::Split { first, second, .. } => {
-                first.collect(out);
-                second.collect(out);
-            }
-        }
+    pub fn panes(&self) -> Vec<PaneId> {
+        self.leaves().into_iter().copied().collect()
     }
 
     fn contains(&self, pane: PaneId) -> bool {
@@ -139,7 +103,7 @@ impl Node {
                         (Axis::Column, true) => Side::Up,
                         (Axis::Column, false) => Side::Down,
                     };
-                    return Some((sibling.leaves(), side, *ratio));
+                    return Some((sibling.panes(), side, *ratio));
                 }
                 first
                     .sibling_context(pane)
@@ -250,7 +214,7 @@ pub struct Tab {
 
 impl Tab {
     pub fn panes(&self) -> Vec<PaneId> {
-        self.root.leaves()
+        self.root.panes()
     }
 }
 
@@ -401,7 +365,7 @@ impl Workspace {
         let Some(name) = crate::domain::titlebar::tab_name(input) else {
             return false;
         };
-        if !crate::domain::titlebar::can_rename_tab(tab.root.leaves().len()) {
+        if !crate::domain::titlebar::can_rename_tab(tab.panes().len()) {
             return false;
         }
         tab.name = Some(name);

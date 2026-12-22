@@ -935,7 +935,8 @@ fn restored_inactive_tab_loads_on_first_activation_across_views(cx: &mut TestApp
 /// activation, focuses its saved active leaf, and keeps both across switches.
 #[gpui_kit::test]
 fn restored_split_tab_loads_both_panes_and_survives_tab_switch(cx: &mut TestAppContext) {
-    use explorer_gpui::domain::window_session::{SavedAxis, SavedNode, SavedTab, SavedWindow};
+    use explorer_gpui::domain::pane_tree::Axis;
+    use explorer_gpui::domain::window_session::{SavedLeaf, SavedNode, SavedTab, SavedWindow};
     for mode in [ViewMode::Details, ViewMode::List, ViewMode::Tiles] {
         let dir = tempfile::tempdir().unwrap();
         let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
@@ -960,18 +961,18 @@ fn restored_split_tab_loads_both_panes_and_survives_tab_switch(cx: &mut TestAppC
                     SavedTab::single(s(&root), Some(mode)),
                     SavedTab {
                         layout: SavedNode::Split {
-                            axis: SavedAxis::Row,
+                            axis: Axis::Row,
                             ratio: 0.5,
-                            first: Box::new(SavedNode::Leaf {
+                            first: Box::new(SavedNode::Leaf(SavedLeaf {
                                 path: s(&docs),
                                 view: Some(mode),
                                 git_graph: None,
-                            }),
-                            second: Box::new(SavedNode::Leaf {
+                            })),
+                            second: Box::new(SavedNode::Leaf(SavedLeaf {
                                 path: s(&downloads),
                                 view: Some(mode),
                                 git_graph: None,
-                            }),
+                            })),
                         },
                         active_leaf: 1,
                         name: None,
@@ -2149,7 +2150,7 @@ fn a_tab_showing_the_commit_graph_keeps_it_through_tear_off_and_reopen(cx: &mut 
 /// on again. It used to be dropped from the session.
 #[gpui_kit::test]
 fn a_graph_hidden_while_its_flag_is_off_is_kept_and_comes_back(cx: &mut TestAppContext) {
-    use explorer_gpui::domain::window_session::{SavedNode, SavedTab, SavedWindow};
+    use explorer_gpui::domain::window_session::{SavedLeaf, SavedNode, SavedTab, SavedWindow};
     let dir = tempfile::tempdir().unwrap();
     let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
     fs::write(root.join("a.txt"), "a").unwrap();
@@ -2178,11 +2179,11 @@ fn a_graph_hidden_while_its_flag_is_off_is_kept_and_comes_back(cx: &mut TestAppC
         state.settings.enable_git_graph = false;
         state.store.session = vec![SavedWindow {
             tabs: vec![SavedTab {
-                layout: SavedNode::Leaf {
+                layout: SavedNode::Leaf(SavedLeaf {
                     path: repo.clone(),
                     view: None,
                     git_graph: Some(repo.clone()),
-                },
+                }),
                 active_leaf: 0,
                 name: None,
             }],
@@ -2196,7 +2197,7 @@ fn a_graph_hidden_while_its_flag_is_off_is_kept_and_comes_back(cx: &mut TestAppC
     settle(cx, handle);
     let saved_graph = |cx: &mut TestAppContext| {
         ws.read_with(cx, |ws, cx| match ws.capture_tab(0, cx).unwrap().0.layout {
-            SavedNode::Leaf { git_graph, .. } => git_graph,
+            SavedNode::Leaf(leaf) => leaf.git_graph,
             other => panic!("{other:?}"),
         })
     };
@@ -3821,6 +3822,71 @@ fn a_carried_tab_over_another_window_shows_only_the_platforms_ghost(cx: &mut Tes
         !drawn,
         "the child draws no second ghost under the platform's"
     );
+}
+
+/// A tab still in its strip is a reorder of its own window: another window
+/// that redraws meanwhile, the pointer last seen over it, shows neither a
+/// ghost nor a landing.
+#[gpui_kit::test]
+fn a_reorder_shows_nothing_in_another_window(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent as _, Modifiers, MouseMoveEvent};
+    let fx = fixture(cx);
+    run(cx, fx.handle, CommandId::NewTab);
+    keys(cx, fx.handle, "ctrl-n");
+    let (child, child_ws) = new_window(cx, &[fx.handle]);
+    settle(cx, child);
+    press(cx, child, "escape");
+    run(cx, child, CommandId::NewTab);
+    let at = tab_centre(cx, child, 0);
+    let hover = MouseMoveEvent {
+        position: at,
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    };
+    cx.update_window(child, |_, w, cx| {
+        w.dispatch_event(hover.to_platform_input(), cx)
+    })
+    .unwrap();
+    let first = tab_centre(cx, fx.handle, 0);
+    drag_tab(cx, fx.handle, 1, first);
+    let shown = |cx: &mut TestAppContext, h: AnyWindowHandle| {
+        cx.update_window(h, |_, w, cx| {
+            w.render_frame(cx);
+            (
+                w.try_find("tab-drag-ghost").is_some(),
+                w.try_find("tab-landing").is_some(),
+            )
+        })
+        .unwrap()
+    };
+    assert_eq!(shown(cx, fx.handle), (true, false), "the source's ghost");
+    assert_eq!(shown(cx, child), (false, false));
+    drop(child_ws);
+}
+
+/// A tab carried out of its window is the one that leaves, even when a tab
+/// before it closed meanwhile.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_carried_tab_leaves_though_an_earlier_tab_closed_meanwhile(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (alpha, beta) = (fx.root.join("alpha"), fx.root.join("beta"));
+    cx.set_start_external_drag_result(fx.handle, true);
+    for dir in [&alpha, &beta] {
+        run(cx, fx.handle, CommandId::NewTab);
+        navigate(cx, fx.handle, &fx.ws, dir);
+    }
+    run(cx, fx.handle, CommandId::NextTab);
+    assert_eq!(path_of(cx, &fx.ws), s(&fx.root), "the first tab is active");
+    let outside = point(px(1400.), tab_centre(cx, fx.handle, 1).y);
+    drag_tab(cx, fx.handle, 1, outside);
+    keys(cx, fx.handle, "ctrl-w");
+    assert_eq!(tab_paths(cx, &fx.ws), [s(&alpha), s(&beta)]);
+    platform_drag_ended(cx, fx.handle);
+    cx.run_until_parked();
+    assert_eq!(tab_paths(cx, &fx.ws), [s(&beta)]);
+    let (_, child_ws) = new_window(cx, &[fx.handle]);
+    assert_eq!(path_of(cx, &child_ws), s(&alpha));
 }
 
 /// Another button released while the tab floats (a right click mid-drag)

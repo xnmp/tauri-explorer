@@ -285,89 +285,50 @@ impl WorkspaceView {
         } else {
             format!("Tauri Explorer {} is available.", offer.version)
         };
+        let button = |id: &'static str, kind, label: &'static str| {
+            let shown = if installing {
+                format!("{label} (disabled)")
+            } else {
+                label.to_string()
+            };
+            dialog_button(id, kind, ButtonSize::Regular, tk)
+                .test_support()
+                .unavailable(installing, 0.5)
+                .child(label.test_text(shown))
+        };
+        let dismiss = |id: &'static str, label: &'static str, cx: &mut Context<Self>| {
+            button(id, ModalKind::Secondary, label).when(!installing, |b| {
+                b.on_click(cx.listener(|this, _, _, cx| {
+                    this.update_offer = None;
+                    cx.notify();
+                }))
+            })
+        };
         let actions = if offer.ready {
-            let restart_label = if installing {
+            let label = if installing {
                 "Restarting\u{2026}"
             } else {
                 "Restart now"
             };
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(tk.px(8.))
-                .child(
-                    dialog_button(
-                        "update-notice-restart",
-                        ModalKind::Primary,
-                        ButtonSize::Regular,
-                        tk,
-                    )
-                    .test_support()
-                    .unavailable(installing, 0.5)
-                    .child(restart_label.test_text(if installing {
-                        format!("{restart_label} (disabled)")
-                    } else {
-                        restart_label.to_string()
-                    }))
-                    .when(!installing, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| this.restart_for_update(cx)))
-                    }),
-                )
-                .child(
-                    dialog_button(
-                        "update-notice-later",
-                        ModalKind::Secondary,
-                        ButtonSize::Regular,
-                        tk,
-                    )
-                    .test_support()
-                    .unavailable(installing, 0.5)
-                    .child("Later".test_text("Later"))
-                    .when(!installing, |b| {
-                        b.on_click(cx.listener(|this, _, _, cx| {
-                            this.update_offer = None;
-                            cx.notify();
-                        }))
-                    }),
-                )
+            [
+                button("update-notice-restart", ModalKind::Primary, label).when(!installing, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.restart_for_update(cx)))
+                }),
+                dismiss("update-notice-later", "Later", cx),
+            ]
         } else {
             let url = offer.url.clone();
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(tk.px(8.))
-                .child(
-                    dialog_button(
-                        "update-notice-view",
-                        ModalKind::Primary,
-                        ButtonSize::Regular,
-                        tk,
-                    )
-                    .test_support()
-                    .child("View release".test_text("View release"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+            [
+                button("update-notice-view", ModalKind::Primary, "View release").on_click(
+                    cx.listener(move |this, _, _, cx| {
                         let opener = AppState::get(cx).url_opener.clone();
                         let _ = opener(&url, cx);
                         this.update_offer = None;
                         cx.notify();
-                    })),
-                )
-                .child(
-                    dialog_button(
-                        "update-notice-dismiss",
-                        ModalKind::Secondary,
-                        ButtonSize::Regular,
-                        tk,
-                    )
-                    .test_support()
-                    .child("Dismiss".test_text("Dismiss"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.update_offer = None;
-                        cx.notify();
-                    })),
-                )
+                    }),
+                ),
+                dismiss("update-notice-dismiss", "Dismiss", cx),
+            ]
         };
         let card = crate::ui::modal::paint(
             div()
@@ -381,7 +342,14 @@ impl WorkspaceView {
                 .text_size(tk.text_px(13.))
                 .text_color(tk.c(|t| t.text_primary))
                 .child(div().child(text.clone().test_text(text)))
-                .child(actions),
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(tk.px(8.))
+                        .children(actions),
+                ),
             ModalCard::Modal,
             tk,
         );

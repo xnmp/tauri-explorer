@@ -39,7 +39,8 @@
 pub struct RowFocusRing {
     /// The last input was a key press (the browser's modality).
     keyboard: bool,
-    /// The focused row matches `:focus-visible`.
+    /// The focused row matches `:focus-visible` (never without
+    /// `row_focused`).
     visible: bool,
     /// A row holds focus. A view switch leaves none until the keyboard or
     /// the pointer picks one again.
@@ -64,7 +65,7 @@ impl Default for RowFocusRing {
 impl RowFocusRing {
     /// Whether the focused pane's cursor row draws the ring.
     pub fn shown(self) -> bool {
-        self.visible && self.row_focused
+        self.visible
     }
 
     /// The browser's `:focus-visible` modality on its own: a key press sets
@@ -110,11 +111,8 @@ impl RowFocusRing {
     /// address bar handed it back): ordinary script focus, which shows the
     /// ring after keys. With no row focused it lands on the list itself.
     pub fn focus_returned(self) -> Self {
-        if !self.row_focused {
-            return self;
-        }
         Self {
-            visible: self.keyboard,
+            visible: self.keyboard && self.row_focused,
             ..self
         }
     }
@@ -143,19 +141,9 @@ impl RowFocusRing {
     /// (parity run `2026-12-10-235159`, `focus-ring-tab-in`: notes.md
     /// selected, no ring). GPUI keeps the row focused, without a ring.
     pub fn tabbed_in(self) -> Self {
-        if self.click_start {
-            return Self {
-                keyboard: true,
-                visible: false,
-                row_focused: true,
-                click_start: false,
-            };
-        }
         Self {
-            keyboard: true,
-            visible: true,
-            row_focused: true,
-            click_start: false,
+            visible: !self.click_start,
+            ..self.keyboard_move()
         }
     }
 

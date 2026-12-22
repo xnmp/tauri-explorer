@@ -4,8 +4,8 @@
 //! drag-reorder with live displacement (#1642, #1749).
 //!
 //! Sizes, search admission and reveal come from `domain::tab_strip`; the
-//! drag gesture and its geometry from `domain::tab_reorder`. This file
-//! measures the strip, routes the pointer and paints.
+//! drag's geometry from `domain::tab_reorder`. This file measures the strip,
+//! routes the pointer and paints.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -22,7 +22,7 @@ use gpui_kit::*;
 
 use super::{FocusReturn, TabAction, WorkspaceView};
 use crate::domain::commands::{display_shortcut, CommandId};
-use crate::domain::tab_reorder::{self, Moved, Released, TabDrag};
+use crate::domain::tab_reorder;
 use crate::domain::tab_slide;
 use crate::domain::tab_strip::{self, SearchableTab, StripLayout, TAB_ACTIVE_MIN_WIDTH, TAB_BLEED};
 use crate::domain::{paths, titlebar, wire};
@@ -79,7 +79,11 @@ pub(super) struct TabStrip {
     /// The reveal inputs last acted on: a change (activation, count,
     /// layout, room) reveals the active tab; manual scrolling stays put.
     revealed: Cell<Option<RevealKey>>,
-    drag: Option<DragSession>,
+    /// The tab (by id) under a left press and where the press was, until it
+    /// is released or travels far enough to drag ([`DraggedTab`]).
+    press: Option<(u64, Point<Pixels>)>,
+    /// Edge scrolling while a tab is dragged; dropping it stops the scroll.
+    edge: Option<Task<()>>,
     search: Option<(Entity<TabSearch>, Subscription)>,
     /// The layout's lead before the first tab this frame.
     lead: Cell<crate::ui::layout::StripLead>,
@@ -153,20 +157,6 @@ impl TabStrip {
     pub(super) fn clear_reveal(&self) {
         self.revealed.set(None);
     }
-}
-
-/// A press on a tab, until its release.
-struct DragSession {
-    drag: TabDrag,
-    pointer: Point<Pixels>,
-    /// Press Y in window pixels, for vertical tear-off threshold (`DETACH_THRESHOLD_PX`).
-    start_y: f32,
-    /// Edge scrolling, owned by the gesture: dropping it stops the scroll.
-    edge: Option<Task<()>>,
-    /// The tab count the slots were captured for.
-    count: usize,
-    /// Escape ends a drag before any binding sees it.
-    _escape: Subscription,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -617,49 +607,6 @@ impl WorkspaceView {
 
     // ── Drag-reorder ─────────────────────────────────────────────────
 
-    /// A left press on the tab at `index`: a click if it never travels,
-    /// a reorder once it does. A new press replaces any earlier gesture.
-    fn press_tab(
-        &mut self,
-        index: usize,
-        at: Point<Pixels>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let scale = Tokens::get(cx).scale;
-        let g = self.strip_geometry(scale);
-        let count = self.model.tabs().len();
-        let slots = tab_reorder::slots(&g.layout, count, self.model.active_index(), g.lead);
-        let handle = window.window_handle();
-        let this = cx.entity().downgrade();
-        let escape = cx.intercept_keystrokes(move |ev, window, cx| {
-            if window.window_handle() != handle || ev.keystroke.key != "escape" {
-                return;
-            }
-            let ended = this
-                .update(cx, |w, cx| {
-                    let dragging = w.tab_dragging();
-                    if dragging {
-                        w.cancel_tab_drag(cx);
-                    }
-                    dragging
-                })
-                .unwrap_or(false);
-            if ended {
-                cx.stop_propagation();
-            }
-        });
-        self.tabs.drag = Some(DragSession {
-            drag: TabDrag::press(index, (f32::from(at.x), f32::from(at.y)), slots),
-            pointer: at,
-            start_y: f32::from(at.y),
-            edge: None,
-            count,
-            _escape: escape,
-        });
-        cx.notify();
-    }
-
     /// Where `at` falls along the strip's content (CSS pixels); `None` off
     /// the tab area (`tabAreaAtPoint`).
     fn content_x(&self, at: Point<Pixels>, scale: f32) -> Option<f32> {
@@ -670,48 +617,48 @@ impl WorkspaceView {
         Some(f32::from(at.x - view.left()) / scale + self.strip_scroll(scale))
     }
 
+    /// This window's dragged tab while it still belongs to the strip: not
+    /// yet pulled off it, so a release off the strip leaves it home.
+    fn strip_drag(&self, cx: &Context<Self>) -> Option<DraggedTab> {
+        cx.active_drag_value::<DraggedTab>()
+            .filter(|d| !d.floating.get() && d.source == cx.weak_entity())
+            .cloned()
+    }
+
     fn tab_drag_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.drag.is_none() {
-            return;
+        let held = e.pressed_button == Some(MouseButton::Left);
+        if let Some((tab, at)) = self.tabs.press {
+            let travelled = (e.position - at).magnitude() >= f64::from(tab_reorder::DRAG_THRESHOLD);
+            if !held || travelled {
+                self.tabs.press = None;
+            }
+            if held && travelled {
+                self.drag_tab(tab, at, window, cx);
+            }
         }
-        if e.pressed_button != Some(MouseButton::Left) {
+        let Some(dragged) = self.strip_drag(cx) else {
+            return;
+        };
+        if !held {
             // The release happened where this window could not see it.
-            self.cancel_tab_drag(cx);
+            cx.stop_active_drag(window);
             return;
         }
         let scale = Tokens::get(cx).scale;
-        let x = self.content_x(e.position, scale);
-        let Some(session) = self.tabs.drag.as_mut() else {
-            return;
-        };
-        session.pointer = e.position;
-        let at = (f32::from(e.position.x), f32::from(e.position.y));
-        let moved = session.drag.moved(at, x);
-        let vertical_detach = session.drag.dragging()
-            && crate::domain::tab_transfer::should_vertical_detach(
-                session.start_y,
-                at.1,
-                x.is_none(),
-                scale,
-            );
-        let left_window = session.drag.dragging()
-            && !Bounds::new(Point::default(), window.viewport_size()).contains(&e.position);
-        if vertical_detach || left_window {
-            let Some(session) = self.tabs.drag.take() else {
-                return;
-            };
-            cx.notify();
-            if vertical_detach && self.model.tabs().len() <= 1 {
-                // A window's only tab pulled down moves its window.
-                window.start_window_move();
-            } else if session.count == self.model.tabs().len() {
-                self.float_tab(session.drag.from(), window, cx);
-            }
-            return;
-        }
-        if moved != Moved::Pressed {
-            self.start_edge_scroll(cx);
-            cx.notify();
+        let pulled_down = crate::domain::tab_transfer::should_vertical_detach(
+            f32::from(dragged.start_y),
+            f32::from(e.position.y),
+            self.content_x(e.position, scale).is_none(),
+            scale,
+        );
+        if pulled_down && self.model.tabs().len() <= 1 {
+            // A window's only tab pulled down moves its window.
+            cx.stop_active_drag(window);
+            window.start_window_move();
+        } else if pulled_down || !contains(window, e.position) {
+            dragged.floating.set(true);
+        } else {
+            self.start_edge_scroll(window, cx);
         }
     }
 
@@ -719,14 +666,11 @@ impl WorkspaceView {
     /// scroll toward it until the pointer leaves the edge or the strip
     /// ends (`startEdgeScroll`). Fractional travel accumulates, so a slow
     /// speed still moves.
-    fn start_edge_scroll(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = self.tabs.drag.as_mut() else {
-            return;
-        };
-        if session.edge.is_some() || !session.drag.dragging() {
+    fn start_edge_scroll(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.tabs.edge.is_some() {
             return;
         }
-        session.edge = Some(cx.spawn(async move |this, cx| {
+        self.tabs.edge = Some(cx.spawn_in(window, async move |this, cx| {
             let mut desired: Option<f32> = None;
             let mut last = cx.background_executor().now();
             loop {
@@ -735,19 +679,15 @@ impl WorkspaceView {
                 let elapsed = now.duration_since(last).as_secs_f32().min(0.032);
                 last = now;
                 let go_on = this
-                    .update(cx, |this, cx| {
-                        this.edge_scroll_step(&mut desired, elapsed, cx)
+                    .update_in(cx, |this, window, cx| {
+                        this.edge_scroll_step(&mut desired, elapsed, window, cx)
                     })
                     .unwrap_or(false);
                 if !go_on {
                     break;
                 }
             }
-            let _ = this.update(cx, |this, _| {
-                if let Some(s) = this.tabs.drag.as_mut() {
-                    s.edge = None;
-                }
-            });
+            let _ = this.update(cx, |this, _| this.tabs.edge = None);
         }));
     }
 
@@ -756,13 +696,15 @@ impl WorkspaceView {
         &mut self,
         desired: &mut Option<f32>,
         elapsed: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.strip_drag(cx).is_none() {
+            return false;
+        }
         let scale = Tokens::get(cx).scale;
         let g = self.strip_geometry(scale);
-        let Some(pointer) = self.tabs.drag.as_ref().map(|s| s.pointer) else {
-            return false;
-        };
+        let pointer = window.mouse_position();
         let view = self.tabs.scroll.bounds();
         if pointer.y < view.top() || pointer.y > view.bottom() {
             return false;
@@ -781,10 +723,6 @@ impl WorkspaceView {
         let to = (from + speed * elapsed).clamp(0., g.max_scroll());
         *desired = Some(to);
         self.set_strip_scroll(to, &g, scale);
-        let x = self.content_x(pointer, scale);
-        if let Some(s) = self.tabs.drag.as_mut() {
-            s.drag.retarget(x);
-        }
         cx.notify();
         if speed < 0. {
             to > 0.
@@ -793,40 +731,23 @@ impl WorkspaceView {
         }
     }
 
-    /// A left release: a drag drops its tab where the strip shows it and
-    /// swallows the release, so it is not also a click on the tab under it.
-    /// When released outside the strip, transfers to another visible window
-    /// under the pointer or tears off to the desktop (`tab-transfer.ts`).
-    fn tab_drag_release(&mut self, e: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.tabs.drag.take() else {
+    /// The pressed tab `tab` starts to drag. While the pointer keeps near
+    /// the strip it is a reorder; pulled off it (Chrome's tear-off) the tab
+    /// floats, carried by the platform between windows where it can
+    /// (Wayland), until released. Either way it is one GPUI drag: a ghost
+    /// of the tab follows the pointer, Escape ends it with every other
+    /// drag's, and the release decides where the tab goes
+    /// ([`Self::drop_tab`], else [`DraggedTab::released`]).
+    fn drag_tab(
+        &mut self,
+        tab: u64,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(from) = self.model.tab_by_id(tab) else {
             return;
         };
-        cx.notify();
-        if let Released::Drop { from, to } = session.drag.release() {
-            cx.stop_propagation();
-            if session.count == self.model.tabs().len() {
-                let scale = Tokens::get(cx).scale;
-                if self.content_x(e.position, scale).is_some() {
-                    self.model.move_tab(from, to);
-                    self.persist_session(cx);
-                } else {
-                    let bounds = window.bounds();
-                    let sx = f32::from(bounds.origin.x + e.position.x);
-                    let sy = f32::from(bounds.origin.y + e.position.y);
-                    let source = cx.entity();
-                    window.defer(cx, move |window, cx| {
-                        release_outside(source, from, sx, sy, window, cx);
-                    });
-                }
-            }
-        }
-    }
-
-    /// The tab at `from` leaves its strip (Chrome's tear-off): it floats
-    /// under the pointer as a ghost of itself, carried by the platform
-    /// between windows where it can (Wayland), until released. A window
-    /// opens only then (`DraggedTab`).
-    fn float_tab(&mut self, from: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some((label, _)) = self.tab_labels(cx).into_iter().nth(from) else {
             return;
         };
@@ -837,10 +758,16 @@ impl WorkspaceView {
         let dragged = DraggedTab {
             source: cx.entity().downgrade(),
             source_window: window.window_handle(),
-            from,
-            label: label.clone(),
+            tab,
+            count: self.model.tabs().len(),
+            start_y: at.y,
+            floating: Rc::default(),
+            label,
         };
-        let ghost = cx.new(|_| TabGhost { label, selected });
+        let ghost = cx.new(|_| TabGhost {
+            dragged: dragged.clone(),
+            selected,
+        });
         let unclaimed = dragged.clone();
         cx.start_drag(AnyDrag {
             view: ghost.into(),
@@ -864,12 +791,12 @@ impl WorkspaceView {
 
     /// Where a dragged tab would land if released now, as the tabs show
     /// it: those it passes move aside to its place, as `.tab-list.reordering`
-    /// does. Its own strip shows it dimmed and outlined in that place (an
-    /// in-strip drag, or a floating tab back over the strip); another
+    /// does. Its own strip shows it dimmed and outlined in that place, or
+    /// at home while a tab not yet pulled off is beside the strip; another
     /// window's strip opens a gap for it, under the pointer on the strip and
     /// after the last tab elsewhere over the window, where
-    /// `DraggedTab::released` puts it. Nothing moves over its own window
-    /// off the strip, where the release makes a window instead.
+    /// `DraggedTab::released` puts it. A floating tab moves nothing over its
+    /// own window off the strip, where the release makes a window instead.
     fn tab_landing(&self, g: &Geometry, window: &Window, cx: &Context<Self>) -> Landing {
         let count = self.model.tabs().len();
         let rest = Landing {
@@ -877,33 +804,33 @@ impl WorkspaceView {
             dragged: None,
             arriving: None,
         };
-        if let Some(s) = self.tabs.drag.as_ref().filter(|s| s.drag.dragging()) {
-            return Landing {
-                shifts: s.drag.shifts(),
-                dragged: Some(s.drag.from()),
-                arriving: None,
-            };
-        }
         let Some(dragged) = cx.active_drag_value::<DraggedTab>() else {
             return rest;
         };
         let at = window.mouse_position();
-        if !Bounds::new(Point::default(), window.viewport_size()).contains(&at) {
+        if !contains(window, at) {
             return rest;
         }
         let x = self.content_x(at, Tokens::get(cx).scale);
         let active = self.model.active_index();
         let slots = tab_reorder::slots(&g.layout, count, active, g.lead);
         if dragged.source == cx.entity().downgrade() {
-            let Some(x) = x else {
+            let Some(from) = self.model.tab_by_id(dragged.tab) else {
                 return rest;
             };
-            let to = tab_reorder::target_index(&slots, dragged.from, x);
+            let to = match x {
+                Some(x) => tab_reorder::target_index(&slots, from, x),
+                None if dragged.floating.get() => return rest,
+                None => from,
+            };
             return Landing {
-                shifts: tab_reorder::shifts(&slots, dragged.from, to, g.layout.gap),
-                dragged: Some(dragged.from),
+                shifts: tab_reorder::shifts(&slots, from, to, g.layout.gap),
+                dragged: Some(from),
                 arriving: None,
             };
+        }
+        if !dragged.floating.get() {
+            return rest;
         }
         let index = x.map_or(count, |x| tab_reorder::insertion_index(&slots, x));
         let width = g.layout.inactive_width;
@@ -1034,38 +961,39 @@ impl WorkspaceView {
         )
     }
 
-    /// A floating tab released at `at` over this window's strip goes there:
-    /// back among its own tabs, or into this window from another. `false`
-    /// off the strip, where `DraggedTab::released` decides.
-    fn drop_floating_tab(
+    /// A dragged tab released at `at` over this window's strip goes there:
+    /// to its place among its own tabs, or into this window from another.
+    /// Released beside its strip without having been pulled off, it stays
+    /// home. `false` elsewhere, where `DraggedTab::released` decides.
+    fn drop_tab(
         &mut self,
         dragged: &DraggedTab,
         at: Point<Pixels>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let scale = Tokens::get(cx).scale;
         let Some(x) = self.content_x(at, scale) else {
-            return false;
+            return !dragged.floating.get() && contains(window, at);
         };
         let g = self.strip_geometry(scale);
         let count = self.model.tabs().len();
         let slots = tab_reorder::slots(&g.layout, count, self.model.active_index(), g.lead);
         if dragged.source == cx.entity().downgrade() {
-            let to = tab_reorder::target_index(&slots, dragged.from, x);
-            self.model.move_tab(dragged.from, to);
-            self.persist_session(cx);
-            cx.notify();
+            if let Some(from) = self.model.tab_by_id(dragged.tab) {
+                let to = tab_reorder::target_index(&slots, from, x);
+                self.model.move_tab(from, to);
+                self.persist_session(cx);
+                cx.notify();
+            }
             return true;
         }
         let Some(source) = dragged.source.upgrade() else {
             return false;
         };
-        let (from, here, at) = (
-            dragged.from,
-            self.client,
-            Some(tab_reorder::insertion_index(&slots, x)),
-        );
-        dragged.in_source_window(cx, move |window, cx| {
+        let here = self.client;
+        let at = Some(tab_reorder::insertion_index(&slots, x));
+        dragged.in_source_window(cx, move |from, window, cx| {
             let _ = crate::ui::transfer_tab(source, from, here, at, window, cx);
         });
         true
@@ -1308,17 +1236,6 @@ impl WorkspaceView {
         )
     }
 
-    pub(super) fn cancel_tab_drag(&mut self, cx: &mut Context<Self>) {
-        if self.tabs.drag.take().is_some() {
-            cx.notify();
-        }
-    }
-
-    /// Whether a tab is being dragged (past the threshold).
-    pub fn tab_dragging(&self) -> bool {
-        self.tabs.drag.as_ref().is_some_and(|s| s.drag.dragging())
-    }
-
     // ── Rendering ────────────────────────────────────────────────────
 
     /// Tab `id`'s active pane and its folder, where a drop on the tab goes
@@ -1458,8 +1375,17 @@ impl WorkspaceView {
             AppState::get(cx).settings.show_window_controls,
             AppState::get(cx).window_os.is_mac(),
         );
-        if !titlebar::show_tab_strip(count, held_open) {
-            self.tabs.drag = None;
+        let shown = titlebar::show_tab_strip(count, held_open);
+        // Tabs opened or closed under a drag end it, as does the strip
+        // going away.
+        if self
+            .strip_drag(cx)
+            .is_some_and(|d| !shown || d.count != count)
+        {
+            cx.stop_active_drag(window);
+        }
+        if !shown {
+            self.tabs.press = None;
             self.tabs.search = None;
             // A strip that appears again mounts with its tabs in place.
             self.tabs.drawn = None;
@@ -1469,10 +1395,6 @@ impl WorkspaceView {
             return None;
         }
         let slides = self.step_slides(cx);
-        // Tabs opened or closed mid-gesture invalidate its slots.
-        if self.tabs.drag.as_ref().is_some_and(|s| s.count != count) {
-            self.tabs.drag = None;
-        }
         let scale = tk.scale;
         // The layout's seam (`domain::layout::TabSeam`): its lead, the row
         // under the strip, and whether quads draw it (a flat seam) or the
@@ -1572,7 +1494,6 @@ impl WorkspaceView {
         let pill = tk.c(|t| t.control_fill_secondary.over(t.tab_strip_shade()));
         let divider = tk.c(|t| t.divider.over(t.tab_strip_shade()));
         let primary = tk.c(|t| t.text_primary);
-        let mut ghost = None;
         // How much narrower the sliding tabs draw than the layout: the
         // controls after the strip ride behind them (`tab-overflow.spec.ts`).
         let fulls: Vec<f32> = (0..count).map(|i| g.layout.width_of(i, active)).collect();
@@ -1626,9 +1547,6 @@ impl WorkspaceView {
                     .filter(|r| r.tab == tab_id)
                     .map(|r| r.input.clone());
                 let renaming = rename_field.is_some();
-                if is_dragged {
-                    ghost = Some((tab_icon(&label, selected, tk, cx), label.text()));
-                }
                 let tab = tab_face(("tab", i), tab_h, tab_mb, mono_font.clone(), tk)
                     .group("tab")
                     .relative()
@@ -1757,13 +1675,13 @@ impl WorkspaceView {
                     // double click must not maximize.
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                        cx.listener(move |this, e: &MouseDownEvent, window, _| {
                             // The rename field owns the pointer.
                             if renaming {
                                 return;
                             }
                             window.prevent_default();
-                            this.press_tab(i, e.position, window, cx);
+                            this.tabs.press = Some((tab_id, e.position));
                         }),
                     )
                     .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
@@ -2255,18 +2173,6 @@ impl WorkspaceView {
             )
             .with_priority(1)
         });
-        let ghost =
-            ghost
-                .zip(self.tabs.drag.as_ref().map(|s| s.pointer))
-                .map(|((icon, title), at)| {
-                    deferred(
-                        anchored()
-                            .position(at + point(tk.px(12.), tk.px(12.)))
-                            .snap_to_window_with_margin(px(4.))
-                            .child(tab_ghost_chip(icon, title, tk)),
-                    )
-                    .with_priority(2)
-                });
         let listeners = self.tab_drag_listeners(cx);
 
         let seam = raster.then(|| self.seam_layer(&lt, tk));
@@ -2308,17 +2214,16 @@ impl WorkspaceView {
                 .child(listeners)
                 .children(self.render_tab_menu(tk, cx))
                 .children(popover)
-                .children(ghost)
                 .children(arriving)
                 .into_any_element(),
         )
     }
 
-    /// Window-level listeners for a tab press: the release ends the
-    /// gesture wherever it lands, another button cancels it (Escape is the
-    /// session's interceptor). They are there in every frame, idle without
-    /// a press, because a press and its release can both arrive before the
-    /// next frame is drawn.
+    /// Window-level listeners for a tab press and drag: the release ends
+    /// either wherever it lands, and another press ends a drag still in the
+    /// strip (Escape is `ui::init`'s). They are there in every frame, idle
+    /// without a press, because a press and its release can both arrive
+    /// before the next frame is drawn.
     fn tab_drag_listeners(&self, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity().downgrade();
         canvas(
@@ -2335,23 +2240,29 @@ impl WorkspaceView {
                     if phase != DispatchPhase::Capture || e.button != MouseButton::Left {
                         return;
                     }
-                    if let Some(dragged) = cx.active_drag_value::<DraggedTab>().cloned() {
-                        let dropped = weak
-                            .update(cx, |w, cx| w.drop_floating_tab(&dragged, e.position, cx))
-                            .unwrap_or(false);
-                        if dropped {
-                            cx.stop_active_drag(window);
-                            cx.stop_propagation();
-                        }
+                    let _ = weak.update(cx, |w, _| w.tabs.press = None);
+                    let Some(dragged) = cx.active_drag_value::<DraggedTab>().cloned() else {
                         return;
+                    };
+                    let dropped = weak
+                        .update(cx, |w, cx| w.drop_tab(&dragged, e.position, window, cx))
+                        .unwrap_or(false);
+                    if dropped {
+                        cx.stop_active_drag(window);
+                        cx.stop_propagation();
                     }
-                    let _ = weak.update(cx, |w, cx| w.tab_drag_release(e, window, cx));
                 });
                 let weak = this.clone();
-                window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture && e.button != MouseButton::Left {
-                        let _ = weak.update(cx, |w, cx| w.cancel_tab_drag(cx));
+                window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
                     }
+                    let _ = weak.update(cx, |w, cx| {
+                        w.tabs.press = None;
+                        if w.strip_drag(cx).is_some() {
+                            cx.stop_active_drag(window);
+                        }
+                    });
                 });
             },
         )
@@ -2361,34 +2272,9 @@ impl WorkspaceView {
     }
 }
 
-/// What happens to a tab released outside its strip by a gesture that never
-/// left it (`tab-transfer.ts`): over another visible window it joins it,
-/// over its own window it stays, anywhere else it becomes a window there.
-/// `(sx, sy)` is the release on the screen; `window` is the source's.
-fn release_outside(
-    source: Entity<WorkspaceView>,
-    from: usize,
-    sx: f32,
-    sy: f32,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    use crate::domain::tab_transfer::{resolve_outside_drop, OutsideDrop};
-    let source_client = source.read(cx).client_id();
-    let tab_count = source.read(cx).workspace().tabs().len();
-    let target = AppState::window_at_screen_pos(sx, sy, Some((source_client, window.bounds())), cx);
-    match resolve_outside_drop(source_client, target, sx, sy) {
-        OutsideDrop::Stay => {}
-        OutsideDrop::TransferTo(target_id) => {
-            let _ = crate::ui::transfer_tab(source, from, target_id, None, window, cx);
-        }
-        OutsideDrop::TearOff { origin_x, origin_y } => {
-            if tab_count > 1 {
-                let origin = Some(point(px(origin_x), px(origin_y)));
-                let _ = crate::ui::tear_off_tab(source, from, origin, window, cx);
-            }
-        }
-    }
+/// Whether `at` (window pixels) lies inside `window`.
+fn contains(window: &Window, at: Point<Pixels>) -> bool {
+    Bounds::new(Point::default(), window.viewport_size()).contains(&at)
 }
 
 /// How the strip shows where a dragged tab would land
@@ -2404,25 +2290,40 @@ struct Landing {
 /// `.tab-list.reordering > .tab`'s transition.
 const REORDER_EASE: std::time::Duration = std::time::Duration::from_millis(160);
 
-/// A tab pulled off its strip, floating under the pointer as a ghost
-/// (Chrome's tear-off) until released: on a strip it goes there
-/// (`WorkspaceView::drop_floating_tab`), anywhere else `released` decides.
+/// A tab being dragged, shown under the pointer as a ghost: on a strip it
+/// goes there (`WorkspaceView::drop_tab`), anywhere else `released` decides.
 #[derive(Clone)]
 pub struct DraggedTab {
     source: WeakEntity<WorkspaceView>,
     source_window: AnyWindowHandle,
-    from: usize,
+    /// The tab's id, and how many tabs its window had: opening or closing
+    /// one ends a drag still in the strip.
+    tab: u64,
+    count: usize,
+    /// Where the press was, for the vertical tear-off distance.
+    start_y: Pixels,
+    /// Pulled off its strip (Chrome's tear-off): a release over its own
+    /// window makes a window of it instead of leaving it home.
+    floating: Rc<Cell<bool>>,
     /// What its stand-in on another window's strip shows.
     label: TabLabel,
 }
 
 impl DraggedTab {
-    /// Runs `f` in the source window once the window handling the release
-    /// is done, since a drop over another window arrives inside its update.
-    fn in_source_window(&self, cx: &mut App, f: impl FnOnce(&mut Window, &mut App) + 'static) {
-        let handle = self.source_window;
+    /// Runs `f` with the tab's index in the source window once the window
+    /// handling the release is done, since a drop over another window
+    /// arrives inside its update.
+    fn in_source_window(
+        &self,
+        cx: &mut App,
+        f: impl FnOnce(usize, &mut Window, &mut App) + 'static,
+    ) {
+        let (handle, source, tab) = (self.source_window, self.source.clone(), self.tab);
         cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, cx| f(window, cx));
+            let from = source.read_with(cx, |ws, _| ws.model.tab_by_id(tab));
+            if let Ok(Some(from)) = from {
+                let _ = handle.update(cx, |_, window, cx| f(from, window, cx));
+            }
         });
     }
 
@@ -2432,62 +2333,71 @@ impl DraggedTab {
     /// release does (`sendTabToWindow`); over its own window or the desktop
     /// it becomes a window there. Where the platform kept the pointer with
     /// the source (X11, Windows, macOS), a release past the window's edge
-    /// resolves on the screen as before.
+    /// resolves on the screen.
     fn released(self, at: Option<Point<Pixels>>, window: &mut Window, cx: &mut App) {
+        use crate::domain::tab_transfer::{TEAR_OFF_OFFSET_X, TEAR_OFF_OFFSET_Y};
         let Some(source) = self.source.upgrade() else {
             return;
         };
-        let from = self.from;
         let here = window.window_handle();
-        let bounds = window.bounds();
-        let inside = at
-            .is_some_and(|at| Bounds::new(Point::default(), window.viewport_size()).contains(&at));
-        if let (Some(at), false) = (at, inside) {
-            let (sx, sy) = (
-                f32::from(bounds.origin.x + at.x),
-                f32::from(bounds.origin.y + at.y),
-            );
-            self.in_source_window(cx, move |window, cx| {
-                release_outside(source, from, sx, sy, window, cx);
-            });
-            return;
-        }
-        let target = (here != self.source_window)
+        let on_screen = at.map(|at| window.bounds().origin + at);
+        let past_edge = on_screen.filter(|_| at.is_some_and(|at| !contains(window, at)));
+        let joined = (here != self.source_window)
             .then(|| AppState::client_of(here, cx))
             .flatten();
-        let origin = at.filter(|_| target.is_none()).map(|at| {
-            point(
-                bounds.origin.x + at.x - px(crate::domain::tab_transfer::TEAR_OFF_OFFSET_X),
-                bounds.origin.y + at.y - px(crate::domain::tab_transfer::TEAR_OFF_OFFSET_Y),
-            )
-        });
-        self.in_source_window(cx, move |window, cx| match target {
-            Some(target) => {
-                let _ = crate::ui::transfer_tab(source, from, target, None, window, cx);
-            }
-            None => {
-                if source.read(cx).workspace().tabs().len() > 1 {
+        self.in_source_window(cx, move |from, window, cx| {
+            let own = source.read(cx).client_id();
+            let target = match past_edge {
+                Some(p) => AppState::window_at_screen_pos(
+                    f32::from(p.x),
+                    f32::from(p.y),
+                    Some((own, window.bounds())),
+                    cx,
+                ),
+                None => joined,
+            };
+            match target {
+                Some(target) if target == own => {}
+                Some(target) => {
+                    let _ = crate::ui::transfer_tab(source, from, target, None, window, cx);
+                }
+                None if source.read(cx).workspace().tabs().len() > 1 => {
+                    let offset = point(px(TEAR_OFF_OFFSET_X), px(TEAR_OFF_OFFSET_Y));
+                    let origin = on_screen.map(|p| p - offset);
                     let _ = crate::ui::tear_off_tab(source, from, origin, window, cx);
                 }
+                None => {}
             }
         });
     }
 }
 
-/// The floating tab's ghost (`makeTabGhost`, `tab-strip-dom.ts`).
+/// The dragged tab's ghost (`makeTabGhost`, `tab-strip-dom.ts`).
 struct TabGhost {
-    label: TabLabel,
+    dragged: DraggedTab,
     selected: bool,
 }
 
 impl Render for TabGhost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let floating = self.dragged.floating.get();
+        // Any window drawing a frame draws the drag in flight: a reorder
+        // is its own window's alone.
+        if !floating && window.window_handle() != self.dragged.source_window {
+            return Empty.into_any_element();
+        }
         let tk = Tokens::in_window(window, cx);
-        tab_ghost_chip(
-            tab_icon(&self.label, self.selected, &tk, cx),
-            self.label.text(),
-            &tk,
-        )
+        let label = &self.dragged.label;
+        let icon = tab_icon(label, self.selected, &tk, cx);
+        let chip = tab_ghost_chip(icon, label.text(), &tk);
+        if floating {
+            return chip;
+        }
+        // Beside the strip the ghost keeps inside the window.
+        anchored()
+            .snap_to_window_with_margin(px(4.))
+            .child(chip)
+            .into_any_element()
     }
 }
 

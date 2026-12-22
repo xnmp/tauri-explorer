@@ -11,9 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::folder_peek::ExpandedPaths;
 use crate::domain::navigation::ViewMode;
+use crate::domain::pane_tree::{Node, Side, MAX_RATIO, MIN_RATIO};
 
-pub const MIN_SPLIT_RATIO: f32 = 0.1;
-pub const MAX_SPLIT_RATIO: f32 = 0.9;
 pub const MAX_CLOSED_TABS: usize = 20;
 pub const MAX_CLOSED_PANES: usize = 20;
 pub const MAX_PERSISTED_WINDOWS: usize = 64;
@@ -22,40 +21,18 @@ pub const MAX_LAYOUT_DEPTH: usize = 64;
 pub const MAX_TOTAL_LAYOUT_NODES: usize = 8192;
 const MAX_PATH_BYTES: usize = 8192;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SavedAxis {
-    Row,
-    Column,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SavedSide {
-    Left,
-    Right,
-    Up,
-    Down,
-}
-
-/// One persisted pane layout tree node: either a directory leaf or a binary
-/// split with a clamped ratio.
+/// A persisted pane: its folder, view and commit graph's repository.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum SavedNode {
-    Leaf {
-        path: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        view: Option<ViewMode>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        git_graph: Option<String>,
-    },
-    Split {
-        axis: SavedAxis,
-        ratio: f32,
-        first: Box<SavedNode>,
-        second: Box<SavedNode>,
-    },
+pub struct SavedLeaf {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<ViewMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_graph: Option<String>,
 }
+
+/// One persisted pane layout tree.
+pub type SavedNode = Node<SavedLeaf>;
 
 fn valid_path(path: &str) -> bool {
     !path.is_empty() && path.len() <= MAX_PATH_BYTES && !path.contains('\0')
@@ -63,76 +40,11 @@ fn valid_path(path: &str) -> bool {
 
 impl SavedNode {
     pub fn leaf(path: impl Into<String>) -> Self {
-        Self::Leaf {
+        Node::Leaf(SavedLeaf {
             path: path.into(),
             view: None,
             git_graph: None,
-        }
-    }
-
-    pub fn leaf_count(&self) -> usize {
-        match self {
-            SavedNode::Leaf { .. } => 1,
-            SavedNode::Split { first, second, .. } => first.leaf_count() + second.leaf_count(),
-        }
-    }
-
-    pub fn leaf_paths(&self) -> Vec<&str> {
-        let mut out = Vec::new();
-        self.collect_paths(&mut out);
-        out
-    }
-
-    fn collect_paths<'a>(&'a self, out: &mut Vec<&'a str>) {
-        match self {
-            SavedNode::Leaf { path, .. } => out.push(path.as_str()),
-            SavedNode::Split { first, second, .. } => {
-                first.collect_paths(out);
-                second.collect_paths(out);
-            }
-        }
-    }
-
-    pub fn leaf_at(&self, index: usize) -> Option<(&str, Option<ViewMode>, Option<&str>)> {
-        let mut cursor = index;
-        self.leaf_at_inner(&mut cursor)
-    }
-
-    fn leaf_at_inner(&self, cursor: &mut usize) -> Option<(&str, Option<ViewMode>, Option<&str>)> {
-        match self {
-            SavedNode::Leaf {
-                path,
-                view,
-                git_graph,
-            } => {
-                if *cursor == 0 {
-                    Some((path.as_str(), *view, git_graph.as_deref()))
-                } else {
-                    *cursor -= 1;
-                    None
-                }
-            }
-            SavedNode::Split { first, second, .. } => first
-                .leaf_at_inner(cursor)
-                .or_else(|| second.leaf_at_inner(cursor)),
-        }
-    }
-
-    fn set_leaf_path(&mut self, cursor: &mut usize, new_path: &str) -> bool {
-        match self {
-            SavedNode::Leaf { path, .. } => {
-                if *cursor == 0 {
-                    *path = new_path.to_string();
-                    true
-                } else {
-                    *cursor -= 1;
-                    false
-                }
-            }
-            SavedNode::Split { first, second, .. } => {
-                first.set_leaf_path(cursor, new_path) || second.set_leaf_path(cursor, new_path)
-            }
-        }
+        })
     }
 
     /// Validates depth, node budget, paths and split ratios.
@@ -142,22 +54,13 @@ impl SavedNode {
         }
         *budget -= 1;
         match self {
-            SavedNode::Leaf {
-                path,
-                view,
-                git_graph,
-            } => {
-                if !valid_path(&path) {
-                    return None;
-                }
-                let git_graph = git_graph.filter(|g| valid_path(g));
-                Some(SavedNode::Leaf {
-                    path,
-                    view,
-                    git_graph,
+            Node::Leaf(leaf) => valid_path(&leaf.path).then(|| {
+                Node::Leaf(SavedLeaf {
+                    git_graph: leaf.git_graph.filter(|g| valid_path(g)),
+                    ..leaf
                 })
-            }
-            SavedNode::Split {
+            }),
+            Node::Split {
                 axis,
                 ratio,
                 first,
@@ -168,9 +71,9 @@ impl SavedNode {
                 }
                 let first = first.normalize(depth + 1, budget)?;
                 let second = second.normalize(depth + 1, budget)?;
-                Some(SavedNode::Split {
+                Some(Node::Split {
                     axis,
-                    ratio: ratio.clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO),
+                    ratio: ratio.clamp(MIN_RATIO, MAX_RATIO),
                     first: Box::new(first),
                     second: Box::new(second),
                 })
@@ -194,44 +97,48 @@ pub struct SavedTab {
 impl SavedTab {
     pub fn single(path: impl Into<String>, view: Option<ViewMode>) -> Self {
         Self {
-            layout: SavedNode::Leaf {
+            layout: Node::Leaf(SavedLeaf {
                 path: path.into(),
                 view,
                 git_graph: None,
-            },
+            }),
             active_leaf: 0,
             name: None,
         }
     }
 
+    fn active(&self) -> Option<&SavedLeaf> {
+        let leaves = self.layout.leaves();
+        leaves.get(self.active_leaf).or(leaves.first()).copied()
+    }
+
     pub fn active_path(&self) -> &str {
-        self.layout
-            .leaf_at(self.active_leaf)
-            .or_else(|| self.layout.leaf_at(0))
-            .map_or("", |(p, _, _)| p)
+        self.active().map_or("", |leaf| &leaf.path)
     }
 
     pub fn active_view(&self) -> Option<ViewMode> {
-        self.layout
-            .leaf_at(self.active_leaf)
-            .or_else(|| self.layout.leaf_at(0))
-            .and_then(|(_, v, _)| v)
+        self.active()?.view
     }
 
     /// Replaces the active leaf's path (used when a CLI path overrides the
     /// primary restored window's active folder).
-    pub fn with_override_path(mut self, path: &str) -> Self {
-        let mut cursor = self.active_leaf;
-        if !self.layout.set_leaf_path(&mut cursor, path) {
-            let mut zero = 0;
-            self.layout.set_leaf_path(&mut zero, path);
-        }
-        self
+    pub fn with_override_path(self, path: &str) -> Self {
+        let count = self.layout.leaves().len();
+        let active = Some(self.active_leaf).filter(|a| *a < count).unwrap_or(0);
+        let mut index = 0;
+        let layout = self.layout.map(&mut |mut leaf| {
+            if index == active {
+                leaf.path = path.to_string();
+            }
+            index += 1;
+            leaf
+        });
+        Self { layout, ..self }
     }
 
     pub fn normalize(self, budget: &mut usize) -> Option<Self> {
         let layout = self.layout.normalize(0, budget)?;
-        let count = layout.leaf_count();
+        let count = layout.leaves().len();
         let active_leaf = if self.active_leaf < count {
             self.active_leaf
         } else {
@@ -473,7 +380,7 @@ pub struct ClosedPaneRecord {
     pub tab_id: u64,
     /// Leaves of the sibling subtree this pane was split against.
     pub sibling_leaves: Vec<u64>,
-    pub side: SavedSide,
+    pub side: Side,
     pub ratio: f32,
     pub path: String,
     pub view: ViewMode,
@@ -686,26 +593,34 @@ mod tests {
     }
 
     use super::*;
+    use crate::domain::pane_tree::Axis;
 
     #[test]
     fn saved_node_clamps_ratios_and_rejects_malformed_trees() {
         let tree = SavedNode::Split {
-            axis: SavedAxis::Row,
+            axis: Axis::Row,
             ratio: 0.01,
             first: Box::new(SavedNode::leaf("/a")),
             second: Box::new(SavedNode::leaf("/b")),
         };
         let mut budget = MAX_TOTAL_LAYOUT_NODES;
         let normalized = tree.normalize(0, &mut budget).unwrap();
-        assert_eq!(normalized.leaf_paths(), ["/a", "/b"]);
+        assert_eq!(
+            normalized
+                .leaves()
+                .iter()
+                .map(|l| l.path.as_str())
+                .collect::<Vec<_>>(),
+            ["/a", "/b"]
+        );
         match normalized {
-            SavedNode::Split { ratio, .. } => assert_eq!(ratio, MIN_SPLIT_RATIO),
+            SavedNode::Split { ratio, .. } => assert_eq!(ratio, MIN_RATIO),
             _ => panic!("split expected"),
         }
 
         // Non-finite ratio and NUL/empty paths are rejected.
         let bad_ratio = SavedNode::Split {
-            axis: SavedAxis::Column,
+            axis: Axis::Column,
             ratio: f32::NAN,
             first: Box::new(SavedNode::leaf("/a")),
             second: Box::new(SavedNode::leaf("/b")),
@@ -718,7 +633,7 @@ mod tests {
         let mut deep = SavedNode::leaf("/leaf");
         for _ in 0..=MAX_LAYOUT_DEPTH {
             deep = SavedNode::Split {
-                axis: SavedAxis::Row,
+                axis: Axis::Row,
                 ratio: 0.5,
                 first: Box::new(deep),
                 second: Box::new(SavedNode::leaf("/s")),
@@ -728,6 +643,42 @@ mod tests {
         assert!(deep.normalize(0, &mut deep_budget).is_none());
     }
 
+    /// The document `gpui-state.json` holds: a saved session reads back
+    /// and is written again key for key.
+    #[test]
+    fn a_saved_tab_keeps_its_document_format() {
+        let doc = serde_json::json!({
+            "layout": {
+                "type": "split", "axis": "row", "ratio": 0.25,
+                "first": {"type": "leaf", "path": "/a", "view": "details", "git_graph": "/repo"},
+                "second": {
+                    "type": "split", "axis": "column", "ratio": 0.5,
+                    "first": {"type": "leaf", "path": "/b"},
+                    "second": {"type": "leaf", "path": "/c", "view": "tiles"},
+                },
+            },
+            "activeLeaf": 2,
+            "name": "Work",
+        });
+        let tab: SavedTab = serde_json::from_value(doc.clone()).unwrap();
+        assert_eq!(
+            (tab.active_path(), tab.active_view()),
+            ("/c", Some(ViewMode::Tiles))
+        );
+        assert_eq!(serde_json::to_value(&tab).unwrap(), doc);
+        // Keys in any order, nulls, defaults and unknown keys read too.
+        let text = r#"{"layout":{"path":"/x","later":1,"view":null,"type":"leaf"}}"#;
+        let tab: SavedTab = serde_json::from_str(text).unwrap();
+        assert_eq!(tab, SavedTab::single("/x", None));
+        for bad in [
+            r#"{"layout":{"path":"/x"}}"#,
+            r#"{"layout":{"type":"leaf"}}"#,
+            r#"{"layout":{"type":"split","axis":"row","ratio":0.5}}"#,
+        ] {
+            assert!(serde_json::from_str::<SavedTab>(bad).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn session_override_and_index_clamping() {
         let win = SavedWindow {
@@ -735,7 +686,7 @@ mod tests {
                 SavedTab::single("/home", Some(ViewMode::Details)),
                 SavedTab {
                     layout: SavedNode::Split {
-                        axis: SavedAxis::Row,
+                        axis: Axis::Row,
                         ratio: 0.5,
                         first: Box::new(SavedNode::leaf("/docs")),
                         second: Box::new(SavedNode::leaf("/downloads")),

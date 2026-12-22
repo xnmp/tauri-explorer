@@ -16,6 +16,10 @@ fn main() {
     if let Some(code) = explorer_gpui::model::svg_raster::child_mode() {
         std::process::exit(code);
     }
+    // Headless `--install-plugin <package.teplugin>` parity with the WebView app.
+    if let Some(code) = explorer_platform::installed_plugins::cli::run_if_requested() {
+        std::process::exit(code);
+    }
     // Large listings' transient buffers must not pin glibc arenas (L:1416):
     // fixed thresholds before any large allocation, as the app sets them.
     #[cfg(all(target_os = "linux", target_env = "gnu"))]

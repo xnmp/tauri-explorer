@@ -13,8 +13,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use explorer_platform::installed_plugins::ui_protocol::{
-    CommandAction, DialogDecl, EntryKind, MenuGroupDecl, SelectedEntry, SettingsSectionDecl,
-    UiContext, UiPushUpdate,
+    CommandAction, DialogDecl, EntryKind, ImageEditorToolDecl, MenuGroupDecl, PreviewInfoDecl,
+    SelectedEntry, SettingsSectionDecl, UiContext, UiPushUpdate,
 };
 use gpui_kit::{App, WeakEntity, Window};
 
@@ -302,6 +302,7 @@ pub fn invocation_ui_context(inv: &Invocation) -> UiContext {
                 },
             })
             .collect(),
+        image_editor: None,
         params: serde_json::Value::Null,
     }
 }
@@ -336,6 +337,69 @@ pub fn installed_settings_sections(cx: &App) -> Vec<(String, SettingsSectionDecl
         }
     }
     out
+}
+
+/// Preview-info providers contributed by enabled SDK v4 packages whose predicate
+/// matches `(path, is_dir)`.
+pub fn preview_info_providers(
+    path: &str,
+    is_dir: bool,
+    cx: &App,
+) -> Vec<(String, String, PreviewInfoDecl)> {
+    let mut out = Vec::new();
+    for pkg in &AppState::get(cx).plugins.installed_packages {
+        if !pkg.enabled || !pkg.has_native_ui() {
+            continue;
+        }
+        if let Some(contributes) = &pkg.contributes {
+            for decl in &contributes.preview_info {
+                if decl.when.matches(path, is_dir) {
+                    out.push((pkg.id.clone(), pkg.name.clone(), decl.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Image editor tools contributed by enabled SDK v4 packages matching `format`.
+pub fn image_editor_tools(format: &str, cx: &App) -> Vec<(String, String, ImageEditorToolDecl)> {
+    let mut out = Vec::new();
+    for pkg in &AppState::get(cx).plugins.installed_packages {
+        if !pkg.enabled || !pkg.has_native_ui() {
+            continue;
+        }
+        if let Some(contributes) = &pkg.contributes {
+            for decl in &contributes.image_editor_tools {
+                if decl.matches_format(format) {
+                    out.push((pkg.id.clone(), pkg.name.clone(), decl.clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Finds an image editor tool by globally unique `tool_id` across enabled SDK v4 packages.
+pub fn find_image_editor_tool(
+    tool_id: &str,
+    cx: &App,
+) -> Option<(String, String, ImageEditorToolDecl)> {
+    for pkg in &AppState::get(cx).plugins.installed_packages {
+        if !pkg.enabled || !pkg.has_native_ui() {
+            continue;
+        }
+        if let Some(contributes) = &pkg.contributes {
+            if let Some(decl) = contributes
+                .image_editor_tools
+                .iter()
+                .find(|t| t.id == tool_id)
+            {
+                return Some((pkg.id.clone(), pkg.name.clone(), decl.clone()));
+            }
+        }
+    }
+    None
 }
 
 /// Routes a `"plugin:ui-update"` push to its live `PluginSurfaceView` session.

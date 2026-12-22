@@ -127,6 +127,14 @@ pub struct ImageEditorView {
     copy_name: Entity<InputState>,
     scroll: ScrollHandle,
     _subs: Vec<Subscription>,
+    /// Active contributed SDK v4 image editor tool id (`None` = built-in Crop).
+    active_tool: Option<String>,
+    /// Live embedded surface for `active_tool`, if any.
+    tool_surface: Option<(
+        String,
+        Entity<crate::ui::plugin_surface::PluginSurfaceView>,
+        Subscription,
+    )>,
 }
 
 impl EventEmitter<DialogEvent> for ImageEditorView {}
@@ -139,6 +147,15 @@ impl Focusable for ImageEditorView {
 
 impl ImageEditorView {
     pub fn new(source: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::new_with_tool(source, None, window, cx)
+    }
+
+    pub fn new_with_tool(
+        source: String,
+        initial_tool: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let name = wire::display(crate::domain::paths::basename(&source));
         let focus = cx.focus_handle();
         let mut handles = HashMap::new();
@@ -194,7 +211,7 @@ impl ImageEditorView {
             },
         ));
         focus.focus(window, cx);
-        let view = Self {
+        let mut view = Self {
             source,
             name,
             session: Session::default(),
@@ -212,9 +229,116 @@ impl ImageEditorView {
             copy_name,
             scroll: ScrollHandle::new(),
             _subs: subs,
+            active_tool: None,
+            tool_surface: None,
         };
         view.load(window, cx);
+        if let Some(tool_id) = initial_tool {
+            view.select_tool(Some(tool_id), window, cx);
+        }
         view
+    }
+
+    fn source_format(&self) -> &'static str {
+        if let Some(c) = &self.capture {
+            return c.format;
+        }
+        let lower = self.name.to_ascii_lowercase();
+        if lower.ends_with(".png") {
+            "PNG"
+        } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+            "JPEG"
+        } else if lower.ends_with(".webp") {
+            "WebP"
+        } else if lower.ends_with(".avif") {
+            "AVIF"
+        } else if lower.ends_with(".gif") {
+            "GIF"
+        } else {
+            "IMAGE"
+        }
+    }
+
+    /// Switches between the built-in Crop tool (`None`) and a contributed SDK v4
+    /// image editor tool (`Some(tool_id)`).
+    pub fn select_tool(
+        &mut self,
+        tool_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_tool == tool_id {
+            return;
+        }
+        if let Some((_, prev, _)) = self.tool_surface.take() {
+            prev.update(cx, |s, cx| s.notify_closed(cx));
+        }
+        self.active_tool = None;
+        let Some(tid) = tool_id else {
+            cx.notify();
+            return;
+        };
+        let format = self.source_format();
+        let Some((package_id, package_name, decl)) =
+            crate::ui::plugins::find_image_editor_tool(&tid, cx)
+        else {
+            cx.notify();
+            return;
+        };
+        if !decl.matches_format(format) {
+            cx.notify();
+            return;
+        }
+        let directory = crate::domain::paths::parent(&self.source);
+        let size = self.session.size;
+        let context = explorer_platform::installed_plugins::ui_protocol::UiContext {
+            directory,
+            selection: vec![
+                explorer_platform::installed_plugins::ui_protocol::SelectedEntry {
+                    path: self.source.clone(),
+                    name: self.name.clone(),
+                    kind: explorer_platform::installed_plugins::ui_protocol::EntryKind::File,
+                },
+            ],
+            image_editor: Some(
+                explorer_platform::installed_plugins::ui_protocol::ImageEditorContext {
+                    source_path: self.source.clone(),
+                    format: format.to_string(),
+                    width: size.map(|s| s.width),
+                    height: size.map(|s| s.height),
+                },
+            ),
+            params: serde_json::Value::Null,
+        };
+        let origin = crate::ui::mutations::session(window, cx).client.to_string();
+        let surface = cx.new(|cx| {
+            crate::ui::plugin_surface::PluginSurfaceView::new_embedded(
+                package_id,
+                package_name,
+                decl.surface_id,
+                decl.title,
+                origin,
+                context,
+                window,
+                cx,
+            )
+        });
+        let sub = cx.subscribe_in(&surface, window, |this, _, ev: &DialogEvent, _, cx| {
+            match ev {
+                DialogEvent::PluginEffects {
+                    package_id,
+                    effects,
+                } => cx.emit(DialogEvent::PluginEffects {
+                    package_id: package_id.clone(),
+                    effects: effects.clone(),
+                }),
+                DialogEvent::Close => this.close(cx),
+                other => cx.emit(other.clone()),
+            }
+        });
+        self.active_tool = Some(tid.clone());
+        self.tool_surface = Some((tid, surface, sub));
+        cx.notify();
     }
 
     // ── Accessors for tests ──────────────────────────────────────────────
@@ -757,6 +881,9 @@ impl ImageEditorView {
     /// pre-edit pixels for a file a Replace rewrote, and a closed editor
     /// keeps no full-size decode.
     pub fn release(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some((_, surface, _)) = self.tool_surface.take() {
+            surface.update(cx, |s, cx| s.notify_closed(cx));
+        }
         if let Some(picture) = self.picture.take() {
             window.drop_image(picture).ok();
         }
@@ -1593,6 +1720,79 @@ impl Render for ImageEditorView {
         } else {
             16.
         });
+        let format_str = self.source_format();
+        let tools = crate::ui::plugins::image_editor_tools(format_str, cx);
+        let tool_tabs = (!tools.is_empty()).then(|| {
+            let crop_active = self.active_tool.is_none();
+            let active_bg = tk.c(|t| t.selection().over(t.background));
+            let stroke = tk.c(|t| t.control_stroke.over(t.background));
+            div()
+                .id("image-editor-tools")
+                .test_support()
+                .mt(tk.px(10.))
+                .pb(tk.px(8.))
+                .border_b_1()
+                .border_color(tk.c(|t| t.divider.over(t.background)))
+                .flex()
+                .items_center()
+                .gap(tk.px(6.))
+                .child(
+                    div()
+                        .id("image-editor-tool-crop")
+                        .test_support()
+                        .px(tk.px(10.))
+                        .py(tk.px(5.))
+                        .rounded(tk.px(RADIUS_SM))
+                        .cursor_pointer()
+                        .text_size(tk.text_px(12.))
+                        .font_weight(if crop_active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(tk.c(|t| {
+                            if crop_active {
+                                t.text_primary
+                            } else {
+                                t.text_secondary
+                            }
+                        }))
+                        .when(crop_active, |d| d.bg(active_bg).border_1().border_color(stroke))
+                        .on_click(cx.listener(|this, _, w, cx| this.select_tool(None, w, cx)))
+                        .child("Crop".test_text("Crop")),
+                )
+                .children(tools.into_iter().map(|(_, _, decl)| {
+                    let is_active = self.active_tool.as_deref() == Some(decl.id.as_str());
+                    let tid = decl.id.clone();
+                    let label = decl.title.clone();
+                    div()
+                        .id(SharedString::from(format!("image-editor-tool-{}", decl.id)))
+                        .test_support()
+                        .px(tk.px(10.))
+                        .py(tk.px(5.))
+                        .rounded(tk.px(RADIUS_SM))
+                        .cursor_pointer()
+                        .text_size(tk.text_px(12.))
+                        .font_weight(if is_active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(tk.c(|t| {
+                            if is_active {
+                                t.text_primary
+                            } else {
+                                t.text_secondary
+                            }
+                        }))
+                        .when(is_active, |d| d.bg(active_bg).border_1().border_color(stroke))
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.select_tool(Some(tid.clone()), w, cx);
+                        }))
+                        .child(label.clone().test_text(label))
+                }))
+        });
+
         let mut card = div()
             .id("image-editor-scroll")
             .flex_1()
@@ -1604,16 +1804,29 @@ impl Render for ImageEditorView {
             .p(pad)
             .pr(pad + gutter)
             .child(self.render_header(&tk, window, cx))
+            .children(tool_tabs);
+
+        if let Some((_, surface, _)) = &self.tool_surface {
+            card = card.child(
+                div()
+                    .mt(tk.px(12.))
+                    .h(tk.px(520.))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(surface.clone()),
+            );
+        } else {
             // `.crop-editor`'s 12px gap separates the header, the image
             // column, the error and the footer. The column (`.editor-image`)
             // stacks the canvas, its controls, the pixel fields and the
             // format note with none; they stay separate children so focus can
             // scroll each into view.
-            .child(body.mt(tk.px(12.)));
-        if let (Some(rect), false) = (self.session.rect, self.session.phase == Phase::Loading) {
-            card = card.child(self.render_dimensions(rect, &tk, window, cx));
-            if let Some(size) = self.session.size {
-                match format {
+            card = card.child(body.mt(tk.px(12.)));
+            if let (Some(rect), false) = (self.session.rect, self.session.phase == Phase::Loading) {
+                card = card.child(self.render_dimensions(rect, &tk, window, cx));
+                if let Some(size) = self.session.size {
+                    match format {
                         Some("ICNS") => {
                             card = card.child(note(format!(
                                 "ICNS retains each original icon size. The selected region is centered with transparent padding; largest output canvas: {} \u{d7} {} px.",
@@ -1627,29 +1840,30 @@ impl Render for ImageEditorView {
                         }
                         _ => {}
                     }
+                }
             }
-        }
-        if let Some(error) = &self.session.error {
-            // `.modal-card .error-message`'s `modal-shake` (AUD-7).
-            card = card.child(crate::ui::motion::shake(
+            if let Some(error) = &self.session.error {
+                // `.modal-card .error-message`'s `modal-shake` (AUD-7).
+                card = card.child(crate::ui::motion::shake(
+                    div()
+                        .id("crop-error")
+                        .mt(tk.px(12.))
+                        .test_support()
+                        .text_size(tk.text_px(11.))
+                        .text_color(tk.c(|t| t.critical))
+                        .child(error.clone().test_text(error.clone())),
+                    "crop-error-shake",
+                    tk.px(1.),
+                ));
+            }
+            card = card.child(
                 div()
-                    .id("crop-error")
                     .mt(tk.px(12.))
-                    .test_support()
-                    .text_size(tk.text_px(11.))
-                    .text_color(tk.c(|t| t.critical))
-                    .child(error.clone().test_text(error.clone())),
-                "crop-error-shake",
-                tk.px(1.),
-            ));
-        }
-        card = card.child(
-            div()
-                .mt(tk.px(12.))
-                .child(self.render_footer(&tk, window, cx)),
-        );
-        if self.session.phase == Phase::Saving {
-            card = card.child(note("Saving crop\u{2026}".into()).mt(tk.px(12.)));
+                    .child(self.render_footer(&tk, window, cx)),
+            );
+            if self.session.phase == Phase::Saving {
+                card = card.child(note("Saving crop\u{2026}".into()).mt(tk.px(12.)));
+            }
         }
         // `closeOnBackdrop={false}`: the dimmed layer takes the pointer but
         // never closes; it follows a held drag anywhere in the window.

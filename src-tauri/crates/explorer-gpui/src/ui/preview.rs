@@ -92,6 +92,11 @@ pub enum PreviewEvent {
     ExitedFullscreen,
     /// A button of the working-tree diff (`PreviewDiffView.svelte`).
     Diff(crate::model::git::DiffTarget, DiffRequest),
+    /// An action button inside a dynamic SDK v4 plugin PreviewInfo section.
+    RunPluginAction {
+        package_id: String,
+        action: explorer_platform::installed_plugins::ui_protocol::CommandAction,
+    },
 }
 
 /// What a diff button asks for.
@@ -208,6 +213,15 @@ pub struct PreviewView {
     math: math::Typesetter,
     /// The HTML document's zoom, kept across reloads of one file.
     html: html::HtmlState,
+    /// Dynamic preview-info sections returned by enabled SDK v4 plugins for
+    /// the current subject: `(section_key, package_id, reply)`.
+    plugin_info: Vec<(
+        String,
+        String,
+        explorer_platform::installed_plugins::ui_protocol::PreviewInfoReply,
+    )>,
+    plugin_info_gen: u64,
+    plugin_info_task: Option<Task<()>>,
 }
 
 impl EventEmitter<PreviewEvent> for PreviewView {}
@@ -289,6 +303,9 @@ impl PreviewView {
             video: None,
             math: math::Typesetter::default(),
             html: html::HtmlState::default(),
+            plugin_info: Vec::new(),
+            plugin_info_gen: 0,
+            plugin_info_task: None,
         }
     }
 
@@ -517,11 +534,79 @@ impl PreviewView {
         }
         self.track_drawn(cx);
         self.sync_spinner(cx);
+        if changed || self.state.subject().is_none() {
+            self.refresh_plugin_info(cx);
+        }
         if changed {
             self.text_scroll.set_offset(point(px(0.), px(0.)));
             self.csv_scroll.set_offset(point(px(0.), px(0.)));
             cx.notify();
         }
+    }
+
+    /// Queries enabled SDK v4 packages that declare `contributes.previewInfo`
+    /// matching the current subject. Stale replies are dropped via
+    /// `self.plugin_info_gen`.
+    fn refresh_plugin_info(&mut self, cx: &mut Context<Self>) {
+        self.plugin_info_gen = self.plugin_info_gen.wrapping_add(1);
+        self.plugin_info_task = None;
+        self.plugin_info.clear();
+        let Some(subject) = self.state.subject().cloned() else {
+            return;
+        };
+        let providers = crate::ui::plugins::preview_info_providers(
+            &subject.path,
+            subject.is_dir,
+            cx,
+        );
+        if providers.is_empty() {
+            return;
+        }
+        let gen = self.plugin_info_gen;
+        let payload = serde_json::json!({
+            "path": subject.path,
+            "name": wire::display(&subject.name),
+            "kind": if subject.is_dir { "directory" } else { "file" },
+        });
+        let packages = AppState::get(cx).packages.clone();
+        let calls: Vec<_> = providers
+            .into_iter()
+            .map(|(pkg_id, _pkg_name, decl)| {
+                let key = format!("{pkg_id}:{}", decl.id);
+                let fut = packages.invoke(
+                    "preview".into(),
+                    pkg_id.clone(),
+                    decl.method,
+                    payload.clone(),
+                );
+                (key, pkg_id, fut)
+            })
+            .collect();
+        self.plugin_info_task = Some(cx.spawn(async move |this, cx| {
+            let mut replies = Vec::new();
+            for (key, pkg_id, fut) in calls {
+                if let Ok(val) = fut.await {
+                    if val.is_null() {
+                        continue;
+                    }
+                    if let Ok(reply) = serde_json::from_value::<
+                        explorer_platform::installed_plugins::ui_protocol::PreviewInfoReply,
+                    >(val)
+                    {
+                        if reply.validate().is_ok() {
+                            replies.push((key, pkg_id, reply));
+                        }
+                    }
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                if this.plugin_info_gen != gen {
+                    return;
+                }
+                this.plugin_info = replies;
+                cx.notify();
+            });
+        }));
     }
 
     /// The remembered picture for `subject`, as content to show: the
@@ -998,10 +1083,97 @@ impl PreviewView {
     fn render_sections(
         &self,
         sections: Vec<(String, InfoSection)>,
+        dynamic: &[(
+            String,
+            String,
+            explorer_platform::installed_plugins::ui_protocol::PreviewInfoReply,
+        )],
         vertical: bool,
         tk: &Tokens,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let inset = tk.px(info_inset(vertical));
+        let dynamic_els: Vec<AnyElement> = dynamic
+            .iter()
+            .map(|(key, pkg_id, reply)| {
+                let id = |part: String| SharedString::from(format!("preview-section-{key}{part}"));
+                let pkg = pkg_id.clone();
+                div()
+                    .id(id(String::new()))
+                    .test_support()
+                    .flex()
+                    .flex_col()
+                    .py(tk.px(10.))
+                    .px(inset)
+                    .text_size(tk.text_px(12.))
+                    .text_color(tk.c(|t| t.text_secondary))
+                    .child(
+                        div()
+                            .id(id("-heading".into()))
+                            .test_support()
+                            .mb(tk.px(6.))
+                            .text_size(tk.text_px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tk.c(|t| t.text_primary))
+                            .child(reply.heading.clone().test_text(reply.heading.clone())),
+                    )
+                    .children(reply.paragraphs.iter().enumerate().map(|(i, text)| {
+                        div()
+                            .id(id(format!("-text-{i}")))
+                            .test_support()
+                            .aria_label(text.clone())
+                            .mb(tk.px(6.))
+                            .child(text.clone().test_text(text.clone()))
+                    }))
+                    .child(div().flex().flex_col().gap(tk.px(4.)).children(
+                        reply.rows.iter().enumerate().map(|(i, row)| {
+                            div()
+                                .id(id(format!("-row-{i}")))
+                                .test_support()
+                                .aria_label(format!("{}: {}", row.label, row.value))
+                                .flex()
+                                .gap(tk.px(8.))
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .w(tk.px(96.))
+                                        .text_color(tk.c(|t| t.text_tertiary))
+                                        .child(row.label.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(row.value.clone().test_text(row.value.clone())),
+                                )
+                        }),
+                    ))
+                    .when(!reply.actions.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .mt(tk.px(8.))
+                                .flex()
+                                .flex_wrap()
+                                .gap(tk.px(6.))
+                                .children(reply.actions.iter().map(|act| {
+                                    let action = act.action.clone();
+                                    let pkg_id = pkg.clone();
+                                    let btn_id = id(format!("-action-{}", act.id));
+                                    crate::ui::settings::text_button(btn_id, act.label.clone(), tk)
+                                        .test_support()
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            cx.emit(PreviewEvent::RunPluginAction {
+                                                package_id: pkg_id.clone(),
+                                                action: action.clone(),
+                                            });
+                                        }))
+                                })),
+                        )
+                    })
+                    .into_any_element()
+            })
+            .collect();
         let scroller =
             div()
                 .id("preview-sections")
@@ -1078,7 +1250,8 @@ impl PreviewView {
                                         },
                                     ),
                                 ))
-                        })),
+                        }))
+                        .children(dynamic_els),
                 );
         div()
             .relative()
@@ -2248,8 +2421,8 @@ impl PreviewView {
                     .registry
                     .preview_sections(&wire::display(&s.name), s.is_dir)
             })
-            .filter(|sections| !sections.is_empty())
-            .map(|sections| self.render_sections(sections, vertical, &tk));
+            .filter(|sections| !sections.is_empty() || !self.plugin_info.is_empty())
+            .map(|sections| self.render_sections(sections, &self.plugin_info, vertical, &tk, cx));
         let body = match self.target().and_then(|t| t.image_path.clone()) {
             Some(path) => self.render_image(&path, None, false, &tk, cx),
             None if self.target().is_some() => self.render_empty("No preview available", &tk),

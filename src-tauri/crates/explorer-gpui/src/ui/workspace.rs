@@ -263,6 +263,9 @@ pub struct WorkspaceView {
     _preview_sub: Subscription,
     /// Settings, keybinding editor or shortcut cheatsheet.
     overlay: Option<OpenOverlay>,
+    /// Parent plugin surfaces paused while a child dialog (e.g. shared
+    /// provider settings) is open on top of them.
+    plugin_surface_stack: Vec<Entity<PluginSurfaceView>>,
     /// The settings this window last applied (theme, panes, git, graph).
     applied: Settings,
     _settings_subs: [Subscription; 5],
@@ -493,6 +496,7 @@ impl WorkspaceView {
             preview,
             _preview_sub: preview_sub,
             overlay: None,
+            plugin_surface_stack: Vec::new(),
             applied,
             _settings_subs: settings_subs,
             sidebar_collapsed: Default::default(),
@@ -1055,6 +1059,10 @@ impl WorkspaceView {
             PreviewEvent::ExitedFullscreen => self.focus_active(window, cx),
             PreviewEvent::Diff(target, request) => {
                 self.on_diff_request(target.clone(), request.clone(), window, cx)
+            }
+            PreviewEvent::RunPluginAction { package_id, action } => {
+                let ctx = self.current_plugin_ui_context(cx);
+                self.run_plugin_action(package_id.clone(), action.clone(), ctx, window, cx);
             }
         }
     }
@@ -2265,10 +2273,16 @@ impl WorkspaceView {
             }
             let opener = this.overlay.take().and_then(|o| o.opener?.upgrade());
             match ev {
-                DialogEvent::Close => match opener {
-                    Some(opener) => opener.focus(window, cx),
-                    None => this.focus_active(window, cx),
-                },
+                DialogEvent::Close => {
+                    if let Some(parent) = this.plugin_surface_stack.pop() {
+                        this.restore_plugin_surface(parent, window, cx);
+                    } else {
+                        match opener {
+                            Some(opener) => opener.focus(window, cx),
+                            None => this.focus_active(window, cx),
+                        }
+                    }
+                }
                 DialogEvent::OpenKeybindings => this.open_keybindings(window, cx),
                 DialogEvent::OpenSettings => this.open_settings(window, cx),
                 DialogEvent::OpenPlugins => this.open_plugins(window, cx),
@@ -2283,6 +2297,9 @@ impl WorkspaceView {
         });
         if let Some(Overlay::PluginSurface(v)) = self.overlay().cloned() {
             v.update(cx, |v, cx| v.notify_closed(cx));
+        }
+        for stacked in self.plugin_surface_stack.drain(..) {
+            stacked.update(cx, |v, cx| v.notify_closed(cx));
         }
         self.picker = None;
         self.overlay = Some(OpenOverlay {
@@ -4819,7 +4836,9 @@ impl WorkspaceView {
                 .detach();
             }
             CommandAction::OpenSettings { .. } => self.open_settings(window, cx),
-            CommandAction::OpenImageEditor { .. } => self.open_image_editor(window, cx),
+            CommandAction::OpenImageEditor { tool_id } => {
+                self.open_image_editor_for(None, Some(tool_id), window, cx);
+            }
             CommandAction::ToggleFileView { view_id } => {
                 self.show_toast(
                     crate::domain::toast::ToastKind::Info,
@@ -4830,12 +4849,62 @@ impl WorkspaceView {
         }
     }
 
+    /// Restores a previously paused parent `PluginSurfaceView` when its child
+    /// dialog closes, notifying it via `"__host.resume"` so it can refresh any
+    /// cross-plugin state (such as newly configured connections).
+    fn restore_plugin_surface(
+        &mut self,
+        parent: Entity<PluginSurfaceView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let events = cx.subscribe_in(&parent, window, |this, _, ev: &DialogEvent, window, cx| {
+            if let DialogEvent::PluginEffects {
+                package_id,
+                effects,
+            } = ev
+            {
+                this.apply_plugin_effects(package_id.clone(), effects.clone(), window, cx);
+                cx.notify();
+                return;
+            }
+            if let Some(Overlay::PluginSurface(v)) = this.overlay().cloned() {
+                v.update(cx, |v, cx| v.notify_closed(cx));
+            }
+            let opener = this.overlay.take().and_then(|o| o.opener?.upgrade());
+            if let DialogEvent::Close = ev {
+                if let Some(next_parent) = this.plugin_surface_stack.pop() {
+                    this.restore_plugin_surface(next_parent, window, cx);
+                } else {
+                    match opener {
+                        Some(opener) => opener.focus(window, cx),
+                        None => this.focus_active(window, cx),
+                    }
+                }
+            }
+            cx.notify();
+        });
+        parent.update(cx, |v, cx| {
+            v.send_action("__host.resume", serde_json::Value::Null, window, cx);
+        });
+        self.overlay = Some(OpenOverlay {
+            dialog: Overlay::PluginSurface(parent.clone()),
+            view: parent.into(),
+            opener: None,
+            _events: events,
+        });
+        cx.notify();
+    }
+
     /// Opens an SDK v4 plugin dialog resolved by `dialog_id` across enabled
-    /// installed packages.
-    pub fn open_plugin_dialog(
+    /// installed packages. When `stack_parent` is true and a plugin surface is
+    /// currently open, the parent surface is paused on `plugin_surface_stack`
+    /// and restored when the child closes.
+    fn open_plugin_dialog_inner(
         &mut self,
         dialog_id: &str,
         context: explorer_platform::installed_plugins::ui_protocol::UiContext,
+        stack_parent: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -4849,6 +4918,28 @@ impl WorkspaceView {
             );
             return;
         };
+        let preserved = if stack_parent && self.plugin_surface_stack.len() < 4 {
+            match self.overlay.take() {
+                Some(OpenOverlay {
+                    dialog: Overlay::PluginSurface(parent),
+                    ..
+                }) => Some(parent),
+                other => {
+                    self.overlay = other;
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let mut stack = if preserved.is_some() {
+            std::mem::take(&mut self.plugin_surface_stack)
+        } else {
+            Vec::new()
+        };
+        if let Some(parent) = preserved {
+            stack.push(parent);
+        }
         let origin = crate::ui::mutations::session(window, cx).client.to_string();
         self.open_dialog(
             Overlay::PluginSurface,
@@ -4858,6 +4949,19 @@ impl WorkspaceView {
             window,
             cx,
         );
+        self.plugin_surface_stack = stack;
+    }
+
+    /// Opens an SDK v4 plugin dialog resolved by `dialog_id` across enabled
+    /// installed packages.
+    pub fn open_plugin_dialog(
+        &mut self,
+        dialog_id: &str,
+        context: explorer_platform::installed_plugins::ui_protocol::UiContext,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_plugin_dialog_inner(dialog_id, context, false, window, cx);
     }
 
     /// Executes host side effects returned by an SDK v4 plugin surface or
@@ -4873,10 +4977,20 @@ impl WorkspaceView {
         for effect in effects {
             match effect {
                 UiEffect::Close => {
+                    if let Some(Overlay::PluginSurface(v)) = self.overlay().cloned() {
+                        v.update(cx, |v, cx| v.notify_closed(cx));
+                    }
+                    if let Some(Overlay::ImageEditor(v)) = self.overlay().cloned() {
+                        v.update(cx, |v, cx| v.release(window, cx));
+                    }
                     let opener = self.overlay.take().and_then(|o| o.opener?.upgrade());
-                    match opener {
-                        Some(opener) => opener.focus(window, cx),
-                        None => self.focus_active(window, cx),
+                    if let Some(parent) = self.plugin_surface_stack.pop() {
+                        self.restore_plugin_surface(parent, window, cx);
+                    } else {
+                        match opener {
+                            Some(opener) => opener.focus(window, cx),
+                            None => self.focus_active(window, cx),
+                        }
                     }
                 }
                 UiEffect::Toast { tone, message } => {
@@ -4890,7 +5004,7 @@ impl WorkspaceView {
                 UiEffect::OpenDialog { dialog_id, params } => {
                     let mut ctx = self.current_plugin_ui_context(cx);
                     ctx.params = params;
-                    self.open_plugin_dialog(&dialog_id, ctx, window, cx);
+                    self.open_plugin_dialog_inner(&dialog_id, ctx, true, window, cx);
                 }
                 UiEffect::OpenSettings { .. } => self.open_settings(window, cx),
                 UiEffect::RevealFile { path } => {
@@ -4902,7 +5016,10 @@ impl WorkspaceView {
                         });
                     }
                 }
-                UiEffect::OpenImageEditor { .. } => self.open_image_editor(window, cx),
+                UiEffect::OpenImageEditor { path, tool_id } => {
+                    let tool = (!tool_id.is_empty()).then_some(tool_id);
+                    self.open_image_editor_for(Some(path), tool, window, cx);
+                }
                 UiEffect::RefreshDirectories { paths } => {
                     crate::ui::mutations::publish(paths, cx);
                 }
@@ -4917,10 +5034,24 @@ impl WorkspaceView {
 
     /// "Crop Image…" for the active pane's one croppable image.
     pub fn open_image_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(source) = self.crop_target(cx) else {
+        self.open_image_editor_for(None, None, window, cx);
+    }
+
+    /// Opens the Image Editor for `path` (or the active pane's croppable image)
+    /// optionally activating a contributed SDK v4 tool tab.
+    pub fn open_image_editor_for(
+        &mut self,
+        path: Option<String>,
+        tool: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = path.or_else(|| self.crop_target(cx)) else {
             return;
         };
-        let new = |w: &mut Window, cx: &mut Context<_>| ImageEditorView::new(source, w, cx);
+        let new = move |w: &mut Window, cx: &mut Context<_>| {
+            ImageEditorView::new_with_tool(source, tool, w, cx)
+        };
         self.open_dialog(Overlay::ImageEditor, new, window, cx);
     }
 

@@ -1280,3 +1280,312 @@ fn sdk_v4_package_registers_contributions_renders_surface_and_runs_effects(
     let cmds = cx.read(|cx| AppState::get(cx).plugins.commands());
     assert!(!cmds.iter().any(|(k, _)| k == "plugin.acme.configure"));
 }
+
+#[gpui_kit::test]
+fn sdk_v4_stage2_surfaces_cover_multiline_stacked_dialogs_preview_info_and_editor_tool(
+    cx: &mut TestAppContext,
+) {
+    use explorer_gpui::model::plugins::Package;
+    use explorer_platform::installed_plugins::ui_protocol::*;
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+
+    let log: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let log_cb = log.clone();
+
+    let parent_contributes = Contributes {
+        dialogs: vec![DialogDecl {
+            id: "alpha.create".into(),
+            title: "Alpha Create".into(),
+            surface_id: "create".into(),
+            width: Some(640.0),
+            scope: DialogScope::Window,
+        }],
+        preview_info: vec![PreviewInfoDecl {
+            id: "alpha.meta".into(),
+            when: PreviewPredicate {
+                kinds: vec![EntryKind::File],
+                extensions: vec!["png".into()],
+            },
+            method: "alpha.preview_info".into(),
+        }],
+        image_editor_tools: vec![ImageEditorToolDecl {
+            id: "alpha.ai-edit".into(),
+            title: "AI edit".into(),
+            formats: vec!["PNG".into(), "JPEG".into()],
+            surface_id: "editor-tool".into(),
+        }],
+        ..Default::default()
+    };
+
+    let child_contributes = Contributes {
+        dialogs: vec![DialogDecl {
+            id: "beta.connections".into(),
+            title: "Beta Connections".into(),
+            surface_id: "connections".into(),
+            width: Some(560.0),
+            scope: DialogScope::Window,
+        }],
+        ..Default::default()
+    };
+
+    let packages = Memory::default();
+    {
+        let mut inner = packages.0.lock().unwrap();
+        inner.packages = vec![
+            Package {
+                id: "acme.alpha".into(),
+                name: "Alpha".into(),
+                description: "Consumer plugin".into(),
+                version: "1.0.0".into(),
+                enabled: true,
+                sdk_version: 4,
+                ui_protocol: Some(UI_PROTOCOL_VERSION),
+                contributes: Some(parent_contributes),
+            },
+            Package {
+                id: "acme.beta".into(),
+                name: "Beta".into(),
+                description: "Provider plugin".into(),
+                version: "1.0.0".into(),
+                enabled: true,
+                sdk_version: 4,
+                ui_protocol: Some(UI_PROTOCOL_VERSION),
+                contributes: Some(child_contributes),
+            },
+        ];
+        inner.invoker = Some(Arc::new(move |pkg, method, params| {
+            log_cb.lock().unwrap().push(format!("{pkg}:{method}"));
+            match (pkg, method) {
+                ("acme.alpha", "alpha.preview_info") => Ok(serde_json::to_value(PreviewInfoReply {
+                    heading: "Alpha Trace".into(),
+                    paragraphs: vec!["A mountain sunrise".into()],
+                    rows: vec![PreviewInfoRow {
+                        label: "Model".into(),
+                        value: "gpt-image-1.5".into(),
+                    }],
+                    actions: vec![PreviewInfoAction {
+                        id: "reopen".into(),
+                        label: "Reopen Alpha".into(),
+                        action: CommandAction::OpenDialog {
+                            dialog_id: "alpha.create".into(),
+                            params: json!({ "reopen": true }),
+                        },
+                    }],
+                })
+                .unwrap()),
+                ("acme.alpha", "ui.open") => {
+                    let req: UiOpenRequest = serde_json::from_value(params).unwrap();
+                    let title = if req.surface_id == "editor-tool" {
+                        format!(
+                            "Editor AI for {}",
+                            req.context
+                                .image_editor
+                                .as_ref()
+                                .map(|e| e.format.as_str())
+                                .unwrap_or("unknown")
+                        )
+                    } else {
+                        "Alpha Create".into()
+                    };
+                    Ok(serde_json::to_value(UiReply {
+                        view: Some(UiView {
+                            title,
+                            subtitle: None,
+                            width: Some(640.0),
+                            busy: false,
+                            can_close: true,
+                            banners: vec![],
+                            body: UiNode::Column {
+                                gap: Some(8.0),
+                                children: vec![
+                                    UiNode::TextInput {
+                                        id: "prompt".into(),
+                                        label: "Prompt".into(),
+                                        value: "Initial multiline prompt".into(),
+                                        placeholder: Some("Describe edits…".into()),
+                                        help: None,
+                                        error: None,
+                                        masked: false,
+                                        write_only: false,
+                                        submit_label: None,
+                                        secondary_action: None,
+                                        disabled: false,
+                                        multiline: true,
+                                    },
+                                    UiNode::Button(ButtonNode {
+                                        id: "open-beta".into(),
+                                        label: "Configure Beta".into(),
+                                        variant: ButtonVariant::Secondary,
+                                        busy: false,
+                                        disabled: false,
+                                    }),
+                                    UiNode::Button(ButtonNode {
+                                        id: "run-edit".into(),
+                                        label: "Run AI edit".into(),
+                                        variant: ButtonVariant::Primary,
+                                        busy: false,
+                                        disabled: false,
+                                    }),
+                                ],
+                            },
+                            footer: None,
+                        }),
+                        effects: vec![],
+                    })
+                    .unwrap())
+                }
+                ("acme.alpha", "ui.event") => {
+                    let req: UiEventRequest = serde_json::from_value(params).unwrap();
+                    match req.event {
+                        UiEvent::Action { ref id, .. } if id == "open-beta" => {
+                            Ok(serde_json::to_value(UiReply {
+                                view: None,
+                                effects: vec![UiEffect::OpenDialog {
+                                    dialog_id: "beta.connections".into(),
+                                    params: json!({}),
+                                }],
+                            })
+                            .unwrap())
+                        }
+                        UiEvent::Action { ref id, .. } if id == "run-edit" => {
+                            Ok(serde_json::to_value(UiReply {
+                                view: None,
+                                effects: vec![UiEffect::Toast {
+                                    tone: Tone::Accent,
+                                    message: "AI edit queued".into(),
+                                }],
+                            })
+                            .unwrap())
+                        }
+                        UiEvent::Action { ref id, .. } if id == "__host.resume" => {
+                            Ok(serde_json::to_value(UiReply {
+                                view: Some(UiView {
+                                    title: "Alpha Create (Resumed)".into(),
+                                    subtitle: None,
+                                    width: Some(640.0),
+                                    busy: false,
+                                    can_close: true,
+                                    banners: vec![],
+                                    body: UiNode::Text {
+                                        text: "Refreshed after Beta closed".into(),
+                                        tone: Tone::Accent,
+                                    },
+                                    footer: None,
+                                }),
+                                effects: vec![],
+                            })
+                            .unwrap())
+                        }
+                        UiEvent::CloseRequest => Ok(serde_json::to_value(UiReply {
+                            view: None,
+                            effects: vec![UiEffect::Close],
+                        })
+                        .unwrap()),
+                        _ => Ok(serde_json::to_value(UiReply::default()).unwrap()),
+                    }
+                }
+                ("acme.beta", "ui.open") => Ok(serde_json::to_value(UiReply {
+                    view: Some(UiView {
+                        title: "Beta Connections".into(),
+                        subtitle: None,
+                        width: Some(560.0),
+                        busy: false,
+                        can_close: true,
+                        banners: vec![],
+                        body: UiNode::Button(ButtonNode {
+                            id: "done".into(),
+                            label: "Done".into(),
+                            variant: ButtonVariant::Primary,
+                            busy: false,
+                            disabled: false,
+                        }),
+                        footer: None,
+                    }),
+                    effects: vec![],
+                })
+                .unwrap()),
+                ("acme.beta", "ui.event") => Ok(serde_json::to_value(UiReply {
+                    view: None,
+                    effects: vec![UiEffect::Close],
+                })
+                .unwrap()),
+                (_, "ui.close") => Ok(json!({})),
+                other => Err(format!("unexpected {other:?}")),
+            }
+        }));
+    }
+
+    let fx = with_packages(cx, packages);
+    // Sync installed packages into AppState::plugins.
+    open(cx, &fx);
+    fx.keys(cx, "escape");
+    fx.settle(cx);
+
+    // 1. Open Alpha dialog (multiline TextareaState), then open child Beta dialog,
+    //    close Beta, and verify Alpha is restored and receives __host.resume.
+    let ws = fx.ws.clone();
+    fx.with_window(cx, |w, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_plugin_dialog("alpha.create", UiContext::default(), w, cx);
+        });
+    });
+    fx.settle(cx);
+    let drawn = fx.texts_in(cx, "plugin-surface");
+    assert!(drawn.iter().any(|t| t == "Alpha Create"), "{drawn:?}");
+
+    click(cx, &fx, "ps-btn-open-beta");
+    let drawn = fx.texts_in(cx, "plugin-surface");
+    assert!(drawn.iter().any(|t| t == "Beta Connections"), "{drawn:?}");
+
+    click(cx, &fx, "ps-btn-done");
+    let drawn = fx.texts_in(cx, "plugin-surface");
+    assert!(
+        drawn.iter().any(|t| t == "Refreshed after Beta closed"),
+        "{drawn:?}"
+    );
+    fx.keys(cx, "escape");
+    fx.settle(cx);
+
+    // 2. Open Image Editor with the contributed "alpha.ai-edit" tool tab and
+    //    verify embedded PluginSurfaceView renders and emits UiEffect::Toast.
+    fx.with_window(cx, |w, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_image_editor_for(
+                Some("/tmp/demo.png".into()),
+                Some("alpha.ai-edit".into()),
+                w,
+                cx,
+            );
+        });
+    });
+    fx.settle(cx);
+    let editor_texts = fx.texts_in(cx, "image-editor");
+    assert!(
+        editor_texts.iter().any(|t| t == "AI edit"),
+        "{editor_texts:?}"
+    );
+    assert!(
+        editor_texts.iter().any(|t| t == "Run AI edit"),
+        "{editor_texts:?}"
+    );
+    click(cx, &fx, "ps-btn-run-edit");
+    assert!(
+        fx.toasts(cx).iter().any(|(_, m)| m == "AI edit queued"),
+        "{:?}",
+        fx.toasts(cx)
+    );
+    fx.keys(cx, "escape");
+    fx.settle(cx);
+
+    // 3. PreviewInfo provider matches PNG files and not TXT files.
+    let png_providers = cx.read(|cx| {
+        explorer_gpui::ui::plugins::preview_info_providers("/tmp/photo.png", false, cx)
+    });
+    assert_eq!(png_providers.len(), 1);
+    assert_eq!(png_providers[0].2.method, "alpha.preview_info");
+    let txt_providers = cx.read(|cx| {
+        explorer_gpui::ui::plugins::preview_info_providers("/tmp/notes.txt", false, cx)
+    });
+    assert!(txt_providers.is_empty());
+}

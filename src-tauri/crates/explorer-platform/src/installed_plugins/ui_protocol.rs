@@ -23,6 +23,9 @@ pub const MAX_BANNERS: usize = 8;
 pub const MAX_OPTIONS: usize = 256;
 pub const MAX_LIST_ITEMS: usize = 256;
 pub const MAX_KEY_VALUES: usize = 64;
+pub const MAX_PREVIEW_PARAGRAPHS: usize = 16;
+pub const MAX_PREVIEW_ROWS: usize = 64;
+pub const MAX_PREVIEW_ACTIONS: usize = 8;
 pub const MAX_TEXT_BYTES: usize = 16 * 1024;
 pub const MAX_LABEL_BYTES: usize = 256;
 pub const MAX_ID_BYTES: usize = 128;
@@ -304,6 +307,75 @@ pub struct ImageEditorToolDecl {
     pub surface_id: String,
 }
 
+impl ImageEditorToolDecl {
+    /// Returns true when the tool supports `format` (case-insensitive, e.g. `"PNG"`, `"JPEG"`, `"WebP"`).
+    /// An empty `formats` list matches any image format.
+    pub fn matches_format(&self, format: &str) -> bool {
+        self.formats.is_empty()
+            || self
+                .formats
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(format))
+    }
+}
+
+/// Dynamic preview-info section returned by a package's declared
+/// `contributes.previewInfo[].method`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewInfoRow {
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewInfoAction {
+    pub id: String,
+    pub label: String,
+    pub action: CommandAction,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewInfoReply {
+    pub heading: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paragraphs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<PreviewInfoRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<PreviewInfoAction>,
+}
+
+impl PreviewInfoReply {
+    pub fn validate(&self) -> Result<(), AppError> {
+        check_label(&self.heading, "preview info heading")?;
+        if self.paragraphs.len() > MAX_PREVIEW_PARAGRAPHS {
+            return Err(invalid("Preview info exceeds paragraph limit"));
+        }
+        for p in &self.paragraphs {
+            check_text(p, "preview info paragraph")?;
+        }
+        if self.rows.len() > MAX_PREVIEW_ROWS {
+            return Err(invalid("Preview info exceeds row limit"));
+        }
+        for row in &self.rows {
+            check_label(&row.label, "preview info row label")?;
+            check_text(&row.value, "preview info row value")?;
+        }
+        if self.actions.len() > MAX_PREVIEW_ACTIONS {
+            return Err(invalid("Preview info exceeds action limit"));
+        }
+        for act in &self.actions {
+            check_id(&act.id, "preview info action")?;
+            check_label(&act.label, "preview info action label")?;
+            check_action(&act.action)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FileViewDecl {
@@ -325,6 +397,17 @@ pub struct SelectedEntry {
     pub kind: EntryKind,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImageEditorContext {
+    pub source_path: String,
+    pub format: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UiContext {
@@ -332,6 +415,8 @@ pub struct UiContext {
     pub directory: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub selection: Vec<SelectedEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_editor: Option<ImageEditorContext>,
     #[serde(default)]
     pub params: Value,
 }
@@ -1275,5 +1360,36 @@ mod tests {
                     .unwrap_or_else(|e| panic!("reply {i} failed validation: {e}"));
             }
         }
+    }
+
+    #[test]
+    fn preview_info_reply_and_image_editor_tool_validate() {
+        let tool = ImageEditorToolDecl {
+            id: "edit.ai".into(),
+            title: "AI edit".into(),
+            formats: vec!["PNG".into(), "JPEG".into(), "WebP".into()],
+            surface_id: "editor-tool".into(),
+        };
+        assert!(tool.matches_format("png"));
+        assert!(tool.matches_format("WebP"));
+        assert!(!tool.matches_format("AVIF"));
+
+        let reply: PreviewInfoReply = serde_json::from_value(json!({
+            "heading": "Trace",
+            "paragraphs": ["A sunlit cedar cabin"],
+            "rows": [
+                { "label": "Model", "value": "gpt-image-1.5" },
+                { "label": "Size", "value": "1024x1024" }
+            ],
+            "actions": [{
+                "id": "reopen",
+                "label": "Reopen settings…",
+                "action": { "kind": "openDialog", "dialogId": "sample.create", "params": { "reopen": true } }
+            }]
+        }))
+        .unwrap();
+        reply.validate().unwrap();
+        assert_eq!(reply.rows.len(), 2);
+        assert_eq!(reply.actions.len(), 1);
     }
 }

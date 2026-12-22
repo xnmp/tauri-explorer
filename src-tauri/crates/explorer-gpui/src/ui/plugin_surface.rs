@@ -17,7 +17,7 @@ use explorer_platform::installed_plugins::ui_protocol::{
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -38,8 +38,30 @@ fn next_session_id() -> String {
     format!("ps-{}", NEXT_SESSION.fetch_add(1, Ordering::Relaxed))
 }
 
+#[derive(Clone)]
+enum FieldState {
+    Line(Entity<InputState>),
+    Area(Entity<TextareaState>),
+}
+
+impl FieldState {
+    fn value(&self, cx: &App) -> String {
+        match self {
+            FieldState::Line(e) => e.read(cx).value().to_string(),
+            FieldState::Area(e) => e.read(cx).value().to_string(),
+        }
+    }
+
+    fn set_value(&self, value: String, window: &mut Window, cx: &mut App) {
+        match self {
+            FieldState::Line(e) => e.update(cx, |st, cx| st.set_value(value, window, cx)),
+            FieldState::Area(e) => e.update(cx, |st, cx| st.set_value(value, window, cx)),
+        }
+    }
+}
+
 struct InputEntry {
-    state: Entity<InputState>,
+    state: FieldState,
     _sub: Subscription,
     masked: bool,
     write_only: bool,
@@ -56,6 +78,7 @@ pub struct PluginSurfaceView {
     surface_id: String,
     default_title: String,
     default_width: f32,
+    embedded: bool,
     origin: String,
     context: UiContext,
     view: Option<UiView>,
@@ -112,6 +135,7 @@ impl PluginSurfaceView {
             surface_id: decl.surface_id,
             default_title: decl.title,
             default_width: decl.width.unwrap_or(720.0),
+            embedded: false,
             origin,
             context,
             view: None,
@@ -123,6 +147,63 @@ impl PluginSurfaceView {
         };
         this.open_session(window, cx);
         this
+    }
+
+    /// Creates an inline embedded surface (no modal backdrop or window chrome)
+    /// for host slots such as an Image Editor tool panel.
+    pub fn new_embedded(
+        package_id: String,
+        package_name: String,
+        surface_id: String,
+        title: String,
+        origin: String,
+        context: UiContext,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let session_id = next_session_id();
+        let weak = cx.entity().downgrade();
+        cx.global_mut::<AppState>()
+            .plugins
+            .register_surface(session_id.clone(), weak);
+        let focus = cx.focus_handle();
+        let mut this = Self {
+            focus,
+            scroll: ScrollHandle::new(),
+            session_id,
+            package_id,
+            package_name,
+            surface_id,
+            default_title: title,
+            default_width: 420.0,
+            embedded: true,
+            origin,
+            context,
+            view: None,
+            loading: true,
+            error: None,
+            inputs: HashMap::new(),
+            open_select: None,
+            closed: false,
+        };
+        this.open_session(window, cx);
+        this
+    }
+
+    /// Dispatches a synthetic action to the active session (e.g. host resume
+    /// after a child dialog closes).
+    pub fn send_action(&mut self, id: &str, value: Value, window: &mut Window, cx: &mut Context<Self>) {
+        if self.closed {
+            return;
+        }
+        self.send_event(
+            UiEvent::Action {
+                id: id.to_string(),
+                value,
+            },
+            window,
+            cx,
+        );
     }
 
     pub fn session_id(&self) -> &str {
@@ -306,66 +387,105 @@ impl PluginSurfaceView {
             }
             if let Some(entry) = self.inputs.get_mut(&spec.id) {
                 if !spec.write_only && entry.last_server_value != spec.value {
-                    let current = entry.state.read(cx).value().to_string();
+                    let current = entry.state.value(cx);
                     if current != spec.value {
-                        entry
-                            .state
-                            .update(cx, |st, cx| st.set_value(spec.value.clone(), window, cx));
+                        entry.state.set_value(spec.value.clone(), window, cx);
                     }
                     entry.last_server_value = spec.value;
                 }
             } else {
                 let id_for_sub = spec.id.clone();
                 let write_only = spec.write_only;
-                let state = cx.new(|cx| {
-                    let mut st = InputState::new(window, cx);
-                    if spec.masked {
-                        st = st.masked(true);
-                    }
-                    if let Some(ph) = &spec.placeholder {
-                        st = st.placeholder(ph.clone());
-                    }
-                    if !write_only && !spec.value.is_empty() {
-                        st.set_value(spec.value.clone(), window, cx);
-                    }
-                    st
-                });
-                let sub = cx.subscribe_in(
-                    &state,
-                    window,
-                    move |this, input, ev: &InputEvent, window, cx| match ev {
-                        InputEvent::Change if !write_only => {
-                            let val = input.read(cx).value().to_string();
-                            if let Some(entry) = this.inputs.get_mut(&id_for_sub) {
-                                if entry.last_server_value == val {
+                let (state, sub) = if spec.multiline && !spec.masked {
+                    let area = cx.new(|cx| {
+                        let mut st = TextareaState::new(window, cx);
+                        if let Some(ph) = &spec.placeholder {
+                            st = st.placeholder(ph.clone());
+                        }
+                        if !write_only && !spec.value.is_empty() {
+                            st.set_value(spec.value.clone(), window, cx);
+                        }
+                        st
+                    });
+                    let sub = cx.subscribe_in(
+                        &area,
+                        window,
+                        move |this, input, ev: &InputEvent, window, cx| {
+                            if let InputEvent::Change = ev {
+                                if write_only {
                                     return;
                                 }
-                                entry.last_server_value = val.clone();
+                                let val = input.read(cx).value().to_string();
+                                if let Some(entry) = this.inputs.get_mut(&id_for_sub) {
+                                    if entry.last_server_value == val {
+                                        return;
+                                    }
+                                    entry.last_server_value = val.clone();
+                                }
+                                this.send_event(
+                                    UiEvent::Change {
+                                        id: id_for_sub.clone(),
+                                        value: Value::String(val),
+                                    },
+                                    window,
+                                    cx,
+                                );
                             }
-                            this.send_event(
-                                UiEvent::Change {
-                                    id: id_for_sub.clone(),
-                                    value: Value::String(val),
-                                },
-                                window,
-                                cx,
-                            );
+                        },
+                    );
+                    (FieldState::Area(area), sub)
+                } else {
+                    let line = cx.new(|cx| {
+                        let mut st = InputState::new(window, cx);
+                        if spec.masked {
+                            st = st.masked(true);
                         }
-                        InputEvent::PressEnter { .. } if write_only => {
-                            let val = input.read(cx).value().to_string();
-                            input.update(cx, |st, cx| st.set_value(String::new(), window, cx));
-                            this.send_event(
-                                UiEvent::Submit {
-                                    id: id_for_sub.clone(),
-                                    value: Value::String(val),
-                                },
-                                window,
-                                cx,
-                            );
+                        if let Some(ph) = &spec.placeholder {
+                            st = st.placeholder(ph.clone());
                         }
-                        _ => {}
-                    },
-                );
+                        if !write_only && !spec.value.is_empty() {
+                            st.set_value(spec.value.clone(), window, cx);
+                        }
+                        st
+                    });
+                    let sub = cx.subscribe_in(
+                        &line,
+                        window,
+                        move |this, input, ev: &InputEvent, window, cx| match ev {
+                            InputEvent::Change if !write_only => {
+                                let val = input.read(cx).value().to_string();
+                                if let Some(entry) = this.inputs.get_mut(&id_for_sub) {
+                                    if entry.last_server_value == val {
+                                        return;
+                                    }
+                                    entry.last_server_value = val.clone();
+                                }
+                                this.send_event(
+                                    UiEvent::Change {
+                                        id: id_for_sub.clone(),
+                                        value: Value::String(val),
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }
+                            InputEvent::PressEnter { .. } if write_only => {
+                                let val = input.read(cx).value().to_string();
+                                input.update(cx, |st, cx| st.set_value(String::new(), window, cx));
+                                this.send_event(
+                                    UiEvent::Submit {
+                                        id: id_for_sub.clone(),
+                                        value: Value::String(val),
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }
+                            _ => {}
+                        },
+                    );
+                    (FieldState::Line(line), sub)
+                };
                 self.inputs.insert(
                     spec.id,
                     InputEntry {
@@ -875,9 +995,20 @@ impl PluginSurfaceView {
                 label,
                 hint,
                 paths,
+                accept_extensions,
+                max_files,
                 disabled,
-                ..
-            } => self.render_file_drop_zone(id, label, hint.as_deref(), paths, *disabled, tk, cx),
+            } => self.render_file_drop_zone(
+                id,
+                label,
+                hint.as_deref(),
+                paths,
+                accept_extensions,
+                *max_files,
+                *disabled,
+                tk,
+                cx,
+            ),
         }
     }
 
@@ -996,11 +1127,19 @@ impl PluginSurfaceView {
         let Some(entry) = self.inputs.get(id) else {
             return div().into_any_element();
         };
-        let field_el = TextField::new(
-            SharedString::from(format!("ps-input-{id}")),
-            Field::Modal,
-            &entry.state,
-        )
+        let field_el = match &entry.state {
+            FieldState::Line(st) => TextField::new(
+                SharedString::from(format!("ps-input-{id}")),
+                Field::Modal,
+                st,
+            ),
+            FieldState::Area(st) => TextField::area(
+                SharedString::from(format!("ps-input-{id}")),
+                Field::Modal,
+                st,
+                4,
+            ),
+        }
         .disabled(disabled)
         .flex_1()
         .min_w_0();
@@ -1015,9 +1154,9 @@ impl PluginSurfaceView {
                 .when(disabled, |d| d.opacity(0.5))
                 .when(!disabled, |d| {
                     d.on_click(cx.listener(move |this, _, window, cx| {
-                        let val = input.read(cx).value().to_string();
+                        let val = input.value(cx);
                         if write_only {
-                            input.update(cx, |st, cx| st.set_value(String::new(), window, cx));
+                            input.set_value(String::new(), window, cx);
                         }
                         this.send_event(
                             UiEvent::Submit {
@@ -1294,11 +1433,22 @@ impl PluginSurfaceView {
         label: &str,
         hint: Option<&str>,
         paths: &[String],
+        accept: &[String],
+        max_files: Option<usize>,
         disabled: bool,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let zid = id.to_string();
+        let pid = id.to_string();
+        let extensions: Vec<String> = accept
+            .iter()
+            .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
+            .filter(|e| !e.is_empty())
+            .collect();
+        let can_add = !disabled && max_files.is_none_or(|limit| paths.len() < limit);
+        let multiple = max_files != Some(1);
+        let pick_title = format!("Choose files for {label}");
         div()
             .id(SharedString::from(format!("ps-drop-{id}")))
             .test_support()
@@ -1332,10 +1482,62 @@ impl PluginSurfaceView {
             })
             .child(
                 div()
-                    .text_size(tk.text_px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(tk.c(|t| t.text_primary))
-                    .child(label.to_string().test_text(label.to_string())),
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(tk.px(8.))
+                    .child(
+                        div()
+                            .text_size(tk.text_px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(tk.c(|t| t.text_primary))
+                            .child(label.to_string().test_text(label.to_string())),
+                    )
+                    .when(can_add, |d| {
+                        let pick_extensions = extensions.clone();
+                        let pick_id = pid.clone();
+                        let title = pick_title.clone();
+                        d.child(
+                            text_button(
+                                SharedString::from(format!("ps-drop-pick-{id}")),
+                                "Add files\u{2026}",
+                                tk,
+                            )
+                            .test_support()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let request = crate::domain::file_picker::PickerRequest {
+                                    title: title.clone(),
+                                    multiple,
+                                    folder: this.context.directory.clone(),
+                                    extensions: pick_extensions.clone(),
+                                    ..Default::default()
+                                };
+                                let Ok((picked, _)) = crate::ui::open_file_picker(
+                                    request,
+                                    Some(window.bounds()),
+                                    cx,
+                                ) else {
+                                    return;
+                                };
+                                let fid = pick_id.clone();
+                                cx.spawn_in(window, async move |this, cx| {
+                                    if let Ok(Some(paths)) = picked.await {
+                                        if !paths.is_empty() {
+                                            let _ = this.update_in(cx, |this, window, cx| {
+                                                this.send_event(
+                                                    UiEvent::DropFiles { id: fid, paths },
+                                                    window,
+                                                    cx,
+                                                );
+                                            });
+                                        }
+                                    }
+                                })
+                                .detach();
+                            })),
+                        )
+                    }),
             )
             .when_some(hint, |d, h| {
                 let h = h.to_string();
@@ -1666,6 +1868,32 @@ impl Render for PluginSurfaceView {
             .child(body_content);
 
         let _ = dialog_title;
+        if self.embedded {
+            return div()
+                .id("plugin-surface-embedded")
+                .test_support()
+                .size_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .track_focus(&self.focus)
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(body)
+                        .child(crate::ui::scrollbar::vertical(
+                            "plugin-surface-vbar",
+                            &self.scroll,
+                            &tk,
+                        )),
+                )
+                .children(footer_el)
+                .into_any_element();
+        }
         let win_handle = window.window_handle();
         backdrop("plugin-surface-backdrop", cx, move |this, cx| {
             if this.open_select.take().is_some() {
@@ -1736,5 +1964,6 @@ impl Render for PluginSurfaceView {
                 )
                 .children(footer_el),
         )
+        .into_any_element()
     }
 }

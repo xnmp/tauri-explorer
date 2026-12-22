@@ -1,11 +1,13 @@
 use std::{
     cell::{RefCell, RefMut},
+    ffi::c_void,
     hash::Hash,
     os::{
         fd::{AsRawFd, BorrowedFd, FromRawFd as _, RawFd},
         unix::net::UnixStream,
     },
     path::PathBuf,
+    ptr::NonNull,
     rc::{Rc, Weak},
     time::{Duration, Instant},
 };
@@ -22,6 +24,7 @@ use collections::HashMap;
 use filedescriptor::Pipe;
 use gpui_util::ResultExt as _;
 use http_client::Url;
+use raw_window_handle as rwh;
 use smallvec::SmallVec;
 use wayland_backend::client::ObjectId;
 use wayland_backend::protocol::WEnum;
@@ -109,7 +112,7 @@ use gpui::{
     PlatformKeyboardLayout, PlatformWindow, Point, ScrollDelta, ScrollEvent, ScrollSource,
     SharedString, Size, TouchPhase, WindowButtonLayout, WindowKind, WindowParams, point, px, size,
 };
-use gpui_wgpu::{CompositorGpuHint, GpuContext};
+use gpui_wgpu::{CompositorGpuHint, GpuContext, WarmGpu};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
     zwp_linux_dmabuf_feedback_v1, zwp_linux_dmabuf_v1,
 };
@@ -360,7 +363,8 @@ pub(crate) struct WaylandClientState {
     serial_tracker: SerialTracker,
     globals: Globals,
     pub gpu_context: GpuContext,
-    pub compositor_gpu: Option<CompositorGpuHint>,
+    /// Taken by the first window.
+    pub warm_gpu: Option<WarmGpu>,
     wl_seat: wl_seat::WlSeat, // TODO: Multi seat support
     wl_pointer: Option<wl_pointer::WlPointer>,
     pinch_gesture: Option<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1>,
@@ -1137,6 +1141,10 @@ impl WaylandConnection {
         };
         let conn =
             Connection::from_socket(stream).context("failed to connect to Wayland compositor")?;
+        let warm_gpu = WarmGpu::start(
+            Some(Box::new(ConnectedDisplay(conn.clone()))),
+            detect_compositor_gpu,
+        );
         let (globals, mut event_queue) = registry_queue_init::<WaylandClientStatePtr>(&conn)
             .context("failed to initialize Wayland registry")?;
         let qh = event_queue.handle();
@@ -1175,7 +1183,6 @@ impl WaylandConnection {
             Ok(())
         })?;
 
-        let compositor_gpu = detect_compositor_gpu();
         let gpu_context = Rc::new(RefCell::new(None));
 
         let (frame_ping, frame_ping_source) =
@@ -1208,7 +1215,7 @@ impl WaylandConnection {
             serial_tracker: SerialTracker::new(),
             globals,
             gpu_context,
-            compositor_gpu,
+            warm_gpu,
             wl_seat: seat,
             wl_pointer: None,
             wl_keyboard: None,
@@ -1491,13 +1498,13 @@ impl WaylandConnection {
         });
 
         let appearance = state.common.borrow().appearance;
-        let compositor_gpu = state.compositor_gpu.take();
+        let warm_gpu = state.warm_gpu.take();
 
         let (window, surface_id) = WaylandWindow::new(
             handle,
             state.globals.clone(),
             state.gpu_context.clone(),
-            compositor_gpu,
+            warm_gpu,
             WaylandClientStatePtr(Rc::downgrade(&self.0)),
             params,
             appearance,
@@ -1730,6 +1737,20 @@ impl Dispatch<zwp_linux_dmabuf_feedback_v1::ZwpLinuxDmabufFeedbackV1, ()> for Dm
                 state.device = Some(u64::from_ne_bytes(bytes));
             }
         }
+    }
+}
+
+/// The display for a thread, which keeps the connection open while it holds it.
+#[derive(Debug)]
+struct ConnectedDisplay(Connection);
+
+impl rwh::HasDisplayHandle for ConnectedDisplay {
+    fn display_handle(&self) -> Result<rwh::DisplayHandle<'_>, rwh::HandleError> {
+        let display = NonNull::new(self.0.backend().display_ptr().cast::<c_void>())
+            .ok_or(rwh::HandleError::Unavailable)?;
+        let handle = rwh::WaylandDisplayHandle::new(display);
+        // Safety: the connection owns the display and outlives the borrow.
+        Ok(unsafe { rwh::DisplayHandle::borrow_raw(handle.into()) })
     }
 }
 

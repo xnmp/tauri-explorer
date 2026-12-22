@@ -1,6 +1,11 @@
 // Modified for gpui-pre (snapshot of zed@a36d485): adapt device queues and sRGB detection to wgpu 30.0.1.
 use crate::backdrop_blur::BackdropBlurPass;
-use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
+#[cfg(not(target_family = "wasm"))]
+use crate::{
+    CompositorGpuHint, WarmGpu,
+    gpu_candidates::{GpuCandidates, create_surface},
+};
+use crate::{DeviceErrorState, WgpuAtlas, WgpuContext};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
 use collections::FxHashMap;
@@ -68,8 +73,7 @@ struct GlobalParams {
     path_curve_base: u32,
     depth_scale: f32,
     quad_count: u32,
-    premultiplied_alpha: u32,
-    pad: u32,
+    pad: [u32; 2],
 }
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -124,7 +128,9 @@ pub struct WgpuSurfaceConfig {
     pub preferred_present_mode: Option<wgpu::PresentMode>,
 }
 
-struct WgpuPipelines {
+#[derive(Clone)]
+pub(crate) struct WgpuPipelines {
+    layouts: WgpuBindGroupLayouts,
     quads: wgpu::RenderPipeline,
     opaque_quads: wgpu::RenderPipeline,
     shadows: wgpu::RenderPipeline,
@@ -135,7 +141,6 @@ struct WgpuPipelines {
     poly_sprites: wgpu::RenderPipeline,
     #[allow(dead_code)]
     surfaces: wgpu::RenderPipeline,
-    premultiplied_alpha: bool,
 }
 
 /// One frame allocation of instance data, ready to bind.
@@ -172,6 +177,7 @@ struct InstanceBindings {
     polychrome_sprites: InstanceBinding,
 }
 
+#[derive(Clone)]
 struct WgpuBindGroupLayouts {
     globals: wgpu::BindGroupLayout,
     instances: wgpu::BindGroupLayout,
@@ -200,7 +206,6 @@ struct WgpuResources {
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
     pipelines: WgpuPipelines,
-    bind_group_layouts: WgpuBindGroupLayouts,
     atlas_sampler: wgpu::Sampler,
     atlas_texture_bind_groups: FxHashMap<AtlasTextureId, CachedTextureBindGroup>,
     globals_buffer: wgpu::Buffer,
@@ -213,7 +218,7 @@ struct CachedTextureBindGroup {
     bind_group: wgpu::BindGroup,
 }
 
-struct WgpuRendererCore {
+pub(crate) struct WgpuRendererCore {
     resources: WgpuResources,
     atlas: Arc<WgpuAtlas>,
     gamma_offset: u64,
@@ -259,7 +264,7 @@ pub struct WgpuRenderer {
     #[allow(dead_code)]
     context: Option<GpuContext>,
     /// Compositor GPU hint for adapter selection (unused on WASM).
-    #[allow(dead_code)]
+    #[cfg(not(target_family = "wasm"))]
     compositor_gpu: Option<CompositorGpuHint>,
     state: RendererState,
     surface_config: wgpu::SurfaceConfiguration,
@@ -304,52 +309,27 @@ impl WgpuRenderer {
         gpu_context: GpuContext,
         window: &W,
         config: WgpuSurfaceConfig,
-        compositor_gpu: Option<CompositorGpuHint>,
+        warm: Option<WarmGpu>,
     ) -> anyhow::Result<Self>
     where
         W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
     {
-        let window_handle = window
-            .window_handle()
-            .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
-
-        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
-            // Fall back to the display handle already provided via InstanceDescriptor::display.
-            raw_display_handle: None,
-            raw_window_handle: window_handle.as_raw(),
-        };
-
-        // Use the existing context's instance if available, otherwise create a new one.
-        // The surface must be created with the same instance that will be used for
-        // adapter selection, otherwise wgpu will panic.
-        let instance = gpu_context
-            .borrow()
-            .as_ref()
-            .map(|ctx| ctx.instance.clone())
-            .unwrap_or_else(|| WgpuContext::instance(Some(Box::new(window.clone()))));
-
-        // Safety: The caller guarantees that the window handle is valid for the
-        // lifetime of this renderer. In practice, the RawWindow struct is created
-        // from the native window handles and the surface is dropped before the window.
-        let surface = unsafe {
-            instance
-                .create_surface_unsafe(target)
-                .map_err(|e| anyhow::anyhow!("Failed to create surface: {e}"))?
-        };
-
         let mut ctx_ref = gpu_context.borrow_mut();
         let surface_configured = ctx_ref.is_none();
-        let context = match ctx_ref.as_mut() {
+        let (context, surface, compositor_gpu) = match ctx_ref.as_mut() {
             Some(context) => {
+                let surface = create_surface(&context.instance, window)?;
                 context.check_compatible_with_surface(&surface)?;
-                context
+                (context, surface, None)
             }
-            None => ctx_ref.insert(WgpuContext::new(
-                instance,
-                &surface,
-                &config,
-                compositor_gpu,
-            )?),
+            None => {
+                let candidates = warm
+                    .and_then(WarmGpu::finish)
+                    .unwrap_or_else(|| GpuCandidates::load(None));
+                let compositor_gpu = candidates.compositor_gpu;
+                let (context, surface) = candidates.select(window, &config, false)?;
+                (ctx_ref.insert(context), surface, compositor_gpu)
+            }
         };
 
         let atlas = Arc::new(WgpuAtlas::from_context(context));
@@ -510,9 +490,8 @@ impl WgpuRenderer {
         }
 
         let surface_format = surface_config.format;
-        let alpha_mode = surface_config.alpha_mode;
         let max_texture_size = context.device.limits().max_texture_dimension_2d;
-        let core = WgpuRendererCore::new(context, atlas.clone(), surface_format, alpha_mode);
+        let core = WgpuRendererCore::new(context, atlas.clone(), surface_format);
 
         Ok(Self {
             context: gpu_context,
@@ -730,14 +709,19 @@ impl WgpuRendererCore {
         )
     }
 
-    fn create_pipelines(
+    /// Compiles every pipeline for `surface_format`. One set serves every alpha mode:
+    /// the shaders write premultiplied colors.
+    ///
+    /// `parallel` compiles each pipeline on its own thread. OpenGL has one context, which
+    /// its threads would only queue for (and wgpu panics after some seconds in that queue).
+    pub(crate) fn create_pipelines(
         device: &wgpu::Device,
-        layouts: &WgpuBindGroupLayouts,
         surface_format: wgpu::TextureFormat,
-        alpha_mode: wgpu::CompositeAlphaMode,
         dual_source_blending: bool,
         uses_texture_instance_data: bool,
+        parallel: bool,
     ) -> WgpuPipelines {
+        let layouts = Self::create_bind_group_layouts(device, uses_texture_instance_data);
         // Diagnostic guard: verify the device actually has
         // DUAL_SOURCE_BLENDING. We have a crash report (ZED-5G1) where a
         // feature mismatch caused a wgpu-hal abort, but we haven't
@@ -770,25 +754,9 @@ impl WgpuRendererCore {
             source: wgpu::ShaderSource::Wgsl(shader_source.into()),
         });
 
-        let subpixel_shader_module = if dual_source_blending {
-            Some(device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("gpui_subpixel_shaders"),
-                source: wgpu::ShaderSource::Wgsl(subpixel_shader_source.into()),
-            }))
-        } else {
-            None
-        };
-
-        let premultiplied_alpha = alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied;
-        let blend_mode = if premultiplied_alpha {
-            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
-        } else {
-            wgpu::BlendState::ALPHA_BLENDING
-        };
-
         let color_target = wgpu::ColorTargetState {
             format: surface_format,
-            blend: Some(blend_mode),
+            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
             write_mask: wgpu::ColorWrites::ALL,
         };
 
@@ -847,159 +815,208 @@ impl WgpuRendererCore {
             })
         };
 
-        let quads = create_pipeline(
-            "quads",
-            "vs_quad",
-            "fs_quad",
-            &layouts.globals,
-            &layouts.instances,
-            None,
-            wgpu::PrimitiveTopology::TriangleStrip,
-            &[Some(color_target.clone())],
-            false,
-            &shader_module,
-        );
-
-        let opaque_quads = create_pipeline(
-            "opaque_quads",
-            "vs_opaque_quad",
-            "fs_opaque_quad",
-            &layouts.globals,
-            &layouts.instances,
-            None,
-            wgpu::PrimitiveTopology::TriangleStrip,
-            &[Some(wgpu::ColorTargetState {
-                format: surface_format,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-            true,
-            &shader_module,
-        );
-
-        let shadows = create_pipeline(
-            "shadows",
-            "vs_shadow",
-            "fs_shadow",
-            &layouts.globals,
-            &layouts.instances,
-            None,
-            wgpu::PrimitiveTopology::TriangleStrip,
-            &[Some(color_target.clone())],
-            false,
-            &shader_module,
-        );
-
-        let path_tiles = create_pipeline(
-            "path_tiles",
-            "vs_path_tile",
-            "fs_path_tile",
-            &layouts.globals,
-            &layouts.path_tiles,
-            None,
-            wgpu::PrimitiveTopology::TriangleStrip,
-            &[Some(color_target.clone())],
-            false,
-            &shader_module,
-        );
-
-        let underlines = create_pipeline(
-            "underlines",
-            "vs_underline",
-            "fs_underline",
-            &layouts.globals,
-            &layouts.instances,
-            None,
-            wgpu::PrimitiveTopology::TriangleStrip,
-            &[Some(color_target.clone())],
-            false,
-            &shader_module,
-        );
-
-        let mono_sprites = create_pipeline(
-            "mono_sprites",
-            "vs_mono_sprite",
-            "fs_mono_sprite",
-            &layouts.globals,
-            &layouts.instances,
-            Some(&layouts.texture),
-            wgpu::PrimitiveTopology::TriangleStrip,
-            &[Some(color_target.clone())],
-            false,
-            &shader_module,
-        );
-
-        let subpixel_sprites = if let Some(subpixel_module) = &subpixel_shader_module {
-            let subpixel_blend = wgpu::BlendState {
-                color: wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::Src1,
-                    dst_factor: wgpu::BlendFactor::OneMinusSrc1,
-                    operation: wgpu::BlendOperation::Add,
-                },
-                alpha: wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::One,
-                    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                    operation: wgpu::BlendOperation::Add,
-                },
+        std::thread::scope(|scope| {
+            let compile = |job: Box<dyn FnOnce() -> wgpu::RenderPipeline + Send>| {
+                if parallel {
+                    Compiling::Running(scope.spawn(job))
+                } else {
+                    Compiling::Done(job())
+                }
             };
 
-            Some(create_pipeline(
-                "subpixel_sprites",
-                "vs_mono_sprite",
-                "fs_subpixel_sprite",
-                &layouts.globals,
-                &layouts.instances,
-                Some(&layouts.texture),
-                wgpu::PrimitiveTopology::TriangleStrip,
-                &[Some(wgpu::ColorTargetState {
-                    format: surface_format,
-                    blend: Some(subpixel_blend),
-                    write_mask: wgpu::ColorWrites::COLOR,
-                })],
-                false,
-                subpixel_module,
-            ))
-        } else {
-            None
-        };
+            let quads = compile(Box::new(|| {
+                create_pipeline(
+                    "quads",
+                    "vs_quad",
+                    "fs_quad",
+                    &layouts.globals,
+                    &layouts.instances,
+                    None,
+                    wgpu::PrimitiveTopology::TriangleStrip,
+                    &[Some(color_target.clone())],
+                    false,
+                    &shader_module,
+                )
+            }));
 
-        let poly_sprites = create_pipeline(
-            "poly_sprites",
-            "vs_poly_sprite",
-            "fs_poly_sprite",
-            &layouts.globals,
-            &layouts.instances,
-            Some(&layouts.texture),
-            wgpu::PrimitiveTopology::TriangleStrip,
-            &[Some(color_target.clone())],
-            false,
-            &shader_module,
-        );
+            let opaque_quads = compile(Box::new(|| {
+                create_pipeline(
+                    "opaque_quads",
+                    "vs_opaque_quad",
+                    "fs_opaque_quad",
+                    &layouts.globals,
+                    &layouts.instances,
+                    None,
+                    wgpu::PrimitiveTopology::TriangleStrip,
+                    &[Some(wgpu::ColorTargetState {
+                        format: surface_format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    true,
+                    &shader_module,
+                )
+            }));
 
-        let surfaces = create_pipeline(
-            "surfaces",
-            "vs_surface",
-            "fs_surface",
-            &layouts.globals,
-            &layouts.surfaces,
-            None,
-            wgpu::PrimitiveTopology::TriangleStrip,
-            &[Some(color_target)],
-            false,
-            &shader_module,
-        );
+            let shadows = compile(Box::new(|| {
+                create_pipeline(
+                    "shadows",
+                    "vs_shadow",
+                    "fs_shadow",
+                    &layouts.globals,
+                    &layouts.instances,
+                    None,
+                    wgpu::PrimitiveTopology::TriangleStrip,
+                    &[Some(color_target.clone())],
+                    false,
+                    &shader_module,
+                )
+            }));
 
-        WgpuPipelines {
-            quads,
-            opaque_quads,
-            shadows,
-            path_tiles,
-            underlines,
-            mono_sprites,
-            subpixel_sprites,
-            poly_sprites,
-            surfaces,
-            premultiplied_alpha,
+            let path_tiles = compile(Box::new(|| {
+                create_pipeline(
+                    "path_tiles",
+                    "vs_path_tile",
+                    "fs_path_tile",
+                    &layouts.globals,
+                    &layouts.path_tiles,
+                    None,
+                    wgpu::PrimitiveTopology::TriangleStrip,
+                    &[Some(color_target.clone())],
+                    false,
+                    &shader_module,
+                )
+            }));
+
+            let underlines = compile(Box::new(|| {
+                create_pipeline(
+                    "underlines",
+                    "vs_underline",
+                    "fs_underline",
+                    &layouts.globals,
+                    &layouts.instances,
+                    None,
+                    wgpu::PrimitiveTopology::TriangleStrip,
+                    &[Some(color_target.clone())],
+                    false,
+                    &shader_module,
+                )
+            }));
+
+            let mono_sprites = compile(Box::new(|| {
+                create_pipeline(
+                    "mono_sprites",
+                    "vs_mono_sprite",
+                    "fs_mono_sprite",
+                    &layouts.globals,
+                    &layouts.instances,
+                    Some(&layouts.texture),
+                    wgpu::PrimitiveTopology::TriangleStrip,
+                    &[Some(color_target.clone())],
+                    false,
+                    &shader_module,
+                )
+            }));
+
+            let subpixel_sprites = if dual_source_blending {
+                Some(compile(Box::new(|| {
+                    let subpixel_module =
+                        device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                            label: Some("gpui_subpixel_shaders"),
+                            source: wgpu::ShaderSource::Wgsl(subpixel_shader_source.into()),
+                        });
+                    let subpixel_blend = wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::Src1,
+                            dst_factor: wgpu::BlendFactor::OneMinusSrc1,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    };
+                    create_pipeline(
+                        "subpixel_sprites",
+                        "vs_mono_sprite",
+                        "fs_subpixel_sprite",
+                        &layouts.globals,
+                        &layouts.instances,
+                        Some(&layouts.texture),
+                        wgpu::PrimitiveTopology::TriangleStrip,
+                        &[Some(wgpu::ColorTargetState {
+                            format: surface_format,
+                            blend: Some(subpixel_blend),
+                            write_mask: wgpu::ColorWrites::COLOR,
+                        })],
+                        false,
+                        &subpixel_module,
+                    )
+                })))
+            } else {
+                None
+            };
+
+            let poly_sprites = compile(Box::new(|| {
+                create_pipeline(
+                    "poly_sprites",
+                    "vs_poly_sprite",
+                    "fs_poly_sprite",
+                    &layouts.globals,
+                    &layouts.instances,
+                    Some(&layouts.texture),
+                    wgpu::PrimitiveTopology::TriangleStrip,
+                    &[Some(color_target.clone())],
+                    false,
+                    &shader_module,
+                )
+            }));
+
+            let surfaces = compile(Box::new(|| {
+                create_pipeline(
+                    "surfaces",
+                    "vs_surface",
+                    "fs_surface",
+                    &layouts.globals,
+                    &layouts.surfaces,
+                    None,
+                    wgpu::PrimitiveTopology::TriangleStrip,
+                    &[Some(color_target.clone())],
+                    false,
+                    &shader_module,
+                )
+            }));
+
+            WgpuPipelines {
+                layouts: layouts.clone(),
+                quads: quads.finish(),
+                opaque_quads: opaque_quads.finish(),
+                shadows: shadows.finish(),
+                path_tiles: path_tiles.finish(),
+                underlines: underlines.finish(),
+                mono_sprites: mono_sprites.finish(),
+                subpixel_sprites: subpixel_sprites.map(Compiling::finish),
+                poly_sprites: poly_sprites.finish(),
+                surfaces: surfaces.finish(),
+            }
+        })
+    }
+}
+
+/// A pipeline compiled here or on its own thread.
+enum Compiling<'scope> {
+    Done(wgpu::RenderPipeline),
+    Running(std::thread::ScopedJoinHandle<'scope, wgpu::RenderPipeline>),
+}
+
+impl Compiling<'_> {
+    fn finish(self) -> wgpu::RenderPipeline {
+        match self {
+            Self::Done(pipeline) => pipeline,
+            Self::Running(thread) => thread
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
         }
     }
 }
@@ -1049,12 +1066,6 @@ impl WgpuRenderer {
             return;
         }
         self.surface_config.alpha_mode = new_alpha_mode;
-        let format = self.surface_config.format;
-
-        let Some(core) = self.core_mut() else {
-            return;
-        };
-        core.rebuild_pipelines(format, new_alpha_mode);
 
         if let RendererState::Ready { surface, core } = &self.state {
             surface.configure(&core.resources.device, &self.surface_config);
@@ -1187,23 +1198,13 @@ impl WgpuRendererCore {
         context: &WgpuContext,
         atlas: Arc<WgpuAtlas>,
         target_format: wgpu::TextureFormat,
-        alpha_mode: wgpu::CompositeAlphaMode,
     ) -> Self {
         let device = Arc::clone(&context.device);
         let queue = Arc::clone(&context.queue);
         let rendering_params = RenderingParameters::new();
         let uses_texture_instance_data = context.uses_texture_instance_data();
         let dual_source_blending = context.supports_dual_source_blending();
-        let bind_group_layouts =
-            Self::create_bind_group_layouts(&device, uses_texture_instance_data);
-        let pipelines = Self::create_pipelines(
-            &device,
-            &bind_group_layouts,
-            target_format,
-            alpha_mode,
-            dual_source_blending,
-            uses_texture_instance_data,
-        );
+        let pipelines = context.pipelines(target_format);
         let atlas_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("atlas_sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -1261,7 +1262,7 @@ impl WgpuRendererCore {
         };
         let globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("globals_bind_group"),
-            layout: &bind_group_layouts.globals,
+            layout: &pipelines.layouts.globals,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -1288,7 +1289,6 @@ impl WgpuRendererCore {
                 device,
                 queue,
                 pipelines,
-                bind_group_layouts,
                 atlas_sampler,
                 atlas_texture_bind_groups: FxHashMap::default(),
                 globals_buffer,
@@ -1319,21 +1319,6 @@ impl WgpuRendererCore {
 
     fn resources(&self) -> &WgpuResources {
         &self.resources
-    }
-
-    fn rebuild_pipelines(
-        &mut self,
-        surface_format: wgpu::TextureFormat,
-        alpha_mode: wgpu::CompositeAlphaMode,
-    ) {
-        self.resources.pipelines = Self::create_pipelines(
-            &self.resources.device,
-            &self.resources.bind_group_layouts,
-            surface_format,
-            alpha_mode,
-            self.dual_source_blending,
-            self.uses_texture_instance_data,
-        );
     }
 
     fn resources_mut(&mut self) -> &mut WgpuResources {
@@ -1411,8 +1396,7 @@ impl WgpuRendererCore {
             path_curve_base: instance_bindings.path_tiles.curve_base,
             depth_scale,
             quad_count: scene.quads.len() as u32,
-            premultiplied_alpha: self.resources().pipelines.premultiplied_alpha as u32,
-            pad: 0,
+            pad: [0; 2],
         };
         self.resources().queue.write_buffer(
             &self.resources().globals_buffer,
@@ -1729,7 +1713,7 @@ impl WgpuRendererCore {
             .device
             .create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
-                layout: &resources.bind_group_layouts.texture,
+                layout: &resources.pipelines.layouts.texture,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
@@ -1947,7 +1931,7 @@ impl WgpuRendererCore {
             .device
             .create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
-                layout: &resources.bind_group_layouts.instances,
+                layout: &resources.pipelines.layouts.instances,
                 entries: &[wgpu::BindGroupEntry {
                     binding: 0,
                     resource: self.instance_binding_resource(&allocation),
@@ -1988,7 +1972,7 @@ impl WgpuRendererCore {
                 .device
                 .create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("path_tiles_bind_group"),
-                    layout: &resources.bind_group_layouts.path_tiles,
+                    layout: &resources.pipelines.layouts.path_tiles,
                     entries: &[wgpu::BindGroupEntry {
                         binding: 0,
                         resource: self.instance_binding_resource(&tiles),
@@ -1999,7 +1983,7 @@ impl WgpuRendererCore {
                 .device
                 .create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("path_tiles_bind_group"),
-                    layout: &resources.bind_group_layouts.path_tiles,
+                    layout: &resources.pipelines.layouts.path_tiles,
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
@@ -2181,17 +2165,13 @@ impl WgpuRenderer {
     /// different instance will cause a "Device does not exist" panic because
     /// the wgpu device is bound to its originating instance.
     #[cfg(not(target_family = "wasm"))]
-    pub fn replace_surface<W: HasWindowHandle>(
+    pub fn replace_surface<W: HasWindowHandle + HasDisplayHandle>(
         &mut self,
         window: &W,
         config: WgpuSurfaceConfig,
         instance: &wgpu::Instance,
     ) -> anyhow::Result<()> {
-        let window_handle = window
-            .window_handle()
-            .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
-
-        let surface = create_surface(instance, window_handle.as_raw())?;
+        let surface = create_surface(instance, window)?;
 
         let width = (config.size.width.0 as u32).max(1);
         let height = (config.size.height.0 as u32).max(1);
@@ -2201,7 +2181,6 @@ impl WgpuRenderer {
         } else {
             self.opaque_alpha_mode
         };
-        let alpha_mode_changed = alpha_mode != self.surface_config.alpha_mode;
 
         self.surface_config.width = width;
         self.surface_config.height = height;
@@ -2210,7 +2189,7 @@ impl WgpuRenderer {
             self.surface_config.present_mode = mode;
         }
 
-        let mut core = match std::mem::replace(&mut self.state, RendererState::Released) {
+        let core = match std::mem::replace(&mut self.state, RendererState::Released) {
             RendererState::Ready {
                 core,
                 surface: old_surface,
@@ -2223,9 +2202,6 @@ impl WgpuRenderer {
                 anyhow::bail!("Cannot replace the surface: GPU resources have been released")
             }
         };
-        if alpha_mode_changed {
-            core.rebuild_pipelines(self.surface_config.format, alpha_mode);
-        }
         surface.configure(&core.resources.device, &self.surface_config);
         self.state = RendererState::Ready { surface, core };
 
@@ -2269,10 +2245,6 @@ impl WgpuRenderer {
             .as_ref()
             .is_none_or(|ctx| ctx.device_lost());
 
-        let window_handle = window
-            .window_handle()
-            .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
-
         let config = WgpuSurfaceConfig {
             size: gpui::Size {
                 width: gpui::DevicePixels(self.surface_config.width as i32),
@@ -2295,20 +2267,14 @@ impl WgpuRenderer {
             // may need more time to come back (e.g. after suspend/resume).
             std::thread::sleep(std::time::Duration::from_millis(350));
 
-            let instance = WgpuContext::instance(Some(Box::new(window.clone())));
-            let surface = create_surface(&instance, window_handle.as_raw())?;
-            let new_context = WgpuContext::new_rejecting_software(
-                instance,
-                &surface,
-                &config,
-                self.compositor_gpu,
-            )?;
+            let (new_context, surface) =
+                GpuCandidates::load(self.compositor_gpu).select(window, &config, true)?;
             *gpu_context.borrow_mut() = Some(new_context);
             surface
         } else {
             let ctx_ref = gpu_context.borrow();
             let instance = &ctx_ref.as_ref().unwrap().instance;
-            create_surface(instance, window_handle.as_raw())?
+            create_surface(instance, window)?
         };
 
         let gpu_context = Rc::clone(gpu_context);
@@ -2379,12 +2345,7 @@ impl WgpuHeadlessRenderer {
         // here on, including any while this renderer builds its pipelines.
         let observed_error_generation = context.errors().current_generation();
         let atlas = Arc::new(WgpuAtlas::from_context(&context));
-        let core = WgpuRendererCore::new(
-            &context,
-            atlas,
-            target_format,
-            wgpu::CompositeAlphaMode::Opaque,
-        );
+        let core = WgpuRendererCore::new(&context, atlas, target_format);
 
         Ok(Self {
             context,
@@ -2601,22 +2562,6 @@ impl gpui::PlatformHeadlessRenderer for WgpuHeadlessRenderer {
 
 fn instance_range(range: Range<usize>) -> Range<u32> {
     range.start as u32..range.end as u32
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn create_surface(
-    instance: &wgpu::Instance,
-    raw_window_handle: raw_window_handle::RawWindowHandle,
-) -> anyhow::Result<wgpu::Surface<'static>> {
-    unsafe {
-        instance
-            .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
-                // Fall back to the display handle already provided via InstanceDescriptor::display.
-                raw_display_handle: None,
-                raw_window_handle,
-            })
-            .map_err(|e| anyhow::anyhow!("{e}"))
-    }
 }
 
 struct RenderingParameters {

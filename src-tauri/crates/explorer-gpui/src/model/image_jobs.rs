@@ -264,7 +264,8 @@ impl ImageJobs for Platform {
         }
         let events = Events(sink);
         let api_key = key.expose();
-        let started = async move {
+        // Through the plugin host: a job asks the provenance plugins first.
+        super::plugins::host(async move {
             match request {
                 ImageRequest::NanoBanana {
                     source,
@@ -305,11 +306,6 @@ impl ImageJobs for Platform {
                     .await
                 }
             }
-        };
-        Box::pin(async move {
-            crate::model::platform::spawn(started)
-                .await
-                .map_err(|e| e.to_string())
         })
     }
 
@@ -444,27 +440,19 @@ pub struct PlatformPackageJobs;
 
 impl PackageJobs for PlatformPackageJobs {
     fn snapshot(&self, label: String) -> Reply<Value> {
-        Box::pin(async move {
-            crate::model::platform::spawn(
-                explorer_platform::installed_plugins::plugin_jobs_snapshot(label),
-            )
-            .await
-            .map_err(|e| e.to_string())
-        })
+        super::plugins::host(explorer_platform::installed_plugins::plugin_jobs_snapshot(
+            label,
+        ))
     }
 
     fn control(&self, control: Control, job_key: String) -> Reply<()> {
         use explorer_platform::installed_plugins as ip;
         Box::pin(async move {
             let done = match control {
-                Control::Cancel => {
-                    crate::model::platform::spawn(ip::plugin_job_cancel(job_key)).await
-                }
-                Control::Dismiss => {
-                    crate::model::platform::spawn(ip::plugin_job_dismiss(job_key)).await
-                }
+                Control::Cancel => super::plugins::host(ip::plugin_job_cancel(job_key)).await,
+                Control::Dismiss => super::plugins::host(ip::plugin_job_dismiss(job_key)).await,
             };
-            done.map(|_| ()).map_err(|e| e.to_string())
+            done.map(|_| ())
         })
     }
 }

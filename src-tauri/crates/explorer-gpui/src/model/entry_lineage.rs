@@ -53,20 +53,20 @@ pub struct PlatformEntryLineage;
 
 impl EntryLineagePort for PlatformEntryLineage {
     fn providers(&self) -> Vec<EntryLineageProvider> {
-        futures::executor::block_on(
+        futures::executor::block_on(super::plugins::host(
             explorer_platform::installed_plugins::list_entry_lineage_providers(),
-        )
+        ))
         .unwrap_or_default()
     }
 
     fn query(&self, package_id: &str, directory: &str) -> Result<EntryLineage, String> {
-        let value =
-            futures::executor::block_on(explorer_platform::installed_plugins::query_entry_lineage(
+        let value = futures::executor::block_on(super::plugins::host(
+            explorer_platform::installed_plugins::query_entry_lineage(
                 "main".into(),
                 package_id.to_owned(),
                 directory.to_owned(),
-            ))
-            .map_err(|error| error.to_string())?;
+            ),
+        ))?;
         serde_json::from_value(value).map_err(|error| format!("Invalid entry lineage: {error}"))
     }
 }

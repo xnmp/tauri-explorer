@@ -14,14 +14,20 @@ use gpui::{
 use itertools::Itertools;
 use parking_lot::RwLock;
 use smallvec::SmallVec;
-use std::{borrow::Cow, ops::Range, sync::Arc};
+use std::{
+    borrow::Cow,
+    ops::Range,
+    sync::{Arc, LazyLock},
+};
 use swash::{
     scale::{Render, ScaleContext, Source, StrikeWith},
     zeno::{Format, Vector},
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-pub struct CosmicTextSystem(RwLock<CosmicTextSystemState>);
+type LoadState = Box<dyn FnOnce() -> RwLock<CosmicTextSystemState> + Send>;
+
+pub struct CosmicTextSystem(LazyLock<RwLock<CosmicTextSystemState>, LoadState>);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct FontKey {
@@ -128,39 +134,45 @@ impl CosmicTextSystem {
             .missing_glyphs(text, font_runs, missing_text_indices)
     }
 
+    /// Reads the system's fonts on a thread; the first use waits for them.
     pub fn new(system_font_fallback: &str) -> Self {
-        let font_system = FontSystem::new();
-
-        Self(RwLock::new(CosmicTextSystemState {
-            font_system,
-            scratch: ShapeBuffer::default(),
-            swash_scale_context: ScaleContext::new(),
-            pending_glyph_images: HashMap::default(),
-            loaded_fonts: Vec::new(),
-            loaded_font_ids_by_key: HashMap::default(),
-            font_ids_by_family_cache: HashMap::default(),
-            system_font_fallback: system_font_fallback.to_string(),
-            missing_glyph_sink: None,
-        }))
+        let fonts = std::thread::Builder::new()
+            .name("system-fonts".into())
+            .spawn(FontSystem::new);
+        Self::with_fonts(system_font_fallback, move || {
+            (fonts.ok())
+                .and_then(|thread| thread.join().ok())
+                .unwrap_or_else(FontSystem::new)
+        })
     }
 
     pub fn new_without_system_fonts(system_font_fallback: &str) -> Self {
-        let font_system = FontSystem::new_with_locale_and_db(
-            "en-US".to_string(),
-            cosmic_text::fontdb::Database::new(),
-        );
+        Self::with_fonts(system_font_fallback, || {
+            FontSystem::new_with_locale_and_db(
+                "en-US".to_string(),
+                cosmic_text::fontdb::Database::new(),
+            )
+        })
+    }
 
-        Self(RwLock::new(CosmicTextSystemState {
-            font_system,
-            scratch: ShapeBuffer::default(),
-            swash_scale_context: ScaleContext::new(),
-            pending_glyph_images: HashMap::default(),
-            loaded_fonts: Vec::new(),
-            loaded_font_ids_by_key: HashMap::default(),
-            font_ids_by_family_cache: HashMap::default(),
-            system_font_fallback: system_font_fallback.to_string(),
-            missing_glyph_sink: None,
-        }))
+    fn with_fonts(
+        system_font_fallback: &str,
+        fonts: impl FnOnce() -> FontSystem + Send + 'static,
+    ) -> Self {
+        let system_font_fallback = system_font_fallback.to_string();
+        Self(LazyLock::new(Box::new(move || {
+            RwLock::new(CosmicTextSystemState {
+                font_system: fonts(),
+                scratch: ShapeBuffer::default(),
+                swash_scale_context: ScaleContext::new(),
+                pending_glyph_images: HashMap::default(),
+                loaded_fonts: Vec::new(),
+                loaded_font_ids_by_key: HashMap::default(),
+                font_ids_by_family_cache: HashMap::default(),
+                system_font_fallback,
+                missing_glyph_sink: None,
+            })
+        })))
     }
 }
 

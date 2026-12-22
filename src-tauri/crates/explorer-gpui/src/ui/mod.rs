@@ -850,11 +850,7 @@ pub fn run(launch: Launch) {
             crate::model::crash::install_panic_hook(dir);
         }
         crate::model::platform::install();
-        if let Err(e) = explorer_platform::installed_plugins::initialize(std::sync::Arc::new(
-            crate::model::plugins::HostSink(events_tx),
-        )) {
-            log::warn!("plugin host did not start: {e}");
-        }
+        crate::model::plugins::start(crate::model::plugins::HostSink(events_tx));
         cx.on_app_quit(|_| async {
             explorer_platform::installed_plugins::shutdown();
         })

@@ -8,10 +8,12 @@
 use std::future::Future;
 use std::pin::Pin;
 #[cfg(any(test, feature = "test-support"))]
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
+use std::sync::{Arc, OnceLock};
 
 #[cfg(any(test, feature = "test-support"))]
 use crate::model::LockExt;
+use futures::future::{BoxFuture, FutureExt as _, Shared};
 use serde_json::Value;
 
 pub type Reply<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send>>;
@@ -60,23 +62,45 @@ pub trait Packages: Send + Sync {
     fn uninstall(&self, id: String) -> Reply<()>;
 }
 
-/// The shared lifecycle, on the platform runtime.
-pub struct Platform;
+/// The plugin host's start-up (`start`), once begun.
+static STARTUP: OnceLock<Shared<BoxFuture<'static, ()>>> = OnceLock::new();
 
-fn run<T: Send + 'static>(
+/// Starts the shared plugin host off the calling thread: profile ownership,
+/// the durable ledger and its recovery, package backends, the install queue
+/// (ADR 0033). [`host`] calls wait for it. `installed_plugins::shutdown`
+/// waits for a start under way and refuses a later one.
+pub fn start(sink: HostSink) {
+    let work = crate::model::platform::spawn_blocking(move || {
+        if let Err(e) = explorer_platform::installed_plugins::initialize(Arc::new(sink)) {
+            log::warn!("plugin host did not start: {e}");
+        }
+    });
+    let _ = STARTUP.set(work.boxed().shared());
+}
+
+/// Runs a plugin host call on the platform runtime, once the host has
+/// started: before, it would read packages whose recovery is still under way.
+pub fn host<T: Send + 'static>(
     work: impl Future<Output = Result<T, explorer_platform::error::AppError>> + Send + 'static,
 ) -> Reply<T> {
     Box::pin(async move {
+        if let Some(started) = STARTUP.get() {
+            started.clone().await;
+        }
         crate::model::platform::spawn(work)
             .await
             .map_err(|e| e.to_string())
     })
 }
 
+/// The shared lifecycle, on the platform runtime.
+pub struct Platform;
+
 impl Packages for Platform {
     fn list(&self) -> Reply<Vec<Package>> {
         Box::pin(async {
-            let value = run(explorer_platform::installed_plugins::list_installed_plugins()).await?;
+            let value =
+                host(explorer_platform::installed_plugins::list_installed_plugins()).await?;
             Ok(value
                 .as_array()
                 .map(|a| a.iter().filter_map(Package::from_value).collect())
@@ -86,17 +110,17 @@ impl Packages for Platform {
 
     fn install(&self, path: String) -> Reply<Package> {
         Box::pin(async move {
-            let value = run(explorer_platform::installed_plugins::install_plugin(path)).await?;
+            let value = host(explorer_platform::installed_plugins::install_plugin(path)).await?;
             Package::from_value(&value).ok_or_else(|| "The package was not readable".to_string())
         })
     }
 
     fn set_enabled(&self, id: String, enabled: bool) -> Reply<()> {
-        run(explorer_platform::installed_plugins::set_plugin_package_enabled(id, enabled))
+        host(explorer_platform::installed_plugins::set_plugin_package_enabled(id, enabled))
     }
 
     fn uninstall(&self, id: String) -> Reply<()> {
-        run(explorer_platform::installed_plugins::uninstall_plugin(id))
+        host(explorer_platform::installed_plugins::uninstall_plugin(id))
     }
 }
 

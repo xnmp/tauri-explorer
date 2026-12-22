@@ -83,8 +83,7 @@ struct GlobalParams {
     path_curve_base: u32,
     depth_scale: f32,
     quad_count: u32,
-    premultiplied_alpha: u32,
-    pad: u32,
+    pad: vec2<u32>,
 }
 
 struct GammaParams {
@@ -383,12 +382,11 @@ fn quad_sdf_impl(corner_center_to_point: vec2<f32>, corner_radius: f32) -> f32 {
     }
 }
 
-// Abstract away the final color transformation based on the
-// target alpha compositing mode.
+// explorer-gpui patch: every pipeline blends premultiplied colors, whatever the
+// surface's alpha mode; blending straight ones gives the same pixels.
 fn blend_color(color: vec4<f32>, alpha_factor: f32) -> vec4<f32> {
     let alpha = color.a * alpha_factor;
-    let multiplier = select(1.0, alpha, globals.premultiplied_alpha != 0u);
-    return vec4<f32>(color.rgb * multiplier, alpha);
+    return vec4<f32>(color.rgb * alpha, alpha);
 }
 
 

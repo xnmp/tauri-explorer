@@ -1,10 +1,14 @@
 mod backdrop_blur;
 mod cosmic_text_system;
+#[cfg(not(target_family = "wasm"))]
+mod gpu_candidates;
 mod wgpu_atlas;
 mod wgpu_context;
 mod wgpu_renderer;
 
 pub use cosmic_text_system::*;
+#[cfg(not(target_family = "wasm"))]
+pub use gpu_candidates::{CompositorGpuHint, WarmGpu};
 pub use wgpu;
 pub use wgpu_atlas::*;
 pub use wgpu_context::*;

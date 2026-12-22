@@ -66,7 +66,7 @@ use gpui::{
     RequestFrameOptions, ScrollDelta, Size, TouchPhase, WindowButtonLayout, WindowParams,
     WindowVisibility, point, px,
 };
-use gpui_wgpu::{CompositorGpuHint, GpuContext};
+use gpui_wgpu::{CompositorGpuHint, GpuContext, WarmGpu};
 
 /// Value for DeviceId parameters which selects all devices.
 pub(crate) const XINPUT_ALL_DEVICES: xinput::DeviceId = 0;
@@ -197,7 +197,8 @@ pub struct X11ClientState {
     pub(crate) pinch_scale: f32,
 
     pub(crate) gpu_context: GpuContext,
-    pub(crate) compositor_gpu: Option<CompositorGpuHint>,
+    /// Taken by the first window.
+    pub(crate) warm_gpu: Option<WarmGpu>,
 
     pub(crate) scale_factor: f32,
 
@@ -494,6 +495,8 @@ impl X11Connection {
 
         let screen = &xcb_connection.setup().roots[x_root_index];
         let compositor_gpu = detect_compositor_gpu(&xcb_connection, screen);
+        // No display: this connection is not shared with threads.
+        let warm_gpu = WarmGpu::start(None, move || compositor_gpu);
 
         let xcb_connection = Rc::new(xcb_connection);
 
@@ -525,7 +528,7 @@ impl X11Connection {
                 current_count: 0,
                 pinch_scale: 1.0,
                 gpu_context: Rc::new(RefCell::new(None)),
-                compositor_gpu,
+                warm_gpu,
                 scale_factor,
 
                 xkb_context,
@@ -1836,7 +1839,7 @@ impl X11Client {
         let atoms = state.atoms;
         let scale_factor = state.scale_factor;
         let appearance = state.common.borrow().appearance;
-        let compositor_gpu = state.compositor_gpu.take();
+        let warm_gpu = state.warm_gpu.take();
         let supports_xinput_gestures = state.supports_xinput_gestures;
         let is_bgr = state
             .resource_database
@@ -1847,7 +1850,7 @@ impl X11Client {
             X11ClientStatePtr(Rc::downgrade(&self.0)),
             state.common.borrow().foreground_executor.clone(),
             state.gpu_context.clone(),
-            compositor_gpu,
+            warm_gpu,
             params,
             &xcb_connection,
             client_side_decorations_supported,

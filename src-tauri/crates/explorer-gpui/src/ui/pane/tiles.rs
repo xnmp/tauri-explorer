@@ -381,11 +381,7 @@ impl PaneView {
             .cursor_pointer()
             .hover(|d| d.bg(tk.c(|t| t.hover)))
             .child(icon)
-            .children(self.edit_input.as_ref().map(|(field, _)| {
-                div()
-                    .w_full()
-                    .child(self.editor(field, super::EditPlacement::InFlow, cx))
-            }))
+            .child(div().w_full().child(self.editor_anchor(tk)))
             .children(error.map(|e| Self::create_error(e, tk)));
         div()
             .relative()
@@ -420,10 +416,7 @@ impl PaneView {
             if editing {
                 // The name's own block stays (the tile keeps its height); the
                 // box floats over it (A:181).
-                self.edit_input
-                    .as_ref()
-                    .map(|(field, _)| self.editor(field, super::EditPlacement::Tile, cx))
-                    .unwrap_or_else(|| div().into_any_element())
+                self.editor_anchor(tk)
             } else {
                 // `.name-tiles`: two lines at most, broken as the WebView breaks
                 // them (`domain::tile_label`: a word moves whole unless it is

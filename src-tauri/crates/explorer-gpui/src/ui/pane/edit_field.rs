@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 use crate::domain::word_boundary::{self, Outcome, WordEdit};
 use crate::ui::field::{Field, TextField};
+use crate::ui::theme::Tokens;
 
 pub(super) enum EditField {
     Line(Entity<InputState>),
@@ -128,6 +129,17 @@ impl EditField {
     pub fn set_line_pitch(&self, pitch: Pixels, cx: &mut App) {
         if let EditField::Wrap(e) = self {
             e.update(cx, |st, cx| st.set_line_pitch(Some(pitch), cx));
+        }
+    }
+
+    /// Wraps a new wrapping field's draft at `wrap` across before its first
+    /// layout, so [`Self::rows`] is right on the first frame.
+    pub fn prewrap(&self, text: Pixels, wrap: Pixels, cx: &mut App) {
+        if let EditField::Wrap(e) = self {
+            let font = font(crate::ui::theme::ui_font_family(cx));
+            e.update(cx, |st, cx| {
+                st.prewrap(font, text, wrap + px(WRAP_RESERVE), cx)
+            });
         }
     }
 
@@ -306,6 +318,13 @@ const WRAP_INSET: f32 = 4.0;
 /// How far short of its right edge the multi-line editor wraps
 /// (`gpui-base` `input::base::element::RIGHT_MARGIN`).
 const WRAP_RESERVE: f32 = 10.0;
+
+/// The create row's framed input's height as drawn ([`FieldLook::Framed`]):
+/// its line inside its padding and 1px border.
+pub(super) fn framed_height(tk: &Tokens) -> Pixels {
+    let look = Field::NewFolder.look();
+    tk.px(look.line) + tk.px(look.pad.0) * 2. + px(2.)
+}
 
 /// How the field is drawn.
 #[derive(Clone, Copy)]

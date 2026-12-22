@@ -2949,6 +2949,50 @@ fn scrolling_the_renaming_row_away_and_back_keeps_the_edit(cx: &mut TestAppConte
     }
 }
 
+/// A new entry's box keeps its draft and the keyboard while its row, the
+/// list's first, is scrolled out of the drawn window, in every view; back
+/// in view it fills its row again and Enter creates the entry.
+#[gpui_kit::test]
+fn scrolling_the_create_row_away_and_back_keeps_the_edit(cx: &mut TestAppContext) {
+    for (label, view, peek) in [
+        ("details", CommandId::ViewDetails, true),
+        ("list", CommandId::ViewList, true),
+        ("list-classic", CommandId::ViewList, false),
+        ("tiles", CommandId::ViewTiles, true),
+    ] {
+        let fx = fixture(cx, 800, (1100., 700.), |s| s.folder_peek = peek);
+        run(cx, &fx, view);
+        keys(cx, &fx, "ctrl-shift-n");
+        let p = pane(cx, &fx);
+        let opened = find(cx, &fx, "new-folder-input").expect("the box");
+        type_text(cx, &fx, "made");
+        for _ in 0..60 {
+            if entry(cx, &fx, &name(799)).is_some() {
+                break;
+            }
+            wheel_px(cx, &fx, 0., 3000.);
+        }
+        assert!(
+            find(cx, &fx, "create-row").is_none(),
+            "{label}: its row is not drawn"
+        );
+        assert!(editor_focused(cx, &fx, &p), "{label}: still editing");
+        type_text(cx, &fx, "-x");
+        for _ in 0..60 {
+            if find(cx, &fx, "create-row").is_some() {
+                break;
+            }
+            wheel_px(cx, &fx, 0., -3000.);
+        }
+        assert_eq!(draft(cx, &p).as_deref(), Some("made-x"), "{label}");
+        assert!(editor_focused(cx, &fx, &p), "{label}");
+        let back = find(cx, &fx, "new-folder-input").expect("the box");
+        assert_eq!(back, opened, "{label}: back in its place");
+        keys(cx, &fx, "enter");
+        assert!(fx.root.join("made-x").is_dir(), "{label}: created");
+    }
+}
+
 /// "switching view mode mid-rename resumes the same edit": the draft and
 /// the keyboard carry into List; Escape then cancels.
 #[gpui_kit::test]

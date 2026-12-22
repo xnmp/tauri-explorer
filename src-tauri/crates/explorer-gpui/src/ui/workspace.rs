@@ -2932,11 +2932,7 @@ impl WorkspaceView {
                     let seen = incoming.clone();
                     crate::ui::clip::Clipped {
                         child: el,
-                        mask: Default::default(),
-                        painted: Default::default(),
-                        shift: None,
-                        reveal: None,
-                        mask_of: Some(std::rc::Rc::new(move |b: Bounds<Pixels>| {
+                        clip: crate::ui::clip::Clip::Within(Box::new(move |b: Bounds<Pixels>| {
                             seen.set(Some(b));
                             let extent = if row { b.size.width } else { b.size.height };
                             let c = px(crate::domain::pane_reveal::covered(

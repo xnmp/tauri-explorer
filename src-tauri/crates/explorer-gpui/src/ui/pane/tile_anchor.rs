@@ -140,7 +140,7 @@ impl PaneView {
 
     /// Scrolls both Tiles layouts to `top` (design px), so whichever draws
     /// next shows it.
-    fn set_tiles_scroll_top(&self, top: f32) {
+    pub(super) fn set_tiles_scroll_top(&self, top: f32) {
         let offset = point(px(0.), px(-top.max(0.0) * self.zoom));
         self.peek.tiles_scroll.set_offset(offset);
         self.rows_scroll.0.borrow().base_handle.set_offset(offset);

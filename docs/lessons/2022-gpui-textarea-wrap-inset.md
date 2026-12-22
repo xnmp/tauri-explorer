@@ -35,11 +35,12 @@ The rules:
   around it shows nothing past its edge because the text only reaches that
   width once the box is at its widest (`ui/pane/edit_field.rs`
   `FieldLook::Wrapped`).
-- Place a deferred element from this frame's layout. Deferred draws are laid
-  out and prepainted after the whole tree's prepaint, so a cell the anchor
-  sets in its `on_prepaint` is current when the deferred child is placed:
-  apply it with `window.with_element_offset` in the child's own prepaint
-  (`edit_field::Clipped::shift`), never as a style value read at render.
+- Place a floating element from this frame's layout. A `canvas` drawn after
+  the list is prepainted after it, so the bounds the anchor sets in its
+  `on_prepaint` are current when the canvas lays the box out and places it
+  (`PaneView::editor_anchor`, `editor_layer`, `place_editor` in
+  `ui/pane.rs`), never a style value read at render. The same layer keeps
+  the box alive, clipped away, while its row is not drawn.
 - Derive sizes from the field's text where the frame is drawn, not from a
   value cached on its change event.
 - Test what the user sees on the keystroke's own frame. The test platform

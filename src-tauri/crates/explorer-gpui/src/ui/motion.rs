@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use crate::ui::clip::{Clip, Clipped};
 use gpui_kit::*;
 
 /// Runs `animate` once over `duration` on the WebView's entrance curve
@@ -105,20 +106,16 @@ pub fn reveal(
     how: Reveal,
 ) -> AnyElement {
     let (drop, outset) = (unit * MENU_DROP, unit * how.outset);
-    let clipped = crate::ui::clip::Clipped {
+    let clipped = Clipped {
         child: el.into_any_element(),
-        mask: Default::default(),
-        painted: Default::default(),
-        shift: None,
-        mask_of: None,
-        reveal: Some((0., drop, outset)),
+        clip: Clip::Reveal(0., drop, outset),
     };
     clipped
         .with_animation(
             key,
             Animation::new(how.duration).with_easing(how.easing),
             move |mut c, t| {
-                c.reveal = Some((t, drop, outset));
+                c.clip = Clip::Reveal(t, drop, outset);
                 c
             },
         )

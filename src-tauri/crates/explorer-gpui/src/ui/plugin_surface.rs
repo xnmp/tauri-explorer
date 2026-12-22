@@ -7,7 +7,7 @@
 //! applies live `"plugin:ui-update"` pushes, and emits host [`UiEffect`]s via
 //! [`DialogEvent::PluginEffects`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use explorer_platform::installed_plugins::ui_protocol::{
@@ -86,7 +86,17 @@ pub struct PluginSurfaceView {
     error: Option<String>,
     inputs: HashMap<String, InputEntry>,
     open_select: Option<String>,
+    /// The open searchable select's filter field.
+    find: Option<(Entity<InputState>, Subscription)>,
+    /// Image tiles by path; `None` while loading or when there is none.
+    thumbs: HashMap<String, Option<std::sync::Arc<RenderImage>>>,
     closed: bool,
+    /// Events not sent yet. One is in flight at a time, so the backend sees
+    /// them in order and each reply answers the newest event it covers.
+    outbox: VecDeque<UiEvent>,
+    sending: bool,
+    /// A job this surface asked for is awaiting acceptance.
+    starting_job: bool,
 }
 
 impl EventEmitter<DialogEvent> for PluginSurfaceView {}
@@ -143,7 +153,12 @@ impl PluginSurfaceView {
             error: None,
             inputs: HashMap::new(),
             open_select: None,
+            find: None,
+            thumbs: HashMap::new(),
             closed: false,
+            outbox: VecDeque::new(),
+            sending: false,
+            starting_job: false,
         };
         this.open_session(window, cx);
         this
@@ -185,7 +200,12 @@ impl PluginSurfaceView {
             error: None,
             inputs: HashMap::new(),
             open_select: None,
+            find: None,
+            thumbs: HashMap::new(),
             closed: false,
+            outbox: VecDeque::new(),
+            sending: false,
+            starting_job: false,
         };
         this.open_session(window, cx);
         this
@@ -273,6 +293,30 @@ impl PluginSurfaceView {
     }
 
     fn send_event(&mut self, event: UiEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let is_change = matches!(event, UiEvent::Change { .. });
+        if self.starting_job && !is_change {
+            return;
+        }
+        match (self.outbox.back_mut(), &event) {
+            // Only the latest text of a field being typed in matters.
+            (Some(UiEvent::Change { id: last, value }), UiEvent::Change { id, value: new })
+                if last == id =>
+            {
+                *value = new.clone();
+            }
+            _ => self.outbox.push_back(event),
+        }
+        self.send_next(window, cx);
+    }
+
+    fn send_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sending || self.closed {
+            return;
+        }
+        let Some(event) = self.outbox.pop_front() else {
+            return;
+        };
+        self.sending = true;
         let params = serde_json::to_value(UiEventRequest {
             session_id: self.session_id.clone(),
             event,
@@ -287,7 +331,43 @@ impl PluginSurfaceView {
         cx.spawn_in(window, async move |this, cx| {
             let reply = call.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                this.sending = false;
                 this.apply_rpc_reply(reply, window, cx);
+                this.send_next(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Starts a job through the host, which records it for the Jobs panel.
+    fn start_job(
+        &mut self,
+        kind: String,
+        request: Value,
+        then: Vec<UiEffect>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.starting_job {
+            return;
+        }
+        self.starting_job = true;
+        self.error = None;
+        let call = AppState::get(cx).packages.invoke(
+            self.origin.clone(),
+            self.package_id.clone(),
+            "jobs.start".into(),
+            json!({ "kind": kind, "request": request }),
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let reply = call.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.starting_job = false;
+                match reply {
+                    Ok(_) => this.run_effects(then, window, cx),
+                    Err(err) => this.error = Some(err),
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -309,11 +389,11 @@ impl PluginSurfaceView {
             return;
         }
         if let Some(view) = update.view {
-            self.sync_inputs(&view.body, window, cx);
+            self.sync_inputs(&view, window, cx);
             self.view = Some(view);
             self.error = None;
         }
-        self.emit_effects(update.effects, cx);
+        self.run_effects(update.effects, window, cx);
         cx.notify();
     }
 
@@ -328,11 +408,11 @@ impl PluginSurfaceView {
                 Ok(parsed) => match parsed.validate() {
                     Ok(()) => {
                         if let Some(view) = parsed.view {
-                            self.sync_inputs(&view.body, window, cx);
+                            self.sync_inputs(&view, window, cx);
                             self.view = Some(view);
                             self.error = None;
                         }
-                        self.emit_effects(parsed.effects, cx);
+                        self.run_effects(parsed.effects, window, cx);
                     }
                     Err(err) => {
                         self.error =
@@ -350,7 +430,20 @@ impl PluginSurfaceView {
         cx.notify();
     }
 
-    fn emit_effects(&mut self, effects: Vec<UiEffect>, cx: &mut Context<Self>) {
+    fn run_effects(&mut self, effects: Vec<UiEffect>, window: &mut Window, cx: &mut Context<Self>) {
+        let (jobs, effects): (Vec<_>, Vec<_>) = effects
+            .into_iter()
+            .partition(|e| matches!(e, UiEffect::StartJob { .. }));
+        for job in jobs {
+            if let UiEffect::StartJob {
+                job_kind,
+                request,
+                then,
+            } = job
+            {
+                self.start_job(job_kind, request, then, window, cx);
+            }
+        }
         if effects.is_empty() {
             return;
         }
@@ -364,12 +457,12 @@ impl PluginSurfaceView {
     }
 
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.open_select.take().is_some() {
+        if self.close_select() {
             cx.notify();
             return;
         }
         if let Some(view) = &self.view {
-            if !view.can_close || view.busy {
+            if !view.can_close || view.busy || self.starting_job {
                 return;
             }
             self.send_event(UiEvent::CloseRequest, window, cx);
@@ -380,9 +473,14 @@ impl PluginSurfaceView {
     }
 
     /// Synchronizes local `InputState` entities against the new `UiNode` tree.
-    fn sync_inputs(&mut self, root: &UiNode, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_inputs(&mut self, view: &UiView, window: &mut Window, cx: &mut Context<Self>) {
         let mut specs = Vec::new();
-        collect_inputs(root, &mut specs);
+        let mut images = Vec::new();
+        let leading = view.footer.iter().flat_map(|f| &f.leading);
+        for node in std::iter::once(&view.body).chain(leading) {
+            collect_inputs(node, &mut specs, &mut images);
+        }
+        self.sync_thumbs(images, window, cx);
         let live: HashSet<String> = specs.iter().map(|s| s.id.clone()).collect();
         self.inputs.retain(|id, _| live.contains(id));
 
@@ -395,7 +493,14 @@ impl PluginSurfaceView {
             if recreate {
                 self.inputs.remove(&spec.id);
             }
+            let newer_queued = self
+                .outbox
+                .iter()
+                .any(|e| matches!(e, UiEvent::Change { id, .. } if *id == spec.id));
             if let Some(entry) = self.inputs.get_mut(&spec.id) {
+                if newer_queued {
+                    continue;
+                }
                 if !spec.write_only && entry.last_server_value != spec.value {
                     let current = entry.state.value(cx);
                     if current != spec.value {
@@ -496,6 +601,12 @@ impl PluginSurfaceView {
                     );
                     (FieldState::Line(line), sub)
                 };
+                if spec.autofocus {
+                    match &state {
+                        FieldState::Line(e) => e.update(cx, |st, cx| st.focus(window, cx)),
+                        FieldState::Area(e) => e.update(cx, |st, cx| st.focus(window, cx)),
+                    }
+                }
                 self.inputs.insert(
                     spec.id,
                     InputEntry {
@@ -513,6 +624,114 @@ impl PluginSurfaceView {
                 );
             }
         }
+    }
+
+    fn sync_thumbs(&mut self, images: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.thumbs.retain(|path, image| {
+            let kept = images.contains(path);
+            if let Some(image) = image.take_if(|_| !kept) {
+                let _ = window.drop_image(image);
+            }
+            kept
+        });
+        for path in images {
+            if self.thumbs.contains_key(&path) {
+                continue;
+            }
+            self.thumbs.insert(path.clone(), None);
+            let size = crate::domain::thumbnails::TileSize {
+                display: TILE as u32,
+                generate: 256,
+                quality: 80,
+            };
+            let load = crate::model::thumbnails::load(path.clone(), size, Default::default());
+            cx.spawn(async move |this, cx| {
+                let Some(image) = load.await.and_then(crate::ui::thumbnails::render_image) else {
+                    return;
+                };
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(slot) = this.thumbs.get_mut(&path) {
+                        *slot = Some(image);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn close_select(&mut self) -> bool {
+        self.find = None;
+        self.open_select.take().is_some()
+    }
+
+    fn toggle_select(
+        &mut self,
+        id: &str,
+        searchable: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opening = self.open_select.as_deref() != Some(id);
+        self.close_select();
+        if opening {
+            self.open_select = Some(id.to_string());
+            if searchable {
+                let field = cx.new(|cx| InputState::new(window, cx).placeholder("Search\u{2026}"));
+                field.update(cx, |field, cx| field.focus(window, cx));
+                let sub = cx.subscribe_in(
+                    &field,
+                    window,
+                    |this, _, ev: &InputEvent, window, cx| match ev {
+                        InputEvent::Change => cx.notify(),
+                        InputEvent::PressEnter { .. } => this.pick_first(window, cx),
+                        _ => {}
+                    },
+                );
+                self.find = Some((field, sub));
+            }
+        }
+        cx.notify();
+    }
+
+    fn found(&self, option: &SelectOption, cx: &App) -> bool {
+        let Some((field, _)) = &self.find else {
+            return true;
+        };
+        let query = field.read(cx).value().trim().to_lowercase();
+        [Some(&option.label), option.group.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|text| text.to_lowercase().contains(&query))
+    }
+
+    /// Enter in the filter field chooses the first option still listed.
+    fn pick_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, options)) = self
+            .open_select
+            .as_deref()
+            .and_then(|id| find_select(&self.view.as_ref()?.body, id))
+        else {
+            return;
+        };
+        let Some(value) = options
+            .iter()
+            .find(|o| self.found(o, cx))
+            .map(|o| o.value.clone())
+        else {
+            return;
+        };
+        let id = id.to_string();
+        self.close_select();
+        self.send_event(
+            UiEvent::Change {
+                id,
+                value: Value::String(value),
+            },
+            window,
+            cx,
+        );
+        cx.notify();
     }
 
     fn render_tone_color(tone: Tone, tk: &Tokens) -> Hsla {
@@ -555,7 +774,9 @@ impl PluginSurfaceView {
     fn render_button(&self, btn: &ButtonNode, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let id = SharedString::from(format!("ps-btn-{}", btn.id));
         let action_id = btn.id.clone();
-        let enabled = !btn.disabled && !btn.busy;
+        let starting = self.starting_job && btn.variant == ButtonVariant::Primary;
+        let busy = btn.busy || starting;
+        let enabled = !btn.disabled && !busy;
         let kind = match btn.variant {
             ButtonVariant::Primary => button::Kind::Primary,
             ButtonVariant::Danger => button::Kind::Danger,
@@ -594,7 +815,7 @@ impl PluginSurfaceView {
                 .flex()
                 .items_center()
                 .gap(tk.px(6.))
-                .when(btn.busy, |d| {
+                .when(busy, |d| {
                     d.child(crate::ui::spinner::spinner(
                         SharedString::from(format!("ps-spin-{}", btn.id)),
                         crate::ui::spinner::Size::Mount,
@@ -692,6 +913,7 @@ impl PluginSurfaceView {
             UiNode::SplitPane {
                 left_width,
                 left,
+                left_footer,
                 right,
             } => {
                 let divider = tk.c(|t| t.divider.over(t.background));
@@ -711,7 +933,15 @@ impl PluginSurfaceView {
                             .bg(tk.c(|t| t.card_secondary.over(t.background)))
                             .border_r_1()
                             .border_color(divider)
-                            .child(self.render_node(left, tk, window, cx)),
+                            .flex()
+                            .flex_col()
+                            .gap(tk.px(10.))
+                            .child(self.render_node(left, tk, window, cx))
+                            .children(
+                                left_footer
+                                    .as_ref()
+                                    .map(|node| self.render_node(node, tk, window, cx)),
+                            ),
                     )
                     .child(
                         div()
@@ -906,6 +1136,22 @@ impl PluginSurfaceView {
                 submit_label,
                 secondary_action,
                 disabled,
+                multiline,
+                compact,
+                toolbar,
+                ..
+            } if *compact => {
+                self.render_compact_input(id, label, *multiline, toolbar, *disabled, tk, window, cx)
+            }
+            UiNode::TextInput {
+                id,
+                label,
+                help,
+                error,
+                write_only,
+                submit_label,
+                secondary_action,
+                disabled,
                 ..
             } => self.render_text_input(
                 id,
@@ -924,8 +1170,54 @@ impl PluginSurfaceView {
                 label,
                 value,
                 options,
+                disabled,
+                compact,
+                searchable,
+                action,
+                ..
+            } if *compact || *searchable || action.is_some() => {
+                let current = options.iter().find(|o| o.value == *value);
+                let trigger = Trigger {
+                    id,
+                    label,
+                    text: current.map_or(value.as_str(), |o| o.label.as_str()),
+                    look: if *compact { Look::Chip } else { Look::Field },
+                    disabled: *disabled,
+                };
+                self.render_picker(
+                    trigger,
+                    Some(value),
+                    options,
+                    *searchable,
+                    action.as_ref(),
+                    tk,
+                    window,
+                    cx,
+                )
+            }
+            UiNode::Menu {
+                id,
+                label,
+                options,
+                disabled,
+            } => {
+                let trigger = Trigger {
+                    id,
+                    label,
+                    text: label,
+                    look: Look::Button,
+                    disabled: *disabled,
+                };
+                self.render_picker(trigger, None, options, false, None, tk, window, cx)
+            }
+            UiNode::Select {
+                id,
+                label,
+                value,
+                options,
                 help,
                 disabled,
+                ..
             } => self.render_select(
                 id,
                 label,
@@ -1026,6 +1318,7 @@ impl PluginSurfaceView {
                 accept_extensions,
                 max_files,
                 disabled,
+                thumbnails,
             } => self.render_file_drop_zone(
                 id,
                 label,
@@ -1034,6 +1327,7 @@ impl PluginSurfaceView {
                 accept_extensions,
                 *max_files,
                 *disabled,
+                *thumbnails,
                 tk,
                 cx,
             ),
@@ -1339,6 +1633,323 @@ impl PluginSurfaceView {
             .into_any_element()
     }
 
+    /// A trigger with a list under it that can group, filter and end in an
+    /// action. `current` is `None` for a menu, whose choices are actions.
+    #[allow(clippy::too_many_arguments)]
+    fn render_picker(
+        &self,
+        trigger: Trigger,
+        current: Option<&str>,
+        options: &[SelectOption],
+        searchable: bool,
+        action: Option<&ButtonNode>,
+        tk: &Tokens,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Trigger {
+            id,
+            label,
+            text,
+            look,
+            disabled,
+        } = trigger;
+        let open = !disabled && self.open_select.as_deref() == Some(id);
+        let is_menu = current.is_none();
+        let hover = tk.c(|t| t.control_fill_secondary);
+        let toggle_id = id.to_string();
+        let text = text.to_string();
+        let button = div()
+            .id(SharedString::from(format!("ps-select-{id}")))
+            .test_support()
+            .flex()
+            .items_center()
+            .gap(tk.px(6.))
+            .h(tk.px(if look == Look::Chip { 30. } else { 34. }))
+            .px(tk.px(10.))
+            .rounded(tk.px(RADIUS_SM))
+            .border_1()
+            .border_color(if open {
+                tk.c(|t| t.accent)
+            } else {
+                tk.c(|t| t.control_stroke)
+            })
+            .bg(tk.c(|t| t.control_fill))
+            .text_size(tk.text_px(13.))
+            .text_color(tk.c(|t| t.text_primary))
+            .when(look != Look::Chip, |d| d.w_full())
+            .when(look == Look::Button, |d| d.justify_center())
+            .when(disabled, |d| d.opacity(0.5))
+            .when(!disabled, |d| {
+                d.cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.toggle_select(&toggle_id, searchable, window, cx)
+                    }))
+            })
+            .when(is_menu, |d| {
+                d.child(Icon::new(IconName::Plus).with_size(tk.px(14.)))
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .when(look == Look::Field, |d| d.flex_1())
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(text.clone().test_text(text)),
+            )
+            .when(!is_menu, |d| {
+                d.child(Icon::new(IconName::ChevronDown).with_size(tk.px(12.)))
+            });
+        let list = open.then(|| self.render_options(id, current, options, action, tk, window, cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap(tk.px(4.))
+            .when(look == Look::Chip, |d| d.flex_none())
+            .when(look != Look::Chip, |d| d.w_full())
+            .when(look == Look::Field, |d| {
+                d.child(
+                    div()
+                        .text_size(tk.text_px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(tk.c(|t| t.text_primary))
+                        .child(label.to_string().test_text(label.to_string())),
+                )
+            })
+            // The list hangs off the trigger alone, so the gap above does
+            // not move with it.
+            .child(div().flex().flex_col().child(button).children(list))
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_options(
+        &self,
+        id: &str,
+        current: Option<&str>,
+        options: &[SelectOption],
+        action: Option<&ButtonNode>,
+        tk: &Tokens,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let shown: Vec<&SelectOption> = options.iter().filter(|o| self.found(o, cx)).collect();
+        let muted = tk.c(|t| t.text_tertiary);
+        let row = |row_id: String| {
+            let hover = tk.c(|t| t.hover.over(t.background));
+            div()
+                .id(SharedString::from(row_id))
+                .test_support()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(tk.px(12.))
+                .px(tk.px(10.))
+                .py(tk.px(6.))
+                .rounded(tk.px(4.))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+        };
+        let heading = |text: &str| {
+            div()
+                .px(tk.px(10.))
+                .pt(tk.px(8.))
+                .pb(tk.px(2.))
+                .text_size(tk.text_px(11.))
+                .text_color(muted)
+                .child(text.to_string().test_text(text.to_string()))
+        };
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (i, o) in shown.iter().enumerate() {
+            if let Some(group) = o.group.as_deref() {
+                if i == 0 || shown[i - 1].group.as_deref() != Some(group) {
+                    rows.push(heading(group).into_any_element());
+                }
+            }
+            let selected = current == Some(o.value.as_str());
+            let is_menu = current.is_none();
+            let (field, value) = (id.to_string(), o.value.clone());
+            rows.push(
+                row(format!("ps-opt-{id}-{}", o.value))
+                    .when(selected, |d| {
+                        d.bg(tk.c(|t| t.selection().over(t.background)))
+                            .font_weight(FontWeight::MEDIUM)
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_select();
+                        let (id, value) = (field.clone(), Value::String(value.clone()));
+                        let event = if is_menu {
+                            UiEvent::Action { id, value }
+                        } else {
+                            UiEvent::Change { id, value }
+                        };
+                        this.send_event(event, window, cx);
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .whitespace_nowrap()
+                            .child(o.label.clone().test_text(o.label.clone())),
+                    )
+                    .children(o.note.clone().map(|note| {
+                        div()
+                            .flex_none()
+                            .text_size(tk.text_px(11.))
+                            .text_color(muted)
+                            .child(note.clone().test_text(note))
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if shown.is_empty() {
+            rows.push(heading("No matches").into_any_element());
+        }
+        let footer = action.map(|btn| {
+            let (action_id, label) = (btn.id.clone(), btn.label.clone());
+            div()
+                .flex_none()
+                .pt(tk.px(4.))
+                .mt(tk.px(4.))
+                .border_t_1()
+                .border_color(tk.c(|t| t.divider.over(t.background)))
+                .child(
+                    row(format!("ps-btn-{}", btn.id))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.close_select();
+                            this.send_event(
+                                UiEvent::Action {
+                                    id: action_id.clone(),
+                                    value: Value::Null,
+                                },
+                                window,
+                                cx,
+                            );
+                            cx.notify();
+                        }))
+                        .child(label.clone().test_text(label)),
+                )
+        });
+        let room = window.viewport_size().height - px(16.);
+        let open_id = id.to_string();
+        deferred(
+            anchored().snap_to_window_with_margin(px(8.)).child(
+                div()
+                    .id(SharedString::from(format!("ps-select-list-{id}")))
+                    .test_support()
+                    .occlude()
+                    .flex()
+                    .flex_col()
+                    .mt(tk.px(4.))
+                    .min_w(tk.px(if self.find.is_some() { 300. } else { 180. }))
+                    .max_h(tk.px(360.).min(room))
+                    .p(tk.px(4.))
+                    .rounded(tk.px(RADIUS_SM))
+                    .bg(tk.c(|t| t.background))
+                    .border_1()
+                    .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
+                    .shadow_lg()
+                    .text_size(tk.text_px(13.))
+                    .text_color(tk.c(|t| t.text_primary))
+                    .on_mouse_down_out(crate::ui::modal::outside_press(cx.listener(
+                        move |this, _, _, cx| {
+                            if this.open_select.as_deref() == Some(open_id.as_str()) {
+                                this.close_select();
+                                cx.notify();
+                            }
+                        },
+                    )))
+                    .children(self.find.as_ref().map(|(field, _)| {
+                        div().flex_none().pb(tk.px(4.)).child(
+                            TextField::new("ps-select-find", Field::PluginsSearch, field).w_full(),
+                        )
+                    }))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("ps-select-rows-{id}")))
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .children(rows),
+                    )
+                    .children(footer),
+            ),
+        )
+        .with_priority(1)
+        .into_any_element()
+    }
+
+    /// A field without a label row: one line has its label beside it, several
+    /// lines hold a toolbar in the same frame.
+    #[allow(clippy::too_many_arguments)]
+    fn render_compact_input(
+        &self,
+        id: &str,
+        label: &str,
+        multiline: bool,
+        toolbar: &[UiNode],
+        disabled: bool,
+        tk: &Tokens,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(entry) = self.inputs.get(id) else {
+            return div().into_any_element();
+        };
+        let input_id = SharedString::from(format!("ps-input-{id}"));
+        match &entry.state {
+            FieldState::Area(st) if multiline => div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .rounded(tk.px(8.))
+                .border_1()
+                .border_color(tk.c(|t| t.control_stroke))
+                .bg(tk.c(|t| t.control_fill))
+                .child(
+                    TextField::area(input_id, Field::Modal, st, 5)
+                        .disabled(disabled)
+                        .w_full()
+                        .border_color(transparent_black())
+                        .bg(transparent_black()),
+                )
+                .when(!toolbar.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(tk.px(6.))
+                            .px(tk.px(8.))
+                            .pb(tk.px(8.))
+                            .children(toolbar.iter().map(|n| self.render_node(n, tk, window, cx))),
+                    )
+                })
+                .into_any_element(),
+            FieldState::Line(st) => div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(tk.px(8.))
+                .child(
+                    div()
+                        .text_size(tk.text_px(12.))
+                        .text_color(tk.c(|t| t.text_secondary))
+                        .child(label.to_string().test_text(label.to_string())),
+                )
+                .child(
+                    TextField::new(input_id, Field::Settings, st)
+                        .disabled(disabled)
+                        .w(tk.px(180.)),
+                )
+                .into_any_element(),
+            FieldState::Area(_) => div().into_any_element(),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn render_number_input(
         &self,
@@ -1463,6 +2074,7 @@ impl PluginSurfaceView {
         accept: &[String],
         max_files: Option<usize>,
         disabled: bool,
+        thumbnails: bool,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1476,18 +2088,11 @@ impl PluginSurfaceView {
         let can_add = !disabled && max_files.is_none_or(|limit| paths.len() < limit);
         let multiple = max_files != Some(1);
         let pick_title = format!("Choose files for {label}");
-        div()
+        let zone = div()
             .id(SharedString::from(format!("ps-drop-{id}")))
             .test_support()
             .w_full()
             .flex()
-            .flex_col()
-            .gap(tk.px(6.))
-            .p(tk.px(10.))
-            .rounded(tk.px(RADIUS_SM))
-            .border_1()
-            .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-            .bg(tk.c(|t| t.card_secondary.over(t.background)))
             .when(!disabled, |d| {
                 d.on_drop::<ExternalPaths>(cx.listener(
                     move |this, dropped: &ExternalPaths, window, cx| {
@@ -1508,7 +2113,61 @@ impl PluginSurfaceView {
                         }
                     },
                 ))
-            })
+            });
+        if thumbnails {
+            let tiles = paths
+                .iter()
+                .enumerate()
+                .map(|(i, path)| self.render_tile(id, i, path, disabled, tk, cx))
+                .collect::<Vec<_>>();
+            let add = can_add.then(|| {
+                let (pick_id, title, extensions) = (pid.clone(), pick_title.clone(), extensions);
+                let hover = tk.c(|t| t.hover.over(t.background));
+                div()
+                    .id(SharedString::from(format!("ps-drop-pick-{id}")))
+                    .test_support()
+                    .flex_none()
+                    .size(tk.px(TILE))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(tk.px(6.))
+                    .rounded(tk.px(8.))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(tk.c(|t| t.text_tertiary))
+                    .text_size(tk.text_px(12.))
+                    .text_color(tk.c(|t| t.text_secondary))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.pick_files(
+                            &pick_id,
+                            title.clone(),
+                            multiple,
+                            extensions.clone(),
+                            window,
+                            cx,
+                        )
+                    }))
+                    .child(Icon::new(IconName::Plus).with_size(tk.px(16.)))
+                    .child(label.to_string().test_text(label.to_string()))
+            });
+            return zone
+                .flex_wrap()
+                .gap(tk.px(10.))
+                .children(tiles)
+                .children(add)
+                .into_any_element();
+        }
+        zone.flex_col()
+            .gap(tk.px(6.))
+            .p(tk.px(10.))
+            .rounded(tk.px(RADIUS_SM))
+            .border_1()
+            .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+            .bg(tk.c(|t| t.card_secondary.over(t.background)))
             .child(
                 div()
                     .w_full()
@@ -1536,35 +2195,14 @@ impl PluginSurfaceView {
                             .test_support()
                             .on_click(cx.listener(
                                 move |this, _, window, cx| {
-                                    let request = crate::domain::file_picker::PickerRequest {
-                                        title: title.clone(),
+                                    this.pick_files(
+                                        &pick_id,
+                                        title.clone(),
                                         multiple,
-                                        folder: this.context.directory.clone(),
-                                        extensions: pick_extensions.clone(),
-                                        ..Default::default()
-                                    };
-                                    let Ok((picked, _)) = crate::ui::open_file_picker(
-                                        request,
-                                        Some(window.bounds()),
+                                        pick_extensions.clone(),
+                                        window,
                                         cx,
-                                    ) else {
-                                        return;
-                                    };
-                                    let fid = pick_id.clone();
-                                    cx.spawn_in(window, async move |this, cx| {
-                                        if let Ok(Some(paths)) = picked.await {
-                                            if !paths.is_empty() {
-                                                let _ = this.update_in(cx, |this, window, cx| {
-                                                    this.send_event(
-                                                        UiEvent::DropFiles { id: fid, paths },
-                                                        window,
-                                                        cx,
-                                                    );
-                                                });
-                                            }
-                                        }
-                                    })
-                                    .detach();
+                                    )
                                 },
                             )),
                         )
@@ -1627,10 +2265,197 @@ impl PluginSurfaceView {
             .into_any_element()
     }
 
+    fn pick_files(
+        &mut self,
+        field: &str,
+        title: String,
+        multiple: bool,
+        extensions: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let request = crate::domain::file_picker::PickerRequest {
+            title,
+            multiple,
+            folder: self.context.directory.clone(),
+            extensions,
+            ..Default::default()
+        };
+        let Ok((picked, _)) = crate::ui::open_file_picker(request, Some(window.bounds()), cx)
+        else {
+            return;
+        };
+        let id = field.to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Some(paths)) = picked.await {
+                if !paths.is_empty() {
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.send_event(UiEvent::DropFiles { id, paths }, window, cx);
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// One image: its picture, or its name until (or unless) there is one.
+    fn render_tile(
+        &self,
+        id: &str,
+        index: usize,
+        path: &str,
+        disabled: bool,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        let name = crate::domain::wire::display(name).to_string();
+        let (field, wire) = (id.to_string(), path.to_string());
+        let picture = self.thumbs.get(path).cloned().flatten();
+        div()
+            .relative()
+            .flex_none()
+            .size(tk.px(TILE))
+            .rounded(tk.px(8.))
+            .overflow_hidden()
+            .bg(tk.c(|t| t.control_fill_secondary.over(t.background)))
+            .child(match picture {
+                Some(image) => img(image)
+                    .size_full()
+                    .rounded(tk.px(8.))
+                    .object_fit(ObjectFit::Cover)
+                    .into_any_element(),
+                None => div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p(tk.px(8.))
+                    .text_size(tk.text_px(11.))
+                    .text_color(tk.c(|t| t.text_secondary))
+                    .child(name.clone().test_text(name))
+                    .into_any_element(),
+            })
+            .when(!disabled, |d| {
+                d.child(
+                    div()
+                        .id(SharedString::from(format!("ps-drop-rm-{id}-{index}")))
+                        .test_support()
+                        .absolute()
+                        .top(tk.px(4.))
+                        .right(tk.px(4.))
+                        .size(tk.px(22.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(tk.c(|t| t.background))
+                        .text_color(tk.c(|t| t.text_primary))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.send_event(
+                                UiEvent::RemoveFile {
+                                    id: field.clone(),
+                                    path: wire.clone(),
+                                },
+                                window,
+                                cx,
+                            );
+                        }))
+                        .child(Icon::new(IconName::Close).with_size(tk.px(12.))),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Ctrl/Cmd+Enter presses the footer's enabled primary button.
+    fn submit_primary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.view.as_ref().and_then(|v| {
+            v.footer.as_ref()?.actions.iter().find_map(|b| {
+                (b.variant == ButtonVariant::Primary && !b.disabled && !b.busy)
+                    .then(|| b.id.clone())
+            })
+        });
+        if let Some(id) = id {
+            self.send_action(&id, Value::Null, window, cx);
+        }
+    }
+
+    /// A split pane that is a fixed-height dialog's whole body: each side
+    /// scrolls by itself between the header and the footer. `notices` head the
+    /// right side.
+    fn render_filling_split(
+        &self,
+        (left_width, left, left_footer, right): (f32, &UiNode, Option<&UiNode>, &UiNode),
+        notices: Vec<AnyElement>,
+        tk: &Tokens,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let divider = tk.c(|t| t.divider.over(t.background));
+        div()
+            .id("plugin-surface-body")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .child(
+                div()
+                    .w(tk.px(left_width))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(tk.px(10.))
+                    .p(tk.px(12.))
+                    .border_r_1()
+                    .border_color(divider)
+                    .child(
+                        div()
+                            .id("plugin-surface-left")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(self.render_node(left, tk, window, cx)),
+                    )
+                    .children(left_footer.map(|n| self.render_node(n, tk, window, cx))),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(
+                        div()
+                            .id("plugin-surface-right")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .p(tk.px(20.))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(tk.px(12.))
+                                    .children(notices)
+                                    .child(self.render_node(right, tk, window, cx)),
+                            ),
+                    )
+                    .child(crate::ui::scrollbar::vertical(
+                        "plugin-surface-vbar",
+                        &self.scroll,
+                        tk,
+                    )),
+            )
+            .into_any_element()
+    }
+
     fn render_footer(
         &self,
         footer: &FooterNode,
         tk: &Tokens,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let divider = tk.c(|t| t.divider.over(t.background));
@@ -1652,6 +2477,12 @@ impl PluginSurfaceView {
                     .flex()
                     .items_center()
                     .gap(tk.px(8.))
+                    .children(
+                        footer
+                            .leading
+                            .iter()
+                            .map(|n| self.render_node(n, tk, window, cx)),
+                    )
                     .when(footer.dirty, |d| {
                         d.child(div().size(tk.px(7.)).rounded_full().bg(tk.c(|t| t.accent)))
                     })
@@ -1675,6 +2506,25 @@ impl PluginSurfaceView {
     }
 }
 
+/// An image tile's side in design px.
+const TILE: f32 = 104.;
+
+/// How a [`PluginSurfaceView::render_picker`] trigger is drawn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Chip,
+    Field,
+    Button,
+}
+
+struct Trigger<'a> {
+    id: &'a str,
+    label: &'a str,
+    text: &'a str,
+    look: Look,
+    disabled: bool,
+}
+
 struct InputSpec {
     id: String,
     value: String,
@@ -1682,26 +2532,43 @@ struct InputSpec {
     masked: bool,
     write_only: bool,
     multiline: bool,
+    autofocus: bool,
 }
 
-fn collect_inputs(node: &UiNode, out: &mut Vec<InputSpec>) {
+/// The children of `node`, for walks over the tree.
+fn children(node: &UiNode) -> Vec<&UiNode> {
     match node {
         UiNode::Column { children, .. }
         | UiNode::Row { children, .. }
-        | UiNode::Card { children, .. } => {
-            for c in children {
-                collect_inputs(c, out);
-            }
-        }
-        UiNode::SplitPane { left, right, .. } => {
-            collect_inputs(left, out);
-            collect_inputs(right, out);
-        }
-        UiNode::Heading { trailing, .. } => {
-            for c in trailing {
-                collect_inputs(c, out);
-            }
-        }
+        | UiNode::Card { children, .. } => children.iter().collect(),
+        UiNode::SplitPane {
+            left,
+            left_footer,
+            right,
+            ..
+        } => [Some(left), left_footer.as_ref(), Some(right)]
+            .into_iter()
+            .flatten()
+            .map(|n| &**n)
+            .collect(),
+        UiNode::Heading { trailing, .. } => trailing.iter().collect(),
+        UiNode::TextInput { toolbar, .. } => toolbar.iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn find_select<'a>(node: &'a UiNode, id: &str) -> Option<(&'a str, &'a [SelectOption])> {
+    match node {
+        UiNode::Select {
+            id: own, options, ..
+        } if own == id => Some((own, options)),
+        _ => children(node).into_iter().find_map(|n| find_select(n, id)),
+    }
+}
+
+/// The text fields under `node`, and the files it shows as image tiles.
+fn collect_inputs(node: &UiNode, out: &mut Vec<InputSpec>, images: &mut Vec<String>) {
+    match node {
         UiNode::TextInput {
             id,
             value,
@@ -1709,18 +2576,26 @@ fn collect_inputs(node: &UiNode, out: &mut Vec<InputSpec>) {
             masked,
             write_only,
             multiline,
+            autofocus,
             ..
-        } => {
-            out.push(InputSpec {
-                id: id.clone(),
-                value: value.clone(),
-                placeholder: placeholder.clone(),
-                masked: *masked,
-                write_only: *write_only,
-                multiline: *multiline,
-            });
-        }
+        } => out.push(InputSpec {
+            id: id.clone(),
+            value: value.clone(),
+            placeholder: placeholder.clone(),
+            masked: *masked,
+            write_only: *write_only,
+            multiline: *multiline,
+            autofocus: *autofocus,
+        }),
+        UiNode::FileDropZone {
+            paths,
+            thumbnails: true,
+            ..
+        } => images.extend(paths.iter().cloned()),
         _ => {}
+    }
+    for child in children(node) {
+        collect_inputs(child, out, images);
     }
 }
 
@@ -1784,6 +2659,12 @@ impl Render for PluginSurfaceView {
                         )
                     }),
             )
+            .children(
+                self.view
+                    .iter()
+                    .flat_map(|v| &v.header_actions)
+                    .map(|b| self.render_button(b, &tk, cx)),
+            )
             .child(
                 close_button(
                     "plugin-surface-close",
@@ -1794,6 +2675,7 @@ impl Render for PluginSurfaceView {
                 .test_support(),
             );
 
+        let mut fills = false;
         let body_content: AnyElement = if self.loading && self.view.is_none() {
             div()
                 .py(tk.px(24.))
@@ -1813,7 +2695,7 @@ impl Render for PluginSurfaceView {
                 )
                 .into_any_element()
         } else if let Some(view) = self.view.clone() {
-            let banners: Vec<AnyElement> = view
+            let mut banners: Vec<AnyElement> = view
                 .banners
                 .iter()
                 .enumerate()
@@ -1831,15 +2713,37 @@ impl Render for PluginSurfaceView {
                     cx,
                 )
             });
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(tk.px(12.))
-                .children(err_banner)
-                .children(banners)
-                .child(self.render_node(&view.body, &tk, window, cx))
-                .into_any_element()
+            banners.splice(0..0, err_banner);
+            match &view.body {
+                UiNode::SplitPane {
+                    left_width,
+                    left,
+                    left_footer,
+                    right,
+                } if view.height.is_some() && !self.embedded => {
+                    fills = true;
+                    self.render_filling_split(
+                        (
+                            left_width.unwrap_or(220.),
+                            left,
+                            left_footer.as_deref(),
+                            right,
+                        ),
+                        banners,
+                        &tk,
+                        window,
+                        cx,
+                    )
+                }
+                body => div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(tk.px(12.))
+                    .children(banners)
+                    .child(self.render_node(body, &tk, window, cx))
+                    .into_any_element(),
+            }
         } else {
             let err = self
                 .error
@@ -1876,23 +2780,28 @@ impl Render for PluginSurfaceView {
             .view
             .as_ref()
             .and_then(|v| v.footer.as_ref())
-            .map(|f| self.render_footer(f, &tk, cx));
+            .map(|f| self.render_footer(f, &tk, window, cx));
 
         let gutter = crate::ui::scrollbar::shows(&self.scroll, true);
-        let body = div()
-            .id("plugin-surface-body")
-            .test_support()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .p(tk.px(20.))
-            .pr(tk.px(if gutter {
-                20. + tk.t.scrollbar().gutter
-            } else {
-                20.
-            }))
-            .child(body_content);
+        let body = if fills {
+            body_content
+        } else {
+            div()
+                .id("plugin-surface-body")
+                .test_support()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .p(tk.px(20.))
+                .pr(tk.px(if gutter {
+                    20. + tk.t.scrollbar().gutter
+                } else {
+                    20.
+                }))
+                .child(body_content)
+                .into_any_element()
+        };
 
         let _ = dialog_title;
         if self.embedded {
@@ -1921,49 +2830,18 @@ impl Render for PluginSurfaceView {
                 .children(footer_el)
                 .into_any_element();
         }
-        let win_handle = window.window_handle();
-        backdrop("plugin-surface-backdrop", cx, move |this, cx| {
-            if this.open_select.take().is_some() {
+        // Plugin dialogs hold typed work: a click outside only closes a list.
+        backdrop("plugin-surface-backdrop", cx, |this, cx| {
+            if this.close_select() {
                 cx.notify();
-                return;
             }
-            let can_close = this
-                .view
-                .as_ref()
-                .map(|v| v.can_close && !v.busy)
-                .unwrap_or(true);
-            if !can_close {
-                return;
-            }
-            if this.view.is_none() {
-                this.notify_closed(cx);
-                cx.emit(DialogEvent::Close);
-                return;
-            }
-            let params = serde_json::to_value(UiEventRequest {
-                session_id: this.session_id.clone(),
-                event: UiEvent::CloseRequest,
-            })
-            .unwrap_or(Value::Null);
-            let call = AppState::get(cx).packages.invoke(
-                this.origin.clone(),
-                this.package_id.clone(),
-                "ui.event".into(),
-                params,
-            );
-            cx.spawn(async move |this, cx| {
-                let reply = call.await;
-                let _ = cx.update_window(win_handle, |_, window, cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        this.apply_rpc_reply(reply, window, cx);
-                    });
-                });
-            })
-            .detach();
         })
         .child(
             card("plugin-surface", card_w, Card::Panel, &tk)
                 .max_h(tk.px(max_h))
+                .when_some(self.view.as_ref().and_then(|v| v.height), |d, h| {
+                    d.h(tk.px(h.min(max_h)))
+                })
                 .overflow_hidden()
                 .test_support()
                 .track_focus(&self.focus)
@@ -1972,6 +2850,9 @@ impl Render for PluginSurfaceView {
                     if e.keystroke.key == "escape" {
                         cx.stop_propagation();
                         this.request_close(window, cx);
+                    } else if e.keystroke.key == "enter" && e.keystroke.modifiers.secondary(cx) {
+                        cx.stop_propagation();
+                        this.submit_primary(window, cx);
                     }
                 }))
                 .child(header)
@@ -1983,11 +2864,13 @@ impl Render for PluginSurfaceView {
                         .flex()
                         .flex_col()
                         .child(body)
-                        .child(crate::ui::scrollbar::vertical(
-                            "plugin-surface-vbar",
-                            &self.scroll,
-                            &tk,
-                        )),
+                        .when(!fills, |d| {
+                            d.child(crate::ui::scrollbar::vertical(
+                                "plugin-surface-vbar",
+                                &self.scroll,
+                                &tk,
+                            ))
+                        }),
                 )
                 .children(footer_el),
         )

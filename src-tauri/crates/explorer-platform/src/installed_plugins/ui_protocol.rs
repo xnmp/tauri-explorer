@@ -11,8 +11,16 @@ use crate::error::AppError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Current host-rendered declarative UI protocol version.
-pub const UI_PROTOCOL_VERSION: u32 = 1;
+/// Current host-rendered declarative UI protocol version. Version 2 added
+/// fixed view heights, header actions, composer toolbars, compact fields,
+/// grouped and searchable selects, menus and thumbnail drop zones. Every
+/// addition is optional, so version 1 packages still run.
+pub const UI_PROTOCOL_VERSION: u32 = 2;
+
+/// Whether this host renders a package written for UI protocol `version`.
+pub fn supports_ui_protocol(version: u32) -> bool {
+    (1..=UI_PROTOCOL_VERSION).contains(&version)
+}
 
 /// Structural bounds enforced on every plugin-supplied UI tree so a buggy or
 /// hostile backend cannot exhaust host memory or stack depth.
@@ -576,11 +584,20 @@ pub struct ListItem {
 pub struct SelectOption {
     pub value: String,
     pub label: String,
+    /// Heading the option is listed under; options of one group are adjacent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Secondary text at the option's right.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FooterNode {
+    /// Fields drawn before the status text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leading: Vec<UiNode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     #[serde(default)]
@@ -601,6 +618,13 @@ pub struct UiView {
     pub subtitle: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<f32>,
+    /// A fixed card height: the body scrolls inside it, so the dialog keeps
+    /// its size whatever the body holds. `None` fits the body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f32>,
+    /// Quiet buttons beside the close button.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub header_actions: Vec<ButtonNode>,
     #[serde(default)]
     pub busy: bool,
     #[serde(default = "default_true")]
@@ -637,6 +661,9 @@ pub enum UiNode {
         #[serde(default, rename = "leftWidth")]
         left_width: Option<f32>,
         left: Box<UiNode>,
+        /// Kept at the left pane's bottom edge while the rest scrolls.
+        #[serde(default, rename = "leftFooter")]
+        left_footer: Option<Box<UiNode>>,
         right: Box<UiNode>,
     },
     Card {
@@ -707,6 +734,16 @@ pub enum UiNode {
         disabled: bool,
         #[serde(default)]
         multiline: bool,
+        /// One line: the label sits beside a short field. Several lines: the
+        /// label is not drawn.
+        #[serde(default)]
+        compact: bool,
+        /// Takes the keyboard when the dialog first shows this field.
+        #[serde(default)]
+        autofocus: bool,
+        /// Controls inside a multi-line field's frame, under the text.
+        #[serde(default)]
+        toolbar: Vec<UiNode>,
     },
     Select {
         id: String,
@@ -715,6 +752,24 @@ pub enum UiNode {
         options: Vec<SelectOption>,
         #[serde(default)]
         help: Option<String>,
+        #[serde(default)]
+        disabled: bool,
+        /// A chip as wide as its text, with no label drawn.
+        #[serde(default)]
+        compact: bool,
+        /// Offers a field that filters the options.
+        #[serde(default)]
+        searchable: bool,
+        /// A last row that sends an action instead of choosing an option.
+        #[serde(default)]
+        action: Option<ButtonNode>,
+    },
+    /// A button that lists options; choosing one sends `UiEvent::Action` with
+    /// this id and the option's value.
+    Menu {
+        id: String,
+        label: String,
+        options: Vec<SelectOption>,
         #[serde(default)]
         disabled: bool,
     },
@@ -753,6 +808,9 @@ pub enum UiNode {
         max_files: Option<usize>,
         #[serde(default)]
         disabled: bool,
+        /// Shows the files as image tiles.
+        #[serde(default)]
+        thumbnails: bool,
     },
 }
 
@@ -788,6 +846,16 @@ pub enum UiEffect {
         paths: Vec<String>,
     },
     RefreshJobs,
+    /// Start one of this package's jobs through the host, so the Jobs panel
+    /// owns it. The dialog keeps its state and takes no further action until
+    /// the backend accepts the job; `then` runs only once it has.
+    StartJob {
+        #[serde(rename = "jobKind")]
+        job_kind: String,
+        request: Value,
+        #[serde(default)]
+        then: Vec<UiEffect>,
+    },
 }
 
 // ---------------------------------------------------------------------------
@@ -945,6 +1013,20 @@ fn validate_effects(effects: &[UiEffect]) -> Result<(), AppError> {
                 check_text(path, "editor path")?;
                 check_id(tool_id, "image editor tool")?;
             }
+            UiEffect::StartJob {
+                job_kind,
+                request,
+                then,
+            } => {
+                check_id(job_kind, "job kind")?;
+                if !request.is_object() {
+                    return Err(invalid("A job request must be an object"));
+                }
+                if then.iter().any(|e| matches!(e, UiEffect::StartJob { .. })) {
+                    return Err(invalid("A job cannot start another job"));
+                }
+                validate_effects(then)?;
+            }
             UiEffect::RefreshDirectories { paths } => {
                 if paths.len() > 64 {
                     return Err(invalid("Too many directories to refresh"));
@@ -969,6 +1051,17 @@ impl UiView {
                 return Err(invalid("Invalid view width"));
             }
         }
+        if let Some(h) = self.height {
+            if !h.is_finite() || !(160.0..=1600.0).contains(&h) {
+                return Err(invalid("Invalid view height"));
+            }
+        }
+        if self.header_actions.len() > 4 {
+            return Err(invalid("Too many header actions"));
+        }
+        for btn in &self.header_actions {
+            validate_button(btn)?;
+        }
         if self.banners.len() > MAX_BANNERS {
             return Err(invalid("Too many banners"));
         }
@@ -987,6 +1080,9 @@ impl UiView {
             for btn in &footer.actions {
                 validate_button(btn)?;
             }
+            for node in &footer.leading {
+                validate_node(node, 1, &mut count)?;
+            }
         }
         Ok(())
     }
@@ -995,6 +1091,19 @@ impl UiView {
 fn validate_button(btn: &ButtonNode) -> Result<(), AppError> {
     check_id(&btn.id, "button")?;
     check_label(&btn.label, "button label")
+}
+
+fn validate_options(options: &[SelectOption]) -> Result<(), AppError> {
+    if options.len() > MAX_OPTIONS {
+        return Err(invalid("Select exceeds option limit"));
+    }
+    for opt in options {
+        check_label(&opt.label, "select option label")?;
+        for text in [&opt.group, &opt.note].into_iter().flatten() {
+            check_label(text, "select option detail")?;
+        }
+    }
+    Ok(())
 }
 
 fn validate_banner(banner: &BannerNode) -> Result<(), AppError> {
@@ -1022,8 +1131,16 @@ fn validate_node(node: &UiNode, depth: usize, count: &mut usize) -> Result<(), A
                 validate_node(child, depth + 1, count)?;
             }
         }
-        UiNode::SplitPane { left, right, .. } => {
+        UiNode::SplitPane {
+            left,
+            left_footer,
+            right,
+            ..
+        } => {
             validate_node(left, depth + 1, count)?;
+            if let Some(node) = left_footer {
+                validate_node(node, depth + 1, count)?;
+            }
             validate_node(right, depth + 1, count)?;
         }
         UiNode::Card {
@@ -1114,6 +1231,8 @@ fn validate_node(node: &UiNode, depth: usize, count: &mut usize) -> Result<(), A
             error,
             write_only,
             secondary_action,
+            multiline,
+            toolbar,
             ..
         } => {
             check_id(id, "text input")?;
@@ -1134,21 +1253,26 @@ fn validate_node(node: &UiNode, depth: usize, count: &mut usize) -> Result<(), A
             if let Some(btn) = secondary_action {
                 validate_button(btn)?;
             }
+            if !multiline && !toolbar.is_empty() {
+                return Err(invalid("Only a multi-line input has a toolbar"));
+            }
+            for node in toolbar {
+                validate_node(node, depth + 1, count)?;
+            }
         }
         UiNode::Select {
             id,
             label,
             options,
             help,
+            action,
             ..
         } => {
             check_id(id, "select")?;
             check_label(label, "select label")?;
-            if options.len() > MAX_OPTIONS {
-                return Err(invalid("Select exceeds option limit"));
-            }
-            for opt in options {
-                check_label(&opt.label, "select option label")?;
+            validate_options(options)?;
+            if let Some(btn) = action {
+                validate_button(btn)?;
             }
             if let Some(h) = help {
                 check_text(h, "help text")?;
@@ -1192,6 +1316,13 @@ fn validate_node(node: &UiNode, depth: usize, count: &mut usize) -> Result<(), A
             }
         }
         UiNode::Button(btn) => validate_button(btn)?,
+        UiNode::Menu {
+            id, label, options, ..
+        } => {
+            check_id(id, "menu")?;
+            check_label(label, "menu label")?;
+            validate_options(options)?;
+        }
         UiNode::FileDropZone {
             id,
             label,
@@ -1248,6 +1379,8 @@ mod tests {
             title: "Connections".into(),
             subtitle: None,
             width: Some(760.0),
+            height: None,
+            header_actions: vec![],
             busy: false,
             can_close: true,
             banners: vec![],
@@ -1264,6 +1397,9 @@ mod tests {
                 secondary_action: None,
                 disabled: false,
                 multiline: false,
+                compact: false,
+                autofocus: false,
+                toolbar: vec![],
             },
             footer: None,
         };
@@ -1283,6 +1419,8 @@ mod tests {
             title: "Deep".into(),
             subtitle: None,
             width: None,
+            height: None,
+            header_actions: vec![],
             busy: false,
             can_close: true,
             banners: vec![],
@@ -1391,5 +1529,40 @@ mod tests {
         reply.validate().unwrap();
         assert_eq!(reply.rows.len(), 2);
         assert_eq!(reply.actions.len(), 1);
+    }
+
+    #[test]
+    fn version_2_controls_parse_validate_and_reject_misuse() {
+        let view = |body: Value| -> Result<UiView, String> {
+            let view: UiView = serde_json::from_value(json!({
+                "title": "Edit image", "height": 520,
+                "headerActions": [{ "id": "history", "label": "History" }],
+                "body": body,
+                "footer": { "leading": [{ "kind": "textInput", "id": "name", "label": "Save as", "compact": true }] }
+            }))
+            .map_err(|e| e.to_string())?;
+            view.validate().map_err(|e| e.to_string())?;
+            Ok(view)
+        };
+        let model = json!({ "kind": "select", "id": "model", "label": "Model", "value": "a", "compact": true,
+            "searchable": true, "action": { "id": "manage", "label": "Manage" },
+            "options": [{ "value": "a", "label": "A", "group": "One", "note": "Default" }] });
+        view(
+            json!({ "kind": "textInput", "id": "prompt", "label": "Prompt", "multiline": true,
+            "compact": true, "toolbar": [model] }),
+        )
+        .unwrap();
+        view(json!({ "kind": "menu", "id": "add", "label": "Add", "options": [{ "value": "x", "label": "X" }] }))
+            .unwrap();
+        // Bounds reach nodes nested in the new places.
+        assert!(view(
+            json!({ "kind": "textInput", "id": "p", "label": "P", "multiline": true,
+            "toolbar": [{ "kind": "button", "id": "", "label": "x" }] })
+        )
+        .is_err());
+        assert!(view(json!({ "kind": "textInput", "id": "p", "label": "P", "toolbar": [{ "kind": "divider" }] })).is_err());
+        assert!(!supports_ui_protocol(0));
+        assert!(supports_ui_protocol(1) && supports_ui_protocol(UI_PROTOCOL_VERSION));
+        assert!(!supports_ui_protocol(UI_PROTOCOL_VERSION + 1));
     }
 }

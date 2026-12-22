@@ -209,7 +209,7 @@ impl Manifest {
         }
         if self.sdk_version >= 4 {
             if let Some(proto) = self.ui_protocol {
-                if proto != super::ui_protocol::UI_PROTOCOL_VERSION {
+                if !super::ui_protocol::supports_ui_protocol(proto) {
                     return Err(invalid("Incompatible plugin UI protocol version"));
                 }
             }

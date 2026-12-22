@@ -19,9 +19,11 @@
 //! preferences change ([`AvatarCache::forget`]). Failures are remembered
 //! for [`FAILURE_RETRY`] and at most [`MAX_ENTRIES`] of them are kept.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::hash::Hash;
 use std::time::{Duration, Instant};
+
+use indexmap::IndexMap;
 
 /// Resolved images kept, and lookups allowed to wait (`MAX_ENTRIES`).
 pub const MAX_ENTRIES: usize = 256;
@@ -59,12 +61,34 @@ impl AvatarKey {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum Slot<T> {
-    Queued,
-    Loading,
+/// Who waits for a lookup, and the draw of that viewer it was last
+/// requested in.
+type Waiters<V> = HashMap<V, u64>;
+
+#[derive(Debug)]
+enum Slot<T, V> {
+    Queued(Waiters<V>),
+    Loading(Waiters<V>),
     Ready(T),
     Failed(Instant),
+}
+
+impl<T, V> Slot<T, V> {
+    fn is_queued(&self) -> bool {
+        matches!(self, Slot::Queued(_))
+    }
+
+    fn is_loading(&self) -> bool {
+        matches!(self, Slot::Loading(_))
+    }
+
+    fn is_ready(&self) -> bool {
+        matches!(self, Slot::Ready(_))
+    }
+
+    fn is_failed(&self) -> bool {
+        matches!(self, Slot::Failed(_))
+    }
 }
 
 /// A finished lookup: the image evicted to stay within [`MAX_ENTRIES`] (its
@@ -77,17 +101,9 @@ pub struct Finished<T, V> {
 
 #[derive(Debug)]
 pub struct AvatarCache<T, V> {
-    slots: HashMap<AvatarKey, Slot<T>>,
-    /// Resolved keys, oldest first (the WebView's insertion-order eviction).
-    resolved: VecDeque<AvatarKey>,
-    /// Failed keys and when, oldest first.
-    failed: VecDeque<(AvatarKey, Instant)>,
-    /// Waiting lookups, newest last.
-    queue: VecDeque<AvatarKey>,
-    loading: usize,
-    /// Who waits for each queued or running key, and the draw of that
-    /// viewer it was last requested in.
-    waiters: HashMap<AvatarKey, HashMap<V, u64>>,
+    /// A key moves to the end when it is requested, resolves or fails, so
+    /// the keys in any one of those states stand oldest first.
+    slots: IndexMap<AvatarKey, Slot<T, V>>,
     /// Each viewer's current draw, and the app-wide draw it was.
     frames: HashMap<V, (u64, u64)>,
     /// Draws by any viewer.
@@ -97,12 +113,7 @@ pub struct AvatarCache<T, V> {
 impl<T, V> Default for AvatarCache<T, V> {
     fn default() -> Self {
         Self {
-            slots: HashMap::new(),
-            resolved: VecDeque::new(),
-            failed: VecDeque::new(),
-            queue: VecDeque::new(),
-            loading: 0,
-            waiters: HashMap::new(),
+            slots: IndexMap::new(),
             frames: HashMap::new(),
             drawn: 0,
         }
@@ -122,94 +133,75 @@ impl<T: Clone, V: Clone + Eq + Hash> AvatarCache<T, V> {
     /// and records `viewer` to redraw when it lands. `None` means "draw the
     /// initials fallback".
     pub fn request(&mut self, key: &AvatarKey, viewer: V, now: Instant) -> Option<T> {
-        self.expire_failures(now);
-        match self.slots.get(key) {
+        let frame = self.frames.get(&viewer).map_or(0, |f| f.0);
+        let expired = |at: Instant| now.saturating_duration_since(at) >= FAILURE_RETRY;
+        let mut waiters = match self.slots.get_mut(key) {
             Some(Slot::Ready(value)) => return Some(value.clone()),
-            Some(Slot::Failed(_)) => return None,
-            Some(Slot::Loading) => {}
-            Some(Slot::Queued) => {
-                if let Some(i) = self.queue.iter().position(|k| k == key) {
-                    let k = self.queue.remove(i).expect("queued");
-                    self.queue.push_back(k);
-                }
+            Some(Slot::Failed(at)) if !expired(*at) => return None,
+            Some(Slot::Loading(waiters)) => {
+                waiters.insert(viewer, frame);
+                return None;
             }
-            None => {
-                if self.queue.len() >= MAX_ENTRIES {
+            Some(Slot::Queued(waiters)) => std::mem::take(waiters),
+            Some(Slot::Failed(_)) | None => {
+                self.slots
+                    .retain(|_, slot| !matches!(slot, Slot::Failed(at) if expired(*at)));
+                if self.queued() >= MAX_ENTRIES {
                     self.prune();
-                }
-                if self.queue.len() >= MAX_ENTRIES {
                     // Still full of rows drawn just now: the oldest request
                     // gives way, so the row drawn last is never refused.
-                    if let Some(old) = self.queue.pop_front() {
-                        self.slots.remove(&old);
-                        self.waiters.remove(&old);
-                    }
+                    self.trim(Slot::is_queued, MAX_ENTRIES - 1);
                 }
-                self.slots.insert(key.clone(), Slot::Queued);
-                self.queue.push_back(key.clone());
+                Waiters::new()
             }
-        }
-        let frame = self.frames.get(&viewer).map_or(0, |f| f.0);
-        self.waiters
-            .entry(key.clone())
-            .or_default()
-            .insert(viewer, frame);
+        };
+        waiters.insert(viewer, frame);
+        self.put_last(key.clone(), Slot::Queued(waiters));
         None
     }
 
     /// The next lookups to start, newest request first, up to the limit,
     /// after dropping the waiting ones no viewer drew lately.
     pub fn start(&mut self) -> Vec<AvatarKey> {
-        if self.loading >= MAX_ACTIVE || self.queue.is_empty() {
+        let free = MAX_ACTIVE.saturating_sub(self.loading());
+        if free == 0 || self.queued() == 0 {
             return Vec::new();
         }
         self.prune();
-        let mut started = Vec::new();
-        while self.loading < MAX_ACTIVE {
-            let Some(key) = self.queue.pop_back() else {
-                break;
-            };
-            self.slots.insert(key.clone(), Slot::Loading);
-            self.loading += 1;
-            started.push(key);
-        }
-        started
+        let queued = self.slots.iter_mut().rev().filter(|(_, s)| s.is_queued());
+        queued
+            .take(free)
+            .map(|(key, slot)| {
+                if let Slot::Queued(waiters) = slot {
+                    *slot = Slot::Loading(std::mem::take(waiters));
+                }
+                key.clone()
+            })
+            .collect()
     }
 
     /// A lookup ended: keep its image, or remember the failure so the
     /// fallback stays without asking again on every frame.
     pub fn finish(&mut self, key: AvatarKey, value: Option<T>, now: Instant) -> Finished<T, V> {
-        let mut done = Finished {
-            evicted: Vec::new(),
-            waiters: Vec::new(),
-        };
-        if !matches!(self.slots.get(&key), Some(Slot::Loading)) {
-            return done;
-        }
-        self.loading -= 1;
-        done.waiters = self
-            .waiters
-            .remove(&key)
-            .map(|w| w.into_keys().collect())
-            .unwrap_or_default();
-        match value {
-            Some(value) => {
-                self.slots.insert(key.clone(), Slot::Ready(value));
-                self.resolved.push_back(key);
-                while self.resolved.len() > MAX_ENTRIES {
-                    let old = self.resolved.pop_front().expect("over capacity");
-                    if let Some(Slot::Ready(image)) = self.slots.remove(&old) {
-                        done.evicted.push(image);
-                    }
+        let waiters = match self.slots.get_mut(&key) {
+            Some(Slot::Loading(waiters)) => std::mem::take(waiters),
+            _ => {
+                return Finished {
+                    evicted: Vec::new(),
+                    waiters: Vec::new(),
                 }
             }
-            None => {
-                self.slots.insert(key.clone(), Slot::Failed(now));
-                self.failed.push_back((key, now));
-                self.expire_failures(now);
-            }
+        };
+        self.put_last(key, value.map_or(Slot::Failed(now), Slot::Ready));
+        self.trim(Slot::is_failed, MAX_ENTRIES);
+        let evicted = match self.trim(Slot::is_ready, MAX_ENTRIES) {
+            Some(Slot::Ready(image)) => vec![image],
+            _ => Vec::new(),
+        };
+        Finished {
+            evicted,
+            waiters: waiters.into_keys().collect(),
         }
-        done
     }
 
     /// `viewer` stopped drawing avatars (closed, or its preferences
@@ -218,10 +210,17 @@ impl<T: Clone, V: Clone + Eq + Hash> AvatarCache<T, V> {
     /// kept.
     pub fn forget(&mut self, viewer: &V) {
         self.frames.remove(viewer);
-        for waiters in self.waiters.values_mut() {
-            waiters.remove(viewer);
-        }
-        self.drop_unwanted();
+        self.slots.retain(|_, slot| match slot {
+            Slot::Queued(waiters) => {
+                waiters.remove(viewer);
+                !waiters.is_empty()
+            }
+            Slot::Loading(waiters) => {
+                waiters.remove(viewer);
+                true
+            }
+            Slot::Ready(_) | Slot::Failed(_) => true,
+        });
     }
 
     /// Drops waiting requests whose row was not drawn in its viewer's last
@@ -229,55 +228,47 @@ impl<T: Clone, V: Clone + Eq + Hash> AvatarCache<T, V> {
     /// viewers away for [`AWAY_FRAMES`] app-wide draws.
     fn prune(&mut self) {
         let (frames, drawn_now) = (&self.frames, self.drawn);
-        for (key, waiters) in self.waiters.iter_mut() {
-            if matches!(self.slots.get(key), Some(Slot::Queued)) {
-                waiters.retain(|viewer, drawn| {
-                    let (own, at) = frames.get(viewer).copied().unwrap_or_default();
-                    own.saturating_sub(*drawn) <= 1 && drawn_now.saturating_sub(at) <= AWAY_FRAMES
-                });
-            }
-        }
-        self.drop_unwanted();
-    }
-
-    fn drop_unwanted(&mut self) {
-        self.waiters.retain(|_, w| !w.is_empty());
-        let waiters = &self.waiters;
-        let slots = &mut self.slots;
-        self.queue.retain(|key| {
-            let wanted = waiters.contains_key(key);
-            if !wanted {
-                slots.remove(key);
-            }
-            wanted
+        self.slots.retain(|_, slot| {
+            let Slot::Queued(waiters) = slot else {
+                return true;
+            };
+            waiters.retain(|viewer, drawn| {
+                let (own, at) = frames.get(viewer).copied().unwrap_or_default();
+                own.saturating_sub(*drawn) <= 1 && drawn_now.saturating_sub(at) <= AWAY_FRAMES
+            });
+            !waiters.is_empty()
         });
     }
 
-    /// Forgets failures older than [`FAILURE_RETRY`], and the oldest past
-    /// [`MAX_ENTRIES`], so they are asked again when next drawn.
-    fn expire_failures(&mut self, now: Instant) {
-        while let Some((key, at)) = self.failed.front() {
-            let expired = now.saturating_duration_since(*at) >= FAILURE_RETRY;
-            if !expired && self.failed.len() <= MAX_ENTRIES {
-                break;
-            }
-            if matches!(self.slots.get(key), Some(Slot::Failed(t)) if t == at) {
-                self.slots.remove(key);
-            }
-            self.failed.pop_front();
+    fn put_last(&mut self, key: AvatarKey, slot: Slot<T, V>) {
+        self.slots.shift_remove(&key);
+        self.slots.insert(key, slot);
+    }
+
+    /// Drops the oldest key in a state that more than `limit` keys are in;
+    /// a state grows by one key at a time.
+    fn trim(&mut self, state: fn(&Slot<T, V>) -> bool, limit: usize) -> Option<Slot<T, V>> {
+        if self.count(state) <= limit {
+            return None;
         }
+        let oldest = self.slots.values().position(state)?;
+        self.slots.shift_remove_index(oldest).map(|(_, slot)| slot)
+    }
+
+    fn count(&self, state: fn(&Slot<T, V>) -> bool) -> usize {
+        self.slots.values().filter(|slot| state(slot)).count()
     }
 
     pub fn loading(&self) -> usize {
-        self.loading
+        self.count(Slot::is_loading)
     }
 
     pub fn queued(&self) -> usize {
-        self.queue.len()
+        self.count(Slot::is_queued)
     }
 
     pub fn resolved(&self) -> usize {
-        self.resolved.len()
+        self.count(Slot::is_ready)
     }
 
     /// Keys held in any state (tests: the cache stays bounded).

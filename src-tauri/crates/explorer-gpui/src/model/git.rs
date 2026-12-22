@@ -5,15 +5,18 @@
 //! `explorer_platform` git modules the Tauri shell also uses.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use explorer_platform::error::AppError;
 use explorer_platform::git_badge_status::get_git_status_sync;
 use explorer_platform::git_common::open_repo_at;
-use explorer_platform::git_scm;
+use explorer_platform::{git, git_actions, git_scm};
 
 use crate::domain::git::{
-    from_badge, rows_in_dir, CommitRequest, GitFileEntry, GitStatusCode, GitStatusSummary, Section,
+    from_badge, rows_in_dir, CommitRequest, DiffOp, GitFileEntry, GitStatusCode, GitStatusSummary,
+    OpAbort, Section,
 };
 
 /// Latest-wins request numbering: only the most recently issued ticket is
@@ -60,7 +63,7 @@ pub struct RepoScope {
 /// `\\wsl.localhost` folder is resolved by the distro's native git rather
 /// than a libgit2 walk over 9P (A:002).
 pub fn scope(dir: &str) -> Option<RepoScope> {
-    let found = explorer_platform::git::directory_scope(dir)?;
+    let found = git::directory_scope(dir)?;
     Some(RepoScope {
         root: found.repo_root,
         relative_dir: found.relative_directory,
@@ -290,8 +293,8 @@ impl PeekDir {
 
 /// Blocking: the working-tree status of the repository at `root`, through
 /// the platform's WSL-delegating entry (A:002), never libgit2 on a UNC mount.
-pub fn status_summary(root: &str) -> Result<GitStatusSummary, explorer_platform::error::AppError> {
-    explorer_platform::git::status_summary(root, &AtomicBool::new(false))
+pub fn status_summary(root: &str) -> Result<GitStatusSummary, AppError> {
+    git::status_summary(root, &AtomicBool::new(false))
 }
 
 /// The SCM panel's data for one folder.
@@ -302,24 +305,10 @@ pub struct ScmSnapshot {
     pub relative_dir: String,
 }
 
-/// Blocking: the repository status for the panel of a pane showing `dir`.
-pub fn load_scm(dir: &str) -> Result<ScmSnapshot, String> {
-    let Some(scope) = scope(dir) else {
-        return Ok(ScmSnapshot {
-            summary: git_scm::map_non_repo(),
-            relative_dir: String::new(),
-        });
-    };
-    let summary = status_summary(&scope.root).map_err(|e| e.to_string())?;
-    Ok(ScmSnapshot {
-        summary,
-        relative_dir: scope.relative_dir,
-    })
-}
-
-/// Blocking: [`load_scm`] through the scan it shares with the git graph's
-/// Uncommitted Changes row (A:203): a scan that started at or after `floor`.
-pub fn load_scm_shared(
+/// Blocking: the repository status for the panel of a pane showing `dir`,
+/// through the scan it shares with the git graph's Uncommitted Changes row
+/// (A:203): one that started at or after `floor`.
+pub fn load_scm(
     scans: &crate::model::status_scan::StatusScans,
     dir: &str,
     floor: std::time::Instant,
@@ -383,11 +372,6 @@ impl ScmState {
             self.active_diff = None;
         }
         self.tickets.issue()
-    }
-
-    /// The ticket the next [`Self::request`] issues is newer than this one.
-    pub fn last_ticket(&self) -> u64 {
-        self.tickets.next
     }
 
     pub fn apply(&mut self, ticket: u64, result: Result<ScmSnapshot, String>) -> bool {
@@ -493,17 +477,19 @@ impl ScmState {
             .iter()
             .filter(|s| self.expanded(**s))
             .flat_map(|&section| {
-                let rows: Vec<GitFileEntry> = self.rows(section).into_iter().cloned().collect();
+                let rows = self.rows(section);
                 let paths: Vec<String> = if tree {
                     crate::domain::git::scm_tree_rows(&rows, &collapsed, filtering)
                         .into_iter()
                         .filter_map(|r| match r {
-                            crate::domain::git::ScmTreeRow::File { entry, .. } => Some(entry.path),
+                            crate::domain::git::ScmTreeRow::File { index, .. } => {
+                                Some(rows[index].path.clone())
+                            }
                             crate::domain::git::ScmTreeRow::Folder { .. } => None,
                         })
                         .collect()
                 } else {
-                    rows.into_iter().map(|r| r.path).collect()
+                    rows.into_iter().map(|r| r.path.clone()).collect()
                 };
                 paths.into_iter().map(move |p| (section, p))
             })
@@ -667,97 +653,65 @@ pub fn unstage(root: &str, paths: &[String]) -> Result<(), String> {
 // Each runs on the platform runtime and resolves on any executor; the panel
 // awaits it through `ui::mutations::tracked`.
 
-fn platform<T: Send + 'static>(
-    work: impl std::future::Future<Output = Result<T, explorer_platform::error::AppError>>
-        + Send
-        + 'static,
-) -> impl std::future::Future<Output = Result<T, String>> + Send + 'static {
-    let job = crate::model::platform::spawn(work);
-    async move { job.await.map_err(|e| e.to_string()) }
+async fn platform<T: Send + 'static>(
+    work: impl Future<Output = Result<T, AppError>> + Send + 'static,
+) -> Result<T, String> {
+    crate::model::platform::spawn(work)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// `git_discard`: the shared safety rules (#1604-#1616) decide what may be
 /// reverted or removed.
-pub fn discard(
-    root: String,
-    paths: Vec<String>,
-) -> impl std::future::Future<Output = Result<(), String>> + Send + 'static {
-    platform(explorer_platform::git::git_discard(root, paths, None))
+pub async fn discard(root: String, paths: Vec<String>) -> Result<(), String> {
+    platform(git::git_discard(root, paths, None)).await
 }
 
 /// `git_apply_patch`: one hunk to the index or the working tree.
-pub fn apply_patch(
-    root: String,
-    patch: String,
-    op: crate::domain::git::DiffOp,
-) -> impl std::future::Future<Output = Result<(), String>> + Send + 'static {
-    use crate::domain::git::DiffOp;
+pub async fn apply_patch(root: String, patch: String, op: DiffOp) -> Result<(), String> {
     use explorer_platform::git::GitPatchAction;
     let action = match op {
         DiffOp::UnstageHunk | DiffOp::Unstage => GitPatchAction::Unstage,
         DiffOp::DiscardHunk | DiffOp::Discard => GitPatchAction::Discard,
         DiffOp::StageHunk | DiffOp::Stage => GitPatchAction::Stage,
     };
-    platform(explorer_platform::git::git_apply_patch(root, patch, action))
+    platform(git::git_apply_patch(root, patch, action)).await
 }
 
 /// `git_init` at `dir`; the new (or existing) repository root.
-pub fn init(
-    dir: String,
-) -> impl std::future::Future<Output = Result<String, String>> + Send + 'static {
-    platform(explorer_platform::git::git_init(dir))
+pub async fn init(dir: String) -> Result<String, String> {
+    platform(git::git_init(dir)).await
 }
 
 /// `git_add_to_gitignore`: the anchored, escaped, idempotent entry (#1591);
 /// the path as added, for the toast.
-pub fn ignore(
-    root: String,
-    entry: String,
-) -> impl std::future::Future<Output = Result<String, String>> + Send + 'static {
-    platform(explorer_platform::git::git_add_to_gitignore(root, entry))
+pub async fn ignore(root: String, entry: String) -> Result<String, String> {
+    platform(git::git_add_to_gitignore(root, entry)).await
 }
 
 /// `git_archive_untracked`: into `.archive/<same path>`, which is ignored.
-pub fn archive(
-    root: String,
-    paths: Vec<String>,
-) -> impl std::future::Future<Output = Result<(), String>> + Send + 'static {
-    platform(explorer_platform::git::git_archive_untracked(root, paths))
+pub async fn archive(root: String, paths: Vec<String>) -> Result<(), String> {
+    platform(git::git_archive_untracked(root, paths)).await
 }
 
 /// `git_trash_untracked`: to the OS trash.
-pub fn trash(
-    root: String,
-    paths: Vec<String>,
-) -> impl std::future::Future<Output = Result<(), String>> + Send + 'static {
-    platform(explorer_platform::git::git_trash_untracked(root, paths))
+pub async fn trash(root: String, paths: Vec<String>) -> Result<(), String> {
+    platform(git::git_trash_untracked(root, paths)).await
 }
 
 /// The banner's Abort for the operation in progress.
-pub fn abort(
-    root: String,
-    op: crate::domain::git::OpAbort,
-) -> impl std::future::Future<Output = Result<(), String>> + Send + 'static {
-    use crate::domain::git::OpAbort;
-    use explorer_platform::git_actions as a;
-    let job: std::pin::Pin<
-        Box<
-            dyn std::future::Future<Output = Result<(), explorer_platform::error::AppError>> + Send,
-        >,
-    > = match op {
-        OpAbort::Merge => Box::pin(a::git_merge_abort(root)),
-        OpAbort::Rebase => Box::pin(a::git_rebase_abort(root)),
-        OpAbort::CherryPick => Box::pin(a::git_cherry_pick_abort(root)),
-        OpAbort::Revert => Box::pin(a::git_revert_abort(root)),
-    };
-    platform(job)
+pub async fn abort(root: String, op: OpAbort) -> Result<(), String> {
+    match op {
+        OpAbort::Merge => platform(git_actions::git_merge_abort(root)).await,
+        OpAbort::Rebase => platform(git_actions::git_rebase_abort(root)).await,
+        OpAbort::CherryPick => platform(git_actions::git_cherry_pick_abort(root)).await,
+        OpAbort::Revert => platform(git_actions::git_revert_abort(root)).await,
+    }
 }
 
 /// The banner's Continue for a rebase whose conflicts are resolved.
-pub fn rebase_continue(
-    root: String,
-) -> impl std::future::Future<Output = Result<(), String>> + Send + 'static {
-    platform(explorer_platform::git_actions::git_rebase_continue(root))
+pub async fn rebase_continue(root: String) -> Result<(), String> {
+    platform(git_actions::git_rebase_continue(root)).await
 }
 
 /// Blocking: commit (or amend) the index.
@@ -922,6 +876,12 @@ mod tests {
     use std::fs;
     use std::path::Path;
     use std::process::Command;
+
+    /// The panel's data for `dir`, from a scan of its own.
+    fn load_scm(dir: &str) -> Result<ScmSnapshot, String> {
+        let scans = crate::model::status_scan::StatusScans::default();
+        super::load_scm(&scans, dir, std::time::Instant::now())
+    }
 
     fn git(dir: &Path, args: &[&str]) -> String {
         let out = Command::new("git")

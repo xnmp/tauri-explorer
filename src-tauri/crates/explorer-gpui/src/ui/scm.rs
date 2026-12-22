@@ -31,6 +31,7 @@ use crate::domain::row_window::Rows;
 use crate::domain::theme::Rgba;
 use crate::domain::wire;
 use crate::model::git::{self as model, DiffTarget, ScmState};
+use crate::model::platform::spawn_blocking;
 use crate::ui::app_state::AppState;
 use crate::ui::field::{prompt_placeholder, Prompt};
 use crate::ui::frac_rows;
@@ -39,10 +40,10 @@ use crate::ui::pane::{FocusRing, ToastKind};
 use crate::ui::theme::{hsla, Tokens};
 use crate::ui::tooltip::TooltipExt as _;
 
-/// `.commit-message { min-height: 52px; resize: vertical }`.
 /// The history button's glyph (`ScmSection.svelte`'s `history`: a clock).
 pub const HISTORY_ICON: IconName = IconName::Clock;
 
+/// `.commit-message { min-height: 52px; resize: vertical }`.
 pub const MESSAGE_MIN_HEIGHT: f32 = 52.0;
 /// `.commit-message { font-size: 13px }`.
 const MESSAGE_TEXT: f32 = 13.0;
@@ -65,7 +66,7 @@ enum ScmLine {
         expanded: bool,
     },
     Flat(Section, Rc<[git::GitFileEntry]>, usize),
-    Tree(Section, git::ScmTreeRow),
+    Tree(Section, Rc<[git::GitFileEntry]>, git::ScmTreeRow),
 }
 
 impl ScmLine {
@@ -75,18 +76,21 @@ impl ScmLine {
         match self {
             ScmLine::Header { section, .. } => header_id(*section),
             ScmLine::Flat(section, entries, i) => row_id(*section, &entries[*i].path),
-            ScmLine::Tree(section, git::ScmTreeRow::Folder { dir, .. }) => folder_id(*section, dir),
-            ScmLine::Tree(section, git::ScmTreeRow::File { entry, .. }) => {
-                row_id(*section, &entry.path)
-            }
+            ScmLine::Tree(section, entries, row) => match row {
+                git::ScmTreeRow::Folder { dir, .. } => folder_id(*section, dir),
+                git::ScmTreeRow::File { index, .. } => row_id(*section, &entries[*index].path),
+            },
         }
     }
 
     /// Its tree depth: rows of the flat list and headers sit at 0.
     fn depth(&self) -> usize {
         match self {
-            ScmLine::Tree(_, git::ScmTreeRow::Folder { depth, .. })
-            | ScmLine::Tree(_, git::ScmTreeRow::File { depth, .. }) => *depth,
+            ScmLine::Tree(
+                _,
+                _,
+                git::ScmTreeRow::Folder { depth, .. } | git::ScmTreeRow::File { depth, .. },
+            ) => *depth,
             _ => 0,
         }
     }
@@ -135,7 +139,7 @@ pub struct ScmPanel {
     _filter_sub: Subscription,
     load_task: Option<Task<()>>,
     /// The commit in flight: another Enter meanwhile does nothing (`97e3383cc`).
-    commit_task: Option<Task<()>>,
+    committing: bool,
     /// Held by the running mutation; the next one waits for it.
     ops: Rc<futures::lock::Mutex<()>>,
     scroll: ScrollHandle,
@@ -169,13 +173,13 @@ impl ScmPanel {
                 .submit_on_enter(true)
                 .placeholder("Message (Enter to commit, Ctrl+Enter to amend)")
         });
-        let sub = cx.subscribe_in(&message, window, |this, _, ev: &InputEvent, window, cx| {
+        let sub = cx.subscribe_in(&message, window, |this, _, ev: &InputEvent, _, cx| {
             match ev {
                 // Shift+Enter is a newline; Ctrl+Enter amends.
                 InputEvent::PressEnter {
                     secondary,
                     shift: false,
-                } => this.commit(*secondary, window, cx),
+                } => this.commit(*secondary, cx),
                 InputEvent::Change => cx.notify(),
                 _ => {}
             }
@@ -196,7 +200,7 @@ impl ScmPanel {
             filter,
             _filter_sub: filter_sub,
             load_task: None,
-            commit_task: None,
+            committing: false,
             ops: Rc::default(),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -336,7 +340,7 @@ impl ScmPanel {
         let state = AppState::get(cx);
         let scans = state.status_scans.clone();
         let job = state.blocking.spawn(cx.background_executor(), move || {
-            model::load_scm_shared(&scans, &dir, floor)
+            model::load_scm(&scans, &dir, floor)
         });
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = job.await;
@@ -458,62 +462,40 @@ impl ScmPanel {
         if paths.is_empty() {
             return;
         }
-        let fail = |label: &'static str| {
-            move |this: &mut Self, r: Result<(), String>, _: u64, cx: &mut Context<Self>| {
-                if let Err(e) = r {
-                    this.toast(ToastKind::Error, format!("{label} failed: {e}"), cx);
-                }
-            }
-        };
         match action {
             RowAction::Stage => self.mutate(
                 root,
-                move |root| model_blocking(move || model::stage(&root, &paths)),
-                fail("Stage"),
+                move |root| change_index(model::stage, root, paths),
+                report("Stage", |()| None),
                 cx,
             ),
             RowAction::Unstage => self.mutate(
                 root,
-                move |root| model_blocking(move || model::unstage(&root, &paths)),
-                fail("Unstage"),
+                move |root| change_index(model::unstage, root, paths),
+                report("Unstage", |()| None),
                 cx,
             ),
             RowAction::Discard => {
                 self.request_discard(root, paths, section == Section::Untracked, window, cx)
             }
             RowAction::Archive => {
-                let n = paths.len();
+                let done = format!("Archived {} to .archive", item_count(paths.len()));
                 self.mutate(
                     root,
                     move |root| model::archive(root, paths),
-                    move |this, r, _, cx| match r {
-                        Ok(()) => this.toast(
-                            ToastKind::Success,
-                            format!("Archived {} to .archive", item_count(n)),
-                            cx,
-                        ),
-                        Err(e) => this.toast(ToastKind::Error, format!("Archive failed: {e}"), cx),
-                    },
+                    report("Archive", |()| Some(done)),
                     cx,
                 )
             }
             RowAction::Trash => {
-                let n = paths.len();
+                let done = trash_text(&format!("Moved {} to Trash", item_count(paths.len())));
                 self.mutate(
                     root,
-                    move |root| model::trash(root, paths),
-                    move |this, r, _, cx| match r {
-                        Ok(()) => this.toast(
-                            ToastKind::Success,
-                            trash_text(&format!("Moved {} to Trash", item_count(n))),
-                            cx,
-                        ),
-                        Err(e) => this.toast(
-                            ToastKind::Error,
-                            trash_text(&format!("Move to Trash failed: {e}")),
-                            cx,
-                        ),
+                    move |root| async move {
+                        let moved = model::trash(root, paths).await;
+                        moved.map_err(|e| trash_text(&e))
                     },
+                    report(trash_text("Move to Trash"), |()| Some(done)),
                     cx,
                 )
             }
@@ -522,14 +504,9 @@ impl ScmPanel {
                 self.mutate(
                     root,
                     move |root| model::ignore(root, entry),
-                    move |this, r, _, cx| match r {
-                        Ok(shown) => this.toast(
-                            ToastKind::Success,
-                            format!("Added {shown} to .gitignore"),
-                            cx,
-                        ),
-                        Err(e) => this.toast(ToastKind::Error, format!("Ignore failed: {e}"), cx),
-                    },
+                    report("Ignore", |shown| {
+                        Some(format!("Added {shown} to .gitignore"))
+                    }),
                     cx,
                 )
             }
@@ -688,48 +665,31 @@ impl ScmPanel {
         cx: &mut Context<Self>,
     ) {
         let DiffTarget { root, path, .. } = target;
-        let done = {
-            let path = path.clone();
-            move |this: &mut Self, r: Result<(), String>, ticket: u64, cx: &mut Context<Self>| {
-                match r {
-                    Ok(()) => this.follow = Some(Follow { ticket, op, path }),
-                    Err(e) => {
-                        this.toast(ToastKind::Error, format!("{} failed: {e}", op.label()), cx)
-                    }
+        let paths = vec![path.clone()];
+        self.mutate(
+            root,
+            move |root| async move {
+                match (op, patch) {
+                    (DiffOp::Stage, _) => change_index(model::stage, root, paths).await,
+                    (DiffOp::Unstage, _) => change_index(model::unstage, root, paths).await,
+                    (DiffOp::Discard, _) => model::discard(root, paths).await,
+                    (_, Some(patch)) => model::apply_patch(root, patch, op).await,
+                    (_, None) => Ok(()),
                 }
-            }
-        };
-        let paths = vec![path];
-        match (op, patch) {
-            (DiffOp::Stage, _) => self.mutate(
-                root,
-                move |root| model_blocking(move || model::stage(&root, &paths)),
-                done,
-                cx,
-            ),
-            (DiffOp::Unstage, _) => self.mutate(
-                root,
-                move |root| model_blocking(move || model::unstage(&root, &paths)),
-                done,
-                cx,
-            ),
-            (DiffOp::Discard, _) => {
-                self.mutate(root, move |root| model::discard(root, paths), done, cx)
-            }
-            (_, Some(patch)) => self.mutate(
-                root,
-                move |root| model::apply_patch(root, patch, op),
-                done,
-                cx,
-            ),
-            (_, None) => {}
-        }
+            },
+            move |this, r, ticket, cx| match r {
+                Ok(()) => this.follow = Some(Follow { ticket, op, path }),
+                Err(e) => this.toast(ToastKind::Error, format!("{} failed: {e}", op.label()), cx),
+            },
+            cx,
+        );
     }
 
     /// Runs a repository operation in `root` (the repository the user acted
     /// in, captured when they did) on the platform runtime after any
     /// earlier one, then reloads; `done` gets its result and the reload's
-    /// ticket.
+    /// ticket. Closing the panel stops neither a running operation nor one
+    /// waiting its turn.
     fn mutate<T: 'static, F>(
         &mut self,
         root: String,
@@ -772,24 +732,13 @@ impl ScmPanel {
         if dir.is_empty() {
             return;
         }
-        let work = crate::ui::mutations::tracked(model::init(dir), cx);
-        cx.spawn(async move |this, cx| {
-            let result = work.await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok(root) => this.toast(
-                        ToastKind::Success,
-                        format!("Initialized git repository at {}", wire::display(&root)),
-                        cx,
-                    ),
-                    Err(e) => this.toast(ToastKind::Error, format!("git init failed: {e}"), cx),
-                }
-                cx.emit(ScmEvent::RepoChanged);
-                this.refresh(cx);
-            })
-            .ok();
-        })
-        .detach();
+        let done = |root: String| {
+            Some(format!(
+                "Initialized git repository at {}",
+                wire::display(&root)
+            ))
+        };
+        self.mutate(dir, model::init, report("git init", done), cx);
     }
 
     /// The banner's Abort: the in-progress merge, rebase, cherry-pick or
@@ -808,10 +757,7 @@ impl ScmPanel {
         self.mutate(
             root,
             move |root| model::abort(root, which),
-            move |this, r, _, cx| match r {
-                Ok(()) => this.toast(ToastKind::Success, format!("{label} aborted"), cx),
-                Err(e) => this.toast(ToastKind::Error, format!("Abort failed: {e}"), cx),
-            },
+            report("Abort", move |()| Some(format!("{label} aborted"))),
             cx,
         );
     }
@@ -824,10 +770,7 @@ impl ScmPanel {
         self.mutate(
             root,
             model::rebase_continue,
-            |this, r, _, cx| match r {
-                Ok(()) => this.toast(ToastKind::Success, "Rebase continued".into(), cx),
-                Err(e) => this.toast(ToastKind::Error, format!("Rebase continue failed: {e}"), cx),
-            },
+            report("Rebase continue", |()| Some("Rebase continued".into())),
             cx,
         );
     }
@@ -850,14 +793,14 @@ impl ScmPanel {
 
     /// Commits the staged changes (`force_amend`: Ctrl+Enter, which amends
     /// when the message is empty).
-    pub fn commit(&mut self, force_amend: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn commit(&mut self, force_amend: bool, cx: &mut Context<Self>) {
         let (Some(summary), Some(root)) = (
             self.state.summary().cloned(),
             self.state.repo_root().map(str::to_string),
         ) else {
             return;
         };
-        if self.commit_task.is_some() {
+        if self.committing {
             return;
         }
         let message = self.message.read(cx).value().to_string();
@@ -870,44 +813,36 @@ impl ScmPanel {
             }
         };
         self.state.commit_error = None;
-        let ops = self.ops.clone();
-        let background = cx.background_executor().clone();
-        self.commit_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let _turn = ops.lock().await;
-            let amend = request.amend;
-            let op_root = root.clone();
-            let result = background
-                .spawn(async move { model::commit(&op_root, &request) })
-                .await;
-            cx.update(|_, cx| {
-                cx.global_mut::<AppState>()
-                    .git_graph_cache
-                    .evict_repo(&root);
-            })
-            .ok();
-            this.update_in(cx, |this, window, cx| {
+        self.committing = true;
+        let amend = request.amend;
+        self.mutate(
+            root,
+            move |root| spawn_blocking(move || model::commit(&root, &request)),
+            move |this, result, _, cx| {
+                this.committing = false;
                 match result {
                     Ok(_) => {
-                        this.state.commit_error = None;
-                        this.message.update(cx, |m, cx| m.set_value("", window, cx));
-                        this.set_amend(false, window, cx);
-                        cx.emit(ScmEvent::Toast(
-                            ToastKind::Success,
-                            if amend {
-                                "Amended last commit".into()
-                            } else {
-                                "Commit created".into()
-                            },
-                        ));
+                        let panel = cx.weak_entity();
+                        cx.defer(move |cx| {
+                            panel
+                                .update_in(cx, |this, window, cx| {
+                                    this.message.update(cx, |m, cx| m.set_value("", window, cx));
+                                    this.set_amend(false, window, cx);
+                                })
+                                .ok();
+                        });
+                        let done = if amend {
+                            "Amended last commit"
+                        } else {
+                            "Commit created"
+                        };
+                        this.toast(ToastKind::Success, done.into(), cx);
                     }
                     Err(e) => this.state.commit_error = Some(e),
                 }
-                this.commit_task = None;
-                cx.emit(ScmEvent::RepoChanged);
-                this.refresh(cx);
-            })
-            .ok();
-        }));
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -1066,10 +1001,7 @@ impl ScmPanel {
     /// (`ScmSidebarView.svelte:151`): the least scroll that shows it in the
     /// whole view, as last laid out. `lead` is the list's top below the
     /// view's (the commit box and filter above it).
-    fn reveal(&self, lines: &[(ScmLine, f32)], k: usize, lead: f32, cx: &App) {
-        let heights: Vec<f32> = lines.iter().map(|(_, h)| *h).collect();
-        let rows = Rows::new(&heights);
-        let z = Tokens::get(cx).scale;
+    fn reveal(&self, rows: &Rows, k: usize, lead: f32, z: f32) {
         let view = f32::from(self.scroll.bounds().size.height) / z;
         if view <= 0. {
             return;
@@ -1106,9 +1038,9 @@ impl ScmPanel {
         } else if tree {
             let collapsed = self.state.collapsed_folders();
             let filtering = git::scm_filter_active(&self.state.filter);
-            git::scm_tree_rows(&entries, &collapsed, filtering)
+            git::scm_tree_rows(&entries[..], &collapsed, filtering)
                 .into_iter()
-                .map(|row| ScmLine::Tree(section, row))
+                .map(|row| ScmLine::Tree(section, entries.clone(), row))
                 .collect()
         } else {
             (0..entries.len())
@@ -1151,27 +1083,18 @@ impl ScmPanel {
             ScmLine::Flat(section, entries, i) => slot
                 .px(tk.px(git::SCM_LIST_END))
                 .child(self.render_row(*section, &entries[*i], None, row_h, tk, window, cx)),
-            ScmLine::Tree(section, row) => {
+            ScmLine::Tree(section, entries, row) => {
                 let el = match row {
                     git::ScmTreeRow::Folder {
                         depth,
                         name,
                         dir,
-                        paths,
                         expanded,
                     } => self.render_folder(
-                        *section,
-                        *depth,
-                        name,
-                        dir,
-                        paths.clone(),
-                        *expanded,
-                        row_h,
-                        tk,
-                        window,
-                        cx,
+                        *section, *depth, name, dir, entries, *expanded, row_h, tk, window, cx,
                     ),
-                    git::ScmTreeRow::File { depth, entry } => {
+                    git::ScmTreeRow::File { depth, index } => {
+                        let entry = &entries[*index];
                         self.render_row(*section, entry, Some(*depth), row_h, tk, window, cx)
                     }
                 };
@@ -1294,7 +1217,7 @@ impl ScmPanel {
         depth: usize,
         name: &str,
         dir: &str,
-        paths: Vec<String>,
+        entries: &[git::GitFileEntry],
         expanded: bool,
         height: DefiniteLength,
         tk: &Tokens,
@@ -1304,16 +1227,7 @@ impl ScmPanel {
         let key = section.key();
         let id = folder_id(section, dir);
         let shown = self.holds_focus(&id, window, cx);
-        let entries: Vec<git::GitFileEntry> = paths
-            .iter()
-            .filter_map(|p| {
-                self.state
-                    .rows(section)
-                    .into_iter()
-                    .find(|r| &r.path == p)
-                    .cloned()
-            })
-            .collect();
+        let under = git::rows_in_dir(entries, dir);
         let actions: Vec<AnyElement> = folder_actions(section)
             .iter()
             .filter_map(|action| {
@@ -1321,7 +1235,7 @@ impl ScmPanel {
                 let paths = if *action == RowAction::Ignore {
                     vec![dir.to_string()]
                 } else {
-                    section_paths(section, &entries, *action)
+                    section_paths(section, under.iter().copied(), *action)
                 };
                 (!paths.is_empty()).then(|| {
                     let id = format!("scm-{}-folder-{key}-{dir}", action.key());
@@ -1653,7 +1567,7 @@ impl ScmPanel {
             .child(Icon::new(IconName::Check).with_size(tk.px(12.)))
             .child(if amend { "Commit (Amend)" } else { "Commit" });
         let commit = if enabled {
-            let run = keyed::press(cx, |this, w, cx| this.commit(false, w, cx));
+            let run = keyed::press(cx, |this, _, cx| this.commit(false, cx));
             self.control(
                 commit,
                 "scm-commit".into(),
@@ -2001,11 +1915,30 @@ impl ScmPanel {
     }
 }
 
-/// A blocking `model::git` call on the platform's blocking pool.
-fn model_blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> impl Future<Output = Result<T, String>> + Send + 'static {
-    crate::model::platform::spawn_blocking(work)
+/// `change` (`model::stage` or `unstage`) of `paths`, off the UI thread.
+async fn change_index(
+    change: fn(&str, &[String]) -> Result<(), String>,
+    root: String,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    spawn_blocking(move || change(&root, &paths)).await
+}
+
+/// How a mutation tells its outcome: `done`'s toast, if it has one, or
+/// "{label} failed: {error}".
+fn report<T>(
+    label: impl Into<String>,
+    done: impl FnOnce(T) -> Option<String>,
+) -> impl FnOnce(&mut ScmPanel, Result<T, String>, u64, &mut Context<ScmPanel>) {
+    let label = label.into();
+    move |this, result, _, cx| match result {
+        Ok(value) => {
+            if let Some(message) = done(value) {
+                this.toast(ToastKind::Success, message, cx);
+            }
+        }
+        Err(e) => this.toast(ToastKind::Error, format!("{label} failed: {e}"), cx),
+    }
 }
 
 impl Render for ScmPanel {
@@ -2160,7 +2093,7 @@ impl Render for ScmPanel {
             usize::from(!op_label(&summary.op_state).is_empty()) + 1 + usize::from(filter_on);
         let lead = self.lead(list_ix, tk.scale);
         if let Some((k, true)) = focused.filter(|_| arrived) {
-            self.reveal(&lines, k, lead, cx);
+            self.reveal(&rows, k, lead, tk.scale);
         }
         let top = frac_rows::scroll_top(&self.scroll, lead + rows.total(), view, tk.scale);
         let shown = rows.window((top - lead).max(0.), view, frac_rows::OVERSCAN);
@@ -2181,7 +2114,6 @@ impl Render for ScmPanel {
         };
         let visible: usize = Section::ALL.iter().map(|s| self.state.rows(*s).len()).sum();
         let empty = git::scm_empty_state(pending, visible, &self.state.filter);
-        let clean = empty == git::ScmEmpty::Clean;
         let filter = |window: &mut Window, cx: &mut Context<Self>| {
             filter_on.then(|| {
                 // `.scm-filter`: a 26px field on the secondary control fill with
@@ -2261,18 +2193,21 @@ impl Render for ScmPanel {
                     })
             })
         };
-        let no_match = (empty == git::ScmEmpty::NoMatch).then(|| {
+        // What an empty list says under itself.
+        let verdict = match empty {
+            git::ScmEmpty::None => None,
+            git::ScmEmpty::Clean => Some(("scm-clean", "Working tree clean")),
+            git::ScmEmpty::NoMatch => Some(("scm-no-match", "No changed files match the filter")),
+        };
+        let verdict = verdict.map(|(id, text)| {
             div()
-                .id("scm-no-match")
+                .id(id)
                 .test_support()
                 .p(tk.px(16.))
                 .text_center()
                 .text_size(tk.text_px(12.))
                 .text_color(tk.c(|t| t.text_secondary))
-                .child(
-                    "No changed files match the filter"
-                        .test_text("No changed files match the filter"),
-                )
+                .child(text.test_text(text))
         });
         let banner = self.render_banner(&summary, &tk, window, cx);
         let commit = self.render_commit(&summary, &tk, window, cx);
@@ -2305,19 +2240,7 @@ impl Render for ScmPanel {
                     .child(list)
                     .children(below),
             )
-            .children(no_match)
-            .when(clean, |d| {
-                d.child(
-                    div()
-                        .id("scm-clean")
-                        .test_support()
-                        .p(tk.px(16.))
-                        .text_center()
-                        .text_size(tk.text_px(12.))
-                        .text_color(tk.c(|t| t.text_secondary))
-                        .child("Working tree clean".test_text("Working tree clean")),
-                )
-            });
+            .children(verdict);
         root.child(crate::ui::scrollbar::with_vertical(
             view,
             "scm-vbar",

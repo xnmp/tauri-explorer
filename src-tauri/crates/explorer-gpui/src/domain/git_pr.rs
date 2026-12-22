@@ -154,14 +154,11 @@ pub fn index_by_branch<T>(
 pub fn pr_repository_slug(html_url: &str, number: u64) -> Option<String> {
     let rest = html_url.strip_prefix("https://github.com/")?;
     let parts: Vec<&str> = rest.split('/').collect();
-    let valid = parts.len() == 4
-        && !parts[0].is_empty()
-        && !parts[1].is_empty()
-        && parts[2] == "pull"
-        && parts[3] == number.to_string()
-        && !parts[0].contains(['@', ':', '?', '#'])
-        && !parts[1].contains(['@', ':', '?', '#']);
-    valid.then(|| format!("{}/{}", parts[0], parts[1]))
+    let [owner, name, "pull", page] = parts[..] else {
+        return None;
+    };
+    let plain = |part: &str| !part.is_empty() && !part.contains(['@', ':', '?', '#']);
+    (plain(owner) && plain(name) && page == number.to_string()).then(|| format!("{owner}/{name}"))
 }
 
 /// The "Create pull request…" entry of a branch menu (`createPrMenuItem`):

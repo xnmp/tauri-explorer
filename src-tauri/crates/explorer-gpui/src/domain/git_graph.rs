@@ -13,7 +13,9 @@
 //! - A line keeps its lane while the lane is free, so lines run parallel and
 //!   cross over in a single row at their destination.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use chrono::{DateTime, Datelike as _, NaiveDate};
 
 use crate::domain::format::compact_relative_time;
 use crate::domain::panel_resize::ResizeSize;
@@ -86,8 +88,14 @@ impl Builder {
         self.color_ends.len() - 1
     }
 
-    fn set_color_end(&mut self, color: usize, row: usize) {
-        self.color_ends[color] = row;
+    /// The colour of the branch `row` sits on, starting one when it has none.
+    fn branch_color(&mut self, row: usize) -> usize {
+        let color = match self.vertices[row].on_branch {
+            Some(color) => color,
+            None => self.available_color(row),
+        };
+        self.vertices[row].on_branch = Some(color);
+        color
     }
 
     /// Reserved-or-fresh lane on `row` for `key`; prefers `preferred` when it
@@ -130,6 +138,27 @@ impl Builder {
         lane
     }
 
+    /// The lane line `id` takes on `row`, coming from lane `prev`: the
+    /// checked-out line's, its target's dot, or one reserved for it.
+    fn advance(
+        &mut self,
+        row: usize,
+        is_target: bool,
+        follows_head: bool,
+        id: &Key,
+        prev: usize,
+    ) -> usize {
+        if follows_head {
+            self.claim_point(row, Some(&Key::Head), None)
+        } else if is_target {
+            self.place_dot(row)
+        } else {
+            let lane = self.claim_point(row, Some(id), Some(prev));
+            self.reserve(row, lane, id.clone());
+            lane
+        }
+    }
+
     fn determine_path(&mut self, start_row: usize, row_count: usize) {
         let parent_idx = self.vertices[start_row].next_parent;
         let parent_row = self.vertices[start_row]
@@ -144,73 +173,20 @@ impl Builder {
 
         let Some(parent_row) = parent_row else {
             if self.vertices[start_row].on_branch.is_none() {
-                let color = self.available_color(start_row);
-                self.vertices[start_row].on_branch = Some(color);
-                self.set_color_end(color, start_row);
+                let color = self.branch_color(start_row);
+                self.color_ends[color] = start_row;
             }
             return;
         };
 
-        // Merge edge, or a descent into an already-drawn branch.
-        if !is_first_parent || self.vertices[parent_row].on_branch.is_some() {
-            let joins = self.vertices[parent_row].on_branch;
-            let color = if is_first_parent {
-                // The edge is the tail of the CHILD's branch (#368).
-                let color = match self.vertices[start_row].on_branch {
-                    Some(c) => c,
-                    None => self.available_color(start_row),
-                };
-                self.vertices[start_row].on_branch = Some(color);
-                self.color_ends[color] = self.color_ends[color].max(parent_row);
-                color
-            } else {
-                match joins {
-                    Some(c) => c,
-                    None => self.available_color(start_row),
-                }
-            };
-            let id = Key::Line(self.ids);
-            self.ids += 1;
-            let mut line = BranchLine {
-                color,
-                points: vec![GridPoint {
-                    lane: start_lane,
-                    row: start_row,
-                }],
-                merge_edge: !is_first_parent,
-            };
-            let mut prev = start_lane;
-            for row in start_row + 1..=parent_row {
-                let lane = if row == parent_row {
-                    if follows_head {
-                        self.claim_point(row, Some(&Key::Head), None)
-                    } else {
-                        self.place_dot(row)
-                    }
-                } else if follows_head {
-                    self.claim_point(row, Some(&Key::Head), None)
-                } else {
-                    let lane = self.claim_point(row, Some(&id), Some(prev));
-                    self.reserve(row, lane, id.clone());
-                    lane
-                };
-                line.points.push(GridPoint { lane, row });
-                prev = lane;
-            }
-            if joins.is_none() {
-                self.vertices[parent_row].on_branch = Some(color);
-                self.set_color_end(color, parent_row);
-            }
-            self.branches.push(line);
-            return;
-        }
-
-        // Fresh descent: this vertex starts a first-parent chain.
-        let color = match self.vertices[start_row].on_branch {
-            Some(c) => c,
+        let joins = self.vertices[parent_row].on_branch;
+        // A first-parent edge is the child's own branch, even as the tail
+        // that joins another (#368); a merge edge takes the branch it joins.
+        let color = match joins {
+            _ if is_first_parent => self.branch_color(start_row),
+            Some(color) => color,
             None => self.available_color(start_row),
         };
-        self.vertices[start_row].on_branch = Some(color);
         let id = Key::Line(self.ids);
         self.ids += 1;
         let mut line = BranchLine {
@@ -219,27 +195,32 @@ impl Builder {
                 lane: start_lane,
                 row: start_row,
             }],
-            merge_edge: false,
+            merge_edge: !is_first_parent,
         };
-        let mut target = parent_row;
         let mut prev = start_lane;
+
+        // Merge edge, or a descent into an already-drawn branch.
+        if !is_first_parent || joins.is_some() {
+            for row in start_row + 1..=parent_row {
+                prev = self.advance(row, row == parent_row, follows_head, &id, prev);
+                line.points.push(GridPoint { lane: prev, row });
+            }
+            if is_first_parent {
+                self.color_ends[color] = self.color_ends[color].max(parent_row);
+            } else if joins.is_none() {
+                self.vertices[parent_row].on_branch = Some(color);
+                self.color_ends[color] = parent_row;
+            }
+            self.branches.push(line);
+            return;
+        }
+
+        // Fresh descent: this vertex starts a first-parent chain.
+        let mut target = parent_row;
         for row in start_row + 1..row_count {
             let is_target = row == target;
-            let lane = if is_target {
-                if follows_head {
-                    self.claim_point(row, Some(&Key::Head), None)
-                } else {
-                    self.place_dot(row)
-                }
-            } else if follows_head {
-                self.claim_point(row, Some(&Key::Head), None)
-            } else {
-                let lane = self.claim_point(row, Some(&id), Some(prev));
-                self.reserve(row, lane, id.clone());
-                lane
-            };
-            line.points.push(GridPoint { lane, row });
-            prev = lane;
+            prev = self.advance(row, is_target, follows_head, &id, prev);
+            line.points.push(GridPoint { lane: prev, row });
             if !is_target {
                 continue;
             }
@@ -256,8 +237,7 @@ impl Builder {
                 None => break,
             }
         }
-        let last = line.points.last().map_or(start_row, |p| p.row);
-        self.set_color_end(color, last);
+        self.color_ends[color] = line.points.last().map_or(start_row, |p| p.row);
         self.branches.push(line);
     }
 }
@@ -315,9 +295,8 @@ pub fn assign_layout(commits: &[GraphCommit], head_oid: Option<&str>) -> GraphLa
             b.determine_path(i, n);
         } else if v.on_branch.is_none() {
             b.place_dot(i);
-            let color = b.available_color(i);
-            b.vertices[i].on_branch = Some(color);
-            b.set_color_end(color, i);
+            let color = b.branch_color(i);
+            b.color_ends[color] = i;
         } else {
             i += 1;
         }
@@ -593,9 +572,8 @@ pub fn stretched_edge(seg: Segment, row_height: f32, extra: f32) -> StretchedEdg
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LineageTrace {
     pub rows: HashSet<usize>,
-    pub segments: Vec<BranchLine>,
-    /// `(top_row, from_lane, to_lane, color)` for every 1-row piece in
-    /// `segments`, so the renderer classifies each painted edge in O(1).
+    /// `(top_row, from_lane, to_lane, color)` for every 1-row piece lit, so
+    /// the renderer classifies each painted edge in O(1).
     pub lit_edges: HashSet<(usize, usize, usize, usize)>,
 }
 
@@ -608,196 +586,93 @@ pub fn trace_branch_lineage(
     layout: &GraphLayout,
     from_row: usize,
 ) -> LineageTrace {
-    if from_row >= commits.len()
-        || from_row >= layout.vertices.len()
-        || commits[from_row].oid.is_empty()
-    {
+    let traceable = |row: usize| commits.get(row).is_some_and(|c| !c.oid.is_empty());
+    if !traceable(from_row) || from_row >= layout.vertices.len() {
         return LineageTrace::default();
     }
 
-    let vertex_key =
-        |row: usize| -> Option<(usize, usize)> { layout.vertices.get(row).map(|v| (row, v.lane)) };
-
-    let mut ordinary_lines_by_point: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
-    let mut branch_point_indices: Vec<HashMap<(usize, usize), usize>> =
-        Vec::with_capacity(layout.branches.len());
-    for (line_idx, line) in layout.branches.iter().enumerate() {
-        let mut indices = HashMap::with_capacity(line.points.len());
-        for (pt_idx, pt) in line.points.iter().enumerate() {
-            let key = (pt.row, pt.lane);
-            indices.insert(key, pt_idx);
-            if !line.merge_edge {
-                ordinary_lines_by_point
-                    .entry(key)
-                    .or_default()
-                    .push(line_idx);
+    // The first-parent lines through each row's dot.
+    let mut lines_through: Vec<Vec<&BranchLine>> = vec![Vec::new(); layout.vertices.len()];
+    for line in layout.branches.iter().filter(|line| !line.merge_edge) {
+        for point in &line.points {
+            if layout.vertices.get(point.row).map(|v| v.lane) == Some(point.lane) {
+                lines_through[point.row].push(line);
             }
         }
-        branch_point_indices.push(indices);
     }
+    // Those running on from `child`'s dot to `parent`'s, as the stretch
+    // between them: a line has one point per row.
+    let connecting = |child: usize, parent: usize| {
+        let lines = lines_through.get(child).map_or(&[][..], Vec::as_slice);
+        lines.iter().filter_map(move |line| {
+            let first = line.points[0].row;
+            let stretch = line.points.get(child - first..=parent - first)?;
+            let end = stretch.last()?.lane;
+            (layout.vertices.get(parent)?.lane == end).then_some((*line, stretch))
+        })
+    };
 
     let mut row_by_oid: HashMap<&str, usize> = HashMap::with_capacity(commits.len());
     let mut first_parent_children: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (row, commit) in commits.iter().enumerate() {
-        if commit.stash.is_none() && !commit.oid.is_empty() {
+    for (row, commit) in commits
+        .iter()
+        .enumerate()
+        .filter(|(row, _)| traceable(*row))
+    {
+        if commit.stash.is_none() {
             row_by_oid.insert(commit.oid.as_str(), row);
         }
-        if !commit.oid.is_empty() {
-            if let Some(parent_oid) = commit.parents.first() {
-                first_parent_children
-                    .entry(parent_oid.as_str())
-                    .or_default()
-                    .push(row);
-            }
+        if let Some(parent) = commit.parents.first() {
+            first_parent_children
+                .entry(parent.as_str())
+                .or_default()
+                .push(row);
         }
     }
-
-    let shares_branch_edge = |child_row: usize, parent_row: usize| -> bool {
-        let (Some(child_key), Some(parent_key)) = (vertex_key(child_row), vertex_key(parent_row))
-        else {
-            return false;
-        };
-        let Some(parent_lines) = ordinary_lines_by_point.get(&parent_key) else {
-            return false;
-        };
-        let parent_set: HashSet<usize> = parent_lines.iter().copied().collect();
-        ordinary_lines_by_point
-            .get(&child_key)
-            .is_some_and(|lines| {
-                lines.iter().any(|&line_idx| {
-                    parent_set.contains(&line_idx)
-                        && branch_point_indices[line_idx]
-                            .get(&child_key)
-                            .zip(branch_point_indices[line_idx].get(&parent_key))
-                            .is_some_and(|(a, b)| a < b)
-                })
-            })
+    let parent_of = |row: usize| {
+        let parent = commits[row].parents.first()?;
+        let parent = *row_by_oid.get(parent.as_str())?;
+        (parent > row).then_some(parent)
     };
 
-    let mut rows = HashSet::new();
-    rows.insert(from_row);
-
     // Older ancestry via first parent strictly below current row.
-    let mut current_row = from_row;
-    while let Some(parent_oid) = commits[current_row].parents.first() {
-        let Some(&parent_row) = row_by_oid.get(parent_oid.as_str()) else {
-            break;
-        };
-        if parent_row <= current_row || !rows.insert(parent_row) {
-            break;
-        }
-        current_row = parent_row;
-    }
+    let mut rows = HashSet::from([from_row]);
+    rows.extend(std::iter::successors(parent_of(from_row), |row| {
+        parent_of(*row)
+    }));
 
     // Newer ancestry via nearest non-stash first-parent child on the same drawn line.
-    current_row = from_row;
-    loop {
-        let oid = commits[current_row].oid.as_str();
-        if oid.is_empty() || current_row >= layout.vertices.len() {
-            break;
-        }
-        let mut child_row = None;
-        if let Some(children) = first_parent_children.get(oid) {
-            for &row in children.iter().rev() {
-                if row < current_row
-                    && commits[row].stash.is_none()
-                    && shares_branch_edge(row, current_row)
-                {
-                    child_row = Some(row);
-                    break;
-                }
-            }
-        }
-        let Some(next) = child_row else {
-            break;
-        };
-        if !rows.insert(next) {
-            break;
-        }
-        current_row = next;
-    }
+    let child_of = |row: usize| {
+        let children = first_parent_children.get(commits[row].oid.as_str())?;
+        children.iter().rev().copied().find(|&child| {
+            child < row && commits[child].stash.is_none() && connecting(child, row).next().is_some()
+        })
+    };
+    rows.extend(std::iter::successors(child_of(from_row), |row| {
+        child_of(*row)
+    }));
 
-    let mut intervals_by_line: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
-    for &child_row in &rows {
-        let Some(parent_oid) = commits[child_row].parents.first() else {
-            continue;
-        };
-        let Some(&parent_row) = row_by_oid.get(parent_oid.as_str()) else {
-            continue;
-        };
-        if parent_row <= child_row || !rows.contains(&parent_row) {
-            continue;
-        }
-        let (Some(child_key), Some(parent_key)) = (vertex_key(child_row), vertex_key(parent_row))
-        else {
-            continue;
-        };
-        let Some(parent_lines) = ordinary_lines_by_point.get(&parent_key) else {
-            continue;
-        };
-        let parent_set: HashSet<usize> = parent_lines.iter().copied().collect();
-        if let Some(child_lines) = ordinary_lines_by_point.get(&child_key) {
-            for &line_idx in child_lines {
-                if !parent_set.contains(&line_idx) {
-                    continue;
-                }
-                let indices = &branch_point_indices[line_idx];
-                if let (Some(&start), Some(&end)) =
-                    (indices.get(&child_key), indices.get(&parent_key))
-                {
-                    if start < end {
-                        intervals_by_line
-                            .entry(line_idx)
-                            .or_default()
-                            .push((start, end));
-                    }
-                }
-            }
-        }
-    }
-
-    let mut segments = Vec::new();
     let mut lit_edges = HashSet::new();
-    for (line_idx, line) in layout.branches.iter().enumerate() {
-        if line.merge_edge {
-            if line.points.last().is_some_and(|p| rows.contains(&p.row)) {
-                for pair in line.points.windows(2) {
-                    lit_edges.insert((pair[0].row, pair[0].lane, pair[1].lane, line.color));
-                }
-                segments.push(line.clone());
+    let mut light = |line: &BranchLine, points: &[GridPoint]| {
+        lit_edges.extend(
+            points
+                .windows(2)
+                .map(|pair| (pair[0].row, pair[0].lane, pair[1].lane, line.color)),
+        );
+    };
+    for &child in &rows {
+        if let Some(parent) = parent_of(child).filter(|parent| rows.contains(parent)) {
+            for (line, stretch) in connecting(child, parent) {
+                light(line, stretch);
             }
-            continue;
-        }
-        let Some(mut intervals) = intervals_by_line.remove(&line_idx) else {
-            continue;
-        };
-        intervals.sort_by_key(|&(s, _)| s);
-        let mut merged: Vec<(usize, usize)> = Vec::new();
-        for (start, end) in intervals {
-            if let Some(prev) = merged.last_mut().filter(|prev| start <= prev.1) {
-                prev.1 = prev.1.max(end);
-            } else {
-                merged.push((start, end));
-            }
-        }
-        for (start, end) in merged {
-            let pts = line.points[start..=end].to_vec();
-            for pair in pts.windows(2) {
-                lit_edges.insert((pair[0].row, pair[0].lane, pair[1].lane, line.color));
-            }
-            segments.push(BranchLine {
-                color: line.color,
-                points: pts,
-                merge_edge: false,
-            });
         }
     }
-
-    LineageTrace {
-        rows,
-        segments,
-        lit_edges,
+    for line in layout.branches.iter().filter(|line| line.merge_edge) {
+        if line.points.last().is_some_and(|p| rows.contains(&p.row)) {
+            light(line, &line.points);
+        }
     }
+    LineageTrace { rows, lit_edges }
 }
 
 /// Reference-default 12-colour palette (RGB).
@@ -1106,15 +981,8 @@ pub fn branch_ref(branch: &BranchEntry) -> String {
 
 /// Distinct, sorted, non-empty branch-creator names (`authorOptions`, #376).
 pub fn author_options(authors: &HashMap<String, String>) -> Vec<String> {
-    let mut names: Vec<String> = authors
-        .values()
-        .filter(|a| !a.is_empty())
-        .cloned()
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    names.sort();
-    names
+    let names: BTreeSet<&String> = authors.values().filter(|a| !a.is_empty()).collect();
+    names.into_iter().cloned().collect()
 }
 
 /// Branches an author checkbox governs (`branchesByAuthor`, #412, #515).
@@ -1407,15 +1275,9 @@ const GRAPH_WIDEST_GLYPH_EM: f32 = 0.6;
 /// glyph advance, plus 4px, within the column's resize range. A fixed 84px
 /// wrapped "17 Nov 2026" and sat 13-21px off the WebView's column.
 pub fn date_column_default(locale: DateLocale) -> f32 {
-    // Far enough from `now` that no date reads as an age.
-    let now_ms = 4_102_444_800_000;
     let widest = (1..=12)
-        .map(|month| {
-            let day = days_from_civil(2026, month, 28);
-            format_graph_date_locale(day * 86_400, now_ms, locale)
-                .chars()
-                .count()
-        })
+        .filter_map(|month| NaiveDate::from_ymd_opt(2026, month, 28))
+        .map(|date| short_date(date, locale).chars().count())
         .max()
         .unwrap_or(0);
     let width = (widest as f32 * GRAPH_ROW_FONT_PX * GRAPH_WIDEST_GLYPH_EM).ceil() + 4.0;
@@ -1522,35 +1384,6 @@ pub fn with_uncommitted_row(
     rows
 }
 
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-
-/// Civil (year, month 1-12, day) of a Unix day number (Howard Hinnant).
-/// Days since 1970-01-01 of a proleptic Gregorian date.
-fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let mp = (m as i64 + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    (year, month, day)
-}
-
 /// Locale-aware short date formatting matching `Intl.DateTimeFormat(undefined,
 /// { year: "numeric", month: "short", day: "numeric" })` across English and
 /// non-English locales (PS-43d). Pure tag parsing only; reading the process
@@ -1632,176 +1465,85 @@ impl DateLocale {
 }
 
 /// Locale-aware `formatGraphDate` (PS-43d): commits from the same day read as
-/// an age ("5m", #389, #458); older ones as the locale's short date.
+/// an age ("5m", #389, #458); older ones as the locale's short date. A
+/// timestamp no calendar reaches has none.
 pub fn format_graph_date_locale(unix_seconds: i64, now_ms: i64, locale: DateLocale) -> String {
-    let day = unix_seconds.div_euclid(86_400);
-    let today = now_ms.div_euclid(1000).div_euclid(86_400);
-    if day == today {
+    let Some(date) = DateTime::from_timestamp(unix_seconds, 0).map(|at| at.date_naive()) else {
+        return String::new();
+    };
+    if DateTime::from_timestamp_millis(now_ms).is_some_and(|now| now.date_naive() == date) {
         return compact_relative_time(now_ms - unix_seconds * 1000);
     }
-    let (y, m, d) = civil_from_days(day);
-    let mi = (m - 1) as usize;
-    const DE: [&str; 12] = [
-        "Jan.",
-        "Feb.",
-        "M\u{00e4}rz",
-        "Apr.",
-        "Mai",
-        "Juni",
-        "Juli",
-        "Aug.",
-        "Sept.",
-        "Okt.",
-        "Nov.",
-        "Dez.",
-    ];
-    const FR: [&str; 12] = [
-        "janv.",
-        "f\u{00e9}vr.",
-        "mars",
-        "avr.",
-        "mai",
-        "juin",
-        "juil.",
-        "ao\u{00fb}t",
-        "sept.",
-        "oct.",
-        "nov.",
-        "d\u{00e9}c.",
-    ];
-    const ES: [&str; 12] = [
-        "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic",
-    ];
-    const IT: [&str; 12] = [
-        "gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic",
-    ];
-    const PT: [&str; 12] = [
-        "jan.", "fev.", "mar.", "abr.", "mai.", "jun.", "jul.", "ago.", "set.", "out.", "nov.",
-        "dez.",
-    ];
-    const NL: [&str; 12] = [
-        "jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec",
-    ];
-    const PL: [&str; 12] = [
-        "sty",
-        "lut",
-        "mar",
-        "kwi",
-        "maj",
-        "cze",
-        "lip",
-        "sie",
-        "wrz",
-        "pa\u{017a}",
-        "lis",
-        "gru",
-    ];
-    const RU: [&str; 12] = [
-        "\u{044f}\u{043d}\u{0432}.",
-        "\u{0444}\u{0435}\u{0432}\u{0440}.",
-        "\u{043c}\u{0430}\u{0440}.",
-        "\u{0430}\u{043f}\u{0440}.",
-        "\u{043c}\u{0430}\u{044f}",
-        "\u{0438}\u{044e}\u{043d}.",
-        "\u{0438}\u{044e}\u{043b}.",
-        "\u{0430}\u{0432}\u{0433}.",
-        "\u{0441}\u{0435}\u{043d}\u{0442}.",
-        "\u{043e}\u{043a}\u{0442}.",
-        "\u{043d}\u{043e}\u{044f}\u{0431}.",
-        "\u{0434}\u{0435}\u{043a}.",
-    ];
-    const UK: [&str; 12] = [
-        "\u{0441}\u{0456}\u{0447}.",
-        "\u{043b}\u{044e}\u{0442}.",
-        "\u{0431}\u{0435}\u{0440}.",
-        "\u{043a}\u{0432}\u{0456}\u{0442}.",
-        "\u{0442}\u{0440}\u{0430}\u{0432}.",
-        "\u{0447}\u{0435}\u{0440}\u{0432}.",
-        "\u{043b}\u{0438}\u{043f}.",
-        "\u{0441}\u{0435}\u{0440}\u{043f}.",
-        "\u{0432}\u{0435}\u{0440}.",
-        "\u{0436}\u{043e}\u{0432}\u{0442}.",
-        "\u{043b}\u{0438}\u{0441}\u{0442}.",
-        "\u{0433}\u{0440}\u{0443}\u{0434}.",
-    ];
-    const SV: [&str; 12] = [
-        "jan.", "feb.", "mars", "apr.", "maj", "juni", "juli", "aug.", "sep.", "okt.", "nov.",
-        "dec.",
-    ];
-    const DA: [&str; 12] = [
-        "jan.", "feb.", "mar.", "apr.", "maj", "jun.", "jul.", "aug.", "sep.", "okt.", "nov.",
-        "dec.",
-    ];
-    const NB: [&str; 12] = [
-        "jan.", "feb.", "mar.", "apr.", "mai", "jun.", "jul.", "aug.", "sep.", "okt.", "nov.",
-        "des.",
-    ];
-    const FI: [&str; 12] = [
-        "tammik.",
-        "helmik.",
-        "maalisk.",
-        "huhtik.",
-        "toukok.",
-        "kes\u{00e4}k.",
-        "hein\u{00e4}k.",
-        "elok.",
-        "syysk.",
-        "lokak.",
-        "marrask.",
-        "jouluk.",
-    ];
-    const CS: [&str; 12] = [
-        "led",
-        "\u{00fa}no",
-        "b\u{0159}e",
-        "dub",
-        "kv\u{011b}",
-        "\u{010d}vn",
-        "\u{010d}vc",
-        "srp",
-        "z\u{00e1}\u{0159}",
-        "\u{0159}\u{00ed}j",
-        "lis",
-        "pro",
-    ];
-    const TR: [&str; 12] = [
-        "Oca",
-        "\u{015e}ub",
-        "Mar",
-        "Nis",
-        "May",
-        "Haz",
-        "Tem",
-        "A\u{011f}u",
-        "Eyl",
-        "Eki",
-        "Kas",
-        "Ara",
-    ];
-    match locale {
-        DateLocale::EnUs => format!("{} {d}, {y}", MONTHS[mi]),
-        DateLocale::EnDayFirst => {
-            let month = if m == 9 { "Sept" } else { MONTHS[mi] };
-            format!("{d} {month} {y}")
-        }
-        DateLocale::De => format!("{d}. {} {y}", DE[mi]),
-        DateLocale::Fr => format!("{d} {} {y}", FR[mi]),
-        DateLocale::Es => format!("{d} {} {y}", ES[mi]),
-        DateLocale::It => format!("{d} {} {y}", IT[mi]),
-        DateLocale::Pt => format!("{d} de {} de {y}", PT[mi]),
-        DateLocale::Nl => format!("{d} {} {y}", NL[mi]),
-        DateLocale::Pl => format!("{d} {} {y}", PL[mi]),
-        DateLocale::Ru => format!("{d} {} {y}", RU[mi]),
-        DateLocale::Uk => format!("{d} {} {y}", UK[mi]),
-        DateLocale::Sv => format!("{d} {} {y}", SV[mi]),
-        DateLocale::Da => format!("{d}. {} {y}", DA[mi]),
-        DateLocale::Nb => format!("{d}. {} {y}", NB[mi]),
-        DateLocale::Fi => format!("{d}. {} {y}", FI[mi]),
-        DateLocale::Cs => format!("{d}. {} {y}", CS[mi]),
-        DateLocale::Tr => format!("{d} {} {y}", TR[mi]),
-        DateLocale::Ja | DateLocale::Zh => format!("{y}\u{5e74}{m}\u{6708}{d}\u{65e5}"),
-        DateLocale::Ko => format!("{y}\u{b144} {m}\u{c6d4} {d}\u{c77c}"),
-    }
+    short_date(date, locale)
+}
+
+/// `date` as `locale` writes it: its month names, January first, between
+/// what follows the day and what precedes the year.
+fn short_date(date: NaiveDate, locale: DateLocale) -> String {
+    let (y, m, d) = (date.year(), date.month(), date.day());
+    let (after_day, months, before_year) = match locale {
+        DateLocale::EnUs => return format!("{} {d}, {y}", date.format("%b")),
+        DateLocale::Ja | DateLocale::Zh => return format!("{y}年{m}月{d}日"),
+        DateLocale::Ko => return format!("{y}년 {m}월 {d}일"),
+        DateLocale::EnDayFirst => (
+            " ",
+            "Jan Feb Mar Apr May Jun Jul Aug Sept Oct Nov Dec",
+            " ",
+        ),
+        DateLocale::De => (
+            ". ",
+            "Jan. Feb. März Apr. Mai Juni Juli Aug. Sept. Okt. Nov. Dez.",
+            " ",
+        ),
+        DateLocale::Fr => (
+            " ",
+            "janv. févr. mars avr. mai juin juil. août sept. oct. nov. déc.",
+            " ",
+        ),
+        DateLocale::Es => (" ", "ene feb mar abr may jun jul ago sept oct nov dic", " "),
+        DateLocale::It => (" ", "gen feb mar apr mag giu lug ago set ott nov dic", " "),
+        DateLocale::Pt => (
+            " de ",
+            "jan. fev. mar. abr. mai. jun. jul. ago. set. out. nov. dez.",
+            " de ",
+        ),
+        DateLocale::Nl => (" ", "jan feb mrt apr mei jun jul aug sep okt nov dec", " "),
+        DateLocale::Pl => (" ", "sty lut mar kwi maj cze lip sie wrz paź lis gru", " "),
+        DateLocale::Ru => (
+            " ",
+            "янв. февр. мар. апр. мая июн. июл. авг. сент. окт. нояб. дек.",
+            " ",
+        ),
+        DateLocale::Uk => (
+            " ",
+            "січ. лют. бер. квіт. трав. черв. лип. серп. вер. жовт. лист. груд.",
+            " ",
+        ),
+        DateLocale::Sv => (
+            " ",
+            "jan. feb. mars apr. maj juni juli aug. sep. okt. nov. dec.",
+            " ",
+        ),
+        DateLocale::Da => (
+            ". ",
+            "jan. feb. mar. apr. maj jun. jul. aug. sep. okt. nov. dec.",
+            " ",
+        ),
+        DateLocale::Nb => (
+            ". ",
+            "jan. feb. mar. apr. mai jun. jul. aug. sep. okt. nov. des.",
+            " ",
+        ),
+        DateLocale::Fi => (
+            ". ",
+            "tammik. helmik. maalisk. huhtik. toukok. kesäk. heinäk. elok. syysk. lokak. marrask. jouluk.",
+            " ",
+        ),
+        DateLocale::Cs => (". ", "led úno bře dub kvě čvn čvc srp zář říj lis pro", " "),
+        DateLocale::Tr => (" ", "Oca Şub Mar Nis May Haz Tem Ağu Eyl Eki Kas Ara", " "),
+    };
+    let month = months.split(' ').nth(date.month0() as usize).unwrap_or("");
+    format!("{d}{after_day}{month}{before_year}{y}")
 }
 
 // ── Palette targets (#520, #1236) ───────────────────────────────────────────
@@ -2470,6 +2212,10 @@ mod tests {
             format_graph_date_locale(951_782_400, now_ms, us),
             "Feb 29, 2000"
         );
+        // A corrupt commit time, past any calendar, draws nothing.
+        for corrupt in [i64::MIN, i64::MAX] {
+            assert_eq!(format_graph_date_locale(corrupt, now_ms, us), "");
+        }
     }
 
     /// The parity report: the WebView under en_AU wrote "17 Nov 2026"
@@ -2634,8 +2380,17 @@ mod tests {
         assert!(hotfix_trace.rows.contains(&2));
         assert!(hotfix_trace.rows.contains(&5));
         assert!(!hotfix_trace.rows.contains(&1));
+        let absorption = layout.branches.iter().find(|line| line.merge_edge).unwrap();
         assert!(
-            hotfix_trace.segments.iter().any(|s| s.merge_edge),
+            absorption
+                .points
+                .windows(2)
+                .all(|p| hotfix_trace.lit_edges.contains(&(
+                    p[0].row,
+                    p[0].lane,
+                    p[1].lane,
+                    absorption.color
+                ))),
             "merge edge absorbing hotfix into main stays lit"
         );
     }

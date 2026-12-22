@@ -41,14 +41,9 @@ pub fn begin_frame(viewer: EntityId, cx: &mut App) {
 /// `viewer` stopped drawing avatars, or changed which ones it draws: its
 /// waiting lookups that nobody else wants are cancelled.
 pub fn forget(viewer: EntityId, cx: &mut App) {
-    if let Some(avatars) = cx.try_global::<Avatars>() {
-        if avatars.cache.queued() == 0 && avatars.cache.loading() == 0 {
-            return;
-        }
-    } else {
-        return;
+    if cx.has_global::<Avatars>() {
+        cx.global_mut::<Avatars>().cache.forget(&viewer);
     }
-    cx.global_mut::<Avatars>().cache.forget(&viewer);
 }
 
 /// Lookups waiting and running (tests).

@@ -1537,6 +1537,28 @@ fn a_second_enter_while_committing_makes_no_second_commit(cx: &mut TestAppContex
     );
 }
 
+/// A commit outlives the panel it was sent from: closing the panel right
+/// after Enter neither drops the commit nor leaves it half done.
+#[gpui_kit::test]
+fn a_commit_finishes_after_its_panel_closes(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_scm(cx, &fx);
+    click(cx, &fx, "scm-stage-changes-tracked.txt");
+    type_message(cx, &fx, "kept");
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane().clone());
+    let panel = pane.read_with(cx, |p, cx| p.scm_panel(cx)).unwrap();
+    // One update, so the commit cannot start before the panel goes.
+    cx.update_window(fx.handle, |_, window, cx| {
+        panel.update(cx, |p, cx| p.commit(false, cx));
+        drop(panel);
+        pane.update(cx, |p, cx| p.toggle_scm(window, cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(!exists(cx, &fx, "scm-panel"));
+    assert_eq!(git(&fx.root, &["log", "-1", "--format=%s"]), "kept\n");
+}
+
 /// `a51964d28`: Enter in the commit message commits and nothing else: the
 /// file list's selection is not opened (the panel sits outside the list's
 /// keys).

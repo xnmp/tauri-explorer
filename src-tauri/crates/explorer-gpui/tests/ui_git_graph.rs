@@ -3570,7 +3570,7 @@ fn reopening_a_hidden_graph_includes_external_and_scm_commits(cx: &mut TestAppCo
     let msg = scm.read_with(cx, |s, _| s.message_input().clone());
     cx.update_window(fx.handle, |_, w, cx| {
         msg.update(cx, |m, cx| m.set_value("scm while hidden", w, cx));
-        scm.update(cx, |s, cx| s.commit(false, w, cx));
+        scm.update(cx, |s, cx| s.commit(false, cx));
     })
     .unwrap();
     settle(cx, &fx);

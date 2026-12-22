@@ -52,6 +52,17 @@ test.describe("Settings search filter", () => {
     await expect(theme).toBeHidden();
   });
 
+  test("a search lists only the rows that contain its words (#2273)", async ({ page }) => {
+    await page.goto(HOME_URL);
+    await waitForEntries(page);
+    await page.keyboard.press("Control+,");
+    await page.locator(".settings-search").fill("git status");
+    await expect(page.locator(".settings-dialog .setting-label:visible")).toHaveText(["Git Status Indicators"]);
+    if (process.env.CAPTURE_EVIDENCE === "1") {
+      await page.screenshot({ path: "screenshots/fix/settings-search-matching/settings-search-git-status.png", animations: "disabled" });
+    }
+  });
+
   test("a search with no match says so", async ({ page }) => {
     await page.goto(HOME_URL);
     await waitForEntries(page);

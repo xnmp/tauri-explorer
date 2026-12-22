@@ -8,8 +8,8 @@
 export type SettingsSearchTerms = string[];
 
 export const SETTINGS_ROWS = {
-  theme: ["Theme", "Choose the color theme for the app"],
-  iconTheme: ["Icon Theme", "Choose file icon style"],
+  theme: ["Theme", "Choose the color theme for the app", "themes", "colors", "dark mode", "light mode"],
+  iconTheme: ["Icon Theme", "Choose file icon style", "icons"],
   thumbnailSize: ["Thumbnail Size", "Size of image thumbnails in tiles view"],
   tileNames: ["Show File Names in Tiles", "Show each file's name under its tile. When off, tiles show only thumbnails and icons, and names appear on hover", "hide names", "labels", "filenames", "icon only"],
   rowThumbnails: ["Thumbnails in Details and List", "Show image and video thumbnails in taller Details and List rows", "preview", "image", "video", "row height"],
@@ -54,7 +54,7 @@ export const SETTINGS_ROWS = {
   enableGitGraph: ["Git Commit Graph", "Feature flag: the git graph tab and its palette command", "experimental", "feature flag", "git graph"],
   f5SyncsLocalBranches: ["F5 Syncs Local Branches", "In the git graph, F5 also fetches and fast-forwards any local branch that is strictly behind its upstream. Diverged branches are never touched — they're reported in a toast.", "git graph", "fetch", "fast-forward", "sync"],
   explorerFollowsTerminal: ["Explorer Follows Terminal", "Navigate the active pane when the terminal's shell changes directory (OSC 7)", "terminal", "cwd", "sync"],
-  previewFontSize: ["Preview Font Size", "Font size for text, code and markdown previews"],
+  previewFontSize: ["Preview Font Size", "Font size for text, code and markdown previews", "fonts"],
   showPreviewInfo: ["Preview Info", "Show the file name, type badge, size and modified date in the preview pane (off = content only)", "preview", "metadata", "auxiliary", "minimal"],
   ffmpegPath: ["FFmpeg Path", "Path to the ffmpeg binary for video/audio thumbnails (leave empty to auto-detect)", "video", "thumbnail"],
   githubReportToken: ["GitHub Token for Reports", "Optional GitHub personal access token to file Report Issue submissions as yourself", "issue reports", "report issue", "bug report", "github", "token", "pat"],

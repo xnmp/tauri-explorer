@@ -583,9 +583,10 @@ impl WaylandWindowState {
                     height: DevicePixels(f32::from(options.bounds.size.height) as i32),
                 },
                 // explorer-gpui patch: what the first configure will most likely ask for.
-                // A compositor that offers decorations usually draws them, and a window
-                // is transparent only with its own or a translucent background. A wrong
-                // guess costs a second configuration of the surface.
+                // A window is transparent with its own decorations or a translucent
+                // background, and most compositors that offer decorations draw them
+                // even when asked not to (sway, Hyprland). Where one agrees not to
+                // (KWin), the first frame configures the surface a second time.
                 transparent: options.window_background != WindowBackgroundAppearance::Opaque
                     || globals.decoration_manager.is_none(),
                 // Prefer Mailbox to avoid blocking. Falls back to FIFO if Mailbox is unsupported.

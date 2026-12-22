@@ -383,7 +383,7 @@ fn quad_sdf_impl(corner_center_to_point: vec2<f32>, corner_radius: f32) -> f32 {
 }
 
 // explorer-gpui patch: every pipeline blends premultiplied colors, whatever the
-// surface's alpha mode; blending straight ones gives the same pixels.
+// surface's alpha mode; blending straight ones gives the same pixels up to rounding.
 fn blend_color(color: vec4<f32>, alpha_factor: f32) -> vec4<f32> {
     let alpha = color.a * alpha_factor;
     return vec4<f32>(color.rgb * alpha, alpha);

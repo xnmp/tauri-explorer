@@ -7,12 +7,16 @@
 
 import { invoke } from "./common";
 
+export type SystemUpdater = "apt" | "dnf" | "arch";
+
 export interface UpdateOffer {
   version: string;
   /** Release page on github.com. */
   url: string;
   /** Downloaded and verified: `installUpdate` applies it and restarts. */
   ready: boolean;
+  /** What installs the release on this machine, when the app does not (#2001). */
+  systemUpdater?: SystemUpdater | null;
 }
 
 /**

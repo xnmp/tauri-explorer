@@ -22,7 +22,7 @@ pub(crate) use platform::is_github_url;
 // `self_update` reads these as `super::…`.
 #[cfg(target_os = "linux")]
 use platform::restart_fds;
-use platform::{eligibility, release_order, UpdateOffer, RELEASE_TAG_URL};
+use platform::{eligibility, release_order, system_updater, UpdateOffer, RELEASE_TAG_URL};
 use self_update::Prepared;
 use tauri::{AppHandle, State};
 
@@ -35,10 +35,16 @@ pub async fn prepare_update(
     job: State<'_, SelfUpdateJob>,
     auto_install: bool,
 ) -> Result<Option<UpdateOffer>, AppError> {
+    let (eligibility, system_updater) = tokio::task::spawn_blocking(|| {
+        let facts = self_update::gather_install_facts();
+        (
+            eligibility::classify(&facts),
+            system_updater::detect(&facts),
+        )
+    })
+    .await
+    .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?;
     if auto_install {
-        let eligibility = tokio::task::spawn_blocking(self_update::eligibility)
-            .await
-            .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?;
         match eligibility {
             eligibility::Eligibility::SelfUpdate => match job.prepare(&app).await {
                 Ok(Prepared::Ready { version }) => {
@@ -46,6 +52,7 @@ pub async fn prepare_update(
                         url: format!("{RELEASE_TAG_URL}{version}"),
                         version,
                         ready: true,
+                        system_updater: None,
                     }));
                 }
                 Ok(Prepared::UpToDate) => return Ok(None),
@@ -58,7 +65,11 @@ pub async fn prepare_update(
             }
         }
     }
-    platform::latest_release_notice(env!("CARGO_PKG_VERSION")).await
+    let notice = platform::latest_release_notice(env!("CARGO_PKG_VERSION")).await?;
+    Ok(notice.map(|offer| UpdateOffer {
+        system_updater,
+        ..offer
+    }))
 }
 
 /// Apply the update `prepare_update` downloaded, then relaunch. On Windows

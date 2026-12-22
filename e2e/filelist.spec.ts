@@ -59,11 +59,11 @@ for (const { name, viewMode, classic } of VIEW_VARIANTS) {
       expect(highlighted).toBe(true);
     });
 
-    // #1351: selection is an accent edge only; a full ring is the keyboard focus
+    // #1351: selection is a fill only; a ring is the keyboard focus
     // indicator. Pointer-drag platforms (macOS/Windows) focus a clicked row from
     // script, which inherits :focus-visible from a keyboard-focused row.
     for (const platform of [null, "MacIntel"]) {
-      test(`clicked rows show an accent edge, not a full border${platform ? ` (${platform} pointer drag)` : ""}`, async ({ page }) => {
+      test(`clicked rows show a fill, not a border${platform ? ` (${platform} pointer drag)` : ""}`, async ({ page }) => {
         test.skip(viewMode === "tiles", "Tiles are cards, not rows");
         if (platform) {
           await page.addInitScript((value) => Object.defineProperty(navigator, "platform", { get: () => value }), platform);
@@ -82,10 +82,11 @@ for (const { name, viewMode, classic } of VIEW_VARIANTS) {
           return {
             focusVisible: el.matches(":focus-visible"),
             outline: style.outlineStyle,
-            sides: [style.borderTopColor, style.borderRightColor, style.borderBottomColor],
+            sides: [style.borderTopColor, style.borderRightColor, style.borderBottomColor, style.borderLeftColor],
+            filled: style.backgroundColor !== "rgba(0, 0, 0, 0)",
           };
         });
-        expect(chrome).toEqual({ focusVisible: false, outline: "none", sides: Array(3).fill("rgba(0, 0, 0, 0)") });
+        expect(chrome).toEqual({ focusVisible: false, outline: "none", sides: Array(4).fill("rgba(0, 0, 0, 0)"), filled: true });
       });
     }
 

@@ -275,27 +275,33 @@ test.describe("Translucency Opacity (#1735)", () => {
   });
 
   test.describe("Windows (acrylic)", () => {
-    test("enabling translucency in Settings explains where it takes effect", async ({ page }) => {
+    const bodyBackground = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+
+    test("Translucency in Settings changes the open window both ways (#1923)", async ({ page }) => {
       await open(page, { platform: "Win32", translucency: false });
+      const html = page.locator("html");
+      const opaque = await bodyBackground(page);
       await openSettings(page);
       await page.getByPlaceholder("Filter settings...").fill("translucency");
-      await page.locator(".setting-row", { has: page.locator(".setting-label", { hasText: /^Translucency$/ }) }).locator(".toggle").click();
+      const toggle = page.locator(".setting-row", { has: page.locator(".setting-label", { hasText: /^Translucency$/ }) }).locator(".toggle");
 
-      const toast = page.getByRole("status").filter({ hasText: "Translucency changes apply to new windows." });
-      await expect(toast).toBeVisible();
-      await expect(toast).toHaveCSS("opacity", "1");
+      await toggle.click();
+      await expect(html).toHaveAttribute("data-material", "acrylic");
+      expect(await bodyBackground(page)).toBe("rgba(0, 0, 0, 0)");
       await expect(slider(page)).toBeVisible();
-      await expect(page.locator("html")).not.toHaveAttribute("data-material");
+
+      await toggle.click();
+      await expect(html).not.toHaveAttribute("data-material");
+      await expect(html).not.toHaveAttribute("data-native-backdrop");
+      expect(await bodyBackground(page)).toBe(opaque);
+      await expect(slider(page)).toHaveCount(0);
     });
 
-    test("disabling translucency from the command palette explains where it takes effect", async ({ page }) => {
+    test("Toggle Translucency in the command palette changes the open window (#1923)", async ({ page }) => {
       await open(page, { platform: "Win32" });
-      await runPaletteCommand(page, "Toggle Translucency");
-
-      await expect(page.getByRole("status").filter({ hasText: "Translucency changes apply to new windows." })).toBeVisible();
       await expect(page.locator("html")).toHaveAttribute("data-material", "acrylic");
-      await openSettings(page);
-      await expect(slider(page)).toHaveCount(0);
+      await runPaletteCommand(page, "Toggle Translucency");
+      await expect(page.locator("html")).not.toHaveAttribute("data-material");
     });
 
     test("material, transparent body, coverage vars and the slider match macOS", async ({ page }) => {

@@ -237,7 +237,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src/lib/state/dialog-presentation-context.ts` — private scope/visibility/focus context inherited by the shared SDK Modal.
 - `src/lib/state/tab-visibility-context.ts` — whether the component's window tab is the shown one; set by `PaneLayoutView`, read by `Modal` so a dialog in a retained hidden tab never owns input (#1959).
 - `run-after-close.ts` — runs a command chosen from a modal launcher (the command palette) only after the launcher has released the top modal surface, so the dialog it opens is not closed as the caller.
-- `open-with.svelte.ts` — captured application-choice sessions, late-result rejection and single launch lifecycle.
+- `open-with.svelte.ts` — captured application-choice sessions, late-result rejection and single launch lifecycle; on Windows it opens the system dialog instead (#2199).
 
 - `recycle-bin.ts` — turns the native Recycle Bin IPC result into a user-visible failure toast; called by the Trash view's "Open in System File Manager" action (`trash-location.ts`).
 - `trash-provider.ts` — eager half of the in-app Trash (#863): registers the built-in `trash://` fs provider (installed by `+page.svelte`) and lazily loads `trash-location.ts`, passing it the startup-graph context-menu registry. `dropTrashEntries` is the drop seam for Trash drags (#1554), forwarding to the lazy route.
@@ -356,7 +356,8 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `window-title.svelte.ts` — resolves launch-home context and keeps the native OS title synchronized with the active pane directory.
 - `window-close.ts` — owns synchronous close admission, native close requests, terminal destruction and failure recovery.
 - `window-chrome.ts` — owns native maximize-state observation, resize query coalescing, and late listener/read retirement.
-- `window-translucency.svelte.ts` — the platform's window material (published by `src-tauri/src/translucency.rs`) and this window's own, fixed once its settings load (`followTranslucencySetting` keeps the site demo's frame following the setting instead); drives `data-native-backdrop`/`data-material` and the Settings rows (#1757).
+- `opaque-background.ts` — caches the page's opaque theme colour for windows that have yet to boot, and returns it for a window turning opaque (#1923).
+- `window-translucency.svelte.ts` — the platform's window material (published by `src-tauri/src/translucency.rs`) and this window's own: an open Windows window follows the setting, native side first (`followMaterialSetting`, #1923), and a macOS one keeps what it was built with (`followTranslucencySetting` keeps the site demo's frame following the setting instead); drives `data-native-backdrop`/`data-material` and the Settings rows (#1757).
 - `acrylic-compensation.ts` — resolves the window body and island fills through a probe and sets the compensated `--acrylic-*-fill` colours on an acrylic window (#1966); driven by the material effect in `routes/+page.svelte`.
 - `workspaces.svelte.ts` — save/restore named workspaces.
 - `bookmarks.svelte.ts` — sidebar bookmarks store.
@@ -599,7 +600,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `picker-search.ts` — ranks picker recents/frequent folders and backend matches with extension filtering and a 20-row cap.
 - `file-picker.ts` — case-insensitive extension matching for picker listings and quick search, preserving folder navigation.
 - `file-types.ts` — extension→type/category detection + display; `isGitRepoFolder` (git-repo folder icon selection, #463).
-- `open-with.ts` — single-file selection eligibility and explicit Linux-only application-choice availability.
+- `open-with.ts` — single-file selection eligibility and where Open With is available (Linux chooser, Windows system dialog, #2199).
 - `relative-time.ts` — shared compact elapsed-time labels for file metadata, today's git commits, and PR comments.
 - `path.ts` — path normalization/join/parent/relative helpers, including native parent/equality helpers that retain POSIX backslashes.
 - `paste-source.ts` — pure file-list Paste source selection: the app's own Copy/Cut while the system clipboard mirrors it (or, for Copy only, when it cannot be read), otherwise an external file list (#865).
@@ -797,7 +798,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 ## src/lib/themes/ — CSS theme files. Edit for theming/colors.
 
-- `index.css` (aggregator), `syntax.css` (code highlight), `git-status.css` (`--git-*` light/dark defaults for file-list Git tints, #1852), and per-theme: `dark.css`, `light.css`, `aurora.css`, `catppuccin.css`, `desert.css`, `gruvbox.css`, `hacker.css`, `horizon.css`, `nord.css`, `ocean-blue.css`, `solarized-light.css`, `tahoe.css`.
+- `index.css` (aggregator), `syntax.css` (code highlight), `git-status.css` (`--git-*` light/dark defaults for file-list Git tints, #1852), `selection.css` (fill, inks and focus edge of selected entries, #2261), and per-theme: `dark.css`, `light.css`, `aurora.css`, `catppuccin.css`, `desert.css`, `gruvbox.css`, `hacker.css`, `horizon.css`, `nord.css`, `ocean-blue.css`, `solarized-light.css`, `tahoe.css`.
 
 ## src/lib/layouts/ — built-in layout themes (#1306; contract in docs/layout-themes.md).
 
@@ -839,8 +840,9 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `progress.rs` — the Tauri event bus as the platform progress tracker's `ProgressSink` (`AppEvents`).
 - `terminal.rs` — the six `terminal_*` Tauri commands (#139): thin wrappers over `src-tauri/crates/explorer-platform/src/terminal.rs` that pass the window label as owner and emit `terminal-output/exit/cwd-{id}` to that window; re-exports `on_window_destroyed` for the run loop and renderer recovery (#2040).
 - `system.rs` — native launch context, the Recycle Bin command (forwards to the platform's `files/recycle_bin.rs`, #2112), window theme and log-path commands.
-- `translucency.rs` — Tauri side of the Translucency setting (#1757): re-exports the material policy from `explorer_platform::translucency` (#2046) and maps a material onto `WindowEffect`s (`MACOS_VIBRANCY_MATERIAL`, the main window's effects), the `__TRANSLUCENCY_MATERIAL__`/`__WINDOW_MATERIAL__` init scripts every page reads, and `url_material` (a JS-created window's `material=` URL parameter).
+- `translucency.rs` — Tauri side of the Translucency setting (#1757): re-exports the material policy from `explorer_platform::translucency` (#2046) and maps a material onto `WindowEffect`s (`MACOS_VIBRANCY_MATERIAL`, the main window's effects), the `__TRANSLUCENCY_MATERIAL__`/`__WINDOW_MATERIAL__` init scripts every page reads, and `url_material` (a JS-created window's `material=` URL parameter), and the `set_window_translucent` command (#1923).
 - `translucency/inactive_backdrop.rs` — Windows only (#1903): subclasses a translucent window so `WM_NCACTIVATE` deactivation still reaches tao but the frame is re-activated for DWM, keeping Acrylic/Mica drawn while the window is unfocused.
+- `translucency/live.rs` — Windows only (#1923): redoes on an open window what `transparent` does at creation (DWM blur-behind region, zero-alpha WebView2 background, zero-filled client area) with the material, or undoes it.
 - `user_report.rs` — `submit_user_report` command: supplies the report window's scale factor and the app version to `src-tauri/crates/explorer-platform/src/user_report.rs` (#2044).
 - `user_report_github.rs` — the report-token commands over `src-tauri/crates/explorer-platform/src/user_report_github.rs` (#1455, #2044).
 - `portal/parent.rs` — attaches GTK picker surfaces to the native Wayland/X11 parents the platform's `portal/parent_identifier.rs` parses, before mapping.
@@ -1346,7 +1348,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `linux_mount_watch.rs` — POLLPRI watch on `/proc/self/mountinfo` that pushes `drives-changed` when mount-table-derived drives (rclone FUSE, bind/manual mounts) change. The opt-in real-kernel/namespace test moved to `src-tauri/crates/explorer-platform/test_support/linux_mount_watch.rs` (#926); run via `cargo test --lib files::linux_mount_watch::privileged_tests -- --ignored` under the documented `unshare`.
 - `linux_volume_monitor.rs` — one long-lived UDisks2 subscription (ObjectManager + PropertiesChanged + NameOwnerChanged) feeding a cached snapshot, 30 s backstop resync, reconnect/fallback, and `drives-changed` notifications.
 - `external_apps.rs` — open files / image viewers / terminals externally.
-- `open_with.rs` — Linux suitable GIO application catalogue and revalidated desktop-ID launch for regular files, without association changes.
+- `open_with.rs` — Linux suitable GIO application catalogue and revalidated desktop-ID launch for regular files, without association changes; on Windows, the system Open with dialog on its own STA thread (#2199).
 - `recycle_bin.rs` — opens the OS Recycle Bin view (#2112): Linux FileManager1 `trash:///` with a graphical-file-manager fallback only on definite unavailability, Windows `shell:RecycleBinFolder`, macOS `~/.Trash`. #660/#757 tests in `src-tauri/crates/explorer-platform/test_support/issue_660_*.rs`.
 - `src-tauri/crates/explorer-platform/src/files/recovery/journal.rs` — bounded opaque SQLite records, recognized schema, unique global generations, atomic multi-record admission and transactional compare-and-swap writes.
 - `src-tauri/crates/explorer-platform/src/files/entry_version.rs` — shared bounded object/content/mode/ownership observations that survive link and rename operations; durable shape validation.

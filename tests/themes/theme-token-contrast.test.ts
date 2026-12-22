@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 
 const THEMES_DIR = new URL("../../src/lib/themes/", import.meta.url);
 const SOURCE_DIR = new URL("../../src/", import.meta.url);
-const NON_THEME_FILES = new Set(["index.css", "syntax.css", "git-status.css"]);
+const NON_THEME_FILES = new Set(["index.css", "syntax.css", "git-status.css", "selection.css"]);
 const AA_TEXT = 4.5;
 /** WCAG 1.4.11 non-text contrast, which a focus indicator must meet. */
 const NON_TEXT = 3;
@@ -119,6 +119,52 @@ describe("Git status name tints (#1852)", () => {
       const rgb = parseHex(value);
       expect(rgb, `--${token} = ${value}`).not.toBeNull();
       expect(contrastRatio(rgb!, color(tokens, "background-solid"))).toBeGreaterThanOrEqual(AA_TEXT);
+    });
+  });
+});
+
+// Selected entries (#2261): the fills in `selection.css` are stronger than text
+// tokens are tuned for, so the inks drawn on them have their own contract.
+describe("selected entries", () => {
+  const css = readFileSync(new URL("selection.css", THEMES_DIR), "utf8");
+  const share = (pattern: RegExp): number => {
+    const match = pattern.exec(css);
+    if (!match) throw new Error(`selection.css has no ${pattern}`);
+    return Number(match[1]) / 100;
+  };
+  const fills = {
+    selected: share(/--selected-fill:\s*(\d+)%/),
+    focused: share(/--selected-focus-fill:\s*(\d+)%/),
+  };
+  const mutedInk = share(/--selected-muted:[^;]*var\(--text-primary\) (\d+)%/);
+  const gitInk = share(/--selected-git-ink:\s*(\d+)%/);
+  const edgeAccent = share(/--entry-focus-edge:[^;]*var\(--accent\) (\d+)%/);
+  const mix = (a: Rgb, b: Rgb, amount: number): Rgb =>
+    a.map((c, i) => c * amount + b[i] * (1 - amount)) as unknown as Rgb;
+
+  it("fills more strongly under the keyboard cursor", () => {
+    expect(fills.focused).toBeGreaterThan(fills.selected);
+  });
+
+  describe.each(themes)("$id", ({ id, tokens }) => {
+    const ink = color(tokens, "text-primary");
+    const light = /color-scheme:\s*light\b/.test(readFileSync(new URL(`${id}.css`, THEMES_DIR), "utf8"));
+
+    it.each(Object.entries(fills))("%s: names, muted cells and Git tints meet AA", (_, amount) => {
+      const fill = mix(color(tokens, "accent"), color(tokens, "background-solid"), amount);
+      expect(contrastRatio(ink, fill)).toBeGreaterThanOrEqual(AA_TEXT);
+      expect(contrastRatio(mix(ink, fill, mutedInk), fill)).toBeGreaterThanOrEqual(AA_TEXT);
+      for (const [name, fallback] of GIT_DEFAULTS) {
+        const tint = parseHex(tokens.get(name) ?? (light ? fallback.light : fallback.dark))!;
+        expect(contrastRatio(mix(ink, tint, gitInk), fill), name).toBeGreaterThanOrEqual(AA_TEXT);
+      }
+    });
+
+    it("the focus edge meets 3:1 on the window surface and on the focused fill", () => {
+      const surface = color(tokens, "background-solid");
+      const edge = mix(color(tokens, "accent"), ink, edgeAccent);
+      expect(contrastRatio(edge, surface)).toBeGreaterThanOrEqual(NON_TEXT);
+      expect(contrastRatio(edge, mix(color(tokens, "accent"), surface, fills.focused))).toBeGreaterThanOrEqual(NON_TEXT);
     });
   });
 });

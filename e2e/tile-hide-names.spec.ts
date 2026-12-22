@@ -48,11 +48,12 @@ test.describe("Tiles with hidden names (#2226)", () => {
     // The status bar's first item: the window's lower left corner.
     expect((await hint.boundingBox())!.x).toBeLessThan(40);
 
-    // Selection stays visible without a name: the accent underline.
+    // Selection stays visible without a name: the accent fill.
     await first.click();
     await expect(first).toHaveClass(/selected/);
-    const underline = await first.evaluate((el) => getComputedStyle(el).borderBottomColor);
-    expect(underline).not.toBe("rgba(0, 0, 0, 0)");
+    await page.mouse.move(0, 0);
+    const fill = await first.evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(fill).not.toBe("rgba(0, 0, 0, 0)");
     await page.screenshot({ path: `${SHOTS}/tiles-names-hidden.png`, animations: "disabled" });
   });
 

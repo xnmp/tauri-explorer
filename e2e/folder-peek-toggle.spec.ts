@@ -25,7 +25,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 /** Classic Details geometry: the name cell starts at the row's content edge
- * (selection border + 16px padding) and its first child is the icon. */
+ * (1px border + 18px padding) and its first child is the icon. */
 async function nameGeometry(page: Page, path: string) {
   return row(page, path).evaluate(element => {
     const style = getComputedStyle(element);
@@ -52,7 +52,7 @@ async function expectClassicDetails(page: Page) {
   await expect(pane(page).getByRole("treegrid")).toHaveCount(0);
   for (const path of [`${root}/Alpha`, `${root}/root.txt`]) {
     const geometry = await nameGeometry(page, path);
-    expect(geometry.padding).toBe("16px");
+    expect(geometry.padding).toBe("18px");
     expect(geometry.cell).toBeCloseTo(geometry.contentEdge, 1);
     expect(geometry.cellPadding).toBe("0px");
     expect(geometry.icon).toBeCloseTo(geometry.cell, 1);

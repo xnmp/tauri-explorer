@@ -1,4 +1,6 @@
-import { listOpenWithApplications, openFileWithApplication } from "$lib/api/open";
+import { listOpenWithApplications, openFileWithApplication, showOpenWithDialog } from "$lib/api/open";
+import { isWindows } from "$lib/domain/platform";
+import { toastStore } from "./toast.svelte";
 import type { OpenWithApplication } from "$lib/domain/open-with";
 
 export function createOpenWithStore() {
@@ -19,6 +21,12 @@ export function createOpenWithStore() {
 
   async function open(selectedPath: string): Promise<void> {
     if (phase === "launching") return;
+    if (isWindows) {
+      // Windows has its own chooser (#2199); it opens the file itself.
+      const shown = await showOpenWithDialog(selectedPath);
+      if (!shown.ok) toastStore.show(shown.error, "error");
+      return;
+    }
     const opening = {};
     session = opening;
     path = selectedPath;

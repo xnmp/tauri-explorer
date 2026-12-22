@@ -9,7 +9,7 @@
 
 use super::tile_panels::{
     ribbon_channel, tab_x, BandSide, GroupGeometry, PanelBox, Rect, RowMetrics, RIBBON_HALF,
-    R_PANEL,
+    R_PANEL, STACKED_LABEL_HEIGHT,
 };
 
 /// The tab's corner radius.
@@ -188,7 +188,6 @@ struct RibbonBuilder {
     path: Vec<Seg>,
     samples: Vec<Sample>,
     at: (f32, f32),
-    compact: bool,
 }
 
 impl RibbonBuilder {
@@ -237,12 +236,7 @@ impl RibbonBuilder {
             self.curve((x0, mid), (x, mid), (x, y1));
         } else {
             let sign = dx.signum();
-            let r = if self.compact {
-                R_BEND.min(((y1 - y0) / 2.0).max(0.0))
-            } else {
-                R_BEND
-            };
-            let k = KAPPA;
+            let (r, k) = (R_BEND, KAPPA);
             self.line(x0, mid - r);
             self.curve(
                 (x0, mid - r + k * r),
@@ -262,9 +256,8 @@ impl RibbonBuilder {
 
 /// `ribbonGeometry`: down from the parent, across to the channel in the
 /// gap before the first intervening band, down the channel, across to the
-/// label after the last one. `compact` (mid-motion) shrinks the bends into
-/// whatever gap exists. Analytic tangents give parallel edges.
-pub fn ribbon_geometry(route: &RibbonRoute, compact: bool) -> RibbonGeometry {
+/// label after the last one. Analytic tangents give parallel edges.
+pub fn ribbon_geometry(route: &RibbonRoute) -> RibbonGeometry {
     let RibbonRoute {
         sx,
         sy,
@@ -282,24 +275,9 @@ pub fn ribbon_geometry(route: &RibbonRoute, compact: bool) -> RibbonGeometry {
             dy: 1.0,
         }],
         at: (sx, sy),
-        compact,
     };
     if sx != channel {
-        let first_top = obstacles
-            .iter()
-            .map(|o| o.y0)
-            .reduce(f32::min)
-            .unwrap_or(ey);
-        let gap = (first_top - sy).max(0.0);
-        let (from, to) = if compact {
-            (
-                sy + 6f32.min(gap / 4.0),
-                sy + 66f32.min(gap - 10f32.min(gap / 4.0)),
-            )
-        } else {
-            (sy + 6.0, sy + 66.0)
-        };
-        b.shift(channel, from, to);
+        b.shift(channel, sy + 6.0, sy + 66.0);
     }
     if ex != channel {
         let last_bottom = obstacles
@@ -307,17 +285,7 @@ pub fn ribbon_geometry(route: &RibbonRoute, compact: bool) -> RibbonGeometry {
             .map(|o| o.y1)
             .reduce(f32::max)
             .unwrap_or(sy);
-        let gap = (ey - b.at.1.max(last_bottom)).max(0.0);
-        let (from, to) = if compact {
-            (
-                b.at.1
-                    .max(last_bottom + 10f32.min(gap / 4.0))
-                    .max(ey - 66.0),
-                ey - 6f32.min(gap / 4.0),
-            )
-        } else {
-            (b.at.1.max(last_bottom + 10.0).max(ey - 66.0), ey - 6.0)
-        };
+        let (from, to) = (b.at.1.max(last_bottom + 10.0).max(ey - 66.0), ey - 6.0);
         b.shift(ex, from, to);
     }
     b.line(ex, ey);
@@ -600,10 +568,9 @@ pub struct PanelOutline {
     pub bridge: Option<Rect>,
 }
 
-/// A stacked label's top: its tab rises `label_height` above the panel
-/// (`STACKED_LABEL_HEIGHT` laid out, less mid-motion).
+/// A stacked label's top: its tab rises above the panel.
 fn label_top(b: &PanelBox) -> f32 {
-    b.top - b.label_height.max(0.0)
+    b.top - STACKED_LABEL_HEIGHT
 }
 
 /// The panel's and its label's rectangles, group-local.
@@ -683,7 +650,7 @@ fn attached_outline(b: &PanelBox, m: &RowMetrics, row_top: f32) -> Outline {
 /// Attached panels join their parent tile's tab; a stacked panel's label
 /// tab joins the parent's highlight through a ribbon routed round the
 /// below band and earlier stacked panels.
-pub fn group_outlines(g: &GroupGeometry, m: &RowMetrics, compact: bool) -> Vec<PanelOutline> {
+pub fn group_outlines(g: &GroupGeometry, m: &RowMetrics) -> Vec<PanelOutline> {
     let row_top = g.row_top;
     let row_bottom = row_top + m.tile_height;
     g.boxes
@@ -718,7 +685,7 @@ pub fn group_outlines(g: &GroupGeometry, m: &RowMetrics, compact: bool) -> Vec<P
                 channel: channel.channel,
                 obstacles,
             };
-            let geometry = ribbon_geometry(&route, compact);
+            let geometry = ribbon_geometry(&route);
             let parent = Rect {
                 x0: tab.0,
                 x1: tab.1,
@@ -897,8 +864,6 @@ mod tests {
             top: if side == BandSide::Above { 0.0 } else { 120.0 },
             height: 180.0,
             label: None,
-            label_height: 0.0,
-            opacity: 1.0,
         }
     }
 
@@ -939,7 +904,7 @@ mod tests {
             row_top,
             boxes,
         };
-        let bridge = |g: &GroupGeometry| group_outlines(g, &metrics(), false)[0].bridge;
+        let bridge = |g: &GroupGeometry| group_outlines(g, &metrics())[0].bridge;
         let rect = |x0, x1, y0, y1| Some(Rect { x0, x1, y0, y1 });
         assert_eq!(
             bridge(&group(vec![panel(BandSide::Below)], 0.0)),
@@ -956,7 +921,6 @@ mod tests {
         assert_eq!(bridge(&group(vec![touching], 0.0)), None);
         let stacked = PanelBox {
             label: Some((100.0, 240.0)),
-            label_height: 30.0,
             top: 200.0,
             ..panel(BandSide::Stacked)
         };
@@ -976,7 +940,7 @@ mod tests {
 
     #[test]
     fn a_ribbon_with_a_free_channel_under_its_parent_runs_straight_down() {
-        let g = ribbon_geometry(&route(396.0, 396.0, 396.0, vec![]), false);
+        let g = ribbon_geometry(&route(396.0, 396.0, 396.0, vec![]));
         assert_eq!(g.path, [Seg::Move(396.0, 129.0), Seg::Line(396.0, 600.0)]);
         assert!(ribbon_hit(&g, 400.0, 300.0, 7.0));
         assert!(!ribbon_hit(&g, 404.0, 300.0, 3.0));
@@ -992,7 +956,7 @@ mod tests {
             y0: 205.0,
             y1: 513.0,
         };
-        let g = ribbon_geometry(&route(430.0, 453.0, 453.0, vec![obstacle]), false);
+        let g = ribbon_geometry(&route(430.0, 453.0, 453.0, vec![obstacle]));
         let centre = points(&g.path);
         assert_eq!(centre[0], (430.0, 129.0));
         assert_eq!(*centre.last().unwrap(), (453.0, 600.0));
@@ -1016,7 +980,7 @@ mod tests {
     }
 
     #[test]
-    fn long_runs_bend_at_18px_and_compact_bends_fit_a_small_gap() {
+    fn long_runs_bend_at_18px() {
         let obstacle = |y0: f32| Rect {
             x0: 0.0,
             x1: 580.0,
@@ -1028,7 +992,7 @@ mod tests {
             ey: 400.0,
             ..route(100.0, 600.0, 600.0, vec![obstacle(80.0)])
         };
-        let g = ribbon_geometry(&long, false);
+        let g = ribbon_geometry(&long);
         assert_eq!(
             g.path
                 .iter()
@@ -1036,24 +1000,11 @@ mod tests {
                 .count(),
             2
         );
-        let compact = ribbon_geometry(
-            &RibbonRoute {
-                obstacles: vec![obstacle(10.0)],
-                ..long
-            },
-            true,
-        );
-        let ys: Vec<f32> = points(&compact.path).iter().map(|p| p.1).collect();
-        assert!(ys.iter().all(|y| *y >= 0.0 && y.is_finite()));
-        assert!(compact
-            .left
-            .iter()
-            .all(|q| q.x.is_finite() && q.y.is_finite()));
     }
 
     #[test]
     fn a_corridor_leaves_out_what_covers_it_and_ends_at_the_tile_and_label() {
-        let g = ribbon_geometry(&route(396.0, 396.0, 396.0, vec![]), false);
+        let g = ribbon_geometry(&route(396.0, 396.0, 396.0, vec![]));
         assert_eq!(
             ribbon_corridor(&g, 32.0, &[]),
             [Rect {
@@ -1152,7 +1103,7 @@ mod tests {
     #[test]
     fn only_the_stacked_panel_has_a_ribbon_from_its_parent_to_its_label() {
         let (g, m) = mock_group();
-        let outlines = group_outlines(&g, &m, false);
+        let outlines = group_outlines(&g, &m);
         let paths: Vec<&str> = outlines.iter().map(|o| o.path.as_str()).collect();
         let boxes: Vec<&str> = g.boxes.iter().map(|b| b.path.as_str()).collect();
         assert_eq!(paths, boxes);
@@ -1207,7 +1158,7 @@ mod tests {
     #[test]
     fn accents_point_at_their_parent_with_ordered_stops() {
         let (g, m) = mock_group();
-        for (o, b) in group_outlines(&g, &m, false).iter().zip(&g.boxes) {
+        for (o, b) in group_outlines(&g, &m).iter().zip(&g.boxes) {
             let ys: Vec<f32> = o.outline.accent.iter().map(|s| s.y).collect();
             assert!(ys.windows(2).all(|w| w[0] <= w[1]), "{ys:?}");
             match b.side {
@@ -1232,6 +1183,6 @@ mod tests {
             row_top: 0.0,
             boxes: vec![],
         };
-        assert!(group_outlines(&g, &metrics(), false).is_empty());
+        assert!(group_outlines(&g, &metrics()).is_empty());
     }
 }

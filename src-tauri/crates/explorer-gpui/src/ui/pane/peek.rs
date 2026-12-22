@@ -394,7 +394,7 @@ impl PaneView {
 
     /// Opens or closes a folder's peek (caret, click, command).
     /// Tiles keeps the toggled row in place and reveals the opened panel
-    /// (`ui::pane::tile_motion`) instead of revealing the cursor.
+    /// (`ui::pane::tile_anchor`) instead of revealing the cursor.
     pub fn toggle_peek(&mut self, path: &str, cx: &mut Context<Self>) {
         self.before_peek_change();
         self.state.toggle_peek(path);

@@ -1429,7 +1429,7 @@ impl WorkspaceView {
                 self.reveal = Some(crate::domain::pane_reveal::Reveal::closing(survivor, pane));
                 let task = cx.spawn_in(window, async move |this, cx| {
                     cx.background_executor()
-                        .timer(crate::domain::entry_reflow::GLIDE)
+                        .timer(crate::domain::pane_reveal::REVEAL)
                         .await;
                     let _ = this.update_in(cx, |ws, window, cx| ws.finish_closing(window, cx));
                 });
@@ -1600,9 +1600,6 @@ impl WorkspaceView {
                 },
             );
         let state = PaneState::split_from(&source.read(cx).state);
-        // The split resizes the source: its entries glide to their new
-        // places (RN-11).
-        source.update(cx, |pane, cx| pane.glide_next_reflow(cx));
         let id = self.alloc_pane();
         self.insert_pane(id, state, true, window, cx);
         self.model.split(source_id, id, side);

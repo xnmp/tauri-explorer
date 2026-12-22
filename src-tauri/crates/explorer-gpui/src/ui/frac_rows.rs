@@ -21,7 +21,7 @@ use std::ops::Range;
 use gpui_kit::*;
 
 use crate::domain::row_window::Rows;
-use crate::domain::tile_motion::reveal_target;
+use crate::domain::tile_anchor::reveal_target;
 use crate::ui::theme::Tokens;
 
 /// Rows built past each edge of the view.

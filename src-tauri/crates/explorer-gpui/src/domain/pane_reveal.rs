@@ -3,15 +3,21 @@
 //! it had before the split, covering the new pane, and its far edge moves
 //! back to its new place over the split's 220ms; the divider travels with
 //! that edge and the new pane is uncovered from the divider's side, its
-//! content still at its final place. The source's entries glide over the
-//! same clock (`entry_reflow`). Pure: the workspace paints it.
+//! content still at its final place. Both panes' entries are in their
+//! places from the first frame. Pure: the workspace paints it.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use super::entry_reflow::{easing, GLIDE};
+/// `PANE_CREATION_MS`.
+pub const REVEAL: Duration = Duration::from_millis(220);
+
+/// `PANE_CREATION_EASING`: `cubic-bezier(0.33, 1, 0.68, 1)`.
+fn easing(t: f32) -> f32 {
+    super::easing::cubic_bezier(0.33, 1.0, 0.68, 1.0, t)
+}
 
 /// The reveal of `pane`, split off `source`. Its clock starts on the first
-/// frame that draws the split, as the glide's does.
+/// frame that draws the split.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Reveal {
     pub source: u64,
@@ -46,7 +52,7 @@ impl Reveal {
     /// as a pane closes.
     pub fn eased(&mut self, now: Instant) -> f32 {
         let start = *self.start.get_or_insert(now);
-        let t = now.saturating_duration_since(start).as_secs_f32() / GLIDE.as_secs_f32();
+        let t = now.saturating_duration_since(start).as_secs_f32() / REVEAL.as_secs_f32();
         let done = easing(t.clamp(0.0, 1.0));
         if self.closing {
             1.0 - done
@@ -58,7 +64,7 @@ impl Reveal {
     /// Whether it still moves at `now`: true until its clock has run.
     pub fn running(&self, now: Instant) -> bool {
         self.start
-            .is_none_or(|start| now.saturating_duration_since(start) < GLIDE)
+            .is_none_or(|start| now.saturating_duration_since(start) < REVEAL)
     }
 }
 
@@ -74,7 +80,6 @@ pub fn covered(extent: f32, gap: f32, eased: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn the_held_frame_covers_the_new_pane_and_the_gap_then_nothing() {
@@ -101,8 +106,8 @@ mod tests {
             "ease-out: past half at half time: {mid}"
         );
         assert!(r.running(start + Duration::from_millis(219)));
-        assert_eq!(r.eased(start + GLIDE), 1.0);
-        assert!(!r.running(start + GLIDE));
+        assert_eq!(r.eased(start + REVEAL), 1.0);
+        assert!(!r.running(start + REVEAL));
     }
 
     #[test]
@@ -110,10 +115,10 @@ mod tests {
         let t0 = Instant::now();
         let mut r = Reveal::closing(1, 2);
         assert_eq!(r.eased(t0), 1.0, "all of the pane shows at the start");
-        assert!(r.running(t0 + GLIDE / 2));
-        let mid = r.eased(t0 + GLIDE / 2);
+        assert!(r.running(t0 + REVEAL / 2));
+        let mid = r.eased(t0 + REVEAL / 2);
         assert!(mid > 0.0 && mid < 1.0, "{mid}");
-        assert_eq!(r.eased(t0 + GLIDE * 2), 0.0, "covered at the end");
-        assert!(!r.running(t0 + GLIDE));
+        assert_eq!(r.eased(t0 + REVEAL * 2), 0.0, "covered at the end");
+        assert!(!r.running(t0 + REVEAL));
     }
 }

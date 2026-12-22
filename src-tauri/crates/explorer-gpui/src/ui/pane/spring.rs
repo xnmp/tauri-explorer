@@ -351,8 +351,8 @@ impl PaneView {
         if !changed {
             return;
         }
-        // A temporary panel opens and closes with the user's motion, but is
-        // never revealed: scrolling would move it from under the drag.
+        // A temporary panel is never revealed: scrolling would move it from
+        // under the drag.
         let after = &self.state.peek.spring.open;
         let toggled = after
             .iter()

@@ -2,8 +2,7 @@
 //! contents in a panel, in a band below or above its grid row, or stacked
 //! under the row as a last resort. Pure placement and sizing ported from
 //! `domain/tile-panels.ts` (§9.1, §9.2), with the stacked ribbon's channel
-//! and the detour margins its bends need (§9.4). Open/close motion mixes
-//! two of these layouts (`domain::tile_motion`).
+//! and the detour margins its bends need (§9.4).
 
 use std::collections::HashMap;
 
@@ -551,11 +550,6 @@ pub struct PanelBox {
     pub height: f32,
     /// A stacked panel's label (x0, width), above the box.
     pub label: Option<(f32, f32)>,
-    /// How far a stacked label's tab rises above the box
-    /// ([`STACKED_LABEL_HEIGHT`] when laid out, less mid-motion).
-    pub label_height: f32,
-    /// 1 when laid out; an opening or closing panel fades mid-motion.
-    pub opacity: f32,
 }
 
 /// One grid row with its bands, computed, never measured.
@@ -770,12 +764,6 @@ pub fn build_model(
                     },
                     height: panel_height,
                     label,
-                    label_height: if label.is_some() {
-                        STACKED_LABEL_HEIGHT
-                    } else {
-                        0.0
-                    },
-                    opacity: 1.0,
                 });
             }
         };

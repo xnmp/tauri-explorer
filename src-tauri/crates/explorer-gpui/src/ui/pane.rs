@@ -65,10 +65,9 @@ mod list;
 mod marquee;
 mod miller;
 mod peek;
-mod reflow;
 mod spring;
 mod thumbnail;
-mod tile_motion;
+mod tile_anchor;
 mod tiles;
 mod virtual_folder;
 
@@ -498,10 +497,6 @@ pub struct PaneView {
     /// The window's display scale as of the last frame (device px per
     /// logical px), for bitmaps drawn at the display's density.
     device_scale: f32,
-    /// Where the entries were painted when a split was about to resize
-    /// the pane, and the glide planned from it (`reflow`, RN-11).
-    glide_from: Option<crate::domain::entry_reflow::Positions>,
-    glide: Option<crate::domain::entry_reflow::Glide>,
     reveal_owner: Option<String>,
     /// The zoom (`Tokens::scale`) and the scrollbar gutter in design
     /// pixels, as of the last render.
@@ -649,8 +644,8 @@ pub struct PaneView {
     bin_revision: u64,
     /// Folder Peek scans, watches and pointer state.
     peek: peek::PanePeek,
-    /// Tiles panels' open/close motion and scroll anchor.
-    tile_motion: tile_motion::TileMotion,
+    /// What a Tiles panel change keeps in view.
+    tile_anchor: tile_anchor::TileAnchor,
     /// Spring-loaded peeks during a drag (#1242).
     spring: spring::PaneSpring,
     /// Miller columns: ancestor listings, their watches and the width drag.
@@ -841,8 +836,6 @@ impl PaneView {
             flow_scroll: ScrollHandle::new(),
             seen_viewport: size(px(800.), px(600.)),
             device_scale: 1.0,
-            glide_from: None,
-            glide: None,
             reveal_owner: None,
             zoom: Tokens::get(cx).scale,
             gutter: Tokens::get(cx).t.scrollbar().gutter,
@@ -900,7 +893,7 @@ impl PaneView {
             bin: Default::default(),
             bin_revision: 0,
             peek: peek::PanePeek::default(),
-            tile_motion: tile_motion::TileMotion::default(),
+            tile_anchor: tile_anchor::TileAnchor::default(),
             spring: spring::PaneSpring::default(),
             miller: miller::PaneMiller::new(AppState::dir_change_seq(cx), cx),
             preview_watches: Default::default(),
@@ -5718,7 +5711,6 @@ impl PaneView {
                 self.reveal_cursor();
             }
         }
-        self.running_glide(window, cx);
         let tk = Tokens::in_window(window, cx);
         match self.render_placeholder(&tk, window, cx) {
             Some(p) => p,
@@ -6478,7 +6470,7 @@ impl Render for PaneView {
         let band = self.render_marquee(&tk, cx);
         let spring = self.render_spring(cx);
         if self.state.view != ViewMode::Tiles {
-            self.tile_motion.reset();
+            self.tile_anchor = tile_anchor::TileAnchor::default();
         }
         self.sync_drive(cx);
         // The list lays out at the size layout gives it this frame: read

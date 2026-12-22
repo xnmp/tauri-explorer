@@ -2573,118 +2573,77 @@ fn a_row_insets_gutter_inside_a_spring_peek_keeps_it_open(cx: &mut TestAppContex
     assert!(spring_open(cx, &fx).is_empty(), "the drop closes it");
 }
 
-// ── Tiles panel motion (FP-R3) and anchoring (FP-R4) ───────────────────────
+// ── Tiles panels open at once (FP-R3) and stay anchored (FP-R4) ────────────
 
 /// Turns motion on (the fixture reduces it) or back off.
 fn motion(cx: &mut TestAppContext, on: bool) {
     cx.update(|cx| cx.set_reduce_motion(!on));
 }
 
-/// `folder-peek-tiles.spec.ts` "opening animates with inert ghosts and the
-/// reduced-motion path is instant" (#1241, spec §9.5): a caret opens its
-/// panel over 150ms, growing down from the row, and ends exactly where the
-/// reduced-motion path puts it at once.
+/// Toggles `path`'s peek and draws one frame, before anything the toggle
+/// schedules runs.
+fn toggle_and_draw(cx: &mut TestAppContext, fx: &Fixture, path: &Path) {
+    let path = s(path);
+    let view = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    cx.update_window(fx.handle, |_, w, cx| {
+        view.update(cx, |p, cx| p.toggle_peek(&path, cx));
+        w.render_frame(cx);
+    })
+    .unwrap();
+}
+
+/// A Tiles panel opens and closes in one step, motion on or reduced: the
+/// first frame drawn has the settled geometry, a closed panel leaves
+/// nothing behind, and nothing ticks afterwards.
 #[gpui_kit::test]
-fn a_tiles_panel_grows_from_its_row_over_150ms_into_the_reduced_motion_layout(
-    cx: &mut TestAppContext,
-) {
+fn a_tiles_panel_opens_and_closes_on_its_first_frame(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::ViewTiles);
     let alpha = fx.root.join("alpha");
-    let panel = id("tile-panel", &alpha);
-    // The reduced-motion layout, for reference.
+    let one = alpha.join("one.txt");
+    let ids = [
+        id("tile-panel", &alpha),
+        id("tile-outline", &alpha),
+        id("entry", &alpha),
+        id("entry", &one),
+    ];
+    // Listed once, so the first frame has its entries.
     click(cx, &fx, id("caret", &alpha));
-    let end = bounds(cx, &fx, panel.clone());
-    let row = bounds(cx, &fx, id("entry", &alpha));
+    let end = ids.clone().map(|i| bounds(cx, &fx, i));
+    assert!(end[0].size.height > px(50.), "{end:?}");
     click(cx, &fx, id("caret", &alpha));
-    assert!(find(cx, &fx, panel.clone()).is_none());
-    motion(cx, true);
-    click(cx, &fx, id("caret", &alpha));
-    let start = bounds(cx, &fx, panel.clone());
-    assert!(start.size.height < px(1.), "starts collapsed: {start:?}");
-    assert!(
-        near(start.top(), end.top(), 0.5),
-        "at its row: {start:?} {end:?}"
-    );
-    advance(cx, &fx, 40);
-    let mid = bounds(cx, &fx, panel.clone());
-    assert!(
-        mid.size.height > px(1.) && mid.size.height < end.size.height - px(1.),
-        "mid-motion it is shorter: {mid:?} {end:?}"
-    );
-    assert!(near(mid.top(), end.top(), 0.5), "grows down from the row");
-    advance(cx, &fx, 150);
-    assert_eq!(bounds(cx, &fx, panel), end);
-    assert_eq!(
-        bounds(cx, &fx, id("entry", &alpha)),
-        row,
-        "the row never moved"
-    );
+    for on in [true, false] {
+        motion(cx, on);
+        toggle_and_draw(cx, &fx, &alpha);
+        assert_eq!(ids.clone().map(|i| bounds(cx, &fx, i)), end, "motion {on}");
+        settle(cx, &fx);
+        let view = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+        let redraws = Rc::new(std::cell::Cell::new(0usize));
+        let count = redraws.clone();
+        let watching = cx.update(|cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)));
+        // Only the late loading message's one-shot timer may redraw.
+        for _ in 0..10 {
+            advance(cx, &fx, 20);
+        }
+        assert!(redraws.get() <= 1, "motion {on}: ticks {}", redraws.get());
+        drop(watching);
+        assert_eq!(ids.clone().map(|i| bounds(cx, &fx, i)), end, "motion {on}");
+
+        toggle_and_draw(cx, &fx, &alpha);
+        for gone in [&ids[0], &ids[1], &ids[3]] {
+            assert!(find(cx, &fx, gone.clone()).is_none(), "{gone}, motion {on}");
+        }
+        assert!(!texts(cx, &fx).iter().any(|t| t == "one.txt"));
+        settle(cx, &fx);
+    }
 }
 
-/// The reduced-motion half of the same spec: no in-between frame and no
-/// ghost, opening or closing.
-#[gpui_kit::test]
-fn with_reduced_motion_a_tiles_panel_opens_and_closes_in_one_step(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
-    run(cx, &fx, CommandId::ViewTiles);
-    let alpha = fx.root.join("alpha");
-    let panel = id("tile-panel", &alpha);
-    click(cx, &fx, id("caret", &alpha));
-    let end = bounds(cx, &fx, panel.clone());
-    assert!(end.size.height > px(50.), "{end:?}");
-    advance(cx, &fx, 200);
-    assert_eq!(bounds(cx, &fx, panel.clone()), end, "already settled");
-    click(cx, &fx, id("caret", &alpha));
-    assert!(find(cx, &fx, panel).is_none());
-    assert!(find(cx, &fx, id("tile-panel-ghost", &alpha)).is_none());
-}
-
-/// A closing panel leaves an inert ghost (`TilePanelGhost.svelte`): no
-/// entry or text of the closed folder is reachable, it collapses toward its
-/// row, and it is gone when the 150ms motion ends.
-#[gpui_kit::test]
-fn closing_a_tiles_panel_leaves_an_inert_ghost_that_collapses_and_goes(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
-    run(cx, &fx, CommandId::ViewTiles);
-    let alpha = fx.root.join("alpha");
-    click(cx, &fx, id("caret", &alpha));
-    let open = bounds(cx, &fx, id("tile-panel", &alpha));
-    motion(cx, true);
-    click(cx, &fx, id("caret", &alpha));
-    assert!(
-        find(cx, &fx, id("tile-panel", &alpha)).is_none(),
-        "no live panel"
-    );
-    let ghost = id("tile-panel-ghost", &alpha);
-    let first = bounds(cx, &fx, ghost.clone());
-    assert!(
-        near(first.size.height, open.size.height, 1.0),
-        "{first:?} {open:?}"
-    );
-    assert!(find(cx, &fx, id("entry", &alpha.join("one.txt"))).is_none());
-    assert!(
-        !texts(cx, &fx).iter().any(|t| t == "one.txt"),
-        "a ghost has no test text"
-    );
-    advance(cx, &fx, 60);
-    let mid = bounds(cx, &fx, ghost.clone());
-    assert!(
-        mid.size.height > px(1.) && mid.size.height < first.size.height - px(1.),
-        "collapses: {mid:?} {first:?}"
-    );
-    advance(cx, &fx, 150);
-    assert!(find(cx, &fx, ghost).is_none(), "gone after the motion");
-    assert!(find(cx, &fx, id("tile-outline-ghost", &alpha)).is_none());
-}
-
-/// DEVSYNC-4: a closing panel's ghost tiles draw a file link with its
-/// target's icon, as the live tiles did (`pagelink` has no extension of its
-/// own and nothing else in the panel is HTML). The ghost's tiles share one
-/// element path, so the test registry holds at most one.
+/// DEVSYNC-4: a panel's tiles draw a file link with its target's icon
+/// (`pagelink` has no extension of its own and nothing else in the panel is
+/// HTML).
 #[cfg(unix)]
 #[gpui_kit::test]
-fn a_closing_panels_ghost_draws_a_file_link_with_its_targets_icon(cx: &mut TestAppContext) {
+fn a_tiles_panel_draws_a_file_link_with_its_targets_icon(cx: &mut TestAppContext) {
     let fx = fixture_with(cx, |root| {
         // The only HTML in the panel is the link's target's icon.
         fs::write(root.join("page.html"), "x").unwrap();
@@ -2707,40 +2666,19 @@ fn a_closing_panels_ghost_draws_a_file_link_with_its_targets_icon(cx: &mut TestA
     assert_eq!(
         html_icons(cx, id("tile-panel", &alpha)),
         1,
-        "the live panel: the link wears the page's icon"
-    );
-    motion(cx, true);
-    click(cx, &fx, id("caret", &alpha));
-    assert_eq!(
-        html_icons(cx, id("tile-panel-ghost", &alpha)),
-        1,
-        "the closing ghost draws the link alike"
+        "the link wears the page's icon"
     );
 }
 
 /// `folder-peek-tiles.spec.ts` "interrupted toggles leave no ghost, faded
-/// panel or hidden tile": toggles at random intervals shorter and longer
-/// than the motion settle with no ghost, the drawn panels the open set,
-/// and no panel over the grid row.
+/// panel or hidden tile": after toggles at random short intervals the drawn
+/// panels are the open set, and no panel is over the grid row.
 #[gpui_kit::test]
-fn interrupted_tiles_toggles_leave_no_ghost_and_draw_the_open_set(cx: &mut TestAppContext) {
+fn rapid_tiles_toggles_draw_the_open_set(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::ViewTiles);
     motion(cx, true);
     let folders = ["alpha", "beta", "big"].map(|n| fx.root.join(n));
-    // A new toggle finishes the running motion first: alpha's panel jumps
-    // to its full height while beta's starts from its row.
-    toggle(cx, &fx, &folders[0]);
-    advance(cx, &fx, 40);
-    let growing = bounds(cx, &fx, id("tile-panel", &folders[0]));
-    toggle(cx, &fx, &folders[1]);
-    let finished = bounds(cx, &fx, id("tile-panel", &folders[0]));
-    assert!(
-        finished.size.height > growing.size.height + px(1.),
-        "{growing:?} -> {finished:?}"
-    );
-    let opening = bounds(cx, &fx, id("tile-panel", &folders[1]));
-    assert!(opening.size.height < px(1.), "{opening:?}");
     let mut seed: u64 = 11;
     let mut random = || {
         seed = seed * 48271 % 2147483647;
@@ -2751,17 +2689,11 @@ fn interrupted_tiles_toggles_leave_no_ghost_and_draw_the_open_set(cx: &mut TestA
         toggle(cx, &fx, path);
         advance(cx, &fx, (random() * 120.0) as u64);
     }
-    advance(cx, &fx, 400);
     let tiles: Vec<Bounds<Pixels>> = ["alpha", "beta", "big", "notes.txt", "zeta.md"]
         .iter()
         .map(|n| bounds(cx, &fx, id("entry", &fx.root.join(n))))
         .collect();
     for f in &folders {
-        assert!(find(cx, &fx, id("tile-panel-ghost", f)).is_none(), "{f:?}");
-        assert!(
-            find(cx, &fx, id("tile-outline-ghost", f)).is_none(),
-            "{f:?}"
-        );
         let open = pane(cx, &fx, |st| st.is_expanded(&s(f)));
         let drawn = find(cx, &fx, id("tile-panel", f));
         assert_eq!(drawn.is_some(), open, "{f:?}");
@@ -2776,37 +2708,10 @@ fn interrupted_tiles_toggles_leave_no_ghost_and_draw_the_open_set(cx: &mut TestA
     }
 }
 
-/// A motion redraws the pane every frame until it ends, then stops: no
-/// frame is left half drawn and nothing ticks at rest.
+/// A spring-loaded panel (#1242) opens at its full height with its tile
+/// staying under the pointer, and goes when the drag ends.
 #[gpui_kit::test]
-fn a_tiles_motion_redraws_each_frame_and_then_rests(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
-    run(cx, &fx, CommandId::ViewTiles);
-    motion(cx, true);
-    let view = fx.ws.read_with(cx, |ws, _| ws.active_pane());
-    let redraws = Rc::new(std::cell::Cell::new(0usize));
-    let count = redraws.clone();
-    cx.update(|cx| {
-        cx.observe(&view, move |_, _| count.set(count.get() + 1))
-            .detach()
-    });
-    toggle(cx, &fx, &fx.root.join("alpha"));
-    for step in 0..6 {
-        let before = redraws.get();
-        advance(cx, &fx, 20);
-        assert!(redraws.get() > before, "frame {step} redrew");
-    }
-    advance(cx, &fx, 100);
-    let rest = redraws.get();
-    advance(cx, &fx, 200);
-    assert_eq!(redraws.get(), rest, "nothing ticks once it ends");
-}
-
-/// A spring-loaded panel (#1242) opens and closes with the same motion as
-/// a user toggle (the WebView's temporary `peekChange`), its tile staying
-/// under the pointer, and the drag's end leaves a collapsing ghost.
-#[gpui_kit::test]
-fn a_tiles_spring_panel_opens_and_closes_with_the_motion(cx: &mut TestAppContext) {
+fn a_tiles_spring_panel_opens_and_closes_at_once(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::ViewTiles);
     motion(cx, true);
@@ -2818,20 +2723,15 @@ fn a_tiles_spring_panel_opens_and_closes_with_the_motion(cx: &mut TestAppContext
     advance(cx, &fx, 650);
     assert_eq!(spring_open(cx, &fx), [s(&big)]);
     let panel = id("tile-panel", &big);
-    let start = bounds(cx, &fx, panel.clone()).size.height;
-    advance(cx, &fx, 40);
-    let mid = bounds(cx, &fx, panel.clone()).size.height;
-    advance(cx, &fx, 200);
-    let end = bounds(cx, &fx, panel.clone()).size.height;
-    assert!(start < mid && mid < end, "{start:?} {mid:?} {end:?}");
+    let opened = bounds(cx, &fx, panel.clone());
+    assert!(opened.size.height > px(50.), "{opened:?}");
+    advance(cx, &fx, 240);
+    assert_eq!(bounds(cx, &fx, panel.clone()), opened, "already settled");
     assert_eq!(bounds(cx, &fx, tile.clone()), before, "under the pointer");
     release(cx, &fx, point(px(5.), px(5.)));
     settle(cx, &fx);
     assert!(spring_open(cx, &fx).is_empty());
     assert!(find(cx, &fx, panel).is_none());
-    assert!(find(cx, &fx, id("tile-panel-ghost", &big)).is_some());
-    advance(cx, &fx, 200);
-    assert!(find(cx, &fx, id("tile-panel-ghost", &big)).is_none());
 }
 
 /// Scrolls the Tiles panel layout by `dy` pixels (down when positive).
@@ -2884,8 +2784,7 @@ fn above_band_setup(
 }
 
 /// `folder-peek-tiles.spec.ts` "an above band keeps the clicked row fixed
-/// on screen" (spec §14): during the open motion and after it, and on the
-/// reduced-motion close.
+/// on screen" (spec §14), opening and closing, motion on or reduced.
 #[gpui_kit::test]
 fn an_above_tiles_band_keeps_the_clicked_row_fixed_on_screen(cx: &mut TestAppContext) {
     let fx = fixture_with(cx, many_folders);
@@ -2894,19 +2793,13 @@ fn an_above_tiles_band_keeps_the_clicked_row_fixed_on_screen(cx: &mut TestAppCon
     let before = bounds(cx, &fx, tile.clone()).top();
     motion(cx, true);
     toggle(cx, &fx, &b);
-    for frame in 0..12 {
-        let y = bounds(cx, &fx, tile.clone()).top();
-        assert!(near(y, before, 1.0), "frame {frame}: {y:?} vs {before:?}");
-        advance(cx, &fx, 16);
-    }
-    advance(cx, &fx, 200);
     assert!(near(bounds(cx, &fx, tile.clone()).top(), before, 1.0));
     // It opened above its row, wholly on screen.
     let grid = bounds(cx, &fx, "tile-panels");
     let panel = bounds(cx, &fx, id("tile-panel", &b));
     assert!(panel.bottom() <= before, "above: {panel:?} {before:?}");
     assert!(panel.top() >= grid.top(), "{panel:?} {grid:?}");
-    // The reduced-motion path keeps it too.
+    // Closing it with reduced motion keeps it too.
     motion(cx, false);
     toggle(cx, &fx, &b);
     assert!(find(cx, &fx, id("tile-panel", &b)).is_none());
@@ -2914,10 +2807,9 @@ fn an_above_tiles_band_keeps_the_clicked_row_fixed_on_screen(cx: &mut TestAppCon
 }
 
 /// `folder-peek-tiles.spec.ts` "an above band at the top of the list moves
-/// its row down by the shortfall, within the motion": keeping the row fixed
-/// would push the new panel above the viewport, so the scroll stops with
-/// the panel's top at the viewport's top; the row moves down by that
-/// shortfall only, never up, all within the motion.
+/// its row down by the shortfall": keeping the row fixed would push the new
+/// panel above the viewport, so the scroll stops with the panel's top at
+/// the viewport's top; the row moves down by that shortfall only.
 #[gpui_kit::test]
 fn an_above_tiles_band_near_the_top_moves_its_row_down_by_the_shortfall(cx: &mut TestAppContext) {
     use explorer_gpui::domain::tile_panels::BAND_GAP;
@@ -2929,18 +2821,6 @@ fn an_above_tiles_band_near_the_top_moves_its_row_down_by_the_shortfall(cx: &mut
     motion(cx, true);
     toggle(cx, &fx, &b);
     let grid = bounds(cx, &fx, "tile-panels");
-    let mut samples = Vec::new();
-    for _ in 0..12 {
-        let row = bounds(cx, &fx, tile.clone()).top();
-        let p = bounds(cx, &fx, panel.clone());
-        assert!(
-            p.top() >= grid.top() - px(0.5),
-            "never above the viewport: {p:?}"
-        );
-        samples.push((row, p.size.height));
-        advance(cx, &fx, 16);
-    }
-    advance(cx, &fx, 300);
     let row = bounds(cx, &fx, tile.clone()).top();
     let p = bounds(cx, &fx, panel.clone());
     // The panel's top is at the viewport's top (the grid's 8px padding,
@@ -2952,19 +2832,6 @@ fn an_above_tiles_band_near_the_top_moves_its_row_down_by_the_shortfall(cx: &mut
         row > before + px(20.),
         "it moved down: {before:?} -> {row:?}"
     );
-    for w in samples.windows(2) {
-        assert!(w[1].0 >= w[0].0 - px(0.5), "never up: {samples:?}");
-    }
-    // By the frame the panel is full grown, the row is in place: there is
-    // no reveal scroll after the motion.
-    let grown: Vec<_> = samples
-        .iter()
-        .filter(|(_, h)| *h >= p.size.height - px(1.))
-        .collect();
-    assert!(!grown.is_empty(), "{samples:?}");
-    for (y, _) in grown {
-        assert!(near(*y, row, 1.0), "{y:?} vs {row:?}");
-    }
 }
 
 /// Review round 1, finding 1 (`tile-panel-outline.ts` `groupOutlines`): a

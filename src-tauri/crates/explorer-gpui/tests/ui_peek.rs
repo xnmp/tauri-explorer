@@ -3345,6 +3345,31 @@ fn a_drop_on_a_file_inside_a_peek_lands_in_the_peeks_folder(cx: &mut TestAppCont
     }
 }
 
+/// #1902: a drag started on a file inside a peeked folder moves that file,
+/// in Details, List and Tiles.
+#[gpui_kit::test]
+fn a_drag_starts_inside_a_peeked_folder_in_every_view(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (alpha, beta) = (fx.root.join("alpha"), fx.root.join("beta"));
+    for (view, name) in [
+        (CommandId::ViewDetails, "d.txt"),
+        (CommandId::ViewList, "l.txt"),
+        (CommandId::ViewTiles, "t.txt"),
+    ] {
+        fs::write(alpha.join(name), name).unwrap();
+        run(cx, &fx, view);
+        toggle(cx, &fx, &alpha);
+        let from = id("entry", &alpha.join(name));
+        let onto = id("entry", &beta);
+        cx.update_window(fx.handle, |_, w, cx| w.drag_to(from, onto, cx))
+            .unwrap();
+        settle(cx, &fx);
+        assert!(beta.join(name).is_file(), "{view:?}: {name} moved to beta");
+        assert!(!alpha.join(name).exists(), "{view:?}");
+        toggle(cx, &fx, &alpha);
+    }
+}
+
 /// L:1330 (`docs/lessons/1330-list-peek-lineage.md`): a List card draws the
 /// open folder's own guide under its caret as well as a nested folder's
 /// guide under the nested caret, as Details does.

@@ -256,10 +256,10 @@ fn overlay(cx: &mut TestAppContext, fx: &Fixture) -> Option<&'static str> {
             Overlay::AiSuggest(_) => "ai-suggest",
             Overlay::Plugins(_) => "plugins",
             Overlay::Jobs(_) => "jobs",
-            Overlay::ImageJob(_) => "image-job",
             Overlay::ImageEditor(_) => "image-editor",
             Overlay::AiColumn(_) => "ai-column",
             Overlay::Workspaces(_) => "workspaces",
+            Overlay::PluginSurface(_) => "plugin-surface",
         })
     })
 }
@@ -2803,22 +2803,22 @@ fn plugin_active(cx: &mut TestAppContext, id: &str) -> bool {
 #[gpui_kit::test]
 fn plugin_switches_are_stored_in_settings_json(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    cx.update(|cx| explorer_gpui::ui::plugins::set_enabled("demo", true, cx));
+    cx.update(|cx| explorer_gpui::ui::plugins::set_enabled("ai-columns", false, cx));
     settle(cx, &fx);
     assert_eq!(
         settings_file(&fx)["pluginsEnabled"],
-        serde_json::json!({"demo": true})
+        serde_json::json!({"ai-columns": false})
     );
-    cx.update(|cx| explorer_gpui::ui::plugins::set_enabled("demo", false, cx));
+    cx.update(|cx| explorer_gpui::ui::plugins::set_enabled("ai-columns", true, cx));
     settle(cx, &fx);
     assert_eq!(
         settings_file(&fx)["pluginsEnabled"],
-        serde_json::json!({"demo": false})
+        serde_json::json!({"ai-columns": true})
     );
     assert!(
         state_file(&fx)
             .get("plugins")
-            .is_none_or(|p| p.get("demo").is_none()),
+            .is_none_or(|p| p.get("ai-columns").is_none()),
         "not in gpui-state.json"
     );
 }
@@ -2829,18 +2829,18 @@ fn plugin_switches_are_stored_in_settings_json(cx: &mut TestAppContext) {
 fn a_plugin_switched_in_settings_json_applies(cx: &mut TestAppContext) {
     let fx = fixture_with(
         cx,
-        Some(r#"{"pluginsEnabled": {"demo": true, "bad": "yes"}}"#),
+        Some(r#"{"pluginsEnabled": {"ai-columns": false, "bad": "yes"}}"#),
     );
-    assert!(plugin_active(cx, "demo"), "read at start");
+    assert!(!plugin_active(cx, "ai-columns"), "read at start");
     fs::write(
         fx.config.join("settings.json"),
-        r#"{"pluginsEnabled": {"demo": false}}"#,
+        r#"{"pluginsEnabled": {"ai-columns": true}}"#,
     )
     .unwrap();
     fx.config_watch.changed("settings.json");
     cx.executor().advance_clock(Duration::from_millis(200));
     settle(cx, &fx);
-    assert!(!plugin_active(cx, "demo"), "applied live");
+    assert!(plugin_active(cx, "ai-columns"), "applied live");
 }
 
 /// Item 7: a choice this shell stored in `gpui-state.json` before moves to
@@ -2853,15 +2853,15 @@ fn legacy_plugin_switches_move_to_settings_json_once(cx: &mut TestAppContext) {
         |base| {
             fs::write(
                 store_path(&base.join("config")),
-                r#"{"plugins": {"demo": true, "ai-rename": false}}"#,
+                r#"{"plugins": {"ai-columns": false, "ai-rename": false}}"#,
             )
             .unwrap()
         },
     );
-    assert!(plugin_active(cx, "demo"));
+    assert!(!plugin_active(cx, "ai-columns"));
     assert_eq!(
         settings_file(&fx)["pluginsEnabled"],
-        serde_json::json!({"demo": true, "ai-rename": true})
+        serde_json::json!({"ai-columns": false, "ai-rename": true})
     );
     assert!(
         state_file(&fx)

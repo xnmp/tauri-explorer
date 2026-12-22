@@ -41,7 +41,6 @@ use crate::ui::cheatsheet::CheatsheetView;
 use crate::ui::content_search::{ContentSearchView, OpenMatch};
 use crate::ui::field;
 use crate::ui::image_editor::ImageEditorView;
-use crate::ui::image_jobs::ImageJobView;
 use crate::ui::jobs_panel::JobsView;
 use crate::ui::keybindings::KeybindingsView;
 use crate::ui::keyed;
@@ -146,7 +145,6 @@ pub enum Overlay {
     AiSuggest(Entity<SuggestView>),
     Plugins(Entity<PluginsView>),
     Jobs(Entity<JobsView>),
-    ImageJob(Entity<ImageJobView>),
     AiColumn(Entity<AiColumnView>),
     ImageEditor(Entity<ImageEditorView>),
     Workspaces(Entity<WorkspacesView>),
@@ -4760,19 +4758,6 @@ enum OptionPurpose {
 }
 
 impl WorkspaceView {
-    /// Nano Banana's or Upscale's dialog for one image.
-    pub fn open_image_job(
-        &mut self,
-        kind: crate::model::image_jobs::ImageKind,
-        source: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let me = cx.entity().downgrade();
-        let new = |w: &mut Window, cx: &mut Context<_>| ImageJobView::new(kind, source, me, w, cx);
-        self.open_dialog(Overlay::ImageJob, new, window, cx);
-    }
-
     /// AI Columns' "Add AI column…" dialog.
     pub fn open_ai_column(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_dialog(Overlay::AiColumn, AiColumnView::new, window, cx);

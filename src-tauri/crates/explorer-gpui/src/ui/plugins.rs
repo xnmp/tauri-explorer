@@ -63,30 +63,10 @@ pub struct Runtime {
     pub stopped: fn(&mut App),
 }
 
-/// The demo plugin's `.demorec` file icon (`src/lib/plugins/demo/index.ts`).
-const DEMO_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="3" y="5" width="26" height="22" rx="4" fill="#2b5fd9"/><path d="M13 11l9 5-9 5z" fill="#fff"/></svg>"##;
-
-/// The built-in plugins, in the WebView's plugin-list order
-/// (`plugins/registry.svelte.ts`).
-/// Their list position orders menus (#782).
+/// The built-in plugins in the GPUI shell (`ai-rename`, `ai-organize`,
+/// `ai-columns`). Their list position orders menus (#782).
 pub fn built_ins() -> Vec<BuiltIn> {
     vec![
-        BuiltIn {
-            id: "demo",
-            name: "Demo Plugin",
-            description: "Reference plugin exercising commands, context menu, settings, and a demo:// virtual folder.",
-            enabled_by_default: false,
-            activate: activate_demo,
-            runtime: None,
-        },
-        BuiltIn {
-            id: "nano-banana",
-            name: "Nano Banana",
-            description: "AI image editing with Gemini \u{2014} right-click an image to edit it with a text prompt.",
-            enabled_by_default: true,
-            activate: crate::ui::image_jobs::activate_nano_banana,
-            runtime: None,
-        },
         BuiltIn {
             id: "ai-rename",
             name: "AI Rename",
@@ -113,22 +93,6 @@ pub fn built_ins() -> Vec<BuiltIn> {
                 started: crate::ui::ai::columns::started,
                 stopped: crate::ui::ai::columns::stopped,
             }),
-        },
-        BuiltIn {
-            id: "theme-from-image",
-            name: "Theme from Image",
-            description: "Generate an app theme from any image's dominant colors",
-            enabled_by_default: true,
-            activate: activate_theme_from_image,
-            runtime: None,
-        },
-        BuiltIn {
-            id: "upscale",
-            name: "Upscale",
-            description: "AI image upscaling with SeedVR2 on fal.ai \u{2014} right-click an image to increase its resolution.",
-            enabled_by_default: true,
-            activate: crate::ui::image_jobs::activate_upscale,
-            runtime: None,
         },
     ]
 }
@@ -654,10 +618,6 @@ pub fn menu_action(
     }
 }
 
-fn toast(window: &mut Window, cx: &mut App, message: String) {
-    window.dispatch_action(Box::new(ShowToast(ToastKind::Info, message)), cx);
-}
-
 /// A Preview-info section contribution: data the host draws, labelled by
 /// its heading. It runs nothing, so its handler is a no-op.
 pub fn preview_info(
@@ -675,119 +635,6 @@ pub fn preview_info(
     }
 }
 
-/// The demo plugin (`src/lib/plugins/demo`): a command, a context-menu
-/// item and a Preview-info section (`DemoPreviewInfo.svelte`, shaped like a
-/// provenance section), the smallest proof that contributions come and go
-/// with their plugin.
-fn activate_demo(r: &mut Registry<Handler>, owner: &str) {
-    let hello: Handler = Rc::new(|_, window, cx| {
-        toast(window, cx, "Hello from the demo plugin".into());
-        Ok(())
-    });
-    let greet: Handler = Rc::new(|inv, window, cx| {
-        let names: Vec<String> = inv
-            .selection
-            .iter()
-            .map(|(p, _)| crate::domain::wire::display(crate::domain::paths::basename(p)))
-            .collect();
-        if names.is_empty() {
-            return Err("Select something to greet first".into());
-        }
-        toast(window, cx, format!("Demo greets: {}", names.join(", ")));
-        Ok(())
-    });
-    let _ = r.register(command(owner, "plugin.demo.hello", "Demo: Hello", hello));
-    // `ctx.workspace.navigate("demo://")`: the active pane lists the
-    // plugin's fixed tree.
-    let open: Handler = Rc::new(|inv, _, cx| {
-        let ws = inv.workspace.upgrade().ok_or("The window is gone")?;
-        ws.update(cx, |ws, cx| {
-            ws.navigate_active(crate::domain::virtual_folder::DEMO_ROOT, cx)
-        });
-        Ok(())
-    });
-    let _ = r.register(command(
-        owner,
-        "plugin.demo.open",
-        "Demo: Open Virtual Folder",
-        open,
-    ));
-    let _ = r.register(command(
-        owner,
-        "plugin.demo.greet",
-        "Demo: Greet Selection",
-        greet.clone(),
-    ));
-    let _ = r.register(menu_action(
-        owner,
-        "plugin.demo.greet-menu",
-        "Demo: Greet Selection",
-        MenuGroup::Plugin,
-        Applies::AnySelection,
-        greet,
-    ));
-    // `when: subject.kind === "target" || subject.entry.kind === "file"`:
-    // the shell has no Preview targets, so files.
-    let _ = r.register(preview_info(
-        owner,
-        "demo.info",
-        PreviewFor::Files,
-        InfoSection {
-            heading: "Demo".into(),
-            paragraphs: vec![
-                "Demo info: {name}".into(),
-                "Replace the settings and the people with a calm lakeside scene at dusk, keeping the original framing.".into(),
-            ],
-            rows: [
-                ("Operation", "Demo render"),
-                ("Resolution", "2K"),
-                ("Aspect ratio", "Keep the same"),
-            ]
-            .map(|(label, value)| (label.into(), value.into()))
-            .into(),
-        },
-    ));
-    // Its `.demorec` recordings' icon and Type text (#1523).
-    if let Ok(icon) = FileIcon::new(
-        "demo.recording",
-        &["demorec"],
-        DEMO_ICON,
-        Some("Demo recording"),
-    ) {
-        let _ = r.register(file_icon(owner, "demo.recording", icon));
-    }
-    // Its recordings' Matchup and Map columns (`registerDetailColumns`).
-    use crate::domain::virtual_folder::{recording, RECORDING_EXTENSION};
-    let names = ["final-game.demorec", "practice.demorec"];
-    for (key, label, width, pick) in [("matchup", "Matchup", 90.0, 0), ("map", "Map", 160.0, 1)] {
-        let cells = names
-            .iter()
-            .filter_map(|n| {
-                let (matchup, map, _) = recording(n)?;
-                Some((n.to_string(), [matchup, map][pick].to_string()))
-            })
-            .collect();
-        let lengths = names
-            .iter()
-            .filter_map(|n| Some((n.to_string(), recording(n)?.2)))
-            .collect();
-        let _ = r.register(Contribution {
-            key: format!("demo.recording-header:{key}"),
-            owner: owner.into(),
-            label: label.into(),
-            kind: Kind::Column {
-                width,
-                fixed: Some(contributions::FixedCells {
-                    extension: RECORDING_EXTENSION.into(),
-                    cells,
-                    lengths,
-                }),
-            },
-            handler: Rc::new(|_, _, _| Ok(())),
-        });
-    }
-}
-
 /// A file-icon contribution: artwork the host draws. It runs nothing, so
 /// its handler is a no-op.
 pub fn file_icon(owner: &str, key: &str, icon: FileIcon) -> Contribution<Handler> {
@@ -798,123 +645,4 @@ pub fn file_icon(owner: &str, key: &str, icon: FileIcon) -> Contribution<Handler
         kind: Kind::FileIcon(icon),
         handler: Rc::new(|_, _, _| Ok(())),
     }
-}
-
-/// Theme from Image plugin (`src/lib/plugins/theme-from-image/index.ts`, #203,
-/// #791, #992): extracts dominant colors through
-/// `explorer_platform::palette::extract_palette`, generates a WCAG AA theme
-/// stylesheet via `domain::theme_from_palette`, writes it to `<config>/themes/`,
-/// reloads the theme catalog, and applies it.
-fn activate_theme_from_image(r: &mut Registry<Handler>, owner: &str) {
-    let owner_id = owner.to_string();
-    let create_owner = owner_id.clone();
-    let create: Handler = Rc::new(move |inv, window, cx| {
-        let Some((path, false)) = inv.selection.first() else {
-            return Err("Select an image first".into());
-        };
-        if inv.selection.len() != 1 {
-            return Err("Select a single image".into());
-        }
-        start_theme_from_image(path.clone(), create_owner.clone(), window, cx);
-        Ok(())
-    });
-
-    let wall_owner = owner_id;
-    let from_wallpaper: Handler = Rc::new(move |_, window, cx| {
-        let wallpaper = AppState::get(cx).settings.background_image.clone();
-        if wallpaper.trim().is_empty() {
-            toast(
-                window,
-                cx,
-                "No wallpaper set \u{2014} choose a background image in Settings first".into(),
-            );
-            return Ok(());
-        }
-        start_theme_from_image(wallpaper, wall_owner.clone(), window, cx);
-        Ok(())
-    });
-
-    let _ = r.register(menu_action(
-        owner,
-        "theme-from-image.create",
-        "Create Theme from Image",
-        MenuGroup::Ai,
-        Applies::OneImage,
-        create,
-    ));
-    let _ = r.register(command(
-        owner,
-        "theme-from-image.fromWallpaper",
-        "Create Theme from Wallpaper",
-        from_wallpaper,
-    ));
-}
-
-fn start_theme_from_image(image_path: String, owner: String, window: &mut Window, cx: &mut App) {
-    let blocking = AppState::get(cx).blocking;
-    let themes_dir = AppState::get(cx).themes_dir.clone();
-    let name = crate::domain::wire::display(crate::domain::paths::basename(&image_path));
-    let id = crate::domain::theme_from_palette::theme_id_from_name(&name);
-    let display_name = match name.rfind('.') {
-        Some(i) if i > 0 => name[..i].to_string(),
-        _ => name.clone(),
-    };
-    let task = blocking.spawn(cx.background_executor(), move || {
-        let colors = futures::executor::block_on(crate::model::platform::spawn(
-            explorer_platform::palette::extract_palette(image_path, 6),
-        ))
-        .map_err(|e| e.to_string())?;
-        let Some(theme) =
-            crate::domain::theme_from_palette::build_theme(&colors, &id, &display_name)
-        else {
-            return Ok(None);
-        };
-        if let Some(dir) = themes_dir {
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            // The platform's whole-file writer, as the WebView's
-            // `write_theme_file`: a theme watcher never reads half a file.
-            explorer_platform::config::write_atomic_at(
-                &dir.join(format!("{}.css", theme.id)),
-                theme.css.as_bytes(),
-            )
-            .map_err(|e| e.to_string())?;
-        }
-        Ok::<_, String>(Some(theme))
-    });
-    window
-        .spawn(cx, async move |cx| {
-            let result = task.await;
-            let _ = cx.update(|window, cx| match result {
-                Err(error) => report_failure(&owner, &error, window, cx),
-                Ok(None) => {
-                    window.dispatch_action(
-                        Box::new(ShowToast(
-                            ToastKind::Error,
-                            "Could not derive a palette from this image".into(),
-                        )),
-                        cx,
-                    );
-                }
-                Ok(Some(theme)) => {
-                    let id = theme.id.clone();
-                    let label = theme.name.clone();
-                    let state = cx.global_mut::<AppState>();
-                    if state.themes_dir.is_some() {
-                        state.load_user_themes_now();
-                    } else {
-                        state.themes = crate::domain::theme::ThemeCatalog::new(&[(
-                            format!("{id}.css"),
-                            theme.css,
-                        )]);
-                    }
-                    state.themes_revision += 1;
-                    AppState::update_settings(cx, |s| s.theme = id.clone());
-                    let settings = AppState::get(cx).settings.clone();
-                    crate::ui::theme::apply_settings(&settings, window, cx);
-                    cx.refresh_windows();
-                    toast(window, cx, format!("Theme \"{label}\" created and applied"));
-                }
-            });
-        })
-        .detach();
 }

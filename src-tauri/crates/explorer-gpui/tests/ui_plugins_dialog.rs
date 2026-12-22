@@ -327,21 +327,15 @@ fn install_plugin_picks_a_package_file_and_lists_it(cx: &mut TestAppContext) {
 fn built_in_switches_and_ai_rename_settings_persist(cx: &mut TestAppContext) {
     let fx = with_packages(cx, Memory::default());
     open(cx, &fx);
-    click(cx, &fx, "plugin-toggle-demo");
+    click(cx, &fx, "plugin-toggle-ai-columns");
     assert_eq!(
         cx.update(|cx| AppState::get(cx)
             .settings
             .plugins_enabled
-            .get("demo")
+            .get("ai-columns")
             .copied()),
-        Some(true)
+        Some(false)
     );
-    fx.keys(cx, "escape");
-    assert!(fx
-        .palette(cx, "Demo: Hello")
-        .contains(&"Demo: Hello".to_string()));
-    fx.keys(cx, "escape");
-    open(cx, &fx);
     click(cx, &fx, "ai-rename-count-value");
     click(cx, &fx, ("ai-rename-count-option", 4usize));
     assert_eq!(fx.texts_in(cx, "ai-rename-count-value"), ["5"]);
@@ -585,10 +579,6 @@ fn each_plugin_row_shows_its_manifest_description(cx: &mut TestAppContext) {
     open(cx, &fx);
     for (row, want) in [
         (
-            "plugin-row-demo",
-            "Reference plugin exercising commands, context menu, settings, and a demo:// virtual folder.",
-        ),
-        (
             "plugin-row-ai-rename",
             "AI-suggested filenames \u{2014} right-click a file and pick a better name, or press Tab in the rename box to accept the inline suggestion. Sends the filename (and, for text files, a short content preview) to Gemini only when you invoke the action.",
         ),
@@ -597,16 +587,8 @@ fn each_plugin_row_shows_its_manifest_description(cx: &mut TestAppContext) {
             "AI-suggested destinations \u{2014} right-click a file and pick where it belongs. Sends the filename, candidate folder paths (and, for text files, a short content preview) to Gemini only when you invoke the action.",
         ),
         (
-            "plugin-row-nano-banana",
-            "AI image editing with Gemini \u{2014} right-click an image to edit it with a text prompt.",
-        ),
-        (
-            "plugin-row-theme-from-image",
-            "Generate an app theme from any image's dominant colors",
-        ),
-        (
-            "plugin-row-upscale",
-            "AI image upscaling with SeedVR2 on fal.ai \u{2014} right-click an image to increase its resolution.",
+            "plugin-row-ai-columns",
+            "Details columns filled in by a folder agent: right-click a column header, choose Add AI column\u{2026} and describe what to show. A Claude Code or Codex connection reads only the files it needs, read-only, in the folder you are viewing.",
         ),
     ] {
         let texts = fx.texts_in(cx, row);
@@ -731,7 +713,11 @@ fn the_plugin_sections_are_settings_sections_with_their_controls(cx: &mut TestAp
 /// rows end 20px + the gutter short of the body's right edge, not 20px.
 #[gpui_kit::test]
 fn the_plugin_list_scrolls_with_the_themed_thumb_in_its_gutter(cx: &mut TestAppContext) {
-    let fx = with_packages(cx, Memory::default());
+    let packages = Memory::default();
+    packages.0.lock().unwrap().packages = (0..6)
+        .map(|i| package(&format!("pkg.{i}"), &format!("Plugin {i}"), "1.0.0", true))
+        .collect();
+    let fx = with_packages(cx, packages);
     open(cx, &fx);
     let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
     vcx.simulate_resize(gpui_kit::size(gpui_kit::px(1600.), gpui_kit::px(1000.)));
@@ -743,7 +729,7 @@ fn the_plugin_list_scrolls_with_the_themed_thumb_in_its_gutter(cx: &mut TestAppC
         let (body, row, bar) = fx.with_window(cx, |w, _| {
             (
                 layout::Rect::of(w.find("plugins-body").bounds()),
-                layout::Rect::of(w.find("plugin-toggle-demo").bounds()),
+                layout::Rect::of(w.find("plugin-toggle-ai-rename").bounds()),
                 w.find_all("plugins-vbar").first().map(|b| b.bounds()),
             )
         });
@@ -781,19 +767,14 @@ fn the_filter_narrows_the_plugin_sections_and_a_disabled_plugin_has_none(cx: &mu
     for id in rename {
         assert!(shown(cx, id), "{id} shows with no query");
     }
-    // The demo plugin's "virtual folder" matches no plugin section's row
-    // (the match is fuzzy: "demo" alone is a subsequence of AI Rename's
-    // key help, so the WebView keeps that row for it).
-    cx.simulate_input(fx.handle, "virtual folder");
+    // AI Columns' "folder agent" matches no plugin key section's row.
+    cx.simulate_input(fx.handle, "folder agent");
     fx.settle(cx);
     assert!(fx
         .texts_in(cx, "plugins-body")
-        .contains(&"Demo Plugin".to_string()));
-    for id in rename
-        .iter()
-        .chain(&["plugin-key-nano-banana", "plugin-key-upscale"])
-    {
-        assert!(!shown(cx, id), "{id} hides for \"virtual folder\"");
+        .contains(&"AI Columns".to_string()));
+    for id in rename.iter().chain(&["plugin-key-ai-organize"]) {
+        assert!(!shown(cx, id), "{id} hides for \"folder agent\"");
     }
     assert!(
         !fx.texts_in(cx, "plugins-body")
@@ -817,7 +798,7 @@ fn the_filter_narrows_the_plugin_sections_and_a_disabled_plugin_has_none(cx: &mu
     for id in rename {
         assert!(shown(cx, id), "{id} shows for its section's title");
     }
-    assert!(!shown(cx, "plugin-key-upscale"));
+    assert!(!shown(cx, "plugin-key-ai-organize"));
     // Off: its section goes.
     fx.keys(cx, &format!("{} backspace", common::field_chord("ctrl-a")));
     fx.settle(cx);
@@ -837,7 +818,11 @@ fn the_filter_narrows_the_plugin_sections_and_a_disabled_plugin_has_none(cx: &mu
 /// prepaint (where GPUI ignores a refresh) waited for an unrelated redraw.
 #[gpui_kit::test]
 fn an_overflowing_plugin_list_reserves_its_gutter_in_its_first_frame(cx: &mut TestAppContext) {
-    let fx = with_packages(cx, Memory::default());
+    let packages = Memory::default();
+    packages.0.lock().unwrap().packages = (0..6)
+        .map(|i| package(&format!("pkg.{i}"), &format!("Plugin {i}"), "1.0.0", true))
+        .collect();
+    let fx = with_packages(cx, packages);
     let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
     vcx.simulate_resize(gpui_kit::size(gpui_kit::px(1600.), gpui_kit::px(1000.)));
     for zoom in [100f32, 140.] {
@@ -845,7 +830,7 @@ fn an_overflowing_plugin_list_reserves_its_gutter_in_its_first_frame(cx: &mut Te
         fx.settle(cx);
         let inset = |w: &gpui_kit::Window| {
             let body = layout::Rect::of(w.find("plugins-body").bounds());
-            let row = layout::Rect::of(w.find("plugin-toggle-demo").bounds());
+            let row = layout::Rect::of(w.find("plugin-toggle-ai-rename").bounds());
             body.x1 - row.x1
         };
         // The dialog opens and draws one frame inside the same update,

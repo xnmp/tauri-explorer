@@ -46,17 +46,18 @@ fn suggest_phase(cx: &mut TestAppContext, fx: &Fixture) -> Option<Phase> {
 #[gpui_kit::test]
 fn a_plugin_command_appears_in_and_then_leaves_an_already_open_palette(cx: &mut TestAppContext) {
     let fx = notes(cx, Scripted::available());
+    set_enabled(cx, &fx, "ai-rename", false);
     assert!(
-        fx.palette(cx, "Demo: Hello").is_empty(),
-        "the demo ships disabled"
+        fx.palette(cx, "AI: Suggest Rename").is_empty(),
+        "disabled plugin command is absent"
     );
-    set_enabled(cx, &fx, "demo", true);
+    set_enabled(cx, &fx, "ai-rename", true);
     assert_eq!(
         fx.palette_rows(cx).first().map(String::as_str),
-        Some("Demo: Hello"),
+        Some("AI: Suggest Rename\u{2026}"),
         "the open palette lists the late registration"
     );
-    set_enabled(cx, &fx, "demo", false);
+    set_enabled(cx, &fx, "ai-rename", false);
     assert!(fx.palette_rows(cx).is_empty());
     assert!(
         fx.ws.read_with(cx, |ws, _| ws.picker().is_some()),
@@ -65,32 +66,22 @@ fn a_plugin_command_appears_in_and_then_leaves_an_already_open_palette(cx: &mut 
 }
 
 #[gpui_kit::test]
-fn enabling_the_demo_offers_its_command_and_menu_item_and_disabling_removes_them(
+fn disabling_a_builtin_removes_its_command_and_menu_item_and_persists(
     cx: &mut TestAppContext,
 ) {
     let fx = notes(cx, Scripted::available());
-    set_enabled(cx, &fx, "demo", true);
-    fx.palette(cx, "Demo: Hello");
-    fx.keys(cx, "enter");
-    assert!(fx
-        .toasts(cx)
-        .contains(&(ToastKind::Info, "Hello from the demo plugin".into())));
+    set_enabled(cx, &fx, "ai-rename", false);
     fx.right_click(cx, "notes.md");
-    fx.menu_click(cx, "Demo: Greet Selection");
-    assert!(fx
-        .toasts(cx)
-        .contains(&(ToastKind::Info, "Demo greets: notes.md".into())));
-    set_enabled(cx, &fx, "demo", false);
-    fx.right_click(cx, "notes.md");
+    fx.menu_click(cx, "AI");
     assert!(!fx
-        .texts_in(cx, "popup-menu")
-        .contains(&"Demo: Greet Selection".to_string()));
+        .texts_in(cx, "ai-submenu")
+        .contains(&"Suggest rename\u{2026}".to_string()));
     // The choice persists for the next start.
     assert_eq!(
         cx.update(|cx| AppState::get(cx)
             .settings
             .plugins_enabled
-            .get("demo")
+            .get("ai-rename")
             .copied()),
         Some(false),
         "recorded off, as the WebView's setPluginEnabled records it"
@@ -102,39 +93,54 @@ fn a_failing_plugin_action_is_reported_under_its_name_and_others_still_work(
     cx: &mut TestAppContext,
 ) {
     let fx = notes(cx, Scripted::available());
-    set_enabled(cx, &fx, "demo", true);
-    set_enabled(cx, &fx, "theme-from-image", false);
     cx.update(|cx| {
         let r = &mut cx.global_mut::<AppState>().plugins.registry;
         r.add_owner(Owner {
             id: "broken".into(),
-            name: "Theme from Image".into(),
+            name: "Broken Plugin".into(),
             position: 9,
         });
-        let fail: Handler = Rc::new(|_, _, _| Err("palette service unavailable".into()));
+        let fail: Handler = Rc::new(|_, _, _| Err("service unavailable".into()));
         r.register(plugins::menu_action(
             "broken",
             "broken.go",
-            "Create Theme from Image",
+            "Broken Action",
             MenuGroup::Ai,
             Applies::OneFile,
             fail,
         ))
         .unwrap();
+        r.add_owner(Owner {
+            id: "healthy".into(),
+            name: "Healthy Plugin".into(),
+            position: 10,
+        });
+        let ok: Handler = Rc::new(|_, window, cx| {
+            window.dispatch_action(
+                Box::new(explorer_gpui::ui::workspace::ShowToast(
+                    ToastKind::Info,
+                    "Healthy ran".into(),
+                )),
+                cx,
+            );
+            Ok(())
+        });
+        r.register(plugins::command("healthy", "healthy.hello", "Healthy: Hello", ok))
+            .unwrap();
     });
     fx.right_click(cx, "image.png");
     fx.menu_click(cx, "AI");
-    fx.submenu_click(cx, "Create Theme from Image");
+    fx.submenu_click(cx, "Broken Action");
     assert!(fx.toasts(cx).contains(&(
         ToastKind::Error,
-        "Theme from Image: palette service unavailable".into()
+        "Broken Plugin: service unavailable".into()
     )));
     // Another plugin's action still runs.
-    fx.palette(cx, "Demo: Hello");
+    fx.palette(cx, "Healthy: Hello");
     fx.keys(cx, "enter");
     assert!(fx
         .toasts(cx)
-        .contains(&(ToastKind::Info, "Hello from the demo plugin".into())));
+        .contains(&(ToastKind::Info, "Healthy ran".into())));
 }
 
 #[gpui_kit::test]
@@ -524,98 +530,4 @@ fn shortcut_help_blocks_file_navigation_and_app_shortcuts_until_closed(cx: &mut 
         Some(Overlay::Cheatsheet(_))
     )));
     input_is_blocked_then_resumes(cx, &fx);
-}
-
-/// LB:plugin-file-icons-columns: opening the demo's `subfolder` in its
-/// virtual folder lists what the plugin lists there (`listDemo`), as the
-/// WebView's provider does; Back returns to `demo://`.
-#[gpui_kit::test]
-fn opening_a_demo_subfolder_lists_the_plugins_nested_files(cx: &mut TestAppContext) {
-    let fx = notes(cx, Scripted::available());
-    set_enabled(cx, &fx, "demo", true);
-    fx.palette(cx, "Demo: Open Virtual Folder");
-    fx.keys(cx, "enter");
-    fx.keys(cx, "s u b");
-    fx.keys(cx, "enter");
-    let listed = |cx: &mut TestAppContext| {
-        fx.ws.read_with(cx, |ws, cx| {
-            let state = &ws.active_pane().read(cx).state;
-            (
-                state.path().to_string(),
-                (0..state.len())
-                    .map(|i| state.path_at(i))
-                    .collect::<Vec<_>>(),
-            )
-        })
-    };
-    let (path, mut names) = listed(cx);
-    names.sort();
-    assert_eq!(path, "demo://subfolder");
-    assert_eq!(
-        names,
-        [
-            "demo://subfolder/nested-data.json",
-            "demo://subfolder/nested-note.txt"
-        ]
-    );
-    fx.keys(cx, "ctrl-alt-left");
-    assert_eq!(listed(cx).0, "demo://", "Back returns to the folder's root");
-}
-
-/// The demo's "Open Virtual Folder" lists its fixed tree in the active
-/// pane, and its Matchup and Map columns show the recordings' values for
-/// `.demorec` rows only (with the plugin's Length, `lengthSeconds`); none is
-/// offered where no recording is listed.
-#[gpui_kit::test]
-fn the_demo_opens_its_virtual_folder_with_recording_columns(cx: &mut TestAppContext) {
-    let fx = notes(cx, Scripted::available());
-    set_enabled(cx, &fx, "demo", true);
-    assert!(
-        fx.ws.read_with(cx, |ws, cx| ws
-            .active_pane()
-            .read(cx)
-            .plugin_columns()
-            .is_empty()),
-        "no recording listed, no column offered"
-    );
-    fx.palette(cx, "Demo: Open Virtual Folder");
-    fx.keys(cx, "enter");
-    let (path, names, columns) = fx.ws.read_with(cx, |ws, cx| {
-        let pane = ws.active_pane().read(cx);
-        let state = &pane.state;
-        (
-            state.path().to_string(),
-            (0..state.len())
-                .map(|i| state.path_at(i))
-                .collect::<Vec<_>>(),
-            pane.plugin_columns()
-                .iter()
-                .map(|c| c.label.clone())
-                .collect::<Vec<_>>(),
-        )
-    });
-    assert_eq!(path, "demo://");
-    assert_eq!(names.len(), 6);
-    assert!(names.contains(&"demo://final-game.demorec".to_string()));
-    let mut columns = columns;
-    columns.sort();
-    assert_eq!(columns, ["Map", "Matchup"]);
-    for (row, cells) in [
-        ("final-game.demorec", ["PvZ", "Fighting Spirit", "12:14"]),
-        ("practice.demorec", ["TvT", "Circuit Breaker", "21:01"]),
-    ] {
-        let shown = fx.texts_in(cx, format!("entry-demo://{row}"));
-        for cell in cells {
-            assert!(
-                shown.contains(&cell.to_string()),
-                "{row}: {cell} in {shown:?}"
-            );
-        }
-    }
-    let plain = fx.texts_in(cx, "entry-demo://hello.txt");
-    assert!(!plain.iter().any(|t| t == "PvZ" || t == "TvT"));
-    assert!(
-        !plain.iter().any(|t| t.contains(':') && t.len() <= 5),
-        "no Length for a file without one: {plain:?}"
-    );
 }

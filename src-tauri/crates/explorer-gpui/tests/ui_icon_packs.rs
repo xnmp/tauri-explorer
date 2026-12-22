@@ -808,7 +808,19 @@ fn a_plugins_file_icon_wins_over_every_pack(cx: &mut TestAppContext) {
         fs::write(root.join("final-game.demorec"), "x").unwrap();
         fs::create_dir(root.join("archive.demorec")).unwrap();
     });
-    cx.update(|cx| ui::plugins::set_enabled("demo", true, cx));
+    cx.update(|cx| {
+        use explorer_gpui::domain::contributions::{FileIcon, Owner};
+        const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="3" y="5" width="26" height="22" rx="4" fill="#2b5fd9"/><path d="M13 11l9 5-9 5z" fill="#fff"/></svg>"##;
+        let r = &mut cx.global_mut::<AppState>().plugins.registry;
+        r.add_owner(Owner {
+            id: "test-icon".into(),
+            name: "Test Icon".into(),
+            position: 99,
+        });
+        let icon = FileIcon::new("test.recording", &["demorec"], ICON, Some("Demo recording")).unwrap();
+        r.register(ui::plugins::file_icon("test-icon", "test.recording", icon)).unwrap();
+        cx.refresh_windows();
+    });
     settle(cx, &fx);
     let row = |name: &str| format!("entry-{}", s(&fx.root.join(name)));
     let type_text = |cx: &mut TestAppContext, name: &str| {
@@ -871,7 +883,10 @@ fn a_plugins_file_icon_wins_over_every_pack(cx: &mut TestAppContext) {
         3
     ));
 
-    cx.update(|cx| ui::plugins::set_enabled("demo", false, cx));
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().plugins.registry.dispose("test-icon");
+        cx.refresh_windows();
+    });
     settle(cx, &fx);
     let game = row("final-game.demorec");
     assert!(

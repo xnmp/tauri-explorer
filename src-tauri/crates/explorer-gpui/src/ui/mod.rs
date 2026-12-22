@@ -23,7 +23,6 @@ pub mod git_network;
 pub mod git_pr;
 pub mod icons;
 pub mod image_editor;
-pub mod image_jobs;
 pub mod jobs;
 pub mod jobs_panel;
 pub mod keybindings;

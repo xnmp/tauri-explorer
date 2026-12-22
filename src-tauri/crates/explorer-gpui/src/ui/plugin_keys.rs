@@ -20,15 +20,9 @@ use crate::ui::plugins_dialog::row;
 use crate::ui::settings::{dropdown, section_title, text_button, toggle, Dropdown};
 use crate::ui::theme::Tokens;
 
-/// The key rows, in the WebView's section order: plugin, section title,
+/// The key rows for the remaining built-in AI plugins: plugin, section title,
 /// label and help (also the Settings search terms that find Plugins).
-pub const KEY_ROWS: [(KeyedPlugin, &str, &str, &str); 4] = [
-    (
-        KeyedPlugin::NanoBanana,
-        "AI / Nano Banana",
-        "Gemini API Key",
-        "Required for Nano Banana image editing (right-click images).",
-    ),
+pub const KEY_ROWS: [(KeyedPlugin, &str, &str, &str); 2] = [
     (
         KeyedPlugin::AiRename,
         "AI / Rename Suggestions",
@@ -40,12 +34,6 @@ pub const KEY_ROWS: [(KeyedPlugin, &str, &str, &str); 4] = [
         "AI / Destination Suggestions",
         "Gemini API Key",
         "Required for AI destination suggestions (right-click a file \u{2192} Suggest destination).",
-    ),
-    (
-        KeyedPlugin::Upscale,
-        "AI / Upscale",
-        "fal.ai API Key",
-        "Required for SeedVR2 upscaling (right-click images). Falls back to the FAL_KEY environment variable.",
     ),
 ];
 

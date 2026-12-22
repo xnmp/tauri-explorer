@@ -98,7 +98,6 @@ pub mod terminal_theme;
 pub mod text_connections;
 pub mod theme;
 pub mod theme_css;
-pub mod theme_from_palette;
 pub mod theme_picker;
 pub mod thumbnails;
 pub mod tile_anchor;

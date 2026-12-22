@@ -5048,7 +5048,39 @@ fn tiles_keep_their_tracks_through_fullscreen_resize_and_preview_toggles(cx: &mu
 const DEMO_TEXT: &str = "preview-section-demo.info-text-0";
 
 fn demo_plugin(cx: &mut TestAppContext, fx: &Fixture, on: bool) {
-    cx.update(|cx| ui::plugins::set_enabled("demo", on, cx));
+    use explorer_gpui::domain::contributions::{InfoSection, Owner, PreviewFor};
+    cx.update(|cx| {
+        let registry = &mut cx.global_mut::<AppState>().plugins.registry;
+        if on {
+            registry.add_owner(Owner {
+                id: "demo".into(),
+                name: "Demo".into(),
+                position: 98,
+            });
+            let _ = registry.register(ui::plugins::preview_info(
+                "demo",
+                "demo.info",
+                PreviewFor::Files,
+                InfoSection {
+                    heading: "Demo".into(),
+                    paragraphs: vec![
+                        "Demo info: {name}".into(),
+                        "Replace the settings and the people with a calm lakeside scene at dusk, keeping the original framing.".into(),
+                    ],
+                    rows: [
+                        ("Operation", "Demo render"),
+                        ("Resolution", "2K"),
+                        ("Aspect ratio", "Keep the same"),
+                    ]
+                    .map(|(label, value)| (label.into(), value.into()))
+                    .into(),
+                },
+            ));
+        } else {
+            registry.dispose("demo");
+        }
+        cx.refresh_windows();
+    });
     settle(cx, fx);
 }
 

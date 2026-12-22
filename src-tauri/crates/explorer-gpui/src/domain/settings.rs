@@ -319,7 +319,10 @@ pub fn webview_defaults() -> serde_json::Map<String, serde_json::Value> {
     for gpui_only in ["sidebarWidth", "millerWidth", "scmPanelWidth"] {
         map.remove(gpui_only);
     }
-    map.insert("defaultFileView".into(), serde_json::Value::String(String::new()));
+    map.insert(
+        "defaultFileView".into(),
+        serde_json::Value::String(String::new()),
+    );
     map.insert(
         "settingsVersion".into(),
         serde_json::Value::from(CURRENT_SETTINGS_VERSION),
@@ -457,7 +460,6 @@ pub const PREVIEW_FONT_RANGE: (i64, i64) = (8, 28);
 /// The Preview Font Size slider's range (`SettingsDialog.svelte`: 8-24; a
 /// stored value up to [`PREVIEW_FONT_RANGE`]'s 28 stays valid).
 pub const PREVIEW_FONT_SLIDER: (i64, i64) = (8, 24);
-pub const BACKGROUND_OPACITY_RANGE: (i64, i64) = (0, 100);
 pub const BACKGROUND_BLUR_RANGE: (i64, i64) = (0, 20);
 /// The Recent header menu's counts (`recentItemsCountChoices`, #1661): the
 /// presets, plus the current count when it is another valid one, so it can

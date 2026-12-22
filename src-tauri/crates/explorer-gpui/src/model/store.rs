@@ -423,15 +423,6 @@ impl Store {
         }
     }
 
-    /// A file was opened (or otherwise worked on): its folder gains
-    /// frecency (`recordFileAction`). Plain navigation records nothing here,
-    /// so browsing through folders does not rank them (`4bf441b63`).
-    pub fn record_file_action(&mut self, file: &str, now_ms: i64) {
-        if let Some(dir) = paths::parent(file) {
-            self.record_access(&dir, now_ms);
-        }
-    }
-
     /// Puts `path` at the front of the recent list (`recentFilesStore.add`).
     pub fn add_recent(&mut self, path: &str, is_dir: bool) {
         self.recent.retain(|e| e.path != path);
@@ -762,13 +753,6 @@ mod tests {
             ["/home/u/a", "/home/u/b"],
             "re-access lists it again"
         );
-    }
-
-    #[test]
-    fn a_file_action_ranks_its_folder() {
-        let mut s = Store::default();
-        s.record_file_action("/home/u/work/notes.txt", 0);
-        assert_eq!(s.recent_folders("/home/u", None, 0, 6), ["/home/u/work"]);
     }
 
     #[test]

@@ -766,11 +766,6 @@ impl FileMenu {
             .unwrap_or(&[])
     }
 
-    /// The submenu's entries, if one is open.
-    pub fn open_submenu_entries(&self) -> Option<&[MenuEntry<MenuCommand>]> {
-        self.sub_row.map(|_| self.submenu_entries())
-    }
-
     /// Opens row `row`'s submenu; from the keyboard its first item takes
     /// focus.
     fn open_submenu(&mut self, row: usize, from_keyboard: bool, cx: &mut Context<Self>) {

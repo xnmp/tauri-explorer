@@ -742,10 +742,6 @@ impl GraphState {
         self.branch_statuses = statuses;
     }
 
-    pub fn branch_statuses(&self) -> &BranchStatusSnapshot {
-        &self.branch_statuses
-    }
-
     pub fn status_badge(&self, branch_name: &str) -> Option<BranchStatusBadge> {
         let status = self.branch_statuses.statuses.get(branch_name).copied();
         branch_status_badge(status, self.branch_statuses.trunk.as_deref())

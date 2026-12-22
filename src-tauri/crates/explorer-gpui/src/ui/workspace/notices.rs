@@ -237,11 +237,6 @@ impl WorkspaceView {
         .detach();
     }
 
-    /// The update offer currently shown on screen (tests).
-    pub fn update_offer(&self) -> Option<&explorer_platform::update_check::UpdateOffer> {
-        self.update_offer.as_ref()
-    }
-
     fn restart_for_update(&mut self, cx: &mut Context<Self>) {
         if self.update_installing {
             return;

@@ -423,30 +423,6 @@ impl Workspace {
         Closed::Panes(removed)
     }
 
-    pub fn close_other_tabs(&mut self, keep: usize) -> Closed {
-        if keep >= self.tabs.len() {
-            return Closed::Nothing;
-        }
-        let kept = self.tabs.remove(keep);
-        let removed = self.tabs.drain(..).flat_map(|t| t.panes()).collect();
-        self.tabs = vec![kept];
-        self.active = 0;
-        Closed::Panes(removed)
-    }
-
-    pub fn close_tabs_to_right(&mut self, index: usize) -> Closed {
-        if index + 1 >= self.tabs.len() {
-            return Closed::Nothing;
-        }
-        let removed = self
-            .tabs
-            .drain(index + 1..)
-            .flat_map(|t| t.panes())
-            .collect();
-        self.active = self.active.min(index);
-        Closed::Panes(removed)
-    }
-
     pub fn focus_pane(&mut self, pane: PaneId) {
         if let Some(t) = self.tab_of(pane) {
             self.active = t;
@@ -717,18 +693,6 @@ mod tests {
             Node::Split { ratio, .. } => assert_eq!(*ratio, MIN_RATIO),
             _ => panic!("split expected"),
         }
-    }
-
-    #[test]
-    fn bulk_tab_closes() {
-        let mut w = Workspace::new(1);
-        w.new_tab(2);
-        w.new_tab(3);
-        assert_eq!(w.close_tabs_to_right(0), Closed::Panes(vec![2, 3]));
-        assert_eq!(w.active_pane(), 1);
-        w.new_tab(4);
-        assert_eq!(w.close_other_tabs(1), Closed::Panes(vec![1]));
-        assert_eq!(w.active_pane(), 4);
     }
 
     #[test]

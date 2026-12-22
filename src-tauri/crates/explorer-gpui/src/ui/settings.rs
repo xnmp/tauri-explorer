@@ -391,11 +391,6 @@ impl SettingsView {
         }
     }
 
-    /// Whether `key`'s dropdown list is open.
-    pub fn select_open(&self) -> Option<SettingKey> {
-        self.open_select
-    }
-
     /// Reset All Settings (`RM-27`): every setting back to its default,
     /// after a confirmation whose default is Cancel. Keyboard shortcuts are
     /// kept (the shortcut editor's Reset All restores those).
@@ -613,11 +608,6 @@ impl SettingsView {
         } else {
             cx.propagate();
         }
-    }
-
-    /// The line-editing action being recorded, if any.
-    pub fn line_recording(&self) -> Option<&'static str> {
-        self.line_recording
     }
 
     /// Clicking an action's binding starts recording it; clicking it again

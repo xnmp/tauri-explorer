@@ -1787,11 +1787,6 @@ impl AppState {
         }
     }
 
-    /// `settings.json`'s path, for the config watch.
-    pub fn settings_path(&self) -> Option<PathBuf> {
-        self.settings_file.as_ref().map(|f| f.path().to_path_buf())
-    }
-
     /// The directory `settings.json` lives in, for the config watch.
     pub fn settings_dir(&self) -> Option<PathBuf> {
         self.settings_file

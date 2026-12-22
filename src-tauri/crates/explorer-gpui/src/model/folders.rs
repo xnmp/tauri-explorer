@@ -168,12 +168,6 @@ impl FolderListings {
         }
     }
 
-    pub fn mark_all_stale(&mut self) {
-        for l in self.listings.values_mut() {
-            l.stale = true;
-        }
-    }
-
     /// Forgets `path` (a change heard while nobody shows it): a read in
     /// flight for it can no longer land.
     pub fn forget(&mut self, path: &str) {

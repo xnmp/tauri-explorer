@@ -815,10 +815,6 @@ impl PaneState {
         self.save_sort(SortPref { key, direction });
     }
 
-    pub fn set_sort(&mut self, spec: SortSpec) {
-        self.save_sort(SortPref::field(spec));
-    }
-
     fn save_sort(&mut self, pref: SortPref) {
         self.sorts.insert(self.path().to_string(), pref);
         self.carried = pref;

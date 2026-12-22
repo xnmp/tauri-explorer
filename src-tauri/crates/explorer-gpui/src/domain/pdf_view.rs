@@ -219,11 +219,6 @@ pub fn key(key: &str, key_char: Option<&str>, fullscreen: bool, zoomed: bool) ->
     })
 }
 
-/// The page `delta` away from `current` (1-based), within `1..=count`.
-pub fn step_page(current: u32, delta: i32, count: u32) -> u32 {
-    (current as i64 + delta as i64).clamp(1, count.max(1) as i64) as u32
-}
-
 /// What a click on the viewport does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Click {
@@ -537,10 +532,6 @@ mod tests {
             Some(PdfKey::ToggleFullscreen)
         );
         assert_eq!(key("a", Some("a"), false, false), None);
-        assert_eq!(step_page(1, -1, 3), 1);
-        assert_eq!(step_page(3, 1, 3), 3);
-        assert_eq!(step_page(2, 1, 3), 3);
-        assert_eq!(step_page(1, 1, 0), 1);
     }
 
     #[test]

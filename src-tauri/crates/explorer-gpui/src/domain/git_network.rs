@@ -65,11 +65,6 @@ impl NetworkOperation {
         }
     }
 
-    /// The Cancel button's accessible name.
-    pub fn cancel_label(&self) -> String {
-        format!("Cancel {}", self.label)
-    }
-
     /// The Cancel button's caption.
     pub fn cancel_caption(&self) -> &'static str {
         if self.cancelling {
@@ -143,7 +138,6 @@ mod tests {
     fn banner_and_cancel_follow_the_phase() {
         let mut pull = running("pull");
         assert_eq!(pull.banner(), "Git pull in progress\u{2026}");
-        assert_eq!(pull.cancel_label(), "Cancel pull");
         assert_eq!(pull.cancel_caption(), "Cancel");
         assert!(pull.shows_cancel());
 

@@ -395,16 +395,6 @@ pub fn cascaded(parent: Bounds<Pixels>) -> Bounds<Pixels> {
     }
 }
 
-pub fn open_main_window(start: String, cx: &mut App) {
-    open_workspace_window(
-        WindowRequest {
-            path: start,
-            ..Default::default()
-        },
-        cx,
-    );
-}
-
 /// Opens the persisted session's windows on cold start (`RM-30`), or a single
 /// fresh window when no session is saved. `cli_path` is the launch folder
 /// (`model::launch::launch_dir`): the primary window's active pane opens

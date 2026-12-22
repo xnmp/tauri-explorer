@@ -108,36 +108,6 @@ pub fn filename_match_score(name: &str, query_lower: &str) -> u32 {
     }
 }
 
-/// Ranks `paths` for `query`, best first; filename bonus then fuzzy score,
-/// ties broken by shorter path. Non-matches are dropped.
-pub fn rank_paths<'a>(
-    query: &str,
-    paths: impl IntoIterator<Item = &'a str>,
-    limit: usize,
-) -> Vec<&'a str> {
-    let query_lower = query.to_lowercase();
-    let mut scored: Vec<(f64, &str)> = paths
-        .into_iter()
-        .filter_map(|p| {
-            let fuzzy = fuzzy_score_path(query, p);
-            if fuzzy <= 0.0 {
-                return None;
-            }
-            let name = p.rsplit(['/', '\\']).next().unwrap_or(p);
-            Some((
-                fuzzy + f64::from(filename_match_score(name, &query_lower)),
-                p,
-            ))
-        })
-        .collect();
-    scored.sort_by(|a, b| {
-        b.0.total_cmp(&a.0)
-            .then(a.1.len().cmp(&b.1.len()))
-            .then(a.1.cmp(b.1))
-    });
-    scored.into_iter().take(limit).map(|(_, p)| p).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,14 +127,9 @@ mod tests {
 
     #[test]
     fn filename_matches_outrank_directory_matches() {
-        let ranked = rank_paths(
-            "pictures",
-            ["/home/u/Pictures/Wallpaper", "/home/u/Pictures"],
-            10,
-        );
-        assert_eq!(
-            ranked,
-            vec!["/home/u/Pictures", "/home/u/Pictures/Wallpaper"]
+        assert!(
+            fuzzy_score_path("pictures", "/home/u/Pictures")
+                > fuzzy_score_path("pictures", "/home/u/Pictures/Wallpaper")
         );
     }
 

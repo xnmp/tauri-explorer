@@ -347,10 +347,6 @@ impl<H: Clone> Registry<H> {
         self.owners.iter().find(|o| o.id == id)
     }
 
-    pub fn owners(&self) -> &[Owner] {
-        &self.owners
-    }
-
     pub fn register(&mut self, item: Contribution<H>) -> Result<(), Refused> {
         if item.key.trim().is_empty() || item.label.trim().is_empty() {
             return Err(Refused::Invalid);

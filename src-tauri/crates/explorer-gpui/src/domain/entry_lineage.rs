@@ -206,11 +206,6 @@ impl GroupedLineage {
         self.children.get(&key)
     }
 
-    /// Whether `path` has at least one lineage child (direct or grouped).
-    pub fn has_children(&self, path: &str) -> bool {
-        self.children(path).is_some()
-    }
-
     /// The peeks to open to show `path` once: each ancestor file (root first),
     /// and the group id it sits in under that ancestor. Empty for a root.
     pub fn reveal_chain(&self, path: &str) -> Vec<String> {
@@ -249,39 +244,6 @@ impl GroupedLineage {
             key = parent_key.clone();
         }
         chain
-    }
-
-    /// Every lineage descendant of `paths` (excluding `paths`), in listing order.
-    pub fn descendants<'a>(&self, paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-        let mut stack: Vec<String> = paths
-            .into_iter()
-            .filter_map(|path| path_key(path, self.windows))
-            .collect();
-        let origin: HashSet<String> = stack.iter().cloned().collect();
-        let mut found: HashSet<String> = HashSet::new();
-        while let Some(key) = stack.pop() {
-            let Some(of) = self.children.get(&key) else {
-                continue;
-            };
-            let member_indices = of
-                .groups
-                .iter()
-                .flat_map(|group| group.members.iter().copied())
-                .chain(of.direct.iter().copied());
-            for idx in member_indices {
-                if let Some((child_key, _)) = self.order.iter().find(|(_, &o)| o == idx) {
-                    if !origin.contains(child_key) && found.insert(child_key.clone()) {
-                        stack.push(child_key.clone());
-                    }
-                }
-            }
-        }
-        let mut ordered: Vec<String> = found.into_iter().collect();
-        ordered.sort_by_key(|key| self.order.get(key).copied().unwrap_or(usize::MAX));
-        ordered
-            .into_iter()
-            .filter_map(|key| self.path_by_key.get(&key).cloned())
-            .collect()
     }
 }
 
@@ -714,10 +676,6 @@ mod tests {
         assert_eq!(
             grouped.reveal_chain("/pics/m.png"),
             vec!["/pics/a.png", "group:/pics/a.png|/pics/b.png"]
-        );
-        assert_eq!(
-            grouped.descendants(["/pics/a.png"]),
-            vec!["/pics/c.png", "/pics/m.png"]
         );
     }
 

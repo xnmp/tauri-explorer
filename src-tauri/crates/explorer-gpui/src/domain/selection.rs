@@ -139,24 +139,6 @@ impl Selection {
         }
     }
 
-    /// Ctrl+Space: toggle the row under the cursor.
-    pub fn toggle_cursor<R: VisibleRows + ?Sized>(&mut self, rows: &R) {
-        if let Some(i) = self.cursor_index(rows) {
-            self.click(
-                rows,
-                i,
-                ClickModifiers {
-                    toggle: true,
-                    range: false,
-                },
-            );
-        }
-    }
-
-    pub fn select_all<R: VisibleRows + ?Sized>(&mut self, rows: &R) {
-        self.selected = (0..rows.len()).map(|i| rows.path(i)).collect();
-    }
-
     pub fn select_only(&mut self, path: String) {
         self.selected.clear();
         self.selected.insert(path.clone());
@@ -351,8 +333,6 @@ mod tests {
         s.move_to(r.as_slice(), 5, SelectionChange::Preserve);
         assert_eq!(picked(&s, &r), vec![2, 3, 4]);
         assert_eq!(s.cursor_index(r.as_slice()), Some(5));
-        s.toggle_cursor(r.as_slice());
-        assert_eq!(picked(&s, &r), vec![2, 3, 4, 5]);
     }
 
     #[test]

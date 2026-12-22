@@ -25,20 +25,6 @@ pub fn split_extension(name: &str, is_dir: bool) -> (&str, &str) {
     }
 }
 
-/// Paste-without-overwrite name: "a - Copy.txt", "a - Copy (2).txt", …
-/// (port of the backend's `generate_copy_name`).
-pub fn copy_name(source: &str, is_dir: bool, exists: impl Fn(&str) -> bool) -> String {
-    let (base, ext) = split_extension(source, is_dir);
-    let first = format!("{base} - Copy{ext}");
-    if !exists(&first) {
-        return first;
-    }
-    (2u64..)
-        .map(|n| format!("{base} - Copy ({n}){ext}"))
-        .find(|candidate| !exists(candidate))
-        .expect("an unbounded counter always finds a free name")
-}
-
 /// Character range of `name` preselected when rename starts: the stem for
 /// files with an extension, the whole name otherwise. Byte offsets.
 pub fn rename_selection(name: &str, is_dir: bool) -> std::ops::Range<usize> {
@@ -247,16 +233,6 @@ mod tests {
         let is_taken = |n: &str| taken.iter().any(|t| t.eq_ignore_ascii_case(n));
         assert_eq!(next_new_name("New folder", is_taken), "New folder 3");
         assert_eq!(next_new_name("New File", is_taken), "New File");
-    }
-
-    #[test]
-    fn copy_names_keep_extensions_and_dotfiles() {
-        let none = |_: &str| false;
-        assert_eq!(copy_name("a.txt", false, none), "a - Copy.txt");
-        assert_eq!(copy_name(".bashrc", false, none), ".bashrc - Copy");
-        assert_eq!(copy_name("v1.2", true, none), "v1.2 - Copy");
-        let taken = |n: &str| n == "a - Copy.txt" || n == "a - Copy (2).txt";
-        assert_eq!(copy_name("a.txt", false, taken), "a - Copy (3).txt");
     }
 
     #[test]

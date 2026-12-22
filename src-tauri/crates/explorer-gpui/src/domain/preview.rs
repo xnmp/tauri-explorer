@@ -186,31 +186,6 @@ pub fn clamp_dock_size(position: DockPosition, value: f32) -> f32 {
     value.clamp(min, max)
 }
 
-/// The docked size from the stored settings; zero means the default.
-pub fn dock_size(position: DockPosition, stored_width: f32, stored_height: f32) -> f32 {
-    let (stored, default) = if position.is_vertical() {
-        (stored_height, DEFAULT_DOCK_HEIGHT)
-    } else {
-        (stored_width, DEFAULT_DOCK_WIDTH)
-    };
-    if stored == 0.0 {
-        default
-    } else {
-        clamp_dock_size(position, stored)
-    }
-}
-
-/// The size that puts the dock's resize edge under `pointer`. `anchor` is
-/// the dock's fixed edge on the same axis: its right edge for a right dock,
-/// its bottom edge for a bottom dock, its top edge for a top dock.
-pub fn dock_size_at(position: DockPosition, anchor: f32, pointer: f32) -> f32 {
-    let size = match position {
-        DockPosition::Right | DockPosition::Bottom => anchor - pointer,
-        DockPosition::Top => pointer - anchor,
-    };
-    clamp_dock_size(position, size)
-}
-
 /// The displayed size of an image in `area` (`max-width/max-height: 100%;
 /// object-fit: contain`): scaled down to fit, never up. Degenerate input
 /// gives zero.
@@ -1003,26 +978,11 @@ mod tests {
     }
 
     #[test]
-    fn dock_size_defaults_and_clamps_per_axis() {
-        assert_eq!(dock_size(DockPosition::Right, 0.0, 0.0), 280.0);
-        assert_eq!(dock_size(DockPosition::Bottom, 0.0, 0.0), 240.0);
-        assert_eq!(dock_size(DockPosition::Right, 9999.0, 0.0), 600.0);
-        assert_eq!(dock_size(DockPosition::Top, 0.0, 50.0), 120.0);
-        assert_eq!(dock_size(DockPosition::Right, 10.0, 0.0), 160.0);
+    fn dock_size_clamps_per_axis() {
+        assert_eq!(clamp_dock_size(DockPosition::Right, 9999.0), 600.0);
+        assert_eq!(clamp_dock_size(DockPosition::Top, 50.0), 120.0);
+        assert_eq!(clamp_dock_size(DockPosition::Right, 10.0), 160.0);
         assert_eq!(clamp_dock_size(DockPosition::Right, f32::INFINITY), 280.0);
-    }
-
-    #[test]
-    fn dragging_the_edge_sizes_the_dock_from_its_fixed_edge() {
-        // Right dock anchored at x=1200: the pointer at 820 leaves 380.
-        assert_eq!(dock_size_at(DockPosition::Right, 1200., 820.), 380.);
-        // Bottom dock anchored at y=800.
-        assert_eq!(dock_size_at(DockPosition::Bottom, 800., 510.), 290.);
-        // Top dock anchored at y=40; its edge is below.
-        assert_eq!(dock_size_at(DockPosition::Top, 40., 330.), 290.);
-        assert_eq!(dock_size_at(DockPosition::Right, 1200., 0.), 600., "max");
-        assert_eq!(dock_size_at(DockPosition::Right, 1200., 1300.), 160., "min");
-        assert_eq!(dock_size_at(DockPosition::Top, 40., 0.), 120., "min height");
     }
 
     #[test]

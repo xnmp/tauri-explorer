@@ -184,11 +184,6 @@ impl KeybindingsView {
         cx.notify();
     }
 
-    /// The recording-status line ("Chord recording timed out. Try again.").
-    pub fn recording_status(&self) -> Option<&str> {
-        self.recording_status.as_deref()
-    }
-
     fn on_keystroke(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
         if keystroke.is_modifier_key() {
             return;

@@ -25,23 +25,6 @@ pub struct ShellProfile {
     pub wsl_distro: Option<String>,
 }
 
-impl ShellProfile {
-    /// From the platform's `TerminalSpawnInfo` wire form (`shellKind`,
-    /// `wslDistro`).
-    pub fn from_spawn_info(info: &serde_json::Value) -> Self {
-        let kind = match info.get("shellKind").and_then(|v| v.as_str()) {
-            Some("cmd") => ShellKind::Cmd,
-            Some("powershell") => ShellKind::PowerShell,
-            _ => ShellKind::Posix,
-        };
-        let wsl_distro = info
-            .get("wslDistro")
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
-        Self { kind, wsl_distro }
-    }
-}
-
 /// POSIX single quote: `'` closes, escapes and reopens.
 pub fn shell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
@@ -437,24 +420,6 @@ mod tests {
             "\\\\wsl.localhost\\Ubuntu\\home\\u"
         );
         assert_eq!(from_shell_cwd("/home/u", &posix()), "/home/u");
-    }
-
-    #[test]
-    fn spawn_info_names_the_dialect() {
-        let info = serde_json::json!({"id": 1, "shellKind": "powershell", "wslDistro": null});
-        assert_eq!(
-            ShellProfile::from_spawn_info(&info).kind,
-            ShellKind::PowerShell
-        );
-        let info = serde_json::json!({"shellKind": "posix", "wslDistro": "Debian"});
-        assert_eq!(
-            ShellProfile::from_spawn_info(&info).wsl_distro.as_deref(),
-            Some("Debian")
-        );
-        assert_eq!(
-            ShellProfile::from_spawn_info(&serde_json::json!(null)),
-            posix()
-        );
     }
 
     #[test]

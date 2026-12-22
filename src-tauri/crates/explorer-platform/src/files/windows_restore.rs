@@ -765,6 +765,9 @@ fn delete_shell_item(source: IShellItem, permanent: bool) -> Result<TrashSuccess
             artifact: None,
             warning: Some(warning),
         }),
+        // A vetoed purge proves nothing about its Recycle Bin item.
+        DeleteOutcome::NoRecycleBin(error) if permanent => Err(AppError::MutationUncertain(error)),
+        DeleteOutcome::NoRecycleBin(error) => Err(AppError::TrashUnavailable(error)),
         DeleteOutcome::Unchanged(error) => Err(AppError::Other(error)),
         DeleteOutcome::Uncertain(error) => Err(AppError::MutationUncertain(error)),
     }

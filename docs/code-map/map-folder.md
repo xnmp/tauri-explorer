@@ -1182,7 +1182,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 TraceExplorer's image UI, provider adapters and SQLite journal are maintained in https://github.com/xnmp/TraceExplorer rather than compiled into this host. Core crop outcomes remain covered in `e2e/image-crop.spec.ts` and `e2e/image-editor.spec.ts`.
 
-- `src/lib/domain/settings-search.ts` — shared multi-token substring/subsequence filtering for general and plugin Settings.
+- `src/lib/domain/settings-search.ts` — shared search filter for general and plugin Settings: each query word must start a word.
 - `src/lib/domain/terminal-shortcut-binding.ts` — displayed binding for a terminal line-editing action (user override vs platform default); Settings-only, kept out of the startup `terminal-keys.ts`.
 - `src/lib/domain/settings-rows.ts` — general Settings search terms per row (`SETTINGS_ROWS`) the cards of rows per section with platform-only rows (`settingsGroups`), and the sections and their search matches (`SETTINGS_SECTIONS`, `matchingSettingsSections`).
 

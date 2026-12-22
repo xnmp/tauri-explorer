@@ -1091,7 +1091,7 @@ impl WorkspaceView {
             // size (later input of that pointer goes nowhere), and forgets the pictures it remembered.
             self.preview.update(cx, |p, cx| {
                 p.end_resize(cx);
-                p.release_images();
+                p.release_images(cx);
             });
             None
         };

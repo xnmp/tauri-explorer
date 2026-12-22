@@ -10,6 +10,9 @@
 //! are converted once, at the UI boundary (#728: never divide by the app
 //! zoom twice).
 
+use crate::domain::image_zoom::{arrow_pan, pan_by, zoom_around, WHEEL_ZOOM_STEP};
+pub use crate::domain::image_zoom::{zoom_label, Point, ZoomView, BASE_VIEW as FIT, MAX_ZOOM};
+
 /// A width and height.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Size {
@@ -23,61 +26,12 @@ impl Size {
     }
 }
 
-/// A point or offset.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Point {
-    pub x: f32,
-    pub y: f32,
-}
-
-impl Point {
-    pub const fn new(x: f32, y: f32) -> Self {
-        Self { x, y }
-    }
-}
-
-/// The page's magnification over fit (1 = fit) and its pan from centred.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PdfView {
-    pub zoom: f32,
-    pub pan: Point,
-}
-
-/// The whole page, centred.
-pub const FIT: PdfView = PdfView {
-    zoom: 1.0,
-    pan: Point { x: 0.0, y: 0.0 },
-};
-
-impl Default for PdfView {
-    fn default() -> Self {
-        FIT
-    }
-}
-
-impl PdfView {
-    pub fn is_zoomed(&self) -> bool {
-        self.zoom > 1.0
-    }
-}
-
-/// The most magnification over fit.
-pub const MAX_ZOOM: f32 = 8.0;
 /// A zoom button's or key's step.
 pub const ZOOM_STEP: f32 = 0.1;
-/// A Ctrl+wheel notch's factor.
-pub const WHEEL_FACTOR: f32 = 1.15;
-/// An arrow key's pan while zoomed.
-pub const KEY_PAN: f32 = 60.0;
 /// The page's margin inside the viewport at fit.
 const MARGIN: f32 = 16.0;
 /// How far a press moves before it is a drag, not a click.
 pub const DRAG_SLOP: f32 = 3.0;
-
-/// The magnification's label: whole percent.
-pub fn zoom_label(zoom: f32) -> String {
-    format!("{}%", (zoom * 100.0).round() as i32)
-}
 
 /// How much of the toolbar fits one row (#1583): `Regular` spacing,
 /// `Compact` spacing (every control), or `Minimal` (page navigation and
@@ -134,72 +88,44 @@ fn constrain(pan: Point, content: Size, viewport: Size) -> Point {
 }
 
 /// The page's drawn size at `view`.
-pub fn page_size(view: PdfView, page: Size, viewport: Size) -> Size {
+pub fn page_size(view: ZoomView, page: Size, viewport: Size) -> Size {
     let scale = fit_scale(page, viewport) * view.zoom;
     Size::new(page.width * scale, page.height * scale)
 }
 
-/// `view` at `next` magnification (clamped to 1..8), keeping the point
-/// under `anchor` (from the viewport's centre) in place. Fit recentres.
-pub fn zoom(view: PdfView, next: f32, anchor: Point, page: Size, viewport: Size) -> PdfView {
-    let zoom = if next.is_finite() { next } else { 1.0 }.clamp(1.0, MAX_ZOOM);
-    if zoom == 1.0 {
-        return FIT;
-    }
-    let ratio = zoom / view.zoom;
-    PdfView {
-        zoom,
-        pan: constrain(
-            Point::new(
-                anchor.x - (anchor.x - view.pan.x) * ratio,
-                anchor.y - (anchor.y - view.pan.y) * ratio,
-            ),
-            page_size(
-                PdfView {
-                    zoom,
-                    pan: view.pan,
-                },
-                page,
-                viewport,
-            ),
-            viewport,
-        ),
+/// `view` with its pan kept within reach.
+fn within_reach(view: ZoomView, page: Size, viewport: Size) -> ZoomView {
+    ZoomView {
+        pan: constrain(view.pan, page_size(view, page, viewport), viewport),
+        ..view
     }
 }
 
+/// `view` at `next` magnification (clamped to 1..8), keeping the point
+/// under `anchor` (from the viewport's centre) in place. Fit recentres.
+pub fn zoom(view: ZoomView, next: f32, anchor: Point, page: Size, viewport: Size) -> ZoomView {
+    within_reach(zoom_around(view, next, anchor), page, viewport)
+}
+
 /// `view` panned by `delta`, within reach.
-pub fn pan(view: PdfView, delta: Point, page: Size, viewport: Size) -> PdfView {
-    PdfView {
-        pan: constrain(
-            Point::new(view.pan.x + delta.x, view.pan.y + delta.y),
-            page_size(view, page, viewport),
-            viewport,
-        ),
-        ..view
-    }
+pub fn pan(view: ZoomView, delta: Point, page: Size, viewport: Size) -> ZoomView {
+    within_reach(pan_by(view, delta), page, viewport)
 }
 
 /// `view` after the viewport went from `previous` to `next`: the pan
 /// follows the fit scale; at fit (or unmeasured) it stays fit.
-pub fn resize(view: PdfView, page: Size, previous: Size, next: Size) -> PdfView {
+pub fn resize(view: ZoomView, page: Size, previous: Size, next: Size) -> ZoomView {
     let (old, new) = (fit_scale(page, previous), fit_scale(page, next));
     if old == 0.0 || new == 0.0 || view.zoom == 1.0 {
         return FIT;
     }
-    let content = Size::new(page.width * new * view.zoom, page.height * new * view.zoom);
-    PdfView {
-        pan: constrain(
-            Point::new(view.pan.x * new / old, view.pan.y * new / old),
-            content,
-            next,
-        ),
-        ..view
-    }
+    let pan = Point::new(view.pan.x * new / old, view.pan.y * new / old);
+    within_reach(ZoomView { pan, ..view }, page, next)
 }
 
 /// The page's box in the viewport (from its top left): centred, then
 /// panned.
-pub fn placement(view: PdfView, page: Size, viewport: Size) -> (Point, Size) {
+pub fn placement(view: ZoomView, page: Size, viewport: Size) -> (Point, Size) {
     let size = page_size(view, page, viewport);
     (
         Point::new(
@@ -215,7 +141,7 @@ pub fn placement(view: PdfView, page: Size, viewport: Size) -> (Point, Size) {
 /// units from the page's top left, in drawing order.
 pub fn link_at(
     rects: impl IntoIterator<Item = [f32; 4]>,
-    view: PdfView,
+    view: ZoomView,
     page: Size,
     viewport: Size,
     at: Point,
@@ -286,12 +212,7 @@ pub fn key(key: &str, key_char: Option<&str>, fullscreen: bool, zoomed: bool) ->
         ("home", _) => PdfKey::First,
         ("end", _) => PdfKey::Last,
         ("enter", _) => PdfKey::ToggleFullscreen,
-        ("left" | "right" | "up" | "down", _) if zoomed => PdfKey::Pan(match key {
-            "left" => Point::new(KEY_PAN, 0.0),
-            "right" => Point::new(-KEY_PAN, 0.0),
-            "up" => Point::new(0.0, KEY_PAN),
-            _ => Point::new(0.0, -KEY_PAN),
-        }),
+        ("left" | "right" | "up" | "down", _) if zoomed => PdfKey::Pan(arrow_pan(key)?),
         ("left", _) => PdfKey::Sibling(-1),
         ("right", _) => PdfKey::Sibling(1),
         _ => return None,
@@ -420,9 +341,9 @@ pub fn wheel(delta: Point, ctrl: bool, zoomed: bool) -> Wheel {
         // the browser's negative deltaY does.
         return Wheel::Zoom {
             factor: if delta.y > 0.0 {
-                WHEEL_FACTOR
+                WHEEL_ZOOM_STEP
             } else {
-                1.0 / WHEEL_FACTOR
+                1.0 / WHEEL_ZOOM_STEP
             },
         };
     }
@@ -440,6 +361,7 @@ pub fn wheel(delta: Point, ctrl: bool, zoomed: bool) -> Wheel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::image_zoom::KEY_PAN_STEP;
 
     const PAGE: Size = Size::new(600.0, 800.0);
     const VIEW: Size = Size::new(400.0, 500.0);
@@ -597,11 +519,11 @@ mod tests {
         assert_eq!(key("right", None, false, false), Some(PdfKey::Sibling(1)));
         assert_eq!(
             key("left", None, false, true),
-            Some(PdfKey::Pan(Point::new(KEY_PAN, 0.0)))
+            Some(PdfKey::Pan(Point::new(KEY_PAN_STEP, 0.0)))
         );
         assert_eq!(
             key("down", None, true, true),
-            Some(PdfKey::Pan(Point::new(0.0, -KEY_PAN)))
+            Some(PdfKey::Pan(Point::new(0.0, -KEY_PAN_STEP)))
         );
         assert_eq!(key("down", None, true, false), None);
         assert_eq!(key("pagedown", None, false, false), Some(PdfKey::Page(1)));
@@ -664,13 +586,13 @@ mod tests {
         assert_eq!(
             wheel(Point::new(0.0, 5.0), true, false),
             Wheel::Zoom {
-                factor: WHEEL_FACTOR
+                factor: WHEEL_ZOOM_STEP
             }
         );
         assert_eq!(
             wheel(Point::new(0.0, -5.0), true, true),
             Wheel::Zoom {
-                factor: 1.0 / WHEEL_FACTOR
+                factor: 1.0 / WHEEL_ZOOM_STEP
             }
         );
         assert_eq!(

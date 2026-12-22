@@ -40,6 +40,7 @@ use crate::ui::tooltip::TooltipExt as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+mod chrome;
 mod diff;
 pub(crate) mod fit;
 pub mod html;
@@ -126,9 +127,6 @@ pub struct PreviewView {
     load_task: Option<Task<()>>,
     /// A rendition fetched after the load: fullscreen skipped it, then left.
     rendition_task: Option<Task<()>>,
-    /// Fullscreen ended while its picture had no rendition: the dock wants
-    /// one once no load is running.
-    rendition_wanted: bool,
     /// Bumped whenever new content is applied: keys stateful children
     /// (Markdown views, the CSV table) to the content they show.
     generation: u64,
@@ -151,10 +149,8 @@ pub struct PreviewView {
     region_focus: FocusHandle,
     /// The last click on the content opened a link (`remember_link_clicks`).
     link_clicked: Arc<AtomicBool>,
-    /// The HTML document shown (by load generation) and those gone, whose
-    /// pictures are evicted at the next frame.
+    /// The HTML document shown (by load generation).
     document: Option<(u64, Arc<picture::Document>)>,
-    retired_documents: Vec<Arc<picture::Document>>,
     /// The plugins' Preview-info sections' own scroll region.
     sections_scroll: ScrollHandle,
     /// The viewport when a resize began: a window resize ends it.
@@ -192,10 +188,10 @@ pub struct PreviewView {
     /// The image files the shown content draws (wire paths): the original,
     /// its rendition, or the image held while the next loads.
     drawn: Vec<String>,
-    /// Images to drop from GPUI's caches at the next render: the asset
-    /// cache keys by path, so a kept entry would show an edited image's
-    /// old pixels, and every image ever previewed would stay decoded.
-    evictions: Vec<String>,
+    /// The pictures let go of, their files already forgotten by GPUI's
+    /// asset cache: it keys by path, so a kept entry would show an edited
+    /// image's old pixels, and every image previewed would stay decoded.
+    retired: picture::Retired,
     /// A lineage group row shown in place of a file (`PluginPreviewTarget`):
     /// set by the workspace while nothing is selected.
     target: Option<crate::domain::entry_lineage::LineagePreviewTarget>,
@@ -203,11 +199,11 @@ pub struct PreviewView {
     diff: crate::model::git::WorkingDiff,
     diff_task: Option<Task<()>>,
     /// The PDF viewer of the content shown (by load generation).
-    pdf: Option<(u64, Entity<pdf::PdfViewer>, Subscription)>,
+    pdf: Viewer<pdf::PdfViewer>,
     /// The video player of the content shown (by load generation). It is
     /// dropped, killing its decoders, as soon as another file (or none) is
     /// shown: a hidden preview is not drawn, so `render_body` cannot.
-    video: Option<(u64, Entity<video::VideoPlayer>, Subscription)>,
+    video: Viewer<video::VideoPlayer>,
     /// The shown Markdown's math: what it asks the helper for (#1393).
     math: math::Typesetter,
     /// The HTML document's zoom, kept across reloads of one file.
@@ -257,7 +253,6 @@ impl PreviewView {
             state: PreviewState::default(),
             load_task: None,
             rendition_task: None,
-            rendition_wanted: false,
             generation: 0,
             fullscreen: false,
             focus: cx.focus_handle(),
@@ -271,7 +266,6 @@ impl PreviewView {
             region_focus: cx.focus_handle().tab_stop(true),
             link_clicked: Arc::default(),
             document: None,
-            retired_documents: Vec::new(),
             sections_scroll: ScrollHandle::new(),
             resize_viewport: None,
             frame_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
@@ -287,7 +281,7 @@ impl PreviewView {
             markdown_width: std::rc::Rc::new(std::cell::Cell::new(f32::NAN)),
             images: PreviewImageCache::default(),
             drawn: Vec::new(),
-            evictions: Vec::new(),
+            retired: Default::default(),
             target: None,
             diff: Default::default(),
             diff_task: None,
@@ -313,10 +307,12 @@ impl PreviewView {
         match self.content() {
             PreviewContent::Image {
                 path, rendition, ..
-            } => Some(match rendition {
-                Some(rendition) if !self.fullscreen => rendition,
-                _ => path,
-            }),
+            } => Some(
+                rendition
+                    .as_deref()
+                    .filter(|_| !self.fullscreen)
+                    .unwrap_or(path),
+            ),
             PreviewContent::Loading {
                 held: Some((path, _)),
             } => Some(path),
@@ -509,7 +505,6 @@ impl PreviewView {
                 record(&subject, cx);
                 self.load_task = None;
                 self.rendition_task = None;
-                self.rendition_wanted = false;
                 self.state.show_ready(subject, content);
                 self.generation += 1;
             }
@@ -520,7 +515,7 @@ impl PreviewView {
                 }
             }
         }
-        self.track_drawn();
+        self.track_drawn(cx);
         self.sync_spinner(cx);
         if changed {
             self.text_scroll.set_offset(point(px(0.), px(0.)));
@@ -567,35 +562,54 @@ impl PreviewView {
         )
     }
 
-    /// Remembers the picture `subject` shows: `variant` drawn from `source`,
-    /// the original `pixels` in size. The cache counts what its decode
-    /// produced once that is done ([`Self::measure_images`]).
-    fn remember(
-        &mut self,
-        subject: &PreviewSubject,
-        source: String,
-        pixels: Option<(u32, u32)>,
-        variant: Variant,
-    ) {
-        let dropped = self.images.store(
-            &subject.path,
-            image_version(subject),
-            CachedImage {
-                source,
+    /// Remembers the picture shown: its rendition, made for `edge`, when it
+    /// has one, else (or with no `edge`) the original. The cache counts what
+    /// its decode produced once that is done ([`Self::measure_images`]).
+    fn remember(&mut self, edge: Option<u32>, cx: &mut App) {
+        let (
+            Some(subject),
+            PreviewContent::Image {
+                path,
                 pixels,
-                variant,
+                rendition,
             },
-        );
-        self.evictions.extend(dropped.stale);
-        // A source the pane still draws goes when it stops drawing it.
-        let drawn = &self.drawn;
-        self.evictions
-            .extend(dropped.evicted.into_iter().filter(|s| !drawn.contains(s)));
+        ) = (self.state.subject(), self.state.content())
+        else {
+            return;
+        };
+        let (source, variant) = match (rendition, edge) {
+            (Some(made), Some(edge)) => (made, Variant::Edge(edge)),
+            _ => (path, Variant::Original),
+        };
+        let image = CachedImage {
+            source: source.clone(),
+            pixels: *pixels,
+            variant,
+        };
+        let dropped = self
+            .images
+            .store(&subject.path, image_version(subject), image);
+        self.forget(dropped.stale, cx);
+        self.forget_undrawn(dropped.evicted, cx);
+    }
+
+    /// Drops the decoded copies of `sources`.
+    fn forget(&mut self, sources: Vec<String>, cx: &mut App) {
+        for source in sources {
+            self.retired.extend(picture::forget(&source, cx));
+        }
+    }
+
+    /// The same, but for what the pane still draws: that goes when it stops
+    /// drawing it.
+    fn forget_undrawn(&mut self, mut sources: Vec<String>, cx: &mut App) {
+        sources.retain(|s| !self.drawn.contains(s));
+        self.forget(sources, cx);
     }
 
     /// Records what the shown content draws, dropping the decoded copies
     /// of what it no longer draws unless the revisit cache keeps them.
-    fn track_drawn(&mut self) {
+    fn track_drawn(&mut self, cx: &mut App) {
         let now: Vec<String> = match self.state.content() {
             PreviewContent::Image {
                 path, rendition, ..
@@ -607,11 +621,9 @@ impl PreviewView {
             } => vec![source.clone()],
             _ => Vec::new(),
         };
-        for gone in std::mem::replace(&mut self.drawn, now) {
-            if !self.drawn.contains(&gone) && !self.images.holds(&gone) {
-                self.evictions.push(gone);
-            }
-        }
+        let mut gone = std::mem::replace(&mut self.drawn, now);
+        gone.retain(|s| !self.images.holds(s));
+        self.forget_undrawn(gone, cx);
     }
 
     /// Arms the spinner while a load runs (`showPreviewSpinner`): it shows
@@ -642,15 +654,14 @@ impl PreviewView {
     }
 
     /// The preview was hidden: forget every remembered picture. The
-    /// workspace drops their decoded copies at its next render.
-    pub fn release_images(&mut self) {
+    /// workspace drops them from the atlas at its next render.
+    pub fn release_images(&mut self, cx: &mut App) {
         let sources = self.images.clear();
-        self.evictions.extend(sources);
+        self.forget(sources, cx);
     }
 
     fn start_load(&mut self, load: PreviewLoad, cx: &mut Context<Self>) {
         let PreviewLoad { ticket, subject } = load;
-        let shown = subject.clone();
         let read = AppState::get(cx).preview_loader.load(subject);
         let job = cx.background_executor().spawn(read);
         let max_edge = self.docked_edge();
@@ -658,7 +669,6 @@ impl PreviewView {
         // would only delay it. Leaving fullscreen fetches one.
         let fullscreen = self.fullscreen;
         self.rendition_task = None;
-        self.rendition_wanted = false;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let mut content = job.await;
             if let PreviewContent::Image {
@@ -675,20 +685,12 @@ impl PreviewView {
             this.update(cx, |this, cx| {
                 if this.state.apply(ticket, content) {
                     this.generation += 1;
-                    if let PreviewContent::Image {
-                        path,
-                        pixels,
-                        rendition,
-                    } = this.state.content().clone()
-                    {
-                        let (source, variant) = match rendition {
-                            Some(made) => (made, Variant::Edge(max_edge)),
-                            None => (path, Variant::Original),
-                        };
-                        this.remember(&shown, source, pixels, variant);
-                    }
-                    this.track_drawn();
+                    this.remember(Some(max_edge), cx);
+                    this.track_drawn(cx);
                     this.sync_spinner(cx);
+                    if fullscreen {
+                        this.fetch_missing_rendition(cx);
+                    }
                     cx.notify();
                 }
             })
@@ -709,16 +711,11 @@ impl PreviewView {
         if on {
             self.focus.focus(window, cx);
             // Fullscreen draws the original: remember it too.
-            if let (Some(subject), PreviewContent::Image { path, pixels, .. }) =
-                (self.state.subject().cloned(), self.state.content().clone())
-            {
-                if !self.state.is_loading() {
-                    self.remember(&subject, path, pixels, Variant::Original);
-                }
+            if !self.state.is_loading() {
+                self.remember(None, cx);
             }
         } else {
             cx.emit(PreviewEvent::ExitedFullscreen);
-            self.rendition_wanted = true;
             self.fetch_missing_rendition(cx);
         }
         cx.notify();
@@ -728,10 +725,9 @@ impl PreviewView {
     /// and so skipped one: on leaving fullscreen, or once a load still
     /// running then lands. It lands only on that image, still shown.
     fn fetch_missing_rendition(&mut self, cx: &mut Context<Self>) {
-        if !self.rendition_wanted || self.fullscreen || self.state.is_loading() {
+        if self.fullscreen || self.state.is_loading() {
             return;
         }
-        self.rendition_wanted = false;
         let PreviewContent::Image {
             path,
             pixels,
@@ -744,18 +740,16 @@ impl PreviewView {
         if !preview::wants_rendition(path, *pixels, max_edge) {
             return;
         }
-        let (path, pixels) = (path.clone(), *pixels);
+        let path = path.clone();
         let fetch = model::rendition(path.clone(), max_edge);
         self.rendition_task = Some(cx.spawn(async move |this, cx| {
             let made = fetch.await;
             this.update(cx, |this, cx| {
                 this.rendition_task = None;
                 if let Some(made) = made {
-                    if this.state.add_rendition(&path, made.clone()) {
-                        if let Some(subject) = this.state.subject().cloned() {
-                            this.remember(&subject, made, pixels, Variant::Edge(max_edge));
-                        }
-                        this.track_drawn();
+                    if this.state.add_rendition(&path, made) {
+                        this.remember(Some(max_edge), cx);
+                        this.track_drawn(cx);
                         this.generation += 1;
                     }
                 }
@@ -901,37 +895,16 @@ impl PreviewView {
                         .py(tk.px(8.)),
                 })
                 .child(
-                    div()
-                        .id("preview-filename")
-                        .test_support()
+                    chrome::file_name(tk)
                         .aria_label(name.clone())
-                        .max_w_full()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(tk.text_px(14.))
                         .text_color(tk.c(|t| t.text_primary))
                         .gtk_tooltip(path.clone())
                         .child(name),
                 )
                 .child(
-                    div()
-                        .id("preview-type")
-                        .test_support()
+                    chrome::type_badge("preview-type", accent, accent.mix_transparent(12.0), tk)
                         .aria_label(badge.clone())
                         .flex_none()
-                        .px(tk.px(8.))
-                        .py(tk.px(3.))
-                        .rounded_full()
-                        .text_size(tk.text_px(10.))
-                        // `.preview-type-badge { letter-spacing: 0.03em }`.
-                        .letter_spacing(tk.tracking(0.03, 10.))
-                        .line_height(relative(1.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(crate::ui::theme::hsla(accent))
-                        .bg(crate::ui::theme::hsla(accent.mix_transparent(12.0)))
                         // Stacked, the `inline-flex` pill wraps its words
                         // in a narrow pane; beside the info it keeps one
                         // line (`.vertical` `.preview-type-badge`).
@@ -1663,12 +1636,12 @@ impl PreviewView {
                             return;
                         }
                         let c = this.image_center.get();
-                        let offset = (
+                        let anchor = image_zoom::Point::new(
                             f32::from(e.position.x - c.x) / scale,
                             f32::from(e.position.y - c.y) / scale,
                         );
                         let zoom = image_zoom::wheel_zoom(this.zoom.zoom, dy);
-                        this.zoom = image_zoom::zoom_around(this.zoom, zoom, Some(offset));
+                        this.zoom = image_zoom::zoom_around(this.zoom, zoom, anchor);
                         cx.stop_propagation();
                         cx.notify();
                     }))
@@ -1680,12 +1653,12 @@ impl PreviewView {
                             this.drag = None;
                             return;
                         }
-                        let (dx, dy) = (
+                        let delta = image_zoom::Point::new(
                             f32::from(e.position.x - last.x) / scale,
                             f32::from(e.position.y - last.y) / scale,
                         );
-                        let moved = moved || image_zoom::exceeds_drag_slop(dx, dy);
-                        this.zoom = image_zoom::pan_by(this.zoom, dx, dy);
+                        let moved = moved || image_zoom::exceeds_drag_slop(delta.x, delta.y);
+                        this.zoom = image_zoom::pan_by(this.zoom, delta);
                         this.drag = Some((e.position, moved));
                         cx.notify();
                     }))
@@ -1718,9 +1691,25 @@ impl PreviewView {
             .into_any_element()
     }
 
+    /// The name a viewer's labels give the file.
+    fn display_name(&self) -> String {
+        self.subject()
+            .map(|s| wire::display(&s.name))
+            .unwrap_or_default()
+    }
+
+    /// Window pixels per CSS pixel of a viewer's chrome: it cancels the app
+    /// zoom fullscreen, as the fullscreen pane does.
+    fn viewer_unit(&self, tk: &Tokens) -> f32 {
+        if self.fullscreen {
+            1.0
+        } else {
+            tk.scale
+        }
+    }
+
     /// The PDF viewer for the content of this load generation, made on
-    /// first draw. Its chrome cancels the app zoom fullscreen, as the
-    /// fullscreen pane does.
+    /// first draw.
     fn render_pdf(
         &mut self,
         path: &str,
@@ -1728,13 +1717,8 @@ impl PreviewView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let generation = self.generation;
-        if self.pdf.as_ref().is_none_or(|(g, _, _)| *g != generation) {
-            let name = self
-                .subject()
-                .map(|s| wire::display(&s.name))
-                .unwrap_or_default();
-            let path = path.to_string();
+        let viewer = held(&self.pdf, self.generation).unwrap_or_else(|| {
+            let (path, name) = (path.to_string(), self.display_name());
             let viewer = cx.new(|cx| pdf::PdfViewer::new(path, name, cx));
             let events =
                 cx.subscribe_in(&viewer, window, |this, _, event, window, cx| match *event {
@@ -1744,28 +1728,19 @@ impl PreviewView {
                     }
                     pdf::PdfEvent::StepSibling(delta) => cx.emit(PreviewEvent::StepSibling(delta)),
                 });
-            self.pdf = Some((generation, viewer, events));
-        }
-        let (_, viewer, _) = self.pdf.as_ref().expect("made above");
-        let (fullscreen, unit) = (
-            self.fullscreen,
-            if self.fullscreen { 1.0 } else { tk.scale },
-        );
+            self.pdf = Some((self.generation, viewer.clone(), events));
+            viewer
+        });
+        let (fullscreen, unit) = (self.fullscreen, self.viewer_unit(tk));
         viewer.update(cx, |v, _| {
             v.set_fullscreen(fullscreen);
             v.unit = unit;
         });
-        div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .child(viewer.clone())
-            .into_any_element()
+        viewer_box(viewer)
     }
 
     /// The video player for the content of this load generation, made on
-    /// first draw. Its chrome cancels the app zoom fullscreen.
+    /// first draw.
     fn render_video(
         &mut self,
         path: &str,
@@ -1773,13 +1748,8 @@ impl PreviewView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let generation = self.generation;
-        if self.video.as_ref().is_none_or(|(g, _, _)| *g != generation) {
-            let name = self
-                .subject()
-                .map(|s| wire::display(&s.name))
-                .unwrap_or_default();
-            let path = path.to_string();
+        let player = held(&self.video, self.generation).unwrap_or_else(|| {
+            let (path, name) = (path.to_string(), self.display_name());
             let player = cx.new(|cx| video::VideoPlayer::new(path, name, window, cx));
             let events = cx.subscribe_in(&player, window, |this, player, event, window, cx| {
                 match *event {
@@ -1792,24 +1762,15 @@ impl PreviewView {
                     }
                 }
             });
-            self.video = Some((generation, player, events));
-        }
-        let (_, player, _) = self.video.as_ref().expect("made above");
-        let (fullscreen, unit) = (
-            self.fullscreen,
-            if self.fullscreen { 1.0 } else { tk.scale },
-        );
+            self.video = Some((self.generation, player.clone(), events));
+            player
+        });
+        let (fullscreen, unit) = (self.fullscreen, self.viewer_unit(tk));
         player.update(cx, |p, _| {
             p.set_fullscreen(fullscreen);
             p.unit = unit;
         });
-        div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .child(player.clone())
-            .into_any_element()
+        viewer_box(player)
     }
 
     /// `PreviewCsvTable.svelte`: the header row (sticky, on the solid
@@ -1978,7 +1939,7 @@ impl PreviewView {
             self.generation
         )));
         if !matches!(content, PreviewContent::Html { .. }) {
-            self.retire_document();
+            self.retire_document(window, cx);
         }
         if !matches!(content, PreviewContent::Pdf { .. }) {
             self.pdf = None;
@@ -2085,7 +2046,7 @@ impl PreviewView {
                 )
             }
             PreviewContent::Html { source } => {
-                let document = self.document();
+                let document = self.document(window, cx);
                 let view = markdown::links(TextView::html(id, source.clone()))
                     .image_source(move |uri| picture::document_source(&document, uri))
                     .selectable(true)
@@ -2179,6 +2140,26 @@ impl PreviewView {
     }
 }
 
+/// A viewer of one content (by load generation) and its events.
+type Viewer<V> = Option<(u64, Entity<V>, Subscription)>;
+
+/// The viewer `slot` holds for `generation`.
+fn held<V>(slot: &Viewer<V>, generation: u64) -> Option<Entity<V>> {
+    let (_, viewer, _) = slot.as_ref().filter(|(g, ..)| *g == generation)?;
+    Some(viewer.clone())
+}
+
+/// `viewer` filling the preview's body.
+fn viewer_box(viewer: impl IntoElement) -> AnyElement {
+    div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .child(viewer)
+        .into_any_element()
+}
+
 /// `.fs-zoom-indicator` / `.fs-text-zoom-indicator`: a pill 16px above the
 /// bottom edge, at 100% whatever the app zoom (the fullscreen pane cancels
 /// it).
@@ -2237,7 +2218,6 @@ impl Render for PreviewView {
 
 impl PreviewView {
     fn render_file(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.fetch_missing_rendition(cx);
         self.evict_images(window, cx);
         let tk = Tokens::in_window(window, cx);
         let settings = AppState::get(cx).settings.clone();
@@ -2536,11 +2516,11 @@ impl PreviewView {
 
     /// The HTML document of this load, its pictures sharing one budget; a
     /// new load's document retires the last.
-    fn document(&mut self) -> Arc<picture::Document> {
+    fn document(&mut self, window: &mut Window, cx: &mut App) -> Arc<picture::Document> {
         match &self.document {
             Some((generation, document)) if *generation == self.generation => document.clone(),
             _ => {
-                self.retire_document();
+                self.retire_document(window, cx);
                 let document = picture::Document::new();
                 self.document = Some((self.generation, document.clone()));
                 document
@@ -2548,9 +2528,9 @@ impl PreviewView {
         }
     }
 
-    fn retire_document(&mut self) {
+    fn retire_document(&mut self, window: &mut Window, cx: &mut App) {
         if let Some((_, document)) = self.document.take() {
-            self.retired_documents.push(document);
+            picture::evict_document(&document, window, cx);
         }
     }
 
@@ -2565,28 +2545,18 @@ impl PreviewView {
     /// Counts each remembered picture as what its decode produced, once
     /// done, evicting past the cache's bounds what the pane no longer
     /// draws.
-    fn measure_images(&mut self, cx: &App) {
+    fn measure_images(&mut self, cx: &mut App) {
         let gone = {
             let sizes = AppState::get(cx).decoded.lock_or_recover();
             self.images.measure(|source| sizes.pixels(source))
         };
-        let drawn = &self.drawn;
-        self.evictions
-            .extend(gone.into_iter().filter(|s| !drawn.contains(s)));
+        self.forget_undrawn(gone, cx);
     }
 
-    /// Drops evicted images from the asset cache and the GPU atlas.
-    pub fn evict_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Drops the pictures let go of from the GPU atlas.
+    pub fn evict_images(&mut self, window: &mut Window, cx: &mut App) {
         self.measure_images(cx);
-        for document in std::mem::take(&mut self.retired_documents) {
-            picture::evict_document(&document, window, cx);
-        }
-        let mut evictions = std::mem::take(&mut self.evictions);
-        evictions.sort_unstable();
-        evictions.dedup();
-        for path in evictions {
-            picture::evict(&path, window, cx);
-        }
+        self.retired.drop_now(window, cx);
     }
 }
 

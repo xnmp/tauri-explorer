@@ -231,12 +231,6 @@ impl PreviewState {
         self.content = content;
     }
 
-    /// Forgets the shown version so the next [`show`](Self::show) reloads
-    /// (the file changed on disk without a new size or mtime).
-    pub fn invalidate(&mut self) {
-        self.shown = None;
-    }
-
     /// Adds a rendition fetched after the load (fullscreen skipped it, then
     /// left). Only while that image is still shown without one and no newer
     /// load is pending; returns whether it was added.
@@ -601,12 +595,7 @@ mod tests {
         assert_eq!(st.show(Some(fake("a.txt"))), None);
         let mut changed = fake("a.txt");
         changed.size = 2;
-        assert!(st.show(Some(changed.clone())).is_some());
-        st.invalidate();
-        assert!(
-            st.show(Some(changed)).is_some(),
-            "invalidate forces a reload"
-        );
+        assert!(st.show(Some(changed)).is_some());
         assert_eq!(st.show(None), None);
         assert_eq!(st.content(), &PreviewContent::Empty);
     }

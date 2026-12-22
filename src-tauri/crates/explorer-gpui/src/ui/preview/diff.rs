@@ -11,7 +11,7 @@ use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{DiffRequest, PreviewEvent, PreviewView};
+use super::{chrome, DiffRequest, PreviewEvent, PreviewView};
 use crate::domain::diff::{self, LineKind};
 use crate::domain::git::DiffOp;
 use crate::domain::preview;
@@ -286,30 +286,8 @@ impl PreviewView {
             window,
             cx,
         ));
-        let name_el = div()
-            .id("preview-filename")
-            .test_support()
-            .max_w_full()
-            .min_w_0()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_size(tk.text_px(14.))
-            .child(name.clone().test_text(name));
-        let badge_el = div()
-            .id(badge_id)
-            .test_support()
-            .px(tk.px(8.))
-            .py(tk.px(3.))
-            .rounded_full()
-            .text_size(tk.text_px(10.))
-            // `.preview-type-badge { letter-spacing: 0.03em }`.
-            .letter_spacing(tk.tracking(0.03, 10.))
-            .line_height(relative(1.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(crate::ui::theme::hsla(badge_fg))
-            .bg(crate::ui::theme::hsla(badge_bg))
+        let name_el = chrome::file_name(tk).child(name.clone().test_text(name));
+        let badge_el = chrome::type_badge(badge_id, badge_fg, badge_bg, tk)
             .whitespace_nowrap()
             .overflow_hidden()
             .text_ellipsis()

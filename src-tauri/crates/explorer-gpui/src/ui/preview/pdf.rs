@@ -22,7 +22,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::pdf_view::{
-    self as dv, Click, Density, PdfKey, PdfView, Pointer, Wheel, FIT, MAX_ZOOM, ZOOM_STEP,
+    self as dv, Click, Density, PdfKey, Pointer, Wheel, ZoomView, FIT, MAX_ZOOM, ZOOM_STEP,
 };
 use crate::domain::toast::ToastKind;
 use crate::model::pdf_raster::{
@@ -30,7 +30,8 @@ use crate::model::pdf_raster::{
 };
 use crate::ui::app_state::AppState;
 use crate::ui::keyed;
-use crate::ui::preview::fit;
+use crate::ui::preview::chrome::{self, ToolButton};
+use crate::ui::preview::{fit, picture};
 use crate::ui::theme::Tokens;
 
 /// A drawn page is drawn again once the scale it is shown at differs by
@@ -109,7 +110,7 @@ pub struct PdfViewer {
     page: u32,
     /// The page or a link failed (`Cannot preview PDF: …`); the page hides.
     error: Option<String>,
-    view: PdfView,
+    view: ZoomView,
     /// The viewport `view` holds for (units).
     viewport: dv::Size,
     measured: Rc<Cell<Measured>>,
@@ -120,7 +121,7 @@ pub struct PdfViewer {
     draw_task: Option<Task<()>>,
     link_task: Option<Task<()>>,
     /// Pages no longer shown, to drop from the atlas at the next frame.
-    retired: Vec<Arc<RenderImage>>,
+    retired: picture::Retired,
     pointer: Pointer,
     focus: FocusHandle,
     controls: Vec<FocusHandle>,
@@ -148,7 +149,7 @@ impl PdfViewer {
             load_task: None,
             draw_task: None,
             link_task: None,
-            retired: Vec::new(),
+            retired: Default::default(),
             pointer: Pointer::default(),
             focus: cx.focus_handle().tab_stop(true),
             controls: CONTROLS
@@ -422,9 +423,7 @@ impl PdfViewer {
     }
 
     fn retire(&mut self) {
-        if let Some(drawn) = self.drawn.take() {
-            self.retired.push(drawn.image);
-        }
+        self.retired.extend(self.drawn.take().map(|d| d.image));
         self.links.clear();
     }
 
@@ -718,7 +717,6 @@ impl PdfViewer {
             scale: unit,
             ..Tokens::get(cx)
         };
-        let u = move |v: f32| px(v * unit);
         let (id, label, glyph): (&'static str, &'static str, &'static str) = match control {
             Control::Previous => ("pdf-previous", "Previous PDF page", "\u{2039}"),
             Control::Next => ("pdf-next", "Next PDF page", "\u{203a}"),
@@ -737,38 +735,25 @@ impl PdfViewer {
         } else {
             (4., 24.)
         };
-        let el = div()
-            .id(id)
-            .test_support()
-            .aria_label(label)
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .min_w(u(min))
-            .h(u(28.))
-            .px(u(pad))
-            .rounded(u(4.))
-            // A <button>: letter-spacing: normal (UA stylesheet).
-            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
-            .text_color(tk.c(|t| t.text_secondary))
-            .when(control == Control::Fit, |d| d.text_size(u(11.)))
-            .when(!enabled, |d| d.opacity(0.4))
-            .when(enabled, |d| {
-                d.cursor_pointer()
-                    .hover(|s| s.bg(tk.c(|t| t.hover)).text_color(tk.c(|t| t.text_primary)))
-            })
-            .relative()
-            .child(glyph.test_text(glyph));
         let press = keyed::press(cx, move |this, _, cx| this.activate(control, cx));
-        let stop = keyed::Stop {
-            id: id.into(),
-            radius: u(4.),
-            keys: keyed::Keys::Button,
-            click: true,
-        };
-        let handle = Some(&self.controls[i]);
-        keyed::control_on(el, handle, stop, press, &tk, window, cx).into_any_element()
+        ToolButton {
+            id,
+            label,
+            glyph,
+            enabled,
+            pressed: false,
+            word: control == Control::Fit,
+            min,
+            pad,
+        }
+        .render(
+            Some(&self.controls[i]),
+            press,
+            |v| px(v * unit),
+            &tk,
+            window,
+            cx,
+        )
     }
 
     fn readout(id: &'static str, text: String, unit: f32, tk: &Tokens) -> AnyElement {
@@ -797,9 +782,7 @@ impl PdfViewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        for image in self.retired.drain(..) {
-            cx.drop_image(image, Some(window));
-        }
+        self.retired.drop_now(window, cx);
         let tk = Tokens::get(cx);
         let u = move |v: f32| px(v * unit);
         let density = dv::density(self.viewport.width);
@@ -861,20 +844,8 @@ impl PdfViewer {
                 ))
                 .child(self.control(Control::Fit, has_page, unit, density, window, cx))
         });
-        let controls = div()
-            .id("pdf-controls")
-            .test_support()
-            .aria_label("PDF viewing controls")
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .gap(u(if compact { 4. } else { 8. }))
-            .px(u(if compact { 6. } else { 8. }))
-            .py(u(if compact { 4. } else { 6. }))
-            .border_b_1()
-            .border_color(tk.c(|t| t.divider))
-            .bg(tk.c(|t| t.card_secondary))
+        let spacing = if compact { [4., 6., 4.] } else { [8., 8., 6.] };
+        let controls = chrome::toolbar("pdf-controls", "PDF viewing controls", spacing, u, &tk)
             .text_size(u(13.))
             .child(pages)
             .children(zooms)

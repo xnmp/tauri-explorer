@@ -3589,6 +3589,57 @@ fn pixels_row(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
         .map(|(_, value)| value)
 }
 
+/// Fullscreen left while its picture still loads: the load skipped the
+/// rendition, so the dock's is fetched once the load lands.
+#[gpui_kit::test]
+fn leaving_fullscreen_mid_load_still_fetches_the_docks_rendition(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let held = HeldLoads::install(cx);
+    for name in ["wide-a.png", "wide-b.png"] {
+        image::RgbImage::from_pixel(6400, 3200, image::Rgb([30, 120, 200]))
+            .save(fx.root.join(name))
+            .unwrap();
+    }
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "wide-a");
+    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+    settle(cx, &fx);
+    held.hold(true);
+    cx.simulate_keystrokes(fx.handle, "right");
+    frame(cx, &fx);
+    assert!(matches!(content(cx, &fx), PreviewContent::Loading { .. }));
+    cx.simulate_keystrokes(fx.handle, "escape");
+    frame(cx, &fx);
+    assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
+    held.release();
+    settle(cx, &fx);
+    let shown = content(cx, &fx);
+    assert!(
+        matches!(&shown, PreviewContent::Image { path, rendition: Some(_), .. } if *path == s(&fx.root.join("wide-b.png"))),
+        "{shown:?}"
+    );
+}
+
+/// A picture the preview lets go of leaves GPUI's atlas, not only its
+/// asset cache: hidden (not drawn itself), the workspace's draw drops it.
+#[gpui_kit::test]
+fn a_hidden_previews_picture_leaves_the_atlas(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::preview::picture::PreviewPicture;
+    let fx = fixture(cx);
+    let pic = s(&fx.root.join("pic2.png"));
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic2");
+    let image = cx
+        .update(|cx| cx.fetch_asset::<PreviewPicture>(&pic))
+        .expect("loaded")
+        .expect("decoded");
+    assert!(with_window(cx, &fx, |w, _| w.has_image_atlas_entry(&image)));
+    keys(cx, &fx, "space");
+    settle(cx, &fx);
+    assert!(!with_window(cx, &fx, |w, _| w.has_image_atlas_entry(&image)));
+}
+
 /// A slow next image keeps the previous one in place, shows the spinner
 /// over it only after 150ms, and shows "—" for Pixels rather than the held
 /// image's size; the spinner goes when the image lands.

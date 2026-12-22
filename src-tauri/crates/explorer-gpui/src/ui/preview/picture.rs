@@ -104,6 +104,39 @@ pub fn source(path: &str) -> ImageSource {
     }))
 }
 
+/// Pictures no longer shown, to leave GPUI's atlas at their owner's next
+/// draw: until then the last frame still shows them.
+#[derive(Default)]
+pub struct Retired(Vec<Arc<RenderImage>>);
+
+impl Extend<Arc<RenderImage>> for Retired {
+    fn extend<I: IntoIterator<Item = Arc<RenderImage>>>(&mut self, images: I) {
+        self.0.extend(images);
+    }
+}
+
+impl Retired {
+    /// The owner is drawing in `window`: they leave every window's atlas.
+    pub fn drop_now(&mut self, window: &mut Window, cx: &mut App) {
+        for image in self.0.drain(..) {
+            cx.drop_image(image, Some(window));
+        }
+    }
+
+    /// The owner is not drawn again: they leave after this update, as a
+    /// window being updated is not in the window list.
+    pub fn drop_later(self, cx: &mut App) {
+        if self.0.is_empty() {
+            return;
+        }
+        cx.defer(move |cx| {
+            for image in self.0 {
+                cx.drop_image(image, None);
+            }
+        });
+    }
+}
+
 /// Drops `path`'s decoded picture from the asset cache and the GPU atlas.
 /// It looks the picture up in what the shell recorded, never in GPUI's
 /// cache, whose lookup starts a load of a picture it does not hold.
@@ -116,7 +149,7 @@ pub fn evict(path: &str, window: &mut Window, cx: &mut App) {
 /// Drops `path`'s picture from the asset cache: its size and whether its
 /// SVG should be drawn again go with it. Returns what it drew, while
 /// anything still holds it (taken before the cache lets go of it).
-fn forget(path: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
+pub(super) fn forget(path: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
     let state = AppState::get(cx);
     let drawn = state.decoded.lock_or_recover().forget(path);
     state.svg.forget(path);

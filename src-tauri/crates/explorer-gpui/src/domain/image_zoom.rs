@@ -1,15 +1,28 @@
-//! Zoom and pan for the fullscreen image preview (#219, #236): a port of
-//! `domain/image-viewer-zoom.ts`.
+//! Zoom and pan of a picture in its area: the fullscreen image preview
+//! (#219, #236; a port of `domain/image-viewer-zoom.ts`), and the PDF page,
+//! whose pan `domain::pdf_view` also bounds.
 //!
-//! A view is a zoom about the image area's centre plus a pan. Zoom is
-//! clamped to [`MIN_ZOOM`, `MAX_ZOOM`]; at the base zoom the image is
-//! centred, so the pan is zero there. Every function returns a new view.
+//! A view is a zoom about the area's centre plus a pan. Zoom is clamped to
+//! [`MIN_ZOOM`, `MAX_ZOOM`]; at the base zoom the picture is centred, so the
+//! pan is zero there. Every function returns a new view.
+
+/// A point or offset.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Point {
+    pub const fn new(x: f32, y: f32) -> Self {
+        Self { x, y }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ZoomView {
     pub zoom: f32,
-    pub pan_x: f32,
-    pub pan_y: f32,
+    pub pan: Point,
 }
 
 pub const MIN_ZOOM: f32 = 1.0;
@@ -25,8 +38,7 @@ pub const DRAG_SLOP: f32 = 2.0;
 
 pub const BASE_VIEW: ZoomView = ZoomView {
     zoom: MIN_ZOOM,
-    pan_x: 0.0,
-    pan_y: 0.0,
+    pan: Point::new(0.0, 0.0),
 };
 
 impl Default for ZoomView {
@@ -60,31 +72,38 @@ pub fn with_zoom(view: ZoomView, zoom: f32) -> ZoomView {
     }
 }
 
-/// Zooms keeping the image point under `offset` (from the area's centre)
-/// fixed: for an offset c, the point stays put when
+/// Zooms keeping the point under `anchor` (from the area's centre) fixed:
+/// for an offset c, the point stays put when
 /// pan' = c - (c - pan) * zoom' / zoom.
-pub fn zoom_around(view: ZoomView, zoom: f32, offset: Option<(f32, f32)>) -> ZoomView {
+pub fn zoom_around(view: ZoomView, zoom: f32, anchor: Point) -> ZoomView {
     let next = with_zoom(view, zoom);
-    let Some((cx, cy)) = offset else {
-        return next;
-    };
     if next.zoom == view.zoom || next.zoom == MIN_ZOOM {
         return next;
     }
     let ratio = next.zoom / view.zoom;
+    let along = |c: f32, pan: f32| c - (c - pan) * ratio;
     ZoomView {
-        zoom: next.zoom,
-        pan_x: cx - (cx - view.pan_x) * ratio,
-        pan_y: cy - (cy - view.pan_y) * ratio,
+        pan: Point::new(along(anchor.x, view.pan.x), along(anchor.y, view.pan.y)),
+        ..next
     }
 }
 
-pub fn pan_by(view: ZoomView, dx: f32, dy: f32) -> ZoomView {
+pub fn pan_by(view: ZoomView, delta: Point) -> ZoomView {
     ZoomView {
-        pan_x: view.pan_x + dx,
-        pan_y: view.pan_y + dy,
+        pan: Point::new(view.pan.x + delta.x, view.pan.y + delta.y),
         ..view
     }
+}
+
+/// How an arrow key pans a zoomed picture.
+pub fn arrow_pan(key: &str) -> Option<Point> {
+    Some(match key {
+        "left" => Point::new(KEY_PAN_STEP, 0.0),
+        "right" => Point::new(-KEY_PAN_STEP, 0.0),
+        "up" => Point::new(0.0, KEY_PAN_STEP),
+        "down" => Point::new(0.0, -KEY_PAN_STEP),
+        _ => return None,
+    })
 }
 
 /// The zoom one wheel notch asks for: scrolling up zooms in.
@@ -97,7 +116,8 @@ pub fn wheel_zoom(zoom: f32, delta_y: f32) -> f32 {
     }
 }
 
-/// The fullscreen zoom readout (`.fs-zoom-indicator`): whole percent.
+/// The zoom readout (`.fs-zoom-indicator`, the PDF toolbar's): whole
+/// percent.
 pub fn zoom_label(zoom: f32) -> String {
     format!("{}%", (clamp_zoom(zoom) * 100.0).round())
 }
@@ -113,19 +133,15 @@ pub fn exceeds_drag_slop(dx: f32, dy: f32) -> bool {
 pub enum ZoomKey {
     Zoom(f32),
     Reset,
-    Pan(f32, f32),
+    Pan(Point),
 }
 
 pub fn zoom_key(key: &str, view: ZoomView) -> Option<ZoomKey> {
-    let zoomed = view.is_zoomed();
     match key {
         "+" | "=" => Some(ZoomKey::Zoom(KEY_ZOOM_STEP)),
         "-" | "_" => Some(ZoomKey::Zoom(1.0 / KEY_ZOOM_STEP)),
         "0" => Some(ZoomKey::Reset),
-        "left" if zoomed => Some(ZoomKey::Pan(KEY_PAN_STEP, 0.0)),
-        "right" if zoomed => Some(ZoomKey::Pan(-KEY_PAN_STEP, 0.0)),
-        "up" if zoomed => Some(ZoomKey::Pan(0.0, KEY_PAN_STEP)),
-        "down" if zoomed => Some(ZoomKey::Pan(0.0, -KEY_PAN_STEP)),
+        _ if view.is_zoomed() => arrow_pan(key).map(ZoomKey::Pan),
         _ => None,
     }
 }
@@ -135,7 +151,7 @@ pub fn apply_key(view: ZoomView, key: ZoomKey) -> ZoomView {
     match key {
         ZoomKey::Zoom(factor) => with_zoom(view, view.zoom * factor),
         ZoomKey::Reset => BASE_VIEW,
-        ZoomKey::Pan(dx, dy) => pan_by(view, dx, dy),
+        ZoomKey::Pan(delta) => pan_by(view, delta),
     }
 }
 
@@ -173,8 +189,8 @@ pub fn placement(
     let (width, height) = (w * zoom, h * zoom);
     let pan = |p: f32| finite_or_zero(p * pan_scale);
     Placement {
-        x: (area.0 - width) / 2.0 + pan(view.pan_x),
-        y: (area.1 - height) / 2.0 + pan(view.pan_y),
+        x: (area.0 - width) / 2.0 + pan(view.pan.x),
+        y: (area.1 - height) / 2.0 + pan(view.pan.y),
         width,
         height,
     }
@@ -194,7 +210,10 @@ mod tests {
     use super::*;
 
     fn view(zoom: f32, pan_x: f32, pan_y: f32) -> ZoomView {
-        ZoomView { zoom, pan_x, pan_y }
+        ZoomView {
+            zoom,
+            pan: Point::new(pan_x, pan_y),
+        }
     }
 
     #[test]
@@ -214,16 +233,19 @@ mod tests {
     #[test]
     fn zooming_around_a_point_keeps_it_under_the_cursor() {
         let start = view(2.0, 0.0, 0.0);
-        let next = zoom_around(start, 4.0, Some((100.0, -50.0)));
+        let next = zoom_around(start, 4.0, Point::new(100.0, -50.0));
         // An image point at offset c maps to pan + zoom * p; keep it fixed.
-        let p = |v: ZoomView| ((100.0 - v.pan_x) / v.zoom, (-50.0 - v.pan_y) / v.zoom);
+        let p = |v: ZoomView| ((100.0 - v.pan.x) / v.zoom, (-50.0 - v.pan.y) / v.zoom);
         assert_eq!(p(start), p(next));
         assert_eq!(next.zoom, 4.0);
-        assert_eq!(zoom_around(start, 4.0, None), view(4.0, 0.0, 0.0));
-        assert_eq!(zoom_around(start, 0.5, Some((10.0, 10.0))), BASE_VIEW);
+        assert_eq!(
+            zoom_around(start, 4.0, Point::default()),
+            view(4.0, 0.0, 0.0)
+        );
+        assert_eq!(zoom_around(start, 0.5, Point::new(10.0, 10.0)), BASE_VIEW);
         let maxed = view(MAX_ZOOM, 3.0, 4.0);
         assert_eq!(
-            zoom_around(maxed, 99.0, Some((1.0, 1.0))),
+            zoom_around(maxed, 99.0, Point::new(1.0, 1.0)),
             maxed,
             "at the cap"
         );
@@ -236,11 +258,11 @@ mod tests {
         let zoomed = view(2.0, 0.0, 0.0);
         assert_eq!(
             zoom_key("left", zoomed),
-            Some(ZoomKey::Pan(KEY_PAN_STEP, 0.0))
+            Some(ZoomKey::Pan(Point::new(KEY_PAN_STEP, 0.0)))
         );
         assert_eq!(
             zoom_key("down", zoomed),
-            Some(ZoomKey::Pan(0.0, -KEY_PAN_STEP))
+            Some(ZoomKey::Pan(Point::new(0.0, -KEY_PAN_STEP)))
         );
         assert_eq!(
             apply_key(BASE_VIEW, zoom_key("+", BASE_VIEW).unwrap()).zoom,

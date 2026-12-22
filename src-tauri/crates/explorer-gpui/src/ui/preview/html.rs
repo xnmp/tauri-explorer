@@ -28,7 +28,8 @@ use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{fit, PreviewView};
+use super::chrome::{self, ToolButton};
+use super::{fit, picture, PreviewView};
 use crate::domain::html_tiles::{self, Paint, Selection, Tile, Unit, TILE};
 use crate::domain::html_zoom::{self, Zoom};
 use crate::model::html_raster::{HtmlJob, Link, Request};
@@ -153,17 +154,15 @@ struct Page {
     /// straight to the reader rather than holding the shared Document lane
     /// (PDF pages and math in every window) for another deadline.
     timed_out: bool,
-    /// Pictures to drop from GPUI's atlas at the next render.
-    retired: Vec<Arc<RenderImage>>,
+    retired: picture::Retired,
     /// The scroll offsets (logical pixels) the tiles were last asked for.
     asked_at: Rc<Cell<Point<Pixels>>>,
 }
 
 impl Page {
     fn retire(&mut self, painted: Option<Painted>) {
-        if let Some(painted) = painted {
-            self.retired.extend(painted.images());
-        }
+        self.retired
+            .extend(painted.into_iter().flat_map(Painted::images));
     }
 
     /// Draws `painted` under the next paint until that covers the view,
@@ -182,30 +181,28 @@ impl Page {
 
     /// Lets go of everything, its job (killing its child) and its tiles,
     /// which it returns: the page is not shown any more.
-    fn release(&mut self) -> Vec<Arc<RenderImage>> {
-        let page = std::mem::take(self);
-        let mut images = page.retired;
-        images.extend(
-            page.current
-                .into_iter()
-                .chain(page.stale)
-                .flat_map(Painted::images),
-        );
-        images
+    fn release(&mut self) -> picture::Retired {
+        let mut page = std::mem::take(self);
+        page.retire_all();
+        page.retired
+    }
+
+    fn retire_all(&mut self) {
+        let (current, stale) = (self.current.take(), self.stale.take());
+        self.retire(current);
+        self.retire(stale);
     }
 
     /// Lets go of everything for another document; `keep` keeps the
     /// current tiles as stale ones (a reload of the same file).
     fn reset(&mut self, generation: u64, source: Arc<str>, keep: bool) {
-        let current = self.current.take();
-        if !keep {
-            let stale = self.stale.take();
-            self.retire(stale);
-            self.retire(current);
-        } else if current.is_some() {
+        if keep {
             // What is drawn now stays under the new page; with nothing
             // drawn yet, the last paint does.
+            let current = self.current.take();
             self.keep_under(current);
+        } else {
+            self.retire_all();
         }
         self.generation = generation;
         self.source = Some(source);
@@ -386,15 +383,7 @@ impl PreviewView {
     /// this update, as math's pictures do (PV-a-R2). A hidden preview is
     /// not drawn, so `render_html` cannot.
     pub(super) fn release_html_page(&mut self, cx: &mut App) {
-        let images = self.html.page.release();
-        if images.is_empty() {
-            return;
-        }
-        cx.defer(move |cx| {
-            for image in images {
-                cx.drop_image(image, None);
-            }
-        });
+        self.html.page.release().drop_later(cx);
     }
 
     /// Whether no page job runs.
@@ -444,10 +433,8 @@ impl PreviewView {
         let wanted = html_tiles::wanted(&paint, current.height, view);
         let held: Vec<Tile> = current.tiles.keys().copied().collect();
         let gone = html_tiles::evict(&held, &wanted, html_tiles::MAX_HELD);
-        let mut retired: Vec<Arc<RenderImage>> = gone
-            .iter()
-            .filter_map(|t| current.tiles.remove(t))
-            .collect();
+        page.retired
+            .extend(gone.iter().filter_map(|t| current.tiles.remove(t)));
         let covered = current.height.is_some()
             && wanted.iter().all(|t| {
                 current.tiles.contains_key(t)
@@ -459,7 +446,6 @@ impl PreviewView {
         let next = html_tiles::next_request(&wanted, |t| {
             current.tiles.contains_key(t) || page.asked.contains(t)
         });
-        page.retired.append(&mut retired);
         if covered {
             let stale = page.stale.take();
             page.retire(stale);
@@ -511,13 +497,10 @@ impl PreviewView {
                             painted.height = Some(drawn.height);
                             painted.links = links;
                             painted.text = text;
-                            if let Some(old) = std::mem::replace(&mut painted.pinned, pinned) {
-                                page.retired.push(old);
-                            }
+                            page.retired
+                                .extend(std::mem::replace(&mut painted.pinned, pinned));
                             for (tile, image) in tiles {
-                                if let Some(old) = painted.tiles.insert(tile, image) {
-                                    page.retired.push(old);
-                                }
+                                page.retired.extend(painted.tiles.insert(tile, image));
                             }
                         } else if page.current.as_ref().is_some_and(|c| {
                             html_tiles::better_underlay(
@@ -547,10 +530,7 @@ impl PreviewView {
                     Ok(Err(_)) | Err(_) => {
                         page.failed = true;
                         page.timed_out = matches!(answer, Err(Outcome::TimedOut));
-                        let current = page.current.take();
-                        page.retire(current);
-                        let stale = page.stale.take();
-                        page.retire(stale);
+                        page.retire_all();
                     }
                 }
                 cx.notify();
@@ -623,9 +603,7 @@ impl PreviewView {
             ];
             self.draw_html_page(paint, view, cx);
         }
-        for image in std::mem::take(&mut self.html.page.retired) {
-            cx.drop_image(image, Some(window));
-        }
+        self.html.page.retired.drop_now(window, cx);
         let reader = self.html.page.failed;
         let tiles = self.html_tiles(frame.scale * unit);
         let links = self.html_links(frame.scale * unit, false, cx);
@@ -1032,14 +1010,7 @@ impl PreviewView {
             }
             return;
         }
-        let Some(url) = self
-            .html
-            .page
-            .current
-            .as_ref()
-            .and_then(|c| c.links.get(index))
-            .and_then(|l| crate::domain::pdf_view::safe_link(&l.url))
-        else {
+        let Some(url) = link.and_then(|l| crate::domain::pdf_view::safe_link(&l.url)) else {
             return;
         };
         let open = (AppState::get(cx).pdf_links)(url);
@@ -1181,8 +1152,7 @@ impl PreviewView {
         let into = html_zoom::step(zoom, pane, 1);
         let mut button = |control: HtmlControl, cx: &mut Context<Self>| {
             let i = CONTROLS.iter().position(|c| *c == control).unwrap_or(0);
-            let (id, label, glyph, enabled, pressed): (&str, &str, &str, bool, bool) = match control
-            {
+            let (id, label, glyph, enabled, pressed) = match control {
                 HtmlControl::ZoomOut => (
                     "html-zoom-out",
                     "Zoom HTML out",
@@ -1214,86 +1184,64 @@ impl PreviewView {
                     false,
                 ),
             };
-            let text = matches!(control, HtmlControl::Fit | HtmlControl::Actual);
-            // `.html-controls button`: 28px tall, at least 28px wide, 0 6px.
-            let el = div()
-                .id(id)
-                .test_support()
-                .aria_label(label)
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .min_w(tk.px(28.))
-                .h(tk.px(28.))
-                .px(tk.px(6.))
-                .rounded(tk.px(4.))
-                // A <button>: letter-spacing: normal (UA stylesheet).
-                .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
-                .text_color(tk.c(|t| t.text_secondary))
-                .when(text, |d| d.text_size(tk.text_px(11.)))
-                .when(pressed, |d| {
-                    d.text_color(tk.c(|t| t.text_primary)).bg(tk.c(|t| t.hover))
-                })
-                .when(!enabled, |d| d.opacity(0.4))
-                .when(enabled, |d| {
-                    d.cursor_pointer()
-                        .hover(|s| s.bg(tk.c(|t| t.hover)).text_color(tk.c(|t| t.text_primary)))
-                })
-                .relative()
-                .child(glyph.test_text(glyph.to_string()));
             let press = keyed::press(cx, move |this, window, cx| {
                 this.press_html(control, window, cx)
             });
-            let stop = keyed::Stop {
-                id: id.into(),
-                radius: tk.px(4.),
-                keys: keyed::Keys::Button,
-                click: true,
-            };
-            keyed::control_on(el, self.html.controls.get(i), stop, press, tk, window, cx)
+            // `.html-controls button`: at least 28px wide, 0 6px.
+            ToolButton {
+                id,
+                label,
+                glyph,
+                enabled,
+                pressed,
+                word: matches!(control, HtmlControl::Fit | HtmlControl::Actual),
+                min: 28.,
+                pad: 6.,
+            }
+            .render(
+                self.html.controls.get(i),
+                press,
+                |v| tk.px(v),
+                tk,
+                window,
+                cx,
+            )
         };
         let label = html_zoom::label(zoom, pane);
-        div()
-            .id("html-controls")
-            .test_support()
-            .aria_label("HTML viewing controls")
-            .flex_none()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_center()
-            .gap(tk.px(8.))
-            .px(tk.px(8.))
-            .py(tk.px(6.))
-            .border_b_1()
-            .border_color(tk.c(|t| t.divider))
-            .bg(tk.c(|t| t.card_secondary))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(tk.px(2.))
-                    .child(button(HtmlControl::ZoomOut, cx))
-                    .child(
-                        // `.html-zoom`: tabular 11px, at least 38px.
-                        div()
-                            .id("html-zoom")
-                            .test_support()
-                            .aria_label("HTML magnification")
-                            .min_w(tk.px(38.))
-                            .text_size(tk.text_px(11.))
-                            .text_color(tk.c(|t| t.text_secondary))
-                            .flex()
-                            .justify_center()
-                            .child(label.clone().test_text(label)),
-                    )
-                    .child(button(HtmlControl::ZoomIn, cx))
-                    .child(button(HtmlControl::Fit, cx))
-                    .child(button(HtmlControl::Actual, cx)),
-            )
-            .child(button(HtmlControl::Fullscreen, cx))
-            .into_any_element()
+        let spacing = [8., 8., 6.];
+        chrome::toolbar(
+            "html-controls",
+            "HTML viewing controls",
+            spacing,
+            |v| tk.px(v),
+            tk,
+        )
+        .flex_wrap()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(tk.px(2.))
+                .child(button(HtmlControl::ZoomOut, cx))
+                .child(
+                    // `.html-zoom`: tabular 11px, at least 38px.
+                    div()
+                        .id("html-zoom")
+                        .test_support()
+                        .aria_label("HTML magnification")
+                        .min_w(tk.px(38.))
+                        .text_size(tk.text_px(11.))
+                        .text_color(tk.c(|t| t.text_secondary))
+                        .flex()
+                        .justify_center()
+                        .child(label.clone().test_text(label)),
+                )
+                .child(button(HtmlControl::ZoomIn, cx))
+                .child(button(HtmlControl::Fit, cx))
+                .child(button(HtmlControl::Actual, cx)),
+        )
+        .child(button(HtmlControl::Fullscreen, cx))
+        .into_any_element()
     }
 
     fn press_html(&mut self, control: HtmlControl, window: &mut Window, cx: &mut Context<Self>) {

@@ -25,13 +25,17 @@
 //! a header's claim: a header can lie (an SVG's root scan, #208). Until
 //! then the header's size stands in.
 
+use std::collections::HashMap;
+
+use crate::domain::weighted_lru::WeightedLru;
+
 /// A file version: its size and modification time, in whole seconds and
 /// the nanoseconds past them (lesson 2046: a same-second, same-size
 /// rewrite is a new version).
 pub type Version = (u64, Option<i64>, u32);
 
 /// Which picture of a file an entry holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Variant {
     /// The file itself.
     Original,
@@ -73,16 +77,6 @@ pub struct Dropped {
     pub evicted: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-struct Entry {
-    path: String,
-    version: Version,
-    image: CachedImage,
-    /// The pixels its decode produced, once known; until then its header's
-    /// [`estimate`].
-    pixels: u64,
-}
-
 /// The decoded size `image`'s header suggests, until its decode is
 /// measured: the original's pixels, or the rendition's, scaled to fit its
 /// edge. An unknown size counts as the most it could be: a full edge
@@ -109,14 +103,14 @@ fn estimate(image: &CachedImage) -> u64 {
 #[derive(Debug)]
 pub struct DecodedSizes<T = ()> {
     next: u64,
-    loads: std::collections::HashMap<String, Load<T>>,
+    loads: HashMap<String, Load<T>>,
 }
 
 impl<T> Default for DecodedSizes<T> {
     fn default() -> Self {
         Self {
             next: 0,
-            loads: std::collections::HashMap::new(),
+            loads: HashMap::new(),
         }
     }
 }
@@ -181,12 +175,13 @@ impl<T> DecodedSizes<T> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct PreviewImageCache {
-    /// Recency order: the last entry is the most recent.
-    entries: Vec<Entry>,
-    limits: Limits,
-}
+/// What an entry is: a file, one version of it, and which picture.
+type Key = (String, Version, Variant);
+
+/// An entry weighs the pixels its decode produced, once known; until then
+/// its header's [`estimate`].
+#[derive(Debug)]
+pub struct PreviewImageCache(WeightedLru<Key, CachedImage>);
 
 impl Default for PreviewImageCache {
     fn default() -> Self {
@@ -196,18 +191,15 @@ impl Default for PreviewImageCache {
 
 impl PreviewImageCache {
     pub fn new(limits: Limits) -> Self {
-        Self {
-            entries: Vec::new(),
-            limits,
-        }
+        Self(WeightedLru::new(limits.max_entries, limits.max_pixels))
     }
 
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.0.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.0.is_empty()
     }
 
     /// The first of `wanted` remembered for this version of `path`, now the
@@ -218,51 +210,22 @@ impl PreviewImageCache {
         version: Version,
         wanted: &[Variant],
     ) -> Option<CachedImage> {
-        for variant in wanted {
-            if let Some(i) = self
-                .entries
-                .iter()
-                .position(|e| e.path == path && e.version == version && e.image.variant == *variant)
-            {
-                let entry = self.entries.remove(i);
-                let image = entry.image.clone();
-                self.entries.push(entry);
-                return Some(image);
-            }
-        }
-        None
+        wanted
+            .iter()
+            .find_map(|v| self.0.get(&(path.to_string(), version, *v)).cloned())
     }
 
     /// Remembers a shown picture as the most recent entry, and returns what
     /// it let go of.
     pub fn store(&mut self, path: &str, version: Version, image: CachedImage) -> Dropped {
-        let mut stale = Vec::new();
         // Older versions can never be shown again, and share their path
         // with the new one in the decoded cache.
-        self.entries.retain(|e| {
-            let old = e.path == path && e.version != version;
-            if old {
-                stale.push(e.image.source.clone());
-            }
-            !old
-        });
-        let mut gone = Vec::new();
-        if let Some(i) = self.entries.iter().position(|e| {
-            e.path == path && e.version == version && e.image.variant == image.variant
-        }) {
-            gone.push(self.entries.remove(i));
-        }
-        let pixels = estimate(&image);
-        self.entries.push(Entry {
-            path: path.to_string(),
-            version,
-            image,
-            pixels,
-        });
-        gone.extend(self.past_bounds());
-        stale.dedup();
+        let old = self.0.remove_if(|(p, v, _), _| p == path && *v != version);
+        let weight = estimate(&image);
+        let key = (path.to_string(), version, image.variant);
+        let gone = self.0.insert(key, image, weight);
         Dropped {
-            stale,
+            stale: sources(old),
             evicted: self.unreferenced(gone),
         }
     }
@@ -271,59 +234,32 @@ impl PreviewImageCache {
     /// `decoded` knows it, and returns the sources evicted past the bounds
     /// that no remaining entry draws.
     pub fn measure(&mut self, decoded: impl Fn(&str) -> Option<u64>) -> Vec<String> {
-        for e in &mut self.entries {
-            if let Some(pixels) = decoded(&e.image.source) {
-                e.pixels = pixels;
-            }
-        }
-        let gone = self.past_bounds();
+        let gone = self.0.reweigh(|_, image| decoded(&image.source));
         self.unreferenced(gone)
-    }
-
-    /// Evicts the least recent entries while past the bounds, never the
-    /// newest.
-    fn past_bounds(&mut self) -> Vec<Entry> {
-        let mut gone = Vec::new();
-        while self.entries.len() > 1
-            && (self.entries.len() > self.limits.max_entries
-                || self.total_pixels() > self.limits.max_pixels)
-        {
-            gone.push(self.entries.remove(0));
-        }
-        gone
     }
 
     /// Whether an entry draws `source`.
     pub fn holds(&self, source: &str) -> bool {
-        self.entries.iter().any(|e| e.image.source == source)
+        self.0.iter().any(|(_, image)| image.source == source)
     }
 
     /// Forgets every entry (the preview is hidden). Returns their sources.
     pub fn clear(&mut self) -> Vec<String> {
-        let mut sources: Vec<String> = Vec::new();
-        for e in std::mem::take(&mut self.entries) {
-            if !sources.contains(&e.image.source) {
-                sources.push(e.image.source);
-            }
-        }
-        sources
-    }
-
-    fn total_pixels(&self) -> u64 {
-        self.entries.iter().map(|e| e.pixels).sum()
+        sources(self.0.clear())
     }
 
     /// The sources of `gone` that no remaining entry draws.
-    fn unreferenced(&self, gone: Vec<Entry>) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        for e in gone {
-            let source = e.image.source;
-            if !self.entries.iter().any(|k| k.image.source == source) && !out.contains(&source) {
-                out.push(source);
-            }
-        }
-        out
+    fn unreferenced(&self, gone: Vec<CachedImage>) -> Vec<String> {
+        let mut gone = sources(gone);
+        gone.retain(|source| !self.holds(source));
+        gone
     }
+}
+
+/// What `images` draw, each source once, in order.
+fn sources(images: Vec<CachedImage>) -> Vec<String> {
+    let unique: indexmap::IndexSet<String> = images.into_iter().map(|i| i.source).collect();
+    unique.into_iter().collect()
 }
 
 #[cfg(test)]

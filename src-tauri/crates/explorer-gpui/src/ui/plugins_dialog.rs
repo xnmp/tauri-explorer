@@ -22,8 +22,9 @@ use crate::ui::theme::Tokens;
 const WIDTH: f32 = 680.;
 /// `.plugins-search { max-width: 220px }`.
 const SEARCH_MAX: f32 = 220.;
-/// Where a package's interface runs (ADR 0033).
-pub const WEB_ONLY: &str = "Its interface runs in the WebView app; its services and jobs run here.";
+/// A package without a native interface (ADR 0033).
+pub const WEB_ONLY: &str =
+    "Made for an earlier version: its interface isn't shown; its services and jobs run.";
 pub const NATIVE_UI: &str = "Native interface; its services and jobs run here.";
 pub const EMPTY: &str = "No plugin packages installed.";
 

@@ -9,7 +9,7 @@ fn probe() -> Probe {
         os_name: Some("Arch Linux".into()),
         os: "linux",
         arch: "x86_64",
-        webview_engine: "WebKitGTK",
+        webview_engine: Some("WebKitGTK"),
         webview_version: Some("2.48.1".into()),
         ..Probe::default()
     }
@@ -258,4 +258,15 @@ fn live_probe_reports_every_mandatory_field() {
         .iter()
         .all(|f| !f.value.is_empty() && !f.value.contains('\n')));
     assert_eq!(super::cached(), Some(fields));
+}
+
+#[test]
+fn a_shell_without_a_webview_reports_none() {
+    let probe = Probe {
+        webview_engine: None,
+        os: "linux",
+        arch: "x86_64",
+        ..Default::default()
+    };
+    assert!(summarize(&probe).iter().all(|f| f.label != "Webview"));
 }

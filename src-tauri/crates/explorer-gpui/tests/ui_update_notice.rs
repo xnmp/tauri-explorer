@@ -18,9 +18,10 @@ use explorer_gpui::domain::settings::SettingKey;
 use explorer_gpui::domain::toast::ToastKind;
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
-use explorer_gpui::ui::app_state::{AppState, BlockingPool};
+use explorer_gpui::ui::app_state::{AfterInstall, AppState, BlockingPool};
 use explorer_gpui::ui::workspace::WorkspaceView;
 use explorer_platform::update_check::{system_updater::SystemUpdater, UpdateOffer};
+use futures::FutureExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, Point, TestAppContext,
@@ -36,6 +37,8 @@ fn now_epoch_ms() -> u64 {
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
+
+const NEW_IMAGE: &str = "/opt/Tauri_Explorer.AppImage";
 
 #[derive(Clone)]
 enum CheckReply {
@@ -136,7 +139,7 @@ fn fixture(cx: &mut TestAppContext, opts: Options) -> Fixture {
             Box::pin(async move {
                 match err {
                     Some(msg) => Err(msg),
-                    None => Ok(()),
+                    None => Ok(AfterInstall::Relaunch(NEW_IMAGE.into())),
                 }
             })
         });
@@ -381,8 +384,11 @@ fn auto_update_offers_restart_installs_and_handles_later_and_failure(cx: &mut Te
     assert!(shown(cx, &fx, "update-notice-restart"));
     assert!(shown(cx, &fx, "update-notice-later"));
 
+    let restart = cx.expect_restart();
     click(cx, &fx, "update-notice-restart");
     assert_eq!(*fx.install_calls.borrow(), 1);
+    let (path, _) = restart.now_or_never().expect("restarts").unwrap();
+    assert_eq!(path, Some(NEW_IMAGE.into()), "into the installed version");
     assert!(texts(cx, &fx)
         .iter()
         .any(|t| t == "Restarting\u{2026} (disabled)"));

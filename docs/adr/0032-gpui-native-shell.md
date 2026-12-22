@@ -1,6 +1,6 @@
 # ADR 0032: Native GPUI shell alongside the Tauri shell
 
-Status: Proposed (go/no-go gate: Stage B measurements below)
+Status: Accepted 2026-12-23. The GPUI shell is the released app from v0.50.0 (#2281); see "Release" below
 
 Governs: `src-tauri/crates/explorer-gpui/`, `src-tauri/crates/explorer-platform/`,
 `scripts/check-core-purity.mjs`
@@ -93,6 +93,25 @@ running session; re-measure both shells together before the Stage C decision.
 Not measured here: startup latency, input latency, large-folder scrolling
 frame times, and memory growth under tab churn. Each needs a harness
 comparable to `bun run perf:sweep` before it can count as evidence.
+
+## Release (2026-12-23, #2281)
+
+The maintainer accepted the switch with the open gates below as known gaps.
+
+- One executable, built by `scripts/build-app.sh`, takes the WebView app's
+  identity (`tauri-explorer`, `io.github.xnmp.tauri-explorer`), so installed
+  copies update into it and keep their settings, session and bookmarks.
+  Windows and macOS packages still come from `cargo tauri bundle`; Linux ones
+  from `scripts/linux-packages.sh`, since Tauri's bundler always adds WebKitGTK.
+- `gpui-platforms.yml` tests and packs it on all three systems on every dev
+  push, and a release needs that run (`scripts/release-ci-gate.mjs`).
+- Gate B.8 (signed packaging and updater) is closed: packages are signed as
+  before and the app updates itself (`explorer_platform::self_update`).
+- Still open: B.4 (screen readers) and IME input, which nobody has verified.
+- The WebView shell stays in the tree, unreleased. It backs the browser demo,
+  and its suites still guard the shared crates. Points 3 and 4 of the decision
+  above describe the time before this switch; the crate keeps its own
+  workspace.
 
 ## Consequences
 

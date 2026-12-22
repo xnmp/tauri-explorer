@@ -1,4 +1,4 @@
-# Build the latest GPUI shell (branch feat/gpui-migration) and install it on
+# Build the newest development version (branch dev) and install it on
 # Windows. Linux and macOS: gpui_install.sh.
 #
 #   scripts\gpui_install.ps1                  build the branch's tip and install it
@@ -28,7 +28,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
-$Branch = "feat/gpui-migration"
+$Branch = "dev"
 $RepoUrl = "https://github.com/xnmp/tauri-explorer.git"
 $Cache = Join-Path $env:LOCALAPPDATA "tauri-explorer-gpui"
 
@@ -123,4 +123,4 @@ if (-not $Replace) {
     Write-Host "Start menu: Tauri Explorer (GPUI)."
     exit 0
 }
-Write-Host "Note: the shell's self-update and the WebView installer both put the WebView app back; rerun this script after one, and turn off 'Install Updates Automatically' in Settings to keep the GPUI shell."
+Write-Host "Note: self-update and the installers put the released version back; turn off 'Install Updates Automatically' in Settings to keep this build."

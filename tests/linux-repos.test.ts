@@ -113,7 +113,8 @@ describe("release.yml", () => {
   it("publishes a repository exactly when packages register one", () => {
     expect(jobs["linux-repos"].if).toBe("vars.LINUX_REPO_KEY != ''");
     expect(jobs["linux-repos"].needs).toContain("release");
-    const build = jobs.build.steps.find((s: { name?: string }) => s.name === "Build Tauri app").run as string;
-    expect(build).toMatch(/if \[\[ \$LINUX_REPOS == publish \]\]; then\n\s+configs\+=\(--config src-tauri\/tauri\.linux-repos\.conf\.json\)/);
+    const build = jobs.build.steps.find((s: { name?: string }) => s.name === "Pack the Linux bundles");
+    expect(build.env.LINUX_REPOS).toBe("${{ steps.linuxrepos.outputs.mode }}");
+    expect(build.run).toBe("scripts/linux-packages.sh");
   });
 });

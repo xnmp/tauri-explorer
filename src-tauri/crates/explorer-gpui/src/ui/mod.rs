@@ -823,8 +823,7 @@ pub fn run(launch: Launch) {
         let (events_tx, events_rx) = futures::channel::mpsc::unbounded();
         state.plugin_events = Some(events_rx);
         state.url_opener = report::app_opener();
-        state.update_checker = app_state::app_update_checker();
-        state.update_installer = app_state::app_update_installer();
+        (state.update_checker, state.update_installer) = app_state::app_updates();
         state.drive_mounter = app_state::app_drive_mounter();
         state.pdf_links = crate::model::pdf::platform_links();
         state.entry_lineage =

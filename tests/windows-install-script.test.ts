@@ -47,8 +47,9 @@ describe.skipIf(process.platform !== 'win32')('Windows installer invocation', ()
 			const { stdout } = await execFileAsync(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', harnessPath, installerFilePath]);
 			const result = JSON.parse(stdout.trim().split(/\r?\n/).findLast((line) => line.startsWith('RESULT:'))!.slice(7));
 
-			expect(result.existingBuilds).toEqual(['bun install', 'bunx tauri build']);
-			expect(result.temporaryBuilds).toEqual(['bun install', 'bunx tauri build']);
+			const builds = ['bun install', 'cargo build --release --locked --bin explorer-gpui', 'bunx tauri bundle --bundles msi'];
+			expect(result.existingBuilds).toEqual(builds);
+			expect(result.temporaryBuilds).toEqual(builds);
 			expect(result.gitCommands).toEqual([['clone', '--depth', '1', 'https://github.com/xnmp/tauri-explorer.git', result.temporaryCheckout]]);
 			expect(result.temporaryCheckoutRemoved).toBe(true);
 			expect(result.msiArguments[0]).toMatch(
@@ -105,12 +106,19 @@ function global:git {
     $global:installerGitCommands += ,@($args)
     if ($args[0] -eq 'clone') {
         $global:installerTemporaryCheckout = $args[-1]
-        New-Item -ItemType Directory -Force -Path $global:installerTemporaryCheckout, (Join-Path $global:installerTemporaryCheckout 'src-tauri') | Out-Null
+        New-Item -ItemType Directory -Force -Path $global:installerTemporaryCheckout, (Join-Path $global:installerTemporaryCheckout 'src-tauri\crates\explorer-gpui') | Out-Null
         New-Item -ItemType File -Force -Path (Join-Path $global:installerTemporaryCheckout 'package.json') | Out-Null
     }
     $global:LASTEXITCODE = 0
 }
-function global:cargo { $global:LASTEXITCODE = 0 }
+function global:cargo {
+    $global:installerBuildCalls += "cargo $args"
+    New-Item -ItemType Directory -Force -Path 'target\release' | Out-Null
+    Set-Content -Path 'target\release\explorer-gpui.exe' -Value 'gpui executable'
+    $global:LASTEXITCODE = 0
+}
+function global:cmake { $global:LASTEXITCODE = 0 }
+function global:nasm { $global:LASTEXITCODE = 0 }
 function global:vswhere {
     'C:\fake-build-tools'
     $global:LASTEXITCODE = 0
@@ -121,6 +129,7 @@ function global:bun {
 }
 function global:bunx {
     $global:installerBuildCalls += "bunx $args"
+    if ($args[1] -eq 'bundle' -and -not (Test-Path 'src-tauri\target\release\tauri-explorer.exe')) { throw 'nothing staged to bundle' }
     $bundle = Join-Path (Get-Location) 'src-tauri\target\release\bundle\msi'
     New-Item -ItemType Directory -Force -Path $bundle | Out-Null
     New-Item -ItemType File -Force -Path (Join-Path $bundle 'tauri explorer.msi') | Out-Null
@@ -134,7 +143,7 @@ function global:Start-Process {
 }
 
 $existing = Join-Path ([System.IO.Path]::GetTempPath()) 'tauri explorer existing checkout'
-New-Item -ItemType Directory -Force -Path $existing, (Join-Path $existing 'src-tauri') | Out-Null
+New-Item -ItemType Directory -Force -Path $existing, (Join-Path $existing 'src-tauri\crates\explorer-gpui') | Out-Null
 New-Item -ItemType File -Force -Path (Join-Path $existing 'package.json') | Out-Null
 Copy-Item $Installer (Join-Path $existing 'windows_install.ps1')
 & (Join-Path $existing 'windows_install.ps1')

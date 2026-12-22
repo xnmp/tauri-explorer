@@ -14,22 +14,26 @@ arch=('x86_64' 'aarch64')
 url="https://github.com/xnmp/tauri-explorer"
 license=('MIT')
 depends=(
-  'cairo'
-  'dav1d'
+  'alsa-lib'
+  'dbus'
   'desktop-file-utils'
-  'gdk-pixbuf2'
+  'fontconfig'
   'glib2'
-  'gtk3'
   'hicolor-icon-theme'
-  'libsoup3'
-  'pango'
-  'webkit2gtk-4.1'
+  'libxcb'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'vulkan-icd-loader'
+  'wayland'
   'wl-clipboard'
   'xclip'
+  'zlib'
 )
+optdepends=('ffmpeg: video previews and thumbnails')
 makedepends=(
-  'librsvg'
-  'openssl'
+  'clang'
+  'cmake'
+  'nasm'
   'rust'
 )
 # '!strip': keep the symbol table release backtraces need (#1682).
@@ -49,21 +53,10 @@ pkgver() {
   printf '%s' "${v:-0.4.0}"
 }
 
-prepare() {
-  cd "$_srcdir"
-  bun install --frozen-lockfile
-}
-
 build() {
   cd "$_srcdir"
-  if [[ ${_arch_reuse_frontend:-0} == 1 ]]; then
-    bun scripts/build-arch-frontend.mjs
-  else
-    bun run build
-  fi
-  # --features avif: Arch ships a current dav1d, so enable AVIF thumbnails
-  # (off in the cross-platform release where dav1d is unavailable/too old).
-  cargo tauri build --no-bundle --features avif --config '{"build":{"beforeBuildCommand":""}}'
+  # The GPUI shell (ADR 0032), staged as src-tauri/target/release/tauri-explorer.
+  scripts/build-app.sh
 }
 
 package() {
@@ -84,19 +77,8 @@ package() {
   install -Dm644 src-tauri/icons/128x128.png \
     "$pkgdir/usr/share/icons/hicolor/128x128/apps/tauri-explorer.png"
   install -Dm644 src-tauri/icons/128x128@2x.png \
-    "$pkgdir/usr/share/icons/hicolor/256x256@2/apps/tauri-explorer.png"
+    "$pkgdir/usr/share/icons/hicolor/256x256/apps/tauri-explorer.png"
 
-  cat > "$srcdir/tauri-explorer.desktop" <<'DESKTOP'
-[Desktop Entry]
-Name=Tauri Explorer
-Comment=A minimalistic, high-performance file explorer
-Exec=tauri-explorer
-Icon=tauri-explorer
-Terminal=false
-Type=Application
-Categories=System;FileManager;
-StartupWMClass=tauri-explorer
-DESKTOP
-  install -Dm644 "$srcdir/tauri-explorer.desktop" \
+  install -Dm644 packaging/tauri-explorer.desktop \
     "$pkgdir/usr/share/applications/tauri-explorer.desktop"
 }

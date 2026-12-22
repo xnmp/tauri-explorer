@@ -1,6 +1,7 @@
 //! The modes the shipped executable serves before it starts GPUI. Each runs
 //! the real binary with no display: one that fell through to the app would
 //! fail to start it, not answer.
+#![cfg(unix)]
 
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -37,7 +38,6 @@ fn diagnostics_prints_the_report_and_this_shells_log() {
 /// A plugin backend's process anchor is this binary: the platform runs a
 /// supervised command through `current_exe`, so the marker must reach
 /// `process_supervisor`, which refuses a forged start with 64.
-#[cfg(unix)]
 #[test]
 fn the_process_supervisor_mode_is_served() {
     let home = tempfile::tempdir().unwrap();

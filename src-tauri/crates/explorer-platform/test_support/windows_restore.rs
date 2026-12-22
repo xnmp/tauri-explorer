@@ -193,7 +193,7 @@ mod native {
             trash::restore_entries,
             trash_artifact::{RestoreRequest, TrashArtifact},
             windows_restore::{
-                delete_item, restore_exact, restore_item, restore_item_before_perform,
+                delete_item, purge_exact, restore_exact, restore_item, restore_item_before_perform,
                 shell_filesystem_name, windows_leaf_eq, StaApartment, WindowsPathKey,
             },
         },
@@ -396,6 +396,50 @@ mod native {
         assert!(WindowsPathKey::new(Path::new(r"\\?\Volume{1234}\item"))
             .compare(&WindowsPathKey::new(Path::new(r"Volume{1234}\item")))
             .is_err());
+    }
+
+    /// #2009: the Shell settles a purged Recycle Bin item with its own status,
+    /// for a file, an empty folder and a folder with children alike, and the
+    /// batch goes on to the next item.
+    #[test]
+    fn purging_recycled_files_and_folders_removes_each_exact_item() {
+        thread::spawn(|| {
+            let apartment = StaApartment::new().expect("STA");
+            let directory = tempfile::tempdir().expect("fixture directory");
+            let file = directory.path().join("purged-file.txt");
+            let empty = directory.path().join("purged-empty-folder");
+            let tree = directory.path().join("purged-tree");
+            fs::write(&file, b"file bytes").expect("file fixture");
+            fs::create_dir(&empty).expect("empty folder fixture");
+            fs::create_dir_all(tree.join("nested")).expect("tree fixture");
+            fs::write(tree.join("nested").join("child.txt"), b"child").expect("child fixture");
+
+            let artifacts: Vec<_> = [&file, &empty, &tree]
+                .into_iter()
+                .map(|path| {
+                    let request =
+                        exact_request(path, delete_item(&apartment, path).expect("recycle"));
+                    (path.clone(), request.artifact)
+                })
+                .collect();
+            let outcomes: Vec<_> = artifacts
+                .iter()
+                .map(|(path, artifact)| (path, purge_exact(&apartment, artifact).map(|_| ())))
+                .collect();
+            assert!(
+                outcomes.iter().all(|(_, outcome)| outcome.is_ok()),
+                "{outcomes:#?}"
+            );
+            for (path, artifact) in &artifacts {
+                assert!(
+                    purge_exact(&apartment, artifact).is_err(),
+                    "{} is gone from the Recycle Bin",
+                    path.display()
+                );
+            }
+        })
+        .join()
+        .expect("purge thread");
     }
 
     #[test]

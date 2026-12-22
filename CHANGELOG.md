@@ -2,6 +2,33 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.44.0 — 2026-12-23
+
+### Added
+
+- Settings open as a dialog with a section sidebar and grouped cards; a
+  search still spans every section. Settings → AI lists profiles as an
+  expandable list with a Default badge (#2271).
+- Tiles view says when file names are hidden and offers to show them; names
+  stay visible in folders with no image or video (#2262).
+- Releases can publish signed APT/RPM repositories and the AUR package, off
+  until their keys are configured (#2001).
+- On Windows, toggling Translucency changes windows that are already open
+  (#1923).
+
+### Changed
+
+- Selected entries get a soft accent fill instead of side bars and a heavy
+  focus ring, in Details, List and Tiles (#2261).
+- The Details column resize handle matches the app's other resize handles
+  (#2260).
+
+### Fixed
+
+- Settings search matches words, not scattered letters (#2273).
+- On Windows, Open With shows Windows' own application chooser (#2199).
+- On Windows, deleting several Recycle Bin items removes all of them (#2009).
+
 ## v0.43.0 — 2026-12-22
 
 ### Added

@@ -1876,6 +1876,35 @@ fn a_list_cards_grip_is_a_keyboard_separator_and_its_height_is_remembered(cx: &m
     assert!((card(cx) - 270.0).abs() < 0.5, "remembered: {}", card(cx));
 }
 
+/// A pointer drag of a List card's grip resizes it in whole rows of travel,
+/// between one row and what its column allows, and the selection stays.
+#[gpui_kit::test]
+fn a_list_cards_grip_drags_its_height_in_whole_rows(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewList);
+    let big = fx.root.join("big");
+    click(cx, &fx, id("caret", &big));
+    let before = selected(cx, &fx);
+    let height =
+        |cx: &mut TestAppContext| f32::from(bounds(cx, &fx, id("list-card", &big)).size.height);
+    let drag_by = |cx: &mut TestAppContext, dy: f32| {
+        let from = bounds(cx, &fx, id("list-grip", &big)).center();
+        drag(cx, &fx, from, point(from.x, from.y + px(dy)));
+    };
+    assert!((height(cx) - 180.0).abs() < 0.5, "six rows");
+    drag_by(cx, 70.0);
+    assert!((height(cx) - 240.0).abs() < 0.5, "two more: {}", height(cx));
+    drag_by(cx, -40.0);
+    assert!((height(cx) - 210.0).abs() < 0.5, "one less: {}", height(cx));
+    drag_by(cx, -12.0);
+    assert!((height(cx) - 210.0).abs() < 0.5, "under half a row: none");
+    drag_by(cx, -400.0);
+    assert!((height(cx) - 30.0).abs() < 0.5, "one row: {}", height(cx));
+    drag_by(cx, 600.0);
+    assert!((height(cx) - 300.0).abs() < 0.5, "all ten: {}", height(cx));
+    assert_eq!(selected(cx, &fx), before);
+}
+
 /// PS-39a (`TilePanelGrip.svelte`, `gripKeyHeight`): a Tiles panel's grip
 /// is a Tab stop; Up/Down move its far edge one tile row, Home/End set the
 /// least and most the band can show.

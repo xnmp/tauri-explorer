@@ -8,16 +8,16 @@
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::peek::{CardGripDrag, CaretGeometry, Grip};
+use super::peek::{scroll_fades, CaretGeometry, Grip};
 use super::spring::Zone;
-use super::{InlineEdit, PaneView};
+use super::tiles::Grid;
+use super::{EmptyDrag, InlineEdit, PaneView};
 use crate::domain::folder_peek::{self, PeekRow};
 use crate::domain::list_flow::{
-    self, Card, GripKey, ItemKind, ListKey, ListModel, ListMove, ListStage, Placement,
-    COLUMN_STRIDE, COLUMN_WIDTH, PADDING_X, PADDING_Y,
+    self, Card, GripKey, ItemKind, ListModel, ListStage, Placement, COLUMN_STRIDE, COLUMN_WIDTH,
+    PADDING_X, PADDING_Y,
 };
-use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
-use crate::domain::selection::SelectionChange;
+use crate::domain::navigation::{NavKey, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::{paths, wire};
 use crate::ui::a11y_probe::probe;
 use crate::ui::app_state::AppState;
@@ -27,6 +27,9 @@ use crate::ui::tooltip::TooltipExt as _;
 
 /// Classic List: 4px between columns.
 const CLASSIC_GAP: f32 = 4.0;
+
+/// Dragged by a List card's grip ([`Grip`] holds the drag).
+struct CardGripDrag;
 
 impl PaneView {
     /// The column-flow model while peeks are open in List with Folder Peek
@@ -88,12 +91,12 @@ impl PaneView {
         )
     }
 
-    /// The List with Folder Peek off ([`super::tiles::Grid`]): rows of
+    /// The List with Folder Peek off ([`Grid`]): rows of
     /// `classic_columns` cells; the gutter while the rows overflow, from
     /// the listing and the list's size (read from the extent the last
     /// frame painted, a new folder's first frame kept the old folder's
     /// gutter, USER-5).
-    fn classic_grid(&self, cx: &App) -> super::tiles::Grid {
+    fn classic_grid(&self, cx: &App) -> Grid {
         let zoom = self.zoom.max(0.01);
         let slot = (self.state.row_metrics.list_slot * zoom).round();
         let height = f32::from(self.list_bounds.get().size.height) - (PADDING_Y * zoom).round();
@@ -130,38 +133,11 @@ impl PaneView {
         mods: NavModifiers,
         cursor: Option<usize>,
     ) -> Option<Option<NavOutcome>> {
-        let key = match key {
-            NavKey::Up => ListKey::Up,
-            NavKey::Down => ListKey::Down,
-            NavKey::Left => ListKey::Left,
-            NavKey::Right => ListKey::Right,
-            NavKey::Home => ListKey::Home,
-            NavKey::End => ListKey::End,
-            NavKey::PageUp => ListKey::PageUp,
-            NavKey::PageDown => ListKey::PageDown,
-        };
         let width = self.design_viewport().0;
         let scroll_of = |p: &str| self.card_top(p);
         let slot = self.state.row_metrics.list_slot;
-        match list_flow::resolve_move(
-            key, mods.shift, mods.ctrl, model, cursor, width, slot, &scroll_of,
-        )? {
-            ListMove::Handled => Some(None),
-            ListMove::Focus {
-                index,
-                extend,
-                preserve,
-            } => Some(Some(NavOutcome::Focus(FocusMove {
-                index,
-                change: if extend {
-                    SelectionChange::Extend
-                } else if preserve {
-                    SelectionChange::Preserve
-                } else {
-                    SelectionChange::Replace
-                },
-            }))),
-        }
+        list_flow::resolve_move(key, mods, model, cursor, width, slot, &scroll_of)
+            .map(|focus| focus.map(NavOutcome::Focus))
     }
 
     /// Scrolls the flow to entry `pos`'s column and, inside a card, the card
@@ -446,45 +422,22 @@ impl PaneView {
     /// as a grid (`ListView.svelte`).
     fn render_list_classic(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         // The create row takes the first cell (`NEW_FOLDER_SENTINEL`).
-        let super::tiles::Grid {
-            columns,
-            creating,
-            count,
-            rows,
-            overflows,
-        } = self.classic_grid(cx);
-        self.peek.classic_columns = Some(columns);
-        let row_count = rows;
+        let grid = self.classic_grid(cx);
+        self.peek.classic_columns = Some(grid.columns);
         let slot_h = self.state.row_metrics.list_slot;
         let list = uniform_list(
             "list-rows",
-            rows,
+            grid.rows,
             cx.processor(move |this, range: std::ops::Range<usize>, _w, cx| {
                 let tk = Tokens::get(cx);
                 let now = AppState::now_ms();
                 range
                     .map(|r| {
-                        let start = r * columns;
-                        let end = (start + columns).min(count);
-                        let cells = (start..start + columns).map(|at| {
-                            let cell = div().flex_1().min_w_0();
-                            let item = match at.checked_sub(creating) {
-                                _ if at >= end => None,
-                                Some(pos) => this.list_entry(
-                                    pos,
-                                    0,
-                                    false,
-                                    Some(at - start + 1),
-                                    now,
-                                    &tk,
-                                    cx,
-                                ),
-                                None => Some(this.render_list_create_row(false, &tk, cx)),
-                            };
-                            match item {
-                                Some(entry) => cell.child(entry),
-                                None => cell,
+                        let cells = grid.cells(r, |column, pos| match pos {
+                            Some(pos) => {
+                                this.list_entry(pos, 0, false, Some(column + 1), now, &tk, cx)
                             }
+                            None => Some(this.render_list_create_row(false, &tk, cx)),
                         });
                         probe(
                             div()
@@ -506,15 +459,15 @@ impl PaneView {
         .track_scroll(&self.rows_scroll)
         .size_full()
         .pt(tk.px(PADDING_Y))
-        .when(overflows, |l| l.pr(tk.px(tk.t.scrollbar().gutter)));
+        .when(grid.overflows, |l| l.pr(tk.px(tk.t.scrollbar().gutter)));
         crate::ui::scrollbar::with_vertical(
             probe(
                 div()
                     .id("list-grid")
                     .role(Role::Grid)
                     .aria_label("Files")
-                    .aria_row_count(row_count)
-                    .aria_column_count(columns)
+                    .aria_row_count(grid.rows)
+                    .aria_column_count(grid.columns)
                     .size_full()
                     .relative()
                     // The rows' viewport (the list clips its rows there too).
@@ -627,31 +580,11 @@ impl PaneView {
                 slot.child(self.render_list_create_row(true, tk, cx))
                     .into_any_element(),
             ),
-            ItemKind::State(row) => match tree.rows.rows.get(*row)? {
-                PeekRow::State {
-                    parent,
-                    depth,
-                    message,
-                } => Some(
-                    slot.child(self.list_state_row(parent, *depth, message, carets, tk, cx))
-                        .into_any_element(),
-                ),
-                PeekRow::LineageGroup {
-                    key,
-                    depth,
-                    expanded,
-                    label,
-                    count,
-                    ..
-                } => Some(
-                    slot.child(
-                        self.list_lineage_group_row(key, *depth, *expanded, label, *count, tk, cx),
-                    )
-                    .into_any_element(),
-                ),
-                PeekRow::Entry { .. } => None,
-            },
-            ItemKind::More { path, count, .. } => {
+            ItemKind::State(row) => {
+                let note = self.peek_note(tree.rows.rows.get(*row)?, None, tk, cx)?;
+                Some(slot.child(note).into_any_element())
+            }
+            ItemKind::More { path, count } => {
                 // A spill's last slot: everything across columns (#1365).
                 let target = path.clone();
                 let more = self
@@ -687,7 +620,7 @@ impl PaneView {
                 let stage = self.state.peek.list.stage(path);
                 let mut slot = slot.child(header);
                 if let Some(card) = &item.card {
-                    slot = slot.child(self.card_body(model, card, carets, now, tk, cx));
+                    slot = slot.child(self.card_body(card, carets, now, tk, cx));
                     slot = slot.children(self.card_controls(card, placement, tk, cx));
                 } else if item.open_header && stage.is_some() && *depth == 0 {
                     // Expanded stages have no grip: Less is their way back.
@@ -762,75 +695,51 @@ impl PaneView {
         let start = card.visible_rows;
         let limit = rows.saturating_sub(placement.row + 1).max(1);
         let dragging = self.peek.grip.as_ref().is_some_and(|g| g.path == card.path);
-        let focus = self.peek.grip_focus(&card.path, cx);
         let key_path = card.path.clone();
         let most = list_flow::grip_key_rows(GripKey::End, start, content, rows, limit);
+        let pill = div()
+            .w(tk.px(38.))
+            .h(tk.px(4.))
+            .rounded(px(2.))
+            .bg(tk.c(|t| t.text_tertiary))
+            .opacity(if dragging { 0.7 } else { 0.35 });
+        let on_key = move |this: &mut Self, key, cx: &mut Context<Self>| {
+            let next = list_flow::grip_key_rows(key, start, content, this.flow_rows(), limit);
+            if next != start {
+                this.state.peek.list.remember_rows(&key_path, next);
+                cx.notify();
+            }
+        };
         out.push(
-            div()
-                .id(SharedString::from(format!("list-grip-{}", card.path)))
-                .test_support()
-                .track_focus(&focus)
-                .role(Role::Splitter)
-                .aria_label(format!(
-                    "Resize {}",
-                    crate::domain::paths::basename(&card.path)
-                ))
-                .aria_orientation(Orientation::Horizontal)
-                .aria_numeric_value(start as f64)
-                .aria_min_numeric_value(1.0)
-                .aria_max_numeric_value(most as f64)
-                .absolute()
-                .bottom(tk.px(-5.))
-                .left(tk.px(COLUMN_WIDTH / 2.0 - 26.0))
-                .w(tk.px(52.))
-                .h(tk.px(14.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor(CursorStyle::ResizeUpDown)
-                .child(
-                    div()
-                        .w(tk.px(38.))
-                        .h(tk.px(4.))
-                        .rounded(px(2.))
-                        .bg(tk.c(|t| t.text_tertiary))
-                        .opacity(if dragging { 0.7 } else { 0.35 }),
-                )
-                // Separator keys: one row per arrow, Home/End the bounds.
-                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
-                    let m = &e.keystroke.modifiers;
-                    if m.control || m.alt || m.shift || m.platform {
-                        return;
-                    }
-                    let Some(key) = GripKey::from_key(&e.keystroke.key) else {
-                        return;
-                    };
-                    cx.stop_propagation();
-                    let next =
-                        list_flow::grip_key_rows(key, start, content, this.flow_rows(), limit);
-                    if next != start {
-                        this.state.peek.list.remember_rows(&key_path, next);
-                        cx.notify();
-                    }
-                }))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, e: &MouseDownEvent, w, cx| {
-                        // A press leaves keyboard focus where it was.
-                        w.prevent_default();
-                        cx.stop_propagation();
-                        this.peek.grip = Some(Grip {
-                            path: path.clone(),
-                            start_rows: start,
-                            start_y: f32::from(e.position.y),
-                            rows: start,
-                            limit,
-                            content,
-                        });
-                    }),
-                )
-                .on_drag(CardGripDrag, |_, _, _, cx| cx.new(|_| CardGripDrag))
-                .into_any_element(),
+            self.resize_grip(
+                "list-grip",
+                &card.path,
+                start as f64,
+                (1.0, most as f64),
+                pill,
+                on_key,
+                tk,
+                cx,
+            )
+            .bottom(tk.px(-5.))
+            .left(tk.px(COLUMN_WIDTH / 2.0 - 26.0))
+            // GPUI runs the last listener first: this one before the grip's
+            // own, which stops the press.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                    this.peek.grip = Some(Grip {
+                        path: path.clone(),
+                        start_rows: start,
+                        start_y: f32::from(e.position.y),
+                        rows: start,
+                        limit,
+                        content,
+                    });
+                }),
+            )
+            .on_drag(CardGripDrag, |_, _, _, cx| cx.new(|_| EmptyDrag))
+            .into_any_element(),
         );
         let more = list_flow::card_more_count(
             content,
@@ -863,14 +772,12 @@ impl PaneView {
     /// A card's scrolling descendants with their guides.
     fn card_body(
         &self,
-        model: &ListModel,
         card: &Card,
         carets: bool,
         now: i64,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let _ = model;
         let Some(tree) = self.state.tree() else {
             return div().into_any_element();
         };
@@ -917,19 +824,7 @@ impl PaneView {
                         expanded,
                         ..
                     } => self.list_entry(*entry, *depth, *expanded, None, now, tk, cx)?,
-                    PeekRow::State {
-                        parent,
-                        depth,
-                        message,
-                    } => self.list_state_row(parent, *depth, message, carets, tk, cx),
-                    PeekRow::LineageGroup {
-                        key,
-                        depth,
-                        expanded,
-                        label,
-                        count,
-                        ..
-                    } => self.list_lineage_group_row(key, *depth, *expanded, label, *count, tk, cx),
+                    note => self.peek_note(note, None, tk, cx)?,
                 };
                 Some(
                     div()
@@ -943,34 +838,13 @@ impl PaneView {
                 )
             })
             .collect::<Vec<_>>();
-        // `.list-card-scroll`'s mask: an edge with content scrolled past it
-        // fades out. GPUI has no alpha mask, so the pane's surface fades in
-        // over the content instead (the surface is opaque).
-        let (fade_top, fade_bottom) = list_flow::card_fades(content, visible, top, slot);
-        let surface = tk.c(|t| t.card.over(t.background));
-        let fade = |edge: &str, bottom: bool| {
-            div()
-                .id(SharedString::from(format!(
-                    "list-card-fade-{edge}-{}",
-                    card.path
-                )))
-                .absolute()
-                .left_0()
-                .right_0()
-                .h(tk.px(list_flow::CARD_FADE))
-                .when(bottom, |d| d.bottom_0())
-                .when(!bottom, |d| d.top_0())
-                .bg(linear_gradient(
-                    if bottom { 180. } else { 0. },
-                    linear_color_stop(surface.opacity(0.), 0.),
-                    linear_color_stop(surface, 1.),
-                ))
-                .test_support()
-        };
-        let fades = [
-            fade_top.then(|| fade("top", false)),
-            fade_bottom.then(|| fade("bottom", true)),
-        ];
+        let fades = scroll_fades(
+            "list-card-fade",
+            &card.path,
+            (content as f32 * slot, visible as f32 * slot, top),
+            tk.c(|t| t.card.over(t.background)),
+            tk,
+        );
         let path = card.path.clone();
         let body = div()
             .id(SharedString::from(format!("list-card-{}", card.path)))
@@ -1012,90 +886,11 @@ impl PaneView {
                 },
                 tk,
             ))
-            .children(fades.into_iter().flatten());
+            .children(fades);
         // A press in the card between rows is not the list's background.
         let body = self.claim_press(body, cx);
         self.drop_into(body, card.path.clone(), cx)
             .into_any_element()
-    }
-
-    /// `.list-peek-state`: Loading/Empty/Error inside a card or the flow.
-    fn list_state_row(
-        &self,
-        parent: &str,
-        depth: usize,
-        message: &str,
-        carets: bool,
-        tk: &Tokens,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let pad = (if carets { 27.0 } else { 11.0 }) + depth as f32 * folder_peek::LIST_INDENT;
-        let message = message.to_string();
-        let metrics = self.state.row_metrics;
-        // `ListPeekState.svelte`: a never-selected tree item one level
-        // below its folder.
-        let row = div()
-            .id(SharedString::from(format!("peek-state-{parent}")))
-            .test_support()
-            .role(Role::TreeItem)
-            .aria_label(message.clone())
-            .aria_level(depth + 1)
-            .aria_selected(false)
-            .w_full()
-            .h(tk.px(metrics.list_entry))
-            .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
-            .flex()
-            .items_center()
-            .pl(tk.px(pad))
-            .text_size(tk.text_px(13.))
-            .text_color(tk.c(|t| t.text_tertiary))
-            .overflow_hidden()
-            .child(message.clone().test_text(message));
-        let row = self.claim_press(row, cx);
-        probe(self.drop_into(row, parent.to_string(), cx)).into_any_element()
-    }
-
-    /// A multi-parent lineage group row ("with B", #1431) inside List view.
-    #[allow(clippy::too_many_arguments)]
-    fn list_lineage_group_row(
-        &self,
-        key: &str,
-        depth: usize,
-        expanded: bool,
-        label: &str,
-        count: usize,
-        tk: &Tokens,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let pad = 11.0 + depth as f32 * folder_peek::LIST_INDENT;
-        let toggle_key = key.to_string();
-        let text = format!("{label} ({count})");
-        let metrics = self.state.row_metrics;
-        let row = div()
-            .id(SharedString::from(format!("lineage-group-{key}")))
-            .test_support()
-            .role(Role::TreeItem)
-            .aria_label(text.clone())
-            .aria_level(depth + 1)
-            .aria_expanded(expanded)
-            .aria_selected(false)
-            .w_full()
-            .h(tk.px(metrics.list_entry))
-            .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
-            .flex()
-            .items_center()
-            .gap(tk.px(4.0))
-            .pl(tk.px(pad))
-            .cursor_pointer()
-            .text_size(tk.text_px(13.))
-            .text_color(tk.c(|t| t.text_secondary))
-            .overflow_hidden()
-            .child(self.caret(key, expanded, CaretGeometry::LIST, tk, cx))
-            .child(text.clone().test_text(text))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.toggle_lineage_group(&toggle_key, cx);
-            }));
-        probe(row).into_any_element()
     }
 }
 

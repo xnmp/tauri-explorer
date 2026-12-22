@@ -4635,7 +4635,7 @@ impl PaneView {
 
     /// What view row `ix` shows: an entry (position, depth, expanded) or a
     /// status row.
-    fn view_row(&self, ix: usize) -> Option<ViewRow> {
+    fn view_row(&self, ix: usize) -> Option<ViewRow<'_>> {
         match self.state.tree() {
             Some(tree) => Some(match tree.rows.rows.get(ix)? {
                 PeekRow::Entry {
@@ -4650,29 +4650,7 @@ impl PaneView {
                     expanded: *expanded,
                     is_dir: *is_dir,
                 },
-                PeekRow::LineageGroup {
-                    key,
-                    depth,
-                    expanded,
-                    label,
-                    count,
-                    ..
-                } => ViewRow::LineageGroup {
-                    key: key.clone(),
-                    depth: *depth,
-                    expanded: *expanded,
-                    label: label.clone(),
-                    count: *count,
-                },
-                PeekRow::State {
-                    parent,
-                    depth,
-                    message,
-                } => ViewRow::State {
-                    parent: parent.clone(),
-                    depth: *depth,
-                    message: message.clone(),
-                },
+                note => ViewRow::Note(note),
             }),
             None => {
                 let is_dir = self.state.row(ix)?.is_dir();
@@ -4774,22 +4752,11 @@ impl PaneView {
                         is_dir,
                         ..
                     }) => (pos, depth, expanded, is_dir),
-                    Some(ViewRow::LineageGroup {
-                        key,
-                        depth,
-                        expanded,
-                        label,
-                        count,
-                    }) => {
-                        return self.lineage_group_row(
-                            vix, &key, depth, expanded, &label, count, &tk, cx,
-                        )
+                    Some(ViewRow::Note(note)) => {
+                        return self
+                            .peek_note(note, Some(vix), &tk, cx)
+                            .unwrap_or_else(|| div().into_any_element())
                     }
-                    Some(ViewRow::State {
-                        parent,
-                        depth,
-                        message,
-                    }) => return self.state_row(vix, &parent, depth, &message, &tk, cx),
                     None => return div().into_any_element(),
                 };
                 self.ask_empty(pos, cx);
@@ -5452,7 +5419,7 @@ impl PaneView {
             .clone()
             .filter_map(|ix| match self.view_row(ix.checked_sub(creating)?)? {
                 ViewRow::Entry { pos, .. } => self.state.row(pos).map(|r| column_entry(&r)),
-                ViewRow::LineageGroup { .. } | ViewRow::State { .. } => None,
+                ViewRow::Note(_) => None,
             })
             .collect();
         // A plugin's own cells need no job; the rest are AI columns'.
@@ -6146,26 +6113,15 @@ struct LazyCells {
 /// The WebView's empty-cell glyph.
 pub const EMPTY_CELL: &str = "\u{2014}";
 
-/// One rendered row: an entry, or a peek's status row.
-enum ViewRow {
+/// One rendered row: an entry, or a peek's status or lineage group row.
+enum ViewRow<'a> {
     Entry {
         pos: usize,
         depth: usize,
         expanded: bool,
         is_dir: bool,
     },
-    LineageGroup {
-        key: String,
-        depth: usize,
-        expanded: bool,
-        label: String,
-        count: usize,
-    },
-    State {
-        parent: String,
-        depth: usize,
-        message: String,
-    },
+    Note(&'a PeekRow<crate::model::peek::Slot>),
 }
 
 /// Folder Peek decorations of a name cell.

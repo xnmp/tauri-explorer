@@ -5,9 +5,11 @@
 //! `list-cards.ts`, spring-loaded (drag-hover) cards included
 //! (`springCardFits`, `springWrapBridges`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::domain::folder_peek::{PeekRow, PeekRows};
+use crate::domain::navigation::{FocusMove, NavKey, NavModifiers};
+use crate::domain::selection::SelectionChange;
 
 /// The default slot height, column width and gap (CSS px at 100%). Row
 /// thumbnails make slots taller (`domain::row_thumbnails::RowMetrics`), so
@@ -21,14 +23,12 @@ pub const PADDING_X: f32 = 8.0;
 pub const PADDING_Y: f32 = 6.0;
 /// A compact card's default rows and the cap on remembered heights.
 pub const CARD_DEFAULT_ROWS: usize = 6;
-/// `LIST_CARD_FADE`: a card edge with content scrolled past it fades out
-/// over this many pixels.
+/// `LIST_CARD_FADE`: a card's (or Tiles panel's) edge with content scrolled
+/// past it fades out over this many pixels.
 pub const CARD_FADE: f32 = 28.0;
 pub const CARD_ROWS_CAP: usize = 500;
 /// Slots an open folder needs left in its column to open in place (#1365).
 pub const SPRING_CARD_FIT: usize = 3;
-/// Classic List: the default auto-column width and its bounds.
-pub const CLASSIC_MAX_WIDTH_DEFAULT: f32 = 250.0;
 
 /// Rows per column for a scrollport `height` of `slot`-tall slots (at
 /// least 4).
@@ -158,7 +158,6 @@ pub fn classic_columns(fixed: usize, content_width: f32, max_width: f32) -> usiz
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SlotSpec {
     pub slots: usize,
-    pub card: bool,
     /// Keep the place while `fit` slots are left, shrinking to them;
     /// otherwise start the next column.
     pub fit: Option<usize>,
@@ -196,7 +195,6 @@ impl FlowLayout {
 
 /// An incremental column flow (`columnFlowCursor`).
 pub struct FlowCursor {
-    rows: usize,
     column: usize,
     row: usize,
     layout: FlowLayout,
@@ -204,13 +202,11 @@ pub struct FlowCursor {
 
 impl FlowCursor {
     pub fn new(rows: usize) -> Self {
-        let rows = rows.max(4);
         Self {
-            rows,
             column: 0,
             row: 0,
             layout: FlowLayout {
-                rows,
+                rows: rows.max(4),
                 columns: Vec::new(),
                 by_index: Vec::new(),
             },
@@ -218,11 +214,8 @@ impl FlowCursor {
     }
 
     pub fn place(&mut self, spec: SlotSpec) -> Placement {
-        let r = self.rows;
+        let r = self.layout.rows;
         let mut slots = spec.slots.clamp(1, r);
-        if !spec.card {
-            slots = 1;
-        }
         let mut alone = false;
         match spec.fit.filter(|f| *f >= 1) {
             Some(fit) => {
@@ -329,22 +322,6 @@ impl ListPeekMemory {
             self.heights.remove(0);
         }
     }
-
-    pub fn spill_paths(&self) -> HashSet<String> {
-        self.paths_in(ListStage::Spill)
-    }
-
-    pub fn full_paths(&self) -> HashSet<String> {
-        self.paths_in(ListStage::Full)
-    }
-
-    fn paths_in(&self, stage: ListStage) -> HashSet<String> {
-        self.stages
-            .iter()
-            .filter(|(_, s)| **s == stage)
-            .map(|(p, _)| p.clone())
-            .collect()
-    }
 }
 
 /// At most 70% of a column.
@@ -383,12 +360,7 @@ pub enum ItemKind {
     /// A Loading/Empty/Error row (index into the peek rows).
     State(usize),
     /// A spill's final "+N more" slot (#1365).
-    More {
-        path: String,
-        count: usize,
-        /// Peek row of the first hidden row.
-        row: usize,
-    },
+    More { path: String, count: usize },
 }
 
 /// An open folder's compact card: its rows `[start, end)` of the peek rows.
@@ -414,6 +386,17 @@ pub struct TopItem {
     pub open_header: bool,
 }
 
+impl TopItem {
+    /// An item of one ordinary slot.
+    fn slot(kind: ItemKind) -> Self {
+        Self {
+            kind,
+            card: None,
+            open_header: false,
+        }
+    }
+}
+
 /// The List model shared by rendering, reveal and keyboard moves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListModel {
@@ -427,13 +410,11 @@ pub struct ListModel {
     pub row_entry: Vec<Option<usize>>,
 }
 
-struct FlowGroup {
+/// A spilled folder's items `[start, end)`, before the cut.
+struct SpillGroup {
     path: String,
-    header: usize,
     start: usize,
     end: usize,
-    start_row: usize,
-    spill: bool,
 }
 
 /// `buildListStructure` + `sizeListModel`: top-level items in row order (an
@@ -466,26 +447,17 @@ pub fn build_model<I>(
         .filter(|g| g.depth == 0)
         .map(|g| (g.path.as_str(), (g.start_row, g.end_row)))
         .collect();
-    let spills = memory.spill_paths();
-    let fulls = memory.full_paths();
     let mut items: Vec<TopItem> = Vec::new();
-    let mut flows: Vec<FlowGroup> = Vec::new();
+    // By their header's item.
+    let mut spills: HashMap<usize, SpillGroup> = HashMap::new();
     if creating {
-        items.push(TopItem {
-            kind: ItemKind::Create,
-            card: None,
-            open_header: false,
-        });
+        items.push(TopItem::slot(ItemKind::Create));
     }
     let mut i = 0;
     while i < rows.rows.len() {
         match &rows.rows[i] {
             PeekRow::LineageGroup { .. } | PeekRow::State { .. } => {
-                items.push(TopItem {
-                    kind: ItemKind::State(i),
-                    card: None,
-                    open_header: false,
-                });
+                items.push(TopItem::slot(ItemKind::State(i)));
                 i += 1;
             }
             PeekRow::Entry {
@@ -511,8 +483,7 @@ pub fn build_model<I>(
                     continue;
                 };
                 let end = end.min(rows.rows.len()).max(start);
-                let flowing = fulls.contains(path) || spills.contains(path);
-                if flowing {
+                if let Some(stage) = memory.stage(path) {
                     items.push(TopItem {
                         kind: ItemKind::Entry(*entry),
                         card: None,
@@ -523,29 +494,21 @@ pub fn build_model<I>(
                         match peek_row {
                             PeekRow::Entry { entry: e, .. } => {
                                 entry_item[*e] = Some(items.len());
-                                items.push(TopItem {
-                                    kind: ItemKind::Entry(*e),
-                                    card: None,
-                                    open_header: false,
-                                });
+                                items.push(TopItem::slot(ItemKind::Entry(*e)));
                             }
                             PeekRow::LineageGroup { .. } | PeekRow::State { .. } => {
-                                items.push(TopItem {
-                                    kind: ItemKind::State(row),
-                                    card: None,
-                                    open_header: false,
-                                })
+                                items.push(TopItem::slot(ItemKind::State(row)))
                             }
                         }
                     }
-                    flows.push(FlowGroup {
-                        path: path.clone(),
-                        header: item_index,
-                        start: first_child,
-                        end: items.len(),
-                        start_row: start,
-                        spill: spills.contains(path) && !fulls.contains(path),
-                    });
+                    if stage == ListStage::Spill {
+                        let group = SpillGroup {
+                            path: path.clone(),
+                            start: first_child,
+                            end: items.len(),
+                        };
+                        spills.insert(item_index, group);
+                    }
                     i = end;
                     continue;
                 }
@@ -574,13 +537,11 @@ pub fn build_model<I>(
     let spec_of = |item: &TopItem| match &item.card {
         Some(card) => SlotSpec {
             slots: 1 + card.visible_rows,
-            card: true,
             fit: Some(SPRING_CARD_FIT),
             alone: temporary.contains(&card.path),
         },
         None => SlotSpec {
             slots: 1,
-            card: false,
             fit: item.open_header.then_some(SPRING_CARD_FIT),
             alone: false,
         },
@@ -589,18 +550,13 @@ pub fn build_model<I>(
     let mut cursor = FlowCursor::new(r);
     let mut out: Vec<TopItem> = Vec::with_capacity(items.len());
     let mut moved: Vec<Option<usize>> = vec![None; items.len()];
-    let spill_at: HashMap<usize, &FlowGroup> = flows
-        .iter()
-        .filter(|f| f.spill)
-        .map(|f| (f.header, f))
-        .collect();
     let mut index = 0;
     while index < items.len() {
         let item = items[index].clone();
         let placement = cursor.place(spec_of(&item));
         moved[index] = Some(out.len());
         out.push(item);
-        let Some(spill) = spill_at.get(&index) else {
+        let Some(spill) = spills.get(&index) else {
             index += 1;
             continue;
         };
@@ -611,21 +567,16 @@ pub fn build_model<I>(
             out.push(items[child].clone());
         }
         if hidden > 0 {
-            let more = TopItem {
-                kind: ItemKind::More {
-                    path: spill.path.clone(),
-                    count: hidden,
-                    row: spill.start_row + shown,
-                },
-                card: None,
-                open_header: false,
-            };
+            let more = TopItem::slot(ItemKind::More {
+                path: spill.path.clone(),
+                count: hidden,
+            });
             cursor.place(spec_of(&more));
             out.push(more);
         }
         index = spill.end;
     }
-    let mut layout = cursor.finish();
+    let layout = cursor.finish();
     // A shrunk card shows only the rows its placement holds.
     for (index, item) in out.iter_mut().enumerate() {
         if let Some(card) = &mut item.card {
@@ -636,7 +587,6 @@ pub fn build_model<I>(
         .into_iter()
         .map(|old| old.and_then(|o| moved[o]))
         .collect();
-    layout.rows = r;
     ListModel {
         layout,
         items: out,
@@ -646,7 +596,6 @@ pub fn build_model<I>(
     }
 }
 
-/// The scroll range of a card's content.
 /// A transparent region of the flow (design px from the first slot's
 /// top-left, before `PADDING_X`/`PADDING_Y`) that counts as inside
 /// temporary peek `path` (`ListSpringBridge`).
@@ -706,19 +655,10 @@ pub fn spring_card_wrapped(bridges: &[SpringBridge], path: &str) -> bool {
     bridges.iter().any(|b| b.path == path)
 }
 
-fn scroll_range(content: usize, visible: usize, scroll_top: f32, slot: f32) -> (f32, f32) {
-    let max = (content.saturating_sub(visible)) as f32 * slot;
-    let top = if scroll_top.is_finite() {
-        scroll_top.clamp(0.0, max)
-    } else {
-        0.0
-    };
-    (max, top)
-}
-
 /// `cardMoreCount`: content rows whose centre lies below the visible area.
 pub fn card_more_count(content: usize, visible: usize, scroll_top: f32, slot: f32) -> usize {
-    let (max, top) = scroll_range(content, visible, scroll_top, slot);
+    let max = content.saturating_sub(visible) as f32 * slot;
+    let top = scroll_within(scroll_top, max);
     if max - top <= 1.0 {
         return 0;
     }
@@ -727,9 +667,20 @@ pub fn card_more_count(content: usize, visible: usize, scroll_top: f32, slot: f3
     content.saturating_sub(first_below)
 }
 
-/// `cardFades`: which edges have content scrolled out of view.
-pub fn card_fades(content: usize, visible: usize, scroll_top: f32, slot: f32) -> (bool, bool) {
-    let (max, top) = scroll_range(content, visible, scroll_top, slot);
+fn scroll_within(scroll_top: f32, max: f32) -> f32 {
+    if scroll_top.is_finite() {
+        scroll_top.clamp(0.0, max)
+    } else {
+        0.0
+    }
+}
+
+/// `cardFades`, `panelFades`: which edges of a card or panel of `height`
+/// fade, its `content` scrolled to `scroll_top` (an edge with content
+/// scrolled past it).
+pub fn scroll_fades(content: f32, height: f32, scroll_top: f32) -> (bool, bool) {
+    let max = (content - height.max(0.0)).max(0.0);
+    let top = scroll_within(scroll_top, max);
     (top > 1.0, max - top > 1.0)
 }
 
@@ -816,29 +767,6 @@ pub fn grip_rows(
     rows.min(limit.max(1))
 }
 
-/// A cursor or keyboard move in the column-flow List.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListMove {
-    Handled,
-    Focus {
-        index: usize,
-        extend: bool,
-        preserve: bool,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListKey {
-    Up,
-    Down,
-    Left,
-    Right,
-    PageUp,
-    PageDown,
-    Home,
-    End,
-}
-
 fn visual_row(
     model: &ListModel,
     entry: usize,
@@ -904,30 +832,35 @@ fn entry_at_slot(
 /// `resolveListMove`: Up/Down step through a column's entries (a card's
 /// rows included) and stop at its ends; Left/Right/Page keys keep the
 /// on-screen row in another column; Home/End select the first/last shown.
+/// `None` leaves the key to others; `Some(None)` takes it and moves nothing.
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_move(
-    key: ListKey,
-    shift: bool,
-    ctrl: bool,
+    key: NavKey,
+    mods: NavModifiers,
     model: &ListModel,
     cursor: Option<usize>,
     width: f32,
     slot: f32,
     scroll_of: &dyn Fn(&str) -> f32,
-) -> Option<ListMove> {
+) -> Option<Option<FocusMove>> {
     let count = model.entry_item.len();
     if count == 0 {
-        return Some(ListMove::Handled);
+        return Some(None);
     }
     let column_of = |e: usize| model.entry_item[e].map(|i| model.layout.by_index[i].column);
-    let focus = |index: usize, arrow: bool| ListMove::Focus {
+    let focus = |index: usize, arrow: bool| FocusMove {
         index,
-        extend: shift,
-        preserve: !shift && ctrl && arrow,
+        change: if mods.shift {
+            SelectionChange::Extend
+        } else if mods.ctrl && arrow {
+            SelectionChange::Preserve
+        } else {
+            SelectionChange::Replace
+        },
     };
     let target = match (key, cursor) {
-        (ListKey::Home, _) => 0,
-        (ListKey::End, _) => {
+        (NavKey::Home, _) => 0,
+        (NavKey::End, _) => {
             let mut t = count - 1;
             while t > 0 && model.entry_item[t].is_none() {
                 t -= 1;
@@ -943,26 +876,26 @@ pub fn resolve_move(
                 while shown > 0 && model.entry_item[shown].is_none() {
                     shown -= 1;
                 }
-                return model.entry_item[shown].map(|_| focus(shown, false));
+                return model.entry_item[shown].map(|_| Some(focus(shown, false)));
             };
             match key {
-                ListKey::Up | ListKey::Down => {
-                    let t = if key == ListKey::Down {
+                NavKey::Up | NavKey::Down => {
+                    let t = if key == NavKey::Down {
                         c + 1
                     } else {
                         match c.checked_sub(1) {
                             Some(t) => t,
-                            None => return Some(ListMove::Handled),
+                            None => return Some(None),
                         }
                     };
                     if t >= count || column_of(t) != Some(column) {
-                        return Some(ListMove::Handled);
+                        return Some(None);
                     }
                     t
                 }
                 _ => {
-                    let forward = matches!(key, ListKey::Right | ListKey::PageDown);
-                    let distance = if matches!(key, ListKey::Left | ListKey::Right) {
+                    let forward = matches!(key, NavKey::Right | NavKey::PageDown);
+                    let distance = if matches!(key, NavKey::Left | NavKey::Right) {
                         1
                     } else {
                         page_columns(width)
@@ -974,7 +907,7 @@ pub fn resolve_move(
                         column.saturating_sub(distance)
                     };
                     if next == column {
-                        return Some(ListMove::Handled);
+                        return Some(None);
                     }
                     let row = visual_row(model, c, slot, scroll_of).unwrap_or(0);
                     entry_at_slot(model, next, row, slot, scroll_of).unwrap_or(c)
@@ -982,15 +915,15 @@ pub fn resolve_move(
             }
         }
     };
-    let endpoint = matches!(key, ListKey::Home | ListKey::End);
+    let endpoint = matches!(key, NavKey::Home | NavKey::End);
     if !endpoint && Some(target) == cursor {
-        return Some(ListMove::Handled);
+        return Some(None);
     }
     let arrow = matches!(
         key,
-        ListKey::Up | ListKey::Down | ListKey::Left | ListKey::Right
+        NavKey::Up | NavKey::Down | NavKey::Left | NavKey::Right
     );
-    Some(focus(target, arrow))
+    Some(Some(focus(target, arrow)))
 }
 
 #[cfg(test)]
@@ -1326,8 +1259,6 @@ mod tests {
         assert_eq!(card_more_count(10, 4, 0.0, SLOT), 6);
         assert_eq!(card_more_count(10, 4, 6.0 * SLOT, SLOT), 0);
         assert_eq!(card_more_count(3, 4, 0.0, SLOT), 0);
-        assert_eq!(card_fades(10, 4, 0.0, SLOT), (false, true));
-        assert_eq!(card_fades(10, 4, 90.0, SLOT), (true, true));
         assert_eq!(card_reveal_top(6, 4, 0.0, SLOT), 3.0 * SLOT);
         assert_eq!(card_reveal_top(1, 4, 90.0, SLOT), 30.0);
         assert!(card_wheel_consumes(0.0, 10.0, false, 0.0, 60.0));
@@ -1357,6 +1288,17 @@ mod tests {
         assert_eq!(rows_for_height(310.0, SLOT), 10);
     }
 
+    #[test]
+    fn only_edges_with_content_scrolled_past_fade() {
+        assert_eq!(scroll_fades(100.0, 200.0, 0.0), (false, false), "it fits");
+        assert_eq!(scroll_fades(500.0, 200.0, 0.0), (false, true));
+        assert_eq!(scroll_fades(500.0, 200.0, 150.0), (true, true));
+        assert_eq!(scroll_fades(500.0, 200.0, 300.0), (true, false));
+        assert_eq!(scroll_fades(500.0, 200.0, 9999.0), (true, false), "clamped");
+        assert_eq!(scroll_fades(500.0, 200.0, f32::NAN), (false, true));
+        assert_eq!(scroll_fades(620.0, 248.0, 371.5), (true, false));
+    }
+
     /// Taller slots (row thumbnails, #1465) scale every card policy: the
     /// same pixel scroll is fewer rows, and a column holds fewer slots.
     #[test]
@@ -1377,7 +1319,6 @@ mod tests {
             "the same pixels are more 30px rows"
         );
         assert_eq!(grip_rows(4, 2.0 * tall, 20, 10, 9, tall), 6);
-        assert_eq!(card_fades(10, 4, 6.0 * tall - 0.5, tall), (true, false));
     }
 
     #[test]
@@ -1387,83 +1328,73 @@ mod tests {
         memory.remember_rows("/r/000", 4);
         let model = build_model(&rows(4, &[(0, 5)]), false, 6, &memory, &[]);
         let none = |_: &str| 0.0;
-        let mv =
-            |key, cursor| resolve_move(key, false, false, &model, Some(cursor), 600.0, SLOT, &none);
+        let plain = NavModifiers::default();
+        let mv = |key, cursor| resolve_move(key, plain, &model, Some(cursor), 600.0, SLOT, &none);
         assert_eq!(
-            mv(ListKey::Down, 0),
-            Some(ListMove::Focus {
+            mv(NavKey::Down, 0),
+            Some(Some(FocusMove {
                 index: 1,
-                extend: false,
-                preserve: false
-            })
+                change: SelectionChange::Replace
+            }))
         );
         // Entries: 0 folder, 1..=5 children, 6 file, 7 file.
         assert_eq!(
-            mv(ListKey::Down, 5),
-            Some(ListMove::Focus {
+            mv(NavKey::Down, 5),
+            Some(Some(FocusMove {
                 index: 6,
-                extend: false,
-                preserve: false
-            })
+                change: SelectionChange::Replace
+            }))
         );
-        assert_eq!(mv(ListKey::Down, 6), Some(ListMove::Handled), "column end");
-        assert_eq!(mv(ListKey::Up, 0), Some(ListMove::Handled));
+        assert_eq!(mv(NavKey::Down, 6), Some(None), "column end");
+        assert_eq!(mv(NavKey::Up, 0), Some(None));
         // Right from the header lands on the next column's first row.
         assert_eq!(
-            mv(ListKey::Right, 0),
-            Some(ListMove::Focus {
+            mv(NavKey::Right, 0),
+            Some(Some(FocusMove {
                 index: 7,
-                extend: false,
-                preserve: false
-            })
+                change: SelectionChange::Replace
+            }))
         );
         assert_eq!(
             resolve_move(
-                ListKey::End,
-                true,
-                false,
+                NavKey::End,
+                NavModifiers {
+                    shift: true,
+                    ..plain
+                },
                 &model,
                 Some(0),
                 600.0,
                 SLOT,
                 &none
             ),
-            Some(ListMove::Focus {
+            Some(Some(FocusMove {
                 index: 8,
-                extend: true,
-                preserve: false
-            })
+                change: SelectionChange::Extend
+            }))
         );
         assert_eq!(
             resolve_move(
-                ListKey::Down,
-                false,
-                true,
+                NavKey::Down,
+                NavModifiers {
+                    ctrl: true,
+                    ..plain
+                },
                 &model,
                 Some(0),
                 600.0,
                 SLOT,
                 &none
             ),
-            Some(ListMove::Focus {
+            Some(Some(FocusMove {
                 index: 1,
-                extend: false,
-                preserve: true
-            })
+                change: SelectionChange::Preserve
+            }))
         );
         let empty = build_model(&rows(0, &[]), false, 6, &memory, &[]);
         assert_eq!(
-            resolve_move(
-                ListKey::Down,
-                false,
-                false,
-                &empty,
-                None,
-                600.0,
-                SLOT,
-                &none
-            ),
-            Some(ListMove::Handled)
+            resolve_move(NavKey::Down, plain, &empty, None, 600.0, SLOT, &none),
+            Some(None)
         );
     }
 
@@ -1547,12 +1478,7 @@ mod tests {
     #[test]
     fn only_a_moved_spring_card_ends_its_column() {
         let mut cursor = FlowCursor::new(4);
-        let spec = |slots, fit, alone| SlotSpec {
-            slots,
-            card: true,
-            fit,
-            alone,
-        };
+        let spec = |slots, fit, alone| SlotSpec { slots, fit, alone };
         assert_eq!(cursor.place(spec(2, Some(3), true)).row, 0);
         assert_eq!(
             cursor.place(spec(1, None, false)).row,
@@ -1625,22 +1551,13 @@ mod tests {
         let card = model.items[1].card.clone().unwrap();
         assert_eq!((card.content(), card.visible_rows), (1, 1));
         let none = |_: &str| 0.0;
+        let plain = NavModifiers::default();
         assert_eq!(
-            resolve_move(
-                ListKey::Down,
-                false,
-                false,
-                &model,
-                Some(0),
-                600.0,
-                SLOT,
-                &none
-            ),
-            Some(ListMove::Focus {
+            resolve_move(NavKey::Down, plain, &model, Some(0), 600.0, SLOT, &none),
+            Some(Some(FocusMove {
                 index: 1,
-                extend: false,
-                preserve: false
-            })
+                change: SelectionChange::Replace
+            }))
         );
     }
 }

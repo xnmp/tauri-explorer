@@ -14,12 +14,14 @@ use gpui_kit::*;
 
 use super::{load_error, PaneEvent, PaneView, ToastKind};
 use crate::domain::commands::CommandId;
-use crate::domain::folder_peek::{self, PeekCapability};
+use crate::domain::folder_peek::{self, PeekCapability, PeekRow};
+use crate::domain::list_flow::{self, GripKey};
 use crate::domain::navigation::ViewMode;
 use crate::domain::wire::native;
 use crate::model::folders::FolderLoad;
 use crate::model::peek::filter_walk;
 use crate::model::trash;
+use crate::ui::a11y_probe::probe;
 use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
 use crate::ui::watch_slot::{self, WatchSlot};
@@ -98,15 +100,6 @@ impl CaretGeometry {
         indent: folder_peek::LIST_INDENT,
         open_margin: 0.0,
     };
-}
-
-/// Dragged by a List card grip.
-pub struct CardGripDrag;
-
-impl Render for CardGripDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
 }
 
 impl PanePeek {
@@ -483,6 +476,24 @@ impl PaneView {
             .collect();
     }
 
+    /// Gives `el`, a control inside a row, the press the row then never
+    /// sees: it focuses the pane and `act`s.
+    pub(super) fn own_press<E: InteractiveElement>(
+        el: E,
+        cx: &mut Context<Self>,
+        act: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> E {
+        el.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.focus.focus(window, cx);
+                cx.emit(PaneEvent::Activated);
+                act(this, cx);
+            }),
+        )
+    }
+
     /// The caret (`.peek-caret`): a pointer affordance that toggles only its
     /// branch, keeps the selection and is never a tab stop.
     pub(super) fn caret(
@@ -500,7 +511,7 @@ impl PaneView {
             if expanded { "Collapse" } else { "Expand" },
             crate::domain::paths::basename(path)
         );
-        div()
+        let el = div()
             .id(SharedString::from(format!("caret-{path}")))
             .test_support()
             .flex_none()
@@ -521,17 +532,8 @@ impl PaneView {
                     IconName::ChevronRight
                 })
                 .with_size(tk.px(10.)),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.focus.focus(window, cx);
-                    cx.emit(PaneEvent::Activated);
-                    this.toggle_peek(&target, cx);
-                }),
-            )
-            .into_any_element()
+            );
+        Self::own_press(el, cx, move |this, cx| this.toggle_peek(&target, cx)).into_any_element()
     }
 
     /// The hover Open action of a caret-less folder row (#1316).
@@ -545,7 +547,7 @@ impl PaneView {
         let target = path.to_string();
         let hover = tk.c(|t| t.pressed);
         let label = format!("Open {}", crate::domain::paths::basename(path));
-        div()
+        let el = div()
             .id(SharedString::from(format!("peek-open-{path}")))
             .test_support()
             .flex_none()
@@ -567,17 +569,8 @@ impl PaneView {
                     .flex_none()
                     .size(tk.px(14.))
                     .text_color(tk.c(|t| t.text_secondary)),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.focus.focus(window, cx);
-                    cx.emit(PaneEvent::Activated);
-                    this.navigate(&target, cx);
-                }),
-            )
-            .into_any_element()
+            );
+        Self::own_press(el, cx, move |this, cx| this.navigate(&target, cx)).into_any_element()
     }
 
     /// Guide lines (`PeekGuides.svelte`): one 1.5px line per open group the
@@ -616,97 +609,235 @@ impl PaneView {
             .collect()
     }
 
-    /// A Loading / Empty / Error row inside a peek: never selectable.
-    pub(super) fn state_row(
+    /// A peek's row that is no entry: a status or a lineage group. `at` is
+    /// its view row in Details; without one it is a row of the List.
+    /// `None` for an entry.
+    pub(super) fn peek_note<I>(
         &self,
-        row: usize,
+        note: &PeekRow<I>,
+        at: Option<usize>,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        match note {
+            PeekRow::Entry { .. } => None,
+            PeekRow::State {
+                parent,
+                depth,
+                message,
+            } => Some(self.state_row(at, parent, *depth, message, tk, cx)),
+            PeekRow::LineageGroup {
+                key,
+                depth,
+                expanded,
+                label,
+                count,
+                ..
+            } => {
+                let text = format!("{label} ({count})");
+                Some(self.lineage_group_row(at, key, *depth, *expanded, text, tk, cx))
+            }
+        }
+    }
+
+    /// The box [`Self::peek_note`]'s rows share, its text `pad` in at depth
+    /// 0: Details' pitched row with its guides, or List's entry box.
+    fn note_box(
+        &self,
+        id: String,
+        at: Option<usize>,
+        pad: f32,
+        depth: usize,
+        tk: &Tokens,
+        cx: &App,
+    ) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
+        let metrics = self.state.row_metrics;
+        let geometry = match at {
+            Some(_) => CaretGeometry::DETAILS,
+            None => CaretGeometry::LIST,
+        };
+        let el = div()
+            .id(SharedString::from(id))
+            .test_support()
+            .w_full()
+            .flex()
+            .items_center()
+            .pl(tk.px(pad + depth as f32 * geometry.indent))
+            .text_size(tk.text_px(13.));
+        match at {
+            Some(row) => el.relative().h_full().children(self.guides(
+                row,
+                if self.carets_shown(cx) { 30.0 } else { 26.0 },
+                geometry.indent,
+                metrics.details_row,
+                tk,
+            )),
+            None => el
+                .h(tk.px(metrics.list_entry))
+                .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
+                .overflow_hidden(),
+        }
+    }
+
+    /// A Loading / Empty / Error row inside a peek: never selectable.
+    fn state_row(
+        &self,
+        at: Option<usize>,
         parent: &str,
         depth: usize,
         message: &str,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let carets = self.carets_shown(cx);
-        // `.peek-state`: padding (carets ? 41 : 29) + depth × 22.
-        let pad = (if carets { 41.0 } else { 29.0 }) + depth as f32 * folder_peek::DETAILS_INDENT;
-        let target = parent.to_string();
+        // `.peek-state` and `.list-peek-state`.
+        let pad = match (at, self.carets_shown(cx)) {
+            (Some(_), true) => 41.0,
+            (Some(_), false) => 29.0,
+            (None, true) => 27.0,
+            (None, false) => 11.0,
+        };
         let message = message.to_string();
-        // `DetailsView.svelte`: the message is a status, never a tree item.
-        let row = div()
-            .id(SharedString::from(format!("peek-state-{parent}")))
-            .test_support()
-            .role(Role::Status)
+        let row = self
+            .note_box(format!("peek-state-{parent}"), at, pad, depth, tk, cx)
             .aria_label(message.clone())
-            .relative()
-            .w_full()
-            .h_full()
-            .flex()
-            .items_center()
-            .pl(tk.px(pad))
-            .text_size(tk.text_px(13.))
             .text_color(tk.c(|t| t.text_tertiary))
-            .children(self.guides(
-                row,
-                if carets { 30.0 } else { 26.0 },
-                folder_peek::DETAILS_INDENT,
-                self.state.row_metrics.details_row,
-                tk,
-            ))
-            .child(message.clone().test_text(message))
-            .when(true, |d| self.claim_press(d, cx))
-            .when(true, |d| self.drop_into(d, target, cx));
-        crate::ui::a11y_probe::probe(row).into_any_element()
+            .child(message.clone().test_text(message));
+        let row = match at {
+            // `DetailsView.svelte`: the message is a status, never a tree
+            // item.
+            Some(_) => row.role(Role::Status),
+            // `ListPeekState.svelte`: a never-selected tree item one level
+            // below its folder.
+            None => row
+                .role(Role::TreeItem)
+                .aria_level(depth + 1)
+                .aria_selected(false),
+        };
+        let row = self.claim_press(row, cx);
+        probe(self.drop_into(row, parent.to_string(), cx)).into_any_element()
     }
 
-    /// A multi-parent lineage group row ("with B", #1431) inside Details view.
+    /// A multi-parent lineage group row ("with B", #1431).
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn lineage_group_row(
+    fn lineage_group_row(
         &self,
-        row: usize,
+        at: Option<usize>,
         key: &str,
         depth: usize,
         expanded: bool,
-        label: &str,
-        count: usize,
+        text: String,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let carets = self.carets_shown(cx);
-        let pad = 21.0 + depth as f32 * folder_peek::DETAILS_INDENT;
+        let (id, pad, caret) = match at {
+            Some(_) => ("details-lineage-group", 21.0, CaretGeometry::DETAILS),
+            None => ("lineage-group", 11.0, CaretGeometry::LIST),
+        };
         let toggle_key = key.to_string();
-        let text = format!("{label} ({count})");
-        let row = div()
-            .id(SharedString::from(format!("details-lineage-group-{key}")))
-            .test_support()
+        let row = self
+            .note_box(format!("{id}-{key}"), at, pad, depth, tk, cx)
             .role(Role::TreeItem)
             .aria_label(text.clone())
             .aria_level(depth + 1)
             .aria_expanded(expanded)
             .aria_selected(false)
-            .relative()
-            .w_full()
-            .h_full()
-            .flex()
-            .items_center()
             .gap(tk.px(4.0))
-            .pl(tk.px(pad))
             .cursor_pointer()
-            .text_size(tk.text_px(13.))
             .text_color(tk.c(|t| t.text_secondary))
-            .children(self.guides(
-                row,
-                if carets { 30.0 } else { 26.0 },
-                folder_peek::DETAILS_INDENT,
-                self.state.row_metrics.details_row,
-                tk,
-            ))
-            .child(self.caret(key, expanded, CaretGeometry::DETAILS, tk, cx))
+            .child(self.caret(key, expanded, caret, tk, cx))
             .child(text.clone().test_text(text))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.toggle_lineage_group(&toggle_key, cx);
             }));
-        crate::ui::a11y_probe::probe(row).into_any_element()
+        probe(row).into_any_element()
     }
+
+    /// The resize grip of `path`'s List card or Tiles panel: a 52x14 handle
+    /// round its `pill`, a Tab stop at `value` within `bounds` that takes the
+    /// separator keys. The view places it and gives it its drag.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn resize_grip(
+        &self,
+        id: &str,
+        path: &str,
+        value: f64,
+        bounds: (f64, f64),
+        pill: impl IntoElement,
+        on_key: impl Fn(&mut Self, GripKey, &mut Context<Self>) + 'static,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
+        div()
+            .id(SharedString::from(format!("{id}-{path}")))
+            .test_support()
+            .track_focus(&self.peek.grip_focus(path, cx))
+            .role(Role::Splitter)
+            .aria_label(format!("Resize {}", crate::domain::paths::basename(path)))
+            .aria_orientation(Orientation::Horizontal)
+            .aria_numeric_value(value)
+            .aria_min_numeric_value(bounds.0)
+            .aria_max_numeric_value(bounds.1)
+            .absolute()
+            .w(tk.px(52.))
+            .h(tk.px(14.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor(CursorStyle::ResizeUpDown)
+            .child(pill)
+            // Never a row press, a marquee or a file drag, and focus stays
+            // where it was.
+            .on_mouse_down(MouseButton::Left, |_, w, cx| {
+                w.prevent_default();
+                cx.stop_propagation()
+            })
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                let m = &e.keystroke.modifiers;
+                if m.control || m.alt || m.shift || m.platform {
+                    return;
+                }
+                if let Some(key) = GripKey::from_key(&e.keystroke.key) {
+                    cx.stop_propagation();
+                    on_key(this, key, cx);
+                }
+            }))
+    }
+}
+
+/// The mask of a List card or Tiles panel (`id`) `height` tall, its
+/// `content` scrolled to `top`: an edge with content scrolled past it fades
+/// out. GPUI has no alpha mask, so the opaque `surface` fades in over the
+/// content instead.
+pub(super) fn scroll_fades(
+    id: &str,
+    path: &str,
+    (content, height, top): (f32, f32, f32),
+    surface: Hsla,
+    tk: &Tokens,
+) -> Vec<AnyElement> {
+    let (above, below) = list_flow::scroll_fades(content, height, top);
+    [("top", above), ("bottom", below)]
+        .into_iter()
+        .filter(|(_, fades)| *fades)
+        .map(|(edge, _)| {
+            let bottom = edge == "bottom";
+            div()
+                .id(SharedString::from(format!("{id}-{edge}-{path}")))
+                .absolute()
+                .left_0()
+                .right_0()
+                .h(tk.px(list_flow::CARD_FADE))
+                .when(bottom, |d| d.bottom_0())
+                .when(!bottom, |d| d.top_0())
+                .bg(linear_gradient(
+                    if bottom { 180. } else { 0. },
+                    linear_color_stop(surface.opacity(0.), 0.),
+                    linear_color_stop(surface, 1.),
+                ))
+                .test_support()
+                .into_any_element()
+        })
+        .collect()
 }
 
 use gpui_kit::base::TestTextExt as _;

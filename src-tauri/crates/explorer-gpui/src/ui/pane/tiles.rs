@@ -9,10 +9,11 @@ use std::collections::HashMap;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::peek::scroll_fades;
 use super::spring::Zone;
 use super::{entry_icon, git_chip, link_badge, name_color, InlineEdit, PaneView, RowTexts};
 use crate::domain::folder_peek::{self, PeekRow};
-use crate::domain::list_flow::GripKey;
+use crate::domain::list_flow;
 use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::selection::SelectionChange;
 use crate::domain::thumbnails;
@@ -70,6 +71,27 @@ pub(super) struct Grid {
     /// Whether the rows overflow the list, so the scrollbar's gutter
     /// comes out of them (`overflow: auto`).
     pub overflows: bool,
+}
+
+impl Grid {
+    /// Row `r`'s cells, equal shares of it: `draw` fills each from its
+    /// column and entry (`None` for the create row's), and a short last row
+    /// keeps the same tracks.
+    pub fn cells(
+        self,
+        r: usize,
+        mut draw: impl FnMut(usize, Option<usize>) -> Option<AnyElement>,
+    ) -> Vec<Div> {
+        (0..self.columns)
+            .map(|column| {
+                let at = r * self.columns + column;
+                let item = (at < self.count)
+                    .then(|| draw(column, at.checked_sub(self.creating)))
+                    .flatten();
+                div().flex_1().min_w_0().children(item)
+            })
+            .collect()
+    }
 }
 
 impl PaneView {
@@ -248,7 +270,7 @@ impl PaneView {
         };
         let view = self.design_viewport().1;
         let zoom = self.zoom.max(0.01);
-        let current = -(self.peek.tiles_scroll.offset().y.to_f64() as f32) / zoom;
+        let current = self.tiles_scroll_top(false);
         let (y0, y1) = (y0 + GRID_TOP, y1 + GRID_TOP);
         let target = if y0 < current {
             y0 - GRID_TOP
@@ -604,45 +626,37 @@ impl PaneView {
             (true, Some(BandSide::Above)) => IconName::ChevronUp,
             (true, _) => IconName::ChevronDown,
         };
+        let el = div()
+            .id(SharedString::from(format!("caret-{path}")))
+            .test_support()
+            .absolute()
+            // `left: calc(50% + icon / 2 - 14px)`: the icon's corner
+            // in a tile of any width.
+            .left(relative(0.5))
+            .ml(tk.px(self.state.tile_layout.icon() / 2.0 - 14.0))
+            .top(tk.px(self.state.tile_layout.pad_top + self.state.tile_layout.icon() - 14.0))
+            .size(tk.px(20.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border_1()
+            .border_color(if open {
+                accent
+            } else {
+                tk.c(|t| t.control_stroke)
+            })
+            .bg(tk.c(|t| t.background))
+            .text_color(if open {
+                accent
+            } else {
+                tk.c(|t| t.text_secondary)
+            })
+            .cursor_pointer()
+            .hover(move |s| s.border_color(accent))
+            .child(Icon::new(icon).with_size(tk.px(11.)));
         Some(
-            div()
-                .id(SharedString::from(format!("caret-{path}")))
-                .test_support()
-                .absolute()
-                // `left: calc(50% + icon / 2 - 14px)`: the icon's corner
-                // in a tile of any width.
-                .left(relative(0.5))
-                .ml(tk.px(self.state.tile_layout.icon() / 2.0 - 14.0))
-                .top(tk.px(self.state.tile_layout.pad_top + self.state.tile_layout.icon() - 14.0))
-                .size(tk.px(20.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .border_1()
-                .border_color(if open {
-                    accent
-                } else {
-                    tk.c(|t| t.control_stroke)
-                })
-                .bg(tk.c(|t| t.background))
-                .text_color(if open {
-                    accent
-                } else {
-                    tk.c(|t| t.text_secondary)
-                })
-                .cursor_pointer()
-                .hover(move |s| s.border_color(accent))
-                .child(Icon::new(icon).with_size(tk.px(11.)))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.focus.focus(window, cx);
-                        cx.emit(super::PaneEvent::Activated);
-                        this.toggle_peek(&target, cx);
-                    }),
-                )
+            Self::own_press(el, cx, move |this, cx| this.toggle_peek(&target, cx))
                 .into_any_element(),
         )
     }
@@ -668,24 +682,16 @@ impl PaneView {
             self.anchor_tiles(&self.flat_tile_model(), true);
         }
         self.tile_anchor.forget_layout();
-        let Grid {
-            columns,
-            creating,
-            count,
-            rows,
-            overflows,
-        } = self.tile_grid();
-        let tile_width = self.classic_tile_width(overflows);
+        let grid = self.tile_grid();
+        let tile_width = self.classic_tile_width(grid.overflows);
         let list = uniform_list(
             "tile-rows",
-            rows,
+            grid.rows,
             cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                 let tk = Tokens::in_window(window, cx);
                 let now = AppState::now_ms();
                 range
                     .map(|r| {
-                        let start = r * columns;
-                        let end = (start + columns).min(count);
                         // Rows `rowHeight` apart (`itemHeight=
                         // {layout.rowHeight}`), each on its own snapped
                         // edges (`item_pitch`, `row_edges`): a rounded
@@ -698,20 +704,10 @@ impl PaneView {
                             .flex()
                             .gap(tk.px(this.state.tile_layout.gap))
                             .px(tk.px(GRID_X))
-                            // `repeat(columns, minmax(0, 1fr))`: tracks
-                            // share the row, and a short last row keeps
-                            // the same tracks.
-                            .children((start..start + columns).map(|at| {
-                                let cell = div().flex_1().min_w_0();
-                                let tile = match at.checked_sub(creating) {
-                                    _ if at >= end => None,
-                                    Some(pos) => this.tile(pos, now, tile_width, &tk, cx),
-                                    None => Some(this.render_tile_create(&tk, cx)),
-                                };
-                                match tile {
-                                    Some(tile) => cell.child(tile),
-                                    None => cell,
-                                }
+                            // `repeat(columns, minmax(0, 1fr))`.
+                            .children(grid.cells(r, |_, pos| match pos {
+                                Some(pos) => this.tile(pos, now, tile_width, &tk, cx),
+                                None => Some(this.render_tile_create(&tk, cx)),
                             }))
                             .into_any_element()
                     })
@@ -724,7 +720,7 @@ impl PaneView {
         )
         .track_scroll(&self.rows_scroll)
         .size_full()
-        .when(overflows, |l| l.pr(tk.px(tk.t.scrollbar().gutter)));
+        .when(grid.overflows, |l| l.pr(tk.px(tk.t.scrollbar().gutter)));
         crate::ui::scrollbar::with_vertical(
             div()
                 .size_full()
@@ -904,33 +900,15 @@ impl PaneView {
                         .child(m.clone().test_text(m)),
                 )
             });
-        // `TilePanel.svelte`'s mask: an edge with tiles scrolled past it
-        // fades out. GPUI has no alpha mask, so the panel's surface fades
-        // in over the tiles instead (as the List card does).
-        let (fade_top, fade_bottom) = tile_panels::panel_fades(spec.content_height, b.height, top);
         // The panel's surface is `pressed` over the pane (its outline's
         // fill).
-        let surface = tk.c(|t| t.pressed.over(t.background));
-        let fade = |edge: &str, bottom: bool| {
-            div()
-                .id(SharedString::from(format!("tile-panel-fade-{edge}-{path}")))
-                .absolute()
-                .left_0()
-                .right_0()
-                .h(tk.px(crate::domain::list_flow::CARD_FADE))
-                .when(bottom, |d| d.bottom_0())
-                .when(!bottom, |d| d.top_0())
-                .bg(linear_gradient(
-                    if bottom { 180. } else { 0. },
-                    linear_color_stop(surface.opacity(0.), 0.),
-                    linear_color_stop(surface, 1.),
-                ))
-                .test_support()
-        };
-        let fades = [
-            fade_top.then(|| fade("top", false)),
-            fade_bottom.then(|| fade("bottom", true)),
-        ];
+        let fades = scroll_fades(
+            "tile-panel-fade",
+            path,
+            (spec.content_height, b.height, top),
+            tk.c(|t| t.pressed.over(t.background)),
+            tk,
+        );
         let target = path.to_string();
         let scroll_path = path.to_string();
         let panel = div()
@@ -952,13 +930,7 @@ impl PaneView {
                 let dy = -f32::from(e.delta.pixel_delta(w.line_height()).y) / scale;
                 let current = this.panel_top(&scroll_path).clamp(0.0, max);
                 // Scrolls inside until its end, then the grid scrolls.
-                let consumes = dy != 0.0
-                    && if dy < 0.0 {
-                        current > 0.5
-                    } else {
-                        max - current > 0.5
-                    };
-                if consumes {
+                if list_flow::card_wheel_consumes(0.0, dy, false, current, max) {
                     this.peek
                         .panel_scroll
                         .insert(scroll_path.clone(), (current + dy).clamp(0.0, max));
@@ -968,7 +940,7 @@ impl PaneView {
             }))
             .children(message)
             .children(tiles)
-            .children(fades.into_iter().flatten());
+            .children(fades);
         // A press in the panel between tiles is not the grid's background.
         let panel = self.claim_press(panel, cx);
         out.push(self.drop_into(panel, target, cx).into_any_element());
@@ -1033,96 +1005,78 @@ impl PaneView {
             path: path.to_string(),
         };
         let own = path.to_string();
-        let focus = self.peek.grip_focus(path, cx);
         let key_members = members.clone();
         let key_own = own.clone();
         let row_height = model.row_height;
+        let pill = div()
+            .id(SharedString::from(format!("tile-panel-grip-pill-{path}")))
+            .test_support()
+            .w(tk.px(38.))
+            .h(tk.px(4.))
+            .rounded(tk.px(2.))
+            .bg(tk.c(|t| t.text_tertiary.mix_transparent(35.0)))
+            .group_hover("tile-grip", |s| {
+                s.bg(tk.c(|t| t.text_tertiary.mix_transparent(70.0)))
+            });
+        // PS-39a, `gripKeyHeight`: an arrow moves the far edge one tile row.
+        let on_key = move |this: &mut Self, key, cx: &mut Context<Self>| {
+            let height = range.after_key(key, row_height, bounds);
+            if (height - range.height).abs() >= 0.5 {
+                this.set_band_height(&key_own, &key_members, height, cx);
+            }
+        };
         Some(
-            div()
-                .id(SharedString::from(format!("tile-panel-grip-{path}")))
-                .test_support()
-                .track_focus(&focus)
-                .role(Role::Splitter)
-                .aria_label(format!("Resize {}", crate::domain::paths::basename(path)))
-                .aria_orientation(Orientation::Horizontal)
-                .aria_numeric_value(range.height.round() as f64)
-                .aria_min_numeric_value(bounds.0 as f64)
-                .aria_max_numeric_value(bounds.1.min(range.content) as f64)
-                .absolute()
-                .left(tk.px(GRID_X + b.x0 + b.width / 2.0 - 26.0))
-                .top(tk.px(edge - 7.0))
-                .w(tk.px(52.))
-                .h(tk.px(14.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor(CursorStyle::ResizeUpDown)
-                .group("tile-grip")
-                .child(
-                    div()
-                        .id(SharedString::from(format!("tile-panel-grip-pill-{path}")))
-                        .test_support()
-                        .w(tk.px(38.))
-                        .h(tk.px(4.))
-                        .rounded(tk.px(2.))
-                        .bg(tk.c(|t| t.text_tertiary.mix_transparent(35.0)))
-                        .group_hover("tile-grip", |s| {
-                            s.bg(tk.c(|t| t.text_tertiary.mix_transparent(70.0)))
-                        }),
-                )
-                // Never a tile press, a marquee or a file drag, and focus
-                // stays where it was.
-                .on_mouse_down(MouseButton::Left, |_, w, cx| {
-                    w.prevent_default();
-                    cx.stop_propagation()
-                })
-                // Separator keys (PS-39a, `gripKeyHeight`): an arrow moves
-                // the far edge one tile row, Home/End the bounds.
-                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
-                    let m = &e.keystroke.modifiers;
-                    if m.control || m.alt || m.shift || m.platform {
+            self.resize_grip(
+                "tile-panel-grip",
+                path,
+                range.height.round() as f64,
+                (bounds.0 as f64, bounds.1.min(range.content) as f64),
+                pill,
+                on_key,
+                tk,
+                cx,
+            )
+            .left(tk.px(GRID_X + b.x0 + b.width / 2.0 - 26.0))
+            .top(tk.px(edge - 7.0))
+            .group("tile-grip")
+            .on_drag(payload, |_, _, _, cx| cx.new(|_| super::EmptyDrag))
+            .on_drag_move::<TileGrip>(cx.listener(
+                move |this, e: &DragMoveEvent<TileGrip>, _, cx| {
+                    if e.drag(cx).path != own {
                         return;
                     }
-                    let Some(key) = GripKey::from_key(&e.keystroke.key) else {
-                        return;
-                    };
-                    cx.stop_propagation();
-                    let height = range.after_key(key, row_height, bounds);
-                    if (height - range.height).abs() >= 0.5 {
-                        // The band's row stays in place, at once.
-                        this.tile_anchor.hold = Some(key_own.clone());
-                        for m in &key_members {
-                            this.state.peek.tile_heights.insert(m.clone(), height);
-                        }
-                        cx.notify();
+                    let scale = Tokens::get(cx).scale.max(0.01);
+                    // The grip sits on this frame's edge: the pointer's
+                    // distance from its centre is how far the edge moves
+                    // from this frame's height.
+                    let dy = f32::from(e.event.position.y - e.bounds.center().y) / scale;
+                    let height = range.drag(dy, bounds);
+                    let changed = members
+                        .iter()
+                        .any(|m| this.state.peek.tile_heights.get(m).copied() != Some(height));
+                    if changed && (height - range.height).abs() >= 0.5 {
+                        this.set_band_height(&own, &members, height, cx);
                     }
-                }))
-                .on_drag(payload, |_, _, _, cx| cx.new(|_| super::EmptyDrag))
-                .on_drag_move::<TileGrip>(cx.listener(
-                    move |this, e: &DragMoveEvent<TileGrip>, _, cx| {
-                        if e.drag(cx).path != own {
-                            return;
-                        }
-                        let scale = Tokens::get(cx).scale.max(0.01);
-                        // The grip sits on this frame's edge: the pointer's
-                        // distance from its centre is how far the edge moves
-                        // from this frame's height.
-                        let dy = f32::from(e.event.position.y - e.bounds.center().y) / scale;
-                        let height = range.drag(dy, bounds);
-                        let changed = members
-                            .iter()
-                            .any(|m| this.state.peek.tile_heights.get(m).copied() != Some(height));
-                        if changed && (height - range.height).abs() >= 0.5 {
-                            this.tile_anchor.hold = Some(own.clone());
-                            for m in &members {
-                                this.state.peek.tile_heights.insert(m.clone(), height);
-                            }
-                            cx.notify();
-                        }
-                    },
-                ))
-                .into_any_element(),
+                },
+            ))
+            .into_any_element(),
         )
+    }
+
+    /// The preferred height of every panel of a band (`members`); the row of
+    /// `path`, whose grip set it, stays in place.
+    fn set_band_height(
+        &mut self,
+        path: &str,
+        members: &[String],
+        height: f32,
+        cx: &mut Context<Self>,
+    ) {
+        self.tile_anchor.hold = Some(path.to_string());
+        for m in members {
+            self.state.peek.tile_heights.insert(m.clone(), height);
+        }
+        cx.notify();
     }
 
     /// `.tile-panel-label`: a stacked panel names its folder, with Close.
@@ -1323,8 +1277,6 @@ use gpui_kit::component::Sizable as _;
 /// highlight and label) and fades into the hairline (along the ribbon, and
 /// down the panel). Quiet at 78% unless emphasized. Decorative: it takes
 /// no input. The wrapper spans the contour, for tests.
-/// Mid-motion it fades with its panel (`fade`); a closing panel's outline
-/// (not `live`) has an id of its own.
 fn outline_element(o: &PanelOutline, group_top: f32, hot: bool, tk: &Tokens) -> AnyElement {
     let outline = o.outline.clone();
     let (x0, top, bottom) = (outline.x0, outline.top, outline.bottom);

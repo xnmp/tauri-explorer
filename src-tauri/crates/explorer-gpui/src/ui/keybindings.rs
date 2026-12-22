@@ -28,6 +28,7 @@ use crate::ui::settings::{
     backdrop, close_button, dialog_title, error_banner, DialogEvent, RADIUS_SM,
 };
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 
 /// A recorded chord that collides with other bindings, awaiting Override.
 #[derive(Debug, Clone)]
@@ -496,6 +497,7 @@ impl KeybindingsView {
                 out.push(
                     div()
                         .id(SharedString::from(format!("kb-reset-{key}")))
+                        .gtk_tooltip("Reset to default")
                         .test_support()
                         .size(tk.px(24.))
                         .flex()
@@ -890,10 +892,12 @@ impl Render for KeybindingsView {
                                 )
                                 .child(
                                     action_button("kb-export", "Export", &tk)
+                                        .gtk_tooltip("Export keybindings to file")
                                         .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
                                 )
                                 .child(
-                                    action_button("kb-import", "Import", &tk).on_click(
+                                    action_button("kb-import", "Import", &tk)
+                                        .gtk_tooltip("Import keybindings from file").on_click(
                                         cx.listener(|this, _, _, cx| this.pick_import(cx)),
                                     ),
                                 )

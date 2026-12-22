@@ -29,34 +29,26 @@ same string, merging their badges, selection and history.
 - Decoding requires `encode(decode(wire)) == wire`; anything else is
   `InvalidPath("non-canonical path encoding")`. Encoding is therefore a
   bijection between native byte strings and canonical wire strings.
-- Windows (phase 1): encode escapes genuine reserved characters; ill-formed
-  UTF-16 stays lossy (listed as U+FFFD, so the look-alike hazard remains
-  there until phase 2 encodes WTF-8 bytes). Decode accepts escapes only when
-  they spell valid UTF-8.
+- Windows names go through their WTF-8 bytes (`OsStr::as_encoded_bytes`): an
+  unpaired surrogate escapes its three bytes and decodes back to the same
+  UTF-16. A surrogate pair spelled as two halves is refused.
 
 **Invariants.**
 
 - I1 — every IPC and backend `String` that names a file is a canonical wire
   path (display labels, such as a conflict prompt's `fileName`, are text).
 - I2 — `wire_path` is the only module that converts between text and
-  `OsStr`/`Path`. The ratchet is mechanical only for the lossy direction:
-  `clippy.toml` disallows `Path::to_string_lossy` and `OsStr::to_string_lossy`;
-  unmigrated modules carry
-  `#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed`, and
-  `jsc_workaround.rs` / `webkit_renderer.rs` keep a permanent allow (they read
-  environment values and device names, never file names). `display()` and
-  `to_str()` stay allowed for messages and UTF-8-only checks, and the
-  text-to-path direction (`Path::new(&wire)`) is enforced by review: a wire
-  string reaches the filesystem only through `wire_path::decode`.
-- I3 — every mutating command decodes its paths before any side effect, or —
-  where a surface can only carry text in phase 1 — takes
-  `wire_path::native_text`, which decodes and refuses only names whose native
-  bytes are not UTF-8 ("This action does not support names with invalid text
-  encoding yet"). Callers use the returned text, never the wire string. The
-  literal git index-path validator (`literal_repo_path`, stage/unstage/
-  discard/gitignore) still refuses every escape, including genuine
-  U+EF80–U+EFFF names (`refuse_escaped`; #1638). Order: decode, structural
-  validation on the native value, then admission.
+  `OsStr`/`Path`. The ratchet is mechanical for the lossy direction:
+  `clippy.toml` disallows `Path::to_string_lossy` and `OsStr::to_string_lossy`.
+  The allows left are permanent and say why (environment values, device names,
+  diagnostics text: never a path that is opened again). The text-to-path
+  direction (`Path::new(&wire)`) is enforced by review: a wire string reaches
+  the filesystem only through `wire_path::decode`.
+- I3 — every mutating command decodes its paths before any side effect. Where
+  the consumer takes text and opens it itself (a wallpaper setter's argument,
+  a plugin's JSON), `wire_path::native_text` or `text_path` refuses a name
+  that is not text and callers use the returned text, never the wire string.
+  Order: decode, structural validation on the native value, then admission.
 
 **Frontend.** `entry.name`/`entry.path` stay identities; `entry.path` is
 `parent + "/" + name` exactly as before, and the binary listing format is
@@ -75,18 +67,17 @@ escaped paths and read through the backend.
 
 - Names that were unreachable become exact for listing, watching, rename,
   create, delete, copy/move, history, open, search, clipboard URIs, native
-  drag and git status (phase 1, verified on Linux).
-- Surfaces that cannot yet carry native bytes refuse escaped paths instead of
-  guessing; #1638 lists them and the remaining lossy surfaces.
+  drag and git status (#1592), and for archives, saved copies, image crops,
+  plugin outputs, portal answers, app directories and git's index paths
+  (#1638). Verified on Linux; the Windows encoding by its unit tests.
+- Surfaces that hand a path to another program as text refuse the rest.
 - Text that legitimately contains U+EF80–U+EFFF still works: it is escaped as
-  its own UTF-8 bytes and decodes back to the same name (except for literal
-  git index paths, above). Paths persisted before #1592 that contain such a
+  its own UTF-8 bytes and decodes back to the same name. Paths persisted before #1592 that contain such a
   character (bookmarks, history) are now non-canonical and are refused rather
   than reinterpreted; no migration is provided.
-- Editing part of a name whose bytes are not text (for example only its
-  extension) sends the display text, so the invalid bytes become U+FFFD in
-  the new name. Mapping an edit back onto the untouched escape runs is phase 2
-  (#1638).
+- The native shell maps an edited name back onto its own bytes: the ends an
+  edit left alone keep them (`domain::wire::edited_name`). The WebView shell
+  still sends display text, so there the bytes become U+FFFD.
 - Launch paths come from `args_os` and are encoded once; the Linux
   single-instance hand-off still receives lossy arguments from its plugin.
 - Tests share `tests/fixtures/wire-path.json` between the Rust encoder and the

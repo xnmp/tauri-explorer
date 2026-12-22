@@ -5,6 +5,8 @@
 //! the dialog and the status-bar notice show, and orders the snapshots
 //! that arrive.
 
+use explorer_platform::files::recovery::model::RecoveryStorage;
+
 use crate::model::mutations::{RecoveryChoice, RecoveryItem, RecoverySnapshot};
 
 /// A destructive choice's confirmation (`recoveryConfirmation`).
@@ -57,6 +59,11 @@ impl Recovery {
 
     pub fn items(&self) -> &[RecoveryItem] {
         self.snapshot.as_ref().map_or(&[], |s| s.items.as_slice())
+    }
+
+    /// The retained files' storage, once a list landed.
+    pub fn storage(&self) -> Option<StorageSummary> {
+        self.snapshot.as_ref().map(|s| summarize(&s.storage))
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -149,6 +156,79 @@ impl Recovery {
     }
 }
 
+/// How much of the retained file budget is in use (`RecoveryStorageSummary`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StorageSummary {
+    /// "1.5 GB of 10 GB · 3 of 1000 records".
+    pub usage: String,
+    /// 0 to 100, of the fuller of the two budgets; 0 when neither is known.
+    pub percent: f32,
+    pub at_capacity: bool,
+    /// Why less may be reclaimable than it looks.
+    pub notes: Vec<String>,
+}
+
+/// `summarizeRecoveryStorage`.
+pub fn summarize(storage: &RecoveryStorage) -> StorageSummary {
+    let share = |used: f64, budget: f64| {
+        if budget > 0. {
+            used / budget * 100.
+        } else {
+            0.
+        }
+    };
+    let percent = share(storage.used_bytes as f64, storage.budget_bytes as f64)
+        .max(share(storage.records as f64, storage.record_budget as f64))
+        .min(100.);
+    let count = |n: usize, one: &str, many: &str, rest: &str| {
+        (n > 0).then(|| format!("{n} {} {rest}", if n == 1 { one } else { many }))
+    };
+    let notes = [
+        count(
+            storage.unavailable,
+            "record is",
+            "records are",
+            "on an unavailable location and cannot be discarded",
+        ),
+        count(
+            storage.unmeasured,
+            "record has",
+            "records have",
+            "not been measured yet",
+        ),
+        storage.at_capacity.then(|| {
+            "New overwrites will not retain a recoverable copy until space is freed".to_string()
+        }),
+    ];
+    StorageSummary {
+        usage: format!(
+            "{} of {} \u{b7} {} of {} records",
+            format_bytes(Some(storage.used_bytes)),
+            format_bytes(Some(storage.budget_bytes)),
+            storage.records,
+            storage.record_budget
+        ),
+        percent: percent as f32,
+        at_capacity: storage.at_capacity,
+        notes: notes.into_iter().flatten().collect(),
+    }
+}
+
+/// `formatRecoveryBytes`: at most one decimal, "unknown" when not measured
+/// (never zero, ADR 0023).
+pub fn format_bytes(bytes: Option<u64>) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let Some(bytes) = bytes else {
+        return "unknown".into();
+    };
+    let (mut scaled, mut unit) = (bytes as f64, 0);
+    while scaled >= 1024. && unit < UNITS.len() - 1 {
+        scaled /= 1024.;
+        unit += 1;
+    }
+    format!("{} {}", (scaled * 10.).round() / 10., UNITS[unit])
+}
+
 /// Every retained artifact folder of `item` (`retainedFolders`).
 pub fn retained_folders(item: &RecoveryItem) -> Vec<String> {
     let mut folders = item.retained_paths.clone();
@@ -223,6 +303,46 @@ mod tests {
             storage: Default::default(),
             error: None,
         }
+    }
+
+    #[test]
+    fn sizes_have_one_decimal_and_an_unmeasured_one_is_never_zero() {
+        assert_eq!(format_bytes(None), "unknown");
+        assert_eq!(format_bytes(Some(0)), "0 B");
+        assert_eq!(format_bytes(Some(1023)), "1023 B");
+        assert_eq!(format_bytes(Some(1536)), "1.5 KB");
+        assert_eq!(format_bytes(Some(2 << 30)), "2 GB");
+        assert_eq!(format_bytes(Some(u64::MAX)), "16777216 TB");
+    }
+
+    #[test]
+    fn storage_reports_the_fuller_budget_and_explains_what_is_not_reclaimable() {
+        let empty = summarize(&RecoveryStorage::default());
+        assert_eq!(
+            (empty.percent, empty.notes.len()),
+            (0., 0),
+            "no budget known"
+        );
+        let full = summarize(&RecoveryStorage {
+            used_bytes: 1 << 20,
+            budget_bytes: 4 << 20,
+            records: 12,
+            record_budget: 10,
+            unmeasured: 2,
+            unavailable: 1,
+            at_capacity: true,
+            ..Default::default()
+        });
+        assert_eq!(full.usage, "1 MB of 4 MB \u{b7} 12 of 10 records");
+        assert_eq!(full.percent, 100., "records are the fuller budget, clamped");
+        assert_eq!(
+            full.notes,
+            [
+                "1 record is on an unavailable location and cannot be discarded",
+                "2 records have not been measured yet",
+                "New overwrites will not retain a recoverable copy until space is freed",
+            ]
+        );
     }
 
     #[test]

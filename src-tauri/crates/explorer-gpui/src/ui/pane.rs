@@ -1,7 +1,7 @@
 //! One explorer pane: loads and watches its directory off the UI thread and
 //! renders the Details, List and Tiles views over [`PaneState`].
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -92,6 +92,21 @@ enum LoadOrigin {
     /// The watcher cadence's rescan.
     Watcher,
 }
+
+/// What a load says once it lands.
+enum OnLanding {
+    /// An auto-enter descent's toast.
+    Entered(String),
+    /// F5: whether anything changed (`pane-refresh.ts`).
+    Refreshed,
+    /// "Show image" (`job-reveal.ts`): says so when the file is gone.
+    Revealed(String),
+}
+
+/// F5's toast duration (`pane-refresh.ts`).
+const REFRESHED_TOAST: Duration = Duration::from_millis(1500);
+/// `routeJobReveal`'s notice for an output that is not there.
+pub const REVEAL_MISSING: &str = "The image was moved or deleted";
 
 impl LoadOrigin {
     fn reason(self) -> &'static str {
@@ -279,7 +294,10 @@ impl Render for EmptyDrag {
 /// folder.
 #[derive(Clone, Debug)]
 pub struct EntryDrag {
-    pub paths: Vec<PathBuf>,
+    /// Filled when the drag starts ([`Self::begin`]): every drawn row holds
+    /// a payload, and gathering a large selection for each cost seconds a
+    /// frame.
+    paths: OnceCell<Vec<PathBuf>>,
     pub folder: bool,
     pub client: mutations::ClientId,
     pub source: DragSource,
@@ -295,18 +313,24 @@ pub struct DragSource {
 }
 
 impl EntryDrag {
-    pub fn new(
-        paths: Vec<PathBuf>,
-        folder: bool,
-        client: mutations::ClientId,
-        source: DragSource,
-    ) -> Self {
+    pub fn new(folder: bool, client: mutations::ClientId, source: DragSource) -> Self {
         Self {
-            paths,
+            paths: OnceCell::new(),
             folder,
             client,
             source,
         }
+    }
+
+    /// The drag starts, carrying `paths`.
+    pub(crate) fn begin(&self, paths: Vec<PathBuf>, cx: &mut App) {
+        self.paths.get_or_init(|| paths);
+        crate::ui::mutations::drag_started(self, cx);
+    }
+
+    /// What the drag carries; empty until it starts.
+    pub fn paths(&self) -> &[PathBuf] {
+        self.paths.get().map_or(&[], Vec::as_slice)
     }
 
     /// What the drag carries, as a folder drop decides by it.
@@ -336,7 +360,7 @@ pub(crate) fn folder_drop<E: InteractiveElement>(
     let dest = Rc::new(dest);
     let (bin, os) = (dest.clone(), dest.clone());
     el.on_drop(
-        move |d: &EntryDrag, w, cx| match dest(d.kind(), &d.paths, w, cx) {
+        move |d: &EntryDrag, w, cx| match dest(d.kind(), d.paths(), w, cx) {
             Some((pane, to)) => pane.update(cx, |p, cx| {
                 p.drop_entries(d, native(&to), drop_mode(w), skip_resident, w, cx)
             }),
@@ -484,9 +508,9 @@ pub struct PaneView {
     /// An auto-enter descent being read before its navigation commits
     /// (`domain::auto_enter`); any later move replaces or drops it.
     descent: Option<Task<()>>,
-    /// The toast a landed descent shows once its folder's listing lands,
-    /// by that load's ticket.
-    entered_toast: Option<(u64, String)>,
+    /// What the load with this ticket says once it lands; a later load
+    /// never says it.
+    on_landing: Option<(u64, OnLanding)>,
     /// Watcher refresh cadence for the folder it names.
     cadence: (String, Cadence),
     /// The scheduled watcher rescan.
@@ -518,8 +542,9 @@ pub struct PaneView {
     /// `clearSelection` keeps the cursor), and a row takes the keyboard
     /// back on a press or an arrow key. Shift+F10 opens at whichever has it.
     keys_on_list: bool,
-    /// The repository root of the listed folder, keyed by that folder.
-    repo_root: Option<(String, String)>,
+    /// The repository of the listed folder and its place there, keyed by
+    /// that folder.
+    repo_scope: Option<(String, crate::model::git::RepoScope)>,
     /// The Recycle Bin's items by ID, while the pane shows `trash://`.
     bin: std::sync::Arc<std::collections::HashMap<String, TrashEntry>>,
     /// The trash revision the bin last listed (`AppState::trash_revision`).
@@ -627,9 +652,16 @@ impl EditCommit {
     fn plan(self) -> Result<explorer_platform::files::entry_plan::EntryPlan, String> {
         use explorer_platform::files::entry_plan::EntryPlan;
         match self {
-            EditCommit::Rename(path, name) => EntryPlan::rename(path, name),
-            EditCommit::CreateDir(dir, name) => EntryPlan::create_directory(dir, name),
-            EditCommit::CreateFile(dir, name) => EntryPlan::create_empty_file(dir, name),
+            EditCommit::Rename(path, name) => {
+                let name = wire::edited_name(crate::domain::paths::basename(&path), &name);
+                EntryPlan::rename(path, name)
+            }
+            EditCommit::CreateDir(dir, name) => {
+                EntryPlan::create_directory(dir, wire::edited_name("", &name))
+            }
+            EditCommit::CreateFile(dir, name) => {
+                EntryPlan::create_empty_file(dir, wire::edited_name("", &name))
+            }
         }
         .map_err(|e| e.to_string())
     }
@@ -760,7 +792,7 @@ impl PaneView {
             editor_first_drawn: Default::default(),
             pending_select: Vec::new(),
             descent: None,
-            entered_toast: None,
+            on_landing: None,
             ring_row: None,
             load_task: None,
             slow_load: None,
@@ -777,7 +809,7 @@ impl PaneView {
             cursor_row: Rc::default(),
             list_bounds: Rc::default(),
             keys_on_list: false,
-            repo_root: None,
+            repo_scope: None,
             bin: Default::default(),
             bin_revision: 0,
             peek: peek::PanePeek::default(),
@@ -801,10 +833,9 @@ impl PaneView {
     /// names hidden only when the folder contains media (#2262).
     pub(crate) fn wanted_tile_layout(&self, cx: &App) -> crate::domain::thumbnails::TileLayout {
         let settings = &AppState::get(cx).settings;
-        let show_names = crate::domain::thumbnails::shows_tile_names(
-            settings.tile_names,
-            self.state.has_media_entries(),
-        );
+        let show_names = crate::domain::thumbnails::shows_tile_names(settings.tile_names, || {
+            self.state.has_media_entries()
+        });
         crate::domain::thumbnails::tile_layout_with(
             self.wanted_tile_size(cx),
             settings.compact,
@@ -843,10 +874,14 @@ impl PaneView {
 
     /// The repository containing the listed folder, once resolved for it.
     pub fn repo_root(&self) -> Option<&str> {
-        self.repo_root
+        self.repo_scope().map(|scope| scope.root.as_str())
+    }
+
+    fn repo_scope(&self) -> Option<&crate::model::git::RepoScope> {
+        self.repo_scope
             .as_ref()
             .filter(|(dir, _)| Some(dir.as_str()) == self.state.listing().map(|l| l.path_wire()))
-            .map(|(_, root)| root.as_str())
+            .map(|(_, scope)| scope)
     }
 
     pub fn focus_handle_ref(&self) -> &FocusHandle {
@@ -1017,7 +1052,7 @@ impl PaneView {
             // The tab labels a folder inside a repository by its root
             // (`repoRootCache`); each load re-resolves it, so a watcher
             // reload after `git init` or a removed `.git` updates the tab.
-            let root = crate::model::git::scope(&scan_path).map(|s| s.root);
+            let scope = crate::model::git::scope(&scan_path);
             // A navigation's request and outcome are logged (L:497); the
             // watcher's and refresh's re-reads are not navigation.
             let started = std::time::Instant::now();
@@ -1046,7 +1081,7 @@ impl PaneView {
                 Err(_) if fall_back => vanished_fallback(&scan_path),
                 _ => None,
             };
-            (listing, root, ancestor)
+            (listing, scope, ancestor)
         };
         let initial_phase = if registered.is_some() {
             "watch-ready"
@@ -1086,7 +1121,7 @@ impl PaneView {
             let Ok(disk) = this.update(cx, |_, cx| AppState::spawn_blocking(cx, disk)) else {
                 return;
             };
-            let (result, root, ancestor) = disk.await;
+            let (result, scope, ancestor) = disk.await;
             if !latency.is_zero() {
                 executor.timer(latency).await;
             }
@@ -1124,23 +1159,33 @@ impl PaneView {
                     explorer_platform::recent_actions::record("nav:parent-fallback");
                     FocusRing::apply(this.client, RowFocusRing::row_refocused, cx);
                     cx.emit(PaneEvent::Navigated(request.path.clone()));
+                    let landing = this.on_landing.take_if(|(t, _)| *t == ticket);
                     this.load(request, LoadOrigin::Navigate, cx);
+                    if let Some((_, OnLanding::Revealed(_))) = landing {
+                        cx.emit(PaneEvent::Toast(ToastKind::Info, REVEAL_MISSING.into()));
+                    }
                     return;
                 }
                 // Shown already: a reload, or drawn from the folder cache.
                 let shown =
                     this.state.listing().map(|l| l.path_wire().to_string()) == Some(path.clone());
                 let confirmed = shown && !this.state.drawn_from_cache();
+                let unchanged = match (this.state.listing(), &result) {
+                    (Some(old), Ok(new)) => shown && **old.arena() == **new,
+                    _ => false,
+                };
+                let read = result.is_ok();
                 if this.state.apply_load(ticket, result) {
                     this.loading_reveal = (None, false);
-                    if let Some((_, text)) = this.entered_toast.take_if(|(t, _)| *t == ticket) {
-                        cx.emit(PaneEvent::Toast(ToastKind::Info, text));
+                    if let Some((_, landing)) = this.on_landing.take_if(|(t, _)| *t == ticket) {
+                        this.say_landed(landing, read, unchanged, cx);
                     }
                     if origin == LoadOrigin::Watcher {
                         this.state.refresh_unwatched_peeks();
                     }
-                    this.follow_graph(root.as_deref(), cx);
-                    this.repo_root = root.map(|r| (path.clone(), r));
+                    this.follow_graph(scope.as_ref().map(|s| s.root.as_str()), cx);
+                    this.repo_scope = scope.map(|s| (path.clone(), s));
+                    this.read_git_ahead(cx);
                     this.sync_peek(cx);
                     this.resolve_pending_select();
                     this.serve_held_changes(cx);
@@ -1236,13 +1281,54 @@ impl PaneView {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.reload_folder(cx);
+    }
+
+    /// [`Self::refresh`], with the read's ticket.
+    fn reload_folder(&mut self, cx: &mut Context<Self>) -> u64 {
         // Open peeks are re-read with the folder (F5, a mutation), and a
         // peek's or column's watch still registering is asked for again with
         // the pane's (a hung mount replaced at that path, DV2-R2).
         self.state.mark_peeks_stale();
         self.peek.watches.retain(|_, slot| slot.listening());
         let request = self.state.reload();
+        let ticket = request.ticket;
         self.load(request, LoadOrigin::Reload, cx);
+        ticket
+    }
+
+    /// Says what the load `landing` waited for did: `read` when the folder
+    /// was listed, `unchanged` when that listing equals the one shown.
+    fn say_landed(&self, landing: OnLanding, read: bool, unchanged: bool, cx: &mut Context<Self>) {
+        match landing {
+            OnLanding::Entered(text) => cx.emit(PaneEvent::Toast(ToastKind::Info, text)),
+            // A failed read shows its error in the pane.
+            OnLanding::Refreshed if read => {
+                let text = if unchanged {
+                    "Already up to date"
+                } else {
+                    "Refreshed"
+                };
+                let client = self.client;
+                cx.defer(move |cx| {
+                    crate::ui::mutations::toast_for(
+                        client,
+                        ToastKind::Info,
+                        text.into(),
+                        REFRESHED_TOAST,
+                        cx,
+                    )
+                });
+            }
+            OnLanding::Refreshed => {}
+            // Listed but not drawn (hidden, filtered, in a closed group) is
+            // not gone.
+            OnLanding::Revealed(path) => {
+                if !self.state.lists(&path) {
+                    cx.emit(PaneEvent::Toast(ToastKind::Info, REVEAL_MISSING.into()));
+                }
+            }
+        }
     }
 
     /// Goes to `path`, or, with Auto-Enter Single Subfolder on, past the
@@ -1265,7 +1351,8 @@ impl PaneView {
             let descent = read.await;
             this.update(cx, |this, cx| {
                 let ticket = this.commit_navigation(&descent.path, cx);
-                this.entered_toast = auto_enter::entered_toast(&descent).map(|text| (ticket, text));
+                this.on_landing = auto_enter::entered_toast(&descent)
+                    .map(|text| (ticket, OnLanding::Entered(text)));
             })
             .ok();
         }));
@@ -1279,7 +1366,7 @@ impl PaneView {
 
     fn commit_navigation(&mut self, path: &str, cx: &mut Context<Self>) -> u64 {
         self.descent = None;
-        self.entered_toast = None;
+        self.on_landing = None;
         // The kind of navigation, never its path (#1688).
         explorer_platform::recent_actions::record("nav:navigate");
         FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
@@ -1411,7 +1498,8 @@ impl PaneView {
                 // mount, WATCH-1) follows it; mutations keep the cheap reload.
                 self.peek.watches.clear();
                 self.watch = None;
-                self.refresh(cx)
+                let ticket = self.reload_folder(cx);
+                self.on_landing = Some((ticket, OnLanding::Refreshed));
             }
             OpenSelected => self.open_selected(cx),
             SelectAll => self.state.select_all(),
@@ -1445,6 +1533,15 @@ impl PaneView {
             ViewDetails => self.set_view(ViewMode::Details, cx),
             ViewList => self.set_view(ViewMode::List, cx),
             ViewTiles => self.set_view(ViewMode::Tiles, cx),
+            SetDefaultViewMode => {
+                let view = self.state.view;
+                AppState::update_settings(cx, |s| s.set_view_mode(view));
+            }
+            ToggleLineage => self.toggle_lineage(cx),
+            SelectWithEdits => {
+                self.state.select_with_edits();
+                self.sync_peek(cx);
+            }
             SortByName => self.sort_by(SortField::Name, cx),
             SortByModified => self.sort_by(SortField::Modified, cx),
             SortBySize => self.sort_by(SortField::Size, cx),
@@ -1477,14 +1574,22 @@ impl PaneView {
             self.column_widths = Column::ALL.map(Column::default_width);
             self.plugin_widths.clear();
         }
+        // This pane's only: the default for new panes changes in Settings
+        // or by "Set Current View Mode as Default" (`setViewMode`,
+        // `explorer.svelte.ts`).
         self.state.set_view(view);
-        // A picker's view is its own (`FilePicker.svelte` sets the
-        // ephemeral explorer's view only).
-        if self.state.picking().is_none() {
-            AppState::update_settings(cx, |s| s.set_view_mode(view));
-        }
         self.sync_peek(cx);
         self.reveal_cursor();
+    }
+
+    /// `view.toggleLineage`: every lineage offered here on, unless all are
+    /// on already; then all off.
+    fn toggle_lineage(&mut self, cx: &mut Context<Self>) {
+        if self.state.toggle_all_lineage() {
+            let dir = self.state.path().to_string();
+            self.refresh_lineage(&dir, cx);
+        }
+        cx.notify();
     }
 
     /// Selects the previous/next file from `path` (fullscreen preview
@@ -1519,6 +1624,16 @@ impl PaneView {
             .iter()
             .map(|p| native(p))
             .collect()
+    }
+
+    /// What a drag of the row for `path` carries: the selection when the
+    /// row is in it, else the row alone.
+    fn dragged_paths(&self, path: &str) -> Vec<PathBuf> {
+        if self.state.selection.is_selected(path) {
+            self.selected_paths()
+        } else {
+            vec![native(path)]
+        }
     }
 
     /// A keyboard move revealed the cursor: it keeps it revealed through
@@ -1873,7 +1988,7 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) {
         crate::ui::mutations::drag_ended(cx);
-        let sources = mutations::drop_sources(&drag.paths, &dest, skip_resident);
+        let sources = mutations::drop_sources(drag.paths(), &dest, skip_resident);
         if !sources.is_empty() {
             let origin = self.foreign_origin(drag.client);
             self.transfer_from(sources, dest, mode, origin, window, cx);
@@ -2091,7 +2206,8 @@ impl PaneView {
         else {
             return;
         };
-        // The editor edits display text; the typed name is literal UTF-8.
+        // The editor edits display text; `wire::edited_name` maps the edit
+        // back to the name's own bytes.
         let (name, is_dir) = (wire::display(&row.name_wire()), row.is_dir());
         let range = naming::rename_selection(&name, is_dir);
         let suggest_for = (!is_dir).then(|| (path.clone(), name.clone()));
@@ -3195,12 +3311,13 @@ impl PaneView {
         };
         self.pending_select = vec![path.clone()];
         self.state.revealed_path = Some(path.clone());
-        if self.state.path() == parent {
-            self.state.selection.select_only(path);
-            self.refresh(cx);
+        let ticket = if self.state.path() == parent {
+            self.state.selection.select_only(path.clone());
+            self.reload_folder(cx)
         } else {
-            self.navigate(&parent, cx);
-        }
+            self.commit_navigation(&parent, cx)
+        };
+        self.on_landing = Some((ticket, OnLanding::Revealed(path)));
         cx.notify();
     }
 
@@ -4251,11 +4368,6 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
         let path = self.state.path_at(pos);
-        let drag_paths = if selected {
-            self.selected_paths()
-        } else {
-            vec![native(&path)]
-        };
         let name = texts.name.clone();
         let picture = self.drag_picture(pos, texts, tk, cx);
         let is_dir = self.state.row(pos).is_some_and(|r| r.is_dir());
@@ -4299,19 +4411,16 @@ impl PaneView {
         el = if self.in_bin() {
             // A Recycle Bin drag carries the items, which restore by ID
             // where they land (#1554, L:1554): never a move by path.
-            let dragged = if selected {
-                self.bin_selected()
-            } else {
-                self.bin_entry(&path).cloned().into_iter().collect()
-            };
-            el.on_drag(bin::TrashDrag(dragged), move |d, pointer, _, cx| {
+            let (pane, dragged) = (cx.entity().downgrade(), path.clone());
+            el.on_drag(bin::TrashDrag::default(), move |d, pointer, _, cx| {
+                let entries = pane.upgrade().map(|p| p.read(cx).bin_dragged(&dragged));
+                d.begin(entries.unwrap_or_default());
                 let picture = Some(picture.clone());
-                cx.new(|_| drag_ghost::DragGhost::new(d.0.len(), &name, picture, pointer))
+                cx.new(|_| drag_ghost::DragGhost::new(d.entries().len(), &name, picture, pointer))
             })
         } else {
             el.on_drag(
                 EntryDrag::new(
-                    drag_paths,
                     is_dir,
                     self.client,
                     DragSource {
@@ -4321,11 +4430,13 @@ impl PaneView {
                 ),
                 {
                     let (name, picture) = (name.clone(), picture.clone());
+                    let (pane, dragged) = (cx.entity().downgrade(), path.clone());
                     move |d: &EntryDrag, pointer, _, cx| {
-                        crate::ui::mutations::drag_started(d, cx);
+                        let paths = pane.upgrade().map(|p| p.read(cx).dragged_paths(&dragged));
+                        d.begin(paths.unwrap_or_default(), cx);
                         let picture = Some(picture.clone());
                         cx.new(|_| {
-                            drag_ghost::DragGhost::new(d.paths.len(), &name, picture, pointer)
+                            drag_ghost::DragGhost::new(d.paths().len(), &name, picture, pointer)
                         })
                     }
                 },
@@ -4333,7 +4444,7 @@ impl PaneView {
             .external_drag_payload::<EntryDrag>(move |d, w, cx| {
                 let viewer = d.source.pane;
                 let payload =
-                    drag_ghost::os_payload(&d.paths, &name, Some(&picture), viewer, w, cx);
+                    drag_ghost::os_payload(d.paths(), &name, Some(&picture), viewer, w, cx);
                 Some(payload)
             })
         };
@@ -4750,7 +4861,7 @@ impl PaneView {
         let native = crate::domain::wire::native(&target);
         let el = el
             .drag_over::<EntryDrag>(move |s, drag, _, cx| {
-                if drag.paths.contains(&native) {
+                if drag.paths().contains(&native) {
                     s
                 } else {
                     tint(s, cx)
@@ -5915,12 +6026,14 @@ fn detail_cell(
     let title = match col {
         Column::Date => Some(texts.date_title.clone()),
         Column::Opened => lazy.opened.as_ref().map(|(_, title)| title.clone()),
+        Column::Prompt => texts.prompt.clone(),
         _ => None,
     };
     let id = match col {
         Column::Date => Some("date"),
         Column::Length => Some("length"),
         Column::Opened => Some("opened"),
+        Column::Prompt => Some("prompt"),
         _ => None,
     };
     match (id, title) {
@@ -6228,6 +6341,7 @@ fn git_chip(
     Some(
         div()
             .id(SharedString::from(format!("git-{}", texts.path)))
+            .gtk_tooltip(format!("Git: {:?}", git.tone))
             .test_support()
             .flex_none()
             .flex()
@@ -6441,7 +6555,7 @@ impl Render for PaneView {
                 cx.listener(|this, e, _, cx| this.spring_hover(e, |_| &[], cx)),
             )
             .on_drag_move::<EntryDrag>(
-                cx.listener(|this, e, _, cx| this.spring_hover(e, |d: &EntryDrag| &d.paths, cx)),
+                cx.listener(|this, e, _, cx| this.spring_hover(e, EntryDrag::paths, cx)),
             )
             .on_drag_move::<ExternalPaths>(
                 cx.listener(|this, e, _, cx| this.spring_hover(e, ExternalPaths::paths, cx)),
@@ -6545,8 +6659,7 @@ impl Render for PaneView {
             )
             .on_action(
                 cx.listener(|this, a: &crate::ui::menus::ToggleLineageProvider, _, cx| {
-                    let shown = this.state.toggle_lineage_provider(&a.0);
-                    if shown {
+                    if this.state.toggle_lineage_provider(&a.0) {
                         let dir = this.state.path().to_string();
                         this.refresh_lineage(&dir, cx);
                     }

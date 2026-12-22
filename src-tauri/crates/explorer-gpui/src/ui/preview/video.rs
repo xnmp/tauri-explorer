@@ -1573,8 +1573,14 @@ impl VideoPlayer {
             cx,
         );
         let note = self.audio_note().map(|note| {
+            let title = if self.playback().is_some_and(|p| p.audio_unavailable()) {
+                "The decoded audio could not be played"
+            } else {
+                "Decoding this video's audio track"
+            };
             div()
                 .id("video-audio-note")
+                .gtk_tooltip(title)
                 .test_support()
                 .aria_label(note)
                 .whitespace_nowrap()

@@ -29,8 +29,11 @@ pub fn native_text(wire: &str) -> Result<Cow<'_, str>, AppError> {
     explorer_core::wire_path::native_text(wire).map_err(AppError::from)
 }
 
-pub fn refuse_escaped(wire: &str) -> Result<&str, AppError> {
-    explorer_core::wire_path::refuse_escaped(wire).map_err(AppError::from)
+/// `path` for a consumer that takes text and opens it itself (a command
+/// argument, a plugin's JSON): refused when it is not text, never altered.
+pub fn text_path(path: &Path) -> Result<&str, AppError> {
+    path.to_str()
+        .ok_or_else(|| AppError::InvalidPath(UNSUPPORTED_ENCODING.into()))
 }
 
 #[cfg(test)]

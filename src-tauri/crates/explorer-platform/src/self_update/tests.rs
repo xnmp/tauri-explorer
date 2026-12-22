@@ -791,6 +791,8 @@ fn a_program_files_copy_updates_through_its_msi() {
     fs::remove_dir_all(package.parent().unwrap()).unwrap();
 }
 
+// An AppImage is replaced only where its folder is writable, which is a Unix check.
+#[cfg(unix)]
 #[test]
 fn every_window_shares_one_download_and_installs_it_only_when_asked() {
     let keys = Keys::new();

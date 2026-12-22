@@ -732,8 +732,7 @@ pub async fn git_failed_ci_checks(
         ];
         failed_actions_checks(&gh_pr_checks_output(&repo_root, &args)?)
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {e}")))?
+    .await?
 }
 
 /// Return the failed output for one Actions job via the GitHub CLI. IDs were
@@ -760,14 +759,11 @@ pub async fn git_failed_ci_check_log(
             log: run_gh(&repo_root, &args)?,
         })
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {e}")))?
+    .await?
 }
 
 pub async fn git_issues_url(repo_root: String) -> Result<Option<String>, AppError> {
-    crate::executor::spawn_blocking(move || git_issues_url_for_root(&repo_root))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {e}")))?
+    crate::executor::spawn_blocking(move || git_issues_url_for_root(&repo_root)).await?
 }
 
 /// Open PRs for the repo at `repo_root`, decorated for the git graph's ref
@@ -808,8 +804,7 @@ pub async fn git_open_prs(repo_root: String) -> Result<Vec<PrInfo>, AppError> {
             }
         }
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    .await?
 }
 
 #[cfg(test)]
@@ -1437,9 +1432,7 @@ fn pr_context(repo_root: &str) -> Result<PrContext, AppError> {
 }
 
 pub async fn git_pr_context(repo_root: String) -> Result<PrContext, AppError> {
-    crate::executor::spawn_blocking(move || pr_context(&repo_root))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {e}")))?
+    crate::executor::spawn_blocking(move || pr_context(&repo_root)).await?
 }
 
 #[cfg(all(test, unix))]

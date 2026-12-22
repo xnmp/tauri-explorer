@@ -7,7 +7,6 @@
 //! are read via PowerShell `Win32_LogicalDisk` (no winapi dependency, and unlike
 //! `Get-Volume` it includes Google Drive File Stream), and Google Drive / WSL
 //! mounts are surfaced as their own `Cloud` kind so the sidebar can group them.
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 use serde::{Deserialize, Serialize};
 
@@ -86,9 +85,7 @@ impl Drive {
 /// supplemented with UDisks volumes from the cached subscription, when one
 /// was registered (`linux_volumes::init_monitor`).
 pub async fn list() -> Result<Vec<Drive>, AppError> {
-    let drives = crate::executor::spawn_blocking(enumerate_drives)
-        .await
-        .map_err(|e| AppError::WorkerFailed(e.to_string()))?;
+    let drives = crate::executor::spawn_blocking(enumerate_drives).await?;
     #[cfg(target_os = "linux")]
     {
         return Ok(super::linux_volumes::supplement(drives.0, &drives.1).await);
@@ -267,7 +264,7 @@ fn backing_block_device(source: &str, sys_block: &std::path::Path) -> Option<Str
                 .path()
                 .join(device)
                 .is_dir()
-                .then(|| entry.file_name().to_string_lossy().into_owned())
+                .then(|| entry.file_name().display().to_string())
         })
 }
 
@@ -292,7 +289,7 @@ fn linux_volume_label(source: &str, labels: &std::path::Path) -> Option<String> 
         };
         let canonical_target = target.canonicalize().unwrap_or(target);
         (canonical_target == canonical_source)
-            .then(|| decode_udev_label(&entry.file_name().to_string_lossy()))
+            .then(|| decode_udev_label(&entry.file_name().display().to_string()))
     })
 }
 
@@ -353,7 +350,7 @@ pub fn linux_gvfs_google_drives(base: &std::path::Path) -> Vec<Drive> {
             if !entry.file_type().ok()?.is_dir() {
                 return None;
             }
-            let mount_name = entry.file_name().to_string_lossy().to_string();
+            let mount_name = entry.file_name().display().to_string();
             let spec = mount_name.strip_prefix("google-drive:")?;
             let account = spec
                 .split(',')
@@ -363,7 +360,7 @@ pub fn linux_gvfs_google_drives(base: &std::path::Path) -> Vec<Drive> {
 
             Some(Drive {
                 name: "Google Drive".into(),
-                path: Some(entry.path().to_string_lossy().to_string()),
+                path: Some(crate::wire_path::encode_path(&entry.path()).into_owned()),
                 kind: DriveKind::Cloud,
                 detail: account,
                 provider: Some(CloudProvider::GoogleDrive),
@@ -490,7 +487,7 @@ fn enumerate_drives() -> Vec<Drive> {
         return drives;
     };
     for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
+        let name = entry.file_name().display().to_string();
         let path = entry.path();
         // On macOS the boot volume appears in /Volumes as a symlink to "/".
         let is_boot = std::fs::read_link(&path)
@@ -504,7 +501,7 @@ fn enumerate_drives() -> Vec<Drive> {
         };
         drives.push(Drive::simple(
             name,
-            path.to_string_lossy().to_string(),
+            crate::wire_path::encode_path(&path).into_owned(),
             kind,
         ));
     }

@@ -25,6 +25,7 @@ use crate::ui::app_state::AppState;
 use crate::ui::field::{Field, TextField};
 use crate::ui::settings::{dropdown, Dropdown};
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 
 use super::{CheckRow, GitGraphView};
 
@@ -288,6 +289,7 @@ impl GitGraphView {
                 CheckRow {
                     id: "graph-filter-local".into(),
                     label: "Local branches only".into(),
+                    title: "Hide history reachable only from remote-tracking branches".into(),
                     checked: filter.local_only,
                     disabled: false,
                 },
@@ -301,6 +303,7 @@ impl GitGraphView {
                 CheckRow {
                     id: "graph-filter-hide-remote".into(),
                     label: "Hide remote-only branches".into(),
+                    title: "Hide every remote branch that has no local counterpart".into(),
                     checked: filter.hide_remote_only,
                     disabled: false,
                 },
@@ -314,6 +317,7 @@ impl GitGraphView {
                 CheckRow {
                     id: "graph-filter-all".into(),
                     label: "All branches".into(),
+                    title: "Select or deselect every branch".into(),
                     checked: filter.branches.is_none(),
                     disabled: false,
                 },
@@ -338,6 +342,7 @@ impl GitGraphView {
                 rows.push(self.check_row(
                     CheckRow {
                         id: format!("graph-filter-author-{author}"),
+                        title: format!("Show or hide branches created by {author}").into(),
                         label: author,
                         checked,
                         disabled: governed.is_empty(),
@@ -389,6 +394,14 @@ impl GitGraphView {
                                     "graph-filter-branch-{}",
                                     entry.name
                                 )))
+                                .gtk_tooltip(if hidden {
+                                    format!(
+                                        "{} is hidden by \"Hide remote-only branches\"",
+                                        entry.name
+                                    )
+                                } else {
+                                    format!("Show or hide {}", entry.name)
+                                })
                                 .test_support()
                                 .flex_1()
                                 .min_w_0()
@@ -445,6 +458,7 @@ impl GitGraphView {
                                         "graph-filter-only-{}",
                                         only_name
                                     )))
+                                    .gtk_tooltip(format!("Show only {only_name}"))
                                     .test_support()
                                     .flex_none()
                                     .px(tk.px(2.))

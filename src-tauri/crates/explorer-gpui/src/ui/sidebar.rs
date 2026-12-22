@@ -183,16 +183,20 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             drag: RowDrag::Target,
         })
         .collect();
-    bookmarks.extend(store.bookmarks.iter().map(|p| Row {
-        label: wire::display(paths::basename(p)),
-        path: p.clone(),
-        glyph: "bookmark-folder",
-        color: None,
-        removable: Some(SidebarAction::RemoveBookmark(p.clone())),
-        detail: None,
-        mount: None,
-        button: false,
-        drag: RowDrag::Bookmark,
+    bookmarks.extend(store.bookmarks.iter().map(|p| {
+        let label = wire::display(paths::basename(p));
+        let (glyph, color) = crate::domain::special_folders::bookmark_icon(&label);
+        Row {
+            label,
+            path: p.clone(),
+            glyph,
+            color: color.and_then(Rgba::parse),
+            removable: Some(SidebarAction::RemoveBookmark(p.clone())),
+            detail: None,
+            mount: None,
+            button: false,
+            drag: RowDrag::Bookmark,
+        }
     }));
     if state.settings.show_recycle_bin {
         // The in-app Recycle Bin location, listed through the platform
@@ -800,6 +804,11 @@ fn remove_button(
     cx: &mut Context<WorkspaceView>,
 ) -> AnyElement {
     let group = SharedString::from(format!("{row_group}-x"));
+    let title = match &action {
+        SidebarAction::DismissRecent(_) => "Remove from Recent",
+        SidebarAction::RemoveBookmark(_) => "Unpin from Bookmarks",
+        _ => "Remove from Bookmarks",
+    };
     let hover = tk.c(|t| t.hover);
     div()
         .id(group.clone())
@@ -813,6 +822,7 @@ fn remove_button(
         .child(
             div()
                 .id(SharedString::from(format!("{group}-btn")))
+                .gtk_tooltip(title)
                 .test_support()
                 .size(tk.px(18.))
                 .relative()
@@ -959,6 +969,7 @@ mod tests {
     use super::{bookmarks_menu, glyph_slot, recent_menu, row_menu};
     use super::{sections, AppState, Drive, DriveKind, SidebarAction};
     use crate::domain::menu::MenuEntry;
+    use crate::domain::theme::Rgba;
     use crate::ui::menus::{Dispatch, MenuCommand};
 
     /// What a menu lists: labels, with each item's check and disabled state.
@@ -1090,6 +1101,25 @@ mod tests {
         );
         assert!(crate::ui::icons::glyph_svg("google-drive").is_some());
         assert!(crate::ui::icons::glyph_svg("tux").is_some());
+    }
+
+    /// #2286: `getBookmarkIconColor` and `isCodeFolder`, by the folder's
+    /// name in any case.
+    #[test]
+    fn code_and_work_bookmarks_have_their_own_icon_and_colour() {
+        let mut st = state("/home/me");
+        for name in ["Repos", "work", "workshop"] {
+            st.store.add_bookmark(&format!("/data/{name}"));
+        }
+        let icon = |label: &str| {
+            let secs = sections(&st, 0);
+            let row = secs[0].rows.iter().find(|r| r.label == label).unwrap();
+            assert!(crate::ui::icons::glyph_svg(row.glyph).is_some());
+            (row.glyph, row.color)
+        };
+        assert_eq!(icon("Repos"), ("bookmark-code", Rgba::parse("#f97316")));
+        assert_eq!(icon("work"), ("bookmark-folder", Rgba::parse("#0ea5e9")));
+        assert_eq!(icon("workshop"), ("bookmark-folder", None));
     }
 
     #[test]

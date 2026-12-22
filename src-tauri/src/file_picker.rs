@@ -142,16 +142,13 @@ pub async fn picker_respond(
     if window.label() != token {
         return Ok(());
     }
-    // Phase 1 of #1592: requesters receive native text paths or URIs, so a
-    // non-UTF-8 choice is refused before the request is resolved.
-    let paths = if cancelled {
-        paths
-    } else {
-        paths
-            .iter()
-            .map(|path| crate::wire_path::native_text(path).map(std::borrow::Cow::into_owned))
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    // Choices stay wire paths (ADR 0031): the shell's own dialogs take them
+    // as they are, and the portal percent-encodes the bytes they name.
+    if !cancelled {
+        for path in &paths {
+            crate::wire_path::decode(path)?;
+        }
+    }
     let handled = resolve(
         &token,
         if cancelled {

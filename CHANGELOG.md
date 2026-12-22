@@ -2,6 +2,40 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.51.0 — 2026-12-23
+
+File names that are not valid text now work across the app, frames stay fast
+with a large selection, and several things the old WebView app did are back.
+
+### Added
+
+- "Select with Edits" adds every edit made from the selected files, and
+  "Toggle Show Lineage" can be run from the palette or a key (#2287).
+- "Set Current View Mode as Default" saves the pane's view for new panes.
+  Switching the view no longer changes that default (#2288).
+- File Recovery shows how much space the retained files use, and warns when
+  the budget is full (#2285).
+- The commit graph and Source Control are read ahead, so they open with
+  content (#2291).
+- Refresh says whether anything changed (#2284).
+- Code and work bookmarks have their own icon and colour (#2286).
+- Many controls have hover text again (#2292).
+
+### Changed
+
+- Selecting everything in a big folder no longer freezes the app. With 50,000
+  files selected in List view a frame took 5.9 seconds and now takes 24 ms
+  (#2297).
+
+### Fixed
+
+- Names that are not valid text work when compressing, extracting, saving a
+  copy, cropping, staging in git, and in the file picker (#1638).
+- Stopping a plugin also stops the programs it started, so one of them can no
+  longer keep the app from closing (#1643).
+- Showing a finished image that was moved or deleted says so (#2289).
+- A refused drag out of the Trash says why (#2290).
+
 ## v0.50.0 — 2026-12-23
 
 Tauri Explorer is now a native app. It draws its own interface with GPUI

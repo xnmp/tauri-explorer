@@ -88,12 +88,8 @@ impl Store {
             .parent()
             .ok_or_else(|| io::Error::other("record file has no folder"))?;
         std::fs::create_dir_all(parent)?;
-        // Per-process staging: another app process may be saving too.
-        let staging = self
-            .path
-            .with_extension(format!("json.{}.tmp", std::process::id()));
-        std::fs::write(&staging, serde_json::to_vec(records)?)?;
-        std::fs::rename(staging, &self.path)
+        // Rewritten for every trashed item, so it is not flushed each time.
+        crate::config::write_cache_at(&self.path, &serde_json::to_vec(records)?)
     }
 
     fn update(&self, change: impl FnOnce(&mut Vec<Record>)) -> io::Result<()> {

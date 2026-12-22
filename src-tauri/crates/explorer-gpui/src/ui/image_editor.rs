@@ -44,6 +44,7 @@ use crate::ui::keyed;
 use crate::ui::preview::fit::fit_to_bounds;
 use crate::ui::settings::{DialogEvent, RADIUS_LG, RADIUS_SM};
 use crate::ui::theme::{hsla, Tokens};
+use crate::ui::tooltip::TooltipExt as _;
 
 /// `.crop-editor`'s widest card.
 const CARD_WIDTH: f32 = 960.;
@@ -1000,6 +1001,7 @@ impl ImageEditorView {
                     .child(
                         div()
                             .id("image-editor-subtitle")
+                            .gtk_tooltip(wire::display(&self.source))
                             .test_support()
                             .mt(tk.px(4.))
                             .text_size(tk.text_px(11.))
@@ -1026,6 +1028,7 @@ impl ImageEditorView {
                 .px_0()
                 .py_0()
                 .child(Icon::new(IconName::X).with_size(tk.px(16.)))
+                .gtk_tooltip("Close")
                 .test_support(),
             )
     }
@@ -1160,6 +1163,7 @@ impl ImageEditorView {
             .child(
                 div()
                     .id("crop-move")
+                    .gtk_tooltip("Drag to move the selection; arrow keys to nudge")
                     .test_support()
                     .track_focus(&self.handles[&Target::Move])
                     .absolute()
@@ -1249,6 +1253,7 @@ impl ImageEditorView {
                     "crop-corner-{}",
                     corner.title().to_lowercase().replace(' ', "-")
                 )))
+                .gtk_tooltip(format!("{} crop corner", corner.title()))
                 .test_support()
                 .track_focus(&self.handles[&target])
                 .absolute()
@@ -1412,6 +1417,7 @@ impl ImageEditorView {
         let square = |this: &Self,
                       target: Target,
                       id: &'static str,
+                      title: &'static str,
                       icon: IconName,
                       enabled: bool,
                       window: &mut Window,
@@ -1421,6 +1427,7 @@ impl ImageEditorView {
                 .h(tk.px(28.))
                 .px_0()
                 .child(Icon::new(icon).with_size(tk.px(16.)))
+                .gtk_tooltip(title)
                 .test_support()
         };
         div()
@@ -1453,6 +1460,7 @@ impl ImageEditorView {
                         self,
                         Target::ZoomOut,
                         "crop-zoom-out",
+                        "Zoom out",
                         IconName::Minus,
                         view && self.zoom > 1.,
                         window,
@@ -1477,6 +1485,7 @@ impl ImageEditorView {
                         self,
                         Target::ZoomIn,
                         "crop-zoom-in",
+                        "Zoom in",
                         IconName::Plus,
                         view && self.zoom < crop::MAX_VIEW_ZOOM,
                         window,
@@ -1540,6 +1549,7 @@ impl ImageEditorView {
                     cx,
                 )
                 .px(tk.px(8.))
+                .gtk_tooltip("Restore the full image")
                 .test_support(),
             )
     }

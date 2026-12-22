@@ -1522,6 +1522,7 @@ impl PreviewView {
                 d.child(
                     div()
                         .id("preview-collapsed-root")
+                        .gtk_tooltip("Showing the contents of the only folder inside")
                         .test_support()
                         .aria_label(format!(
                             "{}/ {}",

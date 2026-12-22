@@ -17,6 +17,7 @@ use crate::ui::jobs;
 use crate::ui::modal::{Card, DialogFrame};
 use crate::ui::settings::DialogEvent;
 use crate::ui::theme::{hsla, Tokens};
+use crate::ui::tooltip::TooltipExt as _;
 use crate::ui::workspace::WorkspaceView;
 
 /// What a row's button asks for.
@@ -90,6 +91,7 @@ fn action_button(
 /// `fill`; at half opacity while disabled.
 fn icon_button(
     id: (&'static str, usize),
+    title: &'static str,
     glyph: &'static str,
     (rest, hovered, fill): (Rgba, Rgba, Rgba),
     enabled: bool,
@@ -100,6 +102,7 @@ fn icon_button(
     let hovered = if enabled { hovered } else { rest };
     div()
         .id(id)
+        .gtk_tooltip(title)
         .test_support()
         .group(group.clone())
         .relative()
@@ -198,7 +201,7 @@ fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, client: u64) -> AnyElement
             if dialog {
                 action_button((slot, ix), label, enabled, tk, click).into_any_element()
             } else {
-                icon_button((slot, ix), glyph, colors, enabled, tk, click)
+                icon_button((slot, ix), label, glyph, colors, enabled, tk, click)
             }
         };
         if let (Some(path), true) = (&r.reveal, dialog) {
@@ -512,6 +515,7 @@ pub fn render(tk: &Tokens, client: u64, window: &mut Window, cx: &mut App) -> Op
     // files" beside image jobs); otherwise it offers Clear.
     let action = if running.is_empty() {
         header_button("jobs-clear", "Clear", tk)
+            .gtk_tooltip("Clear All")
             .test_support()
             .on_click(clear)
     } else {
@@ -521,6 +525,7 @@ pub fn render(tk: &Tokens, client: u64, window: &mut Window, cx: &mut App) -> Op
             "Cancel All"
         };
         header_button("jobs-cancel-all", label, tk)
+            .gtk_tooltip("Cancel All")
             .test_support()
             .text_color(tk.c(|t| t.status_text.critical))
             .on_click(move |_, w, cx| {

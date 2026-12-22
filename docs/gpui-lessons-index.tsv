@@ -1002,7 +1002,7 @@ C:4775306ed	commit	fix: recover multi-file drops from WebKitGTK's flattened uri-
 C:d0ae8be76	commit	fix: website file-table column priorities and popup-safe downloads (#254)	website JS/CSS	website,download	N/A-INFRA	-	-	other
 C:d66fce459	commit	fix: loaded thumbnails survive layout shifts; remounts hydrate from cache (#247, #248)	thumbnail component remount cache	thumbnail,blank,remount	RULE	HONOURED-TESTED	-	thumbnails
 C:fdf7d29b2	commit	fix: Super+Alt pane-split hotkeys work on Linux/WebKitGTK (#244)	track Super key held in WebKitGTK	Super,Alt,hotkey,pane split	RULE	HONOURED-TESTED	-	keybindings
-C:01cb5cd86	commit	fix: drive letter renders as a normal breadcrumb after the usb icon (#252)	breadcrumb styling	usb,drive letter,breadcrumb	N/A-WEBVIEW	-	-	breadcrumbs-address
+C:01cb5cd86	commit	fix: drive letter renders as a normal breadcrumb after the usb icon (#252)	breadcrumb styling	usb,drive letter,breadcrumb	RULE	HONOURED-TESTED	-	breadcrumbs-address
 C:8b8877fc0	commit	fix: active tab and fillets composite opaquely over background-solid (#243)	CSS compositing	tab,transparent,contrast	N/A-WEBVIEW	-	-	window-chrome
 C:c8b067d96	commit	fix: theme commits apply first try; terminal follows the painted theme (#251, #164)	theme picker state/DOM sync	theme,picker,preview,terminal	N/A-WEBVIEW	-	-	themes-zoom
 C:ade07b3ca	commit	fix(security): host-pin open_external_url and randomize AI job temp dirs	URL allowlist and temp dirs	open url,host pin,temp dir,AI	RULE	HONOURED-TESTED	-	reports-diagnostics
@@ -1052,7 +1052,7 @@ C:56e630899	commit	fix: guard virtual scheme:// paths out of real-fs operations 
 C:9d3e44b35	commit	fix: list-view marquee E2E used the wrong background point (#130)	e2e test fix	e2e,marquee	N/A-INFRA	-	-	marquee
 C:a970be650	commit	fix: multi-item drag-and-drop is one undoable operation (#163)	single undo batch for multi DnD	dnd,undo,multi-item	RULE	HONOURED-TESTED	-	undo-redo
 C:9a92b0bf7	commit	fix: mock-invoke coverage for 8 unmocked commands (#117)	mock backend	mock,e2e	N/A-WEBVIEW	-	-	other
-C:b67e9f864	commit	fix: USB drive anchor shows icon then letter, not letter-in-icon (#159)	breadcrumb styling	usb,drive,icon	N/A-WEBVIEW	-	-	breadcrumbs-address
+C:b67e9f864	commit	fix: USB drive anchor shows icon then letter, not letter-in-icon (#159)	breadcrumb styling	usb,drive,icon	RULE	HONOURED-TESTED	-	breadcrumbs-address
 C:feefb3084	commit	fix: hide desktop.ini (and Thumbs.db) by default (#160)	hidden-name rule	desktop.ini,Thumbs.db,hidden	SHARED-BACKEND	SHARED	-	listing-backend
 C:304b53b65	commit	fix: Windows cd sync sent a corrupting Ctrl+U prefix (#150)	terminal cd command string	terminal,cd,Windows,Ctrl+U	RULE	HONOURED-TESTED	-	terminal
 C:f57df1adb	commit	fix: plugin enable/disable race leaving a disabled plugin active (#151)	serialize enable/disable, latest request wins	plugin, enable, disable, race, stale	RULE	HONOURED-TESTED	-	plugins
@@ -1076,7 +1076,7 @@ C:b38cd2e3e	commit	fix(rename): content-sized rename boxes; wide tiles box witho
 C:a64a65e19	commit	fix(linux): drop Windows backslash asset-scope globs that crash the Linux build	platform tauri.linux.conf.json override	asset scope, glob, linux build crash	N/A-INFRA	-	-	other
 C:4bf441b63	commit	fix(ui): rename box, auto-enter flash, svg preview, frecency, zoomed history menu	record frecency only on file actions not navigation	frecency, recent locations, navigation, ranking	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 C:ecf6c33c2	commit	fix(explorer): up-one-level shouldn't auto-enter single subfolder	goUp passes autoEnterSingleSubdir false	up, auto-enter, single subfolder, loop	RULE	HONOURED-TESTED	-	navigation-history
-C:052f796ce	commit	fix(icons): move WSL Tux to the address-bar anchor, not the file list	icon placement in Svelte components	WSL icon, address bar, tux	N/A-WEBVIEW	-	-	wsl-windows-paths
+C:052f796ce	commit	fix(icons): move WSL Tux to the address-bar anchor, not the file list	icon placement in Svelte components	WSL icon, address bar, tux	RULE	HONOURED-TESTED	-	wsl-windows-paths
 C:6d8ead01f	commit	fix(windows): allow deleting files on WSL/UNC paths	path classification accepts UNC/WSL for delete	delete, UNC, WSL, windows path	SHARED-BACKEND	SHARED	-	wsl-windows-paths
 C:3527762c7	commit	fix(explorer): reword drive-removed message; skip auto-enter from breadcrumbs	breadcrumb nav bypasses auto-enter option	breadcrumb, auto-enter, ancestor, drive removed	RULE	HONOURED-TESTED	-	navigation-history
 C:aebf309f7	commit	fix(windows): standardize path separators to fix Ctrl+P duplicates	normalize separators before keying paths	duplicate, separators, backslash, Ctrl+P	RULE	HONOURED-TESTED	explorer_gpui::domain::quick_open::tests::one_windows_folder_in_two_spellings_is_listed_once	wsl-windows-paths

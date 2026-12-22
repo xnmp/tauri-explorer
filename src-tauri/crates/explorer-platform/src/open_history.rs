@@ -7,9 +7,8 @@
 //! commands are thin wrappers in `src-tauri/src/open_history.rs` (#2040).
 use crate::error::AppError;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 /// 10k entries of long paths stay far below this; anything larger is corrupt.
@@ -17,7 +16,6 @@ pub(crate) const MAX_BYTES: usize = 16 * 1024 * 1024;
 const FILE_NAME: &str = "open-history.json";
 
 static WRITE: Mutex<()> = Mutex::new(());
-static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 fn location() -> Result<PathBuf, AppError> {
     dirs::data_local_dir()
@@ -58,22 +56,7 @@ pub(crate) fn write_to(path: &Path, data: &str) -> io::Result<()> {
         .parent()
         .ok_or_else(|| io::Error::other("open history has no folder"))?;
     fs::create_dir_all(parent)?;
-    // Per-process, per-write staging: another app process may be saving too.
-    let staging = parent.join(format!(
-        ".{FILE_NAME}.tmp-{}-{}",
-        std::process::id(),
-        TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
-    let result = fs::File::create(&staging)
-        .and_then(|mut file| {
-            file.write_all(data.as_bytes())?;
-            file.sync_all()
-        })
-        .and_then(|()| fs::rename(&staging, path));
-    if result.is_err() {
-        let _ = fs::remove_file(&staging);
-    }
-    result
+    crate::config::write_atomic_at(path, data.as_bytes())
 }
 
 /// The stored document ("" when absent or unusable; see [`read_from`]).
@@ -81,15 +64,13 @@ pub async fn read_open_history() -> Result<String, AppError> {
     let path = location()?;
     crate::executor::spawn_blocking(move || read_from(&path))
         .await
-        .map_err(|error| AppError::WorkerFailed(error.to_string()))
+        .map_err(AppError::from)
 }
 
 /// Replace the stored document atomically (see [`write_to`]).
 pub async fn write_open_history(data: String) -> Result<(), AppError> {
     let path = location()?;
-    crate::executor::spawn_blocking(move || write_to(&path, &data).map_err(AppError::Io))
-        .await
-        .map_err(|error| AppError::WorkerFailed(error.to_string()))?
+    crate::executor::spawn_blocking(move || write_to(&path, &data).map_err(AppError::Io)).await?
 }
 
 #[cfg(test)]

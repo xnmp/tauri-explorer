@@ -109,8 +109,7 @@ pub async fn clipboard_paste_image(directory: String) -> Result<String, AppError
             chrono::Local::now(),
         )
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    .await?
 }
 
 enum FileClipboardJob {

@@ -167,6 +167,20 @@ impl PaneLineage {
         }
     }
 
+    /// Shows every offered provider, or hides them all when all are shown.
+    /// Returns whether they are now shown.
+    pub fn toggle_all(&mut self) -> bool {
+        let show = self.offered.iter().any(|p| self.hidden.contains(&p.id));
+        for provider in &self.offered {
+            if show {
+                self.hidden.remove(&provider.id);
+            } else {
+                self.hidden.insert(provider.id.clone());
+            }
+        }
+        show
+    }
+
     /// The first non-hidden offered provider.
     pub fn active_provider(&self) -> Option<&EntryLineageProvider> {
         self.offered.iter().find(|p| !self.hidden.contains(&p.id))

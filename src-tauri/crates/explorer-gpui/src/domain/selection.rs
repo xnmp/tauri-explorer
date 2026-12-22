@@ -71,6 +71,11 @@ impl Selection {
         self.anchor.as_deref()
     }
 
+    /// Selected paths, in no order.
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.selected.iter().map(String::as_str)
+    }
+
     /// Selected paths in display order.
     pub fn ordered<R: VisibleRows + ?Sized>(&self, rows: &R) -> Vec<String> {
         if self.selected.is_empty() {
@@ -152,6 +157,11 @@ impl Selection {
         let first = self.selected.iter().min().cloned();
         self.anchor = first.clone();
         self.cursor = first;
+    }
+
+    /// Adds `paths` to the selection; the cursor and anchor stay.
+    pub fn add_paths(&mut self, paths: impl IntoIterator<Item = String>) {
+        self.selected.extend(paths);
     }
 
     pub fn clear(&mut self) {

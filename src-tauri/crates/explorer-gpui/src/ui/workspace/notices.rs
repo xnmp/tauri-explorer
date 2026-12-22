@@ -19,6 +19,7 @@ use crate::ui::button::Unavailable as _;
 use crate::ui::icons::{artwork_image, glyph};
 use crate::ui::modal::{dialog_button, ButtonSize, Card as ModalCard, Kind as ModalKind};
 use crate::ui::theme::{hsla, Tokens};
+use crate::ui::tooltip::TooltipExt as _;
 
 /// Shows a toast in the window that handles it (for code with a `Window`
 /// but no workspace, such as a drive mount).
@@ -669,6 +670,7 @@ fn render_image_paste(
         .child(
             div()
                 .id(("image-paste-destination", id as usize))
+                .gtk_tooltip(shown.clone())
                 .test_support()
                 .overflow_hidden()
                 .text_ellipsis()

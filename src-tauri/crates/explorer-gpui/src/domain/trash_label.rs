@@ -32,6 +32,12 @@ pub fn trash_text(text: &str, windows: bool) -> String {
     out
 }
 
+/// Why the terminal refuses a trash entry (`trash-drop.ts` `NO_PATH`).
+pub const TRASH_HAS_NO_PATH: &str = "Items in the Trash have no file path until they are restored.";
+/// Why the sidebar's other space refuses one (`DROP_ON_FOLDER`).
+pub const TRASH_NEEDS_FOLDER: &str =
+    "Drop items from the Trash onto a folder or bookmark to restore them there.";
+
 /// [`trash_text`] for the platform the shell runs on.
 pub fn platform_trash_text(text: &str) -> String {
     trash_text(text, cfg!(windows))

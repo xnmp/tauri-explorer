@@ -3000,6 +3000,45 @@ fn escape_cancels_a_drag_and_closes_its_springs(cx: &mut TestAppContext) {
     assert!(alpha.join("zeta.md").is_file(), "then a drop lands");
 }
 
+/// #1269: a pane hidden while its drag ended (its tab left by keyboard)
+/// still holds that drag's peek when a later drag brings it back; the later
+/// drag's first move elsewhere closes it, and its own hover springs as usual.
+#[gpui_kit::test]
+fn a_peek_left_open_in_a_hidden_tab_closes_under_the_next_drag(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::NewTab);
+    run(cx, &fx, CommandId::ViewDetails);
+    run(cx, &fx, CommandId::NextTab);
+    run(cx, &fx, CommandId::ViewDetails);
+    let (alpha, beta) = (fx.root.join("alpha"), fx.root.join("beta"));
+    let from = centre(cx, &fx, id("entry", &fx.root.join("zeta.md")));
+    let over = centre(cx, &fx, id("entry", &alpha));
+    hold_drag(cx, &fx, from, over);
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&alpha)]);
+    run(cx, &fx, CommandId::NextTab);
+    assert!(spring_open(cx, &fx).is_empty(), "the other tab's pane");
+    release(cx, &fx, point(px(5.), px(5.)));
+    settle(cx, &fx);
+
+    let from = centre(cx, &fx, id("entry", &fx.root.join("notes.txt")));
+    let over = centre(cx, &fx, id("entry", &beta));
+    hold_drag(cx, &fx, from, over);
+    run(cx, &fx, CommandId::NextTab);
+    let over = centre(cx, &fx, id("entry", &beta));
+    held_move(cx, &fx, over);
+    settle(cx, &fx);
+    assert!(spring_open(cx, &fx).is_empty(), "the old peek closed");
+    let over = centre(cx, &fx, id("entry", &beta));
+    held_move(cx, &fx, over);
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&beta)], "and beta springs");
+    release(cx, &fx, over);
+    settle(cx, &fx);
+    assert!(spring_open(cx, &fx).is_empty());
+    assert!(beta.join("notes.txt").is_file(), "the drop lands in beta");
+}
+
 /// Review round 1, finding 3 (spec "a source deleted elsewhere mid-drag
 /// cancels the drag instead of attempting a move"): when the pane's
 /// refresh drops a dragged row because its file is gone, the drag ends and

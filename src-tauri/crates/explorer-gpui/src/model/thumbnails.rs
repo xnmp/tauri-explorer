@@ -74,15 +74,12 @@ pub fn load(path: String, size: TileSize, form: ThumbForm) -> impl Future<Output
 /// edge, each pixel a solid block (`image-rendering: pixelated`), so the
 /// GPU's smooth scaling blurs only the blocks' edges.
 fn pixelated(bitmap: Bitmap, side: u32) -> Bitmap {
-    let (w, h) = (bitmap.width.max(1), bitmap.height.max(1));
-    let k = side.div_ceil(w.max(h)).clamp(1, 32);
-    let mut bgra = Vec::with_capacity((w * k * h * k * 4) as usize);
-    for y in 0..h * k {
-        for x in 0..w * k {
-            let i = (((y / k) * w + x / k) * 4) as usize;
-            bgra.extend_from_slice(bitmap.bgra.get(i..i + 4).unwrap_or(&[0; 4]));
-        }
-    }
+    let small =
+        image::RgbaImage::from_raw(bitmap.width, bitmap.height, bitmap.bgra).unwrap_or_default();
+    let (w, h) = small.dimensions();
+    let k = side.div_ceil(w.max(h).max(1)).clamp(1, 32);
+    let nearest = image::imageops::FilterType::Nearest;
+    let bgra = image::imageops::resize(&small, w * k, h * k, nearest).into_raw();
     Bitmap {
         width: w * k,
         height: h * k,

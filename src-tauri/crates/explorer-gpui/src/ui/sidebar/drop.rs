@@ -5,11 +5,12 @@
 //! What a drop does is `domain::bookmark_drop`; transfers go through the
 //! active pane's transfer path like every other drop.
 //!
-//! The header's hint and the row highlights are drawn from the drag in
-//! flight (`App::active_drag_value`) and where the last frame drew the
-//! section and its rows, because the hint is not on the hovered element.
+//! A row draws its own ring under the drag (`drag_over`). The header's hint
+//! and the insertion line are elements of their own, so they are drawn from
+//! the drag in flight (`App::active_drag_value`) and where the last frame
+//! drew the section and its rows.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -24,98 +25,91 @@ use crate::ui::mutations;
 use crate::ui::pane::{folder_drop, EntryDrag, TrashDrag};
 use crate::ui::workspace::WorkspaceView;
 
-/// A drop-target row as drawn.
-struct SeenRow {
-    bounds: Bounds<Pixels>,
-    kind: RowDrag,
-    /// Its place in the section.
-    place: usize,
-    path: String,
-}
+/// The Bookmarks section (`None`) or a drop-target row by its place in it,
+/// as drawn.
+type SeenBox = (Option<usize>, Bounds<Pixels>);
 
-/// Where the last frame drew the Bookmarks section and its drop-target
-/// rows.
+/// Where the last frame drew the section and its rows.
 #[derive(Default, Clone)]
-pub(super) struct Seen {
-    section: Rc<Cell<Option<Bounds<Pixels>>>>,
-    rows: Rc<RefCell<Vec<SeenRow>>>,
-}
+pub(super) struct Seen(Rc<RefCell<Vec<SeenBox>>>);
 
-/// The drag feedback a frame draws.
-#[derive(Debug, Default, Clone, PartialEq)]
-pub(super) struct Feedback {
-    /// The section's outline and its header's `.drop-hint`.
-    pub hint: Option<&'static str>,
-    /// The drop-target row under the pointer, by its place in the section
-    /// (`.drop-target`'s ring).
-    pub ring: Option<usize>,
-    /// The user bookmark being reordered (`.dragging`), by its path, and
-    /// the place of the one it would land on
-    /// (`.user-bookmark.drop-target`'s insertion line).
-    pub dragged: Option<String>,
-    pub insert_at: Option<usize>,
+/// What of Bookmarks lies under the pointer.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct Over {
+    section: bool,
+    row: Option<usize>,
 }
 
 impl Seen {
-    /// This frame's feedback, from the last frame's bounds; starts
+    /// What the pointer is over, from the last frame's bounds; starts
     /// recording this frame's.
-    pub(super) fn feedback(&self, window: &Window, cx: &App) -> Feedback {
+    pub(super) fn over(&self, window: &Window) -> Over {
         let pointer = window.mouse_position();
-        let section = self.section.take();
-        let rows = std::mem::take(&mut *self.rows.borrow_mut());
-        let over = rows.iter().find(|r| r.bounds.contains(&pointer));
-        let over_section = section.is_some_and(|b| b.contains(&pointer));
-        let dragged = cx
-            .active_drag_value::<BookmarkDrag>()
-            .filter(|d| d.reorders)
-            .map(|d| d.path.clone());
-        let source = active_source(cx);
-        // `refreshHover`: no ring on a row an entry drop would leave
-        // unchanged (`isNoOpDropPath`).
-        let idle = |row: &SeenRow| {
-            cx.active_drag_value::<EntryDrag>().is_some_and(|d| {
-                !d.folder && drop_sources(&d.paths, &wire::native(&row.path), true).is_empty()
-            })
-        };
-        Feedback {
-            hint: source
-                .filter(|_| over_section)
-                .map(|s| bookmark_drop::hint(s, over.is_some())),
-            ring: over
-                .filter(|r| source.is_some() && !idle(r))
-                .map(|r| r.place),
-            insert_at: over
-                .filter(|r| r.kind == RowDrag::Bookmark)
-                .filter(|r| dragged.as_ref().is_some_and(|p| *p != r.path))
-                .map(|r| r.place),
-            dragged,
+        let mut over = Over::default();
+        for (place, bounds) in self.0.take() {
+            if bounds.contains(&pointer) {
+                match place {
+                    None => over.section = true,
+                    row => over.row = row,
+                }
+            }
         }
+        over
     }
 
-    pub(super) fn record_section(&self) -> impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) {
-        let cell = self.section.clone();
-        move |b, _, _| cell.set(Some(b))
-    }
-
-    /// Records the row at `place` in the section: its kind and folder.
-    pub(super) fn record_row(
+    /// Records the section, or the row at `place` in it.
+    pub(super) fn record(
         &self,
-        kind: RowDrag,
-        place: usize,
-        path: String,
+        place: Option<usize>,
     ) -> impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) {
-        let rows = self.rows.clone();
+        let seen = self.0.clone();
         move |bounds, _, _| {
-            let mut rows = rows.borrow_mut();
-            rows.retain(|r| r.place != place);
-            rows.push(SeenRow {
-                bounds,
-                kind,
-                place,
-                path,
-            })
+            let mut seen = seen.borrow_mut();
+            seen.retain(|(p, _)| *p != place);
+            seen.push((place, bounds));
         }
     }
+}
+
+impl Over {
+    /// The section's outline and its header's `.drop-hint`, while a drag it
+    /// may take is over it.
+    pub(super) fn hint(self, cx: &App) -> Option<&'static str> {
+        let source = active_source(cx).filter(|_| self.section)?;
+        Some(bookmark_drop::hint(source, self.row.is_some()))
+    }
+
+    /// How the user bookmark `path` at `place` shows a reorder: whether it
+    /// is the one dragged (`.dragging`), and whether that one would land on
+    /// it (`.user-bookmark.drop-target`'s insertion line).
+    pub(super) fn reorder(self, place: usize, path: &str, cx: &App) -> (bool, bool) {
+        match cx.active_drag_value::<BookmarkDrag>() {
+            Some(d) if d.reorders => (d.path == path, d.path != path && self.row == Some(place)),
+            _ => (false, false),
+        }
+    }
+}
+
+/// `.bookmark-drop-target.drop-target`: `el`, the row of folder `path`,
+/// takes `ring` under a drag it has a use for. An entry drop that would
+/// leave the folder unchanged has none (`refreshHover`'s `isNoOpDropPath`),
+/// and a reorder draws its own line.
+pub(super) fn ringed<E: InteractiveElement>(
+    el: E,
+    path: &str,
+    ring: impl Fn(StyleRefinement) -> StyleRefinement + Copy + 'static,
+) -> E {
+    let folder = wire::native(path);
+    el.drag_over::<EntryDrag>(move |s, d, _, _| {
+        if !d.folder && drop_sources(&d.paths, &folder, true).is_empty() {
+            s
+        } else {
+            ring(s)
+        }
+    })
+    .drag_over::<TrashDrag>(move |s, _, _, _| ring(s))
+    .drag_over::<ExternalPaths>(move |s, _, _, _| ring(s))
+    .drag_over::<BookmarkDrag>(move |s, d, _, _| if d.reorders { s } else { ring(s) })
 }
 
 /// What the drag in flight drops on Bookmarks; `None` when they take

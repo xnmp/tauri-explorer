@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::spring::Zone;
 use super::{entry_icon, git_chip, link_badge, name_color, InlineEdit, PaneView, RowTexts};
 use crate::domain::folder_peek::{self, PeekRow};
 use crate::domain::list_flow::GripKey;
@@ -785,7 +786,7 @@ impl PaneView {
                         .w(tk.px(r.x1 - r.x0))
                         .h(tk.px(r.y1 - r.y0));
                     children.push(
-                        self.spring_bridge(el, o.path.clone(), 0.0)
+                        self.spring_zone(el, o.path.clone(), Zone::Bridge, cx)
                             .into_any_element(),
                     );
                 }

@@ -9,6 +9,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::peek::{CardGripDrag, CaretGeometry, Grip};
+use super::spring::Zone;
 use super::{InlineEdit, PaneView};
 use crate::domain::folder_peek::{self, PeekRow};
 use crate::domain::list_flow::{
@@ -601,7 +602,10 @@ impl PaneView {
                 .top(tk.px(PADDING_Y + bridge.top))
                 .w(tk.px(bridge.width))
                 .h(tk.px(bridge.height));
-            children.push(self.spring_bridge(el, bridge.path, 0.0).into_any_element());
+            children.push(
+                self.spring_zone(el, bridge.path, Zone::Bridge, cx)
+                    .into_any_element(),
+            );
         }
         (columns as f32 * COLUMN_STRIDE, children)
     }

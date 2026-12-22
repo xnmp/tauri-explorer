@@ -8,8 +8,8 @@
 //! Identity, not geometry: every drop target painted during a drag records
 //! its bounds under the folder it drops into (a peek's card, panel, state
 //! row, a row inside it), and the observation lists those containing the
-//! point. A drop resolves against the frame the user saw: the drag's end is
-//! deferred past the drop's own handlers (#1269).
+//! point. A drop resolves against the frame the user saw: the peeks close
+//! only once a frame draws with the drag over (#1269).
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -17,39 +17,40 @@ use std::rc::Rc;
 
 use gpui_kit::*;
 
+use super::marquee::rect;
 use super::PaneView;
 use crate::domain::marquee::HitItem;
 use crate::domain::navigation::ViewMode;
-use crate::domain::spring_load::{
-    spring_drop_folder, SpringEvent, SpringFolder, SpringObservation, SPRING_LOAD_DELAY,
-};
+use crate::domain::paths;
+use crate::domain::spring_load::{SpringEvent, SpringFolder, SpringObservation, SPRING_LOAD_DELAY};
 use crate::domain::wire;
 
 #[derive(Default)]
 pub(super) struct PaneSpring {
-    /// Drop targets painted this frame during a drag, named by the folder
-    /// each drops into.
-    pub anchors: Rc<RefCell<Vec<HitItem>>>,
-    /// Gaps of temporary peeks painted this frame (the Tiles tile-to-panel
-    /// gap, a wrapped List card's `springWrapBridges`): inside their peek,
-    /// and they take its drops (`[data-spring-bridge]`).
-    pub bridges: Rc<RefCell<Vec<HitItem>>>,
-    /// Details row gutters painted this frame during a drag (a layout's
-    /// `--layout-row-inset`), each with the drop target of the row it
-    /// frames: they resolve like that row for hover and drop
-    /// (`spring-rows.ts`: a Details row wrapper resolves like the row).
-    gutters: Rc<RefCell<Vec<Gutter>>>,
-    /// The running delay: its folder, location epoch and timer.
-    timer: Option<(String, u64, Task<()>)>,
-    /// The drag the state belongs to (#1269): a hover from another drag
-    /// ends the older one first.
-    gesture: Option<usize>,
+    /// What a drag can be over besides the entries (`PaneMarquee::hits`),
+    /// as painted this frame.
+    zones: Rc<RefCell<Vec<(HitItem, Zone)>>>,
+    /// The running delay: its folder and location epoch, and the timer.
+    timer: Option<((String, u64), Task<()>)>,
 }
 
-/// A row's gutter and the drop target of that row.
-type Gutter = (HitItem, Option<String>);
+/// What a painted area is to a drag over it. Its [`HitItem`] names the path
+/// the point is then on.
+pub(super) enum Zone {
+    /// A drop target of its own, named by the folder it drops into.
+    Target,
+    /// A gap of a temporary peek (the Tiles tile-to-panel gap, a wrapped
+    /// List card's `springWrapBridges`): inside its peek, whose folder takes
+    /// its drops (`[data-spring-bridge]`).
+    Bridge,
+    /// A Details row's inset gutter (a layout's `--layout-row-inset`), with
+    /// the row's drop target: it resolves like the row for hover and drop
+    /// (`spring-rows.ts`).
+    Gutter(Option<String>),
+}
 
-fn covers(hit: &HitItem, x: f32, y: f32) -> bool {
+fn covers(hit: &HitItem, at: Point<Pixels>) -> bool {
+    let (x, y) = (f32::from(at.x), f32::from(at.y));
     let (b, c) = (&hit.bounds, &hit.clip);
     x >= b.left.max(c.left)
         && x < b.right.min(c.right)
@@ -57,52 +58,27 @@ fn covers(hit: &HitItem, x: f32, y: f32) -> bool {
         && y < b.bottom.min(c.bottom)
 }
 
-fn rect_of(b: Bounds<Pixels>) -> crate::domain::marquee::Rect {
-    crate::domain::marquee::Rect::new(
-        f32::from(b.left()),
-        f32::from(b.top()),
-        f32::from(b.right()),
-        f32::from(b.bottom()),
-    )
-}
-
 impl PaneView {
-    /// Records `el`'s painted bounds as a spring anchor for `folder` while a
-    /// drag is active.
-    pub(super) fn spring_anchor<E: gpui_kit::base::ElementExt>(
+    /// Records `el`'s painted bounds as a `zone` of `path` while a drag is
+    /// active.
+    pub(super) fn spring_zone<E: gpui_kit::base::ElementExt>(
         &self,
         el: E,
-        folder: String,
+        path: String,
+        zone: Zone,
         cx: &App,
     ) -> E {
         if !cx.has_active_drag() {
             return el;
         }
-        let anchors = self.spring.anchors.clone();
-        el.on_prepaint(move |bounds, window, _| Self::record_hit(&anchors, folder, bounds, window))
-    }
-
-    /// Records a bridge `reach` window px above and below `el` (a gap that
-    /// belongs to no element) for temporary peek `folder`. It reaches
-    /// outside the mask `el` clips its children to; the pane bounds it.
-    pub(super) fn spring_bridge<E: gpui_kit::base::ElementExt>(
-        &self,
-        el: E,
-        folder: String,
-        reach: f32,
-    ) -> E {
-        let bridges = self.spring.bridges.clone();
-        el.on_prepaint(move |bounds, _, _| {
-            let grown = Bounds::from_corners(
-                point(bounds.left(), bounds.top() - px(reach)),
-                point(bounds.right(), bounds.bottom() + px(reach)),
-            );
-            let rect = rect_of(grown);
-            bridges.borrow_mut().push(HitItem {
-                path: folder,
-                bounds: rect,
-                clip: rect,
-            });
+        let zones = self.spring.zones.clone();
+        el.on_prepaint(move |bounds, window, _| {
+            let hit = HitItem {
+                path,
+                bounds: rect(bounds),
+                clip: rect(window.content_mask().bounds),
+            };
+            zones.borrow_mut().push((hit, zone));
         })
     }
 
@@ -117,45 +93,34 @@ impl PaneView {
         rects: Vec<(f32, f32, f32, f32)>,
         scale: f32,
     ) -> E {
-        let bridges = self.spring.bridges.clone();
+        let zones = self.spring.zones.clone();
         el.on_prepaint(move |bounds, window, _| {
-            let clip = rect_of(window.content_mask().bounds);
+            let clip = rect(window.content_mask().bounds);
             let at = |x: f32, y: f32| bounds.origin + point(px(x * scale), px(y * scale));
-            bridges
-                .borrow_mut()
-                .extend(rects.iter().map(|&(l, t, r, b)| HitItem {
+            zones.borrow_mut().extend(rects.iter().map(|&(l, t, r, b)| {
+                let hit = HitItem {
                     path: folder.clone(),
-                    bounds: rect_of(Bounds::from_corners(at(l, t), at(r, b))),
+                    bounds: rect(Bounds::from_corners(at(l, t), at(r, b))),
                     clip,
-                }));
+                };
+                (hit, Zone::Bridge)
+            }));
         })
-    }
-
-    /// The temporary peek whose bridge lies under window point `at`.
-    fn spring_bridge_at(&self, at: Point<Pixels>) -> Option<String> {
-        let (x, y) = (f32::from(at.x), f32::from(at.y));
-        self.spring
-            .bridges
-            .borrow()
-            .iter()
-            .filter(|h| self.state.is_spring_open(&h.path))
-            .find(|h| covers(h, x, y))
-            .map(|h| h.path.clone())
     }
 
     /// Where a drop that reached the pane background at `at` lands, when
     /// not in the listed folder: a spring bridge's temporary peek folder,
     /// or the drop target of the row whose inset gutter is under it.
     pub(super) fn spring_drop_at(&self, at: Point<Pixels>) -> Option<String> {
-        let (x, y) = (f32::from(at.x), f32::from(at.y));
-        self.spring_bridge_at(at).or_else(|| {
-            self.spring
-                .gutters
-                .borrow()
-                .iter()
-                .find(|(h, _)| covers(h, x, y))
-                .and_then(|(_, target)| target.clone())
-        })
+        let zones = self.spring.zones.borrow();
+        zones
+            .iter()
+            .filter(|(hit, _)| covers(hit, at))
+            .find_map(|(hit, zone)| match zone {
+                Zone::Bridge if self.state.is_spring_open(&hit.path) => Some(hit.path.clone()),
+                Zone::Gutter(target) => target.clone(),
+                _ => None,
+            })
     }
 
     /// The gesture's own pane stops listing a dragged entry (deleted or
@@ -203,45 +168,13 @@ impl PaneView {
         } else {
             place.parent.clone()
         };
-        let parent_of = |p: &str| {
-            self.state
-                .place_of(p)
-                .filter(|pl| pl.depth > 0)
-                .map(|pl| pl.parent)
-        };
-        if let Some(target) = spring_drop_folder(&folder, &self.state.peek.spring.open, parent_of) {
-            return Some(target);
-        }
+        let springs = &self.state.peek.spring.open;
+        let sprung = springs.iter().any(|t| paths::is_within(&folder, t));
         let peek_on = cx
             .global::<crate::ui::app_state::AppState>()
             .settings
             .folder_peek;
-        (peek_on && place.depth >= 1).then_some(folder)
-    }
-
-    /// Records `el` (a Details row's inset wrapper) while a drag is active
-    /// as a gutter of row `row`, whose drops land in `target`.
-    pub(super) fn spring_gutter<E: gpui_kit::base::ElementExt>(
-        &self,
-        el: E,
-        row: String,
-        target: Option<String>,
-        cx: &App,
-    ) -> E {
-        if !cx.has_active_drag() {
-            return el;
-        }
-        let gutters = self.spring.gutters.clone();
-        el.on_prepaint(move |bounds, window, _| {
-            gutters.borrow_mut().push((
-                HitItem {
-                    path: row,
-                    bounds: rect_of(bounds),
-                    clip: rect_of(window.content_mask().bounds),
-                },
-                target,
-            ));
-        })
+        (sprung || peek_on && place.depth >= 1).then_some(folder)
     }
 
     /// The observation for a drag at window point `at` (`inside`: the point
@@ -256,17 +189,20 @@ impl PaneView {
         if !inside {
             return SpringObservation::default();
         }
-        let (x, y) = (f32::from(at.x), f32::from(at.y));
-        let gutters = self.spring.gutters.borrow();
-        let under = || gutters.iter().filter(|(h, _)| covers(h, x, y));
+        let zones = self.spring.zones.borrow();
+        let under: Vec<_> = zones.iter().filter(|(hit, _)| covers(hit, at)).collect();
+        let gutters = under
+            .iter()
+            .filter(|(_, zone)| matches!(zone, Zone::Gutter(_)))
+            .map(|(hit, _)| hit);
         let rows: Vec<String> = self
             .marquee
             .hits
             .borrow()
             .iter()
-            .filter(|h| covers(h, x, y))
-            .map(|h| h.path.clone())
-            .chain(under().map(|(h, _)| h.path.clone()))
+            .filter(|hit| covers(hit, at))
+            .chain(gutters)
+            .map(|hit| hit.path.clone())
             .collect();
         let folder = rows.iter().find_map(|path| {
             let place = self.state.place_of(path)?;
@@ -284,55 +220,25 @@ impl PaneView {
             })
         });
         let mut anchors = rows;
-        anchors.extend(
-            self.spring
-                .anchors
-                .borrow()
-                .iter()
-                .chain(self.spring.bridges.borrow().iter())
-                .filter(|h| covers(h, x, y))
-                .map(|h| h.path.clone()),
-        );
-        anchors.extend(under().flat_map(|(_, target)| target.clone()));
+        anchors.extend(under.iter().map(|(hit, _)| hit.path.clone()));
         SpringObservation { anchors, folder }
     }
 
     /// A drag moved over the window (any pane's listener sees it: each pane
     /// steps its own peeks): an in-window drag, or files dragged in from
-    /// the OS (`ExternalPaths`), which spring folders open too. `gesture`
-    /// names the drag. Returns the event to step, if any.
-    pub(super) fn spring_observe(
+    /// the OS (`ExternalPaths`), which spring folders open too. `dragged`
+    /// reads the entries it carries.
+    pub(super) fn spring_hover<T: 'static>(
         &mut self,
-        at: Point<Pixels>,
-        pane: Bounds<Pixels>,
-        gesture: usize,
-        dragged: &[PathBuf],
-    ) -> Option<SpringEvent> {
-        let inside = pane.contains(&at);
-        if !inside && self.state.peek.spring.is_idle() {
-            return None;
-        }
-        if self.spring.gesture != Some(gesture) {
-            // A newer drag: whatever an older one left open (a pane hidden
-            // when it ended) closes first; this drag's hovers follow.
-            self.spring.gesture = Some(gesture);
-            if !self.state.peek.spring.is_idle() {
-                return Some(SpringEvent::End);
-            }
-        }
-        Some(SpringEvent::Hover(
-            self.spring_observation(at, inside, dragged),
-        ))
-    }
-
-    /// The drag ended (a drop anywhere, a cancel): every temporary peek
-    /// closes.
-    pub(super) fn end_spring(&mut self, cx: &mut Context<Self>) {
-        if !cx.has_active_drag() {
-            self.spring.gesture = None;
-        }
-        if !self.state.peek.spring.is_idle() {
-            self.step_spring(SpringEvent::End, cx);
+        e: &DragMoveEvent<T>,
+        dragged: impl FnOnce(&T) -> &[PathBuf],
+        cx: &mut Context<Self>,
+    ) {
+        let at = e.event.position;
+        let inside = e.bounds.contains(&at);
+        if inside || !self.state.peek.spring.is_idle() {
+            let seen = self.spring_observation(at, inside, dragged(e.drag(cx)));
+            self.step_spring(SpringEvent::Hover(seen), cx);
         }
     }
 
@@ -401,12 +307,7 @@ impl PaneView {
             .state
             .spring_pending()
             .map(|(p, epoch)| (p.to_string(), epoch));
-        let running = self
-            .spring
-            .timer
-            .as_ref()
-            .map(|(p, epoch, _)| (p.clone(), *epoch));
-        if running == pending {
+        if self.spring.timer.as_ref().map(|(running, _)| running) == pending.as_ref() {
             return;
         }
         self.spring.timer = pending.map(|(path, epoch)| {
@@ -417,57 +318,32 @@ impl PaneView {
                     this.spring.timer = None;
                     // A drag that ended unseen (this pane was hidden) opens
                     // nothing.
-                    if cx.has_active_drag() {
-                        this.step_spring(SpringEvent::Elapsed(target), cx);
+                    let event = if cx.has_active_drag() {
+                        SpringEvent::Elapsed(target)
                     } else {
-                        this.end_spring(cx);
-                    }
+                        SpringEvent::End
+                    };
+                    this.step_spring(event, cx);
                 })
                 .ok();
             });
-            (path, epoch, task)
+            ((path, epoch), task)
         });
     }
 
-    /// Window listeners while temporary peeks are open or pending: a release
-    /// anywhere ends the drag after the drop's own handlers ran. Rows and
-    /// surfaces captured their folder at paint, but a bridge's drop asks
-    /// whether its peek is still open (`spring_bridge_at`), so ending in the
-    /// capture phase would send a drop on a bridge to the pane's folder
-    /// (`ui_peek::a_list_folder_whose_card_wraps_stays_open_and_takes_the_drop_in_its_old_slot`
-    /// and the Tiles gap drop fail without the deferral). A drag that already ended
-    /// without a release seen here ends now.
-    pub(super) fn render_spring(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.spring.anchors.borrow_mut().clear();
-        self.spring.bridges.borrow_mut().clear();
-        self.spring.gutters.borrow_mut().clear();
-        if self.state.peek.spring.is_idle() {
-            return None;
-        }
-        if !cx.has_active_drag() {
+    /// Starts a frame: forgets the zones of the last one, and closes the
+    /// temporary peeks once their drag is over. Every release, cancel and
+    /// exit of a drag draws the window again, after the drop's own handlers
+    /// ran against the frame the user saw: a bridge's drop asks whether its
+    /// peek is still open ([`Self::spring_drop_at`]). Deferred, so that the
+    /// pane's observers hear of the change.
+    pub(super) fn begin_spring_frame(&mut self, cx: &mut Context<Self>) {
+        self.spring.zones.borrow_mut().clear();
+        if !cx.has_active_drag() && !self.state.peek.spring.is_idle() {
             let weak = cx.entity().downgrade();
             cx.defer(move |cx| {
-                let _ = weak.update(cx, |p, cx| p.end_spring(cx));
+                let _ = weak.update(cx, |p, cx| p.step_spring(SpringEvent::End, cx));
             });
         }
-        let this = cx.entity().downgrade();
-        Some(
-            canvas(
-                |_, _, _| {},
-                move |_, _, window, _| {
-                    window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                        if phase == DispatchPhase::Capture {
-                            let weak = this.clone();
-                            cx.defer(move |cx| {
-                                let _ = weak.update(cx, |p, cx| p.end_spring(cx));
-                            });
-                        }
-                    });
-                },
-            )
-            .absolute()
-            .size_0()
-            .into_any_element(),
-        )
     }
 }

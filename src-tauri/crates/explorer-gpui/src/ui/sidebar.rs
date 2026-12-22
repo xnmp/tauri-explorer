@@ -371,7 +371,8 @@ pub fn render(
         .use_keyed_state("sidebar-drop-seen", cx, |_, _| drop::Seen::default())
         .read(cx)
         .clone();
-    let feedback = seen.feedback(window, cx);
+    let over = seen.over(window);
+    let drop_hint_text = over.hint(cx);
     let scroll = window
         .use_keyed_state("sidebar-scroll", cx, |_, _| ScrollHandle::new())
         .read(cx)
@@ -392,7 +393,7 @@ pub fn render(
             let title = section.title;
             let expanded = !ws.sidebar_collapsed.contains(title);
             let bookmarks = title == "Bookmarks";
-            let hint = feedback.hint.filter(|_| bookmarks);
+            let hint = drop_hint_text.filter(|_| bookmarks);
             // `.nav-section` (4px padding), preceded by a 1px divider
             // inset 6px/12px from the previous section.
             div()
@@ -560,7 +561,7 @@ pub fn render(
                                                 pressed,
                                                 &menu_host,
                                                 &seen,
-                                                &feedback,
+                                                over,
                                                 window,
                                                 cx,
                                             )
@@ -570,7 +571,7 @@ pub fn render(
                         })
                         .when(bookmarks, |d| {
                             let d = d
-                                .on_prepaint(seen.record_section())
+                                .on_prepaint(seen.record(None))
                                 .on_drag_move::<BookmarkDrag>(|e, window, cx| {
                                     let inside = e.bounds.contains(&e.event.position);
                                     let reorder = e.drag(cx).reorders;
@@ -649,7 +650,7 @@ fn render_row(
     pressed: Hsla,
     menu_host: &Entity<MenuHost>,
     seen: &drop::Seen,
-    feedback: &drop::Feedback,
+    over: drop::Over,
     window: &mut Window,
     cx: &mut Context<WorkspaceView>,
 ) -> AnyElement {
@@ -765,7 +766,7 @@ fn render_row(
         click: true,
     };
     let row_el = keyed::control(row_el, stop, press, tk, window, cx);
-    let row_el = drag_row(row_el, i, dragged, radius, hover, seen, feedback, tk, cx);
+    let row_el = drag_row(row_el, i, dragged, radius, hover, seen, over, tk, cx);
     match row.removable {
         Some(action) => row_el
             .child(remove_button(&row_group, action.clone(), tk, cx))
@@ -882,7 +883,7 @@ fn drag_row<E>(
     radius: f32,
     hover: Hsla,
     seen: &drop::Seen,
-    feedback: &drop::Feedback,
+    over: drop::Over,
     tk: &Tokens,
     cx: &mut Context<WorkspaceView>,
 ) -> E
@@ -892,65 +893,65 @@ where
     let accent = tk.c(|t| t.accent);
     let mut el = el;
     if kind.is_target() {
-        el = drop::drop_target(
-            el.on_prepaint(seen.record_row(kind, i, path.clone())),
-            Some((kind, path.clone())),
-            cx,
-        )
-        // `.bookmark-drop-target.drop-target`.
-        .when(feedback.ring == Some(i), |d| {
-            d.bg(hover).shadow(vec![BoxShadow {
+        let spread = tk.px(2.);
+        el = drop::ringed(el.on_prepaint(seen.record(Some(i))), &path, move |s| {
+            s.bg(hover).shadow(vec![BoxShadow {
                 color: accent,
                 offset: point(px(0.), px(0.)),
                 blur_radius: px(0.),
-                spread_radius: tk.px(2.),
+                spread_radius: spread,
                 inset: true,
             }])
         });
+        el = drop::drop_target(el, Some((kind, path.clone())), cx);
     }
     let reorders = match kind {
         RowDrag::Bookmark => true,
         RowDrag::Recent => false,
         _ => return el,
     };
-    let lands_here = reorders && feedback.insert_at == Some(i);
-    el.when(reorders && feedback.dragged.as_ref() == Some(&path), |d| {
-        d.opacity(0.5)
-    })
-    // `.user-bookmark.drop-target`: `box-shadow: 0 -2px 0 0 accent`,
-    // the 2px band above the rounded row, clipped out of a rounded box.
-    .when(lands_here, |d| {
-        d.bg(hover).child(
-            div()
-                .absolute()
-                .top(-tk.px(2.))
-                .left_0()
-                .right_0()
-                .h(tk.px(2.))
-                .overflow_hidden()
-                .child(
-                    div()
-                        .id("bookmark-insert-line")
-                        .test_support()
-                        .h(tk.px(2. * radius + 4.))
-                        .rounded(tk.px(radius))
-                        .bg(accent),
-                ),
-        )
-    })
-    .on_drag(BookmarkDrag { path, reorders }, move |_, pointer, _, cx| {
-        let picture = crate::ui::pane::drag_ghost::GhostPicture {
-            name: label.clone(),
-            is_dir: true,
-            is_git: false,
-            is_symlink: false,
-            box_size: 16.,
-            glyph: 16.,
-            thumb: None,
-            folder: None,
-        };
-        cx.new(|_| crate::ui::pane::drag_ghost::DragGhost::new(1, &label, Some(picture), pointer))
-    })
+    let (dragging, lands_here) = if reorders {
+        over.reorder(i, &path, cx)
+    } else {
+        (false, false)
+    };
+    el.when(dragging, |d| d.opacity(0.5))
+        // `.user-bookmark.drop-target`: `box-shadow: 0 -2px 0 0 accent`,
+        // the 2px band above the rounded row, clipped out of a rounded box.
+        .when(lands_here, |d| {
+            d.bg(hover).child(
+                div()
+                    .absolute()
+                    .top(-tk.px(2.))
+                    .left_0()
+                    .right_0()
+                    .h(tk.px(2.))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .id("bookmark-insert-line")
+                            .test_support()
+                            .h(tk.px(2. * radius + 4.))
+                            .rounded(tk.px(radius))
+                            .bg(accent),
+                    ),
+            )
+        })
+        .on_drag(BookmarkDrag { path, reorders }, move |_, pointer, _, cx| {
+            let picture = crate::ui::pane::drag_ghost::GhostPicture {
+                name: label.clone(),
+                is_dir: true,
+                is_git: false,
+                is_symlink: false,
+                box_size: 16.,
+                glyph: 16.,
+                thumb: None,
+                folder: None,
+            };
+            cx.new(|_| {
+                crate::ui::pane::drag_ghost::DragGhost::new(1, &label, Some(picture), pointer)
+            })
+        })
 }
 
 #[cfg(test)]

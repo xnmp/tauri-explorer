@@ -54,6 +54,7 @@ use crate::ui::scm::ScmPanel;
 use crate::ui::theme::{hsla, Tokens};
 use gpui_kit::base::TestTextExt as _;
 use inline_panel::{Panel, ScmResize};
+use spring::Zone;
 
 mod bin;
 mod columns;
@@ -4935,7 +4936,7 @@ impl PaneView {
                     // a drag (`spring-rows.ts`' Details row wrapper).
                     let target = self.gutter_drop_target(pos, cx);
                     let wrapper = div().size_full().px(tk.px(row_inset)).child(row);
-                    self.spring_gutter(wrapper, texts.path.clone(), target, cx)
+                    self.spring_zone(wrapper, texts.path.clone(), Zone::Gutter(target), cx)
                         .into_any_element()
                 } else {
                     row.into_any_element()
@@ -4952,9 +4953,9 @@ impl PaneView {
         target: String,
         cx: &mut Context<Self>,
     ) -> E {
-        // While a drag runs, every drop target is a spring anchor for the
-        // folder it drops into (lesson 1242: identity, not geometry).
-        let el = self.spring_anchor(el, target.clone(), cx);
+        // While a drag runs, a point on a drop target is in the folder it
+        // drops into (lesson 1242: identity, not geometry).
+        let el = self.spring_zone(el, target.clone(), Zone::Target, cx);
         let tint = |s: StyleRefinement, cx: &App| {
             s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
         };
@@ -6468,7 +6469,7 @@ impl Render for PaneView {
         self.marquee.hits.borrow_mut().clear();
         self.marquee.header.set(None);
         let band = self.render_marquee(&tk, cx);
-        let spring = self.render_spring(cx);
+        self.begin_spring_frame(cx);
         if self.state.view != ViewMode::Tiles {
             self.tile_anchor = tile_anchor::TileAnchor::default();
         }
@@ -6595,36 +6596,15 @@ impl Render for PaneView {
             // A Recycle Bin restore drag springs folders open too: the
             // WebView's pointer drag feeds `springHover` whatever it
             // carries; bin entries are never folders of the listing.
-            .on_drag_move::<bin::TrashDrag>(cx.listener(
-                |this, e: &DragMoveEvent<bin::TrashDrag>, _, cx| {
-                    let gesture = std::ptr::from_ref(e.drag(cx)) as *const () as usize;
-                    if let Some(event) =
-                        this.spring_observe(e.event.position, e.bounds, gesture, &[])
-                    {
-                        this.step_spring(event, cx);
-                    }
-                },
-            ))
-            .on_drag_move::<EntryDrag>(cx.listener(|this, e: &DragMoveEvent<EntryDrag>, _, cx| {
-                let drag = e.drag(cx);
-                let gesture = std::ptr::from_ref(drag) as *const () as usize;
-                let observed =
-                    this.spring_observe(e.event.position, e.bounds, gesture, &drag.paths);
-                if let Some(event) = observed {
-                    this.step_spring(event, cx);
-                }
-            }))
-            .on_drag_move::<ExternalPaths>(cx.listener(
-                |this, e: &DragMoveEvent<ExternalPaths>, _, cx| {
-                    let drag = e.drag(cx);
-                    let gesture = std::ptr::from_ref(drag) as *const () as usize;
-                    let observed =
-                        this.spring_observe(e.event.position, e.bounds, gesture, drag.paths());
-                    if let Some(event) = observed {
-                        this.step_spring(event, cx);
-                    }
-                },
-            ))
+            .on_drag_move::<bin::TrashDrag>(
+                cx.listener(|this, e, _, cx| this.spring_hover(e, |_| &[], cx)),
+            )
+            .on_drag_move::<EntryDrag>(
+                cx.listener(|this, e, _, cx| this.spring_hover(e, |d: &EntryDrag| &d.paths, cx)),
+            )
+            .on_drag_move::<ExternalPaths>(
+                cx.listener(|this, e, _, cx| this.spring_hover(e, ExternalPaths::paths, cx)),
+            )
             .on_drop(cx.listener(|this, d: &EntryDrag, w, cx| {
                 // The listed folder: skip what is already in it, and an
                 // ancestor (a Miller column's entry) that contains it. A
@@ -6778,7 +6758,6 @@ impl Render for PaneView {
             .children(self.editor_host(cx))
             .child(body)
             .child(band)
-            .children(spring)
             .child({
                 // A frame that drew the open editor nowhere (its row just
                 // left the drawn window) draws again, so the host takes it.

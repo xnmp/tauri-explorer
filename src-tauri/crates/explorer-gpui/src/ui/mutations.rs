@@ -89,7 +89,7 @@ pub fn drag_ended(cx: &mut App) {
 
 /// Cancels the drag in flight (Escape, or a dragged source that vanished):
 /// no drop follows, and every pane's spring peeks close on their next frame
-/// (`PaneView::render_spring`). Returns whether a drag was stopped.
+/// (`PaneView::begin_spring_frame`). Returns whether a drag was stopped.
 pub fn cancel_drag(window: &mut Window, cx: &mut App) -> bool {
     let stopped = cx.stop_active_drag(window);
     if stopped {

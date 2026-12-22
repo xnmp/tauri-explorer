@@ -1397,13 +1397,14 @@ fn tab_walks_the_separators_and_reaches_the_rows(cx: &mut TestAppContext) {
         chrome > 0 || cfg!(target_os = "macos"),
         "the title bar's stops: {forward:?}"
     );
-    // Type and Resolution are no buttons (`<div class="column-header">`).
+    // Type is no button (`<div class="column-header">`); Resolution sorts
+    // (#2275).
     let sorts: Vec<bool> = (0..separators)
         .map(|i| {
             with_window(cx, &fx, |w, _| {
                 let cell = SharedString::from(format!("col-cell-{i}"));
                 let scoped = w.within(cell);
-                scoped.try_find("col-Type").is_none() && scoped.try_find("col-Resolution").is_none()
+                scoped.try_find("col-Type").is_none()
             })
         })
         .collect();

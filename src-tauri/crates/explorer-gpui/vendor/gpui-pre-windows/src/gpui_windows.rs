@@ -21,6 +21,7 @@ mod util;
 mod vsync;
 mod window;
 mod wrapper;
+mod zoom_cursor;
 
 pub(crate) use clipboard::*;
 pub(crate) use destination_list::*;

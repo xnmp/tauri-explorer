@@ -22,7 +22,7 @@ use crate::domain::paths::directory_key;
 pub const MAX_ENTRIES: usize = 200;
 
 /// What a folder is sorted by: a listing field, or a value read after the
-/// listing (Length, Date opened).
+/// listing (Length, Date opened, Resolution).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortKey {
     Field(SortField),
@@ -39,6 +39,7 @@ impl SortKey {
             SortKey::Field(SortField::Type) => "type",
             SortKey::Meta(MetaField::Length) => "length",
             SortKey::Meta(MetaField::Opened) => "opened",
+            SortKey::Meta(MetaField::Resolution) => "resolution",
         }
     }
 
@@ -52,6 +53,7 @@ impl SortKey {
             "type" => SortKey::Field(SortField::Type),
             "length" => SortKey::Meta(MetaField::Length),
             "opened" => SortKey::Meta(MetaField::Opened),
+            "resolution" => SortKey::Meta(MetaField::Resolution),
             _ => return None,
         })
     }

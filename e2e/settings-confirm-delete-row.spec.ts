@@ -7,7 +7,7 @@
  */
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
-import { waitForEntries } from "./helpers";
+import { waitForEntries, openSettingsSection } from "./helpers";
 
 const shot = (name: string) =>
   process.env.CAPTURE_EVIDENCE ? `screenshots/fix/settings-confirm-delete-row/${name}` : `test-results/evidence/${name}`;
@@ -52,6 +52,7 @@ test("Confirm before deleting row aligns its toggle with neighbouring rows", asy
 
   await page.keyboard.press("Control+,");
   await expect(page.locator(".settings-search")).toBeVisible();
+  await openSettingsSection(page, "Behavior");
   await expect(page.locator(".settings-dialog span", { hasText: /^Confirm before deleting$/ })).toBeVisible();
 
   const confirm = await rowGeometry(page, "Confirm before deleting");

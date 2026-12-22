@@ -2,7 +2,8 @@
  * Tile geometry shared by the Tiles view and the plugin SDK's file tiles.
  */
 import { describe, expect, it } from "vitest";
-import { canRenameInline, gridFocusStep, isThumbnailSize, paneTileSize, tileGridMetrics, THUMBNAIL_SIZE_CONFIG, tileLayout, type ThumbnailSize } from "$lib/domain/tile-layout";
+import type { FileEntry } from "$lib/domain/file";
+import { canRenameInline, showsTileNames, gridFocusStep, isThumbnailSize, paneTileSize, tileGridMetrics, THUMBNAIL_SIZE_CONFIG, tileLayout, type ThumbnailSize } from "$lib/domain/tile-layout";
 
 describe("tileGridMetrics (ui/file-tile)", () => {
   it("exposes every preset's minimum width, allocated height, gap and grid padding", () => {
@@ -170,5 +171,16 @@ describe("tile names hidden (#2226)", () => {
       expect(canRenameInline(mode, false)).toBe(true);
       expect(canRenameInline(mode, true)).toBe(true);
     }
+  });
+
+  it("hides names only in a folder with pictures (#2262)", () => {
+    const entry = (name: string, kind: "file" | "directory" = "file") =>
+      ({ name, path: `/d/${name}`, kind, size: 1, modified: "2024-01-01T00:00:00Z" }) as FileEntry;
+    const plain = [entry("notes.txt"), entry("song.mp3"), entry("photos.jpg", "directory")];
+    expect(showsTileNames(false, plain)).toBe(true);
+    expect(showsTileNames(false, [])).toBe(true);
+    expect(showsTileNames(false, [...plain, entry("a.JPG")])).toBe(false);
+    expect(showsTileNames(false, [...plain, entry("clip.mp4")])).toBe(false);
+    expect(showsTileNames(true, [entry("a.jpg")])).toBe(true);
   });
 });

@@ -9,6 +9,7 @@
   Issue: tauri-explorer-9djf.5, #128
 -->
 <script lang="ts">
+  import { tileNamesShown } from "$lib/state/tile-names";
   import { onDestroy } from "svelte";
   import type { ExplorerInstance } from "$lib/state/explorer.svelte";
   import { useRowGridView } from "$lib/composables/use-row-grid-view.svelte";
@@ -47,7 +48,7 @@
 
   const effectiveThumbnailSize = $derived(folderTileSize(explorer.currentPath));
   // Sizes, spacing and the fixed row height shared with every tile grid.
-  const layout = $derived(tileLayout(effectiveThumbnailSize, layoutStore.compact, settingsStore.state.tileNames));
+  const layout = $derived(tileLayout(effectiveThumbnailSize, layoutStore.compact, tileNamesShown(explorer.ownEntries)));
 
   // Column count matching CSS repeat(auto-fill, minmax(gridMinWidth, 1fr)),
   // less the viewport's horizontal padding.

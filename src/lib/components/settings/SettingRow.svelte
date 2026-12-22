@@ -39,12 +39,13 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 12px 0;
-    border-bottom: 1px solid var(--divider);
+    gap: 20px;
+    padding: 11px var(--setting-row-inset, 0);
   }
 
-  .setting-row:last-child {
-    border-bottom: none;
+  /* Between visible rows only, so a filtered card has no stray divider. */
+  :global(.setting-row:not(.hidden)) ~ .setting-row {
+    border-top: 1px solid var(--divider);
   }
 
   .setting-info {
@@ -55,13 +56,14 @@
   }
 
   .setting-label {
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 500;
     color: var(--text-primary);
   }
 
   .setting-description {
     font-size: 12px;
+    line-height: 1.45;
     color: var(--text-tertiary);
   }
 </style>

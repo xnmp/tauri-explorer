@@ -16,10 +16,12 @@ pub mod eligibility;
 pub mod release_order;
 #[cfg(target_os = "linux")]
 pub mod restart_fds;
+pub mod system_updater;
 
 use crate::error::AppError;
 use release_order::is_newer;
 use serde::{Deserialize, Serialize};
+use system_updater::SystemUpdater;
 
 /// The newest release's signed updater manifest; also
 /// `plugins.updater.endpoints` in tauri.conf.json.
@@ -37,6 +39,8 @@ pub struct UpdateOffer {
     /// Downloaded and verified: `install_update` applies it on restart.
     /// False means notify-only (view the release page).
     pub ready: bool,
+    /// What installs the release instead, when that is known (#2001).
+    pub system_updater: Option<SystemUpdater>,
 }
 
 /// The signed updater manifest (`latest-alpha.json`, Tauri's static format).
@@ -71,6 +75,7 @@ fn channel_notice(version: &str, current: &str) -> Result<Option<UpdateOffer>, A
         version: version.to_string(),
         url: format!("{RELEASE_TAG_URL}{version}"),
         ready: false,
+        system_updater: None,
     }))
 }
 

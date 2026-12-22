@@ -73,7 +73,7 @@ import { pageForeground } from "./page-foreground";
 // The "-warm-" infix identifies them (warm_pool.rs matches on it too).
 const WARM_LABEL_PREFIX = "explorer-warm-";
 
-/** A parked window's material is fixed when it is created (#1757), so its
+/** A parked window is labelled with the material it was created with (#1757), so its
  *  label records it: a claim made after the Translucency setting changed must
  *  not reveal a window built for the old value. */
 function warmLabelPrefix(material: TranslucencyMaterial | null): string {

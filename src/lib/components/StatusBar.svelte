@@ -6,6 +6,7 @@
   Toggleable with Alt+M U.
 -->
 <script lang="ts">
+  import { tileNamesShown } from "$lib/state/tile-names";
   import type { Snippet } from "svelte";
   let { children }: { children?: Snippet } = $props();
 
@@ -39,11 +40,20 @@
 
   const currentPath = $derived(explorer?.currentPath ?? "");
   // The active pane's Tiles show no names (#2226): say so, and offer them back.
-  const tileNamesHidden = $derived(explorer?.viewMode === "tiles" && !explorer.showsPluginView && !settingsStore.state.tileNames);
+  const tileNamesHidden = $derived(explorer?.viewMode === "tiles" && !explorer.showsPluginView && !tileNamesShown(explorer.ownEntries));
 </script>
 
 <div class="status-bar" data-region="status-bar">
   <div class="status-left">
+    {#if tileNamesHidden}
+      <div class="names-hidden">
+        <button type="button" class="names-hint" aria-label="File names are hidden" aria-describedby="names-hidden-card">?</button>
+        <div class="names-card" id="names-hidden-card">
+          <span>File names are hidden</span>
+          <button type="button" class="names-show" onclick={() => settingsStore.update({ tileNames: true })}>Show names</button>
+        </div>
+      </div>
+    {/if}
     <span class="status-item">
       {totalCount} item{totalCount !== 1 ? "s" : ""}
       {#if folderCount > 0 && fileCount > 0}
@@ -67,17 +77,6 @@
     {/if}
   </div>
   <div class="status-right">
-    {#if tileNamesHidden}
-      <button type="button" class="names-hidden" title="File names are hidden in Tiles view. Click to show them."
-        onclick={() => settingsStore.update({ tileNames: true })}>
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path d="M2 8C3.4 5.4 5.5 4 8 4C10.5 4 12.6 5.4 14 8C12.6 10.6 10.5 12 8 12C5.5 12 3.4 10.6 2 8Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/>
-          <circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.25"/>
-          <path d="M3 13L13 3" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/>
-        </svg>
-        <span>Names hidden</span>
-      </button>
-    {/if}
     {@render children?.()}
     <span class="status-path" title={currentPath}>{currentPath}</span>
   </div>
@@ -132,28 +131,83 @@
   }
 
   .names-hidden {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    height: 20px;
-    margin-right: 12px;
-    padding: 0 8px;
-    border: 1px solid var(--surface-stroke);
-    border-radius: var(--radius-pill);
-    background: var(--subtle-fill-secondary);
-    color: var(--text-secondary);
-    font: inherit;
-    white-space: nowrap;
+    position: relative;
+    display: flex;
     flex-shrink: 0;
-    cursor: pointer;
   }
 
-  .names-hidden:hover {
+  .names-hint {
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: 1px solid var(--control-stroke);
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+    cursor: help;
+  }
+
+  .names-hidden:is(:hover, :focus-within) .names-hint {
     background: var(--subtle-fill-tertiary);
     color: var(--text-primary);
   }
 
-  .names-hidden:focus-visible {
+  /* Shown while the hint or the card itself is hovered or focused; the clear
+     bottom border bridges the gap, so the pointer can cross to the button. */
+  .names-card {
+    position: absolute;
+    left: -8px;
+    bottom: 100%;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 8px 8px 12px;
+    border-bottom: 8px solid transparent;
+    color: var(--text-primary);
+    white-space: nowrap;
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity var(--transition-fast), visibility var(--transition-fast);
+  }
+
+  .names-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border: 1px solid var(--surface-stroke);
+    border-radius: var(--radius-md);
+    background: var(--background-solid);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+  }
+
+  .names-hidden:is(:hover, :focus-within) .names-card {
+    visibility: visible;
+    opacity: 1;
+  }
+
+  .names-show {
+    height: 24px;
+    padding: 0 10px;
+    border: 1px solid var(--control-stroke);
+    border-radius: var(--radius-sm);
+    background: var(--subtle-fill-secondary);
+    color: var(--text-primary);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .names-show:hover {
+    background: var(--subtle-fill-tertiary);
+  }
+
+  .names-hidden button:focus-visible {
     outline: 2px solid var(--focus-stroke-outer);
     outline-offset: 1px;
   }

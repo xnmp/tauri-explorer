@@ -132,11 +132,10 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 4px 8px;
+    padding: 4px 8px 4px 10px;
     width: 100%;
     background: transparent;
     border: 1px solid transparent;
-    border-left-width: var(--selection-indicator-width);
     border-radius: var(--radius-sm);
     cursor: pointer;
     text-align: left;
@@ -157,9 +156,10 @@
   }
 
   .list-view :global(.list-item:where(.selected)) {
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    background: color-mix(in srgb, var(--accent) var(--selected-fill), transparent);
     border-color: transparent;
-    border-left-color: var(--accent);
+    --text-secondary: var(--selected-muted);
+    --text-tertiary: var(--selected-muted);
   }
 
   /* Ghosted entries (hidden, empty folder, cut) dim their icon and quiet

@@ -1,0 +1,20 @@
+{
+  "bundle": {
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/share/keyrings/tauri-explorer.gpg": "../packaging/linux-repos/keys/tauri-explorer.gpg"
+        },
+        "postInstallScript": "../packaging/linux-repos/deb-postinst.sh",
+        "postRemoveScript": "../packaging/linux-repos/deb-postrm.sh"
+      },
+      "rpm": {
+        "files": {
+          "/etc/pki/rpm-gpg/RPM-GPG-KEY-tauri-explorer": "../packaging/linux-repos/keys/tauri-explorer.asc"
+        },
+        "postInstallScript": "../packaging/linux-repos/rpm-post.sh",
+        "postRemoveScript": "../packaging/linux-repos/rpm-postun.sh"
+      }
+    }
+  }
+}

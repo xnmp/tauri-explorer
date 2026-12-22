@@ -21,6 +21,8 @@ use tauri::utils::{WindowEffect, WindowEffectState};
 #[cfg(target_os = "windows")]
 mod inactive_backdrop;
 #[cfg(target_os = "windows")]
+mod live;
+#[cfg(target_os = "windows")]
 pub use inactive_backdrop::keep_backdrop_while_inactive;
 
 /// The URL parameter a JS-created window's material travels in
@@ -35,6 +37,27 @@ pub fn url_material(url: &tauri::Url) -> Option<Material> {
     url.query_pairs()
         .find(|(key, _)| key == WINDOW_MATERIAL_PARAM)
         .and_then(|(_, value)| Material::from_name(&value))
+}
+
+/// Turn the calling window's material on or off while it is open (#1923).
+/// Windows only: there everything a window's creation does for a material can
+/// be redone on a live window (`live`). `background` is the opaque theme
+/// colour an opaque window's webview gets, as at creation.
+#[tauri::command]
+pub async fn set_window_translucent(
+    window: tauri::WebviewWindow,
+    translucent: bool,
+    background: Option<(u8, u8, u8, u8)>,
+) -> Result<(), explorer_platform::error::AppError> {
+    #[cfg(target_os = "windows")]
+    return live::set(window, translucent, background).await;
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, translucent, background);
+        Err(explorer_platform::error::AppError::Other(
+            "An open window's translucency can only change on Windows".into(),
+        ))
+    }
 }
 
 /// The macOS window material behind a translucent window (#1733). `Sidebar`,

@@ -279,6 +279,7 @@ export const systemCommands: Record<string, CommandHandler> = {
         localStorage.getItem(MOCK_LOCAL_KEYS.updateUrl) ??
         "https://github.com/xnmp/tauri-explorer/releases/tag/v9.9.9",
       ready,
+      systemUpdater: localStorage.getItem(MOCK_LOCAL_KEYS.updateSystemUpdater),
     };
   },
   install_update: () => {
@@ -371,6 +372,7 @@ export const systemCommands: Record<string, CommandHandler> = {
   // ----- Window theming (no-op in mock) -----
 
   set_window_theme: () => {},
+  set_window_translucent: () => {},
 
   // ----- Commands that launch external processes (no-op in mock) -----
 
@@ -382,6 +384,8 @@ export const systemCommands: Record<string, CommandHandler> = {
   open_file_with_application: (args) => {
     localStorage.setItem("mock-open-with-launch", JSON.stringify(args));
   },
+
+  show_open_with_dialog: () => {},
 
   open_recycle_bin: () => {
     const error = localStorage.getItem(MOCK_LOCAL_KEYS.openRecycleBinError);

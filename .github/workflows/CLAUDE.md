@@ -6,7 +6,7 @@ dev; PRs into main run only `release-gate.yml`.
 run on every dev push without path filters. The non-gating suites
 (`pathScoped` in `tests/ci-trigger-policy.test.ts`: macOS Native UI, Windows
 soak, Windows installer, perf, native recovery, Rust platforms, image-crop
-codecs) run on a dev push only when it changes their inputs (push `paths`),
+codecs, Linux package repositories) run on a dev push only when it changes their inputs (push `paths`),
 plus a nightly `schedule` on dev and manual dispatch (#1801); they competed
 with the release path for runners on every push. macOS Smoke builds and
 launches the whole app, so it stays on every dev push.

@@ -12,7 +12,7 @@
 //! restart. On Linux and macOS the files are replaced in place and the app
 //! relaunches through the normal exit path (`request_restart`).
 
-use super::eligibility::{self, Bundle, Eligibility, InstallFacts, Os};
+use super::eligibility::{self, Bundle, InstallFacts, Os};
 use crate::error::AppError;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -171,8 +171,4 @@ fn dir_writable(dir: &Path) -> bool {
 #[cfg(not(unix))]
 fn dir_writable(_dir: &Path) -> bool {
     false
-}
-
-pub fn eligibility() -> Eligibility {
-    eligibility::classify(&gather_install_facts())
 }

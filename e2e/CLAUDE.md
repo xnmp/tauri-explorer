@@ -8,7 +8,7 @@ components under test: `src/lib/components/CLAUDE.md`.
 ## Locators and readiness
 
 - Pane focus is state: assert on `.explorer-pane.active`, not on `document.activeElement`. Retained tabs stay mounted as hidden `.pane-tree.retained` layers (#1173): scope locators to the shown tab (`.pane-tree:not(.retained)` or Playwright `:visible`).
-- Settings browser tests must target named controls (for example `.color-theme-select`), not `select.first()`: async language-model settings insert earlier selects, changing the positional locator's identity between focus and assertion (#1010).
+- The Settings dialog shows one section at a time (#2271): call `openSettingsSection(page, name)` (`e2e/helpers.ts`) or fill `.settings-search` before touching a row, and target named controls (for example `.color-theme-select`), not `select.first()`: hidden sections stay mounted, and async language-model settings insert earlier selects (#1010).
 - Column visibility tests must assert mounted row cells as well as headers: they render independently. Require nonempty rows, then check each column before hiding, while hidden, and after restoring (#993).
 - Multi-step WebKit interaction tests must wait for an opened modal to become hidden after Escape before focusing the next surface; otherwise the following shortcut can correctly be rejected while `hasModalOpen` is still true.
 - Keep clock-exact debounce coverage in fake-timer domain tests: an E2E runner may stall between synthetic keystrokes for longer than the debounce and legitimately start an intermediate query, so contract-level final-query tests should update the input atomically.

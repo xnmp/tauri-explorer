@@ -47,6 +47,16 @@ export async function openFileWithApplication(path: string, applicationId: strin
   } catch (error) { return { ok: false, error: extractError(error) }; }
 }
 
+/** Windows' own "Open with" chooser. Windows does not say whether the user
+ *  opened the file or cancelled, so nothing is recorded as opened. */
+export async function showOpenWithDialog(path: string): Promise<ApiResult<void>> {
+  const guard = virtualPathGuard(path);
+  if (guard) return guard;
+  try {
+    return { ok: true, data: await invoke<void>("show_open_with_dialog", { path }) };
+  } catch (error) { return { ok: false, error: extractError(error) }; }
+}
+
 /**
  * Open a file in the system's default application.
  *

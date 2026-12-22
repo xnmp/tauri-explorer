@@ -38,7 +38,7 @@ repacks the `.deb`, and the source `PKGBUILD` and Nix builds are `--no-bundle`.
 | Windows NSIS `-setup.exe` / MSI | yes | |
 | macOS `.app` in a writable location | yes | not from a mounted DMG or App Translocation |
 | Linux AppImage | yes, when running from it and its directory is writable | the executable must lie in `$APPDIR` (an inherited `$APPIMAGE` alone could name another app's image) |
-| Linux `.deb` / `.rpm` | no, notify only | the package manager owns them; `dpkg -i` cannot pull new dependencies and the plugin's password fallbacks end in a terminal `sudo` |
+| Linux `.deb` / `.rpm` | no, notify only | the package manager owns them; `dpkg -i` cannot pull new dependencies and the plugin's password fallbacks end in a terminal `sudo`. Their updates come from the [package repositories](linux-repos.md) when those are on, and the notice says so |
 | Arch (`PKGBUILD`, AUR `-bin`), Nix, dev builds | no, notify only | the system package manager owns the files |
 
 The manifest still publishes `linux-x86_64-deb`/`-rpm` entries; only the app's

@@ -375,23 +375,32 @@
   }
 
   /* Hairline column separator (#1644): centred in the 8px resize hit area so
-     the visible boundary is exactly where dragging resizes the column. */
+     the visible boundary is exactly where dragging resizes the column. It
+     grows into the accent bar of the panel dividers, from the same tokens and
+     with the same timing (ResizeHandle.svelte, #2260). */
   .column-resize-handle::after {
     content: "";
     position: absolute;
     left: 50%;
     top: 20%;
     bottom: 20%;
-    width: 1px;
+    width: var(--resize-line-width, 1px);
     transform: translateX(-50%);
+    border-radius: 2px;
     background: var(--layout-hairline, var(--divider));
     pointer-events: none;
   }
 
-  .column-resize-handle:hover,
-  .column-resize-handle.active {
-    background: var(--accent);
-    opacity: 0.3;
+  .column-resize-handle:is(:hover, :focus-visible, .active)::after {
+    top: 0;
+    bottom: 0;
+    width: var(--resize-active-width, 3px);
+    background: var(--resize-active, var(--accent));
+  }
+
+  .column-resize-handle:is(:hover, :focus-visible):not(.active)::after {
+    transition: 80ms var(--resize-hover-delay, 250ms);
+    transition-property: top, bottom, width, background-color;
   }
 
   .column-resize-handle:focus-visible {

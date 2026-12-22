@@ -1,6 +1,6 @@
 # #1351 — clicked rows drew the keyboard ring on macOS/Windows
 
-Selected rows show an accent edge only; the full 2px ring is FileList's
+(Selection is a fill and the ring 1px since #2261.) Selected rows show an accent edge only; the full 2px ring is FileList's
 `:focus-visible` keyboard indicator. #1338 mistook the macOS ring for intended
 selection chrome and gave every selected row a full accent border; #1351
 reverted that.

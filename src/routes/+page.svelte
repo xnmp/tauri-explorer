@@ -127,7 +127,8 @@
   // background goes transparent so the material shows wherever the layout
   // leaves the window uncovered. Layouts react to [data-native-backdrop]; the
   // material contract (tints, coverages) keys on [data-material], whose value
-  // names the material. The material is this window's, fixed at creation.
+  // names the material. The material is this window's, and can change
+  // while it is open on Windows (#1923).
   //
   // Translucency Opacity (#1735): its coverages go inline on the root so the
   // setting beats a colour theme's own values. Removed without a material so
@@ -418,9 +419,6 @@
     /* Shadows */
     --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.04);
     --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.06), 0 0 1px rgba(0, 0, 0, 0.04);
-
-    /* Selection indicator */
-    --selection-indicator-width: 3px;
 
     /* Z-index scale — every overlay layer uses these tokens so layers can't
        silently collide. Component-local stacking inside panes stays < 200. */

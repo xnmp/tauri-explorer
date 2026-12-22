@@ -17,6 +17,7 @@ const pathScoped = [
   "native-recovery.yml",
   "rust-platforms.yml",
   "image-crop.yml",
+  "linux-repos.yml",
 ];
 // macOS Smoke builds and launches the whole app, so a path filter would admit
 // nearly every code push; it stays on every dev push.
@@ -269,6 +270,7 @@ describe("dev-push path filters (#1801)", () => {
     "image-crop.yml": ["src-tauri/crates/explorer-platform/src/image_crop.rs", "src-tauri/src/files/image_crop.rs", "src-tauri/crates/explorer-platform/src/files/recovery/runtime.rs",
       "src-tauri/crates/explorer-platform/src/files/replacement.rs", "src-tauri/crates/explorer-platform/src/thumbnails/preview_rendition.rs", "src-tauri/vendor/wry/src/lib.rs",
       "src-tauri/vendor/explorer-avif/src/lib.rs", "src-tauri/Cargo.lock", "e2e-tauri/fixtures/image-crop/quadrants.png"],
+    "linux-repos.yml": ["packaging/linux-repos/deb-postinst.sh", "src-tauri/tauri.linux-repos.conf.json"],
   };
 
   it("covers every path-scoped suite", () => {

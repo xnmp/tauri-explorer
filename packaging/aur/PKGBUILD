@@ -43,6 +43,8 @@ sha256sums_x86_64=('d1fa5acd47b0b1de24a09ca810ff45d6f4f40c208d186aebcee89ba001eb
 package() {
   # Binary, .desktop file, and hicolor icons straight from the deb payload.
   bsdtar -xf "$srcdir/data.tar.gz" -C "$pkgdir" usr
+  # The .deb's APT signing key (#2001) means nothing to pacman.
+  rm -rf -- "$pkgdir/usr/share/keyrings"
 
   # xdg-desktop-portal FileChooser backend (system file picker).
   # Enable by adding to ~/.config/xdg-desktop-portal/portals.conf:

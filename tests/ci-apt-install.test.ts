@@ -11,7 +11,7 @@ import { parse } from "yaml";
 // step (eligible for ci-auto-rerun) instead of at the job timeout.
 const SCRIPT = new URL("../.github/actions/tauri-linux-deps/apt.sh", import.meta.url).pathname;
 const ACTION = "./.github/actions/tauri-linux-deps";
-const WORKFLOWS = ["ci", "e2e-tauri", "image-crop", "native-recovery", "release", "shared-ai-services"];
+const WORKFLOWS = ["ci", "e2e-tauri", "image-crop", "linux-repos", "native-recovery", "release", "shared-ai-services"];
 
 const dirs: string[] = [];
 afterEach(() => {

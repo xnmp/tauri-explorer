@@ -1,5 +1,11 @@
 /** Host-owned text connection metadata. Credentials are always write-only. */
 export type TextTransport = "codex-cli" | "claude-code-cli" | "openai-chat-completions" | "anthropic-messages";
+export const TRANSPORT_LABELS: Record<TextTransport, string> = {
+  "codex-cli": "Codex CLI",
+  "claude-code-cli": "Claude Code CLI",
+  "openai-chat-completions": "OpenAI-compatible Chat Completions",
+  "anthropic-messages": "Anthropic Messages",
+};
 export type CredentialSource = { kind: "none" } | { kind: "environment"; name: string } | { kind: "secret"; id: string };
 interface CommonProfile { id: string; name: string; model: string; timeoutMs: number }
 export type CliTextProfile = CommonProfile & { transport: "codex-cli" | "claude-code-cli"; executablePath: string };

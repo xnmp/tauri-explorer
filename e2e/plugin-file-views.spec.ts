@@ -3,7 +3,7 @@
  * exercised through the built-in demo plugin's "Demo Cards" view.
  */
 import { test, expect, type Page } from "./fixtures";
-import { applySettingsAndReload, HOME_URL, pressShortcut, runPaletteCommand, switchViewMode, waitForEntries } from "./helpers";
+import { applySettingsAndReload, HOME_URL, pressShortcut, runPaletteCommand, switchViewMode, waitForEntries, openSettingsSection } from "./helpers";
 
 async function setDemoPluginEnabled(page: Page, enabled: boolean) {
   await page.keyboard.press("Control+,");
@@ -38,6 +38,7 @@ async function setGlobalTileSize(page: Page, size: "small" | "medium" | "large" 
   await page.keyboard.press("Control+,");
   const dialog = page.locator(".settings-dialog");
   await expect(dialog).toBeVisible({ timeout: 2000 });
+  await openSettingsSection(page, "Appearance");
   const row = dialog.locator(".setting-row").filter({ has: page.locator(".setting-label", { hasText: /^Thumbnail Size$/ }) });
   await row.scrollIntoViewIfNeeded();
   await row.locator("select").selectOption(size);

@@ -58,7 +58,8 @@ export function createTextSettingsController(backend: TextConnectionsApi = api) 
   function updateProfile(profile: TextProfile) { edit(draft => ({ ...draft, profiles: draft.profiles.map(item => item.id === profile.id ? profile : item) })); }
   function addProfile() {
     const profile = newTextProfile(crypto.randomUUID(), get(state).configuration?.profiles.find(p => p.transport === "codex-cli")?.model ?? "");
-    edit(draft => ({ ...draft, profiles: [...draft.profiles, profile] }));
+    // With no default yet, the first profile becomes it: enabling requires one.
+    edit(draft => ({ ...draft, defaultProfileId: draft.defaultProfileId ?? profile.id, profiles: [...draft.profiles, profile] }) as TextConfiguration);
     patch({ selectedProfileId: profile.id });
   }
   function deleteProfile(profileId: string) {

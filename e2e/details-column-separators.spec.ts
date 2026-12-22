@@ -37,3 +37,24 @@ test("details headers draw a visible hairline at every column boundary", async (
 
   await page.locator(".column-headers").first().screenshot({ path: "screenshots/fix/hairline-column-separators/headers.png" });
 });
+
+test("a column separator grows into the panel dividers' accent line on hover (#2260)", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 600 });
+  await page.goto("/?path=/home/user/Documents&viewMode=details");
+  const handle = page.locator(".pane-tree:not(.retained) .column-resize-handle").first();
+  await expect(handle).toBeVisible();
+  const look = () => handle.evaluate(element => {
+    const line = getComputedStyle(element, "::after");
+    const probe = document.createElement("i");
+    probe.style.color = "var(--accent)";
+    element.append(probe);
+    const accent = getComputedStyle(probe).color;
+    probe.remove();
+    const own = getComputedStyle(element);
+    return { width: line.width, accent: line.backgroundColor === accent, hitArea: own.backgroundColor, opacity: own.opacity };
+  });
+  expect(await look()).toEqual({ width: "1px", accent: false, hitArea: "rgba(0, 0, 0, 0)", opacity: "1" });
+  await handle.hover();
+  await expect.poll(look).toEqual({ width: "3px", accent: true, hitArea: "rgba(0, 0, 0, 0)", opacity: "1" });
+  if (process.env.CAPTURE_EVIDENCE) await page.screenshot({ path: "screenshots/feat/column-resize-indicator/hover.png", animations: "disabled" });
+});

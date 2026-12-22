@@ -68,26 +68,40 @@
   cursor: default;
 }
 
-/* A grouped card of fields, matching the dialog's divider language. */
-.settings-group {
+/* A bare fieldset: labels in a left column, controls and help in the right. */
+.settings-fields {
   display: grid;
-  gap: 14px;
+  gap: 10px;
   min-width: 0;
   margin: 0;
-  padding: 14px 16px 16px;
-  background: var(--control-fill-tertiary, transparent);
-  border: 1px solid var(--divider);
-  border-radius: var(--radius-md, var(--radius-sm));
+  padding: 0;
+  border: 0;
 }
 
-.settings-group > legend {
-  padding: 0 6px;
-  margin-left: -6px;
+.settings-fields > .settings-field {
+  grid-template-columns: 132px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.settings-fields > :is(.settings-help, .settings-actions) {
+  margin: -4px 0 0 144px;
+}
+
+.settings-fields > .settings-switch-row {
+  font-size: 12px;
   color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+}
+
+@container (max-width: 640px) {
+  .settings-fields > .settings-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .settings-fields > :is(.settings-help, .settings-actions) {
+    margin-left: 0;
+  }
 }
 
 .settings-help {
@@ -123,12 +137,12 @@
   -webkit-appearance: none;
   position: relative;
   flex: 0 0 auto;
-  width: 40px;
-  height: 22px;
+  width: 36px;
+  height: 20px;
   margin: 0;
   background: var(--control-fill-secondary);
   border: 1px solid var(--control-stroke);
-  border-radius: 11px;
+  border-radius: 10px;
   cursor: pointer;
 }
 
@@ -137,8 +151,8 @@
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: var(--text-secondary);
   transition: transform var(--transition-fast);
@@ -150,7 +164,7 @@
 }
 
 .settings-switch:checked::before {
-  transform: translateX(18px);
+  transform: translateX(16px);
   background: var(--text-on-accent);
 }
 

@@ -20,7 +20,7 @@ use std::{
 use windows::{
     core::{implement, Error as WindowsError, HRESULT, PCWSTR},
     Win32::{
-        Foundation::E_ABORT,
+        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, E_ABORT},
         Globalization::{CompareStringOrdinal, CSTR_EQUAL},
         System::Com::{
             CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
@@ -683,9 +683,26 @@ pub fn purge_exact(
     }
     let mut name = parsing_name_utf16.clone();
     name.push(0);
-    let source: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None) }
-        .map_err(|error| windows_error("Could not open the Recycle Bin item", error))?;
-    delete_shell_item(source, true)
+    let open = || -> windows::core::Result<IShellItem> {
+        unsafe { SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None) }
+    };
+    let source =
+        open().map_err(|error| windows_error("Could not open the Recycle Bin item", error))?;
+    match delete_shell_item(source, true) {
+        // The Shell reports a purge with statuses that prove nothing (#2009).
+        // Unlike an original path, a Recycle Bin identity is never reused, so
+        // its absence does.
+        Err(AppError::MutationUncertain(_)) if open().is_err_and(|error| is_not_found(&error)) => {
+            Ok(TrashSuccess::default())
+        }
+        outcome => outcome,
+    }
+}
+
+fn is_not_found(error: &windows::core::Error) -> bool {
+    [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]
+        .iter()
+        .any(|code| error.code() == HRESULT::from_win32(code.0))
 }
 
 fn delete_shell_item(source: IShellItem, permanent: bool) -> Result<TrashSuccess, AppError> {

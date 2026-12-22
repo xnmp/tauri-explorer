@@ -27,6 +27,15 @@ export async function setWindowTheme(theme: "light" | "dark"): Promise<void> {
   }
 }
 
+/** Turn this window's native material on or off while it is open (Windows
+ *  only, #1923). `background` is the opaque theme colour to go back to. */
+export async function setWindowTranslucent(
+  translucent: boolean,
+  background: readonly [number, number, number, number] | null,
+): Promise<void> {
+  await invoke<void>("set_window_translucent", { translucent, background });
+}
+
 /**
  * Set an explicit ffmpeg binary path for video/audio thumbnails (empty string
  * clears it and reverts to auto-detection). Best-effort; ignores errors.

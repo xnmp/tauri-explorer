@@ -7,6 +7,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use explorer_platform::lifetime::Owner;
 use futures::channel::{mpsc, oneshot};
@@ -264,6 +265,27 @@ pub fn toast(client: ClientId, kind: ToastKind, message: String, cx: &mut App) {
     if let Some(workspace) = workspace {
         workspace
             .update(cx, |ws, cx| ws.show_toast(kind, message, cx))
+            .ok();
+    }
+}
+
+/// Says why a drag out of the trash was refused.
+pub fn trash_refused(why: &str, window: &Window, cx: &mut App) {
+    let text = crate::domain::trash_label::platform_trash_text(why);
+    toast(session(window, cx).client, ToastKind::Info, text, cx);
+}
+
+/// [`toast`], gone after `shown`.
+pub fn toast_for(
+    client: ClientId,
+    kind: ToastKind,
+    message: String,
+    shown: Duration,
+    cx: &mut App,
+) {
+    if let Some(workspace) = AppState::get(cx).workspace(client) {
+        workspace
+            .update(cx, |ws, cx| ws.show_toast_for(kind, message, shown, cx))
             .ok();
     }
 }

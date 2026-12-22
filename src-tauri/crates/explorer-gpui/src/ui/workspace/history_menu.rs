@@ -13,6 +13,7 @@ use crate::domain::paths;
 use crate::model::workspace::PaneId;
 use crate::ui::icons::{artwork_image, entry_icon, glyph};
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 
 /// `.history-menu`'s `min-width`, and its margin from the window's edge.
 const MENU_MIN_WIDTH: f32 = 240.0;
@@ -98,6 +99,7 @@ impl WorkspaceView {
             let index = item.index;
             div()
                 .id(("history-item", index))
+                .menu_tooltip(crate::domain::wire::display(&item.path), &menu._tooltips)
                 .test_support()
                 .flex()
                 .items_center()

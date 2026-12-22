@@ -18,6 +18,7 @@ use gpui_kit::*;
 
 use super::{BookmarkDrag, RowDrag};
 use crate::domain::bookmark_drop::{self, Action, Source};
+use crate::domain::trash_label::TRASH_NEEDS_FOLDER;
 use crate::domain::wire;
 use crate::model::mutations::drop_sources;
 use crate::ui::app_state::AppState;
@@ -172,13 +173,19 @@ pub(super) fn drop_target<E: InteractiveElement>(
     let el = folder_drop(
         el,
         true,
-        move |source, paths, _, cx| match bookmark_drop::action(source, folder.is_some())? {
-            Action::Pin => {
+        move |source, paths, window, cx| match bookmark_drop::action(source, folder.is_some()) {
+            Some(Action::Pin) => {
                 pin(paths, cx);
                 None
             }
-            Action::Transfer | Action::Restore => {
+            Some(Action::Transfer | Action::Restore) => {
                 Some((ws.upgrade()?.read(cx).active_pane(), folder.clone()?))
+            }
+            None => {
+                if source == Source::Trash {
+                    mutations::trash_refused(TRASH_NEEDS_FOLDER, window, cx);
+                }
+                None
             }
         },
     );

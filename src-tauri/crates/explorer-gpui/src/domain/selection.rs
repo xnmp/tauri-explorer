@@ -154,6 +154,11 @@ impl Selection {
         self.cursor = first;
     }
 
+    /// Adds `paths` to the selection; the cursor and anchor stay.
+    pub fn add_paths(&mut self, paths: impl IntoIterator<Item = String>) {
+        self.selected.extend(paths);
+    }
+
     pub fn clear(&mut self) {
         self.selected.clear();
     }

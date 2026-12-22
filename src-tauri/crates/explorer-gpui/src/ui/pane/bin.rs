@@ -112,7 +112,7 @@ impl PaneView {
                 }
                 this.loading_reveal = (None, false);
                 this.follow_graph(None, cx);
-                this.repo_root = None;
+                this.repo_scope = None;
                 this.sync_peek(cx);
                 if !shown {
                     this.rows_scroll.scroll_to_item(0, ScrollStrategy::Top);

@@ -25,13 +25,14 @@ use crate::domain::terminal_keys::{self, KeyAction, KeyPress, KeyRouter, Route};
 use crate::domain::terminal_mouse::{self as mouse, MouseEvent as Reported, Tracking, Wheel};
 use crate::domain::terminal_shell::{self, CwdFollow, InjectedCds};
 use crate::domain::terminal_theme::{palette, TerminalPalette};
+use crate::domain::trash_label::TRASH_HAS_NO_PATH;
 use crate::model::terminal::{
     self as session, GridSize, PtyEvent, ScreenCell, SelectionKind, Span, TerminalSession,
 };
 use crate::ui::actions::Run;
 use crate::ui::app_state::AppState;
 use crate::ui::keyed;
-use crate::ui::pane::EntryDrag;
+use crate::ui::pane::{EntryDrag, TrashDrag};
 use crate::ui::theme::{hsla, mono_font, Tokens};
 use crate::ui::tooltip::TooltipExt as _;
 
@@ -1331,6 +1332,10 @@ impl Render for TerminalPanel {
             .on_drop(cx.listener(|this, p: &ExternalPaths, window, cx| {
                 cx.stop_propagation();
                 this.dropped(p.paths(), window, cx);
+            }))
+            .on_drop(cx.listener(|_, _: &TrashDrag, window, cx| {
+                cx.stop_propagation();
+                crate::ui::mutations::trash_refused(TRASH_HAS_NO_PATH, window, cx);
             }))
             .child(
                 div()

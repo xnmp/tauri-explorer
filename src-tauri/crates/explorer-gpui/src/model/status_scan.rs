@@ -164,6 +164,13 @@ impl StatusScans {
         result
     }
 
+    /// The newest finished scan of `root`, however old, if it succeeded.
+    pub fn last(&self, root: &str) -> Option<GitStatusSummary> {
+        let slots = self.lock();
+        let (_, result) = slots.get(root)?.last.as_ref()?;
+        result.as_ref().as_ref().ok().cloned()
+    }
+
     /// How many scans actually ran (tests: one per change, not per consumer).
     pub fn runs(&self) -> usize {
         self.runs.load(Ordering::Relaxed)

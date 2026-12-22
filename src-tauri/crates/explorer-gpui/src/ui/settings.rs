@@ -541,6 +541,7 @@ impl SettingsView {
         let clear = (wallpaper && !current.is_empty()).then(|| {
             let critical = tk.c(|t| t.critical);
             control_box(div().id("setting-clear-background-image"), false, tk)
+                .gtk_tooltip("Clear wallpaper")
                 .test_support()
                 .flex_none()
                 .size(tk.px(28.))
@@ -1192,6 +1193,7 @@ impl SettingsView {
             .gap(tk.px(6.))
             .child(
                 action("setting-layout-open-folder", "Open folder")
+                    .gtk_tooltip("Open the layouts folder")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenLayoutsFolder))),
             )
             .child(

@@ -21,6 +21,7 @@ use crate::ui::field::{Field, TextField};
 use crate::ui::modal::{Card, DialogFrame, RADIUS_SM};
 use crate::ui::settings::DialogEvent;
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 use crate::ui::workspace::WorkspaceView;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,6 +206,7 @@ impl WorkspacesView {
     fn icon_button(
         id: (&'static str, usize),
         glyph: &'static str,
+        title: &'static str,
         danger: bool,
         tk: &Tokens,
     ) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
@@ -217,6 +219,7 @@ impl WorkspacesView {
         div()
             .id(id)
             .test_support()
+            .gtk_tooltip(title)
             .flex_none()
             .size(tk.px(28.))
             .flex()
@@ -299,15 +302,20 @@ impl WorkspacesView {
                     }
                 });
             let edit = if editing {
-                Self::icon_button(("workspace-confirm", ix), "\u{2713}", false, tk)
+                Self::icon_button(("workspace-confirm", ix), "\u{2713}", "Confirm", false, tk)
                     .on_click(cx.listener(|this, _, w, cx| this.confirm_rename(w, cx)))
             } else {
                 let (id, name) = (id.clone(), w.name.clone());
-                Self::icon_button(("workspace-rename-button", ix), "\u{270e}", false, tk).on_click(
-                    cx.listener(move |this, _, w, cx| {
-                        this.start_rename(id.clone(), name.clone(), w, cx)
-                    }),
+                Self::icon_button(
+                    ("workspace-rename-button", ix),
+                    "\u{270e}",
+                    "Rename",
+                    false,
+                    tk,
                 )
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    this.start_rename(id.clone(), name.clone(), w, cx)
+                }))
             };
             div()
                 .id(("workspace-item", ix))
@@ -322,7 +330,7 @@ impl WorkspacesView {
                 .child(info)
                 .child(
                     div().flex().flex_none().gap(tk.px(4.)).child(edit).child(
-                        Self::icon_button(("workspace-delete", ix), "\u{d7}", true, tk)
+                        Self::icon_button(("workspace-delete", ix), "\u{d7}", "Delete", true, tk)
                             .on_click(cx.listener(move |this, _, _, cx| this.delete(&id, cx))),
                     ),
                 )

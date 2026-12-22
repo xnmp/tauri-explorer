@@ -183,16 +183,20 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             drag: RowDrag::Target,
         })
         .collect();
-    bookmarks.extend(store.bookmarks.iter().map(|p| Row {
-        label: wire::display(paths::basename(p)),
-        path: p.clone(),
-        glyph: "bookmark-folder",
-        color: None,
-        removable: Some(SidebarAction::RemoveBookmark(p.clone())),
-        detail: None,
-        mount: None,
-        button: false,
-        drag: RowDrag::Bookmark,
+    bookmarks.extend(store.bookmarks.iter().map(|p| {
+        let label = wire::display(paths::basename(p));
+        let (glyph, color) = crate::domain::special_folders::bookmark_icon(&label);
+        Row {
+            label,
+            path: p.clone(),
+            glyph,
+            color: color.and_then(Rgba::parse),
+            removable: Some(SidebarAction::RemoveBookmark(p.clone())),
+            detail: None,
+            mount: None,
+            button: false,
+            drag: RowDrag::Bookmark,
+        }
     }));
     if state.settings.show_recycle_bin {
         // The in-app Recycle Bin location, listed through the platform
@@ -800,6 +804,11 @@ fn remove_button(
     cx: &mut Context<WorkspaceView>,
 ) -> AnyElement {
     let group = SharedString::from(format!("{row_group}-x"));
+    let title = match &action {
+        SidebarAction::DismissRecent(_) => "Remove from Recent",
+        SidebarAction::RemoveBookmark(_) => "Unpin from Bookmarks",
+        _ => "Remove from Bookmarks",
+    };
     let hover = tk.c(|t| t.hover);
     div()
         .id(group.clone())
@@ -813,6 +822,7 @@ fn remove_button(
         .child(
             div()
                 .id(SharedString::from(format!("{group}-btn")))
+                .gtk_tooltip(title)
                 .test_support()
                 .size(tk.px(18.))
                 .relative()

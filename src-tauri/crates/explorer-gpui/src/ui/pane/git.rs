@@ -24,6 +24,9 @@ use crate::ui::watch_slot::{Landing, WatchSlot};
 /// status pass.
 const REPO_DEBOUNCE: Duration = Duration::from_millis(300);
 
+/// `git-warm.ts`'s `debounceMs`.
+const WARM_DELAY: Duration = Duration::from_millis(250);
+
 #[derive(Default)]
 pub(super) struct PaneGit {
     badges: GitBadges,
@@ -31,6 +34,8 @@ pub(super) struct PaneGit {
     peek: PeekBadges,
     load: Option<Task<()>>,
     cancel: Option<Arc<AtomicBool>>,
+    /// The repository entered last, and its views' first reads.
+    warm: Option<(String, Task<()>)>,
     /// The watched repository root and its watch.
     repo_watch: Option<(String, WatchSlot)>,
     /// Watches on the repositories open peek folders belong to, other than
@@ -95,6 +100,27 @@ impl PaneView {
         } else if !self.scm_wanted(cx) {
             self.git.scm = None;
         }
+    }
+
+    /// Reads the commit graph and Source Control ahead of their first
+    /// opening, once the pane has stayed in a repository for [`WARM_DELAY`]
+    /// (#287); once per repository entered. Leaving it drops the work.
+    pub(super) fn warm_git(&mut self, cx: &mut Context<Self>) {
+        let root = self.repo_scope().map(|s| s.root.clone());
+        if self.git.warm.as_ref().map(|(root, _)| root) == root.as_ref() {
+            return;
+        }
+        self.git.warm = root.map(|root| {
+            let warmed = root.clone();
+            let task = cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(WARM_DELAY).await;
+                cx.update(|cx| crate::ui::git_graph::warm(&warmed, cx))
+                    .await;
+            });
+            (root, task)
+        });
+        // A read dropped above lets go of its repository's lease.
+        cx.defer(crate::ui::git_graph::lease_cached_repos);
     }
 
     /// Reloads the badges for the pane's folder (and the SCM panel, when
@@ -331,7 +357,14 @@ impl PaneView {
 
     fn open_scm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dir = self.state.path().to_string();
-        let panel = cx.new(|cx| ScmPanel::new(&dir, window, cx));
+        let last = self.repo_scope().and_then(|scope| {
+            let summary = AppState::get(cx).status_scans.last(&scope.root)?;
+            Some(crate::model::git::ScmSnapshot {
+                summary,
+                relative_dir: scope.relative_dir.clone(),
+            })
+        });
+        let panel = cx.new(|cx| ScmPanel::new(&dir, last, window, cx));
         let sub = cx.subscribe_in(
             &panel,
             window,
@@ -476,6 +509,13 @@ impl PaneView {
         self.show_graph(root, cx);
         cx.emit(PaneEvent::GraphTargetsChanged);
         cx.notify();
+    }
+
+    /// Shows the file list in place of a commit graph.
+    pub fn hide_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.git.graph.is_some() || self.git.graph_lookup.is_some() {
+            self.toggle_graph(window, cx);
+        }
     }
 
     fn show_graph(&mut self, root: &str, cx: &mut Context<Self>) {

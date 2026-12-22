@@ -393,9 +393,10 @@ impl WorkspaceView {
     ) -> Option<AnyElement> {
         let picker = self.file_picker.as_ref()?;
         let view = self.active_pane().read(cx).state.view;
-        let toggle = |id: &'static str, icon: IconName, on: bool| {
+        let toggle = |id: &'static str, title: &'static str, icon: IconName, on: bool| {
             div()
                 .id(id)
+                .gtk_tooltip(title)
                 .test_support()
                 .flex()
                 .items_center()
@@ -429,6 +430,11 @@ impl WorkspaceView {
             .child(
                 toggle(
                     "picker-toggle-sidebar",
+                    if picker.prefs.show_sidebar {
+                        "Collapse sidebar"
+                    } else {
+                        "Expand sidebar"
+                    },
                     IconName::PanelLeft,
                     picker.prefs.show_sidebar,
                 )
@@ -437,6 +443,11 @@ impl WorkspaceView {
             .child(
                 toggle(
                     "picker-toggle-miller",
+                    if picker.prefs.show_miller {
+                        "Collapse Miller column"
+                    } else {
+                        "Expand Miller column"
+                    },
                     IconName::Columns3,
                     picker.prefs.show_miller,
                 )
@@ -444,13 +455,20 @@ impl WorkspaceView {
             );
         let views = group("picker-views")
             .child(
-                toggle("picker-view-list", IconName::List, view == ViewMode::List).on_click(
+                toggle(
+                    "picker-view-list",
+                    "List view",
+                    IconName::List,
+                    view == ViewMode::List,
+                )
+                .on_click(
                     cx.listener(|this, _, w, cx| this.picker_view(CommandId::ViewList, w, cx)),
                 ),
             )
             .child(
                 toggle(
                     "picker-view-details",
+                    "Details view",
                     IconName::Table,
                     view == ViewMode::Details,
                 )
@@ -461,6 +479,7 @@ impl WorkspaceView {
             .child(
                 toggle(
                     "picker-view-tiles",
+                    "Tiles view",
                     IconName::LayoutGrid,
                     view == ViewMode::Tiles,
                 )
@@ -555,6 +574,7 @@ impl WorkspaceView {
                                 .child(
                                     div()
                                         .id("picker-close")
+                                        .gtk_tooltip("Cancel (Esc)")
                                         .test_support()
                                         .flex()
                                         .items_center()

@@ -65,7 +65,8 @@ impl Default for SortSpec {
 }
 
 /// Contiguous, immutable directory snapshot in Structure-of-Arrays form.
-#[derive(Debug, Clone)]
+/// Two scans are equal when they read the same entries in the same order.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirArena {
     dir_path_wire: String,
     path_prefix: String,

@@ -2211,6 +2211,8 @@ impl WorkspaceView {
                 != crate::domain::folder_peek::PeekCapability::None,
             peek_target: pane.state.peek_command_target().is_some(),
             peek_escape: pane.state.peek_escape_target().is_some(),
+            lineage_offered: !pane.state.lineage.offered().is_empty(),
+            selection_has_edits: !pane.state.selected_edits().is_empty(),
             terminal_enabled: AppState::get(cx).settings.enable_terminal,
             can_go_back: pane.state.can_go_back(),
             can_go_forward: pane.state.can_go_forward(),
@@ -3362,7 +3364,12 @@ impl WorkspaceView {
                 // `.filter-bar.ai`: 280px with a 4px leading inset, the AI
                 // chip in place of the search icon.
                 .map(|d| match chip {
-                    Some(chip) => d.w(tk.px(280.)).pl(tk.px(4.)).child(chip.render(tk)),
+                    Some(chip) => {
+                        let pane = self.active_pane().read(cx);
+                        let query = pane.state.ai_filter().target().map(|t| t.query.as_str());
+                        let title = format!("AI filter: {}", query.unwrap_or_default());
+                        d.w(tk.px(280.)).pl(tk.px(4.)).child(chip.render(title, tk))
+                    }
                     None => d.child(
                         Icon::new(IconName::Search)
                             .with_size(tk.px(14.))
@@ -4079,6 +4086,7 @@ impl WorkspaceView {
                     .child(
                         div()
                             .id("status-path")
+                            .gtk_tooltip(wire::display(&path))
                             .test_support()
                             .flex_1()
                             .min_w_0()
@@ -5097,8 +5105,25 @@ impl WorkspaceView {
             self.overlay = None;
             self.focus_active(window, cx);
         }
+        // A pane already on the folder shows it, the active one first
+        // (`findRevealPane`).
+        let dir = paths::parent(&path);
+        let on_folder = |id: &PaneId| {
+            let pane = self.panes.get(id).map(|p| p.read(cx));
+            pane.is_some_and(|p| Some(p.state.path()) == dir.as_deref())
+        };
+        let active = self.model.active_pane();
+        let shown = std::iter::once(active)
+            .chain(self.model.all_panes())
+            .find(|id| on_folder(id));
+        if let Some(id) = shown {
+            self.activate_pane(id, window, cx);
+        }
         let pane = self.active_pane();
-        pane.update(cx, |p, cx| p.reveal_entry(path, cx));
+        pane.update(cx, |p, cx| {
+            p.hide_graph(window, cx);
+            p.reveal_entry(path, cx)
+        });
         cx.notify();
     }
 }

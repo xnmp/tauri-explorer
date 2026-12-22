@@ -266,6 +266,8 @@ pub struct PaneState {
     pub peek: PeekSession,
     /// Declarative entry lineage providers, user toggles, and loaded graph (#1431).
     pub lineage: crate::model::entry_lineage::PaneLineage,
+    /// The lineage grouping `tree` was built with, if any.
+    grouped: Option<crate::domain::entry_lineage::GroupedLineage>,
     /// The lineage group row last clicked, which the Preview shows in place
     /// of a file (`previewTarget`): the folder it was clicked in, so a
     /// navigation drops it.
@@ -330,6 +332,7 @@ impl PaneState {
             type_ahead_at: None,
             peek: PeekSession::default(),
             lineage: crate::model::entry_lineage::PaneLineage::default(),
+            grouped: None,
             preview_target: None,
             revealed_path: None,
             cursor_pos: None,
@@ -1152,6 +1155,7 @@ impl PaneState {
     /// Re-projects the peek tree and drops selected rows it no longer
     /// shows. Remembered membership survives a capability of "none".
     fn rebuild_tree(&mut self) {
+        self.grouped = None;
         let filtered = !self.effective_filter().trim().is_empty();
         let grouped = match (
             &self.listing,
@@ -1235,6 +1239,7 @@ impl PaneState {
             }
             _ => None,
         };
+        self.grouped = grouped;
         self.change_selection(|sel, rows| {
             sel.retain_listed(rows);
             sel.lift_to_listed(rows);
@@ -1265,6 +1270,42 @@ impl PaneState {
         } else {
             false
         }
+    }
+
+    /// Shows every offered lineage, or hides them when all are shown
+    /// already. Returns whether they are now shown.
+    pub fn toggle_all_lineage(&mut self) -> bool {
+        let shown = self.lineage.toggle_all();
+        self.rebuild_tree();
+        shown
+    }
+
+    /// The selection's lineage descendants, which "Select with Edits"
+    /// adds. Empty where nothing is grouped.
+    pub fn selected_edits(&self) -> Vec<String> {
+        match &self.grouped {
+            Some(g) if !self.selection.is_empty() => {
+                g.descendants(&self.selection.ordered(&self.rows()))
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// `selectWithEdits`: adds every lineage descendant of the selected
+    /// files, opening their lineages so nothing selected is hidden.
+    pub fn select_with_edits(&mut self) {
+        let edits = self.selected_edits();
+        let Some(grouped) = self.grouped.as_ref().filter(|_| !edits.is_empty()) else {
+            return;
+        };
+        let selected = self.selection.ordered(&self.rows());
+        for path in selected.iter().chain(&edits) {
+            for key in grouped.peeks_of(path) {
+                self.peek.expanded.open(&key);
+            }
+        }
+        self.rebuild_tree();
+        self.selection.add_paths(edits);
     }
 
     pub fn toggle_lineage_provider(&mut self, id: &str) -> bool {
@@ -1593,6 +1634,14 @@ impl PaneState {
 
     pub fn path_at(&self, pos: usize) -> String {
         self.row(pos).map(|r| r.path_wire()).unwrap_or_default()
+    }
+
+    /// Whether the folder's listing has `path`, drawn or not.
+    pub fn lists(&self, path: &str) -> bool {
+        self.listing.as_ref().is_some_and(|l| {
+            let arena = l.arena();
+            (0..arena.len()).any(|i| arena.row(i as u32).is_some_and(|r| r.path_wire() == path))
+        })
     }
 
     pub fn position_of(&self, path: &str) -> Option<usize> {

@@ -167,7 +167,14 @@ impl Focusable for ScmPanel {
 }
 
 impl ScmPanel {
-    pub fn new(dir: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// A panel for `dir`, showing `last` (its repository's latest status
+    /// scan, if any) until its own scan lands.
+    pub fn new(
+        dir: &str,
+        last: Option<model::ScmSnapshot>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let message = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .submit_on_enter(true)
@@ -211,6 +218,9 @@ impl ScmPanel {
             _message_resize_sub: message_resize_sub,
             follow: None,
         };
+        if let Some(last) = last {
+            panel.state.seed(dir, last);
+        }
         panel.load(dir, cx);
         panel
     }
@@ -1547,6 +1557,11 @@ impl ScmPanel {
         // disabled at 40% opacity, and then no Tab stop.
         let commit = div()
             .id("scm-commit")
+            .gtk_tooltip(if amend {
+                "Amend the previous commit using this message"
+            } else {
+                "Create a new commit (Ctrl+Enter with empty message to amend)"
+            })
             .test_support()
             .w_full()
             .h(tk.px(26.))
@@ -1606,6 +1621,9 @@ impl ScmPanel {
                     .child("\u{2325}")
                     .child(
                         div()
+                            .id("scm-branch-name")
+                            .test_support()
+                            .when(summary.detached, |d| d.gtk_tooltip("detached HEAD"))
                             .letter_spacing(px(0.))
                             .text_color(tk.c(|t| t.text_secondary))
                             .child({

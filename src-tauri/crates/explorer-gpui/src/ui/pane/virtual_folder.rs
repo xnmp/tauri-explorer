@@ -39,7 +39,7 @@ impl PaneView {
         }
         self.loading_reveal = (None, false);
         self.follow_graph(None, cx);
-        self.repo_root = None;
+        self.repo_scope = None;
         self.sync_peek(cx);
         cx.notify();
     }

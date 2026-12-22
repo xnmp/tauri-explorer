@@ -206,6 +206,45 @@ impl GroupedLineage {
         self.children.get(&key)
     }
 
+    /// The peeks that show `path`'s children: itself and its groups.
+    pub fn peeks_of(&self, path: &str) -> Vec<String> {
+        self.children(path).map_or_else(Vec::new, |c| {
+            std::iter::once(path.to_owned())
+                .chain(c.groups.iter().map(|g| g.id.clone()))
+                .collect()
+        })
+    }
+
+    /// Every lineage descendant of `paths`, without `paths`, in listing
+    /// order.
+    pub fn descendants(&self, paths: &[String]) -> Vec<String> {
+        let origin: HashSet<String> = paths
+            .iter()
+            .filter_map(|p| path_key(p, self.windows))
+            .collect();
+        let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (child, parents) in &self.edges {
+            for parent in parents {
+                children.entry(parent).or_default().push(child);
+            }
+        }
+        let mut found: HashSet<&str> = HashSet::new();
+        let mut stack: Vec<&str> = origin.iter().map(String::as_str).collect();
+        while let Some(key) = stack.pop() {
+            for &child in children.get(key).into_iter().flatten() {
+                if !origin.contains(child) && found.insert(child) {
+                    stack.push(child);
+                }
+            }
+        }
+        let mut found: Vec<&str> = found.into_iter().collect();
+        found.sort_unstable_by_key(|k| self.order.get(*k));
+        found
+            .into_iter()
+            .filter_map(|k| self.path_by_key.get(k).cloned())
+            .collect()
+    }
+
     /// The peeks to open to show `path` once: each ancestor file (root first),
     /// and the group id it sits in under that ancestor. Empty for a root.
     pub fn reveal_chain(&self, path: &str) -> Vec<String> {

@@ -24,6 +24,7 @@ use crate::ui::field::{prompt_placeholder, Prompt, NORMAL_LINE};
 use crate::ui::picker::{bare_input, footer_hints, modal_backdrop, modal_card};
 use crate::ui::settings::DialogEvent;
 use crate::ui::theme::{hsla, Tokens};
+use crate::ui::tooltip::TooltipExt as _;
 
 /// Open a match: its file at its line (a filenames-only row opens at the
 /// file's first listed match, as the WebView does).
@@ -587,6 +588,7 @@ fn results_height(rows: &[Row], status: bool) -> f32 {
 /// `--radius-sm`, and a `<button>`'s CSS `normal` line (`PX2-N14`).
 fn option_button(
     id: &'static str,
+    title: &'static str,
     label: AnyElement,
     active: bool,
     mono: SharedString,
@@ -595,6 +597,7 @@ fn option_button(
     let hover = tk.c(|t| t.pressed.over(t.background));
     div()
         .id(id)
+        .gtk_tooltip(title)
         .flex()
         .items_center()
         .px(tk.px(8.))
@@ -704,6 +707,7 @@ impl Render for ContentSearchView {
                                         .child(
                                             option_button(
                                                 "content-search-case",
+                                                "Match Case (Alt+C)",
                                                 "Aa".into_any_element(),
                                                 self.options.case_sensitive,
                                                 mono.clone(),
@@ -717,6 +721,7 @@ impl Render for ContentSearchView {
                                         .child(
                                             option_button(
                                                 "content-search-regex",
+                                                "Use Regex (Alt+R)",
                                                 ".*".into_any_element(),
                                                 self.options.regex,
                                                 mono.clone(),
@@ -730,6 +735,7 @@ impl Render for ContentSearchView {
                                         .child(
                                             option_button(
                                                 "content-search-files-only",
+                                                "Filenames only \u{2014} hide occurrences (Alt+F)",
                                                 Icon::new(IconName::File)
                                                     .with_size(tk.px(12.))
                                                     .into_any_element(),

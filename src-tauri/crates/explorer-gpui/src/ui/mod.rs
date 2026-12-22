@@ -324,7 +324,7 @@ pub fn window_options(cx: &App) -> WindowOptions {
             cx,
         ))),
         window_min_size: Some(size(px(480.), px(320.))),
-        app_id: Some("tauri-explorer-gpui".into()),
+        app_id: Some("tauri-explorer".into()),
         window_background: translucency::background(
             state.platform_material,
             state.settings.translucency,

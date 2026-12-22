@@ -522,7 +522,10 @@ mod limits {
 
     /// The child's Job object, delegated to `explorer_platform::process_ext::windows_job`.
     #[cfg(windows)]
-    pub struct Job(explorer_platform::process_ext::windows_job::Job);
+    pub struct Job(
+        #[expect(dead_code, reason = "held so the job closes with the child")]
+        explorer_platform::process_ext::windows_job::Job,
+    );
 
     #[cfg(windows)]
     impl Job {

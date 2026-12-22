@@ -703,6 +703,7 @@ mod tests {
         };
         let read = |page: Page| read_response(&mut Cursor::new(answer_bytes(Ok(page))), &r);
         assert_eq!(read(fine.clone()).unwrap().unwrap().links, fine.links);
+        #[allow(clippy::type_complexity)]
         let refused: [(&str, fn(&mut Page)); 11] = [
             ("a height", |p| p.height = f32::INFINITY),
             ("a negative height", |p| p.height = -1.0),

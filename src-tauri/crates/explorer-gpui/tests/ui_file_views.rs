@@ -741,10 +741,7 @@ fn the_navigation_buttons_take_tab_and_enter_and_a_press_keeps_the_list(cx: &mut
         tab_until(cx, &fx, "tab", |w, _| back.is_focused(w)),
         "Tab from the list wraps to Back"
     );
-    assert!(
-        find(cx, &fx, "control-ring").is_some(),
-        "the keyboard ring"
-    );
+    assert!(find(cx, &fx, "control-ring").is_some(), "the keyboard ring");
     // `:focus-visible` holds until a pointer press, not a pointer move.
     with_window(cx, &fx, |w, cx| w.hover("up", cx));
     settle(cx, &fx);
@@ -1062,7 +1059,10 @@ fn a_tiles_rename_hides_the_selected_tiles_bottom_bar(cx: &mut TestAppContext) {
     assert!(!bottom_is_accent(cx), "renaming: no bar under the box");
     keys(cx, &fx, "escape");
     assert!(find(cx, &fx, "rename-editor").is_none(), "the box is gone");
-    assert!(!bottom_is_accent(cx), "after Escape: still soft-fill, no bar");
+    assert!(
+        !bottom_is_accent(cx),
+        "after Escape: still soft-fill, no bar"
+    );
 }
 
 /// PX6-N11 (`PX6-N6a`): a hovered tile keeps its hover fill while keys

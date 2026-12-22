@@ -188,7 +188,11 @@ pub fn title_row(
 ) -> Stateful<Div> {
     let should_move = window.use_keyed_state("title-row-move", cx, |_, _| false);
     let client = matches!(window.window_decorations(), Decorations::Client { .. });
-    let (down, up, out) = (should_move.clone(), should_move.clone(), should_move.clone());
+    let (down, up, out) = (
+        should_move.clone(),
+        should_move.clone(),
+        should_move.clone(),
+    );
     div()
         .id("title-bar")
         .relative()

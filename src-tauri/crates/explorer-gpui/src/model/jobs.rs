@@ -97,7 +97,11 @@ const MIN_ELAPSED_FOR_ESTIMATE_MS: u64 = 1000;
 /// Remaining time projected from the average rate so far (`estimateRemainingMs`, #2256).
 pub fn estimate_remaining_ms(start_ms: u64, progress: f32, now_ms: u64) -> Option<u64> {
     let elapsed = now_ms.checked_sub(start_ms)?;
-    if !(progress > 0.0) || progress >= 100.0 || elapsed < MIN_ELAPSED_FOR_ESTIMATE_MS {
+    if progress.is_nan()
+        || progress <= 0.0
+        || progress >= 100.0
+        || elapsed < MIN_ELAPSED_FOR_ESTIMATE_MS
+    {
         return None;
     }
     Some(((elapsed as f64 * (100.0 - f64::from(progress))) / f64::from(progress)) as u64)

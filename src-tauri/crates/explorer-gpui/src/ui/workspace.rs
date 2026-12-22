@@ -15,6 +15,7 @@ use gpui_kit::*;
 
 use crate::ui::button::Unavailable as _;
 
+use crate::domain::address_anchor::{address_bar, AddressBar, AnchorKind};
 use crate::domain::commands::{available, Availability, CommandId};
 use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::ExpandedPaths;
@@ -39,6 +40,7 @@ use crate::ui::ai::{columns::AiColumnView, suggest::SuggestView};
 use crate::ui::app_state::AppState;
 use crate::ui::cheatsheet::CheatsheetView;
 use crate::ui::content_search::{ContentSearchView, OpenMatch};
+use crate::ui::drives;
 use crate::ui::field;
 use crate::ui::image_editor::ImageEditorView;
 use crate::ui::jobs_panel::JobsView;
@@ -3544,7 +3546,11 @@ impl WorkspaceView {
                 .test_support()
                 .into_any_element()
         } else {
-            let (anchor, crumbs) = paths::breadcrumbs(&path, Some(&home));
+            let AddressBar {
+                kind: anchor_kind,
+                path: anchor_path,
+                crumbs,
+            } = address_bar(&path, Some(&home), &drives::address_mounts(cx));
             let widths: Vec<f32> = crumbs
                 .iter()
                 .map(|c| (c.label.chars().count() as f32 * 7.5 + 32.0) * tk.scale)
@@ -3645,14 +3651,18 @@ impl WorkspaceView {
                 let press = open_crumb(target, cx);
                 keyed::control(el, crumb_stop(&id, crumb_radius), press, tk, window, cx)
             };
-            // `.crumb.root`: a 14px home outline, or the root folder.
-            // The Recycle Bin's anchor is the sidebar's bin at 16px.
-            let (anchor_icon, anchor_px) = match anchor.label.as_str() {
-                "~" => ("anchor-home", 14.),
-                paths::TRASH_ANCHOR => ("recycle-bin", 16.),
-                _ => ("anchor-root", 14.),
+            // `.crumb.root`'s icon, its size and its button's name.
+            let muted = tk.t.text_tertiary;
+            let (anchor_icon, anchor_px, anchor_color, anchor_name) = match anchor_kind {
+                AnchorKind::Home => ("anchor-home", 14., muted, "Home folder"),
+                AnchorKind::WslHome => ("anchor-wsl-home", 16., muted, "WSL home folder"),
+                AnchorKind::WslRoot => ("tux", 16., muted, "WSL distribution root"),
+                AnchorKind::GoogleDrive => ("google-drive", 15., muted, "Google Drive"),
+                AnchorKind::Removable => ("anchor-usb", 16., sidebar::DRIVE, "Removable drive"),
+                AnchorKind::Trash => ("recycle-bin", 16., muted, "Recycle Bin"),
+                AnchorKind::Root => ("anchor-root", 14., muted, "Root"),
             };
-            let anchor_target = anchor.path.clone();
+            let anchor_target = anchor_path.clone();
             let last = crumbs.len().saturating_sub(1);
             // `.breadcrumbs-container`: a 30px pill (24px Compact / Ledger,
             // 5px radius Soft Cards, 0px Hairline Ledger).
@@ -3728,10 +3738,25 @@ impl WorkspaceView {
                         // `.crumb { cursor: pointer }` (the anchor is one).
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
+                        .role(Role::Button)
+                        .aria_label(anchor_name)
                         .child(crate::ui::icons::artwork_image(
-                            crate::ui::icons::glyph(anchor_icon, tk.t.text_tertiary),
+                            crate::ui::icons::glyph(anchor_icon, anchor_color),
                             f32::from(tk.px(anchor_px)),
-                        ));
+                        ))
+                        // `.anchor-wsl-home-tux`: 9px, centred in the house.
+                        .when(anchor_kind == AnchorKind::WslHome, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .left(tk.px(4. + 3.5))
+                                    .top(tk.px(3. + 5.25))
+                                    .child(crate::ui::icons::artwork_image(
+                                        crate::ui::icons::glyph("tux", muted),
+                                        f32::from(tk.px(9.)),
+                                    )),
+                            )
+                        });
                     let press = open_crumb(anchor_target, cx);
                     keyed::control(
                         el,
@@ -3753,7 +3778,7 @@ impl WorkspaceView {
                                 // `.caret-btn`: lists the folder before this
                                 // crumb (the anchor's before the first).
                                 let parent = match i {
-                                    0 => anchor.path.clone(),
+                                    0 => anchor_path.clone(),
                                     _ => crumbs[i - 1].path.clone(),
                                 };
                                 let open = self.caret_open(pane_id, &parent, cx);
@@ -4801,9 +4826,10 @@ impl WorkspaceView {
                 context.params = params;
                 let payload = serde_json::to_value(context).unwrap_or(serde_json::Value::Null);
                 let origin = crate::ui::mutations::session(window, cx).client.to_string();
-                let call = AppState::get(cx)
-                    .packages
-                    .invoke(origin, package_id.clone(), method, payload);
+                let call =
+                    AppState::get(cx)
+                        .packages
+                        .invoke(origin, package_id.clone(), method, payload);
                 cx.spawn_in(window, async move |this, cx| {
                     let result = call.await;
                     let _ = this.update_in(cx, |this, window, cx| match result {
@@ -4895,8 +4921,7 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((package_id, package_name, decl)) =
-            crate::ui::plugins::find_dialog(dialog_id, cx)
+        let Some((package_id, package_name, decl)) = crate::ui::plugins::find_dialog(dialog_id, cx)
         else {
             self.show_toast(
                 crate::domain::toast::ToastKind::Error,

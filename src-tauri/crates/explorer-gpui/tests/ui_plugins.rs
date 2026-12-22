@@ -66,9 +66,7 @@ fn a_plugin_command_appears_in_and_then_leaves_an_already_open_palette(cx: &mut 
 }
 
 #[gpui_kit::test]
-fn disabling_a_builtin_removes_its_command_and_menu_item_and_persists(
-    cx: &mut TestAppContext,
-) {
+fn disabling_a_builtin_removes_its_command_and_menu_item_and_persists(cx: &mut TestAppContext) {
     let fx = notes(cx, Scripted::available());
     set_enabled(cx, &fx, "ai-rename", false);
     fx.right_click(cx, "notes.md");
@@ -125,8 +123,13 @@ fn a_failing_plugin_action_is_reported_under_its_name_and_others_still_work(
             );
             Ok(())
         });
-        r.register(plugins::command("healthy", "healthy.hello", "Healthy: Hello", ok))
-            .unwrap();
+        r.register(plugins::command(
+            "healthy",
+            "healthy.hello",
+            "Healthy: Hello",
+            ok,
+        ))
+        .unwrap();
     });
     fx.right_click(cx, "image.png");
     fx.menu_click(cx, "AI");

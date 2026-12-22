@@ -60,7 +60,7 @@ impl Element for Clipped {
                 let mask = Some(ContentMask {
                     bounds: part(bounds),
                 });
-                window.with_content_mask(mask.clone(), |window| child.prepaint(window, cx));
+                window.with_content_mask(mask, |window| child.prepaint(window, cx));
                 mask
             }
             &Clip::Reveal(t, drop, outset) => {

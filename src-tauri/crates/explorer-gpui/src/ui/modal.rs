@@ -885,19 +885,15 @@ impl ModalView {
 
     fn header(&self, centred: bool, tk: &Tokens) -> AnyElement {
         let text = self.spec.title.clone();
-        let title = div()
-            .id("modal-title")
-            .test_support()
-            .min_w_0()
-            .child(
-                div()
-                    .text_size(tk.text_px(16.))
-                    .line_height(tk.px(24.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(tk.c(|t| t.text_primary))
-                    .when(centred, |d| d.text_center())
-                    .child(text.clone().test_text(text)),
-            );
+        let title = div().id("modal-title").test_support().min_w_0().child(
+            div()
+                .text_size(tk.text_px(16.))
+                .line_height(tk.px(24.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(tk.c(|t| t.text_primary))
+                .when(centred, |d| d.text_center())
+                .child(text.clone().test_text(text)),
+        );
         let mb = if centred { 8. } else { 14. };
         match self.spec.icon {
             Icon::Critical => div()
@@ -938,7 +934,14 @@ impl ModalView {
         }
     }
 
-    fn block(&self, ix: usize, block: &Block, centred: bool, base: Rgba, tk: &Tokens) -> AnyElement {
+    fn block(
+        &self,
+        ix: usize,
+        block: &Block,
+        centred: bool,
+        base: Rgba,
+        tk: &Tokens,
+    ) -> AnyElement {
         let t = &tk.t;
         let secondary = tk.c(|t| t.text_secondary);
         match block {

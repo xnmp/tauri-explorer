@@ -26,10 +26,8 @@ use explorer_gpui::ui::workspace::WorkspaceView;
 #[cfg(target_os = "linux")]
 use gpui_kit::test::TestEventExt as _;
 use gpui_kit::test::TestWindowExt as _;
-#[cfg(target_os = "linux")]
-use gpui_kit::Point;
 use gpui_kit::{
-    point, px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, MouseButton, Pixels,
+    point, px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, MouseButton, Pixels, Point,
     TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;

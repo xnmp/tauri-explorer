@@ -52,7 +52,11 @@ fn ext_meta(ext: &str) -> Option<(&'static str, &'static str, Option<IconCategor
         "xls" | "xlsx" => ("Microsoft Excel Worksheet", "#217346", Some(C::Document)),
         "csv" => ("CSV File", "#217346", Some(C::Document)),
         "ods" => ("OpenDocument Spreadsheet", "#217346", Some(C::Document)),
-        "ppt" | "pptx" => ("Microsoft PowerPoint Presentation", "#d24726", Some(C::Document)),
+        "ppt" | "pptx" => (
+            "Microsoft PowerPoint Presentation",
+            "#d24726",
+            Some(C::Document),
+        ),
         "odp" => ("OpenDocument Presentation", "#d24726", Some(C::Document)),
         "jpg" | "jpeg" => ("JPEG Image", "#008272", Some(C::Image)),
         "png" => ("PNG Image", "#008272", Some(C::Image)),

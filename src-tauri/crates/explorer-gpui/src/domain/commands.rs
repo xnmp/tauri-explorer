@@ -241,8 +241,20 @@ pub const COMMANDS: &[CommandSpec] = &[
         "ctrl-l",
         ["path", "location bar", "url"]
     ),
-    cmd!(GoBack, "navigation.goBack", "Go Back", Navigation, "ctrl-alt-left"),
-    cmd!(GoForward, "navigation.goForward", "Go Forward", Navigation, "ctrl-alt-right"),
+    cmd!(
+        GoBack,
+        "navigation.goBack",
+        "Go Back",
+        Navigation,
+        "ctrl-alt-left"
+    ),
+    cmd!(
+        GoForward,
+        "navigation.goForward",
+        "Go Forward",
+        Navigation,
+        "ctrl-alt-right"
+    ),
     cmd!(
         GoUp,
         "navigation.goUp",
@@ -258,7 +270,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         Navigation,
         ["home directory", "user folder"]
     ),
-    cmd!(Refresh, "navigation.refresh", "Refresh", Navigation, "f5", ["reload", "update"]),
+    cmd!(
+        Refresh,
+        "navigation.refresh",
+        "Refresh",
+        Navigation,
+        "f5",
+        ["reload", "update"]
+    ),
     cmd!(
         GitGraphRefresh,
         "gitGraph.refresh",
@@ -297,8 +316,22 @@ pub const COMMANDS: &[CommandSpec] = &[
         "ctrl-alt-n",
         ["touch", "create file", "make file"]
     ),
-    cmd!(Rename, "file.rename", "Rename", File, "f2", ["move", "retitle"]),
-    cmd!(Delete, "file.delete", "Delete", File, "delete", ["remove", "trash", "erase"]),
+    cmd!(
+        Rename,
+        "file.rename",
+        "Rename",
+        File,
+        "f2",
+        ["move", "retitle"]
+    ),
+    cmd!(
+        Delete,
+        "file.delete",
+        "Delete",
+        File,
+        "delete",
+        ["remove", "trash", "erase"]
+    ),
     cmd!(
         PermanentDelete,
         "file.permanentDelete",
@@ -312,18 +345,64 @@ pub const COMMANDS: &[CommandSpec] = &[
     cmd!(Cut, "edit.cut", "Cut", Edit, "ctrl-x"),
     cmd!(Paste, "edit.paste", "Paste", Edit, "ctrl-v"),
     cmd!(Undo, "edit.undo", "Undo", Edit, "ctrl-z"),
-    cmd!(GitGraphUndo, "gitGraph.undo", "Git Graph: Undo Last Operation", Edit, "ctrl-z"),
+    cmd!(
+        GitGraphUndo,
+        "gitGraph.undo",
+        "Git Graph: Undo Last Operation",
+        Edit,
+        "ctrl-z"
+    ),
     cmd!(Redo, "edit.redo", "Redo", Edit, "ctrl-y"),
     cmd!(RedoAlt, "edit.redo2", "Redo (Alt)", Edit, "ctrl-shift-z"),
-    cmd!(PasteAsTextFile, "edit.pasteAsTextFile", "Paste Clipboard as Text File", Edit),
-    cmd!(PasteImage, "edit.pasteImage", "Paste Image from Clipboard", Edit, "ctrl-shift-v"),
-    cmd!(SelectAll, "selection.selectAll", "Select All", Selection, "ctrl-a"),
-    cmd!(ClearSelection, "selection.clearSelection", "Clear Selection", Selection, "escape"),
+    cmd!(
+        PasteAsTextFile,
+        "edit.pasteAsTextFile",
+        "Paste Clipboard as Text File",
+        Edit
+    ),
+    cmd!(
+        PasteImage,
+        "edit.pasteImage",
+        "Paste Image from Clipboard",
+        Edit,
+        "ctrl-shift-v"
+    ),
+    cmd!(
+        SelectAll,
+        "selection.selectAll",
+        "Select All",
+        Selection,
+        "ctrl-a"
+    ),
+    cmd!(
+        ClearSelection,
+        "selection.clearSelection",
+        "Clear Selection",
+        Selection,
+        "escape"
+    ),
     cmd!(PeekFolder, "view.peekFolder", "Peek into Folder", View),
-    cmd!(CollapseAllPeeks, "view.collapseAllPeeks", "Collapse All Peeks", View),
-    cmd!(ViewDetails, "view.details", "Details View", View, ["table", "columns"]),
+    cmd!(
+        CollapseAllPeeks,
+        "view.collapseAllPeeks",
+        "Collapse All Peeks",
+        View
+    ),
+    cmd!(
+        ViewDetails,
+        "view.details",
+        "Details View",
+        View,
+        ["table", "columns"]
+    ),
     cmd!(ViewList, "view.list", "List View", View, ["compact"]),
-    cmd!(ViewTiles, "view.tiles", "Tiles View", View, ["thumbnails", "icons", "grid"]),
+    cmd!(
+        ViewTiles,
+        "view.tiles",
+        "Tiles View",
+        View,
+        ["thumbnails", "icons", "grid"]
+    ),
     cmd!(
         ToggleMillerColumns,
         "view.toggleMillerColumns",
@@ -331,10 +410,30 @@ pub const COMMANDS: &[CommandSpec] = &[
         View,
         "ctrl-shift-e"
     ),
-    cmd!(MillerLayers0, "view.millerLayers0", "Miller Columns: Off", View),
-    cmd!(MillerLayers1, "view.millerLayers1", "Miller Columns: 1 Layer", View),
-    cmd!(MillerLayers2, "view.millerLayers2", "Miller Columns: 2 Layers", View),
-    cmd!(MillerLayers3, "view.millerLayers3", "Miller Columns: 3 Layers", View),
+    cmd!(
+        MillerLayers0,
+        "view.millerLayers0",
+        "Miller Columns: Off",
+        View
+    ),
+    cmd!(
+        MillerLayers1,
+        "view.millerLayers1",
+        "Miller Columns: 1 Layer",
+        View
+    ),
+    cmd!(
+        MillerLayers2,
+        "view.millerLayers2",
+        "Miller Columns: 2 Layers",
+        View
+    ),
+    cmd!(
+        MillerLayers3,
+        "view.millerLayers3",
+        "Miller Columns: 3 Layers",
+        View
+    ),
     cmd!(
         ToggleScmPanel,
         "view.toggleScmPanel",
@@ -343,7 +442,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         "ctrl-shift-g"
     ),
     cmd!(SortByName, "view.sortByName", "Sort by Name", View),
-    cmd!(SortByModified, "view.sortByDateModified", "Sort by Date Modified", View),
+    cmd!(
+        SortByModified,
+        "view.sortByDateModified",
+        "Sort by Date Modified",
+        View
+    ),
     cmd!(SortBySize, "view.sortBySize", "Sort by Size", View),
     cmd!(SortByType, "view.sortByType", "Sort by Type", View),
     cmd!(SortByLength, "view.sortByLength", "Sort by Length", View),
@@ -397,7 +501,12 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     // Classic List only: Folder Peek's column flow sizes itself from the
     // pane height (`view-commands.ts`, `when: !settingsStore.folderPeek`).
-    cmd!(SetListColumns, "view.setListColumns", "Set List View Column Count", View),
+    cmd!(
+        SetListColumns,
+        "view.setListColumns",
+        "Set List View Column Count",
+        View
+    ),
     cmd!(SetTileSize, "view.setTileSize", "Tile View: Set Size", View),
     cmd!(
         SwitchTheme,
@@ -422,7 +531,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Toggle Floating Islands Layout",
         View
     ),
-    cmd!(SwitchIconTheme, "view.switchIconTheme", "Switch Icon Theme...", View),
+    cmd!(
+        SwitchIconTheme,
+        "view.switchIconTheme",
+        "Switch Icon Theme...",
+        View
+    ),
     cmd!(
         CyclePreviewPanePosition,
         "view.cyclePreviewPanePosition",
@@ -442,17 +556,50 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Dock Preview Pane Bottom",
         View
     ),
-    cmd!(PreviewPanePositionTop, "view.previewPanePositionTop", "Dock Preview Pane Top", View),
-    cmd!(PreviewPanePositionAuto, "view.previewPanePositionAuto", "Dock Preview Pane Auto", View),
+    cmd!(
+        PreviewPanePositionTop,
+        "view.previewPanePositionTop",
+        "Dock Preview Pane Top",
+        View
+    ),
+    cmd!(
+        PreviewPanePositionAuto,
+        "view.previewPanePositionAuto",
+        "Dock Preview Pane Auto",
+        View
+    ),
     // Generated settings toggles, in `TOGGLE_SETTINGS` order, follow every
     // hand-written view command, as `viewCommands` spreads
     // `generateToggleCommands()` last: palette ties keep registry order, so
     // "Toggle Terminal" must outrank "Toggle Terminal Follows Explorer".
     // `webview_settings_drift.rs` checks this order against the TypeScript.
-    cmd!(ToggleSidebar, "view.toggleSidebar", "Toggle Sidebar", View, "ctrl-b"),
-    cmd!(ToggleHidden, "view.toggleHidden", "Toggle Hidden Files", View, "ctrl-h"),
-    cmd!(ToggleWindowControls, "view.toggleWindowControls", "Toggle Window Controls", View),
-    cmd!(ToggleAddressBar, "view.toggleAddressBar", "Toggle Address Bar", View, "alt-m d"),
+    cmd!(
+        ToggleSidebar,
+        "view.toggleSidebar",
+        "Toggle Sidebar",
+        View,
+        "ctrl-b"
+    ),
+    cmd!(
+        ToggleHidden,
+        "view.toggleHidden",
+        "Toggle Hidden Files",
+        View,
+        "ctrl-h"
+    ),
+    cmd!(
+        ToggleWindowControls,
+        "view.toggleWindowControls",
+        "Toggle Window Controls",
+        View
+    ),
+    cmd!(
+        ToggleAddressBar,
+        "view.toggleAddressBar",
+        "Toggle Address Bar",
+        View,
+        "alt-m d"
+    ),
     cmd!(
         TogglePreviewPane,
         "view.togglePreviewPane",
@@ -461,43 +608,104 @@ pub const COMMANDS: &[CommandSpec] = &[
         "space",
         ["preview", "inspector"]
     ),
-    cmd!(TogglePreviewInfo, "view.togglePreviewInfo", "Toggle Preview Info", View),
-    cmd!(ToggleStatusBar, "view.toggleStatusBar", "Toggle Status Bar", View, "alt-m u"),
-    cmd!(ToggleGitStatus, "view.toggleGitStatus", "Toggle Git Status Indicators", View),
-    cmd!(ToggleTileNames, "setting.toggle.tileNames", "Toggle File Names in Tiles", View),
+    cmd!(
+        TogglePreviewInfo,
+        "view.togglePreviewInfo",
+        "Toggle Preview Info",
+        View
+    ),
+    cmd!(
+        ToggleStatusBar,
+        "view.toggleStatusBar",
+        "Toggle Status Bar",
+        View,
+        "alt-m u"
+    ),
+    cmd!(
+        ToggleGitStatus,
+        "view.toggleGitStatus",
+        "Toggle Git Status Indicators",
+        View
+    ),
+    cmd!(
+        ToggleTileNames,
+        "setting.toggle.tileNames",
+        "Toggle File Names in Tiles",
+        View
+    ),
     cmd!(
         ToggleRowThumbnails,
         "setting.toggle.rowThumbnails",
         "Toggle Thumbnails in Details and List",
         View
     ),
-    cmd!(ToggleCompact, "view.toggleCompact", "Toggle Compact Mode", View),
+    cmd!(
+        ToggleCompact,
+        "view.toggleCompact",
+        "Toggle Compact Mode",
+        View
+    ),
     cmd!(
         ToggleMillerHideEmpty,
         "view.toggleMillerHideEmpty",
         "Miller Columns: Toggle Hide Empty Folders",
         View
     ),
-    cmd!(ToggleManuallyHidden, "view.toggleManuallyHidden", "Toggle Manually Hidden Files", View),
+    cmd!(
+        ToggleManuallyHidden,
+        "view.toggleManuallyHidden",
+        "Toggle Manually Hidden Files",
+        View
+    ),
     // `settings-toggles.ts`: the Source Control panel's list / tree switch.
-    cmd!(ToggleScmTreeView, "view.toggleScmTreeView", "Toggle SCM Tree View", View),
+    cmd!(
+        ToggleScmTreeView,
+        "view.toggleScmTreeView",
+        "Toggle SCM Tree View",
+        View
+    ),
     cmd!(
         ToggleF5SyncsLocalBranches,
         "view.toggleF5SyncsLocalBranches",
         "Toggle Git Graph F5 Syncs Local Branches",
         View
     ),
-    cmd!(ToggleConfirmDelete, "view.toggleConfirmDelete", "Toggle Confirm on Delete", View),
-    cmd!(ToggleRecycleBin, "setting.toggle.showRecycleBin", "Toggle Recycle Bin in Sidebar", View),
+    cmd!(
+        ToggleConfirmDelete,
+        "view.toggleConfirmDelete",
+        "Toggle Confirm on Delete",
+        View
+    ),
+    cmd!(
+        ToggleRecycleBin,
+        "setting.toggle.showRecycleBin",
+        "Toggle Recycle Bin in Sidebar",
+        View
+    ),
     cmd!(
         ToggleQuickOpenDebug,
         "view.toggleQuickOpenDebug",
         "Toggle Quick Open Debug Scores",
         View
     ),
-    cmd!(ToggleYaziNavigation, "setting.toggle.yaziNavigation", "Toggle Yazi Navigation", View),
-    cmd!(ToggleFolderPeek, "view.toggleFolderPeek", "Toggle Folder Peek", View),
-    cmd!(ToggleFolderPeekCarets, "view.toggleFolderPeekCarets", "Toggle Folder Peek Carets", View),
+    cmd!(
+        ToggleYaziNavigation,
+        "setting.toggle.yaziNavigation",
+        "Toggle Yazi Navigation",
+        View
+    ),
+    cmd!(
+        ToggleFolderPeek,
+        "view.toggleFolderPeek",
+        "Toggle Folder Peek",
+        View
+    ),
+    cmd!(
+        ToggleFolderPeekCarets,
+        "view.toggleFolderPeekCarets",
+        "Toggle Folder Peek Carets",
+        View
+    ),
     cmd!(
         ToggleAutoEnterSingleSubdir,
         "setting.toggle.autoEnterSingleSubdir",
@@ -563,9 +771,22 @@ pub const COMMANDS: &[CommandSpec] = &[
         "ctrl-shift-d",
         ["split", "two panes", "side by side"]
     ),
-    cmd!(FocusNextPane, "view.switchPane", "Focus Next Pane", View, "alt-right"),
+    cmd!(
+        FocusNextPane,
+        "view.switchPane",
+        "Focus Next Pane",
+        View,
+        "alt-right"
+    ),
     cmd!(NewPane, "pane.new", "New Pane", View, "ctrl-m"),
-    cmd!(SplitLeft, "pane.splitLeft", "Split Pane Left", View, "cmd-alt-l", ["split", "pane"]),
+    cmd!(
+        SplitLeft,
+        "pane.splitLeft",
+        "Split Pane Left",
+        View,
+        "cmd-alt-l",
+        ["split", "pane"]
+    ),
     cmd!(
         SplitRight,
         "pane.splitRight",
@@ -574,15 +795,59 @@ pub const COMMANDS: &[CommandSpec] = &[
         "cmd-alt-'",
         ["split", "pane", "side by side"]
     ),
-    cmd!(SplitUp, "pane.splitUp", "Split Pane Up", View, "cmd-alt-p", ["split", "pane"]),
-    cmd!(SplitDown, "pane.splitDown", "Split Pane Down", View, "cmd-alt-;", ["split", "pane"]),
-    cmd!(FocusPaneLeft, "pane.focusLeft", "Focus Pane Left", View, "alt-l"),
-    cmd!(FocusPaneRight, "pane.focusRight", "Focus Pane Right", View, "alt-'"),
+    cmd!(
+        SplitUp,
+        "pane.splitUp",
+        "Split Pane Up",
+        View,
+        "cmd-alt-p",
+        ["split", "pane"]
+    ),
+    cmd!(
+        SplitDown,
+        "pane.splitDown",
+        "Split Pane Down",
+        View,
+        "cmd-alt-;",
+        ["split", "pane"]
+    ),
+    cmd!(
+        FocusPaneLeft,
+        "pane.focusLeft",
+        "Focus Pane Left",
+        View,
+        "alt-l"
+    ),
+    cmd!(
+        FocusPaneRight,
+        "pane.focusRight",
+        "Focus Pane Right",
+        View,
+        "alt-'"
+    ),
     cmd!(FocusPaneUp, "pane.focusUp", "Focus Pane Up", View, "alt-p"),
-    cmd!(FocusPaneDown, "pane.focusDown", "Focus Pane Down", View, "alt-;"),
+    cmd!(
+        FocusPaneDown,
+        "pane.focusDown",
+        "Focus Pane Down",
+        View,
+        "alt-;"
+    ),
     cmd!(ClosePane, "pane.close", "Close Pane", View),
-    cmd!(CopyToOtherPane, "pane.copyToOther", "Copy to Other Pane", File, "ctrl-shift-f5"),
-    cmd!(MoveToOtherPane, "pane.moveToOther", "Move to Other Pane", File, "f6"),
+    cmd!(
+        CopyToOtherPane,
+        "pane.copyToOther",
+        "Copy to Other Pane",
+        File,
+        "ctrl-shift-f5"
+    ),
+    cmd!(
+        MoveToOtherPane,
+        "pane.moveToOther",
+        "Move to Other Pane",
+        File,
+        "f6"
+    ),
     cmd!(
         BookmarkCurrent,
         "bookmarks.addCurrent",
@@ -599,18 +864,62 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     // `recent.openRecent` (`general-commands.ts`): Quick Open, which lists
     // recent files for an empty query.
-    cmd!(OpenRecent, "recent.openRecent", "Open Recent...", General, "ctrl-r"),
+    cmd!(
+        OpenRecent,
+        "recent.openRecent",
+        "Open Recent...",
+        General,
+        "ctrl-r"
+    ),
     // `recent.clearHistory` (`general-commands.ts`): empties Quick Open's
     // recent list, offered while it has entries (KEYS-R2).
-    cmd!(ClearRecentFiles, "recent.clearHistory", "Clear Recent Files", General),
-    cmd!(NewWindow, "window.newWindow", "New Window", General, "ctrl-n", ["open window"]),
+    cmd!(
+        ClearRecentFiles,
+        "recent.clearHistory",
+        "Clear Recent Files",
+        General
+    ),
+    cmd!(
+        NewWindow,
+        "window.newWindow",
+        "New Window",
+        General,
+        "ctrl-n",
+        ["open window"]
+    ),
     // Not in the WebView, which quits only as its last window closes. Closing
     // windows one at a time drops each from the saved session; Quit keeps
     // them all for the next launch (`AppState::app_quitting`).
-    cmd!(Quit, "window.quit", "Quit", General, "ctrl-q", ["exit", "close all windows"]),
-    cmd!(NewTab, "tabs.newTab", "New Tab", General, "ctrl-t", ["open tab"]),
-    cmd!(CloseSurface, "surface.close", "Close Surface", General, "ctrl-w"),
-    cmd!(CloseTab, "tabs.closeTab", "Close Tab", General, "ctrl-shift-w"),
+    cmd!(
+        Quit,
+        "window.quit",
+        "Quit",
+        General,
+        "ctrl-q",
+        ["exit", "close all windows"]
+    ),
+    cmd!(
+        NewTab,
+        "tabs.newTab",
+        "New Tab",
+        General,
+        "ctrl-t",
+        ["open tab"]
+    ),
+    cmd!(
+        CloseSurface,
+        "surface.close",
+        "Close Surface",
+        General,
+        "ctrl-w"
+    ),
+    cmd!(
+        CloseTab,
+        "tabs.closeTab",
+        "Close Tab",
+        General,
+        "ctrl-shift-w"
+    ),
     cmd!(
         RestoreClosedTab,
         "tabs.restoreClosedTab",
@@ -619,9 +928,26 @@ pub const COMMANDS: &[CommandSpec] = &[
         "ctrl-shift-t"
     ),
     cmd!(NextTab, "tabs.nextTab", "Next Tab", General, "ctrl-tab"),
-    cmd!(PrevTab, "tabs.prevTab", "Previous Tab", General, "ctrl-shift-tab"),
-    cmd!(GitShowGraph, "git.showGraph", "Git: Toggle Commit Graph", General, "ctrl-alt-g"),
-    cmd!(GitOpenIssues, "git.openIssues", "Git: Open Issues in Browser", General),
+    cmd!(
+        PrevTab,
+        "tabs.prevTab",
+        "Previous Tab",
+        General,
+        "ctrl-shift-tab"
+    ),
+    cmd!(
+        GitShowGraph,
+        "git.showGraph",
+        "Git: Toggle Commit Graph",
+        General,
+        "ctrl-alt-g"
+    ),
+    cmd!(
+        GitOpenIssues,
+        "git.openIssues",
+        "Git: Open Issues in Browser",
+        General
+    ),
     cmd!(GitFetch, "git.fetch", "Git: Fetch from Origin", General),
     cmd!(
         OpenTerminal,
@@ -638,9 +964,24 @@ pub const COMMANDS: &[CommandSpec] = &[
         General,
         "alt-t"
     ),
-    cmd!(OpenWorkspace, "workspace.openNamed", "Workspaces: Open...", General),
-    cmd!(ManageWorkspaces, "workspace.open", "Workspaces: Manage...", General),
-    cmd!(SaveWorkspace, "workspace.saveQuick", "Workspaces: Save Current Layout", General),
+    cmd!(
+        OpenWorkspace,
+        "workspace.openNamed",
+        "Workspaces: Open...",
+        General
+    ),
+    cmd!(
+        ManageWorkspaces,
+        "workspace.open",
+        "Workspaces: Manage...",
+        General
+    ),
+    cmd!(
+        SaveWorkspace,
+        "workspace.saveQuick",
+        "Workspaces: Save Current Layout",
+        General
+    ),
     cmd!(
         OpenJobsPanel,
         "general.openJobsPanel",
@@ -692,7 +1033,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         General,
         ["recover", "interrupted", "restore", "crash"]
     ),
-    cmd!(ReportIssue, "help.reportIssue", "Report Issue", General, "alt-i"),
+    cmd!(
+        ReportIssue,
+        "help.reportIssue",
+        "Report Issue",
+        General,
+        "alt-i"
+    ),
     cmd!(
         OpenLogs,
         "help.openLogs",
@@ -716,7 +1063,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         "ctrl-p",
         ["go to file", "find file", "open file", "fuzzy finder"]
     ),
-    cmd!(CommandPalette, "general.openCommandPalette", "Command Palette", General, "ctrl-shift-p"),
+    cmd!(
+        CommandPalette,
+        "general.openCommandPalette",
+        "Command Palette",
+        General,
+        "ctrl-shift-p"
+    ),
     cmd!(
         OpenContentSearch,
         "general.openContentSearch",

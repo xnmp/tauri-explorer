@@ -610,6 +610,8 @@ impl WorkspaceView {
         let unclaimed = dragged.clone();
         cx.start_drag(AnyDrag {
             view: ghost.into(),
+            // `AnyDrag` takes an `Arc`; the drag never leaves the UI thread.
+            #[allow(clippy::arc_with_non_send_sync)]
             value: std::sync::Arc::new(dragged),
             // The ghost sits 12px right of and below the pointer.
             cursor_offset: point(-tk.px(12.), -tk.px(12.)),

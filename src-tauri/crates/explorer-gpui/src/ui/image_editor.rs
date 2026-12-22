@@ -323,8 +323,10 @@ impl ImageEditorView {
                 cx,
             )
         });
-        let sub = cx.subscribe_in(&surface, window, |this, _, ev: &DialogEvent, _, cx| {
-            match ev {
+        let sub = cx.subscribe_in(
+            &surface,
+            window,
+            |this, _, ev: &DialogEvent, _, cx| match ev {
                 DialogEvent::PluginEffects {
                     package_id,
                     effects,
@@ -334,8 +336,8 @@ impl ImageEditorView {
                 }),
                 DialogEvent::Close => this.close(cx),
                 other => cx.emit(other.clone()),
-            }
-        });
+            },
+        );
         self.active_tool = Some(tid.clone());
         self.tool_surface = Some((tid, surface, sub));
         cx.notify();
@@ -1757,7 +1759,9 @@ impl Render for ImageEditorView {
                                 t.text_secondary
                             }
                         }))
-                        .when(crop_active, |d| d.bg(active_bg).border_1().border_color(stroke))
+                        .when(crop_active, |d| {
+                            d.bg(active_bg).border_1().border_color(stroke)
+                        })
                         .on_click(cx.listener(|this, _, w, cx| this.select_tool(None, w, cx)))
                         .child("Crop".test_text("Crop")),
                 )
@@ -1785,7 +1789,9 @@ impl Render for ImageEditorView {
                                 t.text_secondary
                             }
                         }))
-                        .when(is_active, |d| d.bg(active_bg).border_1().border_color(stroke))
+                        .when(is_active, |d| {
+                            d.bg(active_bg).border_1().border_color(stroke)
+                        })
                         .on_click(cx.listener(move |this, _, w, cx| {
                             this.select_tool(Some(tid.clone()), w, cx);
                         }))

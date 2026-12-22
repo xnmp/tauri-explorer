@@ -554,11 +554,8 @@ impl PreviewView {
         let Some(subject) = self.state.subject().cloned() else {
             return;
         };
-        let providers = crate::ui::plugins::preview_info_providers(
-            &subject.path,
-            subject.is_dir,
-            cx,
-        );
+        let providers =
+            crate::ui::plugins::preview_info_providers(&subject.path, subject.is_dir, cx);
         if providers.is_empty() {
             return;
         }

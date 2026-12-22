@@ -1947,10 +1947,13 @@ impl LayoutTokens {
                         .find(|s| s.inset && s.blur == 0.0 && s.spread > 0.0 && visible(&s.color))
                         .map(|s| s.color)
                 });
-                let focus_edge = r.color(focus_chain, "outline-color").filter(visible).map(|c| {
-                    let offset = r.px(focus_chain, "outline-offset").unwrap_or(-1.0);
-                    (c, (-offset - 1.0).max(0.0))
-                });
+                let focus_edge = r
+                    .color(focus_chain, "outline-color")
+                    .filter(visible)
+                    .map(|c| {
+                        let offset = r.px(focus_chain, "outline-offset").unwrap_or(-1.0);
+                        (c, (-offset - 1.0).max(0.0))
+                    });
                 RowSelection {
                     bg,
                     focus_bg,

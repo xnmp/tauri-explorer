@@ -287,10 +287,7 @@ pub fn symbol_entry(sprite: Sprite, id: &str) -> Option<(&'static str, &'static 
                 (Sprite::Minimal, sprite!("minimal-sprite.svg")),
                 (Sprite::Catppuccin, sprite!("catppuccin-sprite.svg")),
                 (Sprite::FolderGlyphs, sprite!("folder-glyphs-sprite.svg")),
-                (
-                    Sprite::UiGlyphs,
-                    include_str!("../../assets/ui-glyphs.svg"),
-                ),
+                (Sprite::UiGlyphs, include_str!("../../assets/ui-glyphs.svg")),
             ]
             .into_iter()
             .map(|(sprite, text)| (sprite, symbols(text)))

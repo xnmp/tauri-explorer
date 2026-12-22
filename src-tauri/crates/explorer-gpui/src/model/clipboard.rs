@@ -190,198 +190,198 @@ mod memory {
         pub fn replace_externally(&self, paths: Vec<String>) {
             self.with(|s| {
                 s.revision += 1;
-            s.selection = None;
-            s.paths = paths;
-        });
+                s.selection = None;
+                s.paths = paths;
+            });
+        }
+
+        /// The OS file list, as another program would read it.
+        pub fn os_paths(&self) -> Vec<String> {
+            self.with(|s| s.paths.clone())
+        }
+
+        /// Reads fail (no clipboard tool, no session).
+        pub fn set_unreadable(&self, unreadable: bool) {
+            self.with(|s| s.unreadable = unreadable);
+        }
+
+        /// Cut is refused, as on a backend that cannot prove ownership.
+        pub fn refuse_cut(&self, reason: Option<&str>) {
+            self.with(|s| s.refuse_cut = reason.map(str::to_string));
+        }
+
+        /// Claiming a Cut fails (the worker is gone).
+        pub fn fail_claims(&self, error: Option<&str>) {
+            self.with(|s| s.claim_error = error.map(str::to_string));
+        }
+
+        /// Another program copied a PNG image.
+        pub fn set_image(&self, png: Option<Vec<u8>>) {
+            self.with(|s| s.image = png);
+        }
+
+        /// Asking whether the clipboard holds an image fails.
+        pub fn fail_image_probe(&self, error: Option<&str>) {
+            self.with(|s| s.image_probe_error = error.map(str::to_string));
+        }
+
+        /// Saving the clipboard image fails.
+        pub fn fail_image_paste(&self, error: Option<&str>) {
+            self.with(|s| s.image_paste_error = error.map(str::to_string));
+        }
+
+        /// The next image probe or paste waits until the returned sender fires
+        /// (or is dropped), as a slow clipboard read would.
+        pub fn hold_image_paste(&self) -> futures::channel::oneshot::Sender<()> {
+            let (tx, rx) = futures::channel::oneshot::channel();
+            self.with(|s| s.image_gate = Some(rx));
+            tx
+        }
+
+        /// Holds the next `publish` whose first path equals `path` (wire) after it
+        /// enters the FIFO publish queue and before it writes to the clipboard.
+        /// The returned receiver fires when the publish reaches the head of the
+        /// queue; send on (or drop) the sender to let it complete.
+        pub fn hold_publish(
+            &self,
+            path: &str,
+        ) -> (
+            futures::channel::oneshot::Receiver<()>,
+            futures::channel::oneshot::Sender<()>,
+        ) {
+            let (started_tx, started_rx) = futures::channel::oneshot::channel();
+            let (release_tx, release_rx) = futures::channel::oneshot::channel();
+            self.with(|s| {
+                s.publish_gates
+                    .insert(path.to_string(), (started_tx, release_rx));
+            });
+            (started_rx, release_tx)
+        }
     }
 
-    /// The OS file list, as another program would read it.
-    pub fn os_paths(&self) -> Vec<String> {
-        self.with(|s| s.paths.clone())
-    }
-
-    /// Reads fail (no clipboard tool, no session).
-    pub fn set_unreadable(&self, unreadable: bool) {
-        self.with(|s| s.unreadable = unreadable);
-    }
-
-    /// Cut is refused, as on a backend that cannot prove ownership.
-    pub fn refuse_cut(&self, reason: Option<&str>) {
-        self.with(|s| s.refuse_cut = reason.map(str::to_string));
-    }
-
-    /// Claiming a Cut fails (the worker is gone).
-    pub fn fail_claims(&self, error: Option<&str>) {
-        self.with(|s| s.claim_error = error.map(str::to_string));
-    }
-
-    /// Another program copied a PNG image.
-    pub fn set_image(&self, png: Option<Vec<u8>>) {
-        self.with(|s| s.image = png);
-    }
-
-    /// Asking whether the clipboard holds an image fails.
-    pub fn fail_image_probe(&self, error: Option<&str>) {
-        self.with(|s| s.image_probe_error = error.map(str::to_string));
-    }
-
-    /// Saving the clipboard image fails.
-    pub fn fail_image_paste(&self, error: Option<&str>) {
-        self.with(|s| s.image_paste_error = error.map(str::to_string));
-    }
-
-    /// The next image probe or paste waits until the returned sender fires
-    /// (or is dropped), as a slow clipboard read would.
-    pub fn hold_image_paste(&self) -> futures::channel::oneshot::Sender<()> {
-        let (tx, rx) = futures::channel::oneshot::channel();
-        self.with(|s| s.image_gate = Some(rx));
-        tx
-    }
-
-    /// Holds the next `publish` whose first path equals `path` (wire) after it
-    /// enters the FIFO publish queue and before it writes to the clipboard.
-    /// The returned receiver fires when the publish reaches the head of the
-    /// queue; send on (or drop) the sender to let it complete.
-    pub fn hold_publish(
-        &self,
-        path: &str,
-    ) -> (
-        futures::channel::oneshot::Receiver<()>,
-        futures::channel::oneshot::Sender<()>,
-    ) {
-        let (started_tx, started_rx) = futures::channel::oneshot::channel();
-        let (release_tx, release_rx) = futures::channel::oneshot::channel();
-        self.with(|s| {
-            s.publish_gates
-                .insert(path.to_string(), (started_tx, release_rx));
-        });
-        (started_rx, release_tx)
-    }
-}
-
-impl OsClipboard for Memory {
-    fn publish(&self, paths: Vec<String>, op: Op) -> ClipFuture<Snapshot> {
-        let this = self.clone();
-        Box::pin(async move {
-            let _turn = this.publish_queue.lock().await;
-            let gate = paths
-                .first()
-                .and_then(|first| this.with(|s| s.publish_gates.remove(first)));
-            if let Some((started_tx, release_rx)) = gate {
-                let _ = started_tx.send(());
-                let _ = release_rx.await;
-            }
-            this.with(|s| {
-                if paths.is_empty() {
-                    return Err("No paths to copy".into());
+    impl OsClipboard for Memory {
+        fn publish(&self, paths: Vec<String>, op: Op) -> ClipFuture<Snapshot> {
+            let this = self.clone();
+            Box::pin(async move {
+                let _turn = this.publish_queue.lock().await;
+                let gate = paths
+                    .first()
+                    .and_then(|first| this.with(|s| s.publish_gates.remove(first)));
+                if let Some((started_tx, release_rx)) = gate {
+                    let _ = started_tx.send(());
+                    let _ = release_rx.await;
                 }
-                if let (Op::Cut, Some(reason)) = (op, &s.refuse_cut) {
-                    return Err(reason.clone());
+                this.with(|s| {
+                    if paths.is_empty() {
+                        return Err("No paths to copy".into());
+                    }
+                    if let (Op::Cut, Some(reason)) = (op, &s.refuse_cut) {
+                        return Err(reason.clone());
+                    }
+                    s.revision += 1;
+                    s.paths = paths.clone();
+                    s.selection = Some((paths, op));
+                    Ok(s.current())
+                })
+            })
+        }
+
+        fn snapshot(&self) -> ClipFuture<Snapshot> {
+            ready(self.with(|s| {
+                if s.unreadable {
+                    return Err("wl-paste is not installed".into());
+                }
+                Ok(s.current())
+            }))
+        }
+
+        fn compare_and_clear(&self, revision: u64) -> ClipFuture<bool> {
+            ready(Ok(self.with(|s| {
+                if s.revision != revision || s.selection.is_none() {
+                    return false;
                 }
                 s.revision += 1;
-                s.paths = paths.clone();
-                s.selection = Some((paths, op));
-                Ok(s.current())
-            })
-        })
-    }
+                s.selection = None;
+                true
+            })))
+        }
 
-    fn snapshot(&self) -> ClipFuture<Snapshot> {
-        ready(self.with(|s| {
-            if s.unreadable {
-                return Err("wl-paste is not installed".into());
-            }
-            Ok(s.current())
-        }))
-    }
-
-    fn compare_and_clear(&self, revision: u64) -> ClipFuture<bool> {
-        ready(Ok(self.with(|s| {
-            if s.revision != revision || s.selection.is_none() {
-                return false;
-            }
-            s.revision += 1;
-            s.selection = None;
-            true
-        })))
-    }
-
-    fn claim_cut(&self, revision: u64) -> ClipFuture<bool> {
-        ready(self.with(|s| {
-            if let Some(error) = &s.claim_error {
-                return Err(error.clone());
-            }
-            let is_cut = matches!(s.selection, Some((_, Op::Cut)));
-            if !is_cut || s.revision != revision || s.leased == Some(revision) {
-                return Ok(false);
-            }
-            s.leased = Some(revision);
-            Ok(true)
-        }))
-    }
-
-    fn release_cut(&self, revision: u64) -> ClipFuture<bool> {
-        ready(Ok(self.with(|s| {
-            if s.revision != revision || s.leased != Some(revision) {
-                return false;
-            }
-            s.leased = None;
-            true
-        })))
-    }
-
-    fn rekey(&self, revision: u64, old: String, new: String) -> ClipFuture<Option<Snapshot>> {
-        ready(Ok(self.with(|s| {
-            if s.revision != revision {
-                return None;
-            }
-            let (entries, _) = s.selection.as_mut()?;
-            let at = entries.iter().position(|p| *p == old)?;
-            entries[at] = new.clone();
-            let at = s.paths.iter().position(|p| *p == old)?;
-            s.paths[at] = new;
-            s.revision += 1;
-            Some(s.current())
-        })))
-    }
-
-    fn has_image(&self) -> ClipFuture<bool> {
-        let gate = self.with(|s| s.image_gate.take());
-        let state = self.clone();
-        Box::pin(async move {
-            if let Some(gate) = gate {
-                gate.await.ok();
-            }
-            state.with(|s| match &s.image_probe_error {
-                Some(e) => Err(e.clone()),
-                None => Ok(s.image.is_some()),
-            })
-        })
-    }
-
-    fn paste_image(&self, dir: String) -> ClipFuture<String> {
-        let gate = self.with(|s| s.image_gate.take());
-        let state = self.clone();
-        Box::pin(async move {
-            if let Some(gate) = gate {
-                gate.await.ok();
-            }
-            let (image, error) = state.with(|s| (s.image.clone(), s.image_paste_error.clone()));
-            if let Some(e) = error {
-                return Err(e);
-            }
-            match image {
-                None => Err("No image data in clipboard".into()),
-                Some(bytes) => {
-                    let path = crate::domain::wire::native(&dir).join("img-clipboard.png");
-                    std::fs::write(&path, bytes)
-                        .map(|()| crate::domain::wire::to_wire(&path))
-                        .map_err(|e| format!("Failed to write image: {e}"))
+        fn claim_cut(&self, revision: u64) -> ClipFuture<bool> {
+            ready(self.with(|s| {
+                if let Some(error) = &s.claim_error {
+                    return Err(error.clone());
                 }
-            }
-        })
+                let is_cut = matches!(s.selection, Some((_, Op::Cut)));
+                if !is_cut || s.revision != revision || s.leased == Some(revision) {
+                    return Ok(false);
+                }
+                s.leased = Some(revision);
+                Ok(true)
+            }))
+        }
+
+        fn release_cut(&self, revision: u64) -> ClipFuture<bool> {
+            ready(Ok(self.with(|s| {
+                if s.revision != revision || s.leased != Some(revision) {
+                    return false;
+                }
+                s.leased = None;
+                true
+            })))
+        }
+
+        fn rekey(&self, revision: u64, old: String, new: String) -> ClipFuture<Option<Snapshot>> {
+            ready(Ok(self.with(|s| {
+                if s.revision != revision {
+                    return None;
+                }
+                let (entries, _) = s.selection.as_mut()?;
+                let at = entries.iter().position(|p| *p == old)?;
+                entries[at] = new.clone();
+                let at = s.paths.iter().position(|p| *p == old)?;
+                s.paths[at] = new;
+                s.revision += 1;
+                Some(s.current())
+            })))
+        }
+
+        fn has_image(&self) -> ClipFuture<bool> {
+            let gate = self.with(|s| s.image_gate.take());
+            let state = self.clone();
+            Box::pin(async move {
+                if let Some(gate) = gate {
+                    gate.await.ok();
+                }
+                state.with(|s| match &s.image_probe_error {
+                    Some(e) => Err(e.clone()),
+                    None => Ok(s.image.is_some()),
+                })
+            })
+        }
+
+        fn paste_image(&self, dir: String) -> ClipFuture<String> {
+            let gate = self.with(|s| s.image_gate.take());
+            let state = self.clone();
+            Box::pin(async move {
+                if let Some(gate) = gate {
+                    gate.await.ok();
+                }
+                let (image, error) = state.with(|s| (s.image.clone(), s.image_paste_error.clone()));
+                if let Some(e) = error {
+                    return Err(e);
+                }
+                match image {
+                    None => Err("No image data in clipboard".into()),
+                    Some(bytes) => {
+                        let path = crate::domain::wire::native(&dir).join("img-clipboard.png");
+                        std::fs::write(&path, bytes)
+                            .map(|()| crate::domain::wire::to_wire(&path))
+                            .map_err(|e| format!("Failed to write image: {e}"))
+                    }
+                }
+            })
+        }
     }
-}
 }
 
 #[cfg(any(test, feature = "test-support"))]

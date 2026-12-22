@@ -136,6 +136,16 @@ fn click(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) {
     settle(cx, fx);
 }
 
+/// The accessible name of the address bar's leading icon.
+fn anchor_label(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.try_find("crumb-anchor")
+            .and_then(|e| e.label().map(str::to_string))
+    })
+    .unwrap()
+}
+
 fn unmounted(name: &str, device_id: &str) -> Drive {
     Drive {
         name: name.into(),
@@ -432,6 +442,11 @@ fn google_drive_sidebar_lists_opens_and_survives_refresh(cx: &mut TestAppContext
     // Clicking Google Drive opens its root ("My Drive" visible).
     click(cx, &fx, SharedString::from("side-Cloud & Remote-0"));
     assert!(texts(cx, &fx).iter().any(|t| t == "My Drive"));
+
+    // The address bar marks both kinds of mount with their own icon (#2277).
+    assert_eq!(anchor_label(cx, &fx).as_deref(), Some("Google Drive"));
+    click(cx, &fx, SharedString::from("side-Removable Drives-0"));
+    assert_eq!(anchor_label(cx, &fx).as_deref(), Some("Removable drive"));
 
     // Discovery refresh keeps Google Drive alongside refreshed remote.
     cx.update(|cx| {

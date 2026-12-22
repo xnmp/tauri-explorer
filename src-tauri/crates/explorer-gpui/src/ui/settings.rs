@@ -585,7 +585,12 @@ impl SettingsView {
 
     /// Switches to `section`, clearing any search query and scrolling back to
     /// the top (`showSection`, #2271).
-    pub fn select_section(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn select_section(
+        &mut self,
+        section: Section,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.query.is_empty() {
             self.search
                 .update(cx, |st, cx| st.set_value(String::new(), window, cx));
@@ -1776,10 +1781,7 @@ impl Render for SettingsView {
 
         let nav_hover = tk.c(|t| t.hover.over(t.background));
         let nav_active = tk.c(|t| t.control_fill_secondary.over(t.background));
-        let nav_link = |id: SharedString,
-                        section: Section,
-                        active: bool,
-                        opens_dialog: bool| {
+        let nav_link = |id: SharedString, section: Section, active: bool, opens_dialog: bool| {
             let label = section.label();
             div()
                 .id(id)
@@ -1794,7 +1796,9 @@ impl Render for SettingsView {
                 .text_color(tk.c(|t| t.text_primary))
                 .whitespace_nowrap()
                 .cursor_pointer()
-                .when(active, |d| d.bg(nav_active).font_weight(FontWeight::SEMIBOLD))
+                .when(active, |d| {
+                    d.bg(nav_active).font_weight(FontWeight::SEMIBOLD)
+                })
                 .when(!active, |d| d.hover(move |s| s.bg(nav_hover)))
                 .when(!narrow, |d| d.child(section_sidebar_icon(section, &tk)))
                 .child(label.test_text(label))
@@ -1830,9 +1834,7 @@ impl Render for SettingsView {
                     .border_b_1()
                     .border_color(tk.c(|t| t.divider.over(t.background)))
             })
-            .child(
-                TextField::new("settings-filter", Field::SettingsSearch, &self.search).w_full(),
-            )
+            .child(TextField::new("settings-filter", Field::SettingsSearch, &self.search).w_full())
             .child(
                 div()
                     .id("settings-nav")
@@ -1849,9 +1851,9 @@ impl Render for SettingsView {
                             active,
                             false,
                         )
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.select_section(section, window, cx)
-                        }))
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| this.select_section(section, window, cx),
+                        ))
                     }))
                     .when(plugins_match, |d| {
                         d.child(
@@ -1965,16 +1967,10 @@ impl Render for SettingsView {
                     .items_center()
                     .justify_between()
                     .when(!narrow, |d| {
-                        d.pt(tk.px(14.))
-                            .pr(tk.px(14.))
-                            .pb(tk.px(8.))
-                            .pl(tk.px(24.))
+                        d.pt(tk.px(14.)).pr(tk.px(14.)).pb(tk.px(8.)).pl(tk.px(24.))
                     })
                     .when(narrow, |d| {
-                        d.pt(tk.px(10.))
-                            .pr(tk.px(10.))
-                            .pb(tk.px(6.))
-                            .pl(tk.px(16.))
+                        d.pt(tk.px(10.)).pr(tk.px(10.)).pb(tk.px(6.)).pl(tk.px(16.))
                     })
                     .child(dialog_title(header_title, &tk).font_weight(FontWeight::SEMIBOLD))
                     .child(

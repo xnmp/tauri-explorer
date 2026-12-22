@@ -1205,15 +1205,17 @@ fn sdk_v4_package_registers_contributions_renders_surface_and_runs_effects(
     let cmds = cx.read(|cx| AppState::get(cx).plugins.commands());
     assert!(cmds.iter().any(|(k, _)| k == "plugin.acme.configure"));
     let png_menu = cx.read(|cx| {
-        AppState::get(cx)
-            .plugins
-            .menu_actions(explorer_gpui::domain::contributions::MenuGroup::Ai, &[("/a/x.png".into(), false)])
+        AppState::get(cx).plugins.menu_actions(
+            explorer_gpui::domain::contributions::MenuGroup::Ai,
+            &[("/a/x.png".into(), false)],
+        )
     });
     assert!(png_menu.iter().any(|(_, l)| l == "Acme: Process image"));
     let txt_menu = cx.read(|cx| {
-        AppState::get(cx)
-            .plugins
-            .menu_actions(explorer_gpui::domain::contributions::MenuGroup::Ai, &[("/a/x.txt".into(), false)])
+        AppState::get(cx).plugins.menu_actions(
+            explorer_gpui::domain::contributions::MenuGroup::Ai,
+            &[("/a/x.txt".into(), false)],
+        )
     });
     assert!(!txt_menu.iter().any(|(_, l)| l == "Acme: Process image"));
 
@@ -1233,10 +1235,7 @@ fn sdk_v4_package_registers_contributions_renders_surface_and_runs_effects(
     click(cx, &fx, "ps-btn-test");
     let drawn = fx.texts_in(cx, "plugin-surface");
     assert!(drawn.iter().any(|t| t == "Check passed."), "{drawn:?}");
-    assert!(fx
-        .toasts(cx)
-        .iter()
-        .any(|(_, msg)| msg == "Acme check OK"));
+    assert!(fx.toasts(cx).iter().any(|(_, msg)| msg == "Acme check OK"));
 
     // Live async push via deliver_ui_update updates the open surface reactively.
     cx.update(|cx| {
@@ -1251,13 +1250,20 @@ fn sdk_v4_package_registers_contributions_renders_surface_and_runs_effects(
     });
     fx.settle(cx);
     let drawn = fx.texts_in(cx, "plugin-surface");
-    assert!(drawn.iter().any(|t| t == "Pushed live update."), "{drawn:?}");
+    assert!(
+        drawn.iter().any(|t| t == "Pushed live update."),
+        "{drawn:?}"
+    );
 
     // Escape sends CloseRequest -> backend returns UiEffect::Close -> surface closes.
     fx.keys(cx, "escape");
     fx.settle(cx);
     assert!(fx.ws.read_with(cx, |ws, _| ws.overlay().is_none()));
-    assert!(events.lock().unwrap().iter().any(|e| e.starts_with("ui.close:")));
+    assert!(events
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|e| e.starts_with("ui.close:")));
 
     // Disabling the package disposes its commands and menu items immediately.
     open(cx, &fx);
@@ -1355,23 +1361,25 @@ fn sdk_v4_stage2_surfaces_cover_multiline_stacked_dialogs_preview_info_and_edito
         inner.invoker = Some(Arc::new(move |pkg, method, params| {
             log_cb.lock().unwrap().push(format!("{pkg}:{method}"));
             match (pkg, method) {
-                ("acme.alpha", "alpha.preview_info") => Ok(serde_json::to_value(PreviewInfoReply {
-                    heading: "Alpha Trace".into(),
-                    paragraphs: vec!["A mountain sunrise".into()],
-                    rows: vec![PreviewInfoRow {
-                        label: "Model".into(),
-                        value: "gpt-image-1.5".into(),
-                    }],
-                    actions: vec![PreviewInfoAction {
-                        id: "reopen".into(),
-                        label: "Reopen Alpha".into(),
-                        action: CommandAction::OpenDialog {
-                            dialog_id: "alpha.create".into(),
-                            params: json!({ "reopen": true }),
-                        },
-                    }],
-                })
-                .unwrap()),
+                ("acme.alpha", "alpha.preview_info") => {
+                    Ok(serde_json::to_value(PreviewInfoReply {
+                        heading: "Alpha Trace".into(),
+                        paragraphs: vec!["A mountain sunrise".into()],
+                        rows: vec![PreviewInfoRow {
+                            label: "Model".into(),
+                            value: "gpt-image-1.5".into(),
+                        }],
+                        actions: vec![PreviewInfoAction {
+                            id: "reopen".into(),
+                            label: "Reopen Alpha".into(),
+                            action: CommandAction::OpenDialog {
+                                dialog_id: "alpha.create".into(),
+                                params: json!({ "reopen": true }),
+                            },
+                        }],
+                    })
+                    .unwrap())
+                }
                 ("acme.alpha", "ui.open") => {
                     let req: UiOpenRequest = serde_json::from_value(params).unwrap();
                     let title = if req.surface_id == "editor-tool" {
@@ -1572,13 +1580,11 @@ fn sdk_v4_stage2_surfaces_cover_multiline_stacked_dialogs_preview_info_and_edito
     fx.settle(cx);
 
     // 3. PreviewInfo provider matches PNG files and not TXT files.
-    let png_providers = cx.read(|cx| {
-        explorer_gpui::ui::plugins::preview_info_providers("/tmp/photo.png", false, cx)
-    });
+    let png_providers = cx
+        .read(|cx| explorer_gpui::ui::plugins::preview_info_providers("/tmp/photo.png", false, cx));
     assert_eq!(png_providers.len(), 1);
     assert_eq!(png_providers[0].2.method, "alpha.preview_info");
-    let txt_providers = cx.read(|cx| {
-        explorer_gpui::ui::plugins::preview_info_providers("/tmp/notes.txt", false, cx)
-    });
+    let txt_providers = cx
+        .read(|cx| explorer_gpui::ui::plugins::preview_info_providers("/tmp/notes.txt", false, cx));
     assert!(txt_providers.is_empty());
 }

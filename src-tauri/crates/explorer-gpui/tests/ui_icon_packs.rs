@@ -884,7 +884,10 @@ fn a_plugins_file_icon_wins_over_every_pack(cx: &mut TestAppContext) {
     ));
 
     cx.update(|cx| {
-        cx.global_mut::<AppState>().plugins.registry.dispose("test-icon");
+        cx.global_mut::<AppState>()
+            .plugins
+            .registry
+            .dispose("test-icon");
         cx.refresh_windows();
     });
     settle(cx, &fx);

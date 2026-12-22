@@ -2538,6 +2538,7 @@ dependencies = [
  "cpal",
  "ctor",
  "dirs 7.0.0",
+ "embed-resource",
  "explorer-core",
  "explorer-gpui",
  "explorer-platform",

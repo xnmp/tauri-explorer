@@ -329,9 +329,7 @@ impl PaneView {
         let layout = self.state.tile_layout;
         el.flex()
             .flex_none()
-            .h(relative(
-                layout.box_height() / layout.row_pitch().max(1.0),
-            ))
+            .h(relative(layout.box_height() / layout.row_pitch().max(1.0)))
             .flex_col()
             .items_center()
             .pt(tk.px(layout.pad_top))

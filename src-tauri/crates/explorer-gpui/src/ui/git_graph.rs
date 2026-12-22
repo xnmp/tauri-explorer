@@ -224,6 +224,8 @@ pub enum MenuCmd {
     CopySubject(String),
 }
 
+type MouseDownHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
 #[action(namespace = explorer, no_json)]
 pub struct GraphMenu(pub MenuCmd);
@@ -2188,7 +2190,7 @@ impl GitGraphView {
         chips: &RefChips,
         scope: MenuScope,
         cx: &Context<Self>,
-    ) -> Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)> {
+    ) -> MouseDownHandler {
         let (commit, chips) = (commit.clone(), chips.clone());
         Box::new(cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
             this.open_commit_menu(

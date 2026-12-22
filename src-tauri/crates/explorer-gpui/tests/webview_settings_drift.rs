@@ -125,11 +125,8 @@ fn webview_defaults_are_the_webviews_default_settings() {
     );
     let expected: Map<String, Value> = parsed.as_object().unwrap().clone();
     let ours = webview_defaults();
-    let keys = |m: &Map<String, Value>| {
-        m.keys()
-            .cloned()
-            .collect::<std::collections::BTreeSet<_>>()
-    };
+    let keys =
+        |m: &Map<String, Value>| m.keys().cloned().collect::<std::collections::BTreeSet<_>>();
     assert_eq!(keys(&ours), keys(&expected), "the same keys");
     for (key, value) in &expected {
         // Numbers compare by value (`100` and `100.0` are one JS number).
@@ -164,7 +161,9 @@ fn settings_rows_search_by_the_webviews_terms() {
             .unwrap_or_else(|| panic!("{id}: no row labelled {:?}", terms[0]));
         // Only this shell blurs behind its windows on Linux, and says so.
         let search = match id {
-            "translucency" => row.search.replace(", or the compositor's blur on Linux", ""),
+            "translucency" => row
+                .search
+                .replace(", or the compositor's blur on Linux", ""),
             _ => row.search.to_string(),
         };
         assert_eq!(search, terms[1], "{id}: search description");

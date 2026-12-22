@@ -378,6 +378,8 @@ mod glyph_tests {
             "nav-refresh",
             "anchor-home",
             "anchor-root",
+            "anchor-wsl-home",
+            "anchor-usb",
             "caret-folder",
             "miller-chevron",
             "check",

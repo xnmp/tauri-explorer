@@ -19,7 +19,11 @@ pub enum Size {
     AiChip,
 }
 
-fn spec(size: Size, t: &ThemeTokens, reduce_motion: bool) -> (f32, f32, Hsla, Hsla, Option<Duration>) {
+fn spec(
+    size: Size,
+    t: &ThemeTokens,
+    reduce_motion: bool,
+) -> (f32, f32, Hsla, Hsla, Option<Duration>) {
     let (side, stroke) = match size {
         Size::Search | Size::Job => (16., 2.),
         Size::Preview => (20., 1.5),
@@ -47,14 +51,18 @@ fn spec(size: Size, t: &ThemeTokens, reduce_motion: bool) -> (f32, f32, Hsla, Hs
 
 /// The accent arc's ends in degrees (screen coordinates, y down) at `turn` (0..1).
 pub fn arc_degrees(turn: f32) -> (f32, f32) {
-    let spin = if turn.is_finite() { turn.rem_euclid(1.0) } else { 0.0 } * 360.0;
+    let spin = if turn.is_finite() {
+        turn.rem_euclid(1.0)
+    } else {
+        0.0
+    } * 360.0;
     (-135.0 + spin, -45.0 + spin)
 }
 
 pub fn spinner(id: impl Into<ElementId>, size: Size, tk: &Tokens) -> impl IntoElement {
     static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let (side, stroke, track, arc, _) = spec(size, &tk.t, false);
-    let tokens = tk.t.clone();
+    let tokens = tk.t;
     let stroke = px(stroke * tk.scale);
     div()
         .id(id.into())

@@ -1654,9 +1654,11 @@ pub fn matches_query(query: &str, terms: &[&str]) -> bool {
             prev_alnum = false;
         }
     }
-    needle
-        .split_whitespace()
-        .all(|token| word_starts.iter().any(|&start| text[start..].starts_with(token)))
+    needle.split_whitespace().all(|token| {
+        word_starts
+            .iter()
+            .any(|&start| text[start..].starts_with(token))
+    })
 }
 
 /// Whether a row applies on this platform (`settingsSectionRows`): macOS
@@ -1934,9 +1936,24 @@ mod tests {
         assert!(row_matches(row(SettingKey::Theme), "dark mode"));
         assert!(row_matches(row(SettingKey::IconTheme), "icons"));
         assert!(row_matches(row(SettingKey::PreviewFontSize), "fonts"));
-        assert!(!matches_query("git status", &["Git Repo Root in Tab Title", "When the folder is inside a git repository"]));
-        assert!(matches_query("git status", &["Git Status Indicators", "Show modified/untracked indicators"]));
-        assert!(!matches_query("ai", &["Show Sidebar", "Display bookmarks and quick access panel"]));
+        assert!(!matches_query(
+            "git status",
+            &[
+                "Git Repo Root in Tab Title",
+                "When the folder is inside a git repository"
+            ]
+        ));
+        assert!(matches_query(
+            "git status",
+            &[
+                "Git Status Indicators",
+                "Show modified/untracked indicators"
+            ]
+        ));
+        assert!(!matches_query(
+            "ai",
+            &["Show Sidebar", "Display bookmarks and quick access panel"]
+        ));
     }
 
     /// `isValidNumericSetting`: a persisted number must be a finite JSON

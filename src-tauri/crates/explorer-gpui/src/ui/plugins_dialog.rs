@@ -350,7 +350,11 @@ impl PluginsView {
             let on = p.enabled;
             let failure = failures.get(&p.id).map(str::to_string);
             let version = format!("Version {}", p.version);
-            let ui_note = if p.has_native_ui() { NATIVE_UI } else { WEB_ONLY };
+            let ui_note = if p.has_native_ui() {
+                NATIVE_UI
+            } else {
+                WEB_ONLY
+            };
             let remove_id = id.clone();
             out.push(
                 div()

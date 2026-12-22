@@ -113,7 +113,7 @@ fn glyph_slot(name: &str) -> f32 {
 /// Recycle Bin glyph colour (`FilesSidebarView.svelte`).
 const RECYCLE_BIN: Rgba = Rgba::hex(0xd97706);
 /// Removable drive glyph colour.
-const DRIVE: Rgba = Rgba::hex(0x10b981);
+pub(crate) const DRIVE: Rgba = Rgba::hex(0x10b981);
 /// Cloud & Remote glyph colour (`FilesSidebarView.svelte`).
 const CLOUD: Rgba = Rgba::hex(0x3b82f6);
 

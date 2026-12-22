@@ -1,6 +1,7 @@
 //! GPUI-free product logic for the native shell. Everything here is unit
 //! tested through its public API; views only translate input into these calls.
 
+pub mod address_anchor;
 pub mod ai_column;
 pub mod ai_filter;
 pub mod ai_suggest;

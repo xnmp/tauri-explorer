@@ -37,7 +37,10 @@ impl Package {
     pub fn from_value(v: &Value) -> Option<Self> {
         let m = v.get("manifest")?;
         let text = |k: &str| m.get(k).and_then(Value::as_str).map(str::to_string);
-        let ui_protocol = m.get("uiProtocol").and_then(Value::as_u64).map(|n| n as u32);
+        let ui_protocol = m
+            .get("uiProtocol")
+            .and_then(Value::as_u64)
+            .map(|n| n as u32);
         let contributes = m
             .get("contributes")
             .and_then(|c| serde_json::from_value::<Contributes>(c.clone()).ok());
@@ -55,7 +58,8 @@ impl Package {
 
     /// Whether this package exposes a native host-rendered UI (SDK v4).
     pub fn has_native_ui(&self) -> bool {
-        self.ui_protocol == Some(explorer_platform::installed_plugins::ui_protocol::UI_PROTOCOL_VERSION)
+        self.ui_protocol
+            == Some(explorer_platform::installed_plugins::ui_protocol::UI_PROTOCOL_VERSION)
     }
 
     /// Whether `query` matches its name, description or version.
@@ -166,8 +170,7 @@ mod memory {
     #[derive(Clone, Default)]
     pub struct Memory(pub Arc<Mutex<MemoryInner>>);
 
-    pub type MockInvoker =
-        Arc<dyn Fn(&str, &str, Value) -> Result<Value, String> + Send + Sync>;
+    pub type MockInvoker = Arc<dyn Fn(&str, &str, Value) -> Result<Value, String> + Send + Sync>;
 
     #[derive(Default)]
     pub struct MemoryInner {

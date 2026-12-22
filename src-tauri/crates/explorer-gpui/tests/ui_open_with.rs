@@ -594,7 +594,10 @@ fn windows_open_with_calls_system_chooser_without_recording_history(cx: &mut Tes
     });
     let file = s(&fx.root.join("notes.txt"));
     cx.update_window(fx.handle, |_, w, cx| {
-        w.dispatch_action(Box::new(explorer_gpui::ui::menus::OpenWith(file.clone())), cx);
+        w.dispatch_action(
+            Box::new(explorer_gpui::ui::menus::OpenWith(file.clone())),
+            cx,
+        );
     })
     .unwrap();
     settle(cx, &fx);

@@ -308,13 +308,15 @@ impl GitGraphView {
                         )
                         .into_any_element()
                 };
-                let rows: [(
+                type Toggle = fn(&mut crate::model::store::GitGraphPrefs);
+                type Row = (
                     &'static str,
                     &'static str,
                     Option<&'static str>,
                     bool,
-                    fn(&mut crate::model::store::GitGraphPrefs),
-                ); 10] = [
+                    Toggle,
+                );
+                let rows: [Row; 10] = [
                     ("graph-col-author", "Author", None, prefs.show_author, |p| {
                         p.show_author = !p.show_author
                     }),

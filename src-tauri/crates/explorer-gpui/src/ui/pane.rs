@@ -2426,7 +2426,7 @@ impl PaneView {
                     let (mut editor, at, clip) =
                         pane.update(cx, |pane, cx| pane.place_editor(window, cx))?;
                     let mask = Some(ContentMask { bounds: clip });
-                    window.with_content_mask(mask.clone(), |window| {
+                    window.with_content_mask(mask, |window| {
                         editor.prepaint_as_root(at.origin, at.size.into(), window, cx);
                     });
                     Some((editor, mask))
@@ -2619,7 +2619,7 @@ impl PaneView {
                     // A plugin's own cells: offered while a file they apply
                     // to is listed; the AI columns: real folders only.
                     let offered = match fixed {
-                        Some(f) => lists(&f),
+                        Some(f) => lists(f),
                         None => !barred,
                     };
                     offered.then(|| PluginColumn {

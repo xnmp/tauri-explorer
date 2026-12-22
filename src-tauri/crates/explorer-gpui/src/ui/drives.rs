@@ -7,16 +7,34 @@
 
 use std::time::Duration;
 
-use explorer_platform::files::drives::Drive;
+use explorer_platform::files::drives::{CloudProvider, Drive, DriveKind};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{App, Window};
 
+use crate::domain::address_anchor::Mount;
 use crate::model::platform;
 use crate::ui::app_state::AppState;
 use crate::ui::workspace::NavigateTo;
 
 const PUSHED_POLL: Duration = Duration::from_secs(30);
 const UNPUSHED_POLL: Duration = Duration::from_millis(1500);
+
+/// The mounted volumes the address bar marks: Google Drive, and what the
+/// sidebar lists under Removable Drives.
+pub fn address_mounts(cx: &App) -> Vec<Mount> {
+    let marked = |d: &Drive| {
+        let google_drive = d.provider == Some(CloudProvider::GoogleDrive);
+        let removable = matches!(d.kind, DriveKind::Removable | DriveKind::Unknown);
+        (google_drive || removable).then(|| {
+            Some(Mount {
+                path: d.path.clone()?,
+                google_drive,
+                detail: d.detail.clone(),
+            })
+        })?
+    };
+    AppState::get(cx).drives.iter().filter_map(marked).collect()
+}
 
 /// Starts the drive monitor for this process (the app calls it once).
 pub fn start(cx: &mut App) {

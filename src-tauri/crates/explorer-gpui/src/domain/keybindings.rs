@@ -540,10 +540,7 @@ pub fn assign(
 ) -> Overrides {
     let mut next = overrides.clone();
     let parsed = parse(keys);
-    let is_default = parsed.is_some()
-        && spec(target)
-            .shortcut
-            .is_some_and(|d| parse(d) == parsed);
+    let is_default = parsed.is_some() && spec(target).shortcut.is_some_and(|d| parse(d) == parsed);
     if is_default {
         next.remove(spec(target).key);
     } else {
@@ -741,7 +738,10 @@ pub fn import(current: &Overrides, text: &str) -> Result<Imported, &'static str>
     // This install's defaults, not the exporter's, decide its stamp.
     let stamp = crate::domain::keybinding_migration::VERSION_FIELD;
     for (key, value) in entries.into_iter().filter(|(k, _)| k != stamp) {
-        let id = COMMANDS.iter().find(|c| c.key == key.as_str()).map(|c| c.id);
+        let id = COMMANDS
+            .iter()
+            .find(|c| c.key == key.as_str())
+            .map(|c| c.id);
         let binding = match (id, &value) {
             (Some(id), serde_json::Value::Null) => Some((id, None)),
             (Some(id), serde_json::Value::String(s)) => from_webview(s).map(|k| (id, Some(k))),

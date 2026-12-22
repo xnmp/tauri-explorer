@@ -1399,7 +1399,15 @@ fn hidden_names_leave_icon_only_tiles_and_the_status_bar_offers_them_back(cx: &m
     fx.ws.update(cx, |ws, cx| ws.navigate_active(&dest, cx));
     settle(cx, &fx);
     assert!(
-        find(cx, &fx, id(format!("tile-name-{}", explorer_gpui::domain::wire::to_wire(&no_media_root.join("readme.txt"))))).is_some(),
+        find(
+            cx,
+            &fx,
+            id(format!(
+                "tile-name-{}",
+                explorer_gpui::domain::wire::to_wire(&no_media_root.join("readme.txt"))
+            ))
+        )
+        .is_some(),
         "folder without media keeps tile names (#2262)"
     );
     assert!(

@@ -776,9 +776,9 @@ impl Render for LanguageModelsView {
                     .py(tk.px(10.))
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover_bg))
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.toggle_profile(&click_id, w, cx)
-                    }))
+                    .on_click(
+                        cx.listener(move |this, _, w, cx| this.toggle_profile(&click_id, w, cx)),
+                    )
                     .child(
                         div()
                             .flex_none()

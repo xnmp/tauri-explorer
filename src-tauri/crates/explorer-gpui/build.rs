@@ -9,6 +9,47 @@ fn main() {
     let text = std::fs::read_to_string(manifest).expect("src-tauri/Cargo.toml");
     let version = app_version(&text).expect("a [package] version in src-tauri/Cargo.toml");
     println!("cargo:rustc-env=EXPLORER_APP_VERSION={version}");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        embed_windows_resources(version);
+    }
+}
+
+/// The executable's icon (id 1, which gpui-pre-windows loads for its windows)
+/// and version details. GPUI embeds the application manifest itself.
+fn embed_windows_resources(version: &str) {
+    let icon = concat!(env!("CARGO_MANIFEST_DIR"), "/../../icons/icon.ico");
+    println!("cargo:rerun-if-changed={icon}");
+    let numeric = version.split(['-', '+']).next().unwrap_or(version);
+    let commas = numeric.replace('.', ",");
+    let rc = format!(
+        r#"1 ICON "{icon}"
+1 VERSIONINFO
+FILEVERSION {commas},0
+PRODUCTVERSION {commas},0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "FileDescription", "Tauri Explorer"
+      VALUE "ProductName", "Tauri Explorer"
+      VALUE "FileVersion", "{version}"
+      VALUE "ProductVersion", "{version}"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+"#,
+        icon = icon.replace('\\', "/"),
+    );
+    let out = std::path::Path::new(&std::env::var_os("OUT_DIR").expect("OUT_DIR")).join("app.rc");
+    std::fs::write(&out, rc).expect("write app.rc");
+    embed_resource::compile(&out, embed_resource::NONE)
+        .manifest_optional()
+        .expect("embed the icon and version");
 }
 
 /// The `[package]` section's `version = "…"`.

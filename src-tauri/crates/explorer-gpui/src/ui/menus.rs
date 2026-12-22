@@ -142,7 +142,7 @@ impl MenuCommand {
         }
     }
 
-    fn into_action(&self) -> Box<dyn Action> {
+    fn to_action(&self) -> Box<dyn Action> {
         match self {
             MenuCommand::Action(d) | MenuCommand::Dispatch(d) => d.0.boxed_clone(),
             MenuCommand::Submenu {
@@ -494,8 +494,7 @@ pub fn file_menu_entries(
         MenuItem::new("Open with\u{2026}", open_with)
             .icon("menu-open-with")
             .unavailable(crate::domain::open_with::unavailable_reason(
-                selected,
-                model.os,
+                selected, model.os,
             )),
     ));
     if let Some(path) = file {
@@ -815,7 +814,7 @@ impl FileMenu {
     /// from the menu's own place in the tree (its host handles it), the
     /// others on the list's focus.
     fn fire(&mut self, command: &MenuCommand, window: &mut Window, cx: &mut Context<Self>) {
-        let action = command.into_action();
+        let action = command.to_action();
         if let MenuCommand::Dispatch(_) = command {
             let own = self.focus.clone();
             own.dispatch_action(action.as_ref(), window, cx);

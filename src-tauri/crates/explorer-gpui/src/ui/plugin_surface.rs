@@ -151,6 +151,7 @@ impl PluginSurfaceView {
 
     /// Creates an inline embedded surface (no modal backdrop or window chrome)
     /// for host slots such as an Image Editor tool panel.
+    #[allow(clippy::too_many_arguments)]
     pub fn new_embedded(
         package_id: String,
         package_name: String,
@@ -192,7 +193,13 @@ impl PluginSurfaceView {
 
     /// Dispatches a synthetic action to the active session (e.g. host resume
     /// after a child dialog closes).
-    pub fn send_action(&mut self, id: &str, value: Value, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn send_action(
+        &mut self,
+        id: &str,
+        value: Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.closed {
             return;
         }
@@ -287,7 +294,12 @@ impl PluginSurfaceView {
     }
 
     /// Applies an async `"plugin:ui-update"` push from the backend.
-    pub fn apply_push(&mut self, update: UiPushUpdate, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn apply_push(
+        &mut self,
+        update: UiPushUpdate,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if update.session_id != self.session_id || self.closed {
             return;
         }
@@ -323,14 +335,12 @@ impl PluginSurfaceView {
                         self.emit_effects(parsed.effects, cx);
                     }
                     Err(err) => {
-                        self.error = Some(format!("{}: invalid UI reply ({err})", self.package_name));
+                        self.error =
+                            Some(format!("{}: invalid UI reply ({err})", self.package_name));
                     }
                 },
                 Err(err) => {
-                    self.error = Some(format!(
-                        "{}: malformed UI reply ({err})",
-                        self.package_name
-                    ));
+                    self.error = Some(format!("{}: malformed UI reply ({err})", self.package_name));
                 }
             },
             Err(err) => {
@@ -542,12 +552,7 @@ impl PluginSurfaceView {
             .into_any_element()
     }
 
-    fn render_button(
-        &self,
-        btn: &ButtonNode,
-        tk: &Tokens,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_button(&self, btn: &ButtonNode, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let id = SharedString::from(format!("ps-btn-{}", btn.id));
         let action_id = btn.id.clone();
         let enabled = !btn.disabled && !btn.busy;
@@ -832,11 +837,13 @@ impl PluginSurfaceView {
                 .into_any_element(),
             UiNode::Text { text, tone } => div()
                 .w_full()
-                .text_size(tk.text_px(if matches!(tone, Tone::Secondary | Tone::Muted) {
-                    12.
-                } else {
-                    13.
-                }))
+                .text_size(
+                    tk.text_px(if matches!(tone, Tone::Secondary | Tone::Muted) {
+                        12.
+                    } else {
+                        13.
+                    }),
+                )
                 .text_color(Self::render_tone_color(*tone, tk))
                 .child(text.clone().test_text(text.clone()))
                 .into_any_element(),
@@ -919,7 +926,17 @@ impl PluginSurfaceView {
                 options,
                 help,
                 disabled,
-            } => self.render_select(id, label, value, options, help.as_deref(), *disabled, tk, window, cx),
+            } => self.render_select(
+                id,
+                label,
+                value,
+                options,
+                help.as_deref(),
+                *disabled,
+                tk,
+                window,
+                cx,
+            ),
             UiNode::Toggle {
                 id,
                 label,
@@ -988,7 +1005,18 @@ impl PluginSurfaceView {
                 step,
                 help,
                 disabled,
-            } => self.render_number_input(id, label, *value, *min, *max, *step, help.as_deref(), *disabled, tk, cx),
+            } => self.render_number_input(
+                id,
+                label,
+                *value,
+                *min,
+                *max,
+                *step,
+                help.as_deref(),
+                *disabled,
+                tk,
+                cx,
+            ),
             UiNode::Button(btn) => self.render_button(btn, tk, cx),
             UiNode::FileDropZone {
                 id,
@@ -1061,20 +1089,19 @@ impl PluginSurfaceView {
                         transparent_black()
                     })
                     .when(item.selected, |d| d.bg(sel_bg))
-                    .when(!item.selected && enabled, |d| {
-                        d.hover(move |s| s.bg(hover))
-                    })
+                    .when(!item.selected && enabled, |d| d.hover(move |s| s.bg(hover)))
                     .when(enabled, |d| {
-                        d.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
-                            this.send_event(
-                                UiEvent::Select {
-                                    id: lid.clone(),
-                                    item_id: iid.clone(),
-                                },
-                                window,
-                                cx,
-                            );
-                        }))
+                        d.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.send_event(
+                                    UiEvent::Select {
+                                        id: lid.clone(),
+                                        item_id: iid.clone(),
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }))
                     })
                     .when(!enabled, |d| d.opacity(0.5))
                     .child(
@@ -1462,23 +1489,25 @@ impl PluginSurfaceView {
             .border_color(tk.c(|t| t.control_stroke.over(t.background)))
             .bg(tk.c(|t| t.card_secondary.over(t.background)))
             .when(!disabled, |d| {
-                d.on_drop::<ExternalPaths>(cx.listener(move |this, dropped: &ExternalPaths, window, cx| {
-                    let wire: Vec<String> = dropped
-                        .paths()
-                        .iter()
-                        .map(|p| crate::domain::wire::to_wire(p))
-                        .collect();
-                    if !wire.is_empty() {
-                        this.send_event(
-                            UiEvent::DropFiles {
-                                id: zid.clone(),
-                                paths: wire,
-                            },
-                            window,
-                            cx,
-                        );
-                    }
-                }))
+                d.on_drop::<ExternalPaths>(cx.listener(
+                    move |this, dropped: &ExternalPaths, window, cx| {
+                        let wire: Vec<String> = dropped
+                            .paths()
+                            .iter()
+                            .map(|p| crate::domain::wire::to_wire(p))
+                            .collect();
+                        if !wire.is_empty() {
+                            this.send_event(
+                                UiEvent::DropFiles {
+                                    id: zid.clone(),
+                                    paths: wire,
+                                },
+                                window,
+                                cx,
+                            );
+                        }
+                    },
+                ))
             })
             .child(
                 div()
@@ -1505,37 +1534,39 @@ impl PluginSurfaceView {
                                 tk,
                             )
                             .test_support()
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let request = crate::domain::file_picker::PickerRequest {
-                                    title: title.clone(),
-                                    multiple,
-                                    folder: this.context.directory.clone(),
-                                    extensions: pick_extensions.clone(),
-                                    ..Default::default()
-                                };
-                                let Ok((picked, _)) = crate::ui::open_file_picker(
-                                    request,
-                                    Some(window.bounds()),
-                                    cx,
-                                ) else {
-                                    return;
-                                };
-                                let fid = pick_id.clone();
-                                cx.spawn_in(window, async move |this, cx| {
-                                    if let Ok(Some(paths)) = picked.await {
-                                        if !paths.is_empty() {
-                                            let _ = this.update_in(cx, |this, window, cx| {
-                                                this.send_event(
-                                                    UiEvent::DropFiles { id: fid, paths },
-                                                    window,
-                                                    cx,
-                                                );
-                                            });
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    let request = crate::domain::file_picker::PickerRequest {
+                                        title: title.clone(),
+                                        multiple,
+                                        folder: this.context.directory.clone(),
+                                        extensions: pick_extensions.clone(),
+                                        ..Default::default()
+                                    };
+                                    let Ok((picked, _)) = crate::ui::open_file_picker(
+                                        request,
+                                        Some(window.bounds()),
+                                        cx,
+                                    ) else {
+                                        return;
+                                    };
+                                    let fid = pick_id.clone();
+                                    cx.spawn_in(window, async move |this, cx| {
+                                        if let Ok(Some(paths)) = picked.await {
+                                            if !paths.is_empty() {
+                                                let _ = this.update_in(cx, |this, window, cx| {
+                                                    this.send_event(
+                                                        UiEvent::DropFiles { id: fid, paths },
+                                                        window,
+                                                        cx,
+                                                    );
+                                                });
+                                            }
                                         }
-                                    }
-                                })
-                                .detach();
-                            })),
+                                    })
+                                    .detach();
+                                },
+                            )),
                         )
                     }),
             )
@@ -1549,11 +1580,7 @@ impl PluginSurfaceView {
                 )
             })
             .children(paths.iter().enumerate().map(|(i, path)| {
-                let name = path
-                    .rsplit(['/', '\\'])
-                    .next()
-                    .unwrap_or(path)
-                    .to_string();
+                let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
                 let rid = id.to_string();
                 let rpath = path.clone();
                 div()
@@ -1600,7 +1627,12 @@ impl PluginSurfaceView {
             .into_any_element()
     }
 
-    fn render_footer(&self, footer: &FooterNode, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_footer(
+        &self,
+        footer: &FooterNode,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let divider = tk.c(|t| t.divider.over(t.background));
         div()
             .id("plugin-surface-footer")
@@ -1621,12 +1653,7 @@ impl PluginSurfaceView {
                     .items_center()
                     .gap(tk.px(8.))
                     .when(footer.dirty, |d| {
-                        d.child(
-                            div()
-                                .size(tk.px(7.))
-                                .rounded_full()
-                                .bg(tk.c(|t| t.accent)),
-                        )
+                        d.child(div().size(tk.px(7.)).rounded_full().bg(tk.c(|t| t.accent)))
                     })
                     .when_some(footer.status.clone(), |d, s| {
                         d.child(

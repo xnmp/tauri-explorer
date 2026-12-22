@@ -93,6 +93,10 @@ pub struct WindowsWindowState {
     pub mouse_position: Cell<Point<Pixels>>,
     /// The paths (and ghost) of an outbound OS drag waiting for the message loop.
     pending_outbound_drag: Cell<Option<FileDragPaths>>,
+    /// True once DirectX has presented at least one frame to this HWND.
+    has_drawn: Cell<bool>,
+    /// True while DWMWA_CLOAK hides the blank backdrop prior to the first drawn frame.
+    cloaked_for_first_frame: Cell<bool>,
 }
 
 pub(crate) struct WindowsWindowInner {
@@ -196,6 +200,8 @@ impl WindowsWindowState {
             a11y: RefCell::new(None),
             mouse_position: Cell::new(Point::default()),
             pending_outbound_drag: Cell::new(None),
+            has_drawn: Cell::new(false),
+            cloaked_for_first_frame: Cell::new(false),
         })
     }
 
@@ -371,6 +377,9 @@ impl WindowsWindowInner {
         let Some(open_status) = self.state.initial_placement.take() else {
             return Ok(());
         };
+        if !self.state.has_drawn.get() {
+            cloak_until_first_frame(self);
+        }
         match open_status.state {
             WindowOpenState::Maximized => unsafe {
                 SetWindowPlacement(self.hwnd, &open_status.placement)
@@ -583,6 +592,7 @@ impl WindowsWindow {
             if !params.focus {
                 placement.showCmd = SW_SHOWNOACTIVATE.0 as u32;
             }
+            cloak_until_first_frame(&this);
             unsafe { SetWindowPlacement(hwnd, &placement)? };
         } else {
             this.state.initial_placement.set(Some(WindowOpenStatus {
@@ -1044,6 +1054,14 @@ impl PlatformWindow for WindowsWindow {
             .borrow_mut()
             .draw(scene, self.state.background_appearance.get())
             .log_err();
+        self.state.has_drawn.set(true);
+        if self.state.cloaked_for_first_frame.replace(false) {
+            // Wait for DWM to latch the first presented swapchain frame before
+            // uncloaking so the window appears already painted with no blank
+            // backdrop flash.
+            unsafe { DwmFlush().log_err() };
+            set_cloaked(self.0.hwnd, false);
+        }
     }
 
     #[cfg(feature = "test-support")]
@@ -1798,6 +1816,25 @@ pub(crate) fn is_window_presentable(hwnd: HWND) -> bool {
     unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && !is_cloaked(hwnd) }
 }
 
+fn cloak_until_first_frame(this: &Rc<WindowsWindowInner>) {
+    if !this.state.cloaked_for_first_frame.get() && set_cloaked(this.hwnd, true) {
+        this.state.cloaked_for_first_frame.set(true);
+    }
+}
+
+fn set_cloaked(hwnd: HWND, cloaked: bool) -> bool {
+    let value: BOOL = cloaked.into();
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAK,
+            (&raw const value).cast(),
+            std::mem::size_of::<BOOL>() as u32,
+        )
+    }
+    .is_ok()
+}
+
 fn is_cloaked(hwnd: HWND) -> bool {
     let mut cloaked = 0u32;
     unsafe {
@@ -1808,7 +1845,10 @@ fn is_cloaked(hwnd: HWND) -> bool {
             std::mem::size_of::<u32>() as u32,
         )
     }
-    .is_ok_and(|()| cloaked != 0)
+    // Ignore DWM_CLOAKED_APP so our own first-frame cloak does not stop the
+    // VSync/presentability loop from scheduling and painting frame 0; Shell
+    // cloaking (other virtual desktops) still reports cloaked.
+    .is_ok_and(|()| (cloaked & !DWM_CLOAKED_APP) != 0)
 }
 
 #[cfg(test)]

@@ -96,32 +96,30 @@ impl TabSearch {
     }
 }
 
+fn ellipsis_line(text: String) -> Div {
+    div()
+        .overflow_hidden()
+        .text_ellipsis()
+        .whitespace_nowrap()
+        .child(text.clone().test_text(text))
+}
+
 impl Render for TabSearch {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let matches = self.matches(cx);
-        let selected = self.selected(matches.len());
-        let vp = window.viewport_size();
-        let width = tk.px(360.).min(vp.width - px(16.));
-        let max_h = tk.px(420.).min(vp.height - px(16.));
-        let hover = tk.c(|t| t.hover.over(t.background));
-        let flyout = BoxShadow {
-            color: hsla(0., 0., 0., if tk.t.dark { 0.4 } else { 0.14 }),
-            offset: point(px(0.), tk.px(8.)),
-            blur_radius: tk.px(16.),
-            spread_radius: px(0.),
-            inset: false,
-        };
         let count = matches.len();
+        let selected = self.selected(count);
+        let vp = window.viewport_size();
+        let hover = tk.c(|t| t.hover.over(t.background));
+        let secondary = tk.c(|t| t.text_secondary);
         let count_text = format!("{count} {}", if count == 1 { "tab" } else { "tabs" });
-        // `.window-tab-picker`: the solid background, a surface stroke, an
-        // 8px radius, a 360px column.
         div()
             .id("tab-search")
             .test_support()
             .occlude()
-            .w(width)
-            .max_h(max_h)
+            .w(tk.px(360.).min(vp.width - px(16.)))
+            .max_h(tk.px(420.).min(vp.height - px(16.)))
             .flex()
             .flex_col()
             .overflow_hidden()
@@ -129,7 +127,7 @@ impl Render for TabSearch {
             .bg(tk.c(|t| t.background))
             .border_1()
             .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
-            .shadow(vec![flyout])
+            .shadow(crate::ui::menus::flyout_shadow(&tk))
             .font_family(crate::ui::theme::ui_font_family(cx))
             .line_height(relative(1.25))
             .text_color(tk.c(|t| t.text_primary))
@@ -147,7 +145,7 @@ impl Render for TabSearch {
                     .child(
                         Icon::new(IconName::Search)
                             .with_size(tk.px(16.))
-                            .text_color(tk.c(|t| t.text_secondary)),
+                            .text_color(secondary),
                     )
                     .child(
                         div().flex_1().min_w_0().child(
@@ -169,7 +167,7 @@ impl Render for TabSearch {
                             .items_center()
                             .justify_center()
                             .rounded(tk.px(4.))
-                            .text_color(tk.c(|t| t.text_secondary))
+                            .text_color(secondary)
                             .hover(|s| s.bg(hover))
                             .on_click(cx.listener(|_, _, _, cx| {
                                 cx.emit(TabSearchEvent::Dismissed {
@@ -185,7 +183,7 @@ impl Render for TabSearch {
                     .pt(tk.px(8.))
                     .pb(tk.px(4.))
                     .text_size(tk.text_px(11.))
-                    .text_color(tk.c(|t| t.text_secondary))
+                    .text_color(secondary)
                     .child(count_text.clone().test_text(count_text)),
             )
             .child(
@@ -200,8 +198,6 @@ impl Render for TabSearch {
                     .children(matches.into_iter().enumerate().map(|(i, tab)| {
                         let index = tab.index;
                         let current = index == self.current;
-                        let title = tab.title.clone();
-                        let path = tab.path.replace('\n', " · ");
                         div()
                             .id(("tab-search-result", index))
                             .test_support()
@@ -213,7 +209,6 @@ impl Render for TabSearch {
                             .p(tk.px(8.))
                             .rounded(tk.px(4.))
                             .text_size(tk.text_px(12.))
-                            // `.tab-search-result` is a `<button>`.
                             .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                             .cursor_pointer()
                             .when(i == selected, |d| d.bg(hover))
@@ -227,21 +222,11 @@ impl Render for TabSearch {
                                     .min_w_0()
                                     .flex()
                                     .flex_col()
+                                    .child(ellipsis_line(tab.title))
                                     .child(
-                                        div()
-                                            .overflow_hidden()
-                                            .text_ellipsis()
-                                            .whitespace_nowrap()
-                                            .child(title.clone().test_text(title)),
-                                    )
-                                    .child(
-                                        div()
-                                            .overflow_hidden()
-                                            .text_ellipsis()
-                                            .whitespace_nowrap()
+                                        ellipsis_line(tab.path.replace('\n', " · "))
                                             .text_size(tk.text_px(11.))
-                                            .text_color(tk.c(|t| t.text_secondary))
-                                            .child(path.clone().test_text(path)),
+                                            .text_color(secondary),
                                     ),
                             )
                             .when(current, |d| {
@@ -260,7 +245,7 @@ impl Render for TabSearch {
                         .px(tk.px(12.))
                         .py(tk.px(10.))
                         .text_size(tk.text_px(12.))
-                        .text_color(tk.c(|t| t.text_secondary))
+                        .text_color(secondary)
                         .child("No matching tabs".test_text("No matching tabs")),
                 )
             })

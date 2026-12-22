@@ -377,10 +377,9 @@ pub struct GitGraphView {
     commit_input: Option<(Entity<TextareaState>, Subscription)>,
     commit_error: Option<String>,
     committing: bool,
-    /// The commit box's height once its grip was dragged (design px).
-    commit_box_height: Option<f32>,
-    /// A commit-box grip drag: the pointer's start y and the height then.
-    commit_grip: Option<(f32, f32)>,
+    /// The commit box's vertical resize state (`ui::field::AreaResize`).
+    commit_resize: Entity<crate::ui::field::AreaResize>,
+    _commit_resize_sub: Subscription,
     hovered_oid: Option<String>,
     #[cfg(any(test, feature = "test-support"))]
     hydrated_from_cache: bool,
@@ -466,6 +465,13 @@ impl GitGraphView {
         };
         let row_count = graph.rows().len();
         let list = ListState::new(row_count, ListAlignment::Top, px(240.));
+        let commit_resize = cx.new(|_| crate::ui::field::AreaResize::default());
+        let commit_resize_sub = cx.observe(&commit_resize, |this, _, cx| {
+            if let Some(r) = this.graph.selected_row() {
+                this.invalidate_row_height(r);
+            }
+            cx.notify();
+        });
         let mut view = Self {
             graph,
             focus: cx.focus_handle(),
@@ -522,8 +528,8 @@ impl GitGraphView {
             commit_input: None,
             commit_error: None,
             committing: false,
-            commit_box_height: None,
-            commit_grip: None,
+            commit_resize,
+            _commit_resize_sub: commit_resize_sub,
             hovered_oid: None,
             #[cfg(any(test, feature = "test-support"))]
             hydrated_from_cache: hydrated,
@@ -3087,28 +3093,27 @@ impl GitGraphView {
                 .bg(black().opacity(0.15))
                 .occlude()
                 .child(
-                    div()
-                        .id("graph-modal")
-                        .test_support()
-                        .w(tk.px(360.))
-                        .h_auto()
-                        .flex()
-                        .flex_col()
-                        .gap(tk.px(8.))
-                        .p(tk.px(14.))
-                        .rounded(px(8.))
-                        .bg(tk.c(|t| t.acrylic.over(t.background)))
-                        .border_1()
-                        .border_color(tk.c(|t| t.divider))
-                        .shadow_xl()
-                        .text_size(tk.text_px(12.))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title.clone().test_text(title)),
-                        )
-                        .children(body)
-                        .child(cancel),
+                    crate::ui::modal::paint(
+                        div()
+                            .id("graph-modal")
+                            .test_support()
+                            .w(tk.px(360.))
+                            .h_auto()
+                            .flex()
+                            .flex_col()
+                            .gap(tk.px(8.))
+                            .p(tk.px(14.))
+                            .text_size(tk.text_px(12.)),
+                        crate::ui::modal::Card::Modal,
+                        tk,
+                    )
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title.clone().test_text(title)),
+                    )
+                    .children(body)
+                    .child(cancel),
                 )
                 .into_any_element(),
         )
@@ -3635,21 +3640,11 @@ impl Render for GitGraphView {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                    this.commit_grip = None;
                     if this.resize_drag.is_some() {
                         this.commit_resize(cx);
                     }
                 }),
             )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, _| this.commit_grip = None),
-            )
-            .on_drag_move::<detail::CommitGrip>(cx.listener(
-                |this, e: &DragMoveEvent<detail::CommitGrip>, _, cx| {
-                    this.drag_commit_grip(f32::from(e.event.position.y), cx)
-                },
-            ))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
                 this.notify_scroll_position(cx);
             }))

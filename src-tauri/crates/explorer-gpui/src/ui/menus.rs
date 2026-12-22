@@ -103,43 +103,57 @@ pub struct SetWallpaper(pub String);
 #[action(namespace = explorer, no_json)]
 pub struct HideSelection(pub bool);
 
-/// What a file-menu item runs.
+/// What a menu item runs.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuCommand {
-    Run(CommandId),
-    CopyPath,
-    ToggleBookmark(String),
-    ToggleColumn(OptionalColumn),
-    /// A plugin column's toggle, by its id.
-    TogglePluginColumn(String),
-    OpenWith(String),
-    Compress,
-    Extract {
-        here: bool,
-    },
-    CreateSymlink,
-    SetWallpaper(String),
-    Hide(bool),
-    /// Opens the user's terminal at the pane's folder.
-    OpenTerminal,
-    /// A plugin's file-menu action (`ui::plugins`), by contribution key.
-    Plugin(String),
-    /// Opens a submenu of these entries beside the row (the `AI ›`
-    /// submenu, R:comp-18).
-    Submenu(Vec<MenuEntry<MenuCommand>>),
-    /// Runs the command when chosen and opens these entries beside the
-    /// row on hover or Right (the View section's List and Tiles rows).
-    RunWithSubmenu(CommandId, Vec<MenuEntry<MenuCommand>>),
-    SetListColumns(usize),
-    SetTileSize(ThumbnailSize),
-    /// Toggles an `entryLineage` provider ("Show <title>", RM-35) in this pane.
-    ToggleLineage(String),
-    /// Dispatches this action from the menu, through the element that
-    /// hosts it (the sidebar, the Recycle Bin), not to the list's focus.
+    /// Runs `0` on the menu's focused target (the pane/list).
+    Action(Dispatch),
+    /// Dispatches `0` from the menu itself, through the element that hosts it
+    /// (the sidebar, caret picker, Recycle Bin), not to the list's focus.
     Dispatch(Dispatch),
+    /// Opens `entries` beside the row; when `action` is `Some`, clicking the
+    /// row also runs it on the focused target (List / Tiles submenus).
+    Submenu {
+        action: Option<Dispatch>,
+        entries: Vec<MenuEntry<MenuCommand>>,
+    },
 }
 
-/// An action a menu row dispatches ([`MenuCommand::Dispatch`]).
+impl MenuCommand {
+    pub fn action(action: impl Action) -> Self {
+        MenuCommand::Action(Dispatch::new(action))
+    }
+
+    pub fn run(id: CommandId) -> Self {
+        Self::action(Run::menu(id))
+    }
+
+    pub fn submenu(entries: Vec<MenuEntry<MenuCommand>>) -> Self {
+        MenuCommand::Submenu {
+            action: None,
+            entries,
+        }
+    }
+
+    pub fn run_with_submenu(id: CommandId, entries: Vec<MenuEntry<MenuCommand>>) -> Self {
+        MenuCommand::Submenu {
+            action: Some(Dispatch::new(Run::menu(id))),
+            entries,
+        }
+    }
+
+    fn into_action(&self) -> Box<dyn Action> {
+        match self {
+            MenuCommand::Action(d) | MenuCommand::Dispatch(d) => d.0.boxed_clone(),
+            MenuCommand::Submenu {
+                action: Some(d), ..
+            } => d.0.boxed_clone(),
+            MenuCommand::Submenu { action: None, .. } => Box::new(NoAction),
+        }
+    }
+}
+
+/// An action a menu row dispatches ([`MenuCommand::Action`] / [`MenuCommand::Dispatch`]).
 pub struct Dispatch(pub Box<dyn Action>);
 
 impl Dispatch {
@@ -188,32 +202,6 @@ impl Which {
         match self {
             Which::Main => menu.selected,
             Which::Sub => menu.sub_selected,
-        }
-    }
-}
-
-impl MenuCommand {
-    fn action(&self) -> Box<dyn Action> {
-        match self {
-            MenuCommand::Run(id) => Box::new(Run::menu(*id)),
-            MenuCommand::CopyPath => Box::new(CopyPath),
-            MenuCommand::ToggleBookmark(p) => Box::new(ToggleBookmark(p.clone())),
-            MenuCommand::ToggleColumn(c) => Box::new(ToggleColumn(*c)),
-            MenuCommand::TogglePluginColumn(id) => Box::new(TogglePluginColumn(id.clone())),
-            MenuCommand::OpenWith(p) => Box::new(OpenWith(p.clone())),
-            MenuCommand::Compress => Box::new(CompressSelection),
-            MenuCommand::Extract { here } => Box::new(ExtractArchive(*here)),
-            MenuCommand::CreateSymlink => Box::new(CreateSymlink),
-            MenuCommand::SetWallpaper(p) => Box::new(SetWallpaper(p.clone())),
-            MenuCommand::Hide(hide) => Box::new(HideSelection(*hide)),
-            MenuCommand::OpenTerminal => Box::new(OpenInTerminal),
-            MenuCommand::Plugin(key) => Box::new(RunPlugin(key.clone())),
-            MenuCommand::Submenu(_) => Box::new(NoAction),
-            MenuCommand::RunWithSubmenu(id, _) => Box::new(Run::menu(*id)),
-            MenuCommand::SetListColumns(n) => Box::new(SetListColumns(*n)),
-            MenuCommand::SetTileSize(size) => Box::new(SetFolderTileSize(*size)),
-            MenuCommand::ToggleLineage(id) => Box::new(ToggleLineageProvider(id.clone())),
-            MenuCommand::Dispatch(d) => d.0.boxed_clone(),
         }
     }
 }
@@ -346,13 +334,13 @@ fn list_row(
                 n.to_string()
             };
             MenuEntry::Item(
-                MenuItem::new(label, MenuCommand::SetListColumns(n)).checked(current == n),
+                MenuItem::new(label, MenuCommand::action(SetListColumns(n))).checked(current == n),
             )
         }))
         .collect();
     MenuItem::new(
         "List",
-        MenuCommand::RunWithSubmenu(CommandId::ViewList, columns),
+        MenuCommand::run_with_submenu(CommandId::ViewList, columns),
     )
     .icon("menu-list")
     .checked(checked)
@@ -366,7 +354,7 @@ fn tiles_row(model: &MenuModel) -> MenuItem<MenuCommand> {
             MenuEntry::Item(
                 MenuItem::new(
                     crate::domain::thumbnails::tile_size_label(size),
-                    MenuCommand::SetTileSize(size),
+                    MenuCommand::action(SetFolderTileSize(size)),
                 )
                 .checked(model.tile_size == size),
             )
@@ -374,7 +362,7 @@ fn tiles_row(model: &MenuModel) -> MenuItem<MenuCommand> {
         .collect();
     MenuItem::new(
         "Tiles",
-        MenuCommand::RunWithSubmenu(CommandId::ViewTiles, sizes),
+        MenuCommand::run_with_submenu(CommandId::ViewTiles, sizes),
     )
     .icon("menu-tiles")
     .checked(model.view == ViewMode::Tiles)
@@ -402,7 +390,7 @@ pub fn file_menu_entries(
 ) -> Vec<MenuEntry<MenuCommand>> {
     use MenuEntry::{Item, Label, Separator};
     let cmd = |label: &str, id: CommandId, icon: &'static str| {
-        MenuItem::new(label, MenuCommand::Run(id))
+        MenuItem::new(label, MenuCommand::run(id))
             .hint(HINTED.contains(&id).then(|| hint(id)).flatten())
             .icon(icon)
     };
@@ -425,7 +413,7 @@ pub fn file_menu_entries(
             out.push(Item(
                 MenuItem::new(
                     format!("Show {title}"),
-                    MenuCommand::ToggleLineage(id.clone()),
+                    MenuCommand::action(ToggleLineageProvider(id.clone())),
                 )
                 .checked(*shown),
             ));
@@ -475,7 +463,8 @@ pub fn file_menu_entries(
             Item(cmd("New folder", CommandId::NewFolder, "menu-new-folder")),
             Item(cmd("New file", CommandId::NewFile, "menu-new-file")),
             Item(
-                MenuItem::new("Open in Terminal", MenuCommand::OpenTerminal).icon("menu-terminal"),
+                MenuItem::new("Open in Terminal", MenuCommand::action(OpenInTerminal))
+                    .icon("menu-terminal"),
             ),
             Separator,
         ];
@@ -497,7 +486,7 @@ pub fn file_menu_entries(
         out.push(Item(cmd("Open", CommandId::OpenSelected, "menu-open")));
     }
     // `openWithUnavailableReason`: one regular file, on Linux.
-    let open_with = MenuCommand::OpenWith(file.unwrap_or_default().to_string());
+    let open_with = MenuCommand::action(OpenWith(file.unwrap_or_default().to_string()));
     out.push(Item(
         MenuItem::new("Open with\u{2026}", open_with)
             .icon("menu-open-with")
@@ -511,7 +500,7 @@ pub fn file_menu_entries(
             out.push(Item(
                 MenuItem::new(
                     "Set as Desktop Background",
-                    MenuCommand::SetWallpaper(path.to_string()),
+                    MenuCommand::action(SetWallpaper(path.to_string())),
                 )
                 .icon("menu-wallpaper"),
             ));
@@ -522,7 +511,7 @@ pub fn file_menu_entries(
     out.push(Item(cmd("Copy", CommandId::Copy, "menu-copy")));
     if single.is_some() {
         out.push(Item(
-            MenuItem::new("Copy Path", MenuCommand::CopyPath).icon("menu-copy-path"),
+            MenuItem::new("Copy Path", MenuCommand::action(CopyPath)).icon("menu-copy-path"),
         ));
     }
     out.extend([
@@ -533,10 +522,10 @@ pub fn file_menu_entries(
     // Unhide when every selected entry is hidden, Hide when none is.
     match model.hide {
         HideChoice::Hide => out.push(Item(
-            MenuItem::new("Hide", MenuCommand::Hide(true)).icon("menu-hide"),
+            MenuItem::new("Hide", MenuCommand::action(HideSelection(true))).icon("menu-hide"),
         )),
         HideChoice::Unhide => out.push(Item(
-            MenuItem::new("Unhide", MenuCommand::Hide(false)).icon("menu-eye"),
+            MenuItem::new("Unhide", MenuCommand::action(HideSelection(false))).icon("menu-eye"),
         )),
         HideChoice::Neither => {}
     }
@@ -548,41 +537,54 @@ pub fn file_menu_entries(
         };
         out.extend([
             Separator,
-            Item(MenuItem::new(label, MenuCommand::ToggleBookmark(path.to_string())).icon(icon)),
+            Item(
+                MenuItem::new(label, MenuCommand::action(ToggleBookmark(path.to_string())))
+                    .icon(icon),
+            ),
         ]);
     }
     if file.is_some_and(is_archive) {
         out.extend([
             Separator,
             Item(
-                MenuItem::new("Extract Here", MenuCommand::Extract { here: true })
+                MenuItem::new("Extract Here", MenuCommand::action(ExtractArchive(true)))
                     .icon("menu-extract"),
             ),
             Item(
-                MenuItem::new("Extract to Folder", MenuCommand::Extract { here: false })
-                    .icon("menu-extract"),
+                MenuItem::new(
+                    "Extract to Folder",
+                    MenuCommand::action(ExtractArchive(false)),
+                )
+                .icon("menu-extract"),
             ),
         ]);
     }
     out.extend([
         Separator,
-        Item(MenuItem::new("Compress to ZIP", MenuCommand::Compress).icon("menu-compress")),
+        Item(
+            MenuItem::new("Compress to ZIP", MenuCommand::action(CompressSelection))
+                .icon("menu-compress"),
+        ),
     ]);
     if single.is_some() {
         out.push(Item(
-            MenuItem::new("Create Symlink", MenuCommand::CreateSymlink).icon("menu-symlink"),
+            MenuItem::new("Create Symlink", MenuCommand::action(CreateSymlink))
+                .icon("menu-symlink"),
         ));
     }
     // `ContextMenu.svelte`: plugin actions with `group: "ai"` share one
     // "AI ›" submenu (R:comp-18, #625); the others follow ungrouped.
     let plugin = |(key, label): &(String, String)| {
-        Item(MenuItem::new(label.clone(), MenuCommand::Plugin(key.clone())).icon("menu-ai"))
+        Item(
+            MenuItem::new(label.clone(), MenuCommand::action(RunPlugin(key.clone())))
+                .icon("menu-ai"),
+        )
     };
     if !model.ai_actions.is_empty() {
         let items = model.ai_actions.iter().map(plugin).collect();
         out.extend([
             Separator,
-            Item(MenuItem::new("AI", MenuCommand::Submenu(items)).icon("menu-ai")),
+            Item(MenuItem::new("AI", MenuCommand::submenu(items)).icon("menu-ai")),
         ]);
     }
     if !model.plugin_actions.is_empty() {
@@ -605,21 +607,26 @@ pub fn column_menu_entries(
 ) -> Vec<MenuEntry<MenuCommand>> {
     let builtin = OptionalColumn::ALL.into_iter().map(|column| {
         MenuEntry::Item(
-            MenuItem::new(column.label(), MenuCommand::ToggleColumn(column))
+            MenuItem::new(column.label(), MenuCommand::action(ToggleColumn(column)))
                 .checked(visibility.shows(column)),
         )
     });
     let plugins = plugin_columns.iter().map(|(id, label)| {
         MenuEntry::Item(
-            MenuItem::new(label.clone(), MenuCommand::TogglePluginColumn(id.clone())).checked(
-                crate::domain::details_columns::plugin_column_shown(plugin_visibility, id),
-            ),
+            MenuItem::new(
+                label.clone(),
+                MenuCommand::action(TogglePluginColumn(id.clone())),
+            )
+            .checked(crate::domain::details_columns::plugin_column_shown(
+                plugin_visibility,
+                id,
+            )),
         )
     });
     let separator = (!actions.is_empty()).then_some(MenuEntry::Separator);
     let actions = actions.iter().map(|(key, label, enabled)| {
         MenuEntry::Item(
-            MenuItem::new(label.clone(), MenuCommand::Plugin(key.clone()))
+            MenuItem::new(label.clone(), MenuCommand::action(RunPlugin(key.clone())))
                 .checked(false)
                 .disabled(!enabled),
         )
@@ -741,7 +748,7 @@ impl FileMenu {
     fn submenu_at(&self, ix: usize) -> Option<&[MenuEntry<MenuCommand>]> {
         match self.entries.get(ix) {
             Some(MenuEntry::Item(MenuItem {
-                command: MenuCommand::Submenu(entries) | MenuCommand::RunWithSubmenu(_, entries),
+                command: MenuCommand::Submenu { entries, .. },
                 disabled: false,
                 ..
             })) => Some(entries.as_slice()),
@@ -810,7 +817,7 @@ impl FileMenu {
     /// from the menu's own place in the tree (its host handles it), the
     /// others on the list's focus.
     fn fire(&mut self, command: &MenuCommand, window: &mut Window, cx: &mut Context<Self>) {
-        let action = command.action();
+        let action = command.into_action();
         if let MenuCommand::Dispatch(_) = command {
             let own = self.focus.clone();
             own.dispatch_action(action.as_ref(), window, cx);
@@ -865,28 +872,16 @@ impl FileMenu {
         // (the WebView's Columns submenu is 144px wide at 120%).
         let min_width = if id == "ai-submenu" { 180. } else { 120. };
         let m = self.style.metrics();
-        let flyout = BoxShadow {
-            color: hsla(0., 0., 0., if tk.t.dark { 0.4 } else { 0.14 }),
-            offset: point(px(0.), tk.px(8.)),
-            blur_radius: tk.px(16.),
-            spread_radius: px(0.),
-            inset: false,
-        };
         let rows = self.rows(Which::Sub, self.submenu_entries(), tk, cx);
         Some(
             deferred(
-                // Beside its row, flipped to the row's left where the
-                // right has no room, then kept inside the window
-                // (`671c1abdc`: menus and submenus always fit the window).
                 anchored()
                     .attach(anchor, corner)
                     .anchor(own)
                     .offset(point(px(0.), tk.px(m.padding) * dy))
                     .snap_to_window_with_margin(px(8.))
                     .child(crate::ui::motion::reveal(
-                        div()
-                            .id(SharedString::from(id))
-                            .test_support()
+                        menu_card(SharedString::from(id), self.style, tk, cx)
                             .on_prepaint({
                                 let bounds = self.submenu_bounds.clone();
                                 move |b, _, _| bounds.set(Some(b))
@@ -901,23 +896,11 @@ impl FileMenu {
                                     this.leave_submenu(cx);
                                 }
                             }))
-                            .occlude()
-                            .flex()
-                            .flex_col()
                             .min_w(tk.px(min_width))
                             .max_w(tk.px(360.))
-                            .p(tk.px(m.padding))
-                            .rounded(tk.px(m.radius))
-                            .bg(tk.c(|t| t.acrylic.over(t.background)))
-                            .border_1()
-                            .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
-                            .shadow(vec![flyout])
-                            .font_family(crate::ui::theme::ui_font_family(cx))
                             .text_size(tk.text_px(m.text))
                             .line_height(relative(m.line_height))
-                            .text_color(tk.c(|t| t.text_primary))
                             .children(rows),
-                        // `.submenu` takes the same `menuReveal`.
                         ("context-submenu-reveal", row),
                         tk.px(1.),
                         crate::ui::motion::MENU_REVEAL,
@@ -935,7 +918,7 @@ impl FileMenu {
         if item.disabled {
             return;
         }
-        if let MenuCommand::Submenu(_) = item.command {
+        if let MenuCommand::Submenu { action: None, .. } = item.command {
             return self.open_submenu(ix, true, cx);
         }
         let command = item.command.clone();
@@ -1589,12 +1572,34 @@ impl FileMenu {
     }
 }
 
+/// Shared popup menu card container (fill, 1px stroke, shadow, font, occlude).
+pub(crate) fn menu_card(
+    id: impl Into<ElementId>,
+    style: MenuStyle,
+    tk: &Tokens,
+    cx: &App,
+) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
+    let m = style.metrics();
+    let chrome = style.chrome(tk);
+    div()
+        .id(id)
+        .test_support()
+        .occlude()
+        .flex()
+        .flex_col()
+        .p(tk.px(m.padding))
+        .rounded(tk.px(m.radius))
+        .bg(chrome.fill)
+        .border_1()
+        .border_color(chrome.stroke)
+        .shadow(chrome.shadow)
+        .font_family(crate::ui::theme::ui_font_family(cx))
+        .text_color(tk.c(|t| t.text_primary))
+}
+
 /// Whether `item` opens a submenu (and so draws `.submenu-arrow`).
 fn opens_submenu(item: &MenuItem<MenuCommand>) -> bool {
-    matches!(
-        item.command,
-        MenuCommand::Submenu(_) | MenuCommand::RunWithSubmenu(..)
-    )
+    matches!(item.command, MenuCommand::Submenu { .. })
 }
 
 /// An item's text and glyph colours (`.menu-item`, `.menu-item svg`,
@@ -1858,29 +1863,32 @@ mod tests {
         assert_eq!(item(&entries, "Copy Path").hint, None);
         assert_eq!(
             item(&entries, "Open with\u{2026}").command,
-            MenuCommand::OpenWith("/a/x.txt".into())
+            MenuCommand::action(super::OpenWith("/a/x.txt".into()))
         );
         assert_eq!(
             item(&entries, "Open with\u{2026}").disabled,
             !cfg!(target_os = "linux"),
             "offered for one regular file"
         );
-        let MenuCommand::Submenu(ai) = item(&entries, "AI").command else {
+        let MenuCommand::Submenu { entries: ai, .. } = item(&entries, "AI").command else {
             panic!("AI opens a submenu");
         };
         assert_eq!(labels(&ai), ["Suggest rename\u{2026}"]);
         assert_eq!(
             item(&ai, "Suggest rename\u{2026}").command,
-            MenuCommand::Plugin("ai-rename.suggest".into())
+            MenuCommand::action(super::RunPlugin("ai-rename.suggest".into()))
         );
-        assert_eq!(item(&entries, "Hide").command, MenuCommand::Hide(true));
+        assert_eq!(
+            item(&entries, "Hide").command,
+            MenuCommand::action(super::HideSelection(true))
+        );
         assert_eq!(
             item(&entries, "Compress to ZIP").command,
-            MenuCommand::Compress
+            MenuCommand::action(super::CompressSelection)
         );
         assert_eq!(
             item(&entries, "Create Symlink").command,
-            MenuCommand::CreateSymlink
+            MenuCommand::action(super::CreateSymlink)
         );
         for ported in [
             "Open",
@@ -1912,16 +1920,16 @@ mod tests {
         let image = file_menu_entries(&model(&[("/a/p.PNG", false)]), |_| None);
         assert_eq!(
             item(&image, "Set as Desktop Background").command,
-            MenuCommand::SetWallpaper("/a/p.PNG".into())
+            MenuCommand::action(super::SetWallpaper("/a/p.PNG".into()))
         );
         let zip = file_menu_entries(&model(&[("/a/b.zip", false)]), |_| None);
         assert_eq!(
             item(&zip, "Extract Here").command,
-            MenuCommand::Extract { here: true }
+            MenuCommand::action(super::ExtractArchive(true))
         );
         assert_eq!(
             item(&zip, "Extract to Folder").command,
-            MenuCommand::Extract { here: false }
+            MenuCommand::action(super::ExtractArchive(false))
         );
         let text = file_menu_entries(&model(&[("/a/x.txt", false)]), |_| None);
         assert!(
@@ -1935,7 +1943,10 @@ mod tests {
             },
             |_| None,
         );
-        assert_eq!(item(&hidden, "Unhide").command, MenuCommand::Hide(false));
+        assert_eq!(
+            item(&hidden, "Unhide").command,
+            MenuCommand::action(super::HideSelection(false))
+        );
         assert!(!labels(&hidden).contains(&"Hide".to_string()));
         let mixed = file_menu_entries(
             &MenuModel {
@@ -1991,7 +2002,10 @@ mod tests {
             Some("Open with\u{2026}")
         );
         let bookmark = item(&folder, "Add to Bookmarks");
-        assert_eq!(bookmark.command, MenuCommand::ToggleBookmark("/a/d".into()));
+        assert_eq!(
+            bookmark.command,
+            MenuCommand::action(super::ToggleBookmark("/a/d".into()))
+        );
         assert_eq!(bookmark.icon, Some("menu-bookmark"));
         let background = file_menu_entries(&model(&[]), |_| None);
         assert_eq!(
@@ -2017,7 +2031,7 @@ mod tests {
         assert!(!item(&background, "Open in Terminal").disabled);
         assert_eq!(
             item(&background, "Open in Terminal").command,
-            MenuCommand::OpenTerminal
+            MenuCommand::action(super::OpenInTerminal)
         );
         assert_eq!(item(&background, "Details").checked, Some(true));
         assert_eq!(item(&background, "Show hidden files").checked, Some(false));
@@ -2031,7 +2045,7 @@ mod tests {
         assert_eq!(entries.len(), OptionalColumn::ALL.len());
         for (e, column) in entries.iter().zip(OptionalColumn::ALL) {
             let MenuEntry::Item(i) = e else { panic!() };
-            assert_eq!(i.command, MenuCommand::ToggleColumn(column));
+            assert_eq!(i.command, MenuCommand::action(super::ToggleColumn(column)));
             assert_eq!(i.checked, Some(visibility.shows(column)));
         }
     }

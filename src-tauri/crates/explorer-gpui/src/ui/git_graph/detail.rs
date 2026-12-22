@@ -42,15 +42,6 @@ const CAPTION: f32 = 11.;
 /// `--radius-sm`.
 const RADIUS_SM: f32 = 8.;
 
-/// The commit box's resize grip being dragged (`resize: vertical`).
-pub(super) struct CommitGrip;
-
-impl Render for CommitGrip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
-
 /// `.commit-detail-inline`, the box of either inline expansion (commit
 /// details and the PR dropdown) right of the lanes: the window background
 /// in a divider border, `--radius-sm`, 10px 14px padding, 12px right and
@@ -163,7 +154,6 @@ impl GitGraphView {
     pub(super) fn close_inline_detail(&mut self, cx: &mut Context<Self>) {
         let old = self.graph.selected_row();
         self.graph.close_detail();
-        self.commit_grip = None;
         if let Some(r) = old {
             self.invalidate_row_height(r);
         }
@@ -172,28 +162,11 @@ impl GitGraphView {
 
     /// The commit box's drawn height in design px (`rows="2"`, then its
     /// grip's).
-    pub fn commit_box_height(&self) -> f32 {
-        self.commit_box_height.unwrap_or(COMMIT_BOX_HEIGHT)
-    }
-
-    /// The commit box's grip moved to window y `y`: it follows the
-    /// pointer, never under the engine's floor (its `rows="2"` height in
-    /// WebKit, its `min-height` in Chromium).
-    pub(super) fn drag_commit_grip(&mut self, y: f32, cx: &mut Context<Self>) {
-        let Some((y0, h0)) = self.commit_grip else {
-            return;
-        };
-        let scale = Tokens::get(cx).scale;
-        let floor =
-            crate::ui::field::Engine::HOST.grip_floor(COMMIT_BOX_HEIGHT, COMMIT_BOX_MIN_HEIGHT);
-        let next = (h0 + (y - y0) / scale).max(floor);
-        if self.commit_box_height != Some(next) {
-            self.commit_box_height = Some(next);
-            if let Some(r) = self.graph.selected_row() {
-                self.invalidate_row_height(r);
-            }
-            cx.notify();
-        }
+    pub fn commit_box_height(&self, cx: &App) -> f32 {
+        self.commit_resize
+            .read(cx)
+            .height()
+            .unwrap_or(COMMIT_BOX_HEIGHT)
     }
 
     pub(super) fn toggle_file_diff(
@@ -453,7 +426,7 @@ impl GitGraphView {
             let btn_label = self.commit_button_label();
             let err = self.commit_error.clone();
             let focused = input.read(cx).focus_handle(cx).is_focused(window);
-            let box_h = self.commit_box_height();
+            let box_h = self.commit_box_height(cx);
             let accent = tk.c(|t| t.accent);
             // `.commit-box-btn:disabled { opacity: .5 }` fades the button as
             // one group: each colour half itself over the panel, once.
@@ -516,7 +489,14 @@ impl GitGraphView {
                                 .line_height(tk.px(BOX_LINE))
                                 .h(tk.px(box_h - 14.)),
                         )
-                        .child(self.render_commit_grip(tk, cx)),
+                        .child(field::area_grip_with_id(
+                            "graph-commit-grip",
+                            &self.commit_resize,
+                            COMMIT_BOX_HEIGHT,
+                            field::Engine::HOST
+                                .grip_floor(COMMIT_BOX_HEIGHT, COMMIT_BOX_MIN_HEIGHT),
+                            tk,
+                        )),
                 )
                 .children(err.map(|e| {
                     div()
@@ -776,32 +756,6 @@ impl GitGraphView {
                 )
                 .into_any_element(),
         )
-    }
-
-    /// The commit box's corner grip: the textarea's resizer, two short
-    /// diagonal strokes in tertiary text.
-    fn render_commit_grip(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .id("graph-commit-grip")
-            .test_support()
-            .absolute()
-            .right(tk.px(1.))
-            .bottom(tk.px(1.))
-            .size(tk.px(10.))
-            .cursor(CursorStyle::ResizeUpDown)
-            .child(crate::ui::icons::artwork_image(
-                crate::ui::icons::glyph("resize-grip", tk.t.text_tertiary),
-                f32::from(tk.px(10.)),
-            ))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, e: &MouseDownEvent, _, cx| {
-                    this.commit_grip = Some((f32::from(e.position.y), this.commit_box_height()));
-                    cx.stop_propagation();
-                }),
-            )
-            .on_drag(CommitGrip, |_, _, _, cx| cx.new(|_| CommitGrip))
-            .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]

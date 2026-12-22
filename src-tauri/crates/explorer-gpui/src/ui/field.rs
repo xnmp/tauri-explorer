@@ -383,7 +383,7 @@ impl RenderOnce for TextField {
             (Editor::Area(_, rows), Some(resize)) => {
                 let natural = self.field.height(*rows);
                 let floor = natural.max(self.field.min_height());
-                Some(area_grip(resize, natural, floor, &tk))
+                Some(area_grip_with_id("area-grip", resize, natural, floor, &tk))
             }
             _ => None,
         };
@@ -447,13 +447,19 @@ impl RenderOnce for TextField {
 }
 
 /// Bottom-right resize grip for a vertically resizable textarea.
-fn area_grip(resize: &Entity<AreaResize>, natural: f32, floor: f32, tk: &Tokens) -> AnyElement {
+pub(crate) fn area_grip_with_id(
+    grip_id: &'static str,
+    resize: &Entity<AreaResize>,
+    natural: f32,
+    floor: f32,
+    tk: &Tokens,
+) -> AnyElement {
     let id = resize.entity_id();
     let scale = tk.scale;
     let down = resize.clone();
     let moved = resize.clone();
     div()
-        .id("area-grip")
+        .id(grip_id)
         .test_support()
         .absolute()
         .right(tk.px(1.))
@@ -475,13 +481,16 @@ fn area_grip(resize: &Entity<AreaResize>, natural: f32, floor: f32, tk: &Tokens)
                 return;
             }
             let y = f32::from(e.event.position.y);
-            let changed = moved.update(cx, |r, _| {
+            let changed = moved.update(cx, |r, cx| {
                 let Some((y0, h0)) = r.from else {
                     return false;
                 };
                 let next = dragged_height(h0, (y - y0) / scale, floor);
                 let changed = r.height != Some(next);
                 r.height = Some(next);
+                if changed {
+                    cx.notify();
+                }
                 changed
             });
             if changed {

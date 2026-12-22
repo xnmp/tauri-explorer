@@ -1290,46 +1290,42 @@ impl GitGraphView {
         } else {
             dialog.kind.button()
         };
-        let accent = tk.c(|t| t.accent);
         let actions = div()
             .mt(tk.px(12.))
             .flex()
             .justify_end()
             .gap(tk.px(8.))
             .child(
-                div()
-                    .id("graph-pr-cancel")
-                    .test_support()
-                    .px(tk.px(12.))
-                    .py(tk.px(5.))
-                    .rounded(tk.px(6.))
-                    .border_1()
-                    .border_color(tk.c(|t| t.divider))
-                    .when(busy, |d| d.opacity(0.5))
-                    .when(!busy, |d| {
-                        d.cursor_pointer().on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.close_pr_dialog(cx)),
-                        )
-                    })
-                    .child("Cancel".test_text("Cancel")),
+                crate::ui::button::sized_frame_enabled(
+                    "graph-pr-cancel",
+                    crate::ui::button::Family::Modal,
+                    crate::ui::button::Kind::Secondary,
+                    crate::ui::button::Size::Compact,
+                    !busy,
+                    crate::ui::modal::dialog_pane(&tk.t),
+                    tk,
+                )
+                .test_support()
+                .when(!busy, |d| {
+                    d.on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_pr_dialog(cx)))
+                })
+                .child("Cancel".test_text("Cancel")),
             )
             .child(
-                div()
-                    .id("graph-pr-submit")
-                    .test_support()
-                    .px(tk.px(12.))
-                    .py(tk.px(5.))
-                    .rounded(tk.px(6.))
-                    .bg(accent)
-                    .text_color(white())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .when(blocked, |d| d.opacity(0.5))
-                    .when(!blocked, |d| {
-                        d.cursor_pointer().on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.submit_pr_dialog(cx)),
-                        )
-                    })
-                    .child(action_label.test_text(action_label)),
+                crate::ui::button::sized_frame_enabled(
+                    "graph-pr-submit",
+                    crate::ui::button::Family::Modal,
+                    crate::ui::button::Kind::Primary,
+                    crate::ui::button::Size::Compact,
+                    !blocked,
+                    crate::ui::modal::dialog_pane(&tk.t),
+                    tk,
+                )
+                .test_support()
+                .when(!blocked, |d| {
+                    d.on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.submit_pr_dialog(cx)))
+                })
+                .child(action_label.test_text(action_label)),
             );
         let title = dialog.kind.title();
         let target = match dialog.kind {
@@ -1346,30 +1342,29 @@ impl GitGraphView {
                 .bg(black().opacity(0.15))
                 .occlude()
                 .child(
-                    div()
-                        .id("graph-pr-dialog")
-                        .test_support()
-                        .w(tk.px(440.))
-                        .h_auto()
-                        .flex()
-                        .flex_col()
-                        .p(tk.px(16.))
-                        .rounded(px(8.))
-                        .bg(tk.c(|t| t.acrylic.over(t.background)))
-                        .border_1()
-                        .border_color(tk.c(|t| t.divider))
-                        .shadow_xl()
-                        .text_size(tk.text_px(13.))
-                        .child(
-                            div()
-                                .text_size(tk.text_px(16.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title.test_text(title)),
-                        )
-                        .child(subtitle(format!("Repository: {}", dialog.repo_slug)))
-                        .child(subtitle(target))
-                        .children(fields)
-                        .child(actions),
+                    crate::ui::modal::paint(
+                        div()
+                            .id("graph-pr-dialog")
+                            .test_support()
+                            .w(tk.px(440.))
+                            .h_auto()
+                            .flex()
+                            .flex_col()
+                            .p(tk.px(16.))
+                            .text_size(tk.text_px(13.)),
+                        crate::ui::modal::Card::Modal,
+                        tk,
+                    )
+                    .child(
+                        div()
+                            .text_size(tk.text_px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title.test_text(title)),
+                    )
+                    .child(subtitle(format!("Repository: {}", dialog.repo_slug)))
+                    .child(subtitle(target))
+                    .children(fields)
+                    .child(actions),
                 )
                 .into_any_element(),
         )

@@ -553,11 +553,6 @@ pub struct PaneView {
     /// KIT-B-R5): in the pane's order where the rows would be, before the
     /// list's own stop.
     go_back_focus: FocusHandle,
-    /// The Space that armed the Go back pill (`domain::button_keys`).
-    go_back_keys: crate::domain::button_keys::ButtonKeys<()>,
-    /// Whether the Go back pill draws its `:focus-visible` ring, set each
-    /// frame.
-    go_back_ring: bool,
     /// Set while the Enter that pressed the Go back pill is still held
     /// (`swallow_held_enter`).
     held_enter: Option<(Subscription, Subscription)>,
@@ -869,9 +864,7 @@ impl PaneView {
             focus_watch: Vec::new(),
             separator_ring: None,
             go_back_focus: cx.focus_handle().tab_stop(true),
-            go_back_keys: Default::default(),
             held_enter: None,
-            go_back_ring: false,
             details_hscroll: ScrollHandle::new(),
             resize_origin: None,
             edit_input: None,
@@ -1222,9 +1215,10 @@ impl PaneView {
                 let now = cx.background_executor().now();
                 let outcome = if result.is_ok() { "ok" } else { "error" };
                 let entries = result.as_ref().ok().map(|a| a.len() as u64);
-                let record = watch
-                    .borrow_mut()
-                    .finish(now, this.loading_reveal.1, outcome, entries);
+                let record =
+                    watch
+                        .borrow_mut()
+                        .finish(now, this.loading_reveal.1, outcome, entries);
                 if let Some(record) = record {
                     AppState::record_slow_load(cx, record);
                 }
@@ -2449,9 +2443,7 @@ impl PaneView {
             // A row scrolled out of the drawn window leaves its box
             // unpainted for a frame, which GPUI reports as a blur
             // though the box keeps the focus: not the user's blur.
-            InputEvent::Blur
-                if window.is_window_active() && !this.edit_focused(window, cx) =>
-            {
+            InputEvent::Blur if window.is_window_active() && !this.edit_focused(window, cx) => {
                 this.commit_edit_on_blur(window, cx)
             }
             _ => {}
@@ -5728,7 +5720,7 @@ impl PaneView {
         }
         self.running_glide(window, cx);
         let tk = Tokens::in_window(window, cx);
-        match self.render_placeholder(&tk, cx) {
+        match self.render_placeholder(&tk, window, cx) {
             Some(p) => p,
             None => match self.state.view {
                 ViewMode::Details => self.render_details(&tk, window, cx),
@@ -5747,8 +5739,17 @@ impl PaneView {
             || (self.state.is_empty() && self.state.edit.is_none())
     }
 
-    fn render_placeholder(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let msg = |title: &str, body: Option<String>, back: bool, cx: &mut Context<Self>| {
+    fn render_placeholder(
+        &self,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let msg = |title: &str,
+                   body: Option<String>,
+                   back: bool,
+                   window: &mut Window,
+                   cx: &mut Context<Self>| {
             div()
                 .size_full()
                 .flex()
@@ -5772,7 +5773,7 @@ impl PaneView {
                         .text_size(tk.text_px(12.))
                         .child(SharedString::from(b.clone()).test_text(b))
                 }))
-                .when(back, |d| d.child(self.go_back_button(tk, cx)))
+                .when(back, |d| d.child(self.go_back_button(tk, window, cx)))
                 .into_any_element()
         };
         // The drive-gone state wins over a listing error or a load still
@@ -5797,7 +5798,7 @@ impl PaneView {
             )
         };
         if self.drive_gone {
-            return Some(fade(self.drive_gone_state(tk, cx), "drive-gone-in"));
+            return Some(fade(self.drive_gone_state(tk, window, cx), "drive-gone-in"));
         }
         if let Some(err) = self.state.error() {
             let body = match err {
@@ -5808,7 +5809,7 @@ impl PaneView {
                 LoadError::Other(m) => m.clone(),
             };
             return Some(fade(
-                msg(err.title(), Some(body), true, cx),
+                msg(err.title(), Some(body), true, window, cx),
                 "error-state-in",
             ));
         }
@@ -5822,11 +5823,11 @@ impl PaneView {
         if self.state.is_empty() && self.state.edit.is_none() {
             if !self.state.filter().is_empty() {
                 return Some(fade(
-                    msg("No items match the filter", None, false, cx),
+                    msg("No items match the filter", None, false, window, cx),
                     "empty-state-in",
                 ));
             }
-            return Some(fade(self.empty_state(tk, cx), "empty-state-in"));
+            return Some(fade(self.empty_state(tk, window, cx), "empty-state-in"));
         }
         None
     }
@@ -5857,7 +5858,12 @@ impl PaneView {
     /// drive in the caution text colour, "Removable drive removed" (500,
     /// primary), the caption (secondary, at most 300px wide) and the Go back
     /// pill, 12px apart.
-    fn drive_gone_state(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn drive_gone_state(
+        &self,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let ink = crate::ui::icons::rgb_hex(tk.t.status_text.caution.over(tk.t.background));
         let drive = crate::ui::icons::Artwork::Markup {
             key: format!("drive-gone:{ink}"),
@@ -5892,7 +5898,7 @@ impl PaneView {
                     .text_color(tk.c(|t| t.text_secondary))
                     .child(DRIVE_GONE_MESSAGE.test_text(DRIVE_GONE_MESSAGE)),
             )
-            .child(self.go_back_button(tk, cx))
+            .child(self.go_back_button(tk, window, cx))
             .into_any_element()
     }
 
@@ -5904,7 +5910,7 @@ impl PaneView {
     /// 1px control stroke and the medium radius, 8px below the text. The
     /// Recycle Bin says "The Trash is empty" (`trashText`: "Recycle Bin" on
     /// Windows).
-    fn empty_state(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn empty_state(&self, tk: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let empty = if self.in_bin() {
             crate::domain::trash_label::platform_trash_text("The Trash is empty")
         } else {
@@ -5935,7 +5941,7 @@ impl PaneView {
                     .text_size(tk.text_px(14.))
                     .child(empty.clone().test_text(empty)),
             )
-            .child(self.go_back_button(tk, cx))
+            .child(self.go_back_button(tk, window, cx))
             .into_any_element()
     }
 
@@ -5944,53 +5950,31 @@ impl PaneView {
     /// `<button>` (KIT-B-R5): a Tab stop, pressed by Enter (on its press)
     /// and Space (on its release) as `domain::button_keys` has it, with the
     /// page's `:focus-visible` ring.
-    fn go_back_button(&self, tk: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::domain::button_keys::KeyOutcome;
-        let ring = self
-            .go_back_ring
-            .then(|| crate::ui::button::focus_ring(crate::ui::button::Family::GoUp, tk));
-        let key = |this: &mut Self, outcome: KeyOutcome, w: &mut Window, cx: &mut Context<Self>| {
-            match outcome {
-                KeyOutcome::Press => {
-                    cx.stop_propagation();
-                    this.press_go_back(w, cx);
-                }
-                KeyOutcome::Consume => cx.stop_propagation(),
-                KeyOutcome::Pass => {}
-            }
-        };
-        crate::ui::button::go_up("go-back", tk)
+    fn go_back_button(
+        &self,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        use crate::ui::{button, keyed};
+        let ring = FocusRing::focus_visible(&self.go_back_focus, window, cx)
+            .then(|| button::focus_ring(button::Family::GoUp, tk));
+        let el = button::go_up("go-back", tk)
             .test_support()
-            .track_focus(&self.go_back_focus)
-            .key_context(crate::ui::actions::CONTROL)
-            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {
-                let k = &e.keystroke;
-                let (keys, outcome) = std::mem::take(&mut this.go_back_keys).key_down(
-                    (),
-                    &k.key,
-                    k.modifiers.modified(),
-                    e.is_held,
-                );
-                this.go_back_keys = keys;
-                if outcome == KeyOutcome::Press && k.key == "enter" {
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                if e.keystroke.key == "enter" && !e.keystroke.modifiers.modified() {
                     this.swallow_held_enter(w, cx);
                 }
-                key(this, outcome, w, cx);
-            }))
-            .on_key_up(cx.listener(move |this, e: &KeyUpEvent, w, cx| {
-                let (keys, outcome) =
-                    std::mem::take(&mut this.go_back_keys).key_up((), &e.keystroke.key);
-                this.go_back_keys = keys;
-                key(this, outcome, w, cx);
-            }))
-            .on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
-                // Its keys press it above; GPUI's own keyboard click would
-                // press it twice.
-                if crate::ui::pointer_click(e) {
-                    this.press_go_back(w, cx)
-                }
-            }))
-            .children(ring)
+            }));
+        let press = keyed::press(cx, Self::press_go_back);
+        let stop = keyed::Stop {
+            id: "go-back".into(),
+            radius: px(0.),
+            keys: keyed::Keys::Button,
+            click: true,
+        };
+        let handle = Some(&self.go_back_focus);
+        keyed::control_on(el, handle, stop, press, &unringed(tk), window, cx).children(ring)
     }
 
     /// Enter pressed the Go back pill, which leaves with its folder and
@@ -6038,6 +6022,14 @@ impl PaneView {
             self.up(cx)
         }
     }
+}
+
+/// `tk` for a `ui::keyed` control that draws a focus ring of its own (one
+/// outside its border, say): `keyed`'s inset one paints clear.
+pub(crate) fn unringed(tk: &Tokens) -> Tokens {
+    let mut tk = *tk;
+    tk.t.focus_stroke = crate::domain::theme::Rgba::with_alpha(0, 0.);
+    tk
 }
 
 /// A non-name Details cell (`.date-cell` … `.resolution-cell`): 11px
@@ -6472,13 +6464,6 @@ impl Render for PaneView {
             .column_focus
             .iter()
             .position(|h| FocusRing::focus_visible(h, window, cx));
-        // The Go back pill: an armed Space drops when it loses focus.
-        let pill_focused = self.go_back_focus.is_focused(window);
-        self.go_back_keys =
-            crate::ui::button_focus(std::mem::take(&mut self.go_back_keys), window, |_| {
-                pill_focused
-            });
-        self.go_back_ring = FocusRing::focus_visible(&self.go_back_focus, window, cx);
         // A folder's own Icon Size applies once the pane lists it.
         let tiles = self.wanted_tile_layout(cx);
         if tiles != self.state.tile_layout {

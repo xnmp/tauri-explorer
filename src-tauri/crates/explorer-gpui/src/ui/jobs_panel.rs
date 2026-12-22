@@ -13,8 +13,10 @@ use crate::domain::theme::Rgba;
 use crate::model::background_jobs::{JobRef, Row, RowIcon};
 use crate::model::image_jobs::Control;
 use crate::ui::app_state::AppState;
+use crate::ui::button;
 use crate::ui::icons;
-use crate::ui::settings::{backdrop, card, close_button, text_button, DialogEvent};
+use crate::ui::modal::{Card, DialogFrame};
+use crate::ui::settings::DialogEvent;
 use crate::ui::theme::{hsla, Tokens};
 use crate::ui::workspace::WorkspaceView;
 
@@ -77,14 +79,18 @@ fn action_button(
     tk: &Tokens,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    text_button(id, label, tk)
-        .text_size(tk.text_px(11.))
-        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
-        .px(tk.px(8.))
-        .py(tk.px(2.))
-        .when(!enabled, |b| b.opacity(0.5).cursor_default())
-        .when(enabled, |b| b.on_click(move |_, w, cx| on_click(w, cx)))
-        .test_support()
+    button::sized_frame_enabled(
+        id,
+        button::Family::Modal,
+        button::Kind::Secondary,
+        button::Size::Compact,
+        enabled,
+        tk.t.background,
+        tk,
+    )
+    .test_support()
+    .when(enabled, |b| b.on_click(move |_, w, cx| on_click(w, cx)))
+    .child(label.test_text(label))
 }
 
 /// A progress-panel row's `.action-btn` (`ProgressDialog.svelte`): 20px,
@@ -462,7 +468,11 @@ impl JobsView {
 }
 
 impl Render for JobsView {
-    fn render(&mut self, _: &mut Window, cx: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let now = AppState::clock_ms(cx);
         let (rows, monitoring) = self
@@ -480,52 +490,6 @@ impl Render for JobsView {
         let on = on_action(self.workspace.clone());
         let ws = self.workspace.clone();
         let ws2 = self.workspace.clone();
-        let header = div()
-            .flex()
-            .items_center()
-            .gap(tk.px(8.))
-            .px(tk.px(20.))
-            .py(tk.px(14.))
-            .border_b_1()
-            .border_color(tk.c(|t| t.divider.over(t.background)))
-            .child(
-                div()
-                    .id("background-jobs-title")
-                    .test_support()
-                    .flex_1()
-                    .text_size(tk.text_px(16.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(tk.c(|t| t.text_primary))
-                    .child("Background Jobs".test_text("Background Jobs")),
-            )
-            .child(
-                text_button("background-jobs-reload", "Reload job status", &tk)
-                    .test_support()
-                    .on_click(move |_, _, cx| {
-                        crate::ui::background_jobs::refresh_packages(ws.clone(), cx)
-                    }),
-            )
-            .when(any_settled, |d| {
-                d.child(
-                    text_button("background-jobs-clear", "Clear Completed", &tk)
-                        .test_support()
-                        .on_click(move |_, _, cx| {
-                            ws2.update(cx, |ws, cx| {
-                                crate::ui::background_jobs::clear_completed(ws, cx)
-                            })
-                            .ok();
-                        }),
-                )
-            })
-            .child(
-                close_button("background-jobs-close", &tk, {
-                    let me = cx.entity().downgrade();
-                    move |_, _, cx| {
-                        me.update(cx, |this, cx| this.close(cx)).ok();
-                    }
-                })
-                .test_support(),
-            );
         let body: Vec<AnyElement> = if rows.is_empty() {
             vec![div()
                 .id("background-jobs-empty")
@@ -554,40 +518,63 @@ impl Render for JobsView {
                 })
                 .collect()
         };
-        backdrop("background-jobs-backdrop", cx, |this: &mut Self, cx| {
-            this.close(cx)
-        })
-        .child(crate::ui::motion::reveal(
-            card("background-jobs", 520., crate::ui::modal::Card::Panel, &tk)
+        let mut frame = DialogFrame::new("background-jobs", 520.)
+            .card(Card::Panel)
+            .title("Background Jobs")
+            .focus(self.focus.clone())
+            .header_extra(
+                button::sized_frame_enabled(
+                    "background-jobs-reload",
+                    button::Family::Modal,
+                    button::Kind::Secondary,
+                    button::Size::Compact,
+                    true,
+                    tk.t.background,
+                    &tk,
+                )
                 .test_support()
-                .track_focus(&self.focus)
-                .capture_key_down(cx.listener(Self::key))
-                .child(header)
-                .child(
-                    div()
-                        .id("background-jobs-body")
-                        .test_support()
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .p(tk.px(16.))
-                        .flex()
-                        .flex_col()
-                        .gap(tk.px(8.))
-                        .children(monitoring.map(|m| {
-                            small(
-                                "background-jobs-monitoring",
-                                m,
-                                tk.c(|t| t.critical),
-                                false,
-                                &tk,
-                            )
-                        }))
-                        .children(body),
-                ),
-            "background-jobs-reveal",
-            tk.px(1.),
-            crate::ui::motion::MODAL_CARD_QUICK,
-        ))
+                .on_click(move |_, _, cx| {
+                    crate::ui::background_jobs::refresh_packages(ws.clone(), cx)
+                })
+                .child("Reload job status".test_text("Reload job status")),
+            );
+        if any_settled {
+            frame = frame.header_extra(
+                button::sized_frame_enabled(
+                    "background-jobs-clear",
+                    button::Family::Modal,
+                    button::Kind::Secondary,
+                    button::Size::Compact,
+                    true,
+                    tk.t.background,
+                    &tk,
+                )
+                .test_support()
+                .on_click(move |_, _, cx| {
+                    ws2.update(cx, |ws, cx| {
+                        crate::ui::background_jobs::clear_completed(ws, cx)
+                    })
+                    .ok();
+                })
+                .child("Clear Completed".test_text("Clear Completed")),
+            );
+        }
+        frame
+            .body_children(monitoring.map(|m| {
+                small(
+                    "background-jobs-monitoring",
+                    m,
+                    tk.c(|t| t.critical),
+                    false,
+                    &tk,
+                )
+            }))
+            .body_children(body)
+            .build_with(
+                window,
+                cx,
+                |this, cx| this.close(cx),
+                |c, cx| c.capture_key_down(cx.listener(Self::key)),
+            )
     }
 }

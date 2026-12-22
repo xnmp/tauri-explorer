@@ -13,13 +13,13 @@ use gpui_kit::*;
 
 use super::inline_panel::Panel;
 use super::{EntryDrag, PaneEvent, PaneView};
-use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
 use crate::domain::commands::CommandId;
 use crate::domain::miller::{self, ColumnEntry, ColumnSpec};
 use crate::domain::wire::native;
 use crate::model::miller::{MillerListings, Probe};
 use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
+use crate::ui::keyed;
 use crate::ui::theme::Tokens;
 
 /// Payload while dragging the panel's right edge.
@@ -35,8 +35,6 @@ pub(super) struct PaneMiller {
     focus: std::cell::RefCell<HashMap<String, FocusHandle>>,
     /// Each shown column's scroll, by its folder (`.col-entries`).
     scrolls: std::cell::RefCell<HashMap<String, ScrollHandle>>,
-    /// Enter and Space on a focused entry, as on a `<button>`.
-    keys: ButtonKeys<String>,
     /// The separator after the columns (`ResizeHandle.svelte`).
     pub(super) resize: super::inline_panel::PanelResize,
 }
@@ -48,7 +46,6 @@ impl PaneMiller {
             changes_seen,
             focus: Default::default(),
             scrolls: Default::default(),
-            keys: ButtonKeys::default(),
             resize: super::inline_panel::PanelResize::new(cx),
         }
     }
@@ -246,7 +243,7 @@ impl PaneView {
         &mut self,
         tk: &Tokens,
         lt: &crate::domain::layout::LayoutTokens,
-        window: &Window,
+        window: &mut Window,
         rendered: Option<f32>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -329,7 +326,7 @@ impl PaneView {
                 columns
                     .into_iter()
                     .enumerate()
-                    .map(|(i, c)| self.render_miller_column(i, i + 1 == count, c, tk, cx)),
+                    .map(|(i, c)| self.render_miller_column(i, i + 1 == count, c, tk, window, cx)),
             );
         Some(
             self.with_panel_handle(panel, Panel::Miller, MillerResize, tk, lt, window, cx)
@@ -344,6 +341,7 @@ impl PaneView {
         last: bool,
         column: Column,
         tk: &Tokens,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Column { spec, entries } = column;
@@ -392,25 +390,24 @@ impl PaneView {
                     .entry(spec.path.clone())
                     .or_default()
                     .clone();
-                let list = div()
-                    .id(SharedString::from(format!("miller-entries-{id}-{i}")))
-                    .test_support()
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&scroll)
-                    .px(tk.px(4.))
-                    .when(crate::ui::scrollbar::shows(&scroll, true), |d| {
-                        d.pr(tk.px(4. + tk.t.scrollbar().gutter))
-                    })
-                    .pb(tk.px(4.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.))
-                    .children(
-                        entries
-                            .into_iter()
-                            .map(|e| self.render_miller_entry(e, &spec.active_child, tk, cx)),
-                    );
+                let list =
+                    div()
+                        .id(SharedString::from(format!("miller-entries-{id}-{i}")))
+                        .test_support()
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&scroll)
+                        .px(tk.px(4.))
+                        .when(crate::ui::scrollbar::shows(&scroll, true), |d| {
+                            d.pr(tk.px(4. + tk.t.scrollbar().gutter))
+                        })
+                        .pb(tk.px(4.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.))
+                        .children(entries.into_iter().map(|e| {
+                            self.render_miller_entry(e, &spec.active_child, tk, window, cx)
+                        }));
                 div()
                     .flex_1()
                     .min_h_0()
@@ -445,6 +442,7 @@ impl PaneView {
         entry: ColumnEntry,
         active_child: &str,
         tk: &Tokens,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active = entry.path == active_child;
@@ -478,8 +476,6 @@ impl PaneView {
         let row = div()
             .id(SharedString::from(format!("miller-entry-{}", entry.path)))
             .test_support()
-            .track_focus(&focus)
-            .key_context(crate::ui::actions::CONTROL)
             .relative()
             .children(ring.then(|| {
                 div()
@@ -564,42 +560,6 @@ impl PaneView {
                         f32::from(tk.px(7.)),
                     )),
             )
-            // GPUI also clicks a focused element on Enter or Space; those
-            // come through `ButtonKeys`, as a `<button>`'s do.
-            .on_click(cx.listener({
-                let target = target.clone();
-                move |this, e: &ClickEvent, _, cx| {
-                    if crate::ui::pointer_click(e) {
-                        this.navigate(&target, cx);
-                    }
-                }
-            }))
-            .on_key_down(cx.listener({
-                let target = target.clone();
-                move |this, e: &KeyDownEvent, _, cx| {
-                    let k = &e.keystroke;
-                    let (keys, outcome) = std::mem::take(&mut this.miller.keys).key_down(
-                        target.clone(),
-                        &k.key,
-                        k.modifiers.modified(),
-                        e.is_held,
-                    );
-                    this.miller.keys = keys;
-                    this.miller_key(outcome, &target, cx);
-                }
-            }))
-            .on_key_up(cx.listener({
-                let target = target.clone();
-                move |this, e: &KeyUpEvent, _, cx| {
-                    let (keys, outcome) = std::mem::take(&mut this.miller.keys)
-                        .key_up(target.clone(), &e.keystroke.key);
-                    this.miller.keys = keys;
-                    this.miller_key(outcome, &target, cx);
-                }
-            }))
-            // A press leaves the keyboard on the list (the panel focuses
-            // it), as the entries' clicks navigate.
-            .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
             // `handleContextMenu`: the folder alone is selected (unless it
             // already is) and the pane's file menu opens on it.
             .on_mouse_down(
@@ -648,6 +608,17 @@ impl PaneView {
                     super::drag_ghost::os_payload(&d.paths, &ghost, Some(&picture), viewer, w, cx);
                 Some(payload)
             });
+        // Pressed, it goes into its folder. The pane's Enter (Open) and
+        // Space (Preview) leave a keyed control its keys.
+        let press = keyed::press(cx, move |this, _, cx| this.navigate(&target, cx));
+        let stop = keyed::Stop {
+            id: format!("miller-entry-{}-{}", self.id, entry.path).into(),
+            radius: tk.px(8.),
+            keys: keyed::Keys::Button,
+            click: true,
+        };
+        let unringed = super::unringed(tk);
+        let row = keyed::control_on(row, Some(&focus), stop, press, &unringed, window, cx);
         self.drop_into(row, entry.path, cx).into_any_element()
     }
 }
@@ -660,7 +631,7 @@ impl PaneView {
         hoist: bool,
         tk: &Tokens,
         lt: &crate::domain::layout::LayoutTokens,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.miller_hoisted = hoist;
@@ -675,25 +646,9 @@ impl PaneView {
         self.miller.changes_seen
     }
 
-    /// A key outcome on a focused entry: a press goes into its folder, as
-    /// a click does. The pane's Enter (Open) and Space (Preview) never see
-    /// the key: their bindings exclude the entry's `KeyedControl` context,
-    /// and no ancestor listens for raw keys, so nothing is stopped here
-    /// (`preview-command.spec` "Miller folder Enter/Space").
-    fn miller_key(&mut self, outcome: KeyOutcome, target: &str, cx: &mut Context<Self>) {
-        if outcome == KeyOutcome::Press {
-            self.navigate(target, cx);
-        }
-    }
-
-    /// Each frame: disarms a Space whose entry lost focus, and notes the
-    /// entry that shows the keyboard ring.
+    /// Each frame: notes the entry that shows the keyboard ring.
     pub(super) fn miller_focus_frame(&mut self, window: &Window, cx: &App) {
         let focus = self.miller.focus.borrow();
-        self.miller.keys =
-            crate::ui::button_focus(std::mem::take(&mut self.miller.keys), window, |p| {
-                focus.get(p).is_some_and(|h| h.is_focused(window))
-            });
         self.miller_ring = focus
             .iter()
             .find(|(_, h)| super::FocusRing::focus_visible(h, window, cx))

@@ -12,8 +12,10 @@ use crate::domain::ai_suggest;
 use crate::domain::wire;
 use crate::model::ai::{OwnerCheck, TextRequest};
 use crate::ui::app_state::AppState;
+use crate::ui::button;
+use crate::ui::modal::{Card, DialogFrame, RADIUS_SM};
 use crate::ui::pane::PaneView;
-use crate::ui::settings::{backdrop, card, text_button, DialogEvent, RADIUS_SM};
+use crate::ui::settings::DialogEvent;
 use crate::ui::theme::Tokens;
 use explorer_platform::ai::TextPrompt;
 use explorer_platform::{ai_organize, ai_rename};
@@ -360,7 +362,11 @@ impl SuggestView {
 }
 
 impl Render for SuggestView {
-    fn render(&mut self, _: &mut Window, cx: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let text = |id: &'static str, s: String, size: f32, color: Hsla| {
             div()
@@ -369,6 +375,19 @@ impl Render for SuggestView {
                 .text_size(tk.text_px(size))
                 .text_color(color)
                 .child(s.clone().test_text(s))
+        };
+        let btn = |id: &'static str, label: &'static str| {
+            button::sized_frame_enabled(
+                id,
+                button::Family::Modal,
+                button::Kind::Secondary,
+                button::Size::Regular,
+                true,
+                tk.t.background,
+                &tk,
+            )
+            .test_support()
+            .child(label.test_text(label))
         };
         let name = wire::display(crate::domain::paths::basename(self.purpose.path()));
         let applying = self.phase == Phase::Applying;
@@ -389,8 +408,7 @@ impl Render for SuggestView {
                     tk.c(|t| t.text_primary),
                 )
                 .into_any_element(),
-                text_button("ai-suggest-open-settings", "Open Settings", &tk)
-                    .test_support()
+                btn("ai-suggest-open-settings", "Open Settings")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.cancel_request(cx);
                         cx.emit(DialogEvent::OpenSettings);
@@ -405,8 +423,7 @@ impl Render for SuggestView {
                     tk.c(|t| t.text_primary),
                 )
                 .into_any_element(),
-                text_button("ai-suggest-retry", "Retry", &tk)
-                    .test_support()
+                btn("ai-suggest-retry", "Retry")
                     .on_click(cx.listener(|this, _, _, cx| this.ask(cx)))
                     .into_any_element(),
             ],
@@ -461,72 +478,48 @@ impl Render for SuggestView {
                         .child(w.clone().test_text(w)),
                 )
                 .child(
-                    text_button("ai-suggest-warning-retry", "Retry", &tk)
-                        .test_support()
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    btn("ai-suggest-warning-retry", "Retry").on_click(cx.listener(
+                        |this, _, _, cx| {
                             this.warning = None;
                             this.ask(cx);
-                        })),
+                        },
+                    )),
                 )
         });
-        backdrop("ai-suggest-backdrop", cx, |this: &mut Self, cx| {
-            this.close(cx)
-        })
-        .child(crate::ui::motion::reveal(
-            card("ai-suggest", WIDTH, crate::ui::modal::Card::Panel, &tk)
-                .test_support()
-                .track_focus(&self.focus)
-                .capture_key_down(cx.listener(Self::key))
-                .on_action(|_: &crate::ui::actions::Run, _, _| {})
-                .child(
-                    div()
-                        .id("ai-suggest-body")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .px(tk.px(24.))
-                        .py(tk.px(20.))
-                        .flex()
-                        .flex_col()
-                        .gap(tk.px(8.))
-                        .child(
-                            div()
-                                .id("ai-suggest-title")
-                                .test_support()
-                                .text_size(tk.text_px(16.))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(tk.c(|t| t.text_primary))
-                                .child(self.purpose.title().test_text(self.purpose.title())),
-                        )
-                        .child(text(
-                            "ai-suggest-file",
-                            name,
-                            13.,
-                            tk.c(|t| t.text_secondary),
-                        ))
-                        .children(warning)
-                        .child(
-                            div()
-                                .id("ai-suggestions")
-                                .test_support()
-                                .flex()
-                                .flex_col()
-                                .gap(tk.px(4.))
-                                .when(applying, |d| d.opacity(0.6))
-                                .children(body),
-                        )
-                        .child(
-                            div().flex().justify_end().child(
-                                text_button("ai-suggest-cancel", "Cancel", &tk)
-                                    .test_support()
-                                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
-                            ),
-                        ),
-                ),
-            "ai-suggest-reveal",
-            tk.px(1.),
-            crate::ui::motion::MODAL_CARD_QUICK,
-        ))
+        DialogFrame::new("ai-suggest", WIDTH)
+            .card(Card::Panel)
+            .title(self.purpose.title())
+            .focus(self.focus.clone())
+            .body(text(
+                "ai-suggest-file",
+                name,
+                13.,
+                tk.c(|t| t.text_secondary),
+            ))
+            .body_children(warning)
+            .body(
+                div()
+                    .id("ai-suggestions")
+                    .test_support()
+                    .flex()
+                    .flex_col()
+                    .gap(tk.px(4.))
+                    .when(applying, |d| d.opacity(0.6))
+                    .children(body),
+            )
+            .footer(
+                btn("ai-suggest-cancel", "Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+            )
+            .build_with(
+                window,
+                cx,
+                |this, cx| this.close(cx),
+                |c, cx| {
+                    c.capture_key_down(cx.listener(Self::key))
+                        .on_action(|_: &crate::ui::actions::Run, _, _| {})
+                },
+            )
     }
 }
 

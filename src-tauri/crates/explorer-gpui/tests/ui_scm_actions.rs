@@ -1321,7 +1321,7 @@ fn a_failed_unstage_toasts_and_the_row_stays(cx: &mut TestAppContext) {
 fn the_message_grip_resizes_the_box(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let p = panel(cx, &fx);
-    assert_eq!(p.read_with(cx, |p, _| p.message_height()), 52.);
+    assert_eq!(p.read_with(cx, |p, cx| p.message_height(cx)), 52.);
     let message = bounds_of(cx, &fx, "scm-message");
     let grip = bounds_of(cx, &fx, "scm-message-grip");
     assert!(
@@ -1330,7 +1330,7 @@ fn the_message_grip_resizes_the_box(cx: &mut TestAppContext) {
     );
     let from = grip.center();
     drag(cx, &fx, from, point(from.x, from.y + px(40.)));
-    let grown = p.read_with(cx, |p, _| p.message_height());
+    let grown = p.read_with(cx, |p, cx| p.message_height(cx));
     assert!((grown - 92.).abs() < 1., "{grown}");
     let message = bounds_of(cx, &fx, "scm-message");
     assert!(
@@ -1340,7 +1340,11 @@ fn the_message_grip_resizes_the_box(cx: &mut TestAppContext) {
     let grip = bounds_of(cx, &fx, "scm-message-grip");
     let from = grip.center();
     drag(cx, &fx, from, point(from.x, from.y - px(300.)));
-    assert_eq!(p.read_with(cx, |p, _| p.message_height()), 52., "clamped");
+    assert_eq!(
+        p.read_with(cx, |p, cx| p.message_height(cx)),
+        52.,
+        "clamped"
+    );
 }
 
 /// The palette's "Toggle SCM Tree View" (`settings-toggles.ts`, PS-42b).

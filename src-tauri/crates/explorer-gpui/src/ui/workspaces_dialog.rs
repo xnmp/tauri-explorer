@@ -16,9 +16,10 @@ use crate::domain::window_session::{
     remove_workspace, rename_workspace, save_workspace, workspace_meta,
 };
 use crate::ui::app_state::AppState;
-use crate::ui::button::Unavailable as _;
+use crate::ui::button;
 use crate::ui::field::{Field, TextField};
-use crate::ui::settings::{backdrop, card, text_button, DialogEvent, RADIUS_SM};
+use crate::ui::modal::{Card, DialogFrame, RADIUS_SM};
+use crate::ui::settings::DialogEvent;
 use crate::ui::theme::Tokens;
 use crate::ui::workspace::WorkspaceView;
 
@@ -175,27 +176,29 @@ impl WorkspacesView {
         }
     }
 
-    /// `.btn` (8px 16px, the caption size 11px), `.btn-primary` in the accent.
     fn button(
         id: &'static str,
         label: &'static str,
         primary: bool,
+        enabled: bool,
         tk: &Tokens,
     ) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
-        let line = crate::domain::dialog::webkit_normal_line(11., tk.scale);
-        text_button(id, label, tk)
-            .test_support()
-            .px(tk.px(16.))
-            .py(tk.px(8.))
-            .text_size(tk.text_px(11.))
-            .line_height(tk.px(line))
-            .font_weight(FontWeight::NORMAL)
-            .when(primary, |b| {
-                b.border_color(tk.c(|t| t.accent))
-                    .bg(tk.c(|t| t.accent))
-                    .text_color(tk.c(|t| t.text_on_accent))
-            })
-            .when(!primary, |b| b.text_color(tk.c(|t| t.text_secondary)))
+        let kind = if primary {
+            button::Kind::Primary
+        } else {
+            button::Kind::Secondary
+        };
+        button::sized_frame_enabled(
+            id,
+            button::Family::Modal,
+            kind,
+            button::Size::Regular,
+            enabled,
+            tk.t.background,
+            tk,
+        )
+        .child(label.test_text(label))
+        .test_support()
     }
 
     /// `.icon-btn`: a 28px square glyph, tertiary until hovered.
@@ -351,12 +354,11 @@ impl WorkspacesView {
                     .justify_end()
                     .gap(tk.px(8.))
                     .child(
-                        Self::button("workspace-save-cancel", "Cancel", false, tk)
+                        Self::button("workspace-save-cancel", "Cancel", false, true, tk)
                             .on_click(cx.listener(|this, _, w, cx| this.show_list(w, cx))),
                     )
                     .child(
-                        Self::button("workspace-save", "Save", true, tk)
-                            .unavailable_over(!ready, 0.5, tk.t.background)
+                        Self::button("workspace-save", "Save", true, ready, tk)
                             .on_click(cx.listener(|this, _, w, cx| this.save(w, cx))),
                     ),
             )
@@ -365,7 +367,7 @@ impl WorkspacesView {
 }
 
 impl Render for WorkspacesView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let title = match self.mode {
             Mode::Save => "Save Workspace",
@@ -378,7 +380,7 @@ impl Render for WorkspacesView {
                 .flex_col()
                 .gap(tk.px(12.))
                 .child(
-                    Self::button("workspace-save-new", "Save Current Layout", true, &tk)
+                    Self::button("workspace-save-new", "Save Current Layout", true, true, &tk)
                         .w_full()
                         .on_click(cx.listener(|this, _, w, cx| this.show_save(w, cx))),
                 )
@@ -387,73 +389,67 @@ impl Render for WorkspacesView {
         };
         let close_hover = tk.c(|t| t.hover);
         let primary = tk.c(|t| t.text_primary);
-        backdrop("workspaces-backdrop", cx, |_, cx| {
-            cx.emit(DialogEvent::Close)
-        })
-        .child(
-            card(
-                "workspaces-dialog",
-                400.,
-                crate::ui::modal::Card::Workspace,
-                &tk,
-            )
+        let header = div()
+            // `.dialog-header`: 16px 20px over a divider.
+            .id("workspaces-header")
             .test_support()
-            .max_h(tk.px(500.))
-            .track_focus(&self.focus)
-            .capture_key_down(cx.listener(Self::key_down))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .px(tk.px(20.))
+            .py(tk.px(16.))
+            .border_b_1()
+            .border_color(tk.c(|t| t.divider))
             .child(
-                // `.dialog-header`: 16px 20px over a divider.
                 div()
-                    .id("workspaces-header")
+                    .id("workspaces-title")
                     .test_support()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_between()
-                    .px(tk.px(20.))
-                    .py(tk.px(16.))
-                    .border_b_1()
-                    .border_color(tk.c(|t| t.divider))
-                    .child(
-                        div()
-                            .id("workspaces-title")
-                            .test_support()
-                            .text_size(tk.text_px(16.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tk.c(|t| t.text_primary))
-                            .child(title.test_text(title)),
-                    )
-                    .child(
-                        // `.close-btn`: a 20px "×", 4px 8px, native button line height.
-                        div()
-                            .id("workspaces-close")
-                            .test_support()
-                            .px(tk.px(8.))
-                            .py(tk.px(4.))
-                            .rounded(tk.px(RADIUS_SM))
-                            .text_size(tk.text_px(20.))
-                            .line_height(
-                                tk.px(crate::domain::dialog::webkit_normal_line(20., tk.scale)),
-                            )
-                            .text_color(tk.c(|t| t.text_tertiary))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(close_hover).text_color(primary))
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close)))
-                            .child("\u{d7}".test_text("\u{d7}")),
-                    ),
+                    .text_size(tk.text_px(16.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tk.c(|t| t.text_primary))
+                    .child(title.test_text(title)),
             )
             .child(
-                // `.dialog-content`: 16px 20px, scrolling past 500px.
+                // `.close-btn`: a 20px "×", 4px 8px, native button line height.
                 div()
-                    .id("workspaces-content")
+                    .id("workspaces-close")
                     .test_support()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(tk.px(20.))
-                    .py(tk.px(16.))
-                    .child(content),
-            ),
-        )
+                    .px(tk.px(8.))
+                    .py(tk.px(4.))
+                    .rounded(tk.px(RADIUS_SM))
+                    .text_size(tk.text_px(20.))
+                    .line_height(tk.px(crate::domain::dialog::webkit_normal_line(20., tk.scale)))
+                    .text_color(tk.c(|t| t.text_tertiary))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(close_hover).text_color(primary))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close)))
+                    .child("\u{d7}".test_text("\u{d7}")),
+            );
+        let body = div()
+            // `.dialog-content`: 16px 20px, scrolling past 500px.
+            .id("workspaces-content")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(tk.px(20.))
+            .py(tk.px(16.))
+            .child(content);
+        DialogFrame::new("workspaces-dialog", 400.)
+            .card(Card::Workspace)
+            .max_height(500.)
+            .focus(self.focus.clone())
+            .animate(false)
+            .build_with(
+                window,
+                cx,
+                |_, cx| cx.emit(DialogEvent::Close),
+                |c, cx| {
+                    c.capture_key_down(cx.listener(Self::key_down))
+                        .child(header)
+                        .child(body)
+                },
+            )
     }
 }

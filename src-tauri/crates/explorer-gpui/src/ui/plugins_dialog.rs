@@ -10,15 +10,13 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::ui::button::Unavailable as _;
-
 use crate::model::plugins::Package;
 use crate::ui::app_state::AppState;
+use crate::ui::button;
 use crate::ui::field::{Field, TextField};
+use crate::ui::modal::{Card, DialogFrame};
 use crate::ui::plugins::{self, built_ins};
-use crate::ui::settings::{
-    backdrop, close_button, dialog_title, section_title, text_button, toggle, DialogEvent,
-};
+use crate::ui::settings::{close_button, dialog_title, section_title, toggle, DialogEvent};
 use crate::ui::theme::Tokens;
 
 const WIDTH: f32 = 680.;
@@ -292,15 +290,23 @@ impl PluginsView {
             tk,
         )
         .child(
-            text_button("install-plugin", "Install plugin\u{2026}", tk)
-                .test_support()
-                .unavailable(busy, 0.5)
-                .on_click(cx.listener(|this, _, w, cx| {
-                    if let Some(error) = this.install(w, cx) {
-                        this.error = Some(error);
-                        cx.notify();
-                    }
-                })),
+            button::sized_frame_enabled(
+                "install-plugin",
+                button::Family::Modal,
+                button::Kind::Secondary,
+                button::Size::Regular,
+                !busy,
+                tk.t.background,
+                tk,
+            )
+            .test_support()
+            .on_click(cx.listener(|this, _, w, cx| {
+                if let Some(error) = this.install(w, cx) {
+                    this.error = Some(error);
+                    cx.notify();
+                }
+            }))
+            .child("Install plugin\u{2026}".test_text("Install plugin\u{2026}")),
         )
         .into_any_element()];
         if let Some(e) = &self.error {
@@ -380,13 +386,20 @@ impl PluginsView {
                                     })),
                             )
                             .child(
-                                text_button(("package-remove", ix), "Remove", tk)
-                                    .test_support()
-                                    .text_color(tk.c(|t| t.critical))
-                                    .unavailable(busy, 0.5)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.remove_package(&remove_id, cx)
-                                    })),
+                                button::sized_frame_enabled(
+                                    ("package-remove", ix),
+                                    button::Family::Modal,
+                                    button::Kind::Danger,
+                                    button::Size::Regular,
+                                    !busy,
+                                    tk.t.background,
+                                    tk,
+                                )
+                                .test_support()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.remove_package(&remove_id, cx)
+                                }))
+                                .child("Remove".test_text("Remove")),
                             ),
                     )
                     .when_some(failure, |d, f| {
@@ -458,79 +471,78 @@ impl Render for PluginsView {
         let tk = Tokens::get(cx);
         let body = self.render_body(&tk, cx);
         let divider = tk.c(|t| t.divider.over(t.background));
-        backdrop("plugins-backdrop", cx, |this: &mut Self, cx| this.close(cx)).child(
-            crate::ui::modal::inset_card(
-                "plugins-dialog",
-                WIDTH,
-                crate::ui::modal::Card::Panel,
-                &tk,
-                window,
-            )
+        // `header` (`PluginsDialog.svelte:39-50`): the title, the filter
+        // (`flex: 1; max-width: 220px`) and the close button, 12px
+        // apart, the space left over between them, top-aligned, 20px
+        // in, over a divider.
+        let header = div()
+            .id("plugins-header")
             .test_support()
-            .track_focus(&self.focus)
-            .on_action(|_: &crate::ui::actions::Run, _, _| {})
-            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                if e.keystroke.key == "escape" {
-                    this.close(cx);
-                    cx.stop_propagation();
-                }
-            }))
-            // `header` (`PluginsDialog.svelte:39-50`): the title, the filter
-            // (`flex: 1; max-width: 220px`) and the close button, 12px
-            // apart, the space left over between them, top-aligned, 20px
-            // in, over a divider.
+            .flex()
+            .flex_none()
+            .items_start()
+            .justify_between()
+            .gap(tk.px(12.))
+            .p(tk.px(20.))
+            .border_b_1()
+            .border_color(divider)
+            .child(div().child(dialog_title("Plugins", &tk)))
             .child(
-                div()
-                    .id("plugins-header")
-                    .test_support()
-                    .flex()
-                    .flex_none()
-                    .items_start()
-                    .justify_between()
-                    .gap(tk.px(12.))
-                    .p(tk.px(20.))
-                    .border_b_1()
-                    .border_color(divider)
-                    .child(div().child(dialog_title("Plugins", &tk)))
-                    .child(
-                        TextField::new("plugins-search", Field::PluginsSearch, &self.search)
-                            .flex_1()
-                            .min_w_0()
-                            .max_w(tk.px(SEARCH_MAX)),
-                    )
-                    .child(
-                        close_button("plugins-close", &tk, {
-                            let me = cx.entity().downgrade();
-                            move |_, _, cx| {
-                                me.update(cx, |this, cx| this.close(cx)).ok();
-                            }
-                        })
-                        .test_support(),
-                    ),
+                TextField::new("plugins-search", Field::PluginsSearch, &self.search)
+                    .flex_1()
+                    .min_w_0()
+                    .max_w(tk.px(SEARCH_MAX)),
             )
-            // `.dialog-content { min-height: 0; overflow: auto; padding:
-            // 20px }` > `PluginSettings.svelte`: one `.settings-section`
-            // titled "Plugins", the installed packages first
-            // (`InstalledPluginSettings.svelte`: `.packages`, 8px under it
-            // and a divider), then each built-in; the plugins' own
-            // sections after it, 24px apart. While it overflows, WebKitGTK
-            // reserves the scrollbar's gutter inside the padding box and
-            // draws the theme's thumb in it (`PX3-N5`).
             .child(
-                div()
-                    .relative()
-                    .flex_initial()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .child(body)
-                    .child(crate::ui::scrollbar::vertical(
-                        "plugins-vbar",
-                        &self.scroll,
-                        &tk,
-                    )),
-            ),
-        )
+                close_button("plugins-close", &tk, {
+                    let me = cx.entity().downgrade();
+                    move |_, _, cx| {
+                        me.update(cx, |this, cx| this.close(cx)).ok();
+                    }
+                })
+                .test_support(),
+            );
+        // `.dialog-content { min-height: 0; overflow: auto; padding:
+        // 20px }` > `PluginSettings.svelte`: one `.settings-section`
+        // titled "Plugins", the installed packages first
+        // (`InstalledPluginSettings.svelte`: `.packages`, 8px under it
+        // and a divider), then each built-in; the plugins' own
+        // sections after it, 24px apart. While it overflows, WebKitGTK
+        // reserves the scrollbar's gutter inside the padding box and
+        // draws the theme's thumb in it (`PX3-N5`).
+        let scroll_body = div()
+            .relative()
+            .flex_initial()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(body)
+            .child(crate::ui::scrollbar::vertical(
+                "plugins-vbar",
+                &self.scroll,
+                &tk,
+            ));
+        DialogFrame::new("plugins-dialog", WIDTH)
+            .card(Card::Panel)
+            .inset(true)
+            .focus(self.focus.clone())
+            .animate(false)
+            .build_with(
+                window,
+                cx,
+                |this, cx| this.close(cx),
+                |c, cx| {
+                    c.on_action(|_: &crate::ui::actions::Run, _, _| {})
+                        .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                            if e.keystroke.key == "escape" {
+                                this.close(cx);
+                                cx.stop_propagation();
+                            }
+                        }))
+                        .child(header)
+                        .child(scroll_body)
+                },
+            )
     }
 }
 

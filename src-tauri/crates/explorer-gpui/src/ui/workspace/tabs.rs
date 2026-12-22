@@ -1282,44 +1282,25 @@ impl WorkspaceView {
                 .into_any_element();
             sep.into_iter().chain(std::iter::once(row_el))
         });
-        let flyout = |y: f32, blur: f32, alpha: f32| BoxShadow {
-            color: hsla(0., 0., 0., alpha),
-            offset: point(px(0.), tk.px(y)),
-            blur_radius: tk.px(blur),
-            spread_radius: px(0.),
-            inset: false,
-        };
-        let dark = tk.t.dark;
         Some(
             deferred(
                 anchored()
                     .position(menu.at)
                     .snap_to_window_with_margin(tk.px(8.))
                     .child(
-                        div()
-                            .id("tab-menu")
-                            .test_support()
-                            .track_focus(&menu.focus)
-                            .on_key_down(cx.listener(Self::tab_menu_key))
-                            .on_mouse_down_out(crate::ui::modal::outside_press(
-                                cx.listener(|this, _, w, cx| this.close_tab_menu(w, cx)),
-                            ))
-                            .occlude()
-                            .flex()
-                            .flex_col()
-                            .min_w(tk.px(190.))
-                            .p(tk.px(4.))
-                            .rounded(tk.px(12.))
-                            .bg(tk.c(|t| t.background))
-                            .border_1()
-                            .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
-                            .shadow(if dark {
-                                vec![flyout(8., 24., 0.5), flyout(2., 8., 0.3)]
-                            } else {
-                                vec![flyout(8., 24., 0.12), flyout(2., 8., 0.06)]
-                            })
-                            .font_family(crate::ui::theme::ui_font_family(cx))
-                            .children(rows),
+                        crate::ui::menus::menu_card(
+                            "tab-menu",
+                            crate::ui::menus::MenuStyle::Caret,
+                            tk,
+                            cx,
+                        )
+                        .track_focus(&menu.focus)
+                        .on_key_down(cx.listener(Self::tab_menu_key))
+                        .on_mouse_down_out(crate::ui::modal::outside_press(
+                            cx.listener(|this, _, w, cx| this.close_tab_menu(w, cx)),
+                        ))
+                        .min_w(tk.px(190.))
+                        .children(rows),
                     ),
             )
             .with_priority(2)

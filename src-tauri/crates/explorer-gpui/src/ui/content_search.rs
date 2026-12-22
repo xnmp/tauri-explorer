@@ -11,7 +11,7 @@
 use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -21,7 +21,7 @@ use crate::ui::button::Unavailable as _;
 use crate::domain::content_search::{self as shaping, Results, Row};
 use crate::model::content_search::{self as stream, Options};
 use crate::ui::field::{prompt_placeholder, Prompt, NORMAL_LINE};
-use crate::ui::picker::kbd;
+use crate::ui::picker::{bare_input, footer_hints, modal_backdrop, modal_card};
 use crate::ui::settings::DialogEvent;
 use crate::ui::theme::{hsla, Tokens};
 
@@ -664,300 +664,253 @@ impl Render for ContentSearchView {
         } else {
             None
         };
-        let hint = |keys: &[&str], label: &'static str| {
-            div()
-                .flex()
-                .items_center()
-                .gap(tk.px(4.))
-                .text_size(tk.text_px(12.))
-                .text_color(tk.c(|t| t.text_tertiary))
-                .children(keys.iter().map(|k| kbd(k, false, &tk)))
-                .child(label)
-        };
         let row_tk = tk;
-        div()
-            .id("content-search-backdrop")
-            .test_support()
-            .size_full()
-            .flex()
-            .justify_center()
-            .items_start()
-            .pt(top)
-            .bg(black().opacity(0.4))
-            .occlude()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.dismiss(cx)),
-            )
-            .child(
-                // `.content-search-dialog`: 700px, the solid background, a
-                // surface stroke, the large radius, `0 25px 50px -12px`.
-                div()
-                    .id("content-search")
-                    .test_support()
-                    .w(tk.px(700.))
-                    .max_w(max_w)
-                    .max_h(vh(80.))
-                    .flex()
-                    .flex_col()
-                    .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Settings, &tk))
-                    .overflow_hidden()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .capture_key_down(cx.listener(Self::key))
-                    .child(
-                        div()
-                            .border_b_1()
-                            .border_color(divider)
-                            .child(
-                                // `.search-container`
+        modal_backdrop("content-search-backdrop", top, cx, |this, _, cx| {
+            this.dismiss(cx)
+        })
+        .child(
+            modal_card("content-search", tk.px(700.), &tk)
+                .max_w(max_w)
+                .max_h(vh(80.))
+                .capture_key_down(cx.listener(Self::key))
+                .child(
+                    div()
+                        .border_b_1()
+                        .border_color(divider)
+                        .child(
+                            // `.search-container`
+                            div()
+                                .id("content-search-header")
+                                .test_support()
+                                .flex()
+                                .items_center()
+                                .gap(tk.px(12.))
+                                .p(tk.px(16.))
+                                .child(
+                                    Icon::new(IconName::Search)
+                                        .with_size(tk.px(16.))
+                                        .text_color(tk.c(|t| t.text_tertiary)),
+                                )
+                                .child(div().flex_1().min_w_0().child(bare_input(
+                                    &self.input,
+                                    16.,
+                                    &tk,
+                                )))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_none()
+                                        .gap(tk.px(4.))
+                                        .child(
+                                            option_button(
+                                                "content-search-case",
+                                                "Aa".into_any_element(),
+                                                self.options.case_sensitive,
+                                                mono.clone(),
+                                                &tk,
+                                            )
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| this.toggle_case(cx)),
+                                            )
+                                            .test_support(),
+                                        )
+                                        .child(
+                                            option_button(
+                                                "content-search-regex",
+                                                ".*".into_any_element(),
+                                                self.options.regex,
+                                                mono.clone(),
+                                                &tk,
+                                            )
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| this.toggle_regex(cx)),
+                                            )
+                                            .test_support(),
+                                        )
+                                        .child(
+                                            option_button(
+                                                "content-search-files-only",
+                                                Icon::new(IconName::File)
+                                                    .with_size(tk.px(12.))
+                                                    .into_any_element(),
+                                                self.files_only,
+                                                mono.clone(),
+                                                &tk,
+                                            )
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.toggle_files_only(cx)
+                                            }))
+                                            .test_support(),
+                                        )
+                                        .child({
+                                            // `.search-btn`: `--radius-sm`, and
+                                            // a `<button>`'s `normal` line: the
+                                            // header's tallest item (27.7px).
+                                            let enabled = has_query && !self.loading;
+                                            div()
+                                                .id("content-search-go")
+                                                .test_support()
+                                                .px(tk.px(12.))
+                                                .py(tk.px(6.))
+                                                .line_height(tk.px(13. * NORMAL_LINE))
+                                                .rounded(tk.px(crate::ui::modal::RADIUS_SM))
+                                                .bg(tk.c(|t| t.accent))
+                                                .text_color(tk.c(|t| t.text_on_accent))
+                                                .text_size(tk.text_px(13.))
+                                                .letter_spacing(
+                                                    crate::ui::theme::FORM_CONTROL_TRACKING,
+                                                )
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .when(enabled, |d| d.cursor_pointer())
+                                                .unavailable(!enabled, 0.5)
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    if enabled {
+                                                        this.start_search(cx)
+                                                    }
+                                                }))
+                                                .child("Search")
+                                        }),
+                                ),
+                        )
+                        .when(file_count > 0, |d| {
+                            // `.filter-container`
+                            d.child(
                                 div()
-                                    .id("content-search-header")
+                                    .id("content-search-filter")
                                     .test_support()
                                     .flex()
                                     .items_center()
-                                    .gap(tk.px(12.))
-                                    .p(tk.px(16.))
+                                    .gap(tk.px(8.))
+                                    .px(tk.px(16.))
+                                    .py(tk.px(8.))
+                                    .bg(card2)
+                                    .border_t_1()
+                                    .border_color(divider)
                                     .child(
-                                        Icon::new(IconName::Search)
-                                            .with_size(tk.px(16.))
+                                        Icon::new(IconName::ListFilter)
+                                            .with_size(tk.px(14.))
                                             .text_color(tk.c(|t| t.text_tertiary)),
                                     )
-                                    // `.search-input`: 16px on a CSS
-                                    // `normal` line (19.4px), not the kit's
-                                    // 32px box, which made the header 4px
-                                    // taller at 140% (`PX2-N14`).
-                                    .child(
-                                        div().flex_1().min_w_0().child(Styled::h(
-                                            Input::new(&self.input)
-                                                .appearance(false)
-                                                .cleanable(false)
-                                                .px(px(0.))
-                                                .py(px(0.))
-                                                .text_size(tk.text_px(16.)),
-                                            tk.px(16. * NORMAL_LINE),
-                                        )),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_none()
-                                            .gap(tk.px(4.))
-                                            .child(
-                                                option_button(
-                                                    "content-search-case",
-                                                    "Aa".into_any_element(),
-                                                    self.options.case_sensitive,
-                                                    mono.clone(),
-                                                    &tk,
-                                                )
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.toggle_case(cx)
-                                                }))
-                                                .test_support(),
-                                            )
-                                            .child(
-                                                option_button(
-                                                    "content-search-regex",
-                                                    ".*".into_any_element(),
-                                                    self.options.regex,
-                                                    mono.clone(),
-                                                    &tk,
-                                                )
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.toggle_regex(cx)
-                                                }))
-                                                .test_support(),
-                                            )
-                                            .child(
-                                                option_button(
-                                                    "content-search-files-only",
-                                                    Icon::new(IconName::File)
-                                                        .with_size(tk.px(12.))
-                                                        .into_any_element(),
-                                                    self.files_only,
-                                                    mono.clone(),
-                                                    &tk,
-                                                )
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.toggle_files_only(cx)
-                                                }))
-                                                .test_support(),
-                                            )
-                                            .child({
-                                                // `.search-btn`: `--radius-sm`, and
-                                                // a `<button>`'s `normal` line: the
-                                                // header's tallest item (27.7px).
-                                                let enabled = has_query && !self.loading;
-                                                div()
-                                                    .id("content-search-go")
-                                                    .test_support()
-                                                    .px(tk.px(12.))
-                                                    .py(tk.px(6.))
-                                                    .line_height(tk.px(13. * NORMAL_LINE))
-                                                    .rounded(tk.px(crate::ui::modal::RADIUS_SM))
-                                                    .bg(tk.c(|t| t.accent))
-                                                    .text_color(tk.c(|t| t.text_on_accent))
-                                                    .text_size(tk.text_px(13.))
-                                                    .letter_spacing(
-                                                        crate::ui::theme::FORM_CONTROL_TRACKING,
-                                                    )
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .when(enabled, |d| d.cursor_pointer())
-                                                    .unavailable(!enabled, 0.5)
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        if enabled {
-                                                            this.start_search(cx)
-                                                        }
-                                                    }))
-                                                    .child("Search")
-                                            }),
-                                    ),
+                                    .child(div().flex_1().min_w_0().child(bare_input(
+                                        &self.filter,
+                                        13.,
+                                        &tk,
+                                    ))),
                             )
-                            .when(file_count > 0, |d| {
-                                // `.filter-container`
-                                d.child(
-                                    div()
-                                        .id("content-search-filter")
-                                        .test_support()
-                                        .flex()
-                                        .items_center()
-                                        .gap(tk.px(8.))
-                                        .px(tk.px(16.))
-                                        .py(tk.px(8.))
-                                        .bg(card2)
-                                        .border_t_1()
-                                        .border_color(divider)
-                                        .child(
-                                            Icon::new(IconName::ListFilter)
-                                                .with_size(tk.px(14.))
-                                                .text_color(tk.c(|t| t.text_tertiary)),
-                                        )
-                                        .child(
-                                            div().flex_1().min_w_0().child(Styled::h(
-                                                Input::new(&self.filter)
-                                                    .appearance(false)
-                                                    .cleanable(false)
-                                                    .px(px(0.))
-                                                    .py(px(0.))
-                                                    .text_size(tk.text_px(13.)),
-                                                tk.px(13. * NORMAL_LINE),
-                                            )),
-                                        ),
-                                )
-                            }),
-                    )
-                    .child(
-                        // `.results-container`: 200..500px.
-                        div()
-                            .id("content-search-results")
-                            .test_support()
-                            .flex()
-                            .flex_col()
-                            // `flex: 1` in the 80vh dialog: a short window
-                            // shrinks it, down to the 200px minimum.
-                            .min_h(tk.px(200.))
-                            .h(tk.px(results_height(&self.rows, self.loading)))
-                            .overflow_hidden()
-                            .when(self.loading, |d| {
-                                let text = shaping::progress(
-                                    self.results.files_searched,
-                                    self.results.total_matches,
-                                );
-                                d.child(
-                                    div()
-                                        .id("content-search-status")
-                                        .test_support()
-                                        .flex()
-                                        .flex_none()
-                                        .items_center()
-                                        .gap(tk.px(12.))
-                                        .px(tk.px(16.))
-                                        .py(tk.px(12.))
-                                        .bg(card2)
-                                        .border_b_1()
-                                        .border_color(divider)
-                                        .text_size(tk.text_px(13.))
-                                        .text_color(tk.c(|t| t.text_secondary))
-                                        .child(crate::ui::spinner::spinner(
-                                            "search-spinner",
-                                            crate::ui::spinner::Size::Search,
-                                            &tk,
-                                        ))
-                                        .child(text.clone().test_text(text)),
-                                )
-                            })
-                            .when(!self.rows.is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .relative()
-                                        .flex_1()
-                                        .min_h_0()
-                                        .w_full()
-                                        .flex()
-                                        .flex_col()
-                                        .child(
-                                            list(
-                                                self.list.clone(),
-                                                cx.processor(move |this, ix: usize, _, cx| {
-                                                    this.render_row(ix, &row_tk, cx)
-                                                }),
-                                            )
-                                            .flex_1()
-                                            .w_full()
-                                            .py(tk.px(LIST_PAD_Y)),
-                                        )
-                                        .child(crate::ui::scrollbar::vertical(
-                                            "content-search-vbar",
-                                            &self.list,
-                                            &tk,
-                                        )),
-                                )
-                            })
-                            .children(empty_text.map(|text| {
+                        }),
+                )
+                .child(
+                    // `.results-container`: 200..500px.
+                    div()
+                        .id("content-search-results")
+                        .test_support()
+                        .flex()
+                        .flex_col()
+                        // `flex: 1` in the 80vh dialog: a short window
+                        // shrinks it, down to the 200px minimum.
+                        .min_h(tk.px(200.))
+                        .h(tk.px(results_height(&self.rows, self.loading)))
+                        .overflow_hidden()
+                        .when(self.loading, |d| {
+                            let text = shaping::progress(
+                                self.results.files_searched,
+                                self.results.total_matches,
+                            );
+                            d.child(
                                 div()
-                                    .id("content-search-empty")
+                                    .id("content-search-status")
                                     .test_support()
-                                    .w_full()
-                                    .p(tk.px(32.))
                                     .flex()
-                                    .justify_center()
-                                    .text_size(tk.text_px(14.))
-                                    .text_color(if has_query {
-                                        tk.c(|t| t.text_secondary)
-                                    } else {
-                                        tk.c(|t| t.text_tertiary)
-                                    })
-                                    .child(text.clone().test_text(text))
-                            })),
-                    )
-                    .child(
-                        // `.footer`: stats left, key hints right.
-                        div()
-                            .flex()
-                            .justify_between()
-                            .items_center()
-                            .px(tk.px(16.))
-                            .py(tk.px(10.))
-                            .bg(card2)
-                            // GPUI does not clip to the card's corners.
-                            .rounded_b(tk.px(crate::ui::modal::RADIUS_LG - 1.))
-                            .border_t_1()
-                            .border_color(divider)
-                            .child(
-                                div()
-                                    .text_size(tk.text_px(12.))
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(tk.px(12.))
+                                    .px(tk.px(16.))
+                                    .py(tk.px(12.))
+                                    .bg(card2)
+                                    .border_b_1()
+                                    .border_color(divider)
+                                    .text_size(tk.text_px(13.))
                                     .text_color(tk.c(|t| t.text_secondary))
-                                    .children(self.stats().map(|s| s.clone().test_text(s))),
+                                    .child(crate::ui::spinner::spinner(
+                                        "search-spinner",
+                                        crate::ui::spinner::Size::Search,
+                                        &tk,
+                                    ))
+                                    .child(text.clone().test_text(text)),
                             )
-                            .child(
+                        })
+                        .when(!self.rows.is_empty(), |d| {
+                            d.child(
                                 div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
                                     .flex()
-                                    .gap(tk.px(16.))
-                                    .child(hint(&["\u{2191}", "\u{2193}"], "Navigate"))
-                                    .child(hint(&["Enter"], "Open"))
-                                    .child(hint(&["Esc"], "Close")),
-                            ),
-                    ),
-            )
+                                    .flex_col()
+                                    .child(
+                                        list(
+                                            self.list.clone(),
+                                            cx.processor(move |this, ix: usize, _, cx| {
+                                                this.render_row(ix, &row_tk, cx)
+                                            }),
+                                        )
+                                        .flex_1()
+                                        .w_full()
+                                        .py(tk.px(LIST_PAD_Y)),
+                                    )
+                                    .child(crate::ui::scrollbar::vertical(
+                                        "content-search-vbar",
+                                        &self.list,
+                                        &tk,
+                                    )),
+                            )
+                        })
+                        .children(empty_text.map(|text| {
+                            div()
+                                .id("content-search-empty")
+                                .test_support()
+                                .w_full()
+                                .p(tk.px(32.))
+                                .flex()
+                                .justify_center()
+                                .text_size(tk.text_px(14.))
+                                .text_color(if has_query {
+                                    tk.c(|t| t.text_secondary)
+                                } else {
+                                    tk.c(|t| t.text_tertiary)
+                                })
+                                .child(text.clone().test_text(text))
+                        })),
+                )
+                .child(
+                    // `.footer`: stats left, key hints right.
+                    div()
+                        .flex()
+                        .justify_between()
+                        .items_center()
+                        .px(tk.px(16.))
+                        .py(tk.px(10.))
+                        .bg(card2)
+                        // GPUI does not clip to the card's corners.
+                        .rounded_b(tk.px(crate::ui::modal::RADIUS_LG - 1.))
+                        .border_t_1()
+                        .border_color(divider)
+                        .child(
+                            div()
+                                .text_size(tk.text_px(12.))
+                                .text_color(tk.c(|t| t.text_secondary))
+                                .children(self.stats().map(|s| s.clone().test_text(s))),
+                        )
+                        .child(footer_hints(
+                            &[
+                                (&["\u{2191}", "\u{2193}"], "Navigate"),
+                                (&["Enter"], "Open"),
+                                (&["Esc"], "Close"),
+                            ],
+                            &tk,
+                        )),
+                ),
+        )
     }
 }

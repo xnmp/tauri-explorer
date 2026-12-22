@@ -148,47 +148,40 @@ impl WorkspaceView {
         Some(
             deferred(
                 anchored().position(point(px(left), top)).child(
-                    div()
-                        .id("history-menu")
-                        .test_support()
-                        .track_focus(&menu.focus)
-                        .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
-                            if e.keystroke.key == "escape" {
-                                this.close_history_menu(w, cx);
-                                cx.stop_propagation();
-                            }
-                        }))
-                        .on_mouse_down_out(crate::ui::modal::outside_press(
-                            cx.listener(|this, _, w, cx| this.close_history_menu(w, cx)),
-                        ))
-                        .occlude()
-                        .flex()
-                        .flex_col()
-                        .min_w(tk.px(MENU_MIN_WIDTH))
-                        .max_w(tk.px(420.))
-                        .max_h(tk.px(360.))
-                        .overflow_y_scroll()
-                        .p(tk.px(4.))
-                        .rounded(tk.px(12.))
-                        .bg(tk.c(|t| t.background))
-                        .border_1()
-                        .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
-                        .shadow(crate::ui::menus::flyout_shadow(tk))
-                        .font_family(crate::ui::theme::ui_font_family(cx))
-                        // `.history-label`: 10px semibold tertiary capitals.
-                        .child(
-                            div()
-                                .px(tk.px(10.))
-                                .pt(tk.px(6.))
-                                .pb(tk.px(4.))
-                                .text_size(tk.text_px(10.))
-                                // `.history-label { letter-spacing: 0.06em }`.
-                                .letter_spacing(tk.tracking(0.06, 10.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(tk.c(|t| t.text_tertiary))
-                                .child("HISTORY".test_text("HISTORY")),
-                        )
-                        .children(rows),
+                    crate::ui::menus::menu_card(
+                        "history-menu",
+                        crate::ui::menus::MenuStyle::Caret,
+                        tk,
+                        cx,
+                    )
+                    .track_focus(&menu.focus)
+                    .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                        if e.keystroke.key == "escape" {
+                            this.close_history_menu(w, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .on_mouse_down_out(crate::ui::modal::outside_press(
+                        cx.listener(|this, _, w, cx| this.close_history_menu(w, cx)),
+                    ))
+                    .min_w(tk.px(MENU_MIN_WIDTH))
+                    .max_w(tk.px(420.))
+                    .max_h(tk.px(360.))
+                    .overflow_y_scroll()
+                    // `.history-label`: 10px semibold tertiary capitals.
+                    .child(
+                        div()
+                            .px(tk.px(10.))
+                            .pt(tk.px(6.))
+                            .pb(tk.px(4.))
+                            .text_size(tk.text_px(10.))
+                            // `.history-label { letter-spacing: 0.06em }`.
+                            .letter_spacing(tk.tracking(0.06, 10.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tk.c(|t| t.text_tertiary))
+                            .child("HISTORY".test_text("HISTORY")),
+                    )
+                    .children(rows),
                 ),
             )
             .with_priority(2)

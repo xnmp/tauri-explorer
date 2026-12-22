@@ -181,11 +181,11 @@ pub fn resolve_column_flow_move(
             (NavKey::Home, _) => Some(0),
             (NavKey::End, _) => Some(count - 1),
             (_, None) => Some(0),
-            (NavKey::Up, Some(c)) => (c % rows != 0).then_some(c - 1),
-            (NavKey::Down, Some(c)) => (c % rows != rows - 1 && c + 1 < count).then_some(c + 1),
+            (NavKey::Up, Some(c)) => (c % rows != 0).then(|| c - 1),
+            (NavKey::Down, Some(c)) => (c % rows != rows - 1 && c + 1 < count).then(|| c + 1),
             (NavKey::Left, Some(c)) => c.checked_sub(rows),
             (NavKey::Right, Some(c)) => {
-                (c / rows != (count - 1) / rows).then_some((c + rows).min(count - 1))
+                (c / rows != (count - 1) / rows).then(|| (c + rows).min(count - 1))
             }
             (NavKey::PageUp, Some(c)) => Some(c.saturating_sub(rows * page_columns.max(1))),
             (NavKey::PageDown, Some(c)) => Some((c + rows * page_columns.max(1)).min(count - 1)),

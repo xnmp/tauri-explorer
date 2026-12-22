@@ -4122,7 +4122,7 @@ fn inline_commit_panel_follows_the_webview_css(cx: &mut TestAppContext) {
         "the grip sits in the box's corner: {grip:?} in {message:?}"
     );
     drag_y(cx, &fx, "graph-commit-grip", 40.);
-    assert!((g.read_with(cx, |g, _| g.commit_box_height()) - 88.).abs() < 1.);
+    assert!((g.read_with(cx, |g, cx| g.commit_box_height(cx)) - 88.).abs() < 1.);
     let grown = bounds_of(cx, &fx, "graph-commit-message");
     assert!((grown.size.height - px(88.)).abs() < px(1.), "{grown:?}");
     let a_after = bounds_of(cx, &fx, "graph-file-a.txt");
@@ -4132,7 +4132,7 @@ fn inline_commit_panel_follows_the_webview_css(cx: &mut TestAppContext) {
     // above the 44px `min-height`; WebView2's Chromium stops at that.
     drag_y(cx, &fx, "graph-commit-grip", -300.);
     assert_eq!(
-        g.read_with(cx, |g, _| g.commit_box_height()),
+        g.read_with(cx, |g, cx| g.commit_box_height(cx)),
         if cfg!(windows) { 44. } else { 48. },
         "clamped"
     );

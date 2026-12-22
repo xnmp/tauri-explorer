@@ -93,7 +93,7 @@ pub struct Metrics {
 pub const LINE: f32 = 1.21;
 
 /// Unified native GPUI button metrics.
-pub fn metrics(_family: Family) -> Metrics {
+pub fn metrics(family: Family) -> Metrics {
     Metrics {
         py: 6.,
         px: 14.,
@@ -102,7 +102,7 @@ pub fn metrics(_family: Family) -> Metrics {
         weight: FontWeight::MEDIUM,
         min_w: 0.,
         gap: 6.,
-        ring_offset: 1.,
+        ring_offset: if family == Family::GoUp { -2. } else { 1. },
     }
 }
 

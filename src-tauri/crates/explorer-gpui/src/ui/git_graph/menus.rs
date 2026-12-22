@@ -231,11 +231,28 @@ impl GitGraphView {
             (px(x), px(y))
         };
 
-        let bg = tk.c(|t| t.card.over(t.background));
         let border = tk.c(|t| t.divider);
         let hover = tk.c(|t| t.accent).opacity(0.16);
-        let text_primary = tk.c(|t| t.text_primary);
         let accent = tk.c(|t| t.accent);
+        let popup_box = |id: &'static str, x: Pixels, y: Pixels, cx: &App| {
+            crate::ui::menus::menu_card(id, crate::ui::menus::MenuStyle::Section, tk, cx)
+                .absolute()
+                .left(x)
+                .top(y)
+                .min_w(tk.px(232.))
+                .rounded(tk.px(8.))
+                .text_size(tk.text_px(14.))
+                .line_height(relative(crate::ui::button::LINE))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        };
+        let sep = |id: Option<usize>| {
+            let d = div().h(px(1.)).mx(tk.px(6.)).my(tk.px(4.)).bg(border);
+            match id {
+                Some(i) => d.id(i).test_support().into_any_element(),
+                None => d.into_any_element(),
+            }
+        };
 
         let content: AnyElement = match menu {
             OverlayMenu::ColumnMenu { pos } => {
@@ -273,156 +290,102 @@ impl GitGraphView {
                                 .flex()
                                 .flex_col()
                                 .child(label.test_text(label))
-                                .children(
-                                    // `.gravatar-option small`: the caption's own
-                                    // box wraps at 290px under the label (PIX-3(j)).
-                                    caption.map(|note| {
-                                        div()
-                                            .id("graph-gravatar-note")
-                                            .test_support()
-                                            .max_w(tk.px(290.))
-                                            .mt(tk.px(2.))
-                                            .text_size(tk.text_px(11.)) // --font-size-caption
-                                            .line_height(relative(1.3))
-                                            .text_color(tk.c(|t| t.text_tertiary))
-                                            .child(note.test_text(note))
-                                    }),
-                                ),
+                                .children(caption.map(|note| {
+                                    div()
+                                        .id("graph-gravatar-note")
+                                        .test_support()
+                                        .max_w(tk.px(290.))
+                                        .mt(tk.px(2.))
+                                        .text_size(tk.text_px(11.))
+                                        .line_height(relative(1.3))
+                                        .text_color(tk.c(|t| t.text_tertiary))
+                                        .child(note.test_text(note))
+                                })),
                         )
                         .into_any_element()
                 };
-                let toggle_row = |id, label, checked, on_toggle| {
-                    caption_row(id, label, None, checked, on_toggle)
-                };
-                let sep = || div().h(px(1.)).mx(tk.px(6.)).my(tk.px(4.)).bg(border);
-                div()
-                    .id("graph-column-menu")
-                    .test_support()
-                    .absolute()
-                    .left(x)
-                    .top(y)
-                    .min_w(tk.px(232.))
-                    .p(tk.px(4.))
-                    .rounded(tk.px(8.))
-                    .bg(bg)
-                    .border_1()
-                    .border_color(border)
-                    .shadow_lg()
-                    .flex()
-                    .flex_col()
-                    // `.commit-menu`/`.menu-item`: `--font-size-body` on a
-                    // `<button>`'s normal line (PIX-2(d)).
-                    .text_size(tk.text_px(14.))
-                    .line_height(relative(crate::ui::button::LINE))
-                    .text_color(text_primary)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                    .child(toggle_row(
-                        "graph-col-author",
-                        "Author",
-                        prefs.show_author,
-                        |p| p.show_author = !p.show_author,
-                    ))
-                    .child(toggle_row("graph-col-date", "Date", prefs.show_date, |p| {
+                let rows: [(
+                    &'static str,
+                    &'static str,
+                    Option<&'static str>,
+                    bool,
+                    fn(&mut crate::model::store::GitGraphPrefs),
+                ); 10] = [
+                    ("graph-col-author", "Author", None, prefs.show_author, |p| {
+                        p.show_author = !p.show_author
+                    }),
+                    ("graph-col-date", "Date", None, prefs.show_date, |p| {
                         p.show_date = !p.show_date
-                    }))
-                    .child(toggle_row(
-                        "graph-col-commit",
-                        "Commit",
-                        prefs.show_commit,
-                        |p| p.show_commit = !p.show_commit,
-                    ))
-                    .child(toggle_row(
-                        "graph-col-parent",
-                        "Parent",
-                        prefs.show_parent,
-                        |p| p.show_parent = !p.show_parent,
-                    ))
-                    .child(sep())
-                    .child(toggle_row(
+                    }),
+                    ("graph-col-commit", "Commit", None, prefs.show_commit, |p| {
+                        p.show_commit = !p.show_commit
+                    }),
+                    ("graph-col-parent", "Parent", None, prefs.show_parent, |p| {
+                        p.show_parent = !p.show_parent
+                    }),
+                    (
                         "graph-toggle-avatars",
                         "Avatars",
+                        None,
                         prefs.show_avatars,
                         |p| p.show_avatars = !p.show_avatars,
-                    ))
-                    // `.gravatar-option`: the consent row explains what
-                    // it sends.
-                    .child(caption_row(
+                    ),
+                    (
                         "graph-toggle-gravatar",
                         "Use Gravatar",
                         Some(crate::domain::git_avatar::GRAVATAR_NOTE),
                         prefs.gravatar_enabled,
                         |p| p.gravatar_enabled = !p.gravatar_enabled,
-                    ))
-                    .child(sep())
-                    .child(toggle_row(
+                    ),
+                    (
                         "graph-toggle-detail-meta",
                         "Details metadata",
+                        None,
                         prefs.show_detail_meta,
                         |p| p.show_detail_meta = !p.show_detail_meta,
-                    ))
-                    .child(toggle_row(
+                    ),
+                    (
                         "graph-toggle-mute-merges",
                         "Mute merge commits",
+                        None,
                         prefs.mute_merges,
                         |p| p.mute_merges = !p.mute_merges,
-                    ))
-                    .child(toggle_row(
+                    ),
+                    (
                         "graph-toggle-mute-base-update-merges",
                         "Mute base-update merges",
+                        None,
                         prefs.mute_base_update_merges,
                         |p| p.mute_base_update_merges = !p.mute_base_update_merges,
-                    ))
-                    .child(toggle_row(
+                    ),
+                    (
                         "graph-toggle-branch-tracing",
                         "Trace branches",
+                        None,
                         prefs.branch_tracing,
                         |p| p.branch_tracing = !p.branch_tracing,
-                    ))
-                    .into_any_element()
+                    ),
+                ];
+                let mut el = popup_box("graph-column-menu", x, y, cx);
+                for (i, (id, label, note, checked, toggle)) in rows.into_iter().enumerate() {
+                    if i == 4 || i == 6 {
+                        el = el.child(sep(None));
+                    }
+                    el = el.child(caption_row(id, label, note, checked, toggle));
+                }
+                el.into_any_element()
             }
             OverlayMenu::References {
                 commit, chips, pos, ..
             } => {
                 let (x, y) = clamp_pos(*pos, 260.0, 260.0);
-                let mut rows: Vec<AnyElement> = Vec::new();
-                let mut idx: usize = 0;
+                let mut entries: Vec<(String, String, MenuScope)> = Vec::new();
                 if let Some(stash) = &commit.stash {
-                    let label = format!("Stash: {stash}");
-                    let c = commit.clone();
-                    let ch = chips.clone();
-                    let p = *pos;
-                    rows.push(
-                        div()
-                            .id(idx)
-                            .test_support()
-                            .px(tk.px(10.))
-                            .py(tk.px(5.))
-                            .rounded(tk.px(5.))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.open_commit_menu(
-                                    c.clone(),
-                                    ch.clone(),
-                                    MenuScope::Row,
-                                    p,
-                                    true,
-                                    window,
-                                    cx,
-                                );
-                            }))
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!(
-                                        "graph-refs-item-stash-{stash}"
-                                    )))
-                                    .test_support()
-                                    .child(label.clone().test_text(label)),
-                            )
-                            .into_any_element(),
-                    );
-                    idx += 1;
+                    entries.push((
+                        format!("graph-refs-item-stash-{stash}"),
+                        format!("Stash: {stash}"),
+                        MenuScope::Row,
+                    ));
                 }
                 for head in &chips.heads {
                     let remotes = if head.remotes.is_empty() {
@@ -437,90 +400,33 @@ impl GitGraphView {
                                 .join(", ")
                         )
                     };
-                    let label = format!("Branch: {}{remotes}", head.name);
-                    let c = commit.clone();
-                    let ch = chips.clone();
-                    let branch_name = head.name.clone();
-                    let p = *pos;
-                    rows.push(
-                        div()
-                            .id(idx)
-                            .test_support()
-                            .px(tk.px(10.))
-                            .py(tk.px(5.))
-                            .rounded(tk.px(5.))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.open_commit_menu(
-                                    c.clone(),
-                                    ch.clone(),
-                                    MenuScope::Branch(branch_name.clone()),
-                                    p,
-                                    true,
-                                    window,
-                                    cx,
-                                );
-                            }))
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!(
-                                        "graph-refs-item-branch-{}",
-                                        head.name
-                                    )))
-                                    .test_support()
-                                    .child(label.clone().test_text(label)),
-                            )
-                            .into_any_element(),
-                    );
-                    idx += 1;
+                    entries.push((
+                        format!("graph-refs-item-branch-{}", head.name),
+                        format!("Branch: {}{remotes}", head.name),
+                        MenuScope::Branch(head.name.clone()),
+                    ));
                 }
                 for remote in &chips.remotes {
-                    let label = format!("Remote: {}", remote.name);
-                    let c = commit.clone();
-                    let ch = chips.clone();
-                    let rem = remote.clone();
-                    let p = *pos;
-                    rows.push(
-                        div()
-                            .id(idx)
-                            .test_support()
-                            .px(tk.px(10.))
-                            .py(tk.px(5.))
-                            .rounded(tk.px(5.))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.open_commit_menu(
-                                    c.clone(),
-                                    ch.clone(),
-                                    MenuScope::Remote(rem.clone()),
-                                    p,
-                                    true,
-                                    window,
-                                    cx,
-                                );
-                            }))
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!(
-                                        "graph-refs-item-remote-{}",
-                                        remote.name
-                                    )))
-                                    .test_support()
-                                    .child(label.clone().test_text(label)),
-                            )
-                            .into_any_element(),
-                    );
-                    idx += 1;
+                    entries.push((
+                        format!("graph-refs-item-remote-{}", remote.name),
+                        format!("Remote: {}", remote.name),
+                        MenuScope::Remote(remote.clone()),
+                    ));
                 }
                 for tag in &chips.tags {
-                    let label = format!("Tag: {tag}");
-                    let c = commit.clone();
-                    let ch = chips.clone();
-                    let tag_name = tag.clone();
-                    let p = *pos;
-                    rows.push(
+                    entries.push((
+                        format!("graph-refs-item-tag-{tag}"),
+                        format!("Tag: {tag}"),
+                        MenuScope::Tag(tag.clone()),
+                    ));
+                }
+                let rows = entries
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, (item_id, label, scope))| {
+                        let c = commit.clone();
+                        let ch = chips.clone();
+                        let p = *pos;
                         div()
                             .id(idx)
                             .test_support()
@@ -533,7 +439,7 @@ impl GitGraphView {
                                 this.open_commit_menu(
                                     c.clone(),
                                     ch.clone(),
-                                    MenuScope::Tag(tag_name.clone()),
+                                    scope.clone(),
                                     p,
                                     true,
                                     window,
@@ -542,39 +448,15 @@ impl GitGraphView {
                             }))
                             .child(
                                 div()
-                                    .id(SharedString::from(format!("graph-refs-item-tag-{tag}")))
+                                    .id(SharedString::from(item_id))
                                     .test_support()
                                     .child(label.clone().test_text(label)),
                             )
-                            .into_any_element(),
-                    );
-                    idx += 1;
-                }
-                div()
-                    .id("popup-menu")
-                    .test_support()
-                    .absolute()
-                    .left(x)
-                    .top(y)
-                    .min_w(tk.px(232.))
+                    });
+                popup_box("popup-menu", x, y, cx)
                     .max_w(px(max_w.min(420.0)))
                     .max_h(tk.px(360.))
                     .overflow_y_scroll()
-                    .p(tk.px(4.))
-                    .rounded(tk.px(8.))
-                    .bg(bg)
-                    .border_1()
-                    .border_color(border)
-                    .shadow_lg()
-                    .flex()
-                    .flex_col()
-                    // `.commit-menu`/`.menu-item`: `--font-size-body` on a
-                    // `<button>`'s normal line (PIX-2(d)).
-                    .text_size(tk.text_px(14.))
-                    .line_height(relative(crate::ui::button::LINE))
-                    .text_color(text_primary)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     .children(rows)
                     .into_any_element()
             }
@@ -592,18 +474,21 @@ impl GitGraphView {
                 let items = build_commit_menu_items(commit, chips, scope, create_pr);
                 let est_h = (items.len() as f32 * 24.0 + 16.0).min(420.0);
                 let (x, y) = clamp_pos(*pos, 260.0, est_h);
-                let rows: Vec<AnyElement> = items
+                let label_el = |id: Option<String>, label: String| {
+                    let inner = div().child(label.clone().test_text(label));
+                    match id {
+                        Some(named) => inner
+                            .id(SharedString::from(named))
+                            .test_support()
+                            .into_any_element(),
+                        None => inner.into_any_element(),
+                    }
+                };
+                let rows = items
                     .into_iter()
                     .enumerate()
                     .map(|(idx, entry)| match entry {
-                        BuiltItem::Separator => div()
-                            .id(idx)
-                            .test_support()
-                            .h(px(1.))
-                            .mx(tk.px(6.))
-                            .my(tk.px(4.))
-                            .bg(border)
-                            .into_any_element(),
+                        BuiltItem::Separator => sep(Some(idx)),
                         BuiltItem::Disabled { id, label, reason } => div()
                             .id(idx)
                             .test_support()
@@ -614,72 +499,32 @@ impl GitGraphView {
                             .gap(tk.px(8.))
                             .whitespace_nowrap()
                             .opacity(0.5)
-                            .child({
-                                let inner = div().child(label.clone().test_text(label));
-                                match id {
-                                    Some(named) => inner
-                                        .id(SharedString::from(named))
-                                        .test_support()
-                                        .into_any_element(),
-                                    None => inner.into_any_element(),
-                                }
-                            })
+                            .child(label_el(id, label))
                             .child(
                                 div()
                                     .text_size(tk.text_px(11.))
                                     .child(reason.clone().test_text(reason)),
                             )
                             .into_any_element(),
-                        BuiltItem::Action { id, label, cmd } => {
-                            let base = div()
-                                .id(idx)
-                                .test_support()
-                                .px(tk.px(10.))
-                                .py(tk.px(5.))
-                                .rounded(tk.px(5.))
-                                .whitespace_nowrap()
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(hover))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| {
-                                    this.overlay_menu = None;
-                                    this.on_menu(&cmd, w, cx);
-                                }));
-                            let inner = div().child(label.clone().test_text(label));
-                            let inner = match id {
-                                Some(named) => inner
-                                    .id(SharedString::from(named))
-                                    .test_support()
-                                    .into_any_element(),
-                                None => inner.into_any_element(),
-                            };
-                            base.child(inner).into_any_element()
-                        }
-                    })
-                    .collect();
-                div()
-                    .id("popup-menu")
-                    .test_support()
-                    .absolute()
-                    .left(x)
-                    .top(y)
-                    .min_w(tk.px(232.))
+                        BuiltItem::Action { id, label, cmd } => div()
+                            .id(idx)
+                            .test_support()
+                            .px(tk.px(10.))
+                            .py(tk.px(5.))
+                            .rounded(tk.px(5.))
+                            .whitespace_nowrap()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| {
+                                this.overlay_menu = None;
+                                this.on_menu(&cmd, w, cx);
+                            }))
+                            .child(label_el(id, label))
+                            .into_any_element(),
+                    });
+                popup_box("popup-menu", x, y, cx)
                     .max_h(tk.px(420.))
                     .overflow_y_scroll()
-                    .p(tk.px(4.))
-                    .rounded(tk.px(8.))
-                    .bg(bg)
-                    .border_1()
-                    .border_color(border)
-                    .shadow_lg()
-                    .flex()
-                    .flex_col()
-                    // `.commit-menu`/`.menu-item`: `--font-size-body` on a
-                    // `<button>`'s normal line (PIX-2(d)).
-                    .text_size(tk.text_px(14.))
-                    .line_height(relative(crate::ui::button::LINE))
-                    .text_color(text_primary)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     .children(rows)
                     .into_any_element()
             }

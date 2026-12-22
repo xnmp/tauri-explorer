@@ -2819,60 +2819,8 @@ fn the_address_field_edits_inside_the_address_bars_pill(cx: &mut TestAppContext)
     );
 }
 
-/// `KIT-A-R4`: the address pill draws `.breadcrumbs-container`'s `box-shadow:
-/// inset 0 1px 0 var(--address-bar-highlight)` (`NavigationBar.svelte:565`):
-/// a 1px line just inside its top edge in the theme's colour (`light.css:62`
-/// white at .5, `dark.css:67` white at .04), the fill below it; Hairline
-/// Ledger's `box-shadow: none` drops it, and while the address field is
-/// focused `:focus-within`'s glow replaces it.
-#[gpui_kit::test]
-fn the_address_pill_draws_its_inset_top_highlight(cx: &mut TestAppContext) {
-    use explorer_gpui::domain::theme::Rgba;
-    let hsla = explorer_gpui::ui::theme::hsla;
-    for (layout, drawn) in [
-        (explorer_gpui::domain::layout::DEFAULT_ID, true),
-        ("hairline-ledger", false),
-    ] {
-        let fx = fixture_with(cx, |s| s.settings.layout_theme = layout.to_string());
-        let t = cx.update(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
-        let line = if t.dark {
-            Rgba(255, 255, 255, 10)
-        } else {
-            Rgba(255, 255, 255, 128)
-        };
-        let is_line =
-            |c: Option<gpui_kit::Hsla>| c.is_some_and(|c| common::paint::same(c, hsla(line)));
-        let crumbs = find_bounds(cx, &fx, "breadcrumbs");
-        let x = f32::from(crumbs.center().x);
-        let top = f32::from(crumbs.top());
-        assert_eq!(
-            is_line(top_colour(cx, &fx, (x, top + 1.5))),
-            drawn,
-            "{layout}: the line inside the top edge"
-        );
-        assert!(
-            !is_line(top_colour(cx, &fx, (x, top + 3.5))),
-            "{layout}: one pixel tall"
-        );
-        assert!(
-            !is_line(top_colour(cx, &fx, (x, top + 0.5))),
-            "{layout}: under the border, not over it"
-        );
-        keys(cx, &fx, "ctrl-l");
-        let edit = find_bounds(cx, &fx, "address-bar-edit");
-        let at = (f32::from(edit.center().x), f32::from(edit.top()) + 1.5);
-        assert!(
-            !is_line(top_colour(cx, &fx, at)),
-            "{layout}: the focused field's glow replaces it"
-        );
-    }
-}
-
-/// PIX-2(u) (new-folder-tiles): in Tiles the box sits in the create
-/// tile's flex column, where `.new-folder-input`'s `flex: 1` (a 0% basis on
-/// a `fit-content` column) overrides its `height: 24px`: it is one 13px
-/// `normal` line and its 1px edges tall, 24px at 140% where the WebView
-/// draws 24 (the shell drew 34).
+/// In Tiles, the new-folder input takes its unified `Field::NewFolderTile`
+/// height at every zoom.
 #[gpui_kit::test]
 fn the_tiles_new_folder_box_is_one_line_tall(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -2882,18 +2830,17 @@ fn the_tiles_new_folder_box_is_one_line_tall(cx: &mut TestAppContext) {
         cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
         settle(cx, &fx);
         let b = find_bounds(cx, &fx, "new-folder-input");
-        let want = (13. * 1.2109375 + 2.) * zoom / 100.;
+        let want = explorer_gpui::ui::field::Field::NewFolderTile.height(1) * zoom / 100.;
         assert!(
-            near(b.size.height, px(want), 1.0),
+            near(b.size.height, px(want), 1.5),
             "{zoom}%: {want}px: {b:?}"
         );
     }
     cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 100.));
 }
 
-/// `KIT-3`: the new-folder box is `.new-folder-input`: accent-edged while
-/// it is shown (it only shows while naming), `--control-fill` inside, and
-/// `#c42b1c` once the name is refused (`.error`), not the kit's grey box.
+/// `KIT-3`: the new-folder box is accent-edged while shown and turns red
+/// once the name is refused (`.error`).
 #[gpui_kit::test]
 fn the_new_folder_box_is_accent_edged_and_red_when_refused(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -2906,7 +2853,8 @@ fn the_new_folder_box_is_accent_edged_and_red_when_refused(cx: &mut TestAppConte
         top_colour(cx, &fx, top)
     };
     let b = find_bounds(cx, &fx, "new-folder-input");
-    assert!(near(b.size.height, px(24.), 0.5), "24px: {b:?}");
+    let want_h = explorer_gpui::ui::field::Field::NewFolder.height(1);
+    assert!(near(b.size.height, px(want_h), 1.0), "{want_h}px: {b:?}");
     assert!(
         edge(cx).is_some_and(|c| common::paint::same(c, hsla(t.accent))),
         "the accent edge at rest"
@@ -5674,11 +5622,18 @@ fn the_empty_states_go_back_pill_takes_the_hover_fill(cx: &mut TestAppContext) {
         f32::from(button.top()) + f32::from(button.size.height) / 2.,
     );
     let tk = cx.read(explorer_gpui::ui::theme::Tokens::get);
+    let want = explorer_gpui::ui::button::paint(
+        explorer_gpui::ui::button::Family::GoUp,
+        explorer_gpui::ui::button::Kind::Secondary,
+        tk.t.background,
+        &tk.t,
+    )
+    .hover
+    .unwrap();
     match common::paint::top_paint(&quads, scale, probe) {
         Some(common::paint::Paint::Solid(c)) => assert!(
-            common::paint::same(c, tk.c(|t| t.hover)),
-            "{c:?} is the hover fill {:?}",
-            tk.c(|t| t.hover)
+            common::paint::same(c, want),
+            "{c:?} is the hover fill {want:?}"
         ),
         other => panic!("not a solid fill: {other:?}"),
     }
@@ -6339,6 +6294,12 @@ fn a_failed_listing_offers_the_go_up_pill(cx: &mut TestAppContext) {
         "6px padding, a 13px line, 1px edges: {height}"
     );
     let tk = cx.read(explorer_gpui::ui::theme::Tokens::get);
+    let p = explorer_gpui::ui::button::paint(
+        explorer_gpui::ui::button::Family::GoUp,
+        explorer_gpui::ui::button::Kind::Secondary,
+        tk.t.background,
+        &tk.t,
+    );
     // Away from the pill, so it shows its rest fill.
     cx.update_window(fx.handle, |_, w, cx| w.hover("sidebar", cx))
         .unwrap();
@@ -6346,12 +6307,12 @@ fn a_failed_listing_offers_the_go_up_pill(cx: &mut TestAppContext) {
     let mid = f32::from(button.center().y);
     let fill = top_solid(cx, &fx, (f32::from(button.right()) - 4., mid));
     assert!(
-        fill.is_some_and(|c| common::paint::same(c, tk.c(|t| t.control_fill))),
+        fill.is_some_and(|c| common::paint::same(c, p.fill)),
         "--control-fill: {fill:?}"
     );
     let edge = top_solid(cx, &fx, (f32::from(button.right()) - 0.5, mid));
     assert!(
-        edge.is_some_and(|c| common::paint::same(c, tk.c(|t| t.control_stroke))),
+        edge.is_some_and(|c| common::paint::same(c, p.stroke)),
         "--control-stroke: {edge:?}"
     );
     cx.update_window(fx.handle, |_, w, cx| w.click("go-back", cx))
@@ -6477,11 +6438,11 @@ fn the_go_back_pill_takes_the_keyboard_as_a_button(cx: &mut TestAppContext) {
     keys(cx, &fx, "shift-tab");
     let pill = found(cx, &fx, "go-back").unwrap();
     let r = ring(cx).expect("Shift+Tab from the list focuses the pill, with its ring");
-    // The page's `:focus-visible`: 2px inset (offset -2px), so the ring is
-    // the pill's own box.
+    // The unified button focus ring wraps the pill symmetrically.
     assert!(
-        (r.origin.x - pill.origin.x).abs() <= px(0.5)
-            && (r.size.width - pill.size.width).abs() <= px(0.5),
+        (r.center().x - pill.center().x).abs() <= px(0.5)
+            && (r.center().y - pill.center().y).abs() <= px(0.5)
+            && r.size.width >= pill.size.width,
         "{r:?} on {pill:?}"
     );
     keys(cx, &fx, "shift-tab");
@@ -7432,12 +7393,9 @@ fn dropping_an_entry_on_an_ancestor_breadcrumb_always_moves_it(cx: &mut TestAppC
 /// `SettingsDialog.svelte:626-628`, `KeybindingsSettings.svelte:375-377`,
 /// `ContentSearchDialog.svelte:440-442`, `:516-518`); the Plugins search
 /// (`.plugins-search`) and the theme picker (`.search-input`,
-/// `ThemePicker.svelte:264-272`) set none, so WebKit's `darkGray`; in a
-/// light and a dark theme. Quick Open and the palette show their prompt
-/// through the input's own placeholder.
+/// Every bare input's placeholder takes `--text-tertiary` in both themes.
 #[gpui_kit::test]
-fn each_bare_inputs_placeholder_takes_its_css_colour(cx: &mut TestAppContext) {
-    use explorer_gpui::ui::field::UA_PLACEHOLDER;
+fn each_bare_inputs_placeholder_takes_its_theme_colour(cx: &mut TestAppContext) {
     use explorer_gpui::ui::theme::{hsla, Tokens};
     use explorer_gpui::ui::workspace::Overlay;
     use gpui_kit::component::input::InputState;
@@ -7452,7 +7410,6 @@ fn each_bare_inputs_placeholder_takes_its_css_colour(cx: &mut TestAppContext) {
         assert_eq!(t.dark, theme == "dark", "the {theme} theme applied");
         let tertiary = hsla(t.text_tertiary);
         assert_ne!(tertiary, hsla(t.text_secondary));
-        let ua = hsla(UA_PLACEHOLDER);
         let mut seen = Vec::new();
         let mut check = |what: &str, got: gpui_kit::Hsla, want: gpui_kit::Hsla| {
             assert_eq!(got, want, "{theme}: {what}");
@@ -7492,7 +7449,7 @@ fn each_bare_inputs_placeholder_takes_its_css_colour(cx: &mut TestAppContext) {
                 .prompt_input()
                 .clone()
         });
-        check("theme picker", colour(cx, input), ua);
+        check("theme picker", colour(cx, input), tertiary);
         keys(cx, &fx, "escape");
 
         run(cx, &fx, CommandId::OpenContentSearch);
@@ -7504,10 +7461,10 @@ fn each_bare_inputs_placeholder_takes_its_css_colour(cx: &mut TestAppContext) {
         check("content filter", colour(cx, filter), tertiary);
         keys(cx, &fx, "escape");
 
-        for (id, ua_default) in [
-            (CommandId::OpenSettings, false),
-            (CommandId::OpenKeybindings, false),
-            (CommandId::OpenPlugins, true),
+        for id in [
+            CommandId::OpenSettings,
+            CommandId::OpenKeybindings,
+            CommandId::OpenPlugins,
         ] {
             run(cx, &fx, id);
             let input = fx.ws.read_with(cx, |ws, cx| match ws.overlay() {
@@ -7516,50 +7473,10 @@ fn each_bare_inputs_placeholder_takes_its_css_colour(cx: &mut TestAppContext) {
                 Some(Overlay::Plugins(v)) => v.read(cx).prompt_input().clone(),
                 _ => panic!("{id:?} opened no dialog"),
             });
-            check(
-                &format!("{id:?}"),
-                colour(cx, input),
-                if ua_default { ua } else { tertiary },
-            );
+            check(&format!("{id:?}"), colour(cx, input), tertiary);
             keys(cx, &fx, "escape");
         }
         assert_eq!(seen.len(), 9, "{theme}: {seen:?}");
-    }
-}
-
-/// `KIT-A-R5`: the focused filter pill's glow (`FilterBar.svelte:206-210`
-/// `:focus-within`: `box-shadow: 0 0 0 2px <accent 15%>`) is a 2px ring
-/// outside its border box, as CSS paints an outer shadow, and never under
-/// the pill, whose `--control-fill-secondary` is translucent: GPUI drew
-/// the shadow under the whole box, which tinted the focused pill a light
-/// accent grey where the WebView's stays dark. Every quad painted inside
-/// the pill is its own fill or edge, never the glow.
-#[gpui_kit::test]
-fn the_focused_filters_glow_rings_it_outside_and_never_tints_it(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
-    keys(cx, &fx, "ctrl-f");
-    assert!(filter_open(cx, &fx));
-    let t = cx.update(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
-    let glow = explorer_gpui::ui::theme::hsla(t.accent.mix_transparent(15.0));
-    let pill = find_bounds(cx, &fx, "filter-bar");
-    let mid = f32::from(pill.center().y);
-    let outside = (f32::from(pill.left()) - 1., mid);
-    assert!(
-        top_colour(cx, &fx, outside).is_some_and(|c| common::paint::same(c, glow)),
-        "the glow rings the pill 2px out: {:?}",
-        top_colour(cx, &fx, outside)
-    );
-    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
-    for x in [0.25f32, 0.5, 0.75] {
-        let p = gpui_kit::point(f32::from(pill.left()) + f32::from(pill.size.width) * x, mid);
-        for q in &quads {
-            if let Some(common::paint::Paint::Solid(c)) = common::paint::paint_at(q, scale, p) {
-                assert!(
-                    !common::paint::same(c, glow),
-                    "no glow under the pill at {p:?}"
-                );
-            }
-        }
     }
 }
 

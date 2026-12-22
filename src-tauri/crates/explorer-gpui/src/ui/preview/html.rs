@@ -28,13 +28,13 @@ use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{fit, pdf::ring, PreviewView};
-use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
+use super::{fit, PreviewView};
 use crate::domain::html_tiles::{self, Paint, Selection, Tile, Unit, TILE};
 use crate::domain::html_zoom::{self, Zoom};
 use crate::model::html_raster::{HtmlJob, Link, Request};
 use crate::model::svg_worker::Outcome;
 use crate::ui::app_state::AppState;
+use crate::ui::keyed;
 use crate::ui::theme::Tokens;
 
 /// The page's default text size and body margin (a browser's).
@@ -63,8 +63,6 @@ pub struct HtmlState {
     pane: Rc<Cell<f32>>,
     /// The bar's buttons' Tab stops, in [`CONTROLS`] order.
     controls: Vec<FocusHandle>,
-    /// The buttons' Enter and Space, by [`CONTROLS`] index.
-    keys: ButtonKeys<usize>,
     /// The viewport's height (design pixels) as last laid out.
     pane_height: Rc<Cell<f32>>,
     /// The page the helper draws.
@@ -590,12 +588,6 @@ impl PreviewView {
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect();
         }
-        // A bar button that lost focus drops its armed Space.
-        let controls = &self.html.controls;
-        self.html.keys =
-            crate::ui::button_focus(std::mem::take(&mut self.html.keys), window, |&i| {
-                controls.get(i).is_some_and(|h| h.is_focused(window))
-            });
         let zoom = self.html.zoom;
         let pane = self.html.pane.get();
         let unit = tk.scale;
@@ -1182,15 +1174,13 @@ impl PreviewView {
         zoom: Zoom,
         pane: f32,
         tk: &Tokens,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let out = html_zoom::step(zoom, pane, -1);
         let into = html_zoom::step(zoom, pane, 1);
-        let button = |control: HtmlControl, cx: &mut Context<Self>| {
+        let mut button = |control: HtmlControl, cx: &mut Context<Self>| {
             let i = CONTROLS.iter().position(|c| *c == control).unwrap_or(0);
-            let handle = self.html.controls.get(i).cloned();
-            let focused = handle.as_ref().is_some_and(|h| h.is_focused(window));
             let (id, label, glyph, enabled, pressed): (&str, &str, &str, bool, bool) = match control
             {
                 HtmlControl::ZoomOut => (
@@ -1226,7 +1216,7 @@ impl PreviewView {
             };
             let text = matches!(control, HtmlControl::Fit | HtmlControl::Actual);
             // `.html-controls button`: 28px tall, at least 28px wide, 0 6px.
-            div()
+            let el = div()
                 .id(id)
                 .test_support()
                 .aria_label(label)
@@ -1250,19 +1240,18 @@ impl PreviewView {
                     d.cursor_pointer()
                         .hover(|s| s.bg(tk.c(|t| t.hover)).text_color(tk.c(|t| t.text_primary)))
                 })
-                .when_some(handle, |d, h| d.track_focus(&h))
-                // `:focus-visible`: the focus stroke over the button.
                 .relative()
-                .when(focused, |d| {
-                    d.child(ring(tk.px(2.), tk.px(4.), tk.c(|t| t.focus_stroke)))
-                })
-                .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
-                    if crate::ui::pointer_click(e) {
-                        cx.stop_propagation();
-                        this.press_html(control, window, cx);
-                    }
-                }))
-                .child(glyph.test_text(glyph.to_string()))
+                .child(glyph.test_text(glyph.to_string()));
+            let press = keyed::press(cx, move |this, window, cx| {
+                this.press_html(control, window, cx)
+            });
+            let stop = keyed::Stop {
+                id: id.into(),
+                radius: tk.px(4.),
+                keys: keyed::Keys::Button,
+                click: true,
+            };
+            keyed::control_on(el, self.html.controls.get(i), stop, press, tk, window, cx)
         };
         let label = html_zoom::label(zoom, pane);
         div()
@@ -1304,54 +1293,7 @@ impl PreviewView {
                     .child(button(HtmlControl::Actual, cx)),
             )
             .child(button(HtmlControl::Fullscreen, cx))
-            .on_key_down(cx.listener(Self::html_controls_key))
-            .on_key_up(cx.listener(Self::html_controls_key_up))
             .into_any_element()
-    }
-
-    /// A focused bar button takes Enter and Space as a `<button>` does
-    /// (`domain::button_keys`); nothing else sees them.
-    fn html_controls_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(i) = self.html.controls.iter().position(|h| h.is_focused(window)) else {
-            return;
-        };
-        let k = &e.keystroke;
-        let modified = k.modifiers.modified();
-        let (keys, outcome) =
-            std::mem::take(&mut self.html.keys).key_down(i, &k.key, modified, e.is_held);
-        self.html.keys = keys;
-        self.html_control_outcome(i, outcome, window, cx);
-    }
-
-    fn html_controls_key_up(
-        &mut self,
-        e: &KeyUpEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(i) = self.html.controls.iter().position(|h| h.is_focused(window)) else {
-            return;
-        };
-        let (keys, outcome) = std::mem::take(&mut self.html.keys).key_up(i, &e.keystroke.key);
-        self.html.keys = keys;
-        self.html_control_outcome(i, outcome, window, cx);
-    }
-
-    fn html_control_outcome(
-        &mut self,
-        i: usize,
-        outcome: KeyOutcome,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match outcome {
-            KeyOutcome::Press => {
-                cx.stop_propagation();
-                self.press_html(CONTROLS[i], window, cx);
-            }
-            KeyOutcome::Consume => cx.stop_propagation(),
-            KeyOutcome::Pass => {}
-        }
     }
 
     fn press_html(&mut self, control: HtmlControl, window: &mut Window, cx: &mut Context<Self>) {

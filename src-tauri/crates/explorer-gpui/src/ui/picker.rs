@@ -1097,6 +1097,127 @@ pub fn header_line(kind: PickerKind) -> f32 {
     }
 }
 
+/// Full-window dimmed backdrop for top-aligned picker modals (`top` from the
+/// viewport's top edge). Left-clicking outside the card invokes `on_dismiss`.
+pub(crate) fn modal_backdrop<V: 'static>(
+    id: impl Into<ElementId>,
+    top: Pixels,
+    cx: &mut Context<V>,
+    on_dismiss: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
+    div()
+        .id(id)
+        .test_support()
+        .size_full()
+        .flex()
+        .justify_center()
+        .items_start()
+        .pt(top)
+        .bg(black().opacity(0.4))
+        .occlude()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, window, cx| on_dismiss(this, window, cx)),
+        )
+}
+
+/// Top-aligned modal card: solid background, 1px surface stroke, 16px radius,
+/// elevation shadow, occlusion, and left-press propagation stop.
+pub(crate) fn modal_card(
+    id: impl Into<ElementId>,
+    width: Pixels,
+    tk: &Tokens,
+) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
+    let shadow = BoxShadow {
+        color: black().opacity(0.25),
+        offset: point(px(0.), tk.px(25.)),
+        blur_radius: tk.px(50.),
+        spread_radius: -tk.px(12.),
+        inset: false,
+    };
+    div()
+        .id(id)
+        .test_support()
+        .w(width)
+        .max_w(relative(0.9))
+        .flex()
+        .flex_col()
+        .rounded(tk.px(16.))
+        .bg(tk.c(|t| t.background))
+        .border_1()
+        .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
+        .shadow(vec![shadow])
+        .overflow_hidden()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+/// Shared `"CURRENT"` pill used in option and theme pickers.
+pub(crate) fn current_badge(id: impl Into<ElementId>, selected: bool, tk: &Tokens) -> AnyElement {
+    let (fill, ink) = if selected {
+        (white().opacity(0.2), tk.c(|t| t.text_on_accent))
+    } else {
+        (tk.c(|t| t.hover), tk.c(|t| t.text_tertiary))
+    };
+    div()
+        .id(id)
+        .test_support()
+        .flex_none()
+        .px(tk.px(6.))
+        .py(tk.px(2.))
+        .rounded(tk.px(4.))
+        .text_size(tk.text_px(10.))
+        .letter_spacing(tk.tracking(0.05, 10.))
+        .line_height(tk.px(10. * NORMAL_LINE))
+        .bg(fill)
+        .text_color(ink)
+        .child("CURRENT".test_text("current"))
+        .into_any_element()
+}
+
+/// Shared keyboard-hint row used in picker and content-search footers.
+pub(crate) fn footer_hints(hints: &[(&[&str], &'static str)], tk: &Tokens) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(tk.px(16.))
+        .children(hints.iter().map(|&(keys, label)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(tk.px(4.))
+                .text_size(tk.text_px(12.))
+                .text_color(tk.c(|t| t.text_tertiary))
+                .children(keys.iter().map(|k| kbd(k, false, tk)))
+                .child(label.test_text(label))
+        }))
+}
+
+/// Borderless single-line search input sized to CSS `normal` line height.
+pub(crate) fn bare_input(
+    input: &Entity<InputState>,
+    font_px: f32,
+    tk: &Tokens,
+) -> impl IntoElement {
+    Styled::h(
+        Input::new(input)
+            .appearance(false)
+            .cleanable(false)
+            .px(px(0.))
+            .py(px(0.))
+            .text_size(tk.text_px(font_px)),
+        tk.px(font_px * NORMAL_LINE),
+    )
+}
+
+/// Scrolls a flex-column list tracked by `scroll` to reveal `index`.
+pub(crate) fn reveal_scroll_item(scroll: &ScrollHandle, index: Option<usize>) {
+    match index {
+        Some(i) if i > 0 => scroll.scroll_to_item(i),
+        _ => scroll.set_offset(point(px(0.), px(0.))),
+    }
+}
+
 /// A `<kbd>` chip: 20px tall, 6px padding, subtle fill and control stroke,
 /// 4px radius, 11px secondary text; on a selected row a translucent white
 /// fill with on-accent text.
@@ -1348,223 +1469,171 @@ impl Render for Picker {
         let column = frac_rows::column(&rows, shown, &tk, |ix, h| {
             self.render_item(ix, h, &tk, &settings, cx)
         });
-        let shadow = BoxShadow {
-            color: black().opacity(0.25),
-            offset: point(px(0.), tk.px(25.)),
-            blur_radius: tk.px(50.),
-            spread_radius: -tk.px(12.),
-            inset: false,
-        };
-        let hint = |keys: &[&str], label: &'static str| {
-            div()
-                .flex()
-                .items_center()
-                .gap(tk.px(4.))
-                .text_size(tk.text_px(12.))
-                .text_color(tk.c(|t| t.text_tertiary))
-                .children(keys.iter().map(|k| kbd(k, false, &tk)))
-                .child(label.test_text(label))
-        };
-        div()
-            .id("picker-backdrop")
-            .test_support()
-            .size_full()
-            .flex()
-            .justify_center()
-            .items_start()
-            .pt(top)
-            .bg(black().opacity(0.4))
-            .occlude()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.dismiss(cx)),
-            )
-            .child(
-                // `.command-palette` / `.quick-open`: 600px, the solid
-                // background, a surface stroke, 16px radius.
-                div()
-                    .id("picker")
-                    .test_support()
-                    .w(tk.px(600.))
-                    .max_w(relative(0.9))
-                    .flex()
-                    .flex_col()
-                    .rounded(tk.px(16.))
-                    .bg(tk.c(|t| t.background))
-                    .border_1()
-                    .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
-                    .shadow(vec![shadow])
-                    .overflow_hidden()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    // The dialog's `onmousemove={(e) => pointer.track(..)}`.
-                    .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+        let mut hints: Vec<(&[&str], &'static str)> = vec![
+            (&["\u{2191}", "\u{2193}"], "Navigate"),
+            (&["Enter"], if commands { "Execute" } else { "Open" }),
+        ];
+        if !commands {
+            hints.push((&["Ctrl+Del"], "Downvote"));
+        }
+        hints.push((&["Esc"], "Close"));
+        if !commands {
+            hints.push((&["Alt+D"], if debug { "Debug ON" } else { "Debug" }));
+        }
+        modal_backdrop("picker-backdrop", top, cx, |this, _, cx| this.dismiss(cx)).child(
+            // `.command-palette` / `.quick-open`: 600px, the solid
+            // background, a surface stroke, 16px radius.
+            modal_card("picker", tk.px(600.), &tk)
+                // The dialog's `onmousemove={(e) => pointer.track(..)}`.
+                .on_mouse_move(
+                    cx.listener(|this, e: &MouseMoveEvent, _, cx| {
                         this.track_pointer(e.position, cx)
-                    }))
-                    .capture_key_down(cx.listener(Self::key))
-                    // Input row: the palette's ">" prompt or Quick Open's
-                    // magnifier, then a borderless 16px field.
-                    .child(
-                        div()
-                            .id("picker-input-row")
-                            .test_support()
-                            .flex()
-                            .items_center()
-                            .gap(tk.px(if commands { 8. } else { 12. }))
-                            .h(header_h)
-                            .px(tk.px(HEADER_PADDING))
-                            .border_b_1()
-                            .border_color(tk.c(|t| t.divider.over(t.background)))
-                            .child(if commands {
-                                div()
-                                    .flex_none()
-                                    .text_size(tk.text_px(18.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(tk.c(|t| t.accent))
-                                    .child(">")
-                                    .into_any_element()
-                            } else {
-                                Icon::new(IconName::Search)
-                                    .with_size(tk.px(16.))
-                                    .text_color(tk.c(|t| t.text_tertiary))
-                                    .into_any_element()
-                            })
-                            .child(
-                                div().flex_1().min_w_0().child(
-                                    // A 16px `<input>` at CSS `normal` line
-                                    // height, not gpui-component's 32px box.
-                                    // (`Input::h` sizes only multi-line
-                                    // inputs; the style refinement wins.)
-                                    Styled::h(
-                                        Input::new(&self.input)
-                                            .appearance(false)
-                                            .cleanable(false)
-                                            .px(px(0.))
-                                            .py(px(0.))
-                                            .text_size(tk.text_px(16.)),
-                                        tk.px(INPUT_LINE),
-                                    ),
-                                ),
-                            )
-                            // `.search-status`: "N scanned" and a spinner
-                            // while the recursive search runs.
-                            .children(status.map(|scanned| {
-                                div()
-                                    .id("quick-open-status")
-                                    .test_support()
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .gap(tk.px(8.))
-                                    .when(scanned > 0, |d| {
-                                        let text = format!(
-                                            "{} scanned",
-                                            crate::domain::format::grouped(scanned)
-                                        );
-                                        d.child(
-                                            div()
-                                                .text_size(tk.text_px(11.))
-                                                .text_color(tk.c(|t| t.text_tertiary))
-                                                .child(text.clone().test_text(text)),
-                                        )
-                                    })
-                                    .child(crate::ui::spinner::spinner(
-                                        "quick-open-spinner",
-                                        crate::ui::spinner::Size::Search,
-                                        &tk,
-                                    ))
-                            })),
-                    )
-                    .when(recent, |d| {
-                        d.child(
+                    }),
+                )
+                .capture_key_down(cx.listener(Self::key))
+                // Input row: the palette's ">" prompt or Quick Open's
+                // magnifier, then a borderless 16px field.
+                .child(
+                    div()
+                        .id("picker-input-row")
+                        .test_support()
+                        .flex()
+                        .items_center()
+                        .gap(tk.px(if commands { 8. } else { 12. }))
+                        .h(header_h)
+                        .px(tk.px(HEADER_PADDING))
+                        .border_b_1()
+                        .border_color(tk.c(|t| t.divider.over(t.background)))
+                        .child(if commands {
                             div()
-                                .px(tk.px(16.))
-                                .pt(tk.px(8.))
-                                .pb(tk.px(4.))
-                                .text_size(tk.text_px(11.))
-                                // `.section-label { letter-spacing: 0.05em }`.
-                                .letter_spacing(tk.tracking(0.05, 11.))
+                                .flex_none()
+                                .text_size(tk.text_px(18.))
                                 .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tk.c(|t| t.accent))
+                                .child(">")
+                                .into_any_element()
+                        } else {
+                            Icon::new(IconName::Search)
+                                .with_size(tk.px(16.))
                                 .text_color(tk.c(|t| t.text_tertiary))
-                                .child("RECENT"),
-                        )
-                    })
-                    .children(empty.map(|e| {
-                        // `.no-results { padding: 24px }` round a 14px line
-                        // on the page's 1.5: one authored height, 69px, as
-                        // the header's, so the rounded padding and line do
-                        // not add up to 2px more at 140% (PX6-N7).
-                        div()
-                            .id("picker-empty")
-                            .test_support()
-                            .w_full()
-                            .h(tk.px(2. * EMPTY_PADDING + 14. * 1.5))
-                            .px(tk.px(EMPTY_PADDING))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(tk.text_px(14.))
-                            .text_color(e.color(&tk))
-                            .child(e.text().test_text(e.text()))
-                    }))
-                    .when(count > 0, |d| {
-                        d.child(
+                                .into_any_element()
+                        })
+                        .child(
                             div()
-                                .id("picker-list")
-                                .test_support()
-                                .relative()
-                                .w_full()
-                                .h(tk.px(list_h))
-                                .child(
-                                    div()
-                                        .id("picker-scroll")
-                                        .test_support()
-                                        .size_full()
-                                        .overflow_y_scroll()
-                                        .track_scroll(&self.scroll)
-                                        .child(
-                                            div()
-                                                .w_full()
-                                                .p(tk.px(LIST_PADDING))
-                                                .pr(tk.px(LIST_PADDING + gutter))
-                                                .child(
-                                                    // Rows share one authored
-                                                    // height, so each edge lands
-                                                    // where WebKit's fractional
-                                                    // layout puts it (`PX2-N4`).
-                                                    column,
-                                                ),
-                                        ),
-                                )
-                                .child(crate::ui::scrollbar::vertical(
-                                    "picker-vbar",
-                                    &self.scroll,
-                                    &tk,
-                                )),
+                                .flex_1()
+                                .min_w_0()
+                                .child(bare_input(&self.input, 16., &tk)),
                         )
-                    })
-                    // `.footer`: key hints on the secondary card fill.
-                    .child(
+                        // `.search-status`: "N scanned" and a spinner
+                        // while the recursive search runs.
+                        .children(status.map(|scanned| {
+                            div()
+                                .id("quick-open-status")
+                                .test_support()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(tk.px(8.))
+                                .when(scanned > 0, |d| {
+                                    let text = format!(
+                                        "{} scanned",
+                                        crate::domain::format::grouped(scanned)
+                                    );
+                                    d.child(
+                                        div()
+                                            .text_size(tk.text_px(11.))
+                                            .text_color(tk.c(|t| t.text_tertiary))
+                                            .child(text.clone().test_text(text)),
+                                    )
+                                })
+                                .child(crate::ui::spinner::spinner(
+                                    "quick-open-spinner",
+                                    crate::ui::spinner::Size::Search,
+                                    &tk,
+                                ))
+                        })),
+                )
+                .when(recent, |d| {
+                    d.child(
                         div()
-                            .id("picker-footer")
-                            .test_support()
-                            .flex()
-                            .flex_wrap()
-                            .gap(tk.px(16.))
                             .px(tk.px(16.))
-                            .py(tk.px(10.))
-                            .bg(tk.c(|t| t.card_secondary.over(t.background)))
-                            // GPUI clips to rectangles: round with the box.
-                            .rounded_b(tk.px(15.))
-                            .border_t_1()
-                            .border_color(tk.c(|t| t.divider.over(t.background)))
-                            .child(hint(&["\u{2191}", "\u{2193}"], "Navigate"))
-                            .child(hint(&["Enter"], if commands { "Execute" } else { "Open" }))
-                            .when(!commands, |d| d.child(hint(&["Ctrl+Del"], "Downvote")))
-                            .child(hint(&["Esc"], "Close"))
-                            .when(!commands, |d| {
-                                d.child(hint(&["Alt+D"], if debug { "Debug ON" } else { "Debug" }))
-                            }),
-                    ),
-            )
+                            .pt(tk.px(8.))
+                            .pb(tk.px(4.))
+                            .text_size(tk.text_px(11.))
+                            // `.section-label { letter-spacing: 0.05em }`.
+                            .letter_spacing(tk.tracking(0.05, 11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tk.c(|t| t.text_tertiary))
+                            .child("RECENT"),
+                    )
+                })
+                .children(empty.map(|e| {
+                    // `.no-results { padding: 24px }` round a 14px line
+                    // on the page's 1.5: one authored height, 69px, as
+                    // the header's, so the rounded padding and line do
+                    // not add up to 2px more at 140% (PX6-N7).
+                    div()
+                        .id("picker-empty")
+                        .test_support()
+                        .w_full()
+                        .h(tk.px(2. * EMPTY_PADDING + 14. * 1.5))
+                        .px(tk.px(EMPTY_PADDING))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(tk.text_px(14.))
+                        .text_color(e.color(&tk))
+                        .child(e.text().test_text(e.text()))
+                }))
+                .when(count > 0, |d| {
+                    d.child(
+                        div()
+                            .id("picker-list")
+                            .test_support()
+                            .relative()
+                            .w_full()
+                            .h(tk.px(list_h))
+                            .child(
+                                div()
+                                    .id("picker-scroll")
+                                    .test_support()
+                                    .size_full()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.scroll)
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .p(tk.px(LIST_PADDING))
+                                            .pr(tk.px(LIST_PADDING + gutter))
+                                            .child(
+                                                // Rows share one authored
+                                                // height, so each edge lands
+                                                // where WebKit's fractional
+                                                // layout puts it (`PX2-N4`).
+                                                column,
+                                            ),
+                                    ),
+                            )
+                            .child(crate::ui::scrollbar::vertical(
+                                "picker-vbar",
+                                &self.scroll,
+                                &tk,
+                            )),
+                    )
+                })
+                // `.footer`: key hints on the secondary card fill.
+                .child(
+                    footer_hints(&hints, &tk)
+                        .id("picker-footer")
+                        .test_support()
+                        .px(tk.px(16.))
+                        .py(tk.px(10.))
+                        .bg(tk.c(|t| t.card_secondary.over(t.background)))
+                        // GPUI clips to rectangles: round with the box.
+                        .rounded_b(tk.px(15.))
+                        .border_t_1()
+                        .border_color(tk.c(|t| t.divider.over(t.background))),
+                ),
+        )
     }
 }

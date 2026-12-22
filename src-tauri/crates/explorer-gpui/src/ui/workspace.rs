@@ -15,7 +15,6 @@ use gpui_kit::*;
 
 use crate::ui::button::Unavailable as _;
 
-use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
 use crate::domain::coalesce::Coalesce;
 use crate::domain::commands::{available, Availability, CommandId};
 use crate::domain::focus_ring::RowFocusRing;
@@ -258,8 +257,6 @@ pub struct WorkspaceView {
     /// Each pane's navigation bar measurements (a split gives every pane
     /// its own bar, as `ExplorerPane.svelte` holds its `NavigationBar`).
     nav_measures: HashMap<PaneId, NavMeasure>,
-    /// The navigation buttons' Enter and Space (`domain::button_keys`).
-    nav_keys: ButtonKeys<FocusHandle>,
     /// The preview pane; it follows the active pane's selection.
     preview: Entity<PreviewView>,
     _preview_sub: Subscription,
@@ -491,7 +488,6 @@ impl WorkspaceView {
             filter_pane: None,
             picker: None,
             nav_measures: HashMap::new(),
-            nav_keys: ButtonKeys::default(),
             split_epoch: 0,
             dimming: Default::default(),
             reveal: None,
@@ -3325,26 +3321,6 @@ impl WorkspaceView {
         (stop, ring)
     }
 
-    /// A navigation button's key outcome: the button's keys stop here.
-    fn nav_key(
-        &mut self,
-        outcome: KeyOutcome,
-        enabled: bool,
-        pane: PaneId,
-        cmd: CommandId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match outcome {
-            KeyOutcome::Press => {
-                cx.stop_propagation();
-                self.press_nav(enabled, pane, cmd, window, cx);
-            }
-            KeyOutcome::Consume => cx.stop_propagation(),
-            KeyOutcome::Pass => {}
-        }
-    }
-
     /// A navigation button pressed (pointer, Enter, Space's release): a
     /// disabled one does nothing.
     fn press_nav(
@@ -3395,15 +3371,12 @@ impl WorkspaceView {
         let stops: Vec<FocusHandle> = (0..crate::ui::pane::NAV_BUTTONS)
             .map(|i| pane.read(cx).nav_focus(i).clone())
             .collect();
-        let ringed: Vec<bool> = stops
-            .iter()
-            .map(|h| crate::ui::pane::FocusRing::focus_visible(h, window, cx))
-            .collect();
         let button = |id: &'static str,
                       icon: &'static str,
                       enabled: bool,
                       tip: String,
                       cmd: CommandId,
+                      window: &mut Window,
                       cx: &mut Context<Self>| {
             let hover = tk.c(|t| t.hover);
             let history_slot = match cmd {
@@ -3418,56 +3391,10 @@ impl WorkspaceView {
                 _ => 3,
             };
             let stop = &stops[slot];
-            // `.nav-btn:focus-visible`: a 2px `--focus-stroke-outer`
-            // outline 1px outside the button.
-            let ring = ringed[slot].then(|| {
-                div()
-                    .id("nav-focus-ring")
-                    .test_support()
-                    .absolute()
-                    .top(-tk.px(3.))
-                    .left(-tk.px(3.))
-                    .right(-tk.px(3.))
-                    .bottom(-tk.px(3.))
-                    .rounded(tk.px(btn_radius + 3.))
-                    .border(tk.px(2.))
-                    .border_color(tk.c(|t| t.focus_stroke))
-            });
-            // `.nav-btn`: 28px square, 8px radius (Compact / Ledger: 24px).
-            div()
+            let el = div()
                 .id(id)
                 .test_support()
-                .track_focus(stop)
-                .key_context(actions::CONTROL)
                 .relative()
-                // A press keeps the keyboard where it was (the list): the
-                // page's pane click hands focus back to it.
-                .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
-                .on_key_down({
-                    let stop = stop.clone();
-                    cx.listener(move |this, e: &KeyDownEvent, w, cx| {
-                        let k = &e.keystroke;
-                        let modified = k.modifiers.modified();
-                        let (keys, outcome) = std::mem::take(&mut this.nav_keys).key_down(
-                            stop.clone(),
-                            &k.key,
-                            modified,
-                            e.is_held,
-                        );
-                        this.nav_keys = keys;
-                        this.nav_key(outcome, enabled, pane_id, cmd, w, cx);
-                    })
-                })
-                .on_key_up({
-                    let stop = stop.clone();
-                    cx.listener(move |this, e: &KeyUpEvent, w, cx| {
-                        let (keys, outcome) = std::mem::take(&mut this.nav_keys)
-                            .key_up(stop.clone(), &e.keystroke.key);
-                        this.nav_keys = keys;
-                        this.nav_key(outcome, enabled, pane_id, cmd, w, cx);
-                    })
-                })
-                .children(ring)
                 .flex_none()
                 .size(tk.px(btn_size))
                 .flex()
@@ -3482,10 +3409,7 @@ impl WorkspaceView {
                 .when(enabled, move |d| {
                     d.hover(move |s| s.bg(hover)).cursor_pointer()
                 })
-                // `.nav-btn:disabled { opacity: .4; cursor: not-allowed }`.
                 .unavailable(!enabled, 0.4)
-                // Right-clicking Back or Forward, even at the end of the
-                // history, opens the history popup below it.
                 .when_some(history_slot, |d, slot| {
                     let anchors = measure.history_anchors.clone();
                     let held = anchors.clone();
@@ -3512,15 +3436,20 @@ impl WorkspaceView {
                     )
                 })
                 .gtk_tooltip(tip.clone())
-                .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
-                    if crate::ui::pointer_click(e) {
-                        this.press_nav(enabled, pane_id, cmd, w, cx)
-                    }
-                }))
                 .child(crate::ui::icons::artwork_image(
                     crate::ui::icons::glyph(icon, tk.t.text_primary),
                     f32::from(tk.px(16.)),
-                ))
+                ));
+            let key_stop = keyed::Stop {
+                id: SharedString::from(format!("nav-{pane_id}-{id}")),
+                radius: tk.px(btn_radius),
+                keys: keyed::Keys::Button,
+                click: true,
+            };
+            let press = keyed::press(cx, move |this, w, cx| {
+                this.press_nav(enabled, pane_id, cmd, w, cx);
+            });
+            keyed::control_on(el, Some(stop), key_stop, press, tk, window, cx)
         };
         let back_tip = nav_tooltip(cx, CommandId::GoBack);
         let fwd_tip = nav_tooltip(cx, CommandId::GoForward);
@@ -4037,6 +3966,48 @@ impl WorkspaceView {
         let nav_width = measure.nav.get();
         let measured = measure.nav.clone();
         let scale = tk.scale;
+        let nav_controls = paths::nav_controls_fit(nav_width).then(|| {
+            let mut btns: Vec<AnyElement> = Vec::new();
+            for (show, id, icon, enabled, tip, cmd) in [
+                (
+                    shown.back,
+                    "back",
+                    "nav-back",
+                    can_back,
+                    back_tip,
+                    CommandId::GoBack,
+                ),
+                (
+                    shown.forward,
+                    "forward",
+                    "nav-forward",
+                    can_fwd,
+                    fwd_tip,
+                    CommandId::GoForward,
+                ),
+                (shown.up, "up", "nav-up", can_up, up_tip, CommandId::GoUp),
+                (
+                    shown.refresh,
+                    "refresh",
+                    "nav-refresh",
+                    true,
+                    refresh_tip,
+                    CommandId::Refresh,
+                ),
+            ] {
+                if show {
+                    btns.push(button(id, icon, enabled, tip, cmd, window, cx).into_any_element());
+                }
+            }
+            div()
+                .id("nav-controls")
+                .test_support()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(tk.px(2.))
+                .children(btns)
+        });
         div()
             .id("nav-bar")
             .test_support()
@@ -4069,52 +4040,7 @@ impl WorkspaceView {
             .when_some(lt.toolbar.rule, |d, rule| {
                 d.border_b_1().border_color(theme::hsla(rule))
             })
-            // `.nav-controls`: the buttons 2px apart, hidden while the bar's
-            // content box is 400px or narrower (a container query).
-            .when(paths::nav_controls_fit(nav_width), |d| {
-                d.child(
-                    div()
-                        .id("nav-controls")
-                        .test_support()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(tk.px(2.))
-                        .when(shown.back, |d| {
-                            d.child(button(
-                                "back",
-                                "nav-back",
-                                can_back,
-                                back_tip,
-                                CommandId::GoBack,
-                                cx,
-                            ))
-                        })
-                        .when(shown.forward, |d| {
-                            d.child(button(
-                                "forward",
-                                "nav-forward",
-                                can_fwd,
-                                fwd_tip,
-                                CommandId::GoForward,
-                                cx,
-                            ))
-                        })
-                        .when(shown.up, |d| {
-                            d.child(button("up", "nav-up", can_up, up_tip, CommandId::GoUp, cx))
-                        })
-                        .when(shown.refresh, |d| {
-                            d.child(button(
-                                "refresh",
-                                "nav-refresh",
-                                true,
-                                refresh_tip,
-                                CommandId::Refresh,
-                                cx,
-                            ))
-                        }),
-                )
-            })
+            .children(nav_controls)
             .child(center)
             .children(filter_pill)
             .into_any_element()
@@ -4493,10 +4419,6 @@ fn pointer_modality() -> impl IntoElement {
 
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // A navigation button that lost focus drops its armed Space.
-        self.nav_keys = crate::ui::button_focus(std::mem::take(&mut self.nav_keys), window, |h| {
-            h.is_focused(window)
-        });
         let tk = Tokens::in_window(window, cx);
         window.set_rem_size(tk.px(16.));
         let lt = layout::tokens(window, cx);

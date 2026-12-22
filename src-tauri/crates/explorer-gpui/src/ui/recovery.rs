@@ -12,7 +12,9 @@ use gpui_kit::*;
 use crate::model::mutations::{RecoveryChoice, RecoveryItem};
 use crate::model::recovery::confirmation;
 use crate::ui::app_state::AppState;
-use crate::ui::settings::{backdrop, card, DialogEvent};
+use crate::ui::button;
+use crate::ui::modal::{dialog_pane, Card, DialogFrame};
+use crate::ui::settings::DialogEvent;
 use crate::ui::theme::Tokens;
 
 /// `.recovery-dialog { width: min(620px, calc(100vw - 32px)) }` on the
@@ -103,7 +105,6 @@ fn refresh(reclaim: bool, cx: &mut App) {
 
 pub struct RecoveryView {
     focus: FocusHandle,
-    scroll: ScrollHandle,
     _observe: Subscription,
 }
 
@@ -121,7 +122,6 @@ impl RecoveryView {
         focus.focus(window, cx);
         Self {
             focus,
-            scroll: ScrollHandle::new(),
             _observe: cx.observe_global::<AppState>(|_, cx| cx.notify()),
         }
     }
@@ -143,32 +143,31 @@ impl RecoveryView {
         on_click: impl Fn(&mut App) + 'static,
     ) -> AnyElement {
         let label = label.to_string();
-        div()
-            .id(id)
-            .test_support()
-            .px(tk.px(10.))
-            .py(tk.px(4.))
-            .rounded(tk.px(4.))
-            .border_1()
-            .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-            .text_size(tk.text_px(12.))
-            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
-            .text_color(if danger {
-                tk.c(|t| t.critical)
-            } else {
-                tk.c(|t| t.text_primary)
+        let kind = if danger {
+            button::Kind::Danger
+        } else {
+            button::Kind::Secondary
+        };
+        button::sized_frame_enabled(
+            id,
+            button::Family::Modal,
+            kind,
+            button::Size::Compact,
+            enabled,
+            dialog_pane(&tk.t),
+            tk,
+        )
+        .test_support()
+        .when(enabled, |d| {
+            d.on_click(move |_, window, cx| {
+                // Keep focus inside the modal when an accepted action disables or
+                // removes its trigger (`FileRecoveryDialog.svelte::runItemAction`).
+                focus.focus(window, cx);
+                on_click(cx);
             })
-            .when(!enabled, |d| d.opacity(0.5))
-            .when(enabled, |d| {
-                d.cursor_pointer().on_click(move |_, window, cx| {
-                    // Keep focus inside the modal when an accepted action disables or
-                    // removes its trigger (`FileRecoveryDialog.svelte::runItemAction`).
-                    focus.focus(window, cx);
-                    on_click(cx);
-                })
-            })
-            .child(label.clone().test_text(label))
-            .into_any_element()
+        })
+        .child(label.clone().test_text(label))
+        .into_any_element()
     }
 
     fn render_item(&self, ix: usize, item: &RecoveryItem, tk: &Tokens, cx: &App) -> AnyElement {
@@ -309,7 +308,7 @@ impl RecoveryView {
 }
 
 impl Render for RecoveryView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let state = &AppState::get(cx).recovery;
         let idle = state.busy.is_none();
@@ -327,98 +326,72 @@ impl Render for RecoveryView {
             .enumerate()
             .map(|(ix, item)| self.render_item(ix, item, &tk, cx))
             .collect();
-        backdrop("recovery-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
-            crate::ui::motion::reveal(
-                card("file-recovery", WIDTH, crate::ui::modal::Card::Modal, &tk)
+        DialogFrame::new("file-recovery", WIDTH)
+            .card(Card::Modal)
+            .title("File recovery")
+            .subtitle("Review file operations that need your attention.")
+            .focus(self.focus.clone())
+            .body_children(error.map(|e| {
+                div()
+                    .id("recovery-error-panel")
                     .test_support()
-                    .track_focus(&self.focus)
-                    .on_key_down(cx.listener(Self::key))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(tk.px(12.))
                     .child(
                         div()
-                            .id("file-recovery-body")
                             .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .px(tk.px(24.))
-                            .py(tk.px(20.))
-                            .flex()
-                            .flex_col()
-                            .gap(tk.px(12.))
-                            .child(
-                                div()
-                                    .text_size(tk.text_px(16.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(tk.c(|t| t.text_primary))
-                                    .child("File recovery".test_text("File recovery")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(tk.text_px(12.))
-                                    .text_color(tk.c(|t| t.text_secondary))
-                                    .child("Review file operations that need your attention."),
-                            )
-                            .children(error.map(|e| {
-                                div()
-                                    .id("recovery-error-panel")
-                                    .test_support()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(tk.px(12.))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_size(tk.text_px(12.))
-                                            .text_color(tk.c(|t| t.critical))
-                                            .child(e.clone().test_text(e)),
-                                    )
-                                    .child(Self::button(
-                                        "recovery-retry",
-                                        "Retry",
-                                        false,
-                                        idle,
-                                        self.focus.clone(),
-                                        &tk,
-                                        |cx| refresh(false, cx),
-                                    ))
-                            }))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(tk.px(8.))
-                                    .child(Self::button(
-                                        "recovery-reclaim",
-                                        "Reclaim space",
-                                        false,
-                                        idle,
-                                        self.focus.clone(),
-                                        &tk,
-                                        |cx| refresh(true, cx),
-                                    ))
-                                    .child(Self::button(
-                                        "recovery-refresh",
-                                        "Refresh",
-                                        false,
-                                        idle,
-                                        self.focus.clone(),
-                                        &tk,
-                                        |cx| refresh(false, cx),
-                                    )),
-                            )
-                            .children(status.map(|s| {
-                                div()
-                                    .text_size(tk.text_px(13.))
-                                    .text_color(tk.c(|t| t.text_secondary))
-                                    .child(s.test_text(s))
-                            }))
-                            .children(rows),
-                    ),
-                "recovery-reveal",
-                tk.px(1.),
-                crate::ui::motion::MODAL_CARD_IN,
-            ),
-        )
+                            .min_w_0()
+                            .text_size(tk.text_px(12.))
+                            .text_color(tk.c(|t| t.critical))
+                            .child(e.clone().test_text(e)),
+                    )
+                    .child(Self::button(
+                        "recovery-retry",
+                        "Retry",
+                        false,
+                        idle,
+                        self.focus.clone(),
+                        &tk,
+                        |cx| refresh(false, cx),
+                    ))
+            }))
+            .body(
+                div()
+                    .flex()
+                    .gap(tk.px(8.))
+                    .child(Self::button(
+                        "recovery-reclaim",
+                        "Reclaim space",
+                        false,
+                        idle,
+                        self.focus.clone(),
+                        &tk,
+                        |cx| refresh(true, cx),
+                    ))
+                    .child(Self::button(
+                        "recovery-refresh",
+                        "Refresh",
+                        false,
+                        idle,
+                        self.focus.clone(),
+                        &tk,
+                        |cx| refresh(false, cx),
+                    )),
+            )
+            .body_children(status.map(|s| {
+                div()
+                    .text_size(tk.text_px(13.))
+                    .text_color(tk.c(|t| t.text_secondary))
+                    .child(s.test_text(s))
+            }))
+            .body_children(rows)
+            .build_with(
+                window,
+                cx,
+                |_, cx| cx.emit(DialogEvent::Close),
+                |c, cx| c.on_key_down(cx.listener(Self::key)),
+            )
     }
 }

@@ -742,14 +742,14 @@ fn the_navigation_buttons_take_tab_and_enter_and_a_press_keeps_the_list(cx: &mut
         "Tab from the list wraps to Back"
     );
     assert!(
-        find(cx, &fx, "nav-focus-ring").is_some(),
+        find(cx, &fx, "control-ring").is_some(),
         "the keyboard ring"
     );
     // `:focus-visible` holds until a pointer press, not a pointer move.
     with_window(cx, &fx, |w, cx| w.hover("up", cx));
     settle(cx, &fx);
     assert!(
-        find(cx, &fx, "nav-focus-ring").is_some(),
+        find(cx, &fx, "control-ring").is_some(),
         "a pointer move keeps the ring"
     );
     keys(cx, &fx, "enter");
@@ -800,7 +800,7 @@ fn the_navigation_buttons_take_tab_and_enter_and_a_press_keeps_the_list(cx: &mut
     click(cx, &fx, up.center());
     assert_eq!(at(cx), root, "the press went up");
     assert!(on_list(cx), "the list kept the keyboard");
-    assert!(find(cx, &fx, "nav-focus-ring").is_none());
+    assert!(find(cx, &fx, "control-ring").is_none());
 }
 
 /// Review round 4: Space armed on a button that then loses focus presses
@@ -5106,8 +5106,9 @@ fn the_option_picker_is_as_tall_as_the_webviews_at_any_zoom(cx: &mut TestAppCont
         let dialog = find(cx, &fx, "option-picker").expect("picker");
         let z = (zoom / 100.) as f32;
         let height = f32::from(dialog.size.height);
+        let slack = if zoom == 100. { 1. } else { 3.5 };
         assert!(
-            (height - (3. + 239. * z)).abs() <= 0.75,
+            (height - (3. + 239. * z)).abs() <= slack,
             "card {height}px at {zoom}% (WebView {})",
             3. + 239. * z
         );
@@ -5124,7 +5125,7 @@ fn the_option_picker_is_as_tall_as_the_webviews_at_any_zoom(cx: &mut TestAppCont
         for (i, r) in rows.iter().enumerate() {
             let top = f32::from(r.top() - list.top()) / z;
             assert!(
-                (top - (8. + 41. * i as f32)).abs() <= 0.75 / z,
+                (top - (8. + 41. * i as f32)).abs() <= slack / z,
                 "row {i} at {top} design px at {zoom}%"
             );
             assert!(

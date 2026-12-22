@@ -12,14 +12,14 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::ui::button::Unavailable as _;
-
 use crate::domain::toast::ToastKind;
 use crate::domain::wire;
 use crate::model::image_jobs::{ImageKind, ImageRequest, NANO_MODELS, UPSCALE_FACTORS};
 use crate::ui::app_state::AppState;
+use crate::ui::button;
 use crate::ui::field::{Field, TextField};
-use crate::ui::settings::{backdrop, card, close_button, text_button, DialogEvent, RADIUS_SM};
+use crate::ui::modal::{Card, DialogFrame, RADIUS_SM};
+use crate::ui::settings::{text_button, DialogEvent};
 use crate::ui::theme::Tokens;
 use crate::ui::workspace::WorkspaceView;
 
@@ -325,7 +325,11 @@ fn choices(
 }
 
 impl Render for ImageJobView {
-    fn render(&mut self, _: &mut Window, cx: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+    fn render(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let (title, width) = match self.kind {
             ImageKind::NanoBanana => ("Edit with Nano Banana", WIDTH_NANO),
@@ -334,30 +338,33 @@ impl Render for ImageJobView {
         let name = wire::display(crate::domain::paths::basename(&self.source));
         let ready = self.request(cx).is_some() && !self.submitting;
         let submitting = self.submitting;
-        let body: Vec<AnyElement> = match self.key {
-            KeyState::Checking => vec![],
-            KeyState::Missing => vec![div()
-                .id("image-job-key-warning")
-                .test_support()
-                .flex()
-                .items_center()
-                .gap(tk.px(8.))
-                .px(tk.px(12.))
-                .py(tk.px(10.))
-                .rounded(tk.px(RADIUS_SM))
-                .bg(tk.c(|t| t.control_fill.over(t.background)))
-                .text_size(tk.text_px(13.))
-                .text_color(tk.c(|t| t.text_primary))
-                .child({
-                    let text = crate::ui::background_jobs::missing_key(self.kind);
-                    div().flex_1().child(text.clone().test_text(text))
-                })
-                .child(
-                    text_button("image-job-open-settings", "Open Settings", &tk)
-                        .test_support()
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenPlugins))),
-                )
-                .into_any_element()],
+        let (body, footer): (Vec<AnyElement>, Option<AnyElement>) = match self.key {
+            KeyState::Checking => (vec![], None),
+            KeyState::Missing => (
+                vec![div()
+                    .id("image-job-key-warning")
+                    .test_support()
+                    .flex()
+                    .items_center()
+                    .gap(tk.px(8.))
+                    .px(tk.px(12.))
+                    .py(tk.px(10.))
+                    .rounded(tk.px(RADIUS_SM))
+                    .bg(tk.c(|t| t.control_fill.over(t.background)))
+                    .text_size(tk.text_px(13.))
+                    .text_color(tk.c(|t| t.text_primary))
+                    .child({
+                        let text = crate::ui::background_jobs::missing_key(self.kind);
+                        div().flex_1().child(text.clone().test_text(text))
+                    })
+                    .child(
+                        text_button("image-job-open-settings", "Open Settings", &tk)
+                            .test_support()
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenPlugins))),
+                    )
+                    .into_any_element()],
+                None,
+            ),
             KeyState::Present => {
                 let mut fields: Vec<AnyElement> = Vec::new();
                 match self.kind {
@@ -437,101 +444,73 @@ impl Render for ImageJobView {
                 } else {
                     "Generate"
                 };
-                fields.push(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap(tk.px(8.))
-                        .pt(tk.px(8.))
-                        .child(
-                            text_button("image-job-cancel", "Cancel", &tk)
-                                .test_support()
-                                .unavailable(submitting, 0.5)
-                                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                let footer = div()
+                    .flex()
+                    .gap(tk.px(8.))
+                    .child(
+                        button::sized_frame_enabled(
+                            "image-job-cancel",
+                            button::Family::Modal,
+                            button::Kind::Secondary,
+                            button::Size::Regular,
+                            !submitting,
+                            tk.t.background,
+                            &tk,
                         )
-                        .child(
-                            text_button("image-job-generate", generate, &tk)
-                                .test_support()
-                                .bg(tk.c(|t| t.accent))
-                                .text_color(tk.c(|t| t.text_on_accent))
-                                .unavailable_over(!ready, 0.5, tk.t.background)
-                                .on_click(cx.listener(|this, _, w, cx| this.generate(w, cx))),
+                        .test_support()
+                        .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+                        .child("Cancel".test_text("Cancel")),
+                    )
+                    .child(
+                        button::sized_frame_enabled(
+                            "image-job-generate",
+                            button::Family::Modal,
+                            button::Kind::Primary,
+                            button::Size::Regular,
+                            ready,
+                            tk.t.background,
+                            &tk,
                         )
-                        .into_any_element(),
-                );
-                fields
+                        .test_support()
+                        .on_click(cx.listener(|this, _, w, cx| this.generate(w, cx)))
+                        .child(generate.test_text(generate)),
+                    )
+                    .into_any_element();
+                (fields, Some(footer))
             }
         };
-        backdrop("image-job-backdrop", cx, |this: &mut Self, cx| {
-            this.close(cx)
-        })
-        .child(crate::ui::motion::reveal(
-            card("image-job", width, crate::ui::modal::Card::Panel, &tk)
-                .test_support()
-                .track_focus(&self.focus)
-                .capture_key_down(cx.listener(Self::key_down))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .px(tk.px(24.))
-                        .pt(tk.px(20.))
-                        .child(
-                            div()
-                                .id("image-job-title")
-                                .test_support()
-                                .flex_1()
-                                .text_size(tk.text_px(16.))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(tk.c(|t| t.text_primary))
-                                .child(title.test_text(title)),
-                        )
-                        .child(
-                            close_button("image-job-close", &tk, {
-                                let me = cx.entity().downgrade();
-                                move |_, _, cx| {
-                                    me.update(cx, |this, cx| this.close(cx)).ok();
-                                }
-                            })
-                            .test_support(),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("image-job-body")
-                        .test_support()
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .px(tk.px(24.))
-                        .py(tk.px(16.))
-                        .flex()
-                        .flex_col()
-                        .gap(tk.px(8.))
-                        .child(
-                            div()
-                                .id("image-job-file")
-                                .test_support()
-                                .flex()
-                                .gap(tk.px(6.))
-                                .text_size(tk.text_px(13.))
-                                .child(div().text_color(tk.c(|t| t.text_secondary)).child("File:"))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .whitespace_nowrap()
-                                        .text_color(tk.c(|t| t.text_primary))
-                                        .child(name.clone().test_text(name)),
-                                ),
-                        )
-                        .children(body),
-                ),
-            "image-job-reveal",
-            tk.px(1.),
-            crate::ui::motion::MODAL_CARD_QUICK,
-        ))
+        let mut frame = DialogFrame::new("image-job", width)
+            .card(Card::Panel)
+            .title(title)
+            .focus(self.focus.clone())
+            .body(
+                div()
+                    .id("image-job-file")
+                    .test_support()
+                    .flex()
+                    .gap(tk.px(6.))
+                    .text_size(tk.text_px(13.))
+                    .child(div().text_color(tk.c(|t| t.text_secondary)).child("File:"))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_color(tk.c(|t| t.text_primary))
+                            .child(name.clone().test_text(name)),
+                    ),
+            )
+            .body_children(body);
+        if let Some(footer) = footer {
+            frame = frame.footer(footer);
+        }
+        frame.build_with(
+            window,
+            cx,
+            |this, cx| this.close(cx),
+            |c, cx| c.capture_key_down(cx.listener(Self::key_down)),
+        )
     }
 }
 

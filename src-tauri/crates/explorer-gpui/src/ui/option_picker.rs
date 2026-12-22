@@ -6,14 +6,15 @@
 //! ([`OptionPickerEvent::Chosen`]).
 
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::option_picker::{OptionList, PickerOption};
-use crate::domain::row_window::Rows;
-use crate::ui::field::{prompt_placeholder, Prompt, NORMAL_LINE};
-use crate::ui::frac_rows;
+use crate::ui::field::{prompt_placeholder, Prompt};
+use crate::ui::picker::{
+    bare_input, current_badge, modal_backdrop, modal_card, reveal_scroll_item, top_offset,
+};
 use crate::ui::theme::Tokens;
 
 pub enum OptionPickerEvent {
@@ -24,6 +25,12 @@ pub enum OptionPickerEvent {
 }
 
 impl EventEmitter<OptionPickerEvent> for OptionPicker {}
+
+/// `.option-picker-item`: 10px padding round 14px text on the page's 1.5.
+const ROW: f32 = 41.;
+/// `.options-list { padding: 8px }` in `.options-container { max-height: 300px }`.
+const LIST_PADDING: f32 = 8.;
+const LIST_MAX: f32 = 300.;
 
 pub struct OptionPicker {
     pub input: Entity<InputState>,
@@ -58,24 +65,23 @@ impl OptionPicker {
                 InputEvent::Change => {
                     let q = input.read(cx).value().to_string();
                     this.list.set_query(&q);
-                    this.scroll.set_offset(point(px(0.), px(0.)));
+                    reveal_scroll_item(&this.scroll, this.list.selected_index());
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => this.choose(window, cx),
                 _ => {}
             },
         );
-        let list = OptionList::new(options);
-        let scroll = ScrollHandle::new();
-        reveal_selected(&list, &scroll, Tokens::get(cx).scale);
-        Self {
+        let picker = Self {
             input,
-            list,
-            scroll,
+            list: OptionList::new(options),
+            scroll: ScrollHandle::new(),
             pointer_moved: false,
             closed: false,
             _sub: sub,
-        }
+        };
+        reveal_scroll_item(&picker.scroll, picker.list.selected_index());
+        picker
     }
 
     /// The labels shown, in order (tests).
@@ -122,55 +128,31 @@ impl OptionPicker {
         }
         cx.stop_propagation();
         self.pointer_moved = false;
-        reveal_selected(&self.list, &self.scroll, Tokens::get(cx).scale);
+        reveal_scroll_item(&self.scroll, self.list.selected_index());
         cx.notify();
     }
-}
-
-/// `.option-picker-item`: 10px padding round 14px text on the page's 1.5.
-const ROW: f32 = 41.;
-/// `.options-list { padding: 8px }` in `.options-container { max-height:
-/// 300px }`.
-const LIST_PADDING: f32 = 8.;
-const LIST_MAX: f32 = 300.;
-
-/// `scrollIntoView({ block: "nearest" })` on the highlighted row.
-fn reveal_selected(list: &OptionList, scroll: &ScrollHandle, zoom: f32) {
-    let Some(i) = list.selected_index() else {
-        return;
-    };
-    let content = list.visible().len() as f32 * ROW + 2. * LIST_PADDING;
-    let view = content.min(LIST_MAX);
-    let current = frac_rows::scroll_top(scroll, content, view, zoom);
-    let top = LIST_PADDING + ROW * i as f32;
-    frac_rows::reveal(scroll, current, view, top, top + ROW, zoom);
 }
 
 impl Render for OptionPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         prompt_placeholder(&self.input, Prompt::OptionPicker, &tk, cx);
-        // `padding-top: 15vh` under the WebView's CSS zoom, which scales
-        // viewport units too: the palette's offset (DV-P1).
-        let top = window.viewport_size().height * crate::ui::picker::top_offset(tk.scale);
+        let top = window.viewport_size().height * top_offset(tk.scale);
         let selected = self.list.selected_index();
         let on_accent = tk.c(|t| t.text_on_accent);
-        // `.option-picker-item`: 10px padding round 14px text on the page's
-        // 1.5, 41px rows at fractional pitches as WebKit steps them
-        // (`ui::frac_rows`); rounding each row's padding and line put the
-        // card's bottom 3px off at 125% and 140% (PIX-2(j)).
         let options = self.list.visible();
-        let pitches = Rows::new(&vec![ROW; options.len()]);
-        let rows = frac_rows::column(&pitches, 0..options.len(), &tk, |i, height| {
-            let option = &options[i];
-            {
+        let empty = options.is_empty();
+        let rows: Vec<AnyElement> = options
+            .iter()
+            .enumerate()
+            .map(|(i, option)| {
                 let is_selected = Some(i) == selected;
                 let label = option.label.clone();
                 div()
                     .id(("option-picker-item", i))
                     .test_support()
                     .flex_none()
-                    .h(height)
+                    .h(tk.px(ROW))
                     .flex()
                     .items_center()
                     .gap(tk.px(12.))
@@ -199,122 +181,67 @@ impl Render for OptionPicker {
                             .child(label.clone().test_text(label)),
                     )
                     .when(option.current, |d| {
-                        // `.current-tag`: a 4px-round pill in the subtle
-                        // fill and tertiary text; on the highlighted row
-                        // white at 20% under the on-accent text.
-                        let (fill, ink) = if is_selected {
-                            (white().opacity(0.2), on_accent)
-                        } else {
-                            (tk.c(|t| t.hover), tk.c(|t| t.text_tertiary))
-                        };
-                        d.child(
-                            div()
-                                .id(("option-picker-current", i))
-                                .test_support()
-                                .flex_none()
-                                .px(tk.px(6.))
-                                .py(tk.px(2.))
-                                .rounded(tk.px(4.))
-                                .text_size(tk.text_px(10.))
-                                // `.current-tag { letter-spacing: 0.05em }`.
-                                .letter_spacing(tk.tracking(0.05, 10.))
-                                .line_height(tk.px(12.))
-                                .bg(fill)
-                                .text_color(ink)
-                                .child("CURRENT".test_text("current")),
-                        )
+                        d.child(current_badge(
+                            ("option-picker-current", i),
+                            is_selected,
+                            &tk,
+                        ))
                     })
                     .into_any_element()
-            }
-        });
-        let empty = options.is_empty();
-        div()
-            .id("option-picker-backdrop")
-            .test_support()
-            .size_full()
-            .flex()
-            .justify_center()
-            .items_start()
-            .pt(top)
-            .bg(black().opacity(0.4))
-            .occlude()
-            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, _| {
-                this.pointer_moved = true;
-            }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.cancel(cx)),
-            )
-            .child(
-                div()
-                    .id("option-picker")
-                    .test_support()
-                    .w(tk.px(450.))
-                    .max_w(relative(0.9))
-                    .flex()
-                    .flex_col()
-                    .rounded(tk.px(16.))
-                    .bg(tk.c(|t| t.background))
-                    .border_1()
-                    .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
-                    .overflow_hidden()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .capture_key_down(cx.listener(Self::key))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(tk.px(8.))
-                            .p(tk.px(16.))
-                            .border_b_1()
-                            .border_color(tk.c(|t| t.divider.over(t.background)))
-                            // `.search-prefix`: an accent ">".
-                            .child(
+            })
+            .collect();
+        modal_backdrop("option-picker-backdrop", top, cx, |this, _, cx| {
+            this.cancel(cx)
+        })
+        .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, _| {
+            this.pointer_moved = true;
+        }))
+        .child(
+            modal_card("option-picker", tk.px(450.), &tk)
+                .capture_key_down(cx.listener(Self::key))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(tk.px(8.))
+                        .p(tk.px(16.))
+                        .border_b_1()
+                        .border_color(tk.c(|t| t.divider.over(t.background)))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(tk.text_px(18.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tk.c(|t| t.accent))
+                                .child(">"),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(bare_input(&self.input, 14., &tk)),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("option-picker-list")
+                        .test_support()
+                        .max_h(tk.px(LIST_MAX))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .flex()
+                        .flex_col()
+                        .p(tk.px(LIST_PADDING))
+                        .when(!empty, |d| d.children(rows))
+                        .when(empty, |d| {
+                            d.child(
                                 div()
-                                    .flex_none()
-                                    .text_size(tk.text_px(18.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(tk.c(|t| t.accent))
-                                    .child(">"),
+                                    .p(tk.px(16.))
+                                    .text_color(tk.c(|t| t.text_tertiary))
+                                    .child("No matching options".test_text("No matching options")),
                             )
-                            .child(
-                                div().flex_1().min_w_0().child(
-                                    // A 14px `<input>` at CSS `normal` line
-                                    // height (the row is as tall as the
-                                    // ">"'s 27px line), not gpui-component's
-                                    // 32px box, which made the header 5px
-                                    // taller (PIX-1213 d).
-                                    Styled::h(
-                                        Input::new(&self.input)
-                                            .appearance(false)
-                                            .text_size(tk.text_px(14.))
-                                            .px(px(0.))
-                                            .py(px(0.)),
-                                        tk.px(14. * NORMAL_LINE),
-                                    ),
-                                ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("option-picker-list")
-                            .test_support()
-                            .max_h(tk.px(LIST_MAX))
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .p(tk.px(LIST_PADDING))
-                            .when(!empty, |d| d.child(rows))
-                            .when(empty, |d| {
-                                d.child(
-                                    div()
-                                        .p(tk.px(16.))
-                                        .text_color(tk.c(|t| t.text_tertiary))
-                                        .child(
-                                            "No matching options".test_text("No matching options"),
-                                        ),
-                                )
-                            }),
-                    ),
-            )
+                        }),
+                ),
+        )
     }
 }

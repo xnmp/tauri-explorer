@@ -4,8 +4,10 @@
 //! `domain/settings.rs`; the window applies each change
 //! (`WorkspaceView::settings_changed`).
 
+use explorer_platform::user_report_github::ReportTokenState;
+use futures::future::LocalBoxFuture;
 use gpui_kit::assets::IconName;
-use gpui_kit::base::TestTextExt as _;
+use gpui_kit::base::{ObservedElement, TestTextExt as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -71,6 +73,57 @@ pub(crate) fn text_button(
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .child(label.clone().test_text(label))
+}
+
+/// `.shortcuts-link`: a [`text_button`] 8px deep at normal weight.
+fn link_button(
+    id: &'static str,
+    label: &'static str,
+    tk: &Tokens,
+) -> ObservedElement<Stateful<Div>> {
+    text_button(id, label, tk)
+        .test_support()
+        .py(tk.px(8.))
+        .font_weight(FontWeight::NORMAL)
+}
+
+/// The box round a row's own control: small radius, control fill, and the
+/// control stroke, or the accent while `active` (focused, recording).
+fn control_box<E: Styled>(el: E, active: bool, tk: &Tokens) -> E {
+    el.rounded(tk.px(RADIUS_SM))
+        .border_1()
+        .border_color(if active {
+            tk.c(|t| t.accent)
+        } else {
+            tk.c(|t| t.control_stroke.over(t.background))
+        })
+        .bg(tk.c(|t| t.control_fill.over(t.background)))
+}
+
+/// A one-line field in a [`control_box`], `size`px text on its `normal`
+/// line; the caller sets its width and side padding.
+fn input_box(
+    id: impl Into<ElementId>,
+    input: &Entity<InputState>,
+    size: f32,
+    tk: &Tokens,
+    window: &Window,
+    cx: &App,
+) -> ObservedElement<Stateful<Div>> {
+    let focused = input.read(cx).focus_handle(cx).is_focused(window);
+    control_box(div().id(id), focused, tk)
+        .test_support()
+        // An `<input>`'s I-beam over its padding too (AUD-6).
+        .cursor_text()
+        .py(tk.px(6.))
+        .child(Styled::h(
+            Input::new(input)
+                .appearance(false)
+                .px(px(0.))
+                .py(px(0.))
+                .text_size(tk.text_px(size)),
+            tk.px(13. * crate::ui::field::NORMAL_LINE),
+        ))
 }
 
 /// `.close-btn`: a 32px borderless square with the close glyph.
@@ -148,7 +201,7 @@ pub struct SettingsView {
     line_intercept: Option<Subscription>,
     /// Settings → Issue Reports → GitHub Token for Reports (`ST-R1`, #1455).
     report_token_input: Entity<InputState>,
-    report_token_state: explorer_platform::user_report_github::ReportTokenState,
+    report_token_state: ReportTokenState,
     report_token_busy: bool,
     report_token_error: Option<String>,
     _controls: Vec<Subscription>,
@@ -297,7 +350,7 @@ impl SettingsView {
             line_recording: None,
             line_intercept: None,
             report_token_input,
-            report_token_state: explorer_platform::user_report_github::ReportTokenState::Absent,
+            report_token_state: ReportTokenState::Absent,
             report_token_busy: false,
             report_token_error: None,
             _controls: controls,
@@ -437,11 +490,7 @@ impl SettingsView {
             window,
             cx,
             move |this: &mut Self, cx| {
-                this.open_select = if this.open_select == Some(key) {
-                    None
-                } else {
-                    Some(key)
-                };
+                this.open_select = (this.open_select != Some(key)).then_some(key);
                 cx.notify();
             },
             move |this: &mut Self, ix, window, cx| {
@@ -467,50 +516,25 @@ impl SettingsView {
         let Some((_, input)) = self.texts.iter().find(|(k, _)| *k == key) else {
             return div().into_any_element();
         };
-        let focused = input.read(cx).focus_handle(cx).is_focused(window);
         // `.text-input` (the wallpaper field is `.wallpaper-input`: 200px,
         // 12px text).
         let wallpaper = key == SettingKey::BackgroundImage;
-        let field = div()
-            .id(SharedString::from(format!("setting-text-{id}")))
-            // An `<input>`'s I-beam over its padding too (AUD-6).
-            .cursor_text()
-            .test_support()
-            .w(tk.px(if wallpaper { 200. } else { 160. }))
+        let (width, size) = if wallpaper { (200., 12.) } else { (160., 13.) };
+        let field_id = SharedString::from(format!("setting-text-{id}"));
+        let field = input_box(field_id, input, size, tk, window, cx)
+            .w(tk.px(width))
             .flex_none()
-            .px(tk.px(12.))
-            .py(tk.px(6.))
-            .rounded(tk.px(RADIUS_SM))
-            .border_1()
-            .border_color(if focused {
-                tk.c(|t| t.accent)
-            } else {
-                tk.c(|t| t.control_stroke.over(t.background))
-            })
-            .bg(tk.c(|t| t.control_fill.over(t.background)))
-            .child(Styled::h(
-                Input::new(input)
-                    .appearance(false)
-                    .px(px(0.))
-                    .py(px(0.))
-                    .text_size(tk.text_px(if wallpaper { 12. } else { 13. })),
-                tk.px(13. * crate::ui::field::NORMAL_LINE),
-            ));
+            .px(tk.px(12.));
         // `.clear-btn`: clears the wallpaper and its blur.
         let clear = (wallpaper && !current.is_empty()).then(|| {
             let critical = tk.c(|t| t.critical);
-            div()
-                .id("setting-clear-background-image")
+            control_box(div().id("setting-clear-background-image"), false, tk)
                 .test_support()
                 .flex_none()
                 .size(tk.px(28.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(tk.px(RADIUS_SM))
-                .border_1()
-                .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-                .bg(tk.c(|t| t.control_fill.over(t.background)))
                 .text_size(tk.text_px(12.))
                 .text_color(tk.c(|t| t.text_secondary))
                 .cursor_pointer()
@@ -678,40 +702,23 @@ impl SettingsView {
             let id = action.id;
             let (binding, is_default) = line_binding_for(id, &user, mac);
             let recording = self.line_recording == Some(id);
-            let text = if recording {
-                "Press keys\u{2026}".to_string()
-            } else if !binding.is_empty() {
-                format!(
-                    "{}{}",
-                    line_binding_label(&binding),
-                    if is_default { " (default)" } else { "" }
-                )
-            } else {
-                "unbound".to_string()
-            };
-            let color = if recording {
-                tk.c(|t| t.accent)
+            let (text, color) = if recording {
+                ("Press keys\u{2026}".to_string(), tk.c(|t| t.accent))
             } else if binding.is_empty() {
-                tk.c(|t| t.text_tertiary)
+                ("unbound".to_string(), tk.c(|t| t.text_tertiary))
             } else {
-                tk.c(|t| t.text_primary)
+                let suffix = if is_default { " (default)" } else { "" };
+                let text = format!("{}{suffix}", line_binding_label(&binding));
+                (text, tk.c(|t| t.text_primary))
             };
             let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
-            let record = div()
-                .id(SharedString::from(format!("terminal-shortcut-{id}")))
+            let record_id = SharedString::from(format!("terminal-shortcut-{id}"));
+            let record = control_box(div().id(record_id), recording, tk)
                 .test_support()
                 .w(tk.px(160.))
                 .flex_none()
                 .px(tk.px(8.))
                 .py(tk.px(3.))
-                .border_1()
-                .border_color(if recording {
-                    tk.c(|t| t.accent)
-                } else {
-                    tk.c(|t| t.control_stroke.over(t.background))
-                })
-                .rounded(tk.px(RADIUS_SM))
-                .bg(tk.c(|t| t.control_fill.over(t.background)))
                 .text_color(color)
                 .text_size(tk.text_px(12.))
                 .font_family(crate::ui::theme::css_monospace(cx))
@@ -779,17 +786,16 @@ impl SettingsView {
 
     fn set_report_token_state(
         &mut self,
-        state: explorer_platform::user_report_github::ReportTokenState,
+        state: ReportTokenState,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.report_token_state = state;
-        let placeholder =
-            if state == explorer_platform::user_report_github::ReportTokenState::Configured {
-                "Paste a new token to replace it"
-            } else {
-                "github_pat_\u{2026} or ghp_\u{2026}"
-            };
+        let placeholder = if state == ReportTokenState::Configured {
+            "Paste a new token to replace it"
+        } else {
+            "github_pat_\u{2026} or ghp_\u{2026}"
+        };
         self.report_token_input
             .update(cx, |st, cx| st.set_placeholder(placeholder, window, cx));
         cx.notify();
@@ -803,65 +809,48 @@ impl SettingsView {
         if draft.is_empty() {
             return;
         }
-        self.report_token_busy = true;
-        self.report_token_error = None;
-        cx.notify();
         let save = (AppState::get(cx).report_token_save)(draft);
-        let probe = AppState::get(cx).report_token.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let res = save.await;
-            let next_state = match &res {
-                Ok(()) => Some((probe)().await),
-                Err(_) => None,
-            };
-            this.update_in(cx, |this, window, cx| {
-                this.report_token_busy = false;
-                match res {
-                    Ok(()) => {
-                        this.report_token_input
-                            .update(cx, |st, cx| st.set_value("", window, cx));
-                        if let Some(state) = next_state {
-                            this.set_report_token_state(state, window, cx);
-                        }
-                    }
-                    Err(error) => {
-                        this.report_token_error = Some(error);
-                        cx.notify();
-                    }
-                }
-            })
-            .ok();
-        })
-        .detach();
+        self.run_report_token_op(save, true, window, cx);
     }
 
     fn clear_report_token(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.report_token_busy
-            || self.report_token_state
-                != explorer_platform::user_report_github::ReportTokenState::Configured
-        {
+        if self.report_token_busy || self.report_token_state != ReportTokenState::Configured {
             return;
         }
         self.report_token_input
             .update(cx, |st, cx| st.set_value("", window, cx));
+        let clear = (AppState::get(cx).report_token_clear)();
+        self.run_report_token_op(clear, false, window, cx);
+    }
+
+    /// Runs a change to the stored token, then shows the state it left or
+    /// its error. A save `takes_draft` once it succeeds; a failed one keeps
+    /// it for a retry.
+    fn run_report_token_op(
+        &mut self,
+        op: LocalBoxFuture<'static, Result<(), String>>,
+        takes_draft: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.report_token_busy = true;
         self.report_token_error = None;
         cx.notify();
-        let clear = (AppState::get(cx).report_token_clear)();
         let probe = AppState::get(cx).report_token.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let res = clear.await;
-            let next_state = match &res {
-                Ok(()) => Some((probe)().await),
-                Err(_) => None,
+            let outcome = match op.await {
+                Ok(()) => Ok(probe().await),
+                Err(error) => Err(error),
             };
             this.update_in(cx, |this, window, cx| {
                 this.report_token_busy = false;
-                match res {
-                    Ok(()) => {
-                        if let Some(state) = next_state {
-                            this.set_report_token_state(state, window, cx);
+                match outcome {
+                    Ok(state) => {
+                        if takes_draft {
+                            this.report_token_input
+                                .update(cx, |st, cx| st.set_value("", window, cx));
                         }
+                        this.set_report_token_state(state, window, cx);
                     }
                     Err(error) => {
                         this.report_token_error = Some(error);
@@ -882,67 +871,43 @@ impl SettingsView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        use explorer_platform::user_report_github::ReportTokenState as S;
-        let configured = self.report_token_state == S::Configured;
+        let configured = self.report_token_state == ReportTokenState::Configured;
         let status = match self.report_token_state {
-            S::Configured => {
+            ReportTokenState::Configured => {
                 "A token is saved. Text-only reports are created by your GitHub account."
             }
-            S::Unavailable => {
+            ReportTokenState::Unavailable => {
                 "OS credential storage is unavailable or locked, so reports are sent anonymously."
             }
-            S::Absent => {
+            ReportTokenState::Absent => {
                 "No token saved. Reports are sent anonymously through the Tauri Explorer report service."
             }
         };
-        let has_draft = !self.report_token_input.read(cx).value().trim().is_empty();
-        let can_save = !self.report_token_busy && has_draft;
-        let can_remove = !self.report_token_busy && configured;
-        let focused = self
-            .report_token_input
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window);
+        let input = &self.report_token_input;
+        let has_draft = !input.read(cx).value().trim().is_empty();
+        let focused = input.read(cx).focus_handle(cx).is_focused(window);
         let save_label = if configured { "Replace" } else { "Save" };
-        let field = div()
-            .id("setting-github-report-token-input")
-            .test_support()
-            .cursor_text()
+        let field_id = "setting-github-report-token-input";
+        let field = input_box(field_id, input, 13., tk, window, cx)
             .flex_1()
             .min_w_0()
             .px(tk.px(10.))
-            .py(tk.px(6.))
-            .rounded(tk.px(RADIUS_SM))
-            .border_1()
-            .border_color(if focused {
-                tk.c(|t| t.accent)
-            } else {
-                tk.c(|t| t.surface_stroke.over(t.background))
-            })
-            .bg(tk.c(|t| t.control_fill.over(t.background)))
-            .child(Styled::h(
-                Input::new(&self.report_token_input)
-                    .appearance(false)
-                    .px(px(0.))
-                    .py(px(0.))
-                    .text_size(tk.text_px(13.)),
-                tk.px(13. * crate::ui::field::NORMAL_LINE),
-            ));
-        let save_btn = text_button("setting-github-report-token-save", save_label, tk)
-            .test_support()
-            .px(tk.px(12.))
-            .py(tk.px(6.))
-            .font_weight(FontWeight::NORMAL)
-            .when(!can_save, |d| d.opacity(0.5).cursor_default())
+            .when(!focused, |d| {
+                d.border_color(tk.c(|t| t.surface_stroke.over(t.background)))
+            });
+        let can_save = !self.report_token_busy && has_draft;
+        let can_remove = !self.report_token_busy && configured;
+        let button = |id: &'static str, label: &'static str, enabled: bool| {
+            text_button(id, label, tk)
+                .test_support()
+                .font_weight(FontWeight::NORMAL)
+                .when(!enabled, |d| d.opacity(0.5).cursor_default())
+        };
+        let save_btn = button("setting-github-report-token-save", save_label, can_save)
             .when(can_save, |d| {
                 d.on_click(cx.listener(|this, _, window, cx| this.save_report_token(window, cx)))
             });
-        let remove_btn = text_button("setting-github-report-token-remove", "Remove", tk)
-            .test_support()
-            .px(tk.px(12.))
-            .py(tk.px(6.))
-            .font_weight(FontWeight::NORMAL)
-            .when(!can_remove, |d| d.opacity(0.5).cursor_default())
+        let remove_btn = button("setting-github-report-token-remove", "Remove", can_remove)
             .when(can_remove, |d| {
                 d.on_click(cx.listener(|this, _, window, cx| this.clear_report_token(window, cx)))
             });
@@ -1027,17 +992,15 @@ impl SettingsView {
                 SettingValue::Choice(current),
             ) => self.render_select(row, &current, tk, window, cx),
             (Control::Slider { .. }, SettingValue::Number(_)) => {
-                match self.sliders.iter().find(|(k, _)| *k == key) {
-                    Some((_, state)) => div()
-                        .id(SharedString::from(format!("setting-slider-{id}")))
-                        .test_support()
-                        // `.range-input`: 140px wide.
-                        .w(tk.px(140.))
-                        .flex_none()
-                        .child(state.clone())
-                        .into_any_element(),
-                    None => div().into_any_element(),
-                }
+                let slider = self.sliders.iter().find(|(k, _)| *k == key);
+                div()
+                    .id(SharedString::from(format!("setting-slider-{id}")))
+                    .test_support()
+                    // `.range-input`: 140px wide.
+                    .w(tk.px(140.))
+                    .flex_none()
+                    .children(slider.map(|(_, state)| state.clone()))
+                    .into_any_element()
             }
             (Control::Text { .. }, SettingValue::Text(current)) => {
                 self.render_text(row, &current, tk, window, cx)
@@ -1051,17 +1014,13 @@ impl SettingsView {
                                delta: i64,
                                cx: &mut Context<Self>| {
                     let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
-                    div()
-                        .id(SharedString::from(format!("setting-{dir}-{id}")))
+                    let step_id = SharedString::from(format!("setting-{dir}-{id}"));
+                    control_box(div().id(step_id), false, tk)
                         .test_support()
                         .size(tk.px(28.))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(tk.px(RADIUS_SM))
-                        .border_1()
-                        .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-                        .bg(tk.c(|t| t.control_fill.over(t.background)))
                         .text_color(tk.c(|t| t.text_secondary))
                         .when(enabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
                         .when(!enabled, |d| d.opacity(0.4))
@@ -1070,6 +1029,7 @@ impl SettingsView {
                         }))
                         .child(Icon::new(glyph).with_size(tk.px(14.)))
                 };
+                let value_id = SharedString::from(format!("setting-value-{id}"));
                 div()
                     .flex()
                     .flex_none()
@@ -1077,16 +1037,11 @@ impl SettingsView {
                     .gap(tk.px(4.))
                     .child(stepper("dec", IconName::Minus, n > min as f64, -step, cx))
                     .child(
-                        div()
-                            .id(SharedString::from(format!("setting-value-{id}")))
+                        control_box(div().id(value_id), false, tk)
                             .test_support()
                             .w(tk.px(60.))
                             .py(tk.px(4.))
                             .px(tk.px(8.))
-                            .rounded(tk.px(RADIUS_SM))
-                            .border_1()
-                            .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-                            .bg(tk.c(|t| t.control_fill.over(t.background)))
                             .text_center()
                             .text_size(tk.text_px(13.))
                             .text_color(tk.c(|t| t.text_primary))
@@ -1099,6 +1054,43 @@ impl SettingsView {
         }
     }
 
+    /// `row`'s description with the value its control does not show.
+    fn description(&self, row: &SettingRow, cx: &App) -> String {
+        let state = AppState::get(cx);
+        let s = &state.settings;
+        let shortcut = row.shortcut.and_then(|id| {
+            crate::domain::keybindings::effective(&state.store.keybindings, id)
+                .map(|keys| crate::domain::commands::display_shortcut(&keys))
+        });
+        let text = crate::domain::settings::shown_description(row, shortcut.as_deref());
+        let current = |name: &str| format!("current: \u{201c}{name}\u{201d}");
+        let note = match row.key {
+            // A WebView theme this shell does not offer by name still draws
+            // as the light or dark set its scheme matches.
+            SettingKey::Theme if !self.options_for(row, cx).iter().any(|(v, _)| *v == s.theme) => {
+                current(&state.themes.resolve(&s.theme, false).name)
+            }
+            // A user layout (from the layouts folder) is chosen by Switch
+            // Layout...; the row names it, and says why a broken one falls
+            // back (`LayoutThemeSetting.svelte`).
+            SettingKey::Layout if !LAYOUT_OPTIONS.iter().any(|(v, _)| *v == s.layout_theme) => {
+                match state.layouts.fallback_reason(&s.layout_theme) {
+                    Some(why) => format!("Using Default: {why}."),
+                    None => current(&state.layouts.resolve(&s.layout_theme).name),
+                }
+            }
+            SettingKey::BackgroundOpacity => format!("{}%", s.background_opacity),
+            SettingKey::WallpaperBlur => format!("{}px", s.background_blur),
+            SettingKey::PreviewFontSize => format!("{}px", s.preview_font_size),
+            SettingKey::TranslucencyOpacity => {
+                let pct = s.translucency_opacity;
+                return text.replace("(lower", &format!("({pct}%, lower"));
+            }
+            _ => return text,
+        };
+        format!("{text} ({note})")
+    }
+
     fn render_row(
         &self,
         row: &SettingRow,
@@ -1107,108 +1099,42 @@ impl SettingsView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let shortcut = row.shortcut.and_then(|id| {
-            crate::domain::keybindings::effective(&AppState::get(cx).store.keybindings, id)
-                .map(|keys| crate::domain::commands::display_shortcut(&keys))
-        });
-        let mut description = crate::domain::settings::shown_description(row, shortcut.as_deref());
-        // A WebView theme this shell does not offer by name still draws as
-        // the light or dark set its scheme matches.
-        if row.key == SettingKey::Theme {
-            let theme = AppState::get(cx).settings.theme.clone();
-            if !self.options_for(row, cx).iter().any(|(v, _)| *v == theme) {
-                let name = AppState::get(cx).themes.resolve(&theme, false).name.clone();
-                description = format!("{description} (current: \u{201c}{name}\u{201d})");
-            }
-        }
-        if row.key == SettingKey::BackgroundOpacity {
-            let pct = AppState::get(cx).settings.background_opacity;
-            description = format!("{description} ({pct}%)");
-        }
-        if row.key == SettingKey::WallpaperBlur {
-            let blur = AppState::get(cx).settings.background_blur;
-            description = format!("{description} ({blur}px)");
-        }
-        // A user layout (from the layouts folder) is chosen by Switch
-        // Layout...; the row names it, and says why a broken one falls back
-        // (`LayoutThemeSetting.svelte`).
-        if row.key == SettingKey::Layout {
-            let state = AppState::get(cx);
-            let layout = state.settings.layout_theme.clone();
-            if !LAYOUT_OPTIONS.iter().any(|(v, _)| *v == layout) {
-                if let Some(why) = state.layouts.fallback_reason(&layout) {
-                    description = format!("{description} (Using Default: {why}.)");
-                } else {
-                    let name = state.layouts.resolve(&layout).name.clone();
-                    description = format!("{description} (current: \u{201c}{name}\u{201d})");
-                }
-            }
-        }
-        if row.key == SettingKey::PreviewFontSize {
-            let size = AppState::get(cx).settings.preview_font_size;
-            description = format!("{description} ({size}px)");
-        }
-        if row.key == SettingKey::TranslucencyOpacity {
-            let pct = AppState::get(cx).settings.translucency_opacity;
-            description = format!(
-                "How much of the frosted-glass material the panels hide ({pct}%, lower = more see-through)"
-            );
-        }
+        let description = self.description(row, cx);
         let id = row.id();
-        if row.control == Control::LineShortcuts {
-            return setting_row_with(
-                SharedString::from(format!("setting-{id}")),
-                row.label,
-                description,
-                last,
-                tk,
-                Some(self.render_line_shortcuts(tk, cx)),
-            )
-            .test_support()
-            .into_any_element();
-        }
-        if row.control == Control::ReportToken {
-            return setting_row_with(
-                SharedString::from(format!("setting-{id}")),
-                row.label,
-                description,
-                last,
-                tk,
-                Some(self.render_report_token(tk, window, cx)),
-            )
-            .test_support()
-            .into_any_element();
-        }
-        setting_row(
-            SharedString::from(format!("setting-{id}")),
-            row.label,
-            description,
-            last,
-            tk,
-        )
-        .test_support()
-        .child(
-            // The control at its own width (`SettingRow`'s children: no
-            // column of their own), at the row's right end.
-            div()
-                .id(SharedString::from(format!("setting-control-{id}")))
+        let row_id = SharedString::from(format!("setting-{id}"));
+        let info = match row.control {
+            Control::LineShortcuts => Some(self.render_line_shortcuts(tk, cx)),
+            Control::ReportToken => Some(self.render_report_token(tk, window, cx)),
+            _ => None,
+        };
+        if info.is_some() {
+            return setting_row_with(row_id, row.label, description, last, tk, info)
                 .test_support()
-                .flex_none()
-                .flex()
-                // `.layout-theme-setting`: the control, then its actions
-                // under it, right-aligned.
-                .when(row.key == SettingKey::Layout, |d| {
-                    d.flex_col().items_end().gap(tk.px(6.))
-                })
-                .when(row.key != SettingKey::Layout, |d| {
-                    d.items_center().justify_end()
-                })
-                .child(self.render_control(row, tk, window, cx))
-                .when(row.key == SettingKey::Layout, |d| {
-                    d.child(self.render_layout_actions(tk, cx))
-                }),
-        )
-        .into_any_element()
+                .into_any_element();
+        }
+        // The control at its own width (`SettingRow`'s children: no column of
+        // their own), at the row's right end.
+        let control = div()
+            .id(SharedString::from(format!("setting-control-{id}")))
+            .test_support()
+            .flex_none()
+            .flex()
+            .child(self.render_control(row, tk, window, cx));
+        // `.layout-theme-setting`: the control, then its actions under it,
+        // right-aligned.
+        let control = if row.key == SettingKey::Layout {
+            control
+                .flex_col()
+                .items_end()
+                .gap(tk.px(6.))
+                .child(self.render_layout_actions(tk, cx))
+        } else {
+            control.items_center().justify_end()
+        };
+        setting_row(row_id, row.label, description, last, tk)
+            .test_support()
+            .child(control)
+            .into_any_element()
     }
 
     /// `.layout-actions`: "Open folder", and "Reset to Default", disabled
@@ -1259,51 +1185,44 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let title = section.label();
-        let body: Vec<AnyElement> = if section == Section::Ai {
-            // `LanguageModelsSettings.svelte`: the heading (`h4`: 14px at
-            // 600), its help, then the editor over the host text service,
-            // in the section's column with no inset (TEXT-O5).
-            let help = crate::domain::text_connections::HELP;
-            vec![
-                div()
-                    .text_size(tk.text_px(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(tk.c(|t| t.text_primary))
-                    .child("Language models".test_text("Language models"))
-                    .into_any_element(),
-                div()
-                    .pt(tk.px(4.))
-                    .text_size(tk.text_px(12.))
-                    .text_color(tk.c(|t| t.text_tertiary))
-                    .child(help.test_text(help))
-                    .into_any_element(),
-                self.language_models.clone().into_any_element(),
-            ]
-        } else if section == Section::Shortcuts {
-            // `.shortcuts-link`
-            vec![
-                text_button("settings-open-keybindings", "Open Keyboard Shortcuts", tk)
-                    .test_support()
-                    .px(tk.px(12.))
-                    .py(tk.px(8.))
-                    .font_weight(FontWeight::NORMAL)
+        let body: Vec<AnyElement> = match section {
+            Section::Ai => {
+                // `LanguageModelsSettings.svelte`: the heading (`h4`: 14px at
+                // 600), its help, then the editor over the host text service,
+                // in the section's column with no inset (TEXT-O5).
+                let help = crate::domain::text_connections::HELP;
+                vec![
+                    div()
+                        .text_size(tk.text_px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tk.c(|t| t.text_primary))
+                        .child("Language models".test_text("Language models"))
+                        .into_any_element(),
+                    div()
+                        .pt(tk.px(4.))
+                        .text_size(tk.text_px(12.))
+                        .text_color(tk.c(|t| t.text_tertiary))
+                        .child(help.test_text(help))
+                        .into_any_element(),
+                    self.language_models.clone().into_any_element(),
+                ]
+            }
+            Section::Shortcuts => {
+                let id = "settings-open-keybindings";
+                vec![link_button(id, "Open Keyboard Shortcuts", tk)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenKeybindings)))
-                    .into_any_element(),
-            ]
-        } else if section == Section::Plugins {
-            vec![text_button("settings-open-plugins", "Open Plugins", tk)
-                .test_support()
-                .px(tk.px(12.))
-                .py(tk.px(8.))
-                .font_weight(FontWeight::NORMAL)
+                    .into_any_element()]
+            }
+            Section::Plugins => vec![link_button("settings-open-plugins", "Open Plugins", tk)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenPlugins)))
-                .into_any_element()]
-        } else {
-            let n = rows.len();
-            rows.iter()
-                .enumerate()
-                .map(|(i, r)| self.render_row(r, i + 1 == n, tk, window, cx))
-                .collect()
+                .into_any_element()],
+            _ => {
+                let n = rows.len();
+                rows.iter()
+                    .enumerate()
+                    .map(|(i, r)| self.render_row(r, i + 1 == n, tk, window, cx))
+                    .collect()
+            }
         };
         div()
             .id(SharedString::from(format!(
@@ -1676,7 +1595,7 @@ impl Render for SettingsView {
         // body keeps its 8px scrollbar gutter inside the padding, so the
         // rows end 28px short of the card's edge (PIX-1213 i).
         let gutter = crate::ui::scrollbar::shows(&self.scroll, true);
-        let sections_body: Vec<AnyElement> = sections
+        let sections_body: Vec<Div> = sections
             .iter()
             .enumerate()
             .map(|(i, (section, rows))| {
@@ -1684,7 +1603,6 @@ impl Render for SettingsView {
                     .w_full()
                     .when(i + 1 < n, |d| d.mb(tk.px(24.)))
                     .child(self.render_section(*section, rows, &tk, window, cx))
-                    .into_any_element()
             })
             .collect();
         let body = div()
@@ -1704,18 +1622,11 @@ impl Render for SettingsView {
             // section` 24px apart), scrolling with the rows: the
             // WebView's card has no footer.
             .when(reset_all, |d| {
-                d.child(
-                    div().mt(tk.px(24.)).flex().child(
-                        text_button("settings-reset-all", "Reset All Settings", &tk)
-                            .test_support()
-                            .px(tk.px(12.))
-                            .py(tk.px(8.))
-                            .font_weight(FontWeight::NORMAL)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.confirm_reset_all(window, cx)
-                            })),
+                d.child(div().mt(tk.px(24.)).flex().child(
+                    link_button("settings-reset-all", "Reset All Settings", &tk).on_click(
+                        cx.listener(|this, _, window, cx| this.confirm_reset_all(window, cx)),
                     ),
-                )
+                ))
             })
             .when(empty, |d| {
                 d.child(

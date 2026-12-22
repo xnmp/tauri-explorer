@@ -21,6 +21,7 @@ use crate::domain::keybindings::{
 };
 use crate::domain::row_window::Rows;
 use crate::ui::app_state::AppState;
+use crate::ui::button;
 use crate::ui::field::{Field, TextField, NORMAL_LINE};
 use crate::ui::frac_rows;
 use crate::ui::settings::{
@@ -472,8 +473,7 @@ impl KeybindingsView {
                     0.5,
                 )
                 .into_any_element(),
-                small_button(SharedString::from(format!("kb-cancel-{key}")), "Cancel", tk)
-                    .test_support()
+                action_button(SharedString::from(format!("kb-cancel-{key}")), "Cancel", tk)
                     .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
                     .into_any_element(),
             ]
@@ -487,9 +487,7 @@ impl KeybindingsView {
             .on_click(cx.listener(move |this, _, w, cx| this.record(id, RecordMode::Single, w, cx)))
             .into_any_element()];
             out.push(
-                // `.header-btn.chord-btn`: the header buttons' chrome.
-                header_button(SharedString::from(format!("kb-chord-{key}")), "Chord", tk)
-                    .test_support()
+                action_button(SharedString::from(format!("kb-chord-{key}")), "Chord", tk)
                     .on_click(
                         cx.listener(move |this, _, w, cx| {
                             this.record(id, RecordMode::Chord, w, cx)
@@ -640,51 +638,22 @@ impl KeybindingsView {
     }
 }
 
-/// `.header-btn` / `.reset-all-btn` (one rule): Export, Import and Reset
-/// All beside the search field, and each row's Chord. A `<button>` takes
-/// WebKit's `font: -webkit-small-control`, so its line is CSS `normal`,
-/// not the page's 1.5: 8+8 padding, a 12px `normal` line and the border
-/// make it 32.5px, which sets the rows' 48.5px pitch (`PX2-N15`).
-fn header_button(id: impl Into<ElementId>, label: &'static str, tk: &Tokens) -> Stateful<Div> {
-    let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
-    div()
-        .id(id)
-        .flex_none()
-        .px(tk.px(12.))
-        .py(tk.px(8.))
-        .line_height(tk.px(12. * NORMAL_LINE))
-        .rounded(tk.px(RADIUS_SM))
-        .border_1()
-        .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-        .bg(tk.c(|t| t.control_fill.over(t.background)))
-        .text_size(tk.text_px(12.))
-        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
-        .text_color(tk.c(|t| t.text_secondary))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .child(label.test_text(label))
-}
-
-/// `.cancel-btn`: the recording row's compact button (a `<button>`, so a
-/// CSS `normal` line).
-fn small_button(id: SharedString, label: &'static str, tk: &Tokens) -> Stateful<Div> {
-    let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
-    div()
-        .id(id)
-        .flex_none()
-        .px(tk.px(8.))
-        .py(tk.px(4.))
-        .line_height(tk.px(11. * NORMAL_LINE))
-        .rounded(tk.px(RADIUS_SM))
-        .border_1()
-        .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-        .bg(tk.c(|t| t.control_fill.over(t.background)))
-        .text_size(tk.text_px(11.))
-        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
-        .text_color(tk.c(|t| t.text_secondary))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .child(label.test_text(label))
+/// Compact secondary button for header actions, Chord, and Cancel.
+fn action_button(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    tk: &Tokens,
+) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
+    button::sized_frame(
+        id,
+        button::Family::Modal,
+        button::Kind::Quiet,
+        button::Size::Compact,
+        tk.t.background,
+        tk,
+    )
+    .test_support()
+    .child(label.test_text(label))
 }
 
 /// `.shortcut-btn`: each key a `kbd` chip, `+` between keys of a step and
@@ -788,62 +757,47 @@ impl Render for KeybindingsView {
         let flagged = conflicted(&ov);
         let groups = editor_groups(&ov, &self.query);
         let empty = groups.is_empty();
-        // `.keybindings-list`: the lines at WebKit's fractional pitch, each
-        // a share of its column (`PX2-N15`, `ui::frac_rows`). A recording
-        // row wraps to its content, so it splits the list: the lines
-        // before it, the row, and the lines after it.
         let lines = keybindings::editor_lines(&groups, tk.scale);
         let row_h = keybindings::editor_row_height(tk.scale);
-        let active = lines
-            .iter()
-            .position(|(line, _)| matches!(line, EditorLine::Row(id) if self.is_active(*id)));
-        // Without a recording row the list is one column, built only where
-        // the 400px view meets it; while one records (a moment, at a row
-        // the user can see) every line is built.
-        // The list's view is at most 400px and never taller than the
-        // window, both known this frame (its own bounds are the previous
-        // layout's: a window that just grew left the list blank below).
-        let view = LIST_MAX.min(f32::from(window.viewport_size().height) / tk.scale);
-        let mut body: Vec<AnyElement> = Vec::new();
-        let segment =
-            |range: std::ops::Range<usize>, body: &mut Vec<AnyElement>, cx: &mut Context<Self>| {
-                if range.is_empty() {
-                    return;
-                }
-                let heights: Vec<f32> = lines[range.clone()].iter().map(|(_, h)| *h).collect();
-                let rows = Rows::new(&heights);
-                let shown = if active.is_none() {
-                    let top = frac_rows::scroll_top(&self.scroll, rows.total(), view, tk.scale);
-                    rows.window(top, view, frac_rows::OVERSCAN)
-                } else {
-                    0..rows.len()
-                };
-                let at = range.start;
-                body.push(
-                    frac_rows::column(&rows, shown, &tk, |k, height| {
-                        let (line, line_h) = lines[at + k];
-                        self.render_line(line, line_h, row_h, height, &flagged, &tk, cx)
-                    })
-                    .into_any_element(),
-                );
-            };
-        match active {
-            Some(a) => {
-                segment(0..a, &mut body, cx);
-                if let (EditorLine::Row(id), line_h) = lines[a] {
-                    body.push(
-                        div()
+        let body: AnyElement = if self.is_recording() {
+            // While recording or showing a conflict banner, lay out lines in a
+            // plain column so the active row expands naturally for its banner.
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .children(lines.iter().map(|&(line, line_h)| {
+                    match line {
+                        EditorLine::Row(id) if self.is_active(id) => div()
                             .w_full()
                             .flex_none()
                             .pb(tk.px((line_h - row_h).max(0.)))
                             .child(self.render_row(id, flagged.contains(&id), None, &tk, cx))
                             .into_any_element(),
-                    );
-                }
-                segment(a + 1..lines.len(), &mut body, cx);
-            }
-            None => segment(0..lines.len(), &mut body, cx),
-        }
+                        _ => self.render_line(
+                            line,
+                            line_h,
+                            row_h,
+                            tk.px(line_h).into(),
+                            &flagged,
+                            &tk,
+                            cx,
+                        ),
+                    }
+                }))
+                .into_any_element()
+        } else {
+            let view = LIST_MAX.min(f32::from(window.viewport_size().height) / tk.scale);
+            let heights: Vec<f32> = lines.iter().map(|(_, h)| *h).collect();
+            let rows = Rows::new(&heights);
+            let top = frac_rows::scroll_top(&self.scroll, rows.total(), view, tk.scale);
+            let shown = rows.window(top, view, frac_rows::OVERSCAN);
+            frac_rows::column(&rows, shown, &tk, |k, height| {
+                let (line, line_h) = lines[k];
+                self.render_line(line, line_h, row_h, height, &flagged, &tk, cx)
+            })
+            .into_any_element()
+        };
         let list = div()
             .id("kb-list")
             .test_support()
@@ -856,7 +810,7 @@ impl Render for KeybindingsView {
             })
             .flex()
             .flex_col()
-            .children(body)
+            .child(body)
             .when(empty, |d| {
                 d.child(
                     div()
@@ -940,20 +894,16 @@ impl Render for KeybindingsView {
                                         .min_w(tk.px(120.)),
                                 )
                                 .child(
-                                    header_button("kb-export", "Export", &tk)
-                                        .test_support()
+                                    action_button("kb-export", "Export", &tk)
                                         .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
                                 )
                                 .child(
-                                    header_button("kb-import", "Import", &tk)
-                                        .test_support()
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.pick_import(cx)),
-                                        ),
+                                    action_button("kb-import", "Import", &tk).on_click(
+                                        cx.listener(|this, _, _, cx| this.pick_import(cx)),
+                                    ),
                                 )
                                 .child(
-                                    header_button("kb-reset-all", "Reset All", &tk)
-                                        .test_support()
+                                    action_button("kb-reset-all", "Reset All", &tk)
                                         .on_click(cx.listener(|this, _, _, cx| this.reset_all(cx))),
                                 ),
                         )

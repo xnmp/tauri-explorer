@@ -299,7 +299,7 @@ impl DialogFrame {
         cx: &mut Context<V>,
         on_close: impl Fn(&mut V, &mut Context<V>) + 'static,
     ) -> Stateful<Div> {
-        self.build_with(window, cx, on_close, |card| card)
+        self.build_with(window, cx, on_close, |card, _| card)
     }
 
     /// Builds the overlay backdrop and dialog card, allowing `configure_card`
@@ -309,7 +309,7 @@ impl DialogFrame {
         window: &Window,
         cx: &mut Context<V>,
         on_close: impl Fn(&mut V, &mut Context<V>) + 'static,
-        configure_card: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
+        configure_card: impl FnOnce(Stateful<Div>, &mut Context<V>) -> Stateful<Div>,
     ) -> Stateful<Div> {
         let tk = Tokens::get(cx);
         let on_close = Rc::new(on_close);
@@ -428,7 +428,7 @@ impl DialogFrame {
             );
         }
 
-        let card_el = configure_card(el).test_support();
+        let card_el = configure_card(el, cx).test_support();
         let child = if self.animate {
             crate::ui::motion::reveal(
                 card_el,

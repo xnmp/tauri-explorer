@@ -38,10 +38,11 @@ use crate::domain::paths::directory_key;
 use crate::domain::toast::ToastKind;
 use crate::model::ai::{agent_caller, AgentRequest, AiError};
 use crate::ui::app_state::AppState;
-use crate::ui::button::Unavailable as _;
+use crate::ui::button;
 use crate::ui::field::{Field, TextField};
+use crate::ui::modal::{Card, DialogFrame};
 use crate::ui::plugins::{command, Handler, Invocation};
-use crate::ui::settings::{backdrop, card, close_button, text_button, DialogEvent};
+use crate::ui::settings::DialogEvent;
 use crate::ui::theme::Tokens;
 use crate::ui::workspace::ShowToast;
 use explorer_platform::ai::domain::AGENT_MAX_CONCURRENT;
@@ -656,137 +657,92 @@ impl AiColumnView {
 }
 
 impl Render for AiColumnView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let ready = self.ready(cx);
-        let accent = tk.t.status_text.accent;
-        // `.plugin-dialog .btn`: 8px 20px, 13px medium.
-        let btn = |id: &'static str, label: &'static str| {
-            text_button(id, label, &tk)
-                .test_support()
-                .px(tk.px(20.))
-                .py(tk.px(8.))
-        };
-        backdrop("ai-column-backdrop", cx, |_: &mut Self, cx| {
-            cx.emit(DialogEvent::Close)
-        })
-        .child(crate::ui::motion::reveal(
-            card("ai-column-dialog", 440., crate::ui::modal::Card::Panel, &tk)
-                .test_support()
-                .track_focus(&self.focus)
-                .capture_key_down(cx.listener(Self::key_down))
-                .child(
-                    // `.dialog-header`: 16px 20px over a divider.
-                    div()
-                        .id("ai-column-header")
+        let label = "What should the column show for each file?";
+        DialogFrame::new("ai-column", 440.)
+            .card(Card::Panel)
+            .title("Add AI column")
+            .focus(self.focus.clone())
+            .body(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(tk.px(6.))
+                    .child(
+                        div()
+                            .id("ai-column-label")
+                            .test_support()
+                            .text_size(tk.text_px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(tk.c(|t| t.text_secondary))
+                            .child(label.test_text(label)),
+                    )
+                    .child(
+                        div()
+                            .id("ai-column-description")
+                            .test_support()
+                            .w_full()
+                            .child(
+                                TextField::new(
+                                    "ai-column-description-input",
+                                    Field::PluginPrompt,
+                                    &self.description,
+                                )
+                                .w_full(),
+                            ),
+                    ),
+            )
+            .body(
+                div()
+                    .id("ai-column-note")
+                    .test_support()
+                    .text_size(tk.text_px(12.))
+                    .line_height(relative(1.45))
+                    .text_color(tk.c(|t| t.text_tertiary))
+                    .child(NOTE.test_text(NOTE)),
+            )
+            .footer(
+                div()
+                    .id("ai-column-actions")
+                    .test_support()
+                    .flex()
+                    .gap(tk.px(8.))
+                    .child(
+                        button::sized_frame_enabled(
+                            "ai-column-cancel",
+                            button::Family::Modal,
+                            button::Kind::Secondary,
+                            button::Size::Regular,
+                            true,
+                            tk.t.background,
+                            &tk,
+                        )
                         .test_support()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px(tk.px(20.))
-                        .py(tk.px(16.))
-                        .border_b_1()
-                        .border_color(tk.c(|t| t.divider))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(tk.px(8.))
-                                .child(crate::ui::icons::artwork_image(
-                                    crate::ui::icons::glyph("ai-column", accent),
-                                    f32::from(tk.px(20.)),
-                                ))
-                                .child(
-                                    div()
-                                        .id("ai-column-title")
-                                        .test_support()
-                                        .text_size(tk.text_px(16.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(tk.c(|t| t.text_primary))
-                                        .child("Add AI column".test_text("Add AI column")),
-                                ),
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close)))
+                        .child("Cancel".test_text("Cancel")),
+                    )
+                    .child(
+                        button::sized_frame_enabled(
+                            "ai-column-add",
+                            button::Family::Modal,
+                            button::Kind::Primary,
+                            button::Size::Regular,
+                            ready,
+                            tk.t.background,
+                            &tk,
                         )
-                        .child(
-                            close_button("ai-column-close", &tk, {
-                                let me = cx.entity().downgrade();
-                                move |_, _, cx| {
-                                    me.update(cx, |_, cx| cx.emit(DialogEvent::Close)).ok();
-                                }
-                            })
-                            .test_support(),
-                        ),
-                )
-                .child(
-                    // `.dialog-body`: 20px, a 16px column gap.
-                    div()
-                        .id("ai-column-body")
                         .test_support()
-                        .p(tk.px(20.))
-                        .flex()
-                        .flex_col()
-                        .gap(tk.px(16.))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(tk.px(6.))
-                                .child({
-                                    let label = "What should the column show for each file?";
-                                    div()
-                                        .id("ai-column-label")
-                                        .test_support()
-                                        .text_size(tk.text_px(13.))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(tk.c(|t| t.text_secondary))
-                                        .child(label.test_text(label))
-                                })
-                                .child(
-                                    div()
-                                        .id("ai-column-description")
-                                        .test_support()
-                                        .w_full()
-                                        .child(
-                                            TextField::new(
-                                                "ai-column-description-input",
-                                                Field::PluginPrompt,
-                                                &self.description,
-                                            )
-                                            .w_full(),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("ai-column-note")
-                                .test_support()
-                                .text_size(tk.text_px(12.))
-                                .line_height(relative(1.45))
-                                .text_color(tk.c(|t| t.text_tertiary))
-                                .child(NOTE.test_text(NOTE)),
-                        )
-                        .child(
-                            div()
-                                .id("ai-column-actions")
-                                .test_support()
-                                .flex()
-                                .justify_end()
-                                .gap(tk.px(8.))
-                                .child(btn("ai-column-cancel", "Cancel").on_click(
-                                    cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close)),
-                                ))
-                                .child(
-                                    btn("ai-column-add", "Add")
-                                        .border_color(tk.c(|t| t.accent))
-                                        .bg(tk.c(|t| t.accent))
-                                        .text_color(tk.c(|t| t.text_on_accent))
-                                        .unavailable_over(!ready, 0.5, tk.t.background)
-                                        .on_click(cx.listener(|this, _, w, cx| this.submit(w, cx))),
-                                ),
-                        ),
-                ),
-            "ai-column-reveal",
-            tk.px(1.),
-            crate::ui::motion::MODAL_CARD_QUICK,
-        ))
+                        .on_click(cx.listener(|this, _, w, cx| this.submit(w, cx)))
+                        .child("Add".test_text("Add")),
+                    ),
+            )
+            .build_with(
+                window,
+                cx,
+                |_, cx| cx.emit(DialogEvent::Close),
+                |c, cx| c.capture_key_down(cx.listener(Self::key_down)),
+            )
     }
 }

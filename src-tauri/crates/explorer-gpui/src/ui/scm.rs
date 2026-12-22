@@ -119,15 +119,6 @@ pub enum ScmEvent {
     },
 }
 
-/// The message box's grip being dragged (`resize: vertical`).
-struct MessageGrip;
-
-impl Render for MessageGrip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
-
 /// A diff-follow waiting for the status load issued after its operation
 /// (`ticket` or newer): what ran, on which file.
 struct Follow {
@@ -157,10 +148,9 @@ pub struct ScmPanel {
     drawn: std::cell::RefCell<std::collections::HashSet<String>>,
     /// The stop holding the keyboard at the last frame.
     revealed: Option<String>,
-    /// The message box's height once its grip was dragged (design px).
-    message_height: Option<f32>,
-    /// A grip drag: the pointer's start y and the height then.
-    grip_origin: Option<(f32, f32)>,
+    /// The message box's vertical resize state (`ui::field::AreaResize`).
+    message_resize: Entity<crate::ui::field::AreaResize>,
+    _message_resize_sub: Subscription,
     follow: Option<Follow>,
 }
 
@@ -197,6 +187,8 @@ impl ScmPanel {
                 cx.notify();
             }
         });
+        let message_resize = cx.new(|_| crate::ui::field::AreaResize::default());
+        let message_resize_sub = cx.observe(&message_resize, |_, _, cx| cx.notify());
         let mut panel = Self {
             state: ScmState::default(),
             message,
@@ -211,8 +203,8 @@ impl ScmPanel {
             stops: Default::default(),
             drawn: Default::default(),
             revealed: None,
-            message_height: None,
-            grip_origin: None,
+            message_resize,
+            _message_resize_sub: message_resize_sub,
             follow: None,
         };
         panel.load(dir, cx);
@@ -1713,7 +1705,7 @@ impl ScmPanel {
                 // `.commit-message`: control fill, divider border, 4px
                 // radius, 8px 10px padding, 13px text, at least 52px, and
                 // `resize: vertical`: the corner grip drags its height.
-                let height = self.message_height.unwrap_or(MESSAGE_MIN_HEIGHT);
+                let height = self.message_height(cx);
                 div()
                     .id("scm-message")
                     // A `<textarea>`'s I-beam over its padding too (AUD-6).
@@ -1739,7 +1731,13 @@ impl ScmPanel {
                             .with_size(px(MESSAGE_TEXT * tk.scale / 0.875))
                             .h(tk.px(height - 2.0 * MESSAGE_PAD_Y - 2.0)),
                     )
-                    .child(self.render_grip(tk, cx))
+                    .child(crate::ui::field::area_grip_with_id(
+                        "scm-message-grip",
+                        &self.message_resize,
+                        MESSAGE_MIN_HEIGHT,
+                        MESSAGE_MIN_HEIGHT,
+                        tk,
+                    ))
             })
             .children(self.state.commit_error.clone().map(|e| {
                 div()
@@ -1830,50 +1828,12 @@ impl ScmPanel {
             .into_any_element()
     }
 
-    /// The message box's resize grip: the textarea's corner resizer, two
-    /// short diagonal strokes in tertiary text.
-    fn render_grip(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let stroke = tk.t.text_tertiary;
-        div()
-            .id("scm-message-grip")
-            .test_support()
-            .absolute()
-            .right(tk.px(1.))
-            .bottom(tk.px(1.))
-            .size(tk.px(10.))
-            .cursor(CursorStyle::ResizeUpDown)
-            .child(crate::ui::icons::artwork_image(
-                crate::ui::icons::glyph("resize-grip", stroke),
-                f32::from(tk.px(10.)),
-            ))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, e: &MouseDownEvent, _, cx| {
-                    let height = this.message_height.unwrap_or(MESSAGE_MIN_HEIGHT);
-                    this.grip_origin = Some((f32::from(e.position.y), height));
-                    cx.stop_propagation();
-                }),
-            )
-            .on_drag(MessageGrip, |_, _, _, cx| cx.new(|_| MessageGrip))
-            .into_any_element()
-    }
-
-    /// The grip moved: the box follows the pointer, never under 52px.
-    fn drag_grip(&mut self, y: f32, cx: &mut Context<Self>) {
-        let Some((y0, h0)) = self.grip_origin else {
-            return;
-        };
-        let scale = Tokens::get(cx).scale;
-        let next = (h0 + (y - y0) / scale).max(MESSAGE_MIN_HEIGHT);
-        if self.message_height != Some(next) {
-            self.message_height = Some(next);
-            cx.notify();
-        }
-    }
-
     /// The box's drawn height (tests).
-    pub fn message_height(&self) -> f32 {
-        self.message_height.unwrap_or(MESSAGE_MIN_HEIGHT)
+    pub fn message_height(&self, cx: &App) -> f32 {
+        self.message_resize
+            .read(cx)
+            .height()
+            .unwrap_or(MESSAGE_MIN_HEIGHT)
     }
 
     fn render_banner(
@@ -2076,20 +2036,7 @@ impl Render for ScmPanel {
                 context
             })
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::row_key))
-            .on_drag_move::<MessageGrip>(cx.listener(
-                |this, e: &DragMoveEvent<MessageGrip>, _, cx| {
-                    this.drag_grip(f32::from(e.event.position.y), cx)
-                },
-            ))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, _| this.grip_origin = None),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, _| this.grip_origin = None),
-            );
+            .on_key_down(cx.listener(Self::row_key));
         let root = if lt.scm.is_island() {
             let [mt, mr, mb, ml] = lt.scm_margin;
             crate::ui::layout::panel(

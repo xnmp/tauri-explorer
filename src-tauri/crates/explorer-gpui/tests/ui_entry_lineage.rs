@@ -243,7 +243,7 @@ async fn lineage_groups_edits_labels_children_and_toggles_from_view_menu(cx: &mu
     assert_eq!(show_traces.checked, Some(true));
     assert_eq!(
         show_traces.command,
-        MenuCommand::ToggleLineage("trace.lineage".into())
+        MenuCommand::action(ToggleLineageProvider("trace.lineage".into()))
     );
 
     // Toggling "Show Traces" off flattens the listing back to all 4 files.

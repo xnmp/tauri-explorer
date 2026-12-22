@@ -12,6 +12,7 @@
 //! `AppState::url_opener`; tests record both, so nothing leaves the machine.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -26,17 +27,20 @@ use crate::ui::button::Unavailable as _;
 
 use crate::domain::toast::ToastKind;
 use crate::domain::user_report::{self as rules, DiagnosticKind, Kind, ReportTokenState, Route};
-use crate::model::user_report::{Attachment, Submission};
+use crate::model::platform::spawn;
+use crate::model::user_report::{Attachment, Drafts, Submission};
 use crate::ui::app_state::AppState;
 use crate::ui::field::{AreaResize, Field as FieldClass, TextField};
-use crate::ui::modal::{dialog_button, ButtonSize, Kind as ModalKind};
-use crate::ui::settings::{backdrop, DialogEvent};
+use crate::ui::modal::{backdrop, card, dialog_button, ButtonSize, Card, Kind as ModalKind};
+use crate::ui::settings::DialogEvent;
 use crate::ui::theme::Tokens;
 
 use crate::ui::tooltip::TooltipExt as _;
+use explorer_platform::load_diagnostics::report::FittedSlowLoadReport;
 use explorer_platform::user_report::{
     ReportAttachment, ReportDiagnostic, ReportSubmission, SubmitReportError, SubmittedUserReport,
 };
+use explorer_platform::user_report_github as github;
 
 /// Sends a report (the relay in the app; a recording double in tests). The
 /// second argument is the scale factor of the window it was written in.
@@ -97,16 +101,12 @@ pub fn app_clipboard() -> ReportClipboard {
     ReportClipboard {
         has: Rc::new(|| {
             Box::pin(async {
-                crate::model::platform::spawn(report::clipboard_has_report_attachment())
+                spawn(report::clipboard_has_report_attachment())
                     .await
                     .unwrap_or(false)
             })
         }),
-        read: Rc::new(|| {
-            Box::pin(crate::model::platform::spawn(
-                report::clipboard_read_report_attachment(),
-            ))
-        }),
+        read: Rc::new(|| Box::pin(spawn(report::clipboard_read_report_attachment()))),
     }
 }
 
@@ -149,11 +149,9 @@ pub fn no_token_clearer() -> TokenClearer {
 pub fn app_token() -> TokenSource {
     Rc::new(|| {
         Box::pin(async {
-            crate::model::platform::spawn(
-                explorer_platform::user_report_github::user_report_token_state(),
-            )
-            .await
-            .unwrap_or(ReportTokenState::Unavailable)
+            spawn(github::user_report_token_state())
+                .await
+                .unwrap_or(ReportTokenState::Unavailable)
         })
     })
 }
@@ -161,11 +159,9 @@ pub fn app_token() -> TokenSource {
 pub fn app_token_saver() -> TokenSaver {
     Rc::new(|token| {
         Box::pin(async move {
-            crate::model::platform::spawn(
-                explorer_platform::user_report_github::save_user_report_token(token),
-            )
-            .await
-            .map_err(|e| e.message)
+            spawn(github::save_user_report_token(token))
+                .await
+                .map_err(|e| e.message)
         })
     })
 }
@@ -173,11 +169,9 @@ pub fn app_token_saver() -> TokenSaver {
 pub fn app_token_clearer() -> TokenClearer {
     Rc::new(|| {
         Box::pin(async {
-            crate::model::platform::spawn(
-                explorer_platform::user_report_github::clear_user_report_token(),
-            )
-            .await
-            .map_err(|e| e.message)
+            spawn(github::clear_user_report_token())
+                .await
+                .map_err(|e| e.message)
         })
     })
 }
@@ -186,13 +180,11 @@ pub fn app_token_clearer() -> TokenClearer {
 /// GitHub-only browser opener and this session's logged warnings.
 pub fn app_sender() -> ReportSender {
     Rc::new(|submission, scale| {
-        Box::pin(crate::model::platform::spawn(
-            explorer_platform::user_report::submit_user_report(
-                submission,
-                move || scale,
-                crate::ui::about::VERSION,
-            ),
-        ))
+        Box::pin(spawn(explorer_platform::user_report::submit_user_report(
+            submission,
+            move || scale,
+            crate::ui::about::VERSION,
+        )))
     })
 }
 
@@ -209,11 +201,7 @@ pub fn app_opener() -> UrlOpener {
 }
 
 pub fn app_errors() -> ErrorsSource {
-    Rc::new(|| {
-        Box::pin(crate::model::platform::spawn(
-            explorer_platform::recent_errors::recent_errors(),
-        ))
-    })
+    Rc::new(|| Box::pin(spawn(explorer_platform::recent_errors::recent_errors())))
 }
 
 /// The crash the notice handed over (`crashReportStore.attached`): offered
@@ -239,10 +227,11 @@ const LINE: f32 = 1.5;
 /// Maximum edge (device px) of a decoded report attachment thumbnail (`RM-33`).
 const THUMB_MAX_EDGE: u32 = 128;
 
-enum ThumbState {
-    Loading,
-    Ready(Arc<RenderImage>),
-    Failed,
+/// An image attachment's thumbnail: `None` while its decode runs, and after
+/// one that failed. Dropping it cancels the decode.
+struct Thumb {
+    image: Option<Arc<RenderImage>>,
+    _decode: Task<()>,
 }
 
 fn attachment_key(a: &Attachment) -> u64 {
@@ -302,13 +291,10 @@ pub struct ReportView {
     /// Whether a GitHub report token is stored (probed on open, `RM-32`).
     token_state: ReportTokenState,
     /// Decoded thumbnails for image attachments (`RM-33`), keyed by content.
-    thumbs: HashMap<u64, ThumbState>,
-    thumb_tasks: HashMap<u64, Task<()>>,
+    thumbs: HashMap<u64, Thumb>,
     scroll: ScrollHandle,
-    _errors: Task<()>,
-    _slow_loads: Option<Task<()>>,
-    _probe: Task<()>,
-    _token: Task<()>,
+    /// What the dialog reads as it opens.
+    _probes: Vec<Task<()>>,
 }
 
 impl EventEmitter<DialogEvent> for ReportView {}
@@ -364,43 +350,24 @@ impl ReportView {
                 window.refresh();
             }
         });
-        let source = AppState::get(cx).recent_errors.clone();
-        let errors = cx.spawn(async move |this, cx| {
-            let text = source().await;
-            this.update(cx, |this, cx| {
-                this.recent_errors = text;
-                cx.notify();
-            })
-            .ok();
-        });
-        let has = AppState::get(cx).report_clipboard.has.clone();
-        let probe = cx.spawn(async move |this, cx| {
-            let available = has().await;
-            this.update(cx, |this, cx| {
-                this.clipboard_available = available;
-                cx.notify();
-            })
-            .ok();
-        });
-        let token_src = AppState::get(cx).report_token.clone();
-        let token = cx.spawn(async move |this, cx| {
-            let state = token_src().await;
-            this.update(cx, |this, cx| {
-                this.token_state = state;
-                cx.notify();
-            })
-            .ok();
-        });
-        let recent_actions = (AppState::get(cx).recent_actions)();
-        let slow_loads = AppState::get(cx).slow_loads.clone();
-        let slow_loads_task = AppState::get(cx).log_dir.clone().map(|dir| {
+        let state = AppState::get(cx);
+        let errors = state.recent_errors.clone();
+        let has = state.report_clipboard.has.clone();
+        let token = state.report_token.clone();
+        let recent_actions = (state.recent_actions)();
+        let slow_loads = state.slow_loads.clone();
+        let log_dir = state.log_dir.clone();
+        let mut probes = vec![
+            Self::probe(errors, |this, text| this.recent_errors = text, cx),
+            Self::probe(has, |this, has| this.clipboard_available = has, cx),
+            Self::probe(token, |this, state| this.token_state = state, cx),
+        ];
+        probes.extend(log_dir.map(|dir| {
             cx.spawn(async move |this, cx| {
-                let disk = crate::model::platform::spawn(
-                    explorer_platform::load_diagnostics::recent_slow_loads(
-                        dir.join("slow-loads"),
-                        None,
-                    ),
-                )
+                let disk = spawn(explorer_platform::load_diagnostics::recent_slow_loads(
+                    dir.join("slow-loads"),
+                    None,
+                ))
                 .await;
                 this.update(cx, |this, cx| {
                     for entry in disk {
@@ -422,17 +389,10 @@ impl ReportView {
                 })
                 .ok();
             })
-        });
+        }));
         cx.on_release(|this: &mut Self, cx| {
-            let ready: Vec<Arc<RenderImage>> = this
-                .thumbs
-                .drain()
-                .filter_map(|(_, s)| match s {
-                    ThumbState::Ready(img) => Some(img),
-                    _ => None,
-                })
-                .collect();
-            this.thumb_tasks.clear();
+            let ready: Vec<Arc<RenderImage>> =
+                this.thumbs.drain().filter_map(|(_, t)| t.image).collect();
             if !ready.is_empty() {
                 cx.defer(move |cx| {
                     for window in cx.windows() {
@@ -465,25 +425,37 @@ impl ReportView {
             clipboard_available: false,
             token_state: ReportTokenState::Absent,
             thumbs: HashMap::new(),
-            thumb_tasks: HashMap::new(),
             scroll,
-            _errors: errors,
-            _slow_loads: slow_loads_task,
-            _probe: probe,
-            _token: token,
+            _probes: probes,
         }
+    }
+
+    /// Reads `source` once and stores what it gives through `set`.
+    fn probe<T: 'static>(
+        source: Rc<dyn Fn() -> LocalBoxFuture<'static, T>>,
+        set: impl FnOnce(&mut Self, T) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            let value = source().await;
+            this.update(cx, |this, cx| {
+                set(this, value);
+                cx.notify();
+            })
+            .ok();
+        })
     }
 
     /// The decoded thumbnail for attachment `index`, once ready (tests).
     pub fn attachment_thumb(&self, index: usize, cx: &App) -> Option<Arc<RenderImage>> {
-        let a = AppState::get(cx).report.attachments().get(index)?;
+        self.thumb(AppState::get(cx).report.attachments().get(index)?)
+    }
+
+    fn thumb(&self, a: &Attachment) -> Option<Arc<RenderImage>> {
         if a.is_video() {
             return None;
         }
-        match self.thumbs.get(&attachment_key(a)) {
-            Some(ThumbState::Ready(img)) => Some(img.clone()),
-            _ => None,
-        }
+        self.thumbs.get(&attachment_key(a))?.image.clone()
     }
 
     fn sync_thumbs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -495,40 +467,33 @@ impl ReportView {
             .map(|a| (attachment_key(a), a.bytes.clone()))
             .collect();
         let keep: Vec<u64> = needed.iter().map(|(k, _)| *k).collect();
-        self.thumbs.retain(|k, state| {
-            if keep.contains(k) {
-                return true;
+        self.thumbs.retain(|k, thumb| {
+            let kept = keep.contains(k);
+            if let Some(image) = thumb.image.take_if(|_| !kept) {
+                let _ = window.drop_image(image);
             }
-            if let ThumbState::Ready(img) = state {
-                let _ = window.drop_image(img.clone());
-            }
-            false
+            kept
         });
-        self.thumb_tasks.retain(|k, _| keep.contains(k));
         for (key, bytes) in needed {
             if self.thumbs.contains_key(&key) {
                 continue;
             }
-            self.thumbs.insert(key, ThumbState::Loading);
             let work = AppState::spawn_blocking(cx, move || decode_attachment_thumb(bytes));
-            let task = cx.spawn(async move |this, cx| {
+            let decode = cx.spawn(async move |this, cx| {
                 let decoded = work.await;
                 let _ = this.update(cx, |this, cx| {
-                    this.thumb_tasks.remove(&key);
-                    if !this.thumbs.contains_key(&key) {
-                        return;
+                    if let Some(thumb) = this.thumbs.get_mut(&key) {
+                        thumb.image =
+                            decoded.map(|buf| Arc::new(RenderImage::new([image::Frame::new(buf)])));
+                        cx.notify();
                     }
-                    let state = match decoded {
-                        Some(buf) => {
-                            ThumbState::Ready(Arc::new(RenderImage::new([image::Frame::new(buf)])))
-                        }
-                        None => ThumbState::Failed,
-                    };
-                    this.thumbs.insert(key, state);
-                    cx.notify();
                 });
             });
-            self.thumb_tasks.insert(key, task);
+            let thumb = Thumb {
+                image: None,
+                _decode: decode,
+            };
+            self.thumbs.insert(key, thumb);
         }
     }
 
@@ -625,7 +590,7 @@ impl ReportView {
             );
             fit_slow_loads_for_report(&reportable, slow_budget)
         } else {
-            explorer_platform::load_diagnostics::report::FittedSlowLoadReport {
+            FittedSlowLoadReport {
                 text: String::new(),
                 included: 0,
             }
@@ -651,6 +616,24 @@ impl ReportView {
         }
     }
 
+    /// The sections of `diagnostics` a report sent now would carry.
+    fn included(&self, diagnostics: &Diagnostics) -> Vec<(DiagnosticKind, String)> {
+        let crash = &diagnostics.crash;
+        let slow = &diagnostics.slow_loads.text;
+        let crash_on = self.include_crash && !crash.is_empty();
+        let slow_on = self.include_slow_loads && !slow.is_empty();
+        let opt_in = diagnostics.plan.iter();
+        [
+            (DiagnosticKind::CrashReport, crash, crash_on),
+            (DiagnosticKind::SlowLoads, slow, slow_on),
+        ]
+        .into_iter()
+        .chain(opt_in.map(|p| (p.section.kind, &p.text, p.included)))
+        .filter(|(_, _, on)| *on)
+        .map(|(kind, text, _)| (kind, text.clone()))
+        .collect()
+    }
+
     /// Submit: takes the draft, closes the dialog and sends it in the
     /// background (`submit()`).
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -658,24 +641,8 @@ impl ReportView {
             return;
         }
         let diagnostics = self.diagnostics(cx);
-        let mut sections: Vec<(DiagnosticKind, String)> = Vec::new();
+        let sections = self.included(&diagnostics);
         let crash_offered = !diagnostics.crash.is_empty();
-        if crash_offered && self.include_crash {
-            sections.push((DiagnosticKind::CrashReport, diagnostics.crash.clone()));
-        }
-        if !diagnostics.slow_loads.text.is_empty() && self.include_slow_loads {
-            sections.push((
-                DiagnosticKind::SlowLoads,
-                diagnostics.slow_loads.text.clone(),
-            ));
-        }
-        sections.extend(
-            diagnostics
-                .plan
-                .iter()
-                .filter(|p| p.included)
-                .map(|p| (p.section.kind, p.text.clone())),
-        );
         let Some(submission) = cx.global_mut::<AppState>().report.begin_submission() else {
             return;
         };
@@ -743,7 +710,6 @@ impl ReportView {
         let Some(token) = cx.global_mut::<AppState>().report.begin_read() else {
             return;
         };
-        self.error = None;
         let read = AppState::spawn_blocking(cx, move || {
             picked
                 .into_iter()
@@ -767,12 +733,24 @@ impl ReportView {
                 })
                 .collect::<Result<Vec<_>, String>>()
         });
+        self.settle_read(read, move |d, read| d.finish_read(token, read), cx);
+    }
+
+    /// Hands `read`'s outcome to the draft through `finish` and shows the
+    /// error it gives. The read belongs to the draft, which outlives this
+    /// dialog: it settles even if the dialog closed meanwhile (review of
+    /// batch G).
+    fn settle_read<R: 'static>(
+        &mut self,
+        read: impl Future<Output = R> + 'static,
+        finish: impl FnOnce(&mut Drafts, R) -> Option<String> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.error = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let read = read.await;
-            // The read belongs to the draft, which outlives this dialog: it
-            // settles even if the dialog closed meanwhile (review of batch G).
-            let error = cx.update(|cx| cx.global_mut::<AppState>().report.finish_read(token, read));
+            let error = cx.update(|cx| finish(&mut cx.global_mut::<AppState>().report, read));
             this.update(cx, |this, cx| {
                 this.error = error;
                 cx.notify();
@@ -792,25 +770,12 @@ impl ReportView {
         let Some(token) = cx.global_mut::<AppState>().report.begin_clipboard_read() else {
             return;
         };
-        self.error = None;
         let read = (AppState::get(cx).report_clipboard.read)();
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let read = read.await.map_err(|e| e.message).and_then(from_platform);
-            // The read belongs to the draft: it settles even if the dialog
-            // closed meanwhile.
-            let error = cx.update(|cx| {
-                cx.global_mut::<AppState>()
-                    .report
-                    .finish_clipboard_read(token, read)
-            });
-            this.update(cx, |this, cx| {
-                this.error = error;
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        let finish = move |d: &mut Drafts, read: Result<ReportAttachment, SubmitReportError>| {
+            let read = read.map_err(|e| e.message).and_then(from_platform);
+            d.finish_clipboard_read(token, read)
+        };
+        self.settle_read(read, finish, cx);
     }
 
     fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -840,7 +805,7 @@ enum Field {
 
 struct Diagnostics {
     crash: String,
-    slow_loads: explorer_platform::load_diagnostics::report::FittedSlowLoadReport,
+    slow_loads: FittedSlowLoadReport,
     plan: Vec<rules::Planned>,
 }
 
@@ -1119,41 +1084,205 @@ fn checkbox(id: impl Into<ElementId>, on: bool, text: &str, tk: &Tokens) -> Stat
         )
 }
 
+/// A form field under its label.
+fn labelled(text: &'static str, field: impl IntoElement, tk: &Tokens) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(tk.px(6.))
+        .child(label(text, tk))
+        .child(field)
+}
+
+/// Adds `kind` to `kinds`, or takes it out.
+fn flip(kinds: &mut Vec<DiagnosticKind>, kind: DiagnosticKind) {
+    if let Some(i) = kinds.iter().position(|k| *k == kind) {
+        kinds.remove(i);
+    } else {
+        kinds.push(kind);
+    }
+}
+
 impl ReportView {
-    #[allow(clippy::too_many_arguments)]
+    /// Images and videos: the label and its actions, the limits, the last
+    /// error and the attachments.
+    fn media(&self, tk: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
+        let report = &AppState::get(cx).report;
+        let submitting = report.submitting();
+        let reading_clipboard = report.reading_clipboard();
+        let clipboard_attached = report.clipboard_attached();
+        let attachments: Vec<_> = report
+            .attachments()
+            .iter()
+            .map(|a| (a.name.clone(), a.is_video(), self.thumb(a)))
+            .collect();
+        let action = |id: &'static str, text: &'static str| {
+            dialog_button(id, ModalKind::Secondary, ButtonSize::Compact, tk)
+                .test_support()
+                .child(text.test_text(text))
+        };
+        let attach = (!clipboard_attached).then(|| {
+            let enabled = !submitting && !reading_clipboard && self.clipboard_available;
+            let text = if reading_clipboard {
+                "Reading clipboard\u{2026}"
+            } else {
+                "Attach from clipboard"
+            };
+            action("report-attach-clipboard", text)
+                .unavailable(!enabled, 0.5)
+                .when(!self.clipboard_available, |b| {
+                    b.gtk_tooltip("No image or copied file in clipboard")
+                })
+                .when(enabled, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| this.attach_clipboard(cx)))
+                })
+        });
+        // A `<label class="btn compact">`: the page's 1.5 line, not a
+        // button's, in its 1px borders and 6px padding, zoomed unrounded as
+        // WebKit's (PIX-2(h)), and the body's tracking (PIX-4(j)).
+        let add = action("report-add-files", "Add images and videos")
+            .h(px(2. + (12. + 12. * LINE) * tk.scale))
+            .letter_spacing(tk.body_tracking())
+            .when(!submitting, |b| {
+                b.on_click(cx.listener(|this, _, _, cx| this.pick_files(cx)))
+            });
+        let heading = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            // Its label gives way to the actions (`flex-shrink`) and wraps:
+            // about 155px of the 430px card.
+            .child(label("Images and videos (optional)", tk).w(relative(0.36)))
+            .child(
+                // `.attachment-actions { flex-wrap: wrap; justify-content:
+                // flex-end }`: too narrow for both buttons side by side, so
+                // they stack at the right.
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .gap(tk.px(8.))
+                    .children(attach)
+                    .child(add),
+            );
+        let error = self.error.clone().map(|error| {
+            div()
+                .id("report-attachment-error")
+                .test_support()
+                .text_size(tk.text_px(12.))
+                .text_color(tk.c(|t| t.critical))
+                .child(error.clone().test_text(error))
+        });
+        let rows = attachments
+            .into_iter()
+            .enumerate()
+            .map(|(i, (name, video, thumb))| {
+                let thumb = thumb.map(|image| {
+                    img(ImageSource::Render(image))
+                        .size_full()
+                        .aspect_ratio(1.0)
+                        .rounded(tk.px(4.))
+                        .object_fit(ObjectFit::Cover)
+                        .id(("report-attachment-thumb", i))
+                        .test_support()
+                });
+                let remove = div()
+                    .id(("report-remove", i))
+                    .test_support()
+                    .px(tk.px(6.))
+                    .cursor_pointer()
+                    .child("\u{00D7}".test_text(format!("Remove {name}")))
+                    .when(!submitting, |d| {
+                        d.on_click(cx.listener(move |this, _, _, cx| this.remove(i, cx)))
+                    });
+                div()
+                    .id(("report-attachment", i))
+                    .flex()
+                    .items_center()
+                    .gap(tk.px(8.))
+                    .child(
+                        div()
+                            .size(tk.px(32.))
+                            .flex_none()
+                            .overflow_hidden()
+                            .rounded(tk.px(4.))
+                            .bg(tk.c(|t| t.control_fill.over(t.background)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(tk.text_px(10.))
+                            .when(video, |d| d.child("\u{25B6} Video"))
+                            .children(thumb),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(tk.text_px(12.))
+                            .child(name.clone().test_text(name)),
+                    )
+                    .child(remove)
+            });
+        div()
+            .id("report-attachments")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap(tk.px(8.))
+            .child(heading)
+            .child(hint("PNG, JPEG, GIF, MP4, WebM, or MOV. Up to 3 attachments, 2 MiB each and 3 MiB total. Use short clips or lower-quality recordings. Failed attachments can be retried until this window closes.", tk))
+            .children(error)
+            .children(rows)
+    }
+
+    /// One diagnostics section: its checkbox, what it holds, and the
+    /// preview of what would be sent.
     fn section(
         &self,
         kind: DiagnosticKind,
-        id: &'static str,
-        toggle: AnyElement,
-        hint_text: Option<String>,
+        toggle: &str,
+        about: Option<String>,
         preview: String,
         tk: &Tokens,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> impl IntoElement {
+        let slug = slug(kind);
+        let on = match kind {
+            DiagnosticKind::CrashReport => self.include_crash,
+            DiagnosticKind::SlowLoads => self.include_slow_loads,
+            _ => self.ticked.contains(&kind),
+        };
+        let include_id = SharedString::from(format!("report-include-{slug}"));
+        let toggle = checkbox(include_id, on, toggle, tk)
+            .test_support()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                match kind {
+                    DiagnosticKind::CrashReport => this.include_crash ^= true,
+                    DiagnosticKind::SlowLoads => this.include_slow_loads ^= true,
+                    _ => flip(&mut this.ticked, kind),
+                }
+                cx.notify();
+            }));
         let open = self.shown.contains(&kind);
         div()
-            .id(id)
+            .id(SharedString::from(format!("report-section-{slug}")))
             .test_support()
             .flex()
             .flex_col()
             .gap(tk.px(6.))
             .child(toggle)
-            .children(hint_text.map(|text| hint(text, tk)))
+            .children(about.map(|text| hint(text, tk)))
             .child(
                 div()
-                    .id(SharedString::from(format!("{id}-show")))
+                    .id(SharedString::from(format!("report-section-{slug}-show")))
                     .test_support()
                     .text_size(tk.text_px(12.))
                     .text_color(tk.c(|t| t.accent))
                     .cursor_pointer()
                     .child("Show what will be sent".test_text("Show what will be sent"))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(i) = this.shown.iter().position(|k| *k == kind) {
-                            this.shown.remove(i);
-                        } else {
-                            this.shown.push(kind);
-                        }
+                        flip(&mut this.shown, kind);
                         cx.notify();
                     })),
             )
@@ -1168,7 +1297,6 @@ impl ReportView {
                         .child(preview.clone().test_text(preview)),
                 )
             })
-            .into_any_element()
     }
 }
 
@@ -1177,38 +1305,21 @@ impl Render for ReportView {
         self.sync_thumbs(window, cx);
         let tk = Tokens::get(cx);
         let state = AppState::get(cx);
-        let draft = state.report.text().clone();
-        let attachments: Vec<(String, bool, Option<Arc<RenderImage>>)> = state
-            .report
-            .attachments()
-            .iter()
-            .map(|a| {
-                let thumb = (!a.is_video())
-                    .then(|| match self.thumbs.get(&attachment_key(a)) {
-                        Some(ThumbState::Ready(img)) => Some(img.clone()),
-                        _ => None,
-                    })
-                    .flatten();
-                (a.name.clone(), a.is_video(), thumb)
-            })
-            .collect();
+        let draft_kind = state.report.text().kind;
+        let attachment_count = state.report.attachments().len();
         let submitting = state.report.submitting();
         let reading = state.report.reading();
-        let reading_clipboard = state.report.reading_clipboard();
-        let clipboard_attached = state.report.clipboard_attached();
         let crash = state.attached_crash.clone();
         let can_submit = self.can_submit(cx);
         let diagnostics = self.diagnostics(cx);
-        let viewport = window.viewport_size();
         // The card fits small and zoomed windows: 16px margins, and only
         // the body scrolls, so the header and actions stay in view (#1892).
         // `100vw / --app-zoom - 32px` is `100vw - 32px * zoom` in window px.
-        let margin = f32::from(tk.px(32.));
-        let width = (f32::from(viewport.width) - margin).min(f32::from(tk.px(WIDTH)));
-        let max_h = f32::from(viewport.height) - margin;
+        let viewport = window.viewport_size();
+        let margin = tk.px(32.);
 
         let kind_button = |kind: Kind, text: &'static str, cx: &mut Context<Self>| {
-            let on = draft.kind == kind;
+            let on = draft_kind == kind;
             // `.kind-toggle button`: `padding: 6px 16px`, the button's own
             // 13.33px type, `calc(var(--radius-md) - 2px)`.
             div()
@@ -1259,212 +1370,41 @@ impl Render for ReportView {
                     .child(kind_button(Kind::Bug, "Bug", cx))
                     .child(kind_button(Kind::Feature, "Feature", cx)),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(tk.px(6.))
-                    .child(label("Title", &tk))
-                    .child(
-                        TextField::new("report-title", FieldClass::Report, &self.title).w_full(),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(tk.px(6.))
-                    .child(label("Description (optional)", &tk))
-                    // `<textarea rows="8">`, at least 130px: 8 lines of the 1.5 line.
-                    .child(
-                        TextField::area("report-description", FieldClass::Report, &self.body, 8)
-                            .resizable(&self.body_resize)
-                            .w_full(),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(tk.px(6.))
-                    .child(label(
-                        "How can we reach you? (GitHub handle, email \u{2014} optional)",
-                        &tk,
-                    ))
-                    .child(
-                        TextField::new("report-contact", FieldClass::Report, &self.contact)
-                            .w_full(),
-                    ),
-            );
-
-        // Images and videos.
-        let mut media = div()
-                .id("report-attachments")
-                .test_support()
-                .flex()
-                .flex_col()
-                .gap(tk.px(8.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        // Its label gives way to the actions (`flex-shrink`) and
-                        // wraps: about 155px of the 430px card.
-                        .child(label("Images and videos (optional)", &tk).w(relative(0.36)))
-                        .child(
-                            // `.attachment-actions { flex-wrap: wrap;
-                            // justify-content: flex-end }`: too narrow for both
-                            // buttons side by side, so they stack at the right.
-                            div()
-                                .flex()
-                                .flex_col()
-                                .items_end()
-                                .gap(tk.px(8.))
-                                .when(!clipboard_attached, |d| {
-                                    let enabled =
-                                        !submitting && !reading_clipboard && self.clipboard_available;
-                                    let text = if reading_clipboard {
-                                        "Reading clipboard\u{2026}"
-                                    } else {
-                                        "Attach from clipboard"
-                                    };
-                                    d.child(
-                                        dialog_button(
-                                            "report-attach-clipboard",
-                                            ModalKind::Secondary,
-                                            ButtonSize::Compact,
-                                            &tk,
-                                        )
-                                        .test_support()
-                                        .child(text.test_text(text))
-                                        .unavailable(!enabled, 0.5)
-                                        .when(!self.clipboard_available, |b| {
-                                            b.gtk_tooltip("No image or copied file in clipboard",)
-                                        })
-                                        .when(enabled, |b| {
-                                            b.on_click(
-                                                cx.listener(|this, _, _, cx| this.attach_clipboard(cx)),
-                                            )
-                                        }),
-                                    )
-                                })
-                                .child(
-                                    dialog_button(
-                                        "report-add-files",
-                                        ModalKind::Secondary,
-                                        ButtonSize::Compact,
-                                        &tk,
-                                    )
-                                    .test_support()
-                                    // A `<label class="btn compact">`: the
-                                    // page's 1.5 line, not a button's, in its
-                                    // 1px borders and 6px padding, zoomed
-                                    // unrounded as WebKit's (PIX-2(h)), and
-                                    // the body's tracking (PIX-4(j)).
-                                    .h(px(2. + (12. + 12. * LINE) * tk.scale))
-                                    .letter_spacing(tk.body_tracking())
-                                    .child("Add images and videos".test_text("Add images and videos"))
-                                    .when(!submitting, |b| {
-                                        b.on_click(cx.listener(|this, _, _, cx| this.pick_files(cx)))
-                                    }),
-                                ),
-                        ),
-                )
-                .child(hint("PNG, JPEG, GIF, MP4, WebM, or MOV. Up to 3 attachments, 2 MiB each and 3 MiB total. Use short clips or lower-quality recordings. Failed attachments can be retried until this window closes.", &tk));
-        if let Some(error) = &self.error {
-            media = media.child(
-                div()
-                    .id("report-attachment-error")
-                    .test_support()
-                    .text_size(tk.text_px(12.))
-                    .text_color(tk.c(|t| t.critical))
-                    .child(error.clone().test_text(error.clone())),
-            );
-        }
-        for (i, (name, video, thumb)) in attachments.iter().enumerate() {
-            media = media.child(
-                div()
-                    .id(("report-attachment", i))
-                    .flex()
-                    .items_center()
-                    .gap(tk.px(8.))
-                    .child(
-                        div()
-                            .size(tk.px(32.))
-                            .flex_none()
-                            .overflow_hidden()
-                            .rounded(tk.px(4.))
-                            .bg(tk.c(|t| t.control_fill.over(t.background)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(tk.text_px(10.))
-                            .when(*video, |d| d.child("\u{25B6} Video"))
-                            .when_some(thumb.clone(), |d, image| {
-                                d.child(
-                                    img(ImageSource::Render(image))
-                                        .size_full()
-                                        .aspect_ratio(1.0)
-                                        .rounded(tk.px(4.))
-                                        .object_fit(ObjectFit::Cover)
-                                        .id(("report-attachment-thumb", i))
-                                        .test_support(),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(tk.text_px(12.))
-                            .child(name.clone().test_text(name.clone())),
-                    )
-                    .child(
-                        div()
-                            .id(("report-remove", i))
-                            .test_support()
-                            .px(tk.px(6.))
-                            .cursor_pointer()
-                            .child("\u{00D7}".test_text(format!("Remove {name}")))
-                            .when(!submitting, |d| {
-                                d.on_click(cx.listener(move |this, _, _, cx| this.remove(i, cx)))
-                            }),
-                    ),
-            );
-        }
-        body = body.child(media);
+            .child(labelled(
+                "Title",
+                TextField::new("report-title", FieldClass::Report, &self.title).w_full(),
+                &tk,
+            ))
+            // `<textarea rows="8">`, at least 130px: 8 lines of the 1.5 line.
+            .child(labelled(
+                "Description (optional)",
+                TextField::area("report-description", FieldClass::Report, &self.body, 8)
+                    .resizable(&self.body_resize)
+                    .w_full(),
+                &tk,
+            ))
+            .child(labelled(
+                "How can we reach you? (GitHub handle, email \u{2014} optional)",
+                TextField::new("report-contact", FieldClass::Report, &self.contact).w_full(),
+                &tk,
+            ))
+            .child(self.media(&tk, cx));
 
         // The crash the notice handed over.
         if let Some(crash) = &crash {
             if diagnostics.crash.is_empty() {
                 body = body.child(hint("The crash report does not fit alongside this description. Shorten the description to include it; it stays saved for your next report otherwise.", &tk));
             } else {
-                let toggle = checkbox(
-                    "report-include-crash",
-                    self.include_crash,
-                    "Include the crash report",
-                    &tk,
-                )
-                .test_support()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.include_crash = !this.include_crash;
-                    cx.notify();
-                }))
-                .into_any_element();
                 let about = if crash.unclean {
                     format!("Saved on this computer when Tauri Explorer did not exit cleanly ({}): when it happened, the app version and your system details.", crash.file_name)
                 } else {
                     format!("Saved on this computer when Tauri Explorer crashed ({}): the error, where in the code it happened, the app version and your system details. It can contain folder paths, which will be public in the issue.", crash.file_name)
                 };
-                let preview = diagnostics.crash.clone();
                 body = body.child(self.section(
                     DiagnosticKind::CrashReport,
-                    "report-section-crash",
-                    toggle,
+                    "Include the crash report",
                     Some(about),
-                    preview,
+                    diagnostics.crash.clone(),
                     &tk,
                     cx,
                 ));
@@ -1477,23 +1417,10 @@ impl Render for ReportView {
             } else {
                 format!("Include {count} recent slow folder loads")
             };
-            let toggle = checkbox(
-                "report-include-slow-loads",
-                self.include_slow_loads,
-                &toggle_label,
-                &tk,
-            )
-            .test_support()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.include_slow_loads = !this.include_slow_loads;
-                cx.notify();
-            }))
-            .into_any_element();
             let about = "Recorded on this computer in the last 24 hours when a folder took more than 5 seconds to load: which step was slow, timings, entry counts and filesystem type. They include full folder paths (the slow folder, folders loading alongside or ahead of it, and mount points), which will be public in the issue. File names are not included.".to_string();
             body = body.child(self.section(
                 DiagnosticKind::SlowLoads,
-                "report-section-slow-loads",
-                toggle,
+                &toggle_label,
                 Some(about),
                 diagnostics.slow_loads.text.clone(),
                 &tk,
@@ -1501,34 +1428,11 @@ impl Render for ReportView {
             ));
         }
         for planned in diagnostics.plan.iter().filter(|p| p.offered) {
-            let kind = planned.section.kind;
-            let on = self.ticked.contains(&kind);
-            let toggle = checkbox(
-                SharedString::from(format!("report-include-{}", slug(kind))),
-                on,
-                planned.section.toggle,
-                &tk,
-            )
-            .test_support()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(i) = this.ticked.iter().position(|k| *k == kind) {
-                    this.ticked.remove(i);
-                } else {
-                    this.ticked.push(kind);
-                }
-                cx.notify();
-            }))
-            .into_any_element();
-            let id: &'static str = match kind {
-                DiagnosticKind::RecentErrors => "report-section-recent-errors",
-                _ => "report-section-recent-actions",
-            };
-            body = body.child(self.section(kind, id, toggle, None, planned.text.clone(), &tk, cx));
+            let (kind, toggle) = (planned.section.kind, planned.section.toggle);
+            body = body.child(self.section(kind, toggle, None, planned.text.clone(), &tk, cx));
         }
-        let includes = (!diagnostics.crash.is_empty() && self.include_crash)
-            || (!diagnostics.slow_loads.text.is_empty() && self.include_slow_loads)
-            || diagnostics.plan.iter().any(|p| p.included);
-        let route_notice = rules::route_notice(self.token_state, attachments.len());
+        let includes = !self.included(&diagnostics).is_empty();
+        let route_notice = rules::route_notice(self.token_state, attachment_count);
         let disclosure = format!(
                 "Submitting creates a public GitHub issue. {route_notice} Your description, optional contact details, app and OS version, and any images and videos will be public. Attachments are uploaded to public hosting. Local logs are not attached automatically{}.",
                 if includes { "; the diagnostics you included above are" } else { "" }
@@ -1599,24 +1503,16 @@ impl Render for ReportView {
 
         backdrop("report-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
             crate::ui::motion::reveal(
-                div()
-                    .id("report-dialog")
+                // `.modal-card.user-report-dialog`.
+                card("report-dialog", WIDTH, Card::Modal, &tk)
                     .test_support()
                     .track_focus(&self.focus)
                     .key_context("ReportDialog")
                     .capture_key_down(cx.listener(Self::key))
-                    .w(px(width))
-                    .max_h(px(max_h))
-                    .flex()
-                    .flex_col()
+                    .max_w(viewport.width - margin)
+                    .max_h(viewport.height - margin)
                     .gap(tk.px(GAP))
                     .p(tk.px(PAD))
-                    .overflow_hidden()
-                    // `.modal-card.user-report-dialog`.
-                    .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Modal, &tk))
-                    // A release on the card is not a click on the backdrop.
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         div()
                             .id("report-header")

@@ -31,7 +31,6 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
 use crate::domain::image_crop::{
     self as crop, Corner, CropRect, Destination, Edge, Grip, Phase, PixelSize, Session,
 };
@@ -41,6 +40,7 @@ use crate::model::image_crop::{Capture, SaveRequest};
 use crate::ui::actions::Run;
 use crate::ui::app_state::AppState;
 use crate::ui::button::{self, Family, Kind, Unavailable as _};
+use crate::ui::keyed;
 use crate::ui::preview::fit::fit_to_bounds;
 use crate::ui::settings::{DialogEvent, RADIUS_LG, RADIUS_SM};
 use crate::ui::theme::{hsla, Tokens};
@@ -123,8 +123,6 @@ pub struct ImageEditorView {
     hover: bool,
     focus: FocusHandle,
     handles: HashMap<Target, FocusHandle>,
-    /// The buttons' Enter and Space (`domain::button_keys`).
-    button_keys: ButtonKeys<Target>,
     fields: Vec<(Edge, Entity<InputState>)>,
     copy_name: Entity<InputState>,
     scroll: ScrollHandle,
@@ -210,7 +208,6 @@ impl ImageEditorView {
             hover: false,
             focus,
             handles,
-            button_keys: ButtonKeys::default(),
             fields,
             copy_name,
             scroll: ScrollHandle::new(),
@@ -654,55 +651,8 @@ impl ImageEditorView {
         }
     }
 
-    /// A focused button takes Enter and Space as a `<button>` does.
-    fn button_key_down(
-        &mut self,
-        target: Target,
-        e: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // A modifier leaves the key to shortcuts (`isNativeControlActivation`).
-        let (keys, outcome) = std::mem::take(&mut self.button_keys).key_down(
-            target,
-            &e.keystroke.key,
-            e.keystroke.modifiers.modified(),
-            e.is_held,
-        );
-        self.button_keys = keys;
-        self.button_outcome(target, outcome, window, cx);
-    }
-
-    fn key_up(&mut self, e: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(target) = self.focused(window, cx) else {
-            return;
-        };
-        if matches!(target, Target::Field(_) | Target::CopyName) {
-            return;
-        }
-        let (keys, outcome) =
-            std::mem::take(&mut self.button_keys).key_up(target, &e.keystroke.key);
-        self.button_keys = keys;
-        self.button_outcome(target, outcome, window, cx);
-    }
-
-    fn button_outcome(
-        &mut self,
-        target: Target,
-        outcome: KeyOutcome,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match outcome {
-            KeyOutcome::Press => {
-                cx.stop_propagation();
-                self.activate(target, window, cx);
-            }
-            KeyOutcome::Consume => cx.stop_propagation(),
-            KeyOutcome::Pass => {}
-        }
-    }
-
+    /// Escape and the canvas handles' keys; a focused button takes its own
+    /// (`ui::keyed`).
     fn key_down(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = e.keystroke.key.as_str();
         let shift = e.keystroke.modifiers.shift;
@@ -714,14 +664,7 @@ impl ImageEditorView {
             self.close(cx);
             return;
         }
-        let text_field = matches!(focused, Some(Target::Field(_) | Target::CopyName));
-        if text_field {
-            return;
-        }
         let (Some(rect), Some(size)) = (self.session.rect, self.session.size) else {
-            if let Some(t) = focused {
-                self.button_key_down(t, e, window, cx);
-            }
             return;
         };
         let next = match focused {
@@ -733,10 +676,6 @@ impl ImageEditorView {
             }
             Some(Target::Move) if self.editable() => {
                 crop::key_selection(rect, None, key, shift, size)
-            }
-            Some(t) if matches!(key, "enter" | "space") => {
-                self.button_key_down(t, e, window, cx);
-                return;
             }
             _ => None,
         };
@@ -852,7 +791,7 @@ impl ImageEditorView {
         kind: Kind,
         enabled: bool,
         tk: &Tokens,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         self.button_base(target, id, label, kind, enabled, tk, window, cx)
@@ -870,11 +809,12 @@ impl ImageEditorView {
         kind: Kind,
         enabled: bool,
         tk: &Tokens,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let focused = enabled && self.handles[&target].is_focused(window);
-        button::sized_frame(
+        let handle = &self.handles[&target];
+        let focused = enabled && handle.is_focused(window);
+        let el = button::sized_frame(
             id,
             Family::Modal,
             kind,
@@ -882,20 +822,29 @@ impl ImageEditorView {
             tk.t.background,
             tk,
         )
-        .track_focus(&self.handles[&target])
-        .when(enabled, |d| {
-            d.on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
-                if crate::ui::pointer_click(e) {
-                    this.activate(target, w, cx)
-                }
-            }))
-        })
-        .when(!label.is_empty(), |d| d.child(label.test_text(label)))
-        .when(focused, |d| d.child(button::focus_ring(Family::Modal, tk)))
-        .unavailable_over(!enabled, 0.5, tk.t.background)
+        .when(!label.is_empty(), |d| d.child(label.test_text(label)));
+        let el = if enabled {
+            // A press focuses the button, so a pixel field still being typed
+            // in commits (on its blur) before the click runs.
+            let focus = handle.clone();
+            let el = el.on_mouse_down(MouseButton::Left, move |_, w, cx| focus.focus(w, cx));
+            let press = keyed::press(cx, move |this, w, cx| this.activate(target, w, cx));
+            let stop = keyed::Stop {
+                id: id.into(),
+                radius: px(0.),
+                keys: keyed::Keys::Button,
+                click: true,
+            };
+            let unringed = crate::ui::pane::unringed(tk);
+            keyed::control_on(el, Some(handle), stop, press, &unringed, window, cx)
+        } else {
+            el.track_focus(handle)
+        };
+        el.when(focused, |d| d.child(button::focus_ring(Family::Modal, tk)))
+            .unavailable_over(!enabled, 0.5, tk.t.background)
     }
 
-    fn render_header(&self, tk: &Tokens, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn render_header(&self, tk: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let subtitle = match self.session.size {
             Some(s) => format!("{} \u{b7} {} \u{d7} {}", self.name, s.width, s.height),
             None => format!("{} ", self.name),
@@ -1324,13 +1273,19 @@ impl ImageEditorView {
             .into_any_element()
     }
 
-    fn render_view_controls(&self, tk: &Tokens, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn render_view_controls(
+        &self,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let view = !self.busy() && !self.confirm;
         let square = |this: &Self,
                       target: Target,
                       id: &'static str,
                       icon: IconName,
                       enabled: bool,
+                      window: &mut Window,
                       cx: &mut Context<Self>| {
             this.button_base(target, id, "", Kind::Secondary, enabled, tk, window, cx)
                 .w(tk.px(28.))
@@ -1371,6 +1326,7 @@ impl ImageEditorView {
                         "crop-zoom-out",
                         IconName::Minus,
                         view && self.zoom > 1.,
+                        window,
                         cx,
                     ))
                     .child(
@@ -1394,6 +1350,7 @@ impl ImageEditorView {
                         "crop-zoom-in",
                         IconName::Plus,
                         view && self.zoom < crop::MAX_VIEW_ZOOM,
+                        window,
                         cx,
                     )),
             )
@@ -1403,7 +1360,7 @@ impl ImageEditorView {
         &self,
         rect: CropRect,
         tk: &Tokens,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let editable = self.editable();
@@ -1458,7 +1415,12 @@ impl ImageEditorView {
             )
     }
 
-    fn render_footer(&self, tk: &Tokens, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_footer(
+        &self,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let can_save = self.session.can_save() && self.capture.is_some() && !self.confirm;
         let busy = self.busy();
         let name = self.copy_name.read(cx).value().to_string();
@@ -1590,11 +1552,6 @@ impl ImageEditorView {
 
 impl Render for ImageEditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // A button that lost focus drops its armed Space.
-        let keys = std::mem::take(&mut self.button_keys);
-        self.button_keys = crate::ui::button_focus(keys, window, |&t| {
-            self.target_focus(t, cx).is_focused(window)
-        });
         let tk = Tokens::get(cx);
         let viewport = window.viewport_size();
         let design_w = f32::from(viewport.width) / tk.scale;
@@ -1606,11 +1563,7 @@ impl Render for ImageEditorView {
         } else {
             (design_h * 0.5).clamp(STAGE_MIN, STAGE_HEIGHT)
         };
-        let gutter = if crate::ui::scrollbar::shows(&self.scroll, true) {
-            tk.px(tk.t.scrollbar().gutter)
-        } else {
-            px(0.)
-        };
+        let gutter = tk.px(tk.t.scrollbar().gutter);
         let stage = if self.session.phase == Phase::Loading {
             self.render_loading(stage_height, &tk)
         } else {
@@ -1730,7 +1683,6 @@ impl Render for ImageEditorView {
                     .key_context(CONTEXT)
                     .track_focus(&self.focus)
                     .capture_key_down(cx.listener(Self::key_down))
-                    .capture_key_up(cx.listener(Self::key_up))
                     .on_action(cx.listener(|this, _: &FocusNext, w, cx| this.cycle(false, w, cx)))
                     .on_action(cx.listener(|this, _: &FocusPrev, w, cx| this.cycle(true, w, cx)))
                     // Modal: no window command runs while the editor is open.

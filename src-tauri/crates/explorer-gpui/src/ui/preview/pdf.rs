@@ -21,7 +21,6 @@ use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
 use crate::domain::pdf_view::{
     self as dv, Click, Density, PdfKey, PdfView, Pointer, Wheel, FIT, MAX_ZOOM, ZOOM_STEP,
 };
@@ -30,6 +29,7 @@ use crate::model::pdf_raster::{
     checked_links, InfoJob, Link, LinkTarget, PageJob, PageSize, MAX_SCALE,
 };
 use crate::ui::app_state::AppState;
+use crate::ui::keyed;
 use crate::ui::preview::fit;
 use crate::ui::theme::Tokens;
 
@@ -124,8 +124,6 @@ pub struct PdfViewer {
     pointer: Pointer,
     focus: FocusHandle,
     controls: Vec<FocusHandle>,
-    /// The toolbar buttons' Enter and Space, by [`CONTROLS`] index.
-    control_keys: ButtonKeys<usize>,
     links: Vec<FocusHandle>,
 }
 
@@ -157,7 +155,6 @@ impl PdfViewer {
                 .iter()
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
-            control_keys: ButtonKeys::default(),
             links: Vec::new(),
         };
         this.load(cx);
@@ -706,41 +703,6 @@ impl PdfViewer {
         }
     }
 
-    fn root_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // A focused toolbar button takes Enter and Space as a `<button>`
-        // does (`domain::button_keys`).
-        if let Some(i) = self.controls.iter().position(|h| h.is_focused(window)) {
-            let (keys, outcome) = std::mem::take(&mut self.control_keys).key_down(
-                i,
-                &e.keystroke.key,
-                e.keystroke.modifiers.modified(),
-                e.is_held,
-            );
-            self.control_keys = keys;
-            self.control_outcome(i, outcome, cx);
-        }
-    }
-
-    fn root_key_up(&mut self, e: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(i) = self.controls.iter().position(|h| h.is_focused(window)) {
-            let (keys, outcome) =
-                std::mem::take(&mut self.control_keys).key_up(i, &e.keystroke.key);
-            self.control_keys = keys;
-            self.control_outcome(i, outcome, cx);
-        }
-    }
-
-    fn control_outcome(&mut self, i: usize, outcome: KeyOutcome, cx: &mut Context<Self>) {
-        match outcome {
-            KeyOutcome::Press => {
-                cx.stop_propagation();
-                self.activate(CONTROLS[i], cx);
-            }
-            KeyOutcome::Consume => cx.stop_propagation(),
-            KeyOutcome::Pass => {}
-        }
-    }
-
     // ── Drawing ──────────────────────────────────────────────────────────
 
     fn control(
@@ -749,10 +711,13 @@ impl PdfViewer {
         enabled: bool,
         unit: f32,
         density: Density,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let tk = Tokens::get(cx);
+        let tk = Tokens {
+            scale: unit,
+            ..Tokens::get(cx)
+        };
         let u = move |v: f32| px(v * unit);
         let (id, label, glyph): (&'static str, &'static str, &'static str) = match control {
             Control::Previous => ("pdf-previous", "Previous PDF page", "\u{2039}"),
@@ -766,18 +731,16 @@ impl PdfViewer {
             Control::Fullscreen => ("pdf-fullscreen", "View PDF fullscreen", "\u{26f6}"),
         };
         let i = CONTROLS.iter().position(|c| *c == control).unwrap_or(0);
-        let focused = self.controls[i].is_focused(window);
         // `.pdf-controls button` (min-width 28px, 0 6px), tighter compact.
         let (pad, min) = if density == Density::Regular {
             (6., 28.)
         } else {
             (4., 24.)
         };
-        div()
+        let el = div()
             .id(id)
             .test_support()
             .aria_label(label)
-            .track_focus(&self.controls[i])
             .flex_none()
             .flex()
             .items_center()
@@ -795,19 +758,17 @@ impl PdfViewer {
                 d.cursor_pointer()
                     .hover(|s| s.bg(tk.c(|t| t.hover)).text_color(tk.c(|t| t.text_primary)))
             })
-            // `:focus-visible`: the 2px focus stroke, inset, over the button.
             .relative()
-            .when(focused, |d| {
-                d.child(ring(u(2.), u(4.), tk.c(|t| t.focus_stroke)))
-            })
-            .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
-                if crate::ui::pointer_click(e) {
-                    cx.stop_propagation();
-                    this.activate(control, cx);
-                }
-            }))
-            .child(glyph.test_text(glyph))
-            .into_any_element()
+            .child(glyph.test_text(glyph));
+        let press = keyed::press(cx, move |this, _, cx| this.activate(control, cx));
+        let stop = keyed::Stop {
+            id: id.into(),
+            radius: u(4.),
+            keys: keyed::Keys::Button,
+            click: true,
+        };
+        let handle = Some(&self.controls[i]);
+        keyed::control_on(el, handle, stop, press, &tk, window, cx).into_any_element()
     }
 
     fn readout(id: &'static str, text: String, unit: f32, tk: &Tokens) -> AnyElement {
@@ -917,9 +878,7 @@ impl PdfViewer {
             .text_size(u(13.))
             .child(pages)
             .children(zooms)
-            .child(self.control(Control::Fullscreen, has_page, unit, density, window, cx))
-            .on_key_down(cx.listener(Self::root_key))
-            .on_key_up(cx.listener(Self::root_key_up));
+            .child(self.control(Control::Fullscreen, has_page, unit, density, window, cx));
         div()
             .id("pdf-preview")
             .test_support()
@@ -1120,12 +1079,6 @@ pub(super) fn ring(width: Pixels, radius: Pixels, color: Hsla) -> Div {
 
 impl Render for PdfViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // A toolbar button that lost focus drops its armed Space.
-        let controls = &self.controls;
-        self.control_keys =
-            crate::ui::button_focus(std::mem::take(&mut self.control_keys), window, |&i| {
-                controls.get(i).is_some_and(|h| h.is_focused(window))
-            });
         let unit = self.unit;
         self.render_with(unit, window, cx)
     }

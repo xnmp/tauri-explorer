@@ -534,7 +534,7 @@ where
     let handle = crate::executor::spawn_blocking(move || f(cancelled));
     let result = handle.await;
     GIT_TASKS.cleanup(id);
-    result.map_err(|e| AppError::Other(format!("git task join: {e}")))?
+    result?
 }
 
 async fn run_blocking_with_id<T, F>(task_id: Option<u64>, f: F) -> Result<T, AppError>
@@ -549,7 +549,7 @@ where
     let handle = crate::executor::spawn_blocking(move || f(cancelled));
     let result = handle.await;
     GIT_TASKS.cleanup(id);
-    result.map_err(|e| AppError::Other(format!("git task join: {e}")))?
+    result?
 }
 
 /// Initialize a new git repository at `path`. No-op if one already exists.
@@ -859,8 +859,7 @@ pub async fn git_trash_untracked(repo_path: String, paths: Vec<String>) -> Resul
             Some(error) => Err(AppError::Other(error)),
         }
     })
-    .await
-    .map_err(|error| AppError::WorkerFailed(error.to_string()))?
+    .await?
 }
 
 /// Resolve the repo root that contains `path`, or `None` if outside any repo.

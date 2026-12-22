@@ -110,14 +110,6 @@ fn load_valid(path: &Path) -> Option<Vec<u8>> {
         None
     }
 }
-fn publish(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let temp = path.with_extension(format!("tmp-{}", std::process::id()));
-    let result = std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, path));
-    if result.is_err() {
-        let _ = std::fs::remove_file(temp);
-    }
-    result
-}
 fn prune_cache_to_with<F>(cache_dir: &Path, max_entries: usize, max_bytes: u64, mut remove_file: F)
 where
     F: FnMut(&Path) -> std::io::Result<()>,
@@ -186,7 +178,7 @@ where
     match fetch(&url).ok().filter(|bytes| image_mime(bytes).is_some()) {
         Some(bytes) => {
             let _ = std::fs::remove_file(&missing_path);
-            publish(&image_path, &bytes).ok()?;
+            crate::config::write_cache_at(&image_path, &bytes).ok()?;
             prune_cache_to(cache_dir, MAX_CACHE_ENTRIES, MAX_CACHE_BYTES);
             Some(bytes)
         }

@@ -85,9 +85,7 @@ impl Drive {
 /// supplemented with UDisks volumes from the cached subscription, when one
 /// was registered (`linux_volumes::init_monitor`).
 pub async fn list() -> Result<Vec<Drive>, AppError> {
-    let drives = crate::executor::spawn_blocking(enumerate_drives)
-        .await
-        .map_err(|e| AppError::WorkerFailed(e.to_string()))?;
+    let drives = crate::executor::spawn_blocking(enumerate_drives).await?;
     #[cfg(target_os = "linux")]
     {
         return Ok(super::linux_volumes::supplement(drives.0, &drives.1).await);

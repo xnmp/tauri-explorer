@@ -1294,6 +1294,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `git_index_lock.rs` — `with_locked_index`: every libgit2 index writer (stage, unstage, discard) holds `index.lock` from read to write, editing a private mtime-preserving copy and renaming it over `index.lock` then `index`, so a concurrent git command fails instead of being silently overwritten (#1617); `IndexCase` picks exact-case or the repository's `core.ignorecase` lookups.
 - `process_ext/pipe_capture.rs` — shared Unix/Windows bounded stdout pipe capture with optional streaming and independently truncated prefix/suffix diagnostics; process-exit retirement drains queued bytes without a scheduling deadline.
 - `process_ext/windows_job.rs` — attach suspended launchers to kill-on-close JobObjects before descendants can start.
+- `process_ext/owned_tree.rs` — a long-lived child (plugin backend) and its descendants as one owner: process group or JobObject, killed before the child is reaped.
 - `native_deadline.rs` — scoped monotonic native lock, queue and RPC budgets.
 - `durable_dir.rs` — per-platform directory-entry durability barrier (Unix fsync, Windows writable directory-handle flush).
 - `service_state/artifacts.rs` — captured inputs, reserved output stages, sealing, acquisition proof and retained artifact custody.

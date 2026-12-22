@@ -289,8 +289,7 @@ pub async fn take_crash_report(dir: PathBuf) -> Result<Option<CrashReport>, AppE
             contents,
         }))
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    .await?
 }
 
 fn mark_seen(path: &Path) -> std::io::Result<()> {
@@ -365,8 +364,7 @@ pub async fn record_frontend_crash(
             .map_err(|e| AppError::Other(format!("Failed to write crash report: {}", e)))?;
         Ok(())
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    .await?
 }
 
 #[cfg(test)]

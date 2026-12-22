@@ -484,9 +484,7 @@ fn resolved_text(path: &Path) -> Result<String, AppError> {
 pub async fn set_as_wallpaper(path: String) -> Result<WallpaperOutcome, AppError> {
     // Wallpaper backends take text arguments (ADR 0031).
     let path = crate::wire_path::native_text(&path)?.into_owned();
-    tokio::task::spawn_blocking(move || set_as_wallpaper_sync(path))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    tokio::task::spawn_blocking(move || set_as_wallpaper_sync(path)).await?
 }
 
 fn set_as_wallpaper_sync(path: String) -> Result<WallpaperOutcome, AppError> {

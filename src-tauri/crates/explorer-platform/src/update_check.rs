@@ -104,8 +104,7 @@ pub async fn latest_release_notice(
             fetch_manifest(&crate::http_timeouts::bounded_agent(), CHANNEL_MANIFEST_URL)?;
         channel_notice(&manifest.version, current_version)
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    .await?
 }
 
 pub(crate) fn fetch_manifest(agent: &ureq::Agent, url: &str) -> Result<ChannelManifest, AppError> {

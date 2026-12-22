@@ -544,8 +544,7 @@ pub async fn query_entry_lineage(
             &_lease,
         )
     })
-    .await
-    .map_err(|error| AppError::WorkerFailed(error.to_string()))?
+    .await?
 }
 
 /// `origin_label` names the calling window.
@@ -578,8 +577,7 @@ pub async fn plugin_backend_invoke(
             &_lease,
         )
     })
-    .await
-    .map_err(|error| AppError::WorkerFailed(error.to_string()))?
+    .await?
 }
 
 pub async fn plugin_jobs_snapshot(label: String) -> Result<Value, AppError> {
@@ -587,40 +585,35 @@ pub async fn plugin_jobs_snapshot(label: String) -> Result<Value, AppError> {
         retry_services();
         job_bridge::snapshot(&label)
     })
-    .await
-    .map_err(|e| AppError::WorkerFailed(e.to_string()))?
+    .await?
 }
 pub async fn plugin_job_reveal(job_key: String) -> Result<Value, AppError> {
     crate::executor::spawn_blocking(move || {
         serde_json::to_value(job_bridge::latest_reveal(&job_key)?)
             .map_err(|e| AppError::Other(e.to_string()))
     })
-    .await
-    .map_err(|e| AppError::WorkerFailed(e.to_string()))?
+    .await?
 }
 pub async fn plugin_job_cancel(job_key: String) -> Result<Value, AppError> {
     crate::executor::spawn_blocking(move || {
         ensure_services()?;
         job_bridge::cancel(&job_key)
     })
-    .await
-    .map_err(|e| AppError::WorkerFailed(e.to_string()))?
+    .await?
 }
 pub async fn plugin_job_resume(job_key: String) -> Result<Value, AppError> {
     crate::executor::spawn_blocking(move || {
         ensure_services()?;
         job_bridge::resume(&job_key)
     })
-    .await
-    .map_err(|e| AppError::WorkerFailed(e.to_string()))?
+    .await?
 }
 pub async fn plugin_job_dismiss(job_key: String) -> Result<Value, AppError> {
     crate::executor::spawn_blocking(move || {
         ensure_services()?;
         job_bridge::dismiss(&job_key)
     })
-    .await
-    .map_err(|e| AppError::WorkerFailed(e.to_string()))?
+    .await?
 }
 
 /// The shell emits `plugins:changed` when this succeeds.
@@ -669,8 +662,7 @@ pub async fn set_plugin_package_enabled(id: String, enabled: bool) -> Result<(),
             enabled,
         )
     })
-    .await
-    .map_err(|cause| AppError::WorkerFailed(cause.to_string()))?
+    .await?
 }
 
 #[cfg(test)]
@@ -714,8 +706,7 @@ pub async fn ai_operations_snapshot() -> Result<Value, AppError> {
         retry_services();
         ai_operations::snapshot()
     })
-    .await
-    .map_err(|e| AppError::WorkerFailed(e.to_string()))?
+    .await?
 }
 pub async fn ai_operation_resolve(
     consumer_package: String,
@@ -726,8 +717,7 @@ pub async fn ai_operation_resolve(
         ensure_services()?;
         ai_operations::resolve(&consumer_package, &operation_id, &action)
     })
-    .await
-    .map_err(|e| AppError::WorkerFailed(e.to_string()))?
+    .await?
 }
 
 /// The committed package controls legacy settings compatibility, never a renderer flag.

@@ -53,8 +53,7 @@ async fn run_git_async(repo_path: String, args: Vec<String>) -> Result<(), AppEr
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
         run_git(&repo_path, &refs)
     })
-    .await
-    .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    .await?
 }
 
 async fn run_git_network_task<T, F>(task_id: u64, work: F) -> Result<T, AppError>
@@ -72,8 +71,7 @@ where
         drop(registration);
         result
     })
-    .await
-    .map_err(|error| AppError::Other(format!("git network task join: {error}")))?
+    .await?
 }
 
 #[cfg(test)]
@@ -141,8 +139,7 @@ async fn run_git_env_async(
             envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         run_git_with_env(&repo_path, &refs, &env_refs)
     })
-    .await
-    .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    .await?
 }
 
 fn run_pull_sync_with_hooks<AfterFetch, FastForwardStarted>(
@@ -205,9 +202,7 @@ where
 
 /// Checkout a branch (attached HEAD) or a commit OID (detached HEAD).
 pub async fn git_checkout(repo_path: String, target: String) -> Result<(), AppError> {
-    crate::executor::spawn_blocking(move || checkout(&repo_path, &target))
-        .await
-        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    crate::executor::spawn_blocking(move || checkout(&repo_path, &target)).await?
 }
 
 /// Create a branch `name` at `oid`. When `checkout` is true, switch to it.
@@ -218,29 +213,22 @@ pub async fn git_create_branch(
     checkout: bool,
 ) -> Result<(), AppError> {
     crate::executor::spawn_blocking(move || create_branch(&repo_path, &name, &oid, checkout))
-        .await
-        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+        .await?
 }
 
 /// Create a lightweight tag `name` at `oid`.
 pub async fn git_create_tag(repo_path: String, name: String, oid: String) -> Result<(), AppError> {
-    crate::executor::spawn_blocking(move || create_tag(&repo_path, &name, &oid))
-        .await
-        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    crate::executor::spawn_blocking(move || create_tag(&repo_path, &name, &oid)).await?
 }
 
 /// Cherry-pick `oid` onto the current branch.
 pub async fn git_cherry_pick(repo_path: String, oid: String) -> Result<(), AppError> {
-    crate::executor::spawn_blocking(move || cherry_pick(&repo_path, &oid))
-        .await
-        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    crate::executor::spawn_blocking(move || cherry_pick(&repo_path, &oid)).await?
 }
 
 /// Revert `oid` on the current branch (no editor).
 pub async fn git_revert(repo_path: String, oid: String) -> Result<(), AppError> {
-    crate::executor::spawn_blocking(move || revert(&repo_path, &oid))
-        .await
-        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    crate::executor::spawn_blocking(move || revert(&repo_path, &oid)).await?
 }
 
 /// Merge `target` (branch or OID) into the current branch (no editor).
@@ -248,38 +236,28 @@ pub async fn git_merge(
     repo_path: String,
     target: String,
 ) -> Result<Option<GitUndoAction>, AppError> {
-    crate::executor::spawn_blocking(move || merge(&repo_path, &target))
-        .await
-        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    crate::executor::spawn_blocking(move || merge(&repo_path, &target)).await?
 }
 
 /// Rebase the current branch onto `oid`.
 pub async fn git_rebase(repo_path: String, oid: String) -> Result<(), AppError> {
-    crate::executor::spawn_blocking(move || rebase(&repo_path, &oid))
-        .await
-        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    crate::executor::spawn_blocking(move || rebase(&repo_path, &oid)).await?
 }
 
 /// Apply a named stash without dropping it from the stash list.
 pub async fn git_stash_apply(repo_path: String, stash: String) -> Result<(), AppError> {
-    crate::executor::spawn_blocking(move || stash_apply(&repo_path, &stash))
-        .await
-        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    crate::executor::spawn_blocking(move || stash_apply(&repo_path, &stash)).await?
 }
 
 /// Apply a named stash and remove it only after a successful apply.
 pub async fn git_stash_pop(repo_path: String, stash: String) -> Result<(), AppError> {
-    crate::executor::spawn_blocking(move || stash_pop(&repo_path, &stash))
-        .await
-        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    crate::executor::spawn_blocking(move || stash_pop(&repo_path, &stash)).await?
 }
 
 /// Reset the current branch to `oid`. `mode` is `soft` | `mixed` | `hard`.
 pub async fn git_reset(repo_path: String, oid: String, mode: String) -> Result<(), AppError> {
     let mode = ResetMode::parse(&mode)?;
-    crate::executor::spawn_blocking(move || reset(&repo_path, &oid, mode))
-        .await
-        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    crate::executor::spawn_blocking(move || reset(&repo_path, &oid, mode)).await?
 }
 
 // ----- In-progress operation abort / continue (#294) ----- //
@@ -361,9 +339,7 @@ pub async fn git_branch_behind_upstream(
     repo_path: String,
     name: String,
 ) -> Result<Option<usize>, AppError> {
-    crate::executor::spawn_blocking(move || branch_behind_upstream(&repo_path, &name))
-        .await
-        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    crate::executor::spawn_blocking(move || branch_behind_upstream(&repo_path, &name)).await?
 }
 
 /// Delete a local branch (#371). `force` uses `-D` (drops unmerged commits);
@@ -374,16 +350,12 @@ pub async fn git_delete_branch(
     name: String,
     force: bool,
 ) -> Result<GitUndoAction, AppError> {
-    crate::executor::spawn_blocking(move || delete_branch(&repo_path, &name, force))
-        .await
-        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    crate::executor::spawn_blocking(move || delete_branch(&repo_path, &name, force)).await?
 }
 
 /// Delete a local tag and return the exact commit needed to recreate it.
 pub async fn git_delete_tag(repo_path: String, name: String) -> Result<GitUndoAction, AppError> {
-    crate::executor::spawn_blocking(move || delete_tag(&repo_path, &name))
-        .await
-        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    crate::executor::spawn_blocking(move || delete_tag(&repo_path, &name)).await?
 }
 
 /// Rename a local branch and capture the ref state required to rename it back.
@@ -392,9 +364,7 @@ pub async fn git_rename_branch(
     old_name: String,
     new_name: String,
 ) -> Result<GitUndoAction, AppError> {
-    crate::executor::spawn_blocking(move || rename_branch(&repo_path, &old_name, &new_name))
-        .await
-        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    crate::executor::spawn_blocking(move || rename_branch(&repo_path, &old_name, &new_name)).await?
 }
 
 /// Re-verify a recorded mutation and apply its inverse as one backend action.
@@ -403,9 +373,7 @@ pub async fn git_rename_branch(
 /// closing the frontend check-to-command race. A stale action is refused
 /// without changing the repository.
 pub async fn git_undo(repo_path: String, action: GitUndoAction) -> Result<(), AppError> {
-    crate::executor::spawn_blocking(move || undo(&repo_path, action))
-        .await
-        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    crate::executor::spawn_blocking(move || undo(&repo_path, action)).await?
 }
 
 /// Delete a branch on a remote (#371): `git push <remote> --delete <name>`.
@@ -435,9 +403,7 @@ pub async fn git_checkout_tracking(
     remote: String,
     name: String,
 ) -> Result<(), AppError> {
-    crate::executor::spawn_blocking(move || checkout_tracking(&repo_path, &remote, &name))
-        .await
-        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    crate::executor::spawn_blocking(move || checkout_tracking(&repo_path, &remote, &name)).await?
 }
 
 /// Outcome of a local-branch sync (#432).
@@ -769,9 +735,7 @@ fn sync_local_branches_with(
 pub async fn git_sync_local_branches(
     repo_path: String,
 ) -> Result<SyncLocalBranchesResult, AppError> {
-    crate::executor::spawn_blocking(move || sync_local_branches(&repo_path))
-        .await
-        .map_err(|e| AppError::Other(format!("git action task join: {e}")))?
+    crate::executor::spawn_blocking(move || sync_local_branches(&repo_path)).await?
 }
 
 #[cfg(test)]

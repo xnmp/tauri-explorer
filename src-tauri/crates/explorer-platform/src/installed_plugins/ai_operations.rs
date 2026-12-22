@@ -200,9 +200,23 @@ pub(super) fn auto_reconcile_in(
 ) -> Result<Vec<JobRecord>, AppError> {
     // Pending collection remains quota-visible and is retried by the existing
     // two-second automatic sweep even when no recovery candidates remain.
-    store.gc()?;
-    store.sweep_host_spools(backend::generation_live)?;
-    service_bridge::retry_removal_cancellations(store)?;
+    // One failing chore must not keep the others, or settlement, from running.
+    for (chore, result) in [
+        ("Collecting released AI operations", store.gc()),
+        (
+            "Sweeping plugin output",
+            store.sweep_host_spools(backend::generation_live),
+        ),
+        (
+            "Cancelling work of removed plugins",
+            service_bridge::retry_removal_cancellations(store),
+        ),
+    ] {
+        if let Err(cause) = result {
+            // Tried again every two seconds, so not a warning each time.
+            log::debug!("{chore} failed: {cause}");
+        }
+    }
     auto_reconcile_candidates(store, port, store.auto_settlement_operations()?)
 }
 fn auto_reconcile_candidates(

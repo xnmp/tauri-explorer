@@ -21,7 +21,7 @@
 use super::{
     check_image_file_size, decode_avif_bytes, decode_image_ungated, decode_limits, diag,
     generate_namespaced_cache_key, get_cache_dir, maybe_prune_with_budget, with_decode_gate,
-    with_inflight_lock, write_file_atomic, PruneBudget,
+    with_inflight_lock, PruneBudget,
 };
 use crate::error::AppError;
 use crate::image_crop::{avif_cicp_is_srgb, encode_avif_png, AvifPng};
@@ -523,7 +523,7 @@ fn encode_cicp_png(
 fn store(encoded: Encoded, cache_dir: &Path, cache_key: &str) -> Result<PathBuf, AppError> {
     fs::create_dir_all(cache_dir)?;
     let path = cache_dir.join(format!("{cache_key}.preview.{}", encoded.extension));
-    write_file_atomic(&path, &encoded.bytes)
+    crate::config::write_cache_at(&path, &encoded.bytes)
         .map_err(|e| image_error("Failed to save preview rendition", e))?;
     maybe_prune_with_budget(cache_dir, encoded.bytes.len() as u64, &RENDITION_BUDGET);
     Ok(path)
@@ -616,9 +616,7 @@ pub async fn get_preview_image(
     path: String,
     max_edge: u32,
 ) -> Result<PreviewImageSource, AppError> {
-    tokio::task::spawn_blocking(move || get_preview_image_sync(path, max_edge))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    tokio::task::spawn_blocking(move || get_preview_image_sync(path, max_edge)).await?
 }
 
 #[cfg(test)]

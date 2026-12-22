@@ -24,9 +24,8 @@ pub struct ArchiveListing {
 pub async fn list_archive_contents(archive_path: String) -> Result<ArchiveListing, AppError> {
     let started_at = std::time::Instant::now();
     let log_path = archive_path.clone();
-    let result = tokio::task::spawn_blocking(move || list_archive_contents_sync(&archive_path))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?;
+    let result =
+        tokio::task::spawn_blocking(move || list_archive_contents_sync(&archive_path)).await?;
     match result {
         Ok(listing) => {
             log::debug!(

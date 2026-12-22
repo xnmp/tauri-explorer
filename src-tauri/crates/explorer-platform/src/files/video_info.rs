@@ -157,8 +157,7 @@ pub async fn save_file_copy(source: String, destination: String) -> Result<(), A
     crate::executor::spawn_blocking(move || {
         save_copy(&source, &destination, super::file_identity::of_path)
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {e}")))?
+    .await?
 }
 
 fn save_copy(

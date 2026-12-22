@@ -258,7 +258,7 @@ mod tests {
         for units in [&[0x61, 0xD800, 0x62][..], &[0xDFFF], &[0xDC00, 0xD800]] {
             let native = std::ffi::OsString::from_wide(units);
             let wire = encode(&native).into_owned();
-            assert_eq!(decode_name(&wire).unwrap().as_ref(), native, "{units:x?}");
+            assert_eq!(decode_name(&wire).unwrap(), native, "{units:x?}");
         }
         // D83D DE00 as two halves is not how U+1F600 is encoded.
         let halves = encode_bytes(b"\xED\xA0\xBD\xED\xB8\x80").into_owned();

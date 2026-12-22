@@ -225,15 +225,7 @@ impl Tilt {
     pub fn render(self, bgra: &[u8], width: u32, height: u32) -> Vec<u8> {
         self.paint(bgra, width, height).map_or_else(
             || vec![0; self.canvas_px().pow(2) as usize * 4],
-            |canvas| {
-                let straight = canvas.pixels().iter().map(|px| px.demultiply());
-                straight
-                    .flat_map(|px| {
-                        let alpha = (px.alpha() as f32 * BACK_OPACITY).round() as u8;
-                        [px.red(), px.green(), px.blue(), alpha]
-                    })
-                    .collect()
-            },
+            |canvas| straight_alpha(&canvas, BACK_OPACITY),
         )
     }
 
@@ -286,6 +278,17 @@ impl Tilt {
         );
         usvg::Tree::from_str(&svg, &usvg::Options::default()).ok()
     }
+}
+
+/// `canvas`'s bytes with straight alpha, faded to `opacity`.
+pub(crate) fn straight_alpha(canvas: &tiny_skia::Pixmap, opacity: f32) -> Vec<u8> {
+    let straight = canvas.pixels().iter().map(|px| px.demultiply());
+    straight
+        .flat_map(|px| {
+            let alpha = (px.alpha() as f32 * opacity).round() as u8;
+            [px.red(), px.green(), px.blue(), alpha]
+        })
+        .collect()
 }
 
 /// A `w` x `h` rectangle at the origin, its corners rounded by `radius`.

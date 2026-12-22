@@ -21,7 +21,7 @@ use explorer_gpui::ui;
 use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::workspace::WorkspaceView;
-use gpui_kit::test::{TestQueryExt as _, TestWindowExt};
+use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt};
 use gpui_kit::{
     px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, InputEvent as _,
     Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
@@ -1429,4 +1429,52 @@ fn renaming_in_tiles_without_names_explains_itself_and_can_show_them(cx: &mut Te
     assert!(fx
         .ws
         .read_with(cx, |ws, cx| ws.active_pane().read(cx).state.edit.is_some()));
+}
+
+/// AUD-5: the image the OS carries for a multi-drag shows the front entry's
+/// picture (a thumbnail, or a folder's composited preview) in its own
+/// colours at the ghost's 0.6 opacity, clear outside the turned copies.
+#[gpui_kit::test]
+fn a_multi_drags_os_image_shows_the_thumbnail_and_the_folder_preview(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    set_size(cx, &fx, ThumbnailSize::Large);
+    cx.set_start_external_drag_result(fx.handle, true);
+    let blue = [20, 120, 230];
+    for (name, picture, rgb) in [
+        ("photo.png", "photo.png", RED),
+        ("vacation", "vacation/beach.png", blue),
+    ] {
+        let shown = path(&fx, picture);
+        wait_for(cx, &fx, picture, |cx| {
+            thumbs(cx, &shown)
+                .iter()
+                .any(|i| near_rgb(centre_rgb(i), rgb))
+        });
+        let entry = |name: &str| id(format!("entry-{}", path(&fx, name)));
+        let (front, other) = (entry(name), entry("notes.txt"));
+        let from = tile(cx, &fx, name).center();
+        cx.update_window(fx.handle, |_, w, cx| {
+            let secondary = Modifiers::secondary_key(cx);
+            w.click(front, cx);
+            w.click_with_modifiers(other, secondary, cx);
+            w.pointer_move(from, None, cx);
+            w.pointer_down(from, MouseButton::Left, cx);
+            for to in [
+                from + gpui_kit::point(px(20.), px(0.)),
+                gpui_kit::point(px(-40.), from.y),
+            ] {
+                w.pointer_move(to, Some(MouseButton::Left), cx);
+            }
+        })
+        .unwrap();
+        settle(cx, &fx);
+        let drags = cx.external_drags(fx.handle);
+        let image = drags.last().and_then(|d| d.image()).expect("a drag image");
+        let pixels = image.bgra.as_chunks::<4>().0;
+        let count = |shows: &dyn Fn(&[u8; 4]) -> bool| pixels.iter().filter(|p| shows(p)).count();
+        let own = count(&|p| p[3].abs_diff(153) <= 2 && near_rgb([p[2], p[1], p[0]], rgb));
+        assert!(own * 5 > pixels.len(), "{name}: {own} of {}", pixels.len());
+        assert_eq!(count(&|p| p[3] > 154), 0, "{name}: no more than 0.6");
+        assert_eq!(pixels[pixels.len() - 1][3], 0, "{name}: a clear corner");
+    }
 }

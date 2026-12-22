@@ -969,6 +969,7 @@ mod tests {
     use super::{bookmarks_menu, glyph_slot, recent_menu, row_menu};
     use super::{sections, AppState, Drive, DriveKind, SidebarAction};
     use crate::domain::menu::MenuEntry;
+    use crate::domain::theme::Rgba;
     use crate::ui::menus::{Dispatch, MenuCommand};
 
     /// What a menu lists: labels, with each item's check and disabled state.
@@ -1100,6 +1101,25 @@ mod tests {
         );
         assert!(crate::ui::icons::glyph_svg("google-drive").is_some());
         assert!(crate::ui::icons::glyph_svg("tux").is_some());
+    }
+
+    /// #2286: `getBookmarkIconColor` and `isCodeFolder`, by the folder's
+    /// name in any case.
+    #[test]
+    fn code_and_work_bookmarks_have_their_own_icon_and_colour() {
+        let mut st = state("/home/me");
+        for name in ["Repos", "work", "workshop"] {
+            st.store.add_bookmark(&format!("/data/{name}"));
+        }
+        let icon = |label: &str| {
+            let secs = sections(&st, 0);
+            let row = secs[0].rows.iter().find(|r| r.label == label).unwrap();
+            assert!(crate::ui::icons::glyph_svg(row.glyph).is_some());
+            (row.glyph, row.color)
+        };
+        assert_eq!(icon("Repos"), ("bookmark-code", Rgba::parse("#f97316")));
+        assert_eq!(icon("work"), ("bookmark-folder", Rgba::parse("#0ea5e9")));
+        assert_eq!(icon("workshop"), ("bookmark-folder", None));
     }
 
     #[test]

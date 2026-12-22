@@ -1675,3 +1675,34 @@ fn the_sidebars_recycle_bin_menu_empties_the_trash_after_confirmation(cx: &mut T
     confirm(cx, &fx);
     wait_for(cx, &fx, "the Trash to empty", |_, _| trashed_on_disk() == 0);
 }
+
+/// `trash-drop.ts` (#2290): the terminal takes no trash item, as it has no
+/// path to type, and neither does the sidebar beside its folders. Both say
+/// why, and the item stays in the bin.
+#[gpui_kit::test]
+fn a_refused_drag_out_of_the_bin_says_why(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::trash_label::{
+        platform_trash_text, TRASH_HAS_NO_PATH, TRASH_NEEDS_FOLDER,
+    };
+    let fx = fixture(cx);
+    trash(cx, &fx, &fx.root.join("notes.txt"));
+    open_bin(cx, &fx, 1);
+    let row = bin_row(&bin_entries(cx, &fx)[0]);
+    let said = |cx: &mut TestAppContext, text: &str| {
+        let want = (ToastKind::Info, platform_trash_text(text));
+        let toasts = ws_toasts(cx, &fx);
+        assert!(toasts.contains(&want), "{want:?} in {toasts:?}");
+    };
+
+    // The section's header is its other space.
+    drag_row(cx, &fx, row.clone(), "side-header-Bookmarks".into());
+    said(cx, TRASH_NEEDS_FOLDER);
+
+    // The pane must stay in the bin when the shell reports its folder.
+    cx.update(|cx| AppState::update_settings(cx, |s| s.explorer_follows_terminal = false));
+    run(cx, &fx, CommandId::OpenTerminal);
+    assert!(rendered(cx, &fx, "terminal-panel"));
+    drag_row(cx, &fx, row, "terminal-panel".into());
+    said(cx, TRASH_HAS_NO_PATH);
+    assert_eq!(names_in_bin(cx, &fx), ["notes.txt"]);
+}

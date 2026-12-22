@@ -641,3 +641,85 @@ async fn the_cursor_ring_sits_on_one_occurrence_of_a_repeated_merge_output(
     );
     assert_eq!(ring_y[3].1, second_m, "then it moves to the second");
 }
+
+/// #2287: "Select with Edits" adds every edit made from the selection, edits
+/// of edits included, and shows them; "Toggle Show Lineage" hides and shows
+/// the grouping. Both are offered only where they do something.
+#[gpui_kit::test]
+async fn the_lineage_commands_select_edits_and_toggle_the_grouping(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::commands::CommandId;
+    use explorer_gpui::ui::actions::Run;
+
+    let fx = open_fixture(
+        cx,
+        &["a.png", "b.png", "c.png", "other.png"],
+        |root| {
+            let from = |name: &str| {
+                vec![LineageParent::Entry {
+                    path: s(&root.join(name)),
+                }]
+            };
+            EntryLineage {
+                revision: "1".into(),
+                parents: BTreeMap::from([
+                    (s(&root.join("b.png")), from("a.png")),
+                    (s(&root.join("c.png")), from("b.png")),
+                ]),
+                labels: None,
+            }
+        },
+        |_| {},
+    );
+    let pane = fx.pane(cx);
+    let path = |name: &str| s(&fx.root.join(name));
+    let run = |cx: &mut TestAppContext, id: CommandId| {
+        cx.dispatch_action(fx.handle, Run::keys(id));
+        common::settle(cx, fx.handle, 3);
+    };
+    let select = |cx: &mut TestAppContext, name: &str| {
+        let path = path(name);
+        pane.update(cx, |p, cx| {
+            p.state.selection.select_only(path);
+            cx.notify();
+        });
+    };
+    let offered = |cx: &mut TestAppContext, label: &str| {
+        cx.simulate_keystrokes(fx.handle, "ctrl-shift-p");
+        cx.simulate_input(fx.handle, label);
+        common::settle(cx, fx.handle, 3);
+        let rows = fx
+            .ws
+            .read_with(cx, |ws, cx| ws.picker().map(|p| p.read(cx).item_labels()));
+        cx.simulate_keystrokes(fx.handle, "escape");
+        common::settle(cx, fx.handle, 3);
+        rows.expect("the palette")
+            .iter()
+            .any(|r| r.starts_with(label))
+    };
+
+    select(cx, "other.png");
+    assert!(!offered(cx, "Select with Edits"), "it has no edits");
+    select(cx, "a.png");
+    assert!(offered(cx, "Select with Edits"));
+    run(cx, CommandId::SelectWithEdits);
+    let mut selected = pane.read_with(cx, |p, _| p.state.selected_paths());
+    selected.sort();
+    assert_eq!(selected, [path("a.png"), path("b.png"), path("c.png")]);
+    let texts = fx.texts(cx);
+    for name in ["b.png", "c.png"] {
+        assert!(texts.iter().any(|t| t == name), "{name} shows: {texts:?}");
+    }
+
+    // Closed again, only the roots show.
+    pane.update(cx, |p, cx| {
+        p.state.toggle_peek(&path("a.png"));
+        cx.notify();
+    });
+    let grouped = |cx: &mut TestAppContext| fx.texts(cx).iter().all(|t| t != "b.png");
+    assert!(offered(cx, "Toggle Show Lineage"));
+    assert!(grouped(cx));
+    run(cx, CommandId::ToggleLineage);
+    assert!(!grouped(cx), "the listing is flat");
+    run(cx, CommandId::ToggleLineage);
+    assert!(grouped(cx), "and grouped again");
+}

@@ -2212,7 +2212,7 @@ impl WorkspaceView {
             peek_target: pane.state.peek_command_target().is_some(),
             peek_escape: pane.state.peek_escape_target().is_some(),
             lineage_offered: !pane.state.lineage.offered().is_empty(),
-            selection_has_edits: !pane.state.selected_edits().is_empty(),
+            selection_has_edits: pane.state.selection_has_edits(),
             terminal_enabled: AppState::get(cx).settings.enable_terminal,
             can_go_back: pane.state.can_go_back(),
             can_go_forward: pane.state.can_go_forward(),

@@ -1280,31 +1280,29 @@ impl PaneState {
         shown
     }
 
-    /// The selection's lineage descendants, which "Select with Edits"
-    /// adds. Empty where nothing is grouped.
-    pub fn selected_edits(&self) -> Vec<String> {
-        match &self.grouped {
-            Some(g) if !self.selection.is_empty() => {
-                g.descendants(&self.selection.ordered(&self.rows()))
-            }
-            _ => Vec::new(),
-        }
+    /// "Select with Edits" would add something (`canSelectWithEdits`).
+    pub fn selection_has_edits(&self) -> bool {
+        !self.selection.is_empty()
+            && self
+                .grouped
+                .as_ref()
+                .is_some_and(|g| g.has_edits(|p| self.selection.is_selected(p)))
     }
 
     /// `selectWithEdits`: adds every lineage descendant of the selected
-    /// files, opening their lineages so nothing selected is hidden.
+    /// files, opening their lineages. One the view cannot show stays
+    /// unselected, so no command acts on a file out of sight.
     pub fn select_with_edits(&mut self) {
-        let edits = self.selected_edits();
-        let Some(grouped) = self.grouped.as_ref().filter(|_| !edits.is_empty()) else {
+        let Some(grouped) = &self.grouped else {
             return;
         };
         let selected = self.selection.ordered(&self.rows());
-        for path in selected.iter().chain(&edits) {
-            for key in grouped.peeks_of(path) {
-                self.peek.expanded.open(&key);
-            }
+        let mut edits = grouped.descendants(&selected);
+        for key in grouped.edit_peeks(&selected, &edits) {
+            self.peek.expanded.open(&key);
         }
         self.rebuild_tree();
+        edits.retain(|p| self.position_of(p).is_some());
         self.selection.add_paths(edits);
     }
 

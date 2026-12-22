@@ -161,7 +161,15 @@ fn shown(cx: &mut TestAppContext) -> (Fixture, Oids) {
     let (fx, oids) = fixture(cx);
     run(cx, &fx, CommandId::GitShowGraph);
     assert!(exists(cx, &fx, "git-graph"), "graph shown");
+    past_read_ahead(cx, &fx);
     (fx, oids)
+}
+
+/// Lets the pane's one read-ahead of its repository (#2291) come and go, so
+/// a test that moves the clock counts only its own reads.
+fn past_read_ahead(cx: &mut TestAppContext, fx: &Fixture) {
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, fx);
 }
 
 fn settle(cx: &mut TestAppContext, fx: &Fixture) {
@@ -4667,6 +4675,13 @@ fn staged_and_unstaged_diffs_of_one_file_open_independently(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn a_hung_graph_watch_registration_leaves_the_window_working(cx: &mut TestAppContext) {
     let (fx, _) = fixture(cx);
+    // Nothing is read ahead while the graph is off.
+    let enable = |cx: &mut TestAppContext, on: bool| {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.enable_git_graph = on));
+    };
+    enable(cx, false);
+    past_read_ahead(cx, &fx);
+    enable(cx, true);
     let before = fx.watcher.live(&fx.root);
     fx.watcher.stall(&fx.root);
     run(cx, &fx, CommandId::GitShowGraph);

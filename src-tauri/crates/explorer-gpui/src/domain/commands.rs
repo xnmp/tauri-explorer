@@ -2091,17 +2091,27 @@ mod tests {
             ranked("zoom"),
             [(ZoomIn, 170), (ZoomOut, 170), (ZoomReset, 120)]
         );
-        // "hidden": a substring of both labels, prefix of neither.
+        // "hidden": a substring of two labels, prefix of neither, and a
+        // subsequence of "Toggle Show Lineage (Group Edits…".
         assert_eq!(
             ranked("hidden"),
-            [(ToggleHidden, 130), (ToggleManuallyHidden, 130)]
+            [
+                (ToggleHidden, 130),
+                (ToggleManuallyHidden, 130),
+                (ToggleLineage, 30)
+            ]
         );
         // "new f": two tokens; "Focus Pane Down" holds both as label
         // subsequences (n-e in "pane", w in "down"; f) but not the whole
         // query: 15 + 5.
         assert_eq!(
             ranked("new f"),
-            [(NewFolder, 170), (NewFile, 170), (FocusPaneDown, 20)]
+            [
+                (NewFolder, 170),
+                (NewFile, 170),
+                (SetDefaultViewMode, 20),
+                (FocusPaneDown, 20)
+            ]
         );
         // "tab": "New Tab" contains it (100 + 15) and so does its keyword
         // "open tab" (+25); the other tab labels only contain it (115);

@@ -206,13 +206,26 @@ impl GroupedLineage {
         self.children.get(&key)
     }
 
-    /// The peeks that show `path`'s children: itself and its groups.
-    pub fn peeks_of(&self, path: &str) -> Vec<String> {
-        self.children(path).map_or_else(Vec::new, |c| {
-            std::iter::once(path.to_owned())
-                .chain(c.groups.iter().map(|g| g.id.clone()))
-                .collect()
-        })
+    /// Whether a file made from one of the `selected` paths is not selected.
+    pub fn has_edits(&self, selected: impl Fn(&str) -> bool) -> bool {
+        let selected = |key: &String| self.path_by_key.get(key).is_some_and(|p| selected(p));
+        self.edges
+            .iter()
+            .any(|(child, parents)| parents.iter().any(selected) && !selected(child))
+    }
+
+    /// The rows to open so that every one of `edits`, the
+    /// [`Self::descendants`] of `paths`, shows once, under one of `paths`.
+    pub fn edit_peeks(&self, paths: &[String], edits: &[String]) -> Vec<String> {
+        let within: HashSet<String> = paths
+            .iter()
+            .chain(edits)
+            .filter_map(|p| path_key(p, self.windows))
+            .collect();
+        edits
+            .iter()
+            .flat_map(|edit| self.chain(edit, |parent| within.contains(parent)))
+            .collect()
     }
 
     /// Every lineage descendant of `paths`, without `paths`, in listing
@@ -245,19 +258,27 @@ impl GroupedLineage {
             .collect()
     }
 
-    /// The peeks to open to show `path` once: each ancestor file (root first),
-    /// and the group id it sits in under that ancestor. Empty for a root.
+    /// The rows to open to show `path` once, root first: each ancestor file,
+    /// and the group it sits in under that ancestor. Empty for a root.
     pub fn reveal_chain(&self, path: &str) -> Vec<String> {
-        let mut chain = Vec::new();
+        self.chain(path, |_| false)
+    }
+
+    /// [`Self::reveal_chain`] through `preferred` parents where there are
+    /// some, else the first. The rows are named by occurrence, as a file is
+    /// open per place it shows ([`occurrence_key`]).
+    fn chain(&self, path: &str, preferred: impl Fn(&str) -> bool) -> Vec<String> {
+        let mut ids = Vec::new();
         let mut visited = HashSet::new();
         let Some(mut key) = path_key(path, self.windows) else {
-            return chain;
+            return ids;
         };
         while let Some(parents) = self.edges.get(&key) {
             if !visited.insert(key.clone()) {
                 break;
             }
-            let Some(parent_key) = parents.first() else {
+            let parent = parents.iter().find(|p| preferred(p));
+            let Some(parent_key) = parent.or(parents.first()) else {
                 break;
             };
             let Some(parent_path) = self.path_by_key.get(parent_key) else {
@@ -273,16 +294,23 @@ impl GroupedLineage {
                         })
                         .collect();
                     co_keys.sort();
-                    chain.insert(
-                        0,
-                        safe(&format!("group:{parent_path}|{}", co_keys.join("|"))),
-                    );
+                    ids.push(safe(&format!("group:{parent_path}|{}", co_keys.join("|"))));
                 }
             }
-            chain.insert(0, parent_path.clone());
+            ids.push(parent_path.clone());
             key = parent_key.clone();
         }
-        chain
+        ids.iter()
+            .rev()
+            .scan(None, |above: &mut Option<String>, id| {
+                let key = match above {
+                    Some(above) => occurrence_key(above, id),
+                    None => id.clone(),
+                };
+                *above = Some(key.clone());
+                Some(key)
+            })
+            .collect()
     }
 }
 
@@ -714,7 +742,54 @@ mod tests {
         assert_eq!(a_children.groups[0].members, vec![3]);
         assert_eq!(
             grouped.reveal_chain("/pics/m.png"),
-            vec!["/pics/a.png", "group:/pics/a.png|/pics/b.png"]
+            vec!["/pics/a.png", "/pics/a.png\0group:/pics/a.png|/pics/b.png"]
+        );
+    }
+
+    /// #2287: a -> b -> c, and m made from a and b.
+    #[test]
+    fn edits_of_edits_are_found_and_opened_where_they_show() {
+        let listing = vec![file("a.png"), file("b.png"), file("c.png"), file("m.png")];
+        let lineage = EntryLineage {
+            revision: "1".into(),
+            parents: BTreeMap::from([
+                ("/pics/b.png".into(), vec![entry_parent("a.png")]),
+                ("/pics/c.png".into(), vec![entry_parent("b.png")]),
+                (
+                    "/pics/m.png".into(),
+                    vec![entry_parent("a.png"), entry_parent("b.png")],
+                ),
+            ]),
+            labels: None,
+        };
+        let LineageProjection::Grouped(grouped) = project_lineage(&listing, &lineage, false) else {
+            panic!("expected grouped projection");
+        };
+        let paths = |names: &[&str]| -> Vec<String> {
+            names.iter().map(|n| format!("/pics/{n}.png")).collect()
+        };
+        let has = |names: &[&str]| {
+            let selected = paths(names);
+            grouped.has_edits(|p| selected.iter().any(|s| s == p))
+        };
+        assert_eq!(grouped.descendants(&paths(&["a"])), paths(&["b", "c", "m"]));
+        assert_eq!(grouped.descendants(&paths(&["b"])), paths(&["c", "m"]));
+        assert!(has(&["a"]) && has(&["b"]));
+        assert!(!has(&["c", "m"]) && !has(&["a", "b", "c", "m"]) && !has(&[]));
+
+        // A nested row is open by where it shows, not by its path.
+        assert_eq!(
+            grouped.reveal_chain("/pics/c.png"),
+            ["/pics/a.png", "/pics/a.png\0/pics/b.png"]
+        );
+        // From b, m opens under b, though a is its first parent.
+        assert_eq!(
+            grouped.edit_peeks(&paths(&["b"]), &paths(&["m"])),
+            [
+                "/pics/a.png",
+                "/pics/a.png\0/pics/b.png",
+                "/pics/a.png\0/pics/b.png\0group:/pics/b.png|/pics/a.png",
+            ]
         );
     }
 

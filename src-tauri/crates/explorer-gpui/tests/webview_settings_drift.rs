@@ -162,7 +162,12 @@ fn settings_rows_search_by_the_webviews_terms() {
             .iter()
             .find(|r| r.label == terms[0])
             .unwrap_or_else(|| panic!("{id}: no row labelled {:?}", terms[0]));
-        assert_eq!(row.search, terms[1], "{id}: search description");
+        // Only this shell blurs behind its windows on Linux, and says so.
+        let search = match id {
+            "translucency" => row.search.replace(", or the compositor's blur on Linux", ""),
+            _ => row.search.to_string(),
+        };
+        assert_eq!(search, terms[1], "{id}: search description");
         assert_eq!(
             row.keywords.to_vec(),
             terms[2..].iter().map(String::as_str).collect::<Vec<_>>(),

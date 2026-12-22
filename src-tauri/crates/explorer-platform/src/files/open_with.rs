@@ -150,6 +150,78 @@ pub async fn open_file_with_application(
     super::run_blocking(move || launch(&path, &application_id)).await
 }
 
+/// Windows' own "Open with" chooser for `path`, modal to the window `owner`
+/// (#2199). Windows owns the list of applications, "Always use this app" and
+/// the launch, and Windows 11 reports success for a cancelled dialog too, so the
+/// caller cannot learn whether the file was opened.
+#[cfg(target_os = "windows")]
+pub async fn show_open_with_dialog(path: String, owner: isize) -> Result<(), AppError> {
+    let (send, receive) = tokio::sync::oneshot::channel();
+    // The dialog blocks for as long as the user takes, and needs its own STA:
+    // a thread of its own, not one of the blocking pool's.
+    std::thread::Builder::new()
+        .name("open-with".into())
+        .spawn(move || {
+            let _ = send.send(windows_dialog::show(&path, owner));
+        })?;
+    receive
+        .await
+        .map_err(|_| AppError::Other("The Open with dialog stopped unexpectedly".into()))?
+}
+
+#[cfg(not(target_os = "windows"))]
+pub async fn show_open_with_dialog(_path: String, _owner: isize) -> Result<(), AppError> {
+    Err(AppError::Other(
+        "The system Open with dialog is only available on Windows".into(),
+    ))
+}
+
+#[cfg(target_os = "windows")]
+mod windows_dialog {
+    use super::{regular_file, AppError};
+    use crate::files::windows_restore::{shell_filesystem_name, StaApartment};
+    use windows::{
+        core::{HRESULT, PCWSTR},
+        Win32::{
+            Foundation::{ERROR_CANCELLED, HWND},
+            UI::Shell::{
+                SHOpenWithDialog, OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OAIF_REGISTER_EXT, OPENASINFO,
+            },
+        },
+    };
+
+    pub fn show(path: &str, owner: isize) -> Result<(), AppError> {
+        let path = regular_file(path)?;
+        let _apartment = StaApartment::new()?;
+        let name = shell_filesystem_name(&path);
+        let info = OPENASINFO {
+            pcszFile: PCWSTR(name.as_ptr()),
+            pcszClass: PCWSTR::null(),
+            oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_REGISTER_EXT | OAIF_EXEC,
+        };
+        settle(unsafe { SHOpenWithDialog(Some(HWND(owner as *mut _)), &info) })
+    }
+
+    fn settle(result: windows::core::Result<()>) -> Result<(), AppError> {
+        match result {
+            Ok(()) => Ok(()),
+            Err(error) if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => Ok(()),
+            Err(error) => Err(AppError::Other(format!(
+                "Windows could not open the file with another application: {error}"
+            ))),
+        }
+    }
+
+    #[test]
+    fn cancelling_is_not_a_failure() {
+        use windows::{core::Error, Win32::Foundation::E_ACCESSDENIED};
+        assert!(settle(Ok(())).is_ok());
+        let cancelled = Error::from_hresult(HRESULT::from_win32(ERROR_CANCELLED.0));
+        assert!(settle(Err(cancelled)).is_ok());
+        assert!(settle(Err(Error::from_hresult(E_ACCESSDENIED))).is_err());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

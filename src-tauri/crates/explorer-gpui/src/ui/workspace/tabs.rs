@@ -1050,7 +1050,7 @@ impl WorkspaceView {
         let id = self.tab_at(window).filter(|_| files)?;
         let (_, dest) = self.tab_folder(id, cx)?;
         let idle = entries.is_some_and(|d| {
-            crate::model::mutations::drop_sources(&d.paths, &wire::native(&dest), true).is_empty()
+            crate::model::mutations::drop_sources(d.paths(), &wire::native(&dest), true).is_empty()
         });
         (!idle).then_some(id)
     }

@@ -1326,7 +1326,7 @@ impl Render for TerminalPanel {
             .on_drop(cx.listener(|this, d: &EntryDrag, window, cx| {
                 cx.stop_propagation();
                 crate::ui::mutations::drag_ended(cx);
-                this.dropped(&d.paths, window, cx);
+                this.dropped(d.paths(), window, cx);
             }))
             .on_drop(cx.listener(|this, p: &ExternalPaths, window, cx| {
                 cx.stop_propagation();

@@ -76,7 +76,7 @@ pub struct AppDrag {
 pub fn drag_started(drag: &crate::ui::pane::EntryDrag, cx: &mut App) {
     cx.global_mut::<AppState>().app_drag = Some(AppDrag {
         client: drag.client,
-        paths: drag.paths.clone(),
+        paths: drag.paths().to_vec(),
         folder: drag.folder,
         source: drag.source,
     });

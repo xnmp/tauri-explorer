@@ -185,8 +185,9 @@ pub fn tile_layout_with_density(size: ThumbnailSize, compact: bool) -> TileLayou
 /// Whether a folder's tiles show their names (`showsTileNames`, #2226, #2262).
 /// Hiding names is for browsing pictures: a folder without any image or video
 /// keeps its names, since icons alone tell nothing apart.
-pub fn shows_tile_names(tile_names: bool, has_media: bool) -> bool {
-    tile_names || !has_media
+/// `has_media` reads the whole listing, so it is asked only when it decides.
+pub fn shows_tile_names(tile_names: bool, has_media: impl FnOnce() -> bool) -> bool {
+    tile_names || !has_media()
 }
 
 /// [`tile_layout_with_density`] with the names option (#2226): without
@@ -648,10 +649,10 @@ mod tests {
             assert_eq!(shown.box_height(), shown.height);
         }
         // #2262: names hide only when the setting is off and the folder has media.
-        assert!(shows_tile_names(true, true));
-        assert!(shows_tile_names(true, false));
-        assert!(shows_tile_names(false, false));
-        assert!(!shows_tile_names(false, true));
+        assert!(shows_tile_names(true, || true));
+        assert!(shows_tile_names(true, || false));
+        assert!(shows_tile_names(false, || false));
+        assert!(!shows_tile_names(false, || true));
     }
 
     /// PIX-2(s), PIX-3(s): WebKit lays a tile's side inset out as its

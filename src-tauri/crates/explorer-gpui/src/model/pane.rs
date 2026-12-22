@@ -3,6 +3,7 @@
 //! and hands results back through ticketed [`PaneState::apply_load`] calls,
 //! so a slow scan for an old location can never overwrite a newer one.
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -216,6 +217,8 @@ pub struct PaneState {
     /// The folder cache behind this pane's own folder, its peeks and its
     /// Miller columns (`model::folders`, SUB-6).
     pub folders: FolderListings,
+    /// [`Self::has_media_entries`] of the listing's arena, once asked.
+    has_media: OnceCell<bool>,
     /// Visible position by entry name for the current projection.
     positions: HashMap<String, u32>,
     pending: Option<LoadRequest>,
@@ -306,6 +309,7 @@ impl PaneState {
             labels: None,
             from_cache: false,
             folders: FolderListings::default(),
+            has_media: OnceCell::new(),
             positions: HashMap::new(),
             pending: None,
             reselect: None,
@@ -605,6 +609,7 @@ impl PaneState {
                     .is_some_and(|l| l.path_wire() == request.path);
                 if same_dir {
                     let listing = self.listing.as_mut().expect("checked above");
+                    self.has_media.take();
                     if listing.reconcile_arena(arena, usize::MAX) != ReconcileOutcome::Unchanged {
                         self.rebuild_positions();
                     }
@@ -635,6 +640,7 @@ impl PaneState {
     }
 
     fn install(&mut self, model: PaneModel) {
+        self.has_media.take();
         self.listing = Some(model);
         self.rebuild_positions();
     }
@@ -1548,16 +1554,18 @@ impl PaneState {
             return false;
         };
         let arena = listing.arena();
-        (0..arena.len()).any(|i| {
-            let Some(row) = arena.row(i as u32) else {
-                return false;
-            };
-            if row.is_dir() {
-                return false;
-            }
-            let name = crate::domain::wire::display(&row.name_wire());
-            crate::domain::file_types::is_image_name(&name)
-                || crate::domain::thumbnails::is_video(&name)
+        *self.has_media.get_or_init(|| {
+            (0..arena.len()).any(|i| {
+                let Some(row) = arena.row(i as u32) else {
+                    return false;
+                };
+                if row.is_dir() {
+                    return false;
+                }
+                let name = crate::domain::wire::display(&row.name_wire());
+                crate::domain::file_types::is_image_name(&name)
+                    || crate::domain::thumbnails::is_video(&name)
+            })
         })
     }
 
@@ -1647,8 +1655,8 @@ impl PaneState {
 
     pub fn selection_counts(&self) -> KindCounts {
         let mut counts = KindCounts::default();
-        for path in self.selection.ordered(&self.rows()) {
-            if let Some(row) = self.position_of(&path).and_then(|p| self.row(p)) {
+        for path in self.selection.iter() {
+            if let Some(row) = self.position_of(path).and_then(|p| self.row(p)) {
                 if row.is_dir() {
                     counts.folders += 1;
                 } else {
@@ -1955,6 +1963,24 @@ mod tests {
         assert!(matches!(p.preview_selection(), PaneSelection::One(s) if s.name == "a.txt"));
         p.end_selection_gesture();
         assert!(matches!(p.preview_selection(), PaneSelection::One(s) if s.name == "b.txt"));
+    }
+
+    #[test]
+    fn media_entries_follow_the_listing() {
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        assert!(!p.has_media_entries(), "nothing listed yet");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        assert!(!p.has_media_entries());
+        // Hidden, so the shown rows do not change.
+        v.upsert_file("/root", ".photo.png", 1, 1);
+        let req = p.reload();
+        load(&mut p, &v, req);
+        assert!(p.has_media_entries(), "a reload brought a picture");
+        let req = p.navigate("/root/docs");
+        load(&mut p, &v, req);
+        assert!(!p.has_media_entries(), "another folder has none");
     }
 
     #[test]

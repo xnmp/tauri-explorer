@@ -1103,6 +1103,9 @@ mod tests {
     /// A directory above the root's parent renamed away and made again: the
     /// native watches (on the root and its parent) follow the old
     /// directories and no event names the root, so only its identity shows it.
+    /// Not on Windows, which refuses the rename while a directory inside is
+    /// watched.
+    #[cfg(not(windows))]
     #[test]
     fn repo_watch_follows_a_replaced_grandparent() {
         let base = tempfile::tempdir().unwrap();
@@ -1131,6 +1134,15 @@ mod tests {
         heard(&mut gone_rx, &gone, "the repository to close");
         heard(&mut rx, &kept, "the repository to keep");
 
+        // Windows reports the probe's own writes late, a few at a time.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            if std::iter::from_fn(|| rx.try_recv().ok()).count() == 0 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the kept watch never settles");
+        }
         drop(gone_guard);
         std::thread::sleep(Duration::from_millis(500));
         assert!(

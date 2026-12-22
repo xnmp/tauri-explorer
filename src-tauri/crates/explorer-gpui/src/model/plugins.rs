@@ -13,13 +13,14 @@ use std::sync::{Arc, OnceLock};
 
 #[cfg(any(test, feature = "test-support"))]
 use crate::model::LockExt;
+use explorer_platform::installed_plugins::ui_protocol::Contributes;
 use futures::future::{BoxFuture, FutureExt as _, Shared};
 use serde_json::Value;
 
 pub type Reply<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send>>;
 
 /// One installed package, as the Plugins dialog lists it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Package {
     pub id: String,
     pub name: String,
@@ -27,6 +28,8 @@ pub struct Package {
     pub version: String,
     pub enabled: bool,
     pub sdk_version: u32,
+    pub ui_protocol: Option<u32>,
+    pub contributes: Option<Contributes>,
 }
 
 impl Package {
@@ -34,6 +37,10 @@ impl Package {
     pub fn from_value(v: &Value) -> Option<Self> {
         let m = v.get("manifest")?;
         let text = |k: &str| m.get(k).and_then(Value::as_str).map(str::to_string);
+        let ui_protocol = m.get("uiProtocol").and_then(Value::as_u64).map(|n| n as u32);
+        let contributes = m
+            .get("contributes")
+            .and_then(|c| serde_json::from_value::<Contributes>(c.clone()).ok());
         Some(Self {
             id: text("id")?,
             name: text("name")?,
@@ -41,7 +48,14 @@ impl Package {
             version: text("version").unwrap_or_default(),
             enabled: v.get("enabled").and_then(Value::as_bool).unwrap_or(true),
             sdk_version: m.get("sdkVersion").and_then(Value::as_u64).unwrap_or(0) as u32,
+            ui_protocol,
+            contributes,
         })
+    }
+
+    /// Whether this package exposes a native host-rendered UI (SDK v4).
+    pub fn has_native_ui(&self) -> bool {
+        self.ui_protocol == Some(explorer_platform::installed_plugins::ui_protocol::UI_PROTOCOL_VERSION)
     }
 
     /// Whether `query` matches its name, description or version.
@@ -60,6 +74,14 @@ pub trait Packages: Send + Sync {
     fn install(&self, path: String) -> Reply<Package>;
     fn set_enabled(&self, id: String, enabled: bool) -> Reply<()>;
     fn uninstall(&self, id: String) -> Reply<()>;
+    /// Invokes a JSON-RPC method on an enabled installed package's backend.
+    fn invoke(
+        &self,
+        origin: String,
+        package_id: String,
+        method: String,
+        params: Value,
+    ) -> Reply<Value>;
 }
 
 /// The plugin host's start-up (`start`), once begun.
@@ -122,6 +144,18 @@ impl Packages for Platform {
     fn uninstall(&self, id: String) -> Reply<()> {
         host(explorer_platform::installed_plugins::uninstall_plugin(id))
     }
+
+    fn invoke(
+        &self,
+        origin: String,
+        package_id: String,
+        method: String,
+        params: Value,
+    ) -> Reply<Value> {
+        host(explorer_platform::installed_plugins::plugin_backend_invoke(
+            origin, package_id, method, params,
+        ))
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -132,6 +166,9 @@ mod memory {
     #[derive(Clone, Default)]
     pub struct Memory(pub Arc<Mutex<MemoryInner>>);
 
+    pub type MockInvoker =
+        Arc<dyn Fn(&str, &str, Value) -> Result<Value, String> + Send + Sync>;
+
     #[derive(Default)]
     pub struct MemoryInner {
         pub packages: Vec<Package>,
@@ -139,6 +176,7 @@ mod memory {
         pub start_errors: std::collections::HashMap<String, String>,
         pub installable: Vec<(String, Package)>,
         pub calls: Vec<String>,
+        pub invoker: Option<MockInvoker>,
     }
 
     fn ready<T: Send + 'static>(v: Result<T, String>) -> Reply<T> {
@@ -194,6 +232,26 @@ mod memory {
             inner.calls.push(format!("uninstall {id}"));
             inner.packages.retain(|p| p.id != id);
             ready(Ok(()))
+        }
+
+        fn invoke(
+            &self,
+            _origin: String,
+            package_id: String,
+            method: String,
+            params: Value,
+        ) -> Reply<Value> {
+            let invoker = {
+                let mut inner = self.0.lock_or_recover();
+                inner.calls.push(format!("invoke {package_id} {method}"));
+                inner.invoker.clone()
+            };
+            match invoker {
+                Some(f) => ready(f(&package_id, &method, params)),
+                None => ready(Err(format!(
+                    "No test backend invoker registered for {package_id} {method}"
+                ))),
+            }
         }
     }
 }
@@ -262,6 +320,8 @@ mod tests {
             version: "1.0.0".into(),
             enabled,
             sdk_version: 3,
+            ui_protocol: None,
+            contributes: None,
         }
     }
 

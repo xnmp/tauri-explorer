@@ -10,8 +10,10 @@ use std::{
 };
 
 /// SDK versions this host can run. SDK 2 adds file views, Preview-info
-/// sections and Preview targets; SDK 1 packages keep working unchanged.
-pub(super) const SDK_VERSIONS: std::ops::RangeInclusive<u32> = 1..=3;
+/// sections and Preview targets; SDK 3 adds services and durable AI
+/// operations; SDK 4 adds host-rendered declarative UI (`uiProtocol` +
+/// `contributes`) with optional Svelte frontends for dual-mode packages.
+pub(super) const SDK_VERSIONS: std::ops::RangeInclusive<u32> = 1..=4;
 pub(super) const SVELTE_VERSION: &str = "5.56.3";
 pub(super) const MAX_ARCHIVE: u64 = 256 * 1024 * 1024;
 const MAX_PAYLOAD: u64 = 512 * 1024 * 1024;
@@ -25,12 +27,19 @@ pub(super) struct Manifest {
     pub description: String,
     pub version: String,
     pub sdk_version: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub svelte_version: String,
     pub target: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub frontend: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub styles: String,
     pub backend: String,
     pub contributions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_protocol: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contributes: Option<super::ui_protocol::Contributes>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub services: Vec<ServiceExport>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -191,11 +200,26 @@ fn target() -> String {
 
 impl Manifest {
     pub(super) fn validate(&self) -> Result<(), AppError> {
+        let has_web_frontend = !self.frontend.is_empty() || !self.styles.is_empty();
         if self.format_version != 1
             || !SDK_VERSIONS.contains(&self.sdk_version)
-            || self.svelte_version != SVELTE_VERSION
+            || ((self.sdk_version < 4 || has_web_frontend) && self.svelte_version != SVELTE_VERSION)
         {
             return Err(invalid("Incompatible plugin SDK or Svelte runtime"));
+        }
+        if self.sdk_version >= 4 {
+            if let Some(proto) = self.ui_protocol {
+                if proto != super::ui_protocol::UI_PROTOCOL_VERSION {
+                    return Err(invalid("Incompatible plugin UI protocol version"));
+                }
+            }
+            if !has_web_frontend && self.ui_protocol.is_none() {
+                return Err(invalid(
+                    "SDK 4 plugin must declare a web frontend or uiProtocol",
+                ));
+            }
+        } else if self.ui_protocol.is_some() || self.contributes.is_some() {
+            return Err(invalid("uiProtocol and contributes require SDK 4"));
         }
         if self.target != target() {
             return Err(invalid(format!(
@@ -220,15 +244,21 @@ impl Manifest {
         {
             return Err(invalid("Invalid plugin version"));
         }
-        let entries = [&self.frontend, &self.styles, &self.backend];
-        if self.files.len() != 3
-            || !self.frontend.ends_with(".js")
-            || !self.styles.ends_with(".css")
-            || entries.iter().collect::<HashSet<_>>().len() != 3
-            || entries.iter().any(|path| !self.files.contains_key(*path))
-        {
+        if has_web_frontend || self.sdk_version < 4 {
+            let entries = [&self.frontend, &self.styles, &self.backend];
+            if self.files.len() != 3
+                || !self.frontend.ends_with(".js")
+                || !self.styles.ends_with(".css")
+                || entries.iter().collect::<HashSet<_>>().len() != 3
+                || entries.iter().any(|path| !self.files.contains_key(*path))
+            {
+                return Err(invalid(
+                    "Plugin must declare its frontend, styles and native backend",
+                ));
+            }
+        } else if self.files.len() != 1 || !self.files.contains_key(&self.backend) {
             return Err(invalid(
-                "Plugin must declare its frontend, styles and native backend",
+                "Native-UI plugin must declare its backend payload",
             ));
         }
         let mut total = 0u64;
@@ -257,6 +287,12 @@ impl Manifest {
             return Err(invalid("Invalid plugin contributions"));
         }
         super::service_graph::validate_declarations(self)?;
+        if let Some(contributes) = &self.contributes {
+            if self.ui_protocol.is_none() {
+                return Err(invalid("Plugin contributes requires uiProtocol"));
+            }
+            contributes.validate()?;
+        }
         if let Some(lineage) = &self.entry_lineage {
             let owned = self.contributions.iter().any(|id| {
                 lineage.id == *id
@@ -605,6 +641,8 @@ pub(super) mod tests {
             styles: "frontend/index.css".into(),
             backend: "backend/worker".into(),
             contributions: vec!["example".into()],
+            ui_protocol: None,
+            contributes: None,
             services: vec![],
             service_dependencies: vec![],
             provenance: false,
@@ -733,5 +771,91 @@ pub(super) mod tests {
             });
             assert!(prepare(&bad_root, &bad).is_err(), "case {case}");
         }
+    }
+
+    #[test]
+    fn sdk_v4_supports_dual_mode_and_native_only_packages_and_rejects_misuse() {
+        use super::super::ui_protocol::{CommandAction, CommandDecl, Contributes, DialogDecl, UI_PROTOCOL_VERSION};
+        let profile = tempfile::tempdir().unwrap();
+        let root = profile.path().join("plugins");
+
+        // Dual-mode SDK 4: keeps web frontend + declares uiProtocol and contributes.
+        let dual = archive(profile.path(), |m| {
+            m.sdk_version = 4;
+            m.ui_protocol = Some(UI_PROTOCOL_VERSION);
+            m.contributes = Some(Contributes {
+                commands: vec![CommandDecl {
+                    id: "plugin.example.open".into(),
+                    label: "Example: Open".into(),
+                    category: "Plugins".into(),
+                    keywords: vec![],
+                    shortcut: None,
+                    hidden: false,
+                    when: None,
+                    action: CommandAction::OpenDialog {
+                        dialog_id: "example.main".into(),
+                        params: serde_json::Value::Null,
+                    },
+                }],
+                dialogs: vec![DialogDecl {
+                    id: "example.main".into(),
+                    title: "Example".into(),
+                    surface_id: "main".into(),
+                    width: Some(640.0),
+                    scope: Default::default(),
+                }],
+                ..Default::default()
+            });
+        });
+        let installed = publish(&root, prepare(&root, &dual).unwrap()).unwrap();
+        assert_eq!(installed.manifest.sdk_version, 4);
+        assert_eq!(installed.manifest.ui_protocol, Some(UI_PROTOCOL_VERSION));
+
+        // SDK 3 cannot declare uiProtocol.
+        let bad_sdk3 = archive(profile.path(), |m| {
+            m.sdk_version = 3;
+            m.ui_protocol = Some(UI_PROTOCOL_VERSION);
+        });
+        assert!(prepare(&root, &bad_sdk3).is_err());
+
+        // Native-only SDK 4 (no frontend/styles/svelteVersion) validates cleanly.
+        let native_only = Manifest {
+            format_version: 1,
+            id: "example.native".into(),
+            name: "Native Only".into(),
+            description: "Pure SDK 4".into(),
+            version: "1.0.0".into(),
+            sdk_version: 4,
+            svelte_version: String::new(),
+            target: target(),
+            frontend: String::new(),
+            styles: String::new(),
+            backend: "backend/worker".into(),
+            contributions: vec!["native".into()],
+            ui_protocol: Some(UI_PROTOCOL_VERSION),
+            contributes: Some(Contributes::default()),
+            services: vec![],
+            service_dependencies: vec![],
+            provenance: false,
+            entry_lineage: None,
+            initial_data_files: vec![],
+            state_files: vec![],
+            files: [(
+                "backend/worker".into(),
+                Payload {
+                    size: 10,
+                    sha256: "a".repeat(64),
+                },
+            )]
+            .into_iter()
+            .collect(),
+        };
+        assert!(native_only.validate().is_ok());
+
+        // SDK 4 without either web frontend or uiProtocol is refused.
+        let mut neither = native_only.clone();
+        neither.ui_protocol = None;
+        neither.contributes = None;
+        assert!(neither.validate().is_err());
     }
 }

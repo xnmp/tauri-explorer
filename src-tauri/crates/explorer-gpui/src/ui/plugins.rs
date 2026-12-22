@@ -9,8 +9,13 @@
 //! reported as `<Plugin name>: <message>` and never touches another
 //! plugin (#782, #890).
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
+use explorer_platform::installed_plugins::ui_protocol::{
+    CommandAction, DialogDecl, EntryKind, MenuGroupDecl, SelectedEntry, SettingsSectionDecl,
+    UiContext, UiPushUpdate,
+};
 use gpui_kit::{App, WeakEntity, Window};
 
 use crate::domain::contributions::{
@@ -18,7 +23,9 @@ use crate::domain::contributions::{
     Registry,
 };
 use crate::domain::toast::ToastKind;
+use crate::model::plugins::Package;
 use crate::ui::app_state::AppState;
+use crate::ui::plugin_surface::PluginSurfaceView;
 use crate::ui::workspace::{ShowToast, WorkspaceView};
 
 /// What a contribution runs against: the active pane's folder and
@@ -126,15 +133,32 @@ pub fn built_ins() -> Vec<BuiltIn> {
     ]
 }
 
-/// The plugin host: the registry and which plugins are active.
+/// The plugin host: the registry, installed SDK v4 packages, and live native
+/// UI surface sessions.
 #[derive(Default)]
 pub struct Host {
     pub registry: Registry<Handler>,
+    /// Installed packages from the latest listing (SDK v4 contributions).
+    pub installed_packages: Vec<Package>,
+    /// Owner ids in `registry` created by installed packages (kept disjoint
+    /// from built-in plugins).
+    installed_owners: Vec<String>,
+    /// Live `PluginSurfaceView` sessions keyed by `session_id`, for routing
+    /// `"plugin:ui-update"` pushes.
+    active_surfaces: HashMap<String, WeakEntity<PluginSurfaceView>>,
 }
 
 impl Host {
     pub fn revision(&self) -> u64 {
         self.registry.revision()
+    }
+
+    pub fn register_surface(&mut self, session_id: String, view: WeakEntity<PluginSurfaceView>) {
+        self.active_surfaces.insert(session_id, view);
+    }
+
+    pub fn unregister_surface(&mut self, session_id: &str) {
+        self.active_surfaces.remove(session_id);
     }
 
     /// The palette's plugin commands: `(key, label)`.
@@ -157,6 +181,193 @@ impl Host {
             .into_iter()
             .map(|c| (c.key.clone(), c.label.clone()))
             .collect()
+    }
+}
+
+/// Fetches the current installed packages off the UI thread and syncs their
+/// SDK v4 contributions into the host registry.
+pub fn refresh_installed_packages(cx: &mut App) {
+    let list = AppState::get(cx).packages.list();
+    cx.spawn(async move |cx| {
+        if let Ok(packages) = list.await {
+            cx.update(|cx| sync_installed_packages(packages, cx));
+        }
+    })
+    .detach();
+}
+
+/// Replaces all installed-package contributions in `AppState::plugins` from
+/// `packages`. Built-in plugin registrations are untouched.
+pub fn sync_installed_packages(packages: Vec<Package>, cx: &mut App) {
+    let host = &mut cx.global_mut::<AppState>().plugins;
+    for old_owner in host.installed_owners.drain(..) {
+        host.registry.dispose(&old_owner);
+    }
+    for (idx, pkg) in packages.iter().enumerate() {
+        if !pkg.enabled || !pkg.has_native_ui() {
+            continue;
+        }
+        let Some(contributes) = &pkg.contributes else {
+            continue;
+        };
+        let owner_id = format!("pkg:{}", pkg.id);
+        host.registry.add_owner(Owner {
+            id: owner_id.clone(),
+            name: pkg.name.clone(),
+            position: 1000 + idx as u32,
+        });
+        host.installed_owners.push(owner_id.clone());
+
+        for cmd in &contributes.commands {
+            if cmd.hidden {
+                continue;
+            }
+            let handler = make_action_handler(pkg.id.clone(), cmd.action.clone(), cmd.when.clone());
+            let _ = host.registry.register(Contribution {
+                key: cmd.id.clone(),
+                owner: owner_id.clone(),
+                label: cmd.label.clone(),
+                kind: Kind::Command {
+                    category: cmd.category.clone(),
+                    keywords: cmd.keywords.clone(),
+                },
+                handler,
+            });
+        }
+        for item in &contributes.context_menu {
+            let group = match item.group {
+                MenuGroupDecl::Ai => MenuGroup::Ai,
+                MenuGroupDecl::Plugin => MenuGroup::Plugin,
+            };
+            let handler = make_action_handler(pkg.id.clone(), item.action.clone(), None);
+            let _ = host.registry.register(Contribution {
+                key: format!("pkg:{}:menu:{}", pkg.id, item.id),
+                owner: owner_id.clone(),
+                label: item.label.clone(),
+                kind: Kind::MenuAction {
+                    group,
+                    applies: Applies::Predicate(item.when.clone()),
+                },
+                handler,
+            });
+        }
+    }
+    host.installed_packages = packages;
+    cx.refresh_windows();
+}
+
+fn make_action_handler(
+    package_id: String,
+    action: CommandAction,
+    when: Option<explorer_platform::installed_plugins::ui_protocol::SelectionPredicate>,
+) -> Handler {
+    Rc::new(move |inv: &Invocation, window, cx| {
+        if let Some(pred) = &when {
+            if !pred.matches(&inv.selection) {
+                window.dispatch_action(
+                    Box::new(ShowToast(
+                        ToastKind::Info,
+                        "The current selection does not match this command.".into(),
+                    )),
+                    cx,
+                );
+                return Ok(());
+            }
+        }
+        let workspace = inv
+            .workspace
+            .upgrade()
+            .ok_or_else(|| "The window closed".to_string())?;
+        let ctx = invocation_ui_context(inv);
+        let pkg = package_id.clone();
+        let act = action.clone();
+        workspace.update(cx, |ws, cx| ws.run_plugin_action(pkg, act, ctx, window, cx));
+        Ok(())
+    })
+}
+
+pub fn invocation_ui_context(inv: &Invocation) -> UiContext {
+    UiContext {
+        directory: (!inv.folder.is_empty()).then(|| inv.folder.clone()),
+        selection: inv
+            .selection
+            .iter()
+            .map(|(path, is_dir)| SelectedEntry {
+                name: path.rsplit(['/', '\\']).next().unwrap_or(path).to_string(),
+                path: path.clone(),
+                kind: if *is_dir {
+                    EntryKind::Directory
+                } else {
+                    EntryKind::File
+                },
+            })
+            .collect(),
+        params: serde_json::Value::Null,
+    }
+}
+
+/// Resolves a declared SDK v4 dialog by its `dialog_id` across all enabled
+/// installed packages (supports cross-plugin dialog delegation).
+pub fn find_dialog(dialog_id: &str, cx: &App) -> Option<(String, String, DialogDecl)> {
+    for pkg in &AppState::get(cx).plugins.installed_packages {
+        if !pkg.enabled || !pkg.has_native_ui() {
+            continue;
+        }
+        if let Some(contributes) = &pkg.contributes {
+            if let Some(decl) = contributes.dialogs.iter().find(|d| d.id == dialog_id) {
+                return Some((pkg.id.clone(), pkg.name.clone(), decl.clone()));
+            }
+        }
+    }
+    None
+}
+
+/// All settings sections contributed by enabled SDK v4 packages.
+pub fn installed_settings_sections(cx: &App) -> Vec<(String, SettingsSectionDecl)> {
+    let mut out = Vec::new();
+    for pkg in &AppState::get(cx).plugins.installed_packages {
+        if !pkg.enabled || !pkg.has_native_ui() {
+            continue;
+        }
+        if let Some(contributes) = &pkg.contributes {
+            for section in &contributes.settings_sections {
+                out.push((pkg.id.clone(), section.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// Routes a `"plugin:ui-update"` push to its live `PluginSurfaceView` session.
+pub fn deliver_ui_update(update: UiPushUpdate, cx: &mut App) {
+    let weak = AppState::get(cx)
+        .plugins
+        .active_surfaces
+        .get(&update.session_id)
+        .cloned();
+    let Some(weak) = weak else {
+        return;
+    };
+    let Some(entity) = weak.upgrade() else {
+        cx.global_mut::<AppState>()
+            .plugins
+            .active_surfaces
+            .remove(&update.session_id);
+        return;
+    };
+    let mut delivered = false;
+    for handle in cx.windows() {
+        let update_clone = update.clone();
+        let entity = entity.clone();
+        let _ = handle.update(cx, |_, window, cx| {
+            if !delivered {
+                delivered = true;
+                entity.update(cx, |view, cx| view.apply_push(update_clone, window, cx));
+            }
+        });
+        if delivered {
+            break;
+        }
     }
 }
 

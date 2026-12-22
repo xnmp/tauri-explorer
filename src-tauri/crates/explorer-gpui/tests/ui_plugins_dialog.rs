@@ -24,6 +24,8 @@ fn package(id: &str, name: &str, version: &str, enabled: bool) -> Package {
         version: version.into(),
         enabled,
         sdk_version: 3,
+        ui_protocol: None,
+        contributes: None,
     }
 }
 
@@ -208,6 +210,15 @@ impl explorer_gpui::model::plugins::Packages for Held {
     }
     fn uninstall(&self, id: String) -> explorer_gpui::model::plugins::Reply<()> {
         self.inner.uninstall(id)
+    }
+    fn invoke(
+        &self,
+        origin: String,
+        package_id: String,
+        method: String,
+        params: serde_json::Value,
+    ) -> explorer_gpui::model::plugins::Reply<serde_json::Value> {
+        self.inner.invoke(origin, package_id, method, params)
     }
 }
 
@@ -992,4 +1003,280 @@ fn installed_packages_keep_their_list_order_through_enabling_and_reenabling(
         remaining,
         "after toggling Gamma"
     );
+}
+
+#[gpui_kit::test]
+fn sdk_v4_package_registers_contributions_renders_surface_and_runs_effects(
+    cx: &mut TestAppContext,
+) {
+    use explorer_gpui::ui::plugins_dialog::NATIVE_UI;
+    use explorer_platform::installed_plugins::ui_protocol::*;
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+
+    let events = Arc::new(Mutex::new(Vec::<String>::new()));
+    let events_cb = events.clone();
+
+    let contributes: Contributes = serde_json::from_value(json!({
+        "commands": [{
+            "id": "plugin.acme.configure",
+            "label": "Acme: Configure",
+            "category": "Plugins",
+            "action": { "kind": "openDialog", "dialogId": "acme.config" }
+        }],
+        "contextMenu": [{
+            "id": "acme.process",
+            "label": "Acme: Process image",
+            "group": "ai",
+            "when": { "minCount": 1, "maxCount": 1, "kinds": ["file"], "extensions": ["png"], "localOnly": true },
+            "action": { "kind": "openDialog", "dialogId": "acme.config" }
+        }],
+        "settingsSections": [{
+            "id": "acme-settings",
+            "title": "AI / Acme",
+            "actions": [{
+                "id": "configure",
+                "label": "Configure Acme",
+                "description": "Manage Acme connections.",
+                "action": { "kind": "openDialog", "dialogId": "acme.config" }
+            }]
+        }],
+        "dialogs": [{
+            "id": "acme.config",
+            "title": "Acme connections",
+            "surfaceId": "config",
+            "width": 720.0
+        }]
+    }))
+    .unwrap();
+
+    let make_view = |banner: Option<&str>, secret_saved: bool| -> UiView {
+        UiView {
+            title: "Acme connections".into(),
+            subtitle: Some("Shared connections".into()),
+            width: Some(720.0),
+            busy: false,
+            can_close: true,
+            banners: banner
+                .map(|t| {
+                    vec![BannerNode {
+                        tone: Tone::Info,
+                        text: t.into(),
+                        actions: vec![],
+                    }]
+                })
+                .unwrap_or_default(),
+            body: UiNode::SplitPane {
+                left_width: Some(200.0),
+                left: Box::new(UiNode::List {
+                    id: "profiles".into(),
+                    items: vec![ListItem {
+                        id: "p1".into(),
+                        title: "Primary".into(),
+                        subtitle: Some("HTTP".into()),
+                        badge: Some(Badge {
+                            label: "Default".into(),
+                            tone: Tone::Accent,
+                        }),
+                        selected: true,
+                        disabled: false,
+                    }],
+                    empty_text: None,
+                }),
+                right: Box::new(UiNode::Column {
+                    gap: Some(10.0),
+                    children: vec![
+                        UiNode::TextInput {
+                            id: "name".into(),
+                            label: "Name".into(),
+                            value: "Primary".into(),
+                            placeholder: None,
+                            help: None,
+                            error: None,
+                            masked: false,
+                            write_only: false,
+                            submit_label: None,
+                            secondary_action: None,
+                            disabled: false,
+                            multiline: false,
+                        },
+                        UiNode::TextInput {
+                            id: "api-key".into(),
+                            label: "API key".into(),
+                            value: String::new(),
+                            placeholder: Some("Enter key".into()),
+                            help: Some(if secret_saved {
+                                "Key saved in OS store.".into()
+                            } else {
+                                "No key saved.".into()
+                            }),
+                            error: None,
+                            masked: true,
+                            write_only: true,
+                            submit_label: Some("Save key".into()),
+                            secondary_action: None,
+                            disabled: false,
+                            multiline: false,
+                        },
+                        UiNode::Button(ButtonNode {
+                            id: "test".into(),
+                            label: "Run check".into(),
+                            variant: ButtonVariant::Primary,
+                            busy: false,
+                            disabled: false,
+                        }),
+                    ],
+                }),
+            },
+            footer: Some(FooterNode {
+                status: Some(if secret_saved {
+                    "Key stored".into()
+                } else {
+                    "Ready".into()
+                }),
+                dirty: false,
+                actions: vec![ButtonNode {
+                    id: "close".into(),
+                    label: "Close".into(),
+                    variant: ButtonVariant::Secondary,
+                    busy: false,
+                    disabled: false,
+                }],
+            }),
+        }
+    };
+
+    let packages = Memory::default();
+    {
+        let mut inner = packages.0.lock().unwrap();
+        inner.packages = vec![Package {
+            id: "acme.demo-v4".into(),
+            name: "Acme V4".into(),
+            description: "Declarative SDK v4 test package".into(),
+            version: "1.0.0".into(),
+            enabled: true,
+            sdk_version: 4,
+            ui_protocol: Some(UI_PROTOCOL_VERSION),
+            contributes: Some(contributes),
+        }];
+        let mv = make_view;
+        inner.invoker = Some(Arc::new(move |_pkg, method, params| {
+            events_cb.lock().unwrap().push(format!("{method}:{params}"));
+            match method {
+                "ui.open" => Ok(serde_json::to_value(UiReply {
+                    view: Some(mv(None, false)),
+                    effects: vec![],
+                })
+                .unwrap()),
+                "ui.event" => {
+                    let req: UiEventRequest = serde_json::from_value(params).unwrap();
+                    match req.event {
+                        UiEvent::Submit { ref id, .. } if id == "api-key" => {
+                            Ok(serde_json::to_value(UiReply {
+                                view: Some(mv(Some("Secret saved."), true)),
+                                effects: vec![],
+                            })
+                            .unwrap())
+                        }
+                        UiEvent::Action { ref id, .. } if id == "test" => {
+                            Ok(serde_json::to_value(UiReply {
+                                view: Some(mv(Some("Check passed."), false)),
+                                effects: vec![UiEffect::Toast {
+                                    tone: Tone::Accent,
+                                    message: "Acme check OK".into(),
+                                }],
+                            })
+                            .unwrap())
+                        }
+                        UiEvent::Action { ref id, .. } if id == "close" => {
+                            Ok(serde_json::to_value(UiReply {
+                                view: None,
+                                effects: vec![UiEffect::Close],
+                            })
+                            .unwrap())
+                        }
+                        UiEvent::CloseRequest => Ok(serde_json::to_value(UiReply {
+                            view: None,
+                            effects: vec![UiEffect::Close],
+                        })
+                        .unwrap()),
+                        _ => Ok(serde_json::to_value(UiReply::default()).unwrap()),
+                    }
+                }
+                "ui.close" => Ok(json!({})),
+                other => Err(format!("unexpected {other}")),
+            }
+        }));
+    }
+
+    let fx = with_packages(cx, packages.clone());
+    open(cx, &fx);
+    // Row displays Native interface notice and renders the declared settings section.
+    let texts = fx.texts_in(cx, "plugins-dialog");
+    assert!(texts.iter().any(|t| t == NATIVE_UI), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "AI / Acme"), "{texts:?}");
+
+    // Registered palette command and context menu action respect SelectionPredicate.
+    let cmds = cx.read(|cx| AppState::get(cx).plugins.commands());
+    assert!(cmds.iter().any(|(k, _)| k == "plugin.acme.configure"));
+    let png_menu = cx.read(|cx| {
+        AppState::get(cx)
+            .plugins
+            .menu_actions(explorer_gpui::domain::contributions::MenuGroup::Ai, &[("/a/x.png".into(), false)])
+    });
+    assert!(png_menu.iter().any(|(_, l)| l == "Acme: Process image"));
+    let txt_menu = cx.read(|cx| {
+        AppState::get(cx)
+            .plugins
+            .menu_actions(explorer_gpui::domain::contributions::MenuGroup::Ai, &[("/a/x.txt".into(), false)])
+    });
+    assert!(!txt_menu.iter().any(|(_, l)| l == "Acme: Process image"));
+
+    // Click the settings section action -> opens generic PluginSurfaceView via ui.open.
+    click(cx, &fx, "pkg-action-acme-settings-configure");
+    let surface = fx.ws.read_with(cx, |ws, _| match ws.overlay() {
+        Some(Overlay::PluginSurface(v)) => Some(v.clone()),
+        _ => None,
+    });
+    let surface = surface.expect("PluginSurface overlay opened");
+    let session_id = surface.read_with(cx, |v, _| v.session_id().to_string());
+    let drawn = fx.texts_in(cx, "plugin-surface");
+    assert!(drawn.iter().any(|t| t == "Acme connections"), "{drawn:?}");
+    assert!(drawn.iter().any(|t| t == "Primary"), "{drawn:?}");
+
+    // Action button triggers ui.event + UiEffect::Toast + updated banner.
+    click(cx, &fx, "ps-btn-test");
+    let drawn = fx.texts_in(cx, "plugin-surface");
+    assert!(drawn.iter().any(|t| t == "Check passed."), "{drawn:?}");
+    assert!(fx
+        .toasts(cx)
+        .iter()
+        .any(|(_, msg)| msg == "Acme check OK"));
+
+    // Live async push via deliver_ui_update updates the open surface reactively.
+    cx.update(|cx| {
+        explorer_gpui::ui::plugins::deliver_ui_update(
+            UiPushUpdate {
+                session_id: session_id.clone(),
+                view: Some(make_view(Some("Pushed live update."), true)),
+                effects: vec![],
+            },
+            cx,
+        );
+    });
+    fx.settle(cx);
+    let drawn = fx.texts_in(cx, "plugin-surface");
+    assert!(drawn.iter().any(|t| t == "Pushed live update."), "{drawn:?}");
+
+    // Escape sends CloseRequest -> backend returns UiEffect::Close -> surface closes.
+    fx.keys(cx, "escape");
+    fx.settle(cx);
+    assert!(fx.ws.read_with(cx, |ws, _| ws.overlay().is_none()));
+    assert!(events.lock().unwrap().iter().any(|e| e.starts_with("ui.close:")));
+
+    // Disabling the package disposes its commands and menu items immediately.
+    open(cx, &fx);
+    click(cx, &fx, "package-toggle-0");
+    let cmds = cx.read(|cx| AppState::get(cx).plugins.commands());
+    assert!(!cmds.iter().any(|(k, _)| k == "plugin.acme.configure"));
 }

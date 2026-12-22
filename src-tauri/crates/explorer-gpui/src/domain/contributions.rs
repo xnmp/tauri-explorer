@@ -29,7 +29,7 @@ pub enum MenuGroup {
 }
 
 /// Which selections a file-menu action applies to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Applies {
     /// Exactly one regular file.
     OneFile,
@@ -41,6 +41,8 @@ pub enum Applies {
     OneImage,
     /// Exactly one image SeedVR2 accepts: JPG, PNG or WebP.
     OneUpscalableImage,
+    /// SDK v4 declarative host-evaluated selection predicate.
+    Predicate(explorer_platform::installed_plugins::ui_protocol::SelectionPredicate),
 }
 
 /// The file name of a selected wire path, unless it is a virtual entry
@@ -51,7 +53,7 @@ fn real_name(path: &str) -> Option<&str> {
 
 impl Applies {
     /// Whether a selection of `(path, is_dir)` entries qualifies.
-    pub fn matches(self, selection: &[(String, bool)]) -> bool {
+    pub fn matches(&self, selection: &[(String, bool)]) -> bool {
         match self {
             Applies::OneFile => matches!(selection, [(_, false)]),
             Applies::AnySelection => !selection.is_empty(),
@@ -73,6 +75,7 @@ impl Applies {
                 }),
                 _ => false,
             },
+            Applies::Predicate(pred) => pred.matches(selection),
         }
     }
 }

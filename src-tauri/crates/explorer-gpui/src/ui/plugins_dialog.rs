@@ -24,6 +24,7 @@ const WIDTH: f32 = 680.;
 const SEARCH_MAX: f32 = 220.;
 /// Where a package's interface runs (ADR 0033).
 pub const WEB_ONLY: &str = "Its interface runs in the WebView app; its services and jobs run here.";
+pub const NATIVE_UI: &str = "Native interface; its services and jobs run here.";
 pub const EMPTY: &str = "No plugin packages installed.";
 
 pub struct PluginsView {
@@ -138,6 +139,7 @@ impl PluginsView {
                             }
                         }
                         cx.global_mut::<AppState>().package_failures.prune(&list);
+                        plugins::sync_installed_packages(list.clone(), cx);
                         this.packages = Some(list);
                     }
                     Err(e) => this.error = Some(e),
@@ -348,6 +350,7 @@ impl PluginsView {
             let on = p.enabled;
             let failure = failures.get(&p.id).map(str::to_string);
             let version = format!("Version {}", p.version);
+            let ui_note = if p.has_native_ui() { NATIVE_UI } else { WEB_ONLY };
             let remove_id = id.clone();
             out.push(
                 div()
@@ -375,7 +378,7 @@ impl PluginsView {
                                     .child(label_text(&p.name, 14., FontWeight::MEDIUM, tk))
                                     .child(small_text(&p.description, tk))
                                     .child(small_text(&version, tk))
-                                    .child(small_text(WEB_ONLY, tk)),
+                                    .child(small_text(ui_note, tk)),
                             )
                             .child(
                                 toggle(SharedString::from(format!("package-toggle-{ix}")), on, tk)
@@ -547,9 +550,92 @@ impl Render for PluginsView {
 }
 
 impl PluginsView {
+    fn render_installed_settings(&self, tk: &Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let q = self.query.trim().to_lowercase();
+        let mut out = Vec::new();
+        for (pkg_id, section) in plugins::installed_settings_sections(cx) {
+            let matches_q = q.is_empty()
+                || section.title.to_lowercase().contains(&q)
+                || section
+                    .description
+                    .as_deref()
+                    .is_some_and(|d| d.to_lowercase().contains(&q))
+                || section.actions.iter().any(|a| {
+                    a.label.to_lowercase().contains(&q)
+                        || a.description
+                            .as_deref()
+                            .is_some_and(|d| d.to_lowercase().contains(&q))
+                });
+            if !matches_q {
+                continue;
+            }
+            let action_rows: Vec<AnyElement> = section
+                .actions
+                .iter()
+                .map(|act| {
+                    let pid = pkg_id.clone();
+                    let action = act.action.clone();
+                    let btn_id =
+                        SharedString::from(format!("pkg-action-{}-{}", section.id, act.id));
+                    row(
+                        SharedString::from(format!("pkg-row-{}-{}", section.id, act.id)),
+                        act.label.clone(),
+                        act.description.clone().unwrap_or_default(),
+                        tk,
+                    )
+                    .test_support()
+                    .child(
+                        button::sized_frame_enabled(
+                            btn_id,
+                            button::Family::Modal,
+                            button::Kind::Secondary,
+                            button::Size::Regular,
+                            true,
+                            tk.t.background,
+                            tk,
+                        )
+                        .test_support()
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(DialogEvent::RunPluginAction {
+                                package_id: pid.clone(),
+                                action: action.clone(),
+                            });
+                        }))
+                        .child(act.label.clone().test_text(act.label.clone())),
+                    )
+                    .into_any_element()
+                })
+                .collect();
+            out.push(
+                div()
+                    .id(SharedString::from(format!("pkg-section-{}", section.id)))
+                    .test_support()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .mt(tk.px(24.))
+                    .child(
+                        div()
+                            .mb(tk.px(12.))
+                            .text_size(tk.text_px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tk.c(|t| t.text_secondary))
+                            .child(section.title.clone().test_text(section.title.clone())),
+                    )
+                    .when_some(section.description.clone(), |d, desc| {
+                        d.child(small_text(&desc, tk))
+                    })
+                    .children(action_rows)
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+
     fn render_body(&self, tk: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
         let builtins = self.render_builtins(tk, cx);
         let packages = self.render_packages(tk, cx);
+        let installed_sections = self.render_installed_settings(tk, cx);
         let divider = tk.c(|t| t.divider.over(t.background));
         div()
             .id("plugins-body")
@@ -577,5 +663,6 @@ impl PluginsView {
             .children(builtins)
             .child(div().flex_none().h(tk.px(24.)))
             .child(self.keys.clone())
+            .children(installed_sections)
     }
 }

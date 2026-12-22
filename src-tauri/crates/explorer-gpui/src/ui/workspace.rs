@@ -49,6 +49,7 @@ use crate::ui::layout;
 use crate::ui::open_with::OpenWithView;
 use crate::ui::pane::{EntryDrag, PaneEvent, PaneView};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind};
+use crate::ui::plugin_surface::PluginSurfaceView;
 use crate::ui::plugins_dialog::PluginsView;
 use crate::ui::preview::{self, PreviewEvent, PreviewView};
 use crate::ui::recovery::RecoveryView;
@@ -149,6 +150,7 @@ pub enum Overlay {
     AiColumn(Entity<AiColumnView>),
     ImageEditor(Entity<ImageEditorView>),
     Workspaces(Entity<WorkspacesView>),
+    PluginSurface(Entity<PluginSurfaceView>),
 }
 
 /// The dialog on screen.
@@ -2246,8 +2248,20 @@ impl WorkspaceView {
     ) -> Entity<V> {
         let view = cx.new(|cx| new(window, cx));
         let events = cx.subscribe_in(&view, window, |this, _, ev: &DialogEvent, window, cx| {
+            if let DialogEvent::PluginEffects {
+                package_id,
+                effects,
+            } = ev
+            {
+                this.apply_plugin_effects(package_id.clone(), effects.clone(), window, cx);
+                cx.notify();
+                return;
+            }
             if let Some(Overlay::ImageEditor(v)) = this.overlay().cloned() {
                 v.update(cx, |v, cx| v.release(window, cx));
+            }
+            if let Some(Overlay::PluginSurface(v)) = this.overlay().cloned() {
+                v.update(cx, |v, cx| v.notify_closed(cx));
             }
             let opener = this.overlay.take().and_then(|o| o.opener?.upgrade());
             match ev {
@@ -2259,9 +2273,17 @@ impl WorkspaceView {
                 DialogEvent::OpenSettings => this.open_settings(window, cx),
                 DialogEvent::OpenPlugins => this.open_plugins(window, cx),
                 DialogEvent::OpenLayoutsFolder => this.open_layouts_folder(window, cx),
+                DialogEvent::RunPluginAction { package_id, action } => {
+                    let ctx = this.current_plugin_ui_context(cx);
+                    this.run_plugin_action(package_id.clone(), action.clone(), ctx, window, cx);
+                }
+                DialogEvent::PluginEffects { .. } => unreachable!(),
             }
             cx.notify();
         });
+        if let Some(Overlay::PluginSurface(v)) = self.overlay().cloned() {
+            v.update(cx, |v, cx| v.notify_closed(cx));
+        }
         self.picker = None;
         self.overlay = Some(OpenOverlay {
             dialog: overlay(view.clone()),
@@ -4740,6 +4762,157 @@ impl WorkspaceView {
     /// Settings, for a feature that needs a language model.
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_dialog(Overlay::Settings, SettingsView::new, window, cx);
+    }
+
+    fn current_plugin_ui_context(
+        &self,
+        cx: &Context<Self>,
+    ) -> explorer_platform::installed_plugins::ui_protocol::UiContext {
+        let pane = self.active_pane();
+        let state = &pane.read(cx).state;
+        let inv = crate::ui::plugins::Invocation {
+            folder: state.path().to_string(),
+            selection: state.selected_entries(),
+            workspace: cx.entity().downgrade(),
+        };
+        crate::ui::plugins::invocation_ui_context(&inv)
+    }
+
+    /// Runs a declarative SDK v4 [`CommandAction`] on behalf of `package_id`.
+    pub fn run_plugin_action(
+        &mut self,
+        package_id: String,
+        action: explorer_platform::installed_plugins::ui_protocol::CommandAction,
+        mut context: explorer_platform::installed_plugins::ui_protocol::UiContext,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use explorer_platform::installed_plugins::ui_protocol::CommandAction;
+        match action {
+            CommandAction::OpenDialog { dialog_id, params } => {
+                context.params = params;
+                self.open_plugin_dialog(&dialog_id, context, window, cx);
+            }
+            CommandAction::Invoke { method, params } => {
+                context.params = params;
+                let payload = serde_json::to_value(context).unwrap_or(serde_json::Value::Null);
+                let origin = crate::ui::mutations::session(window, cx).client.to_string();
+                let call = AppState::get(cx)
+                    .packages
+                    .invoke(origin, package_id.clone(), method, payload);
+                cx.spawn_in(window, async move |this, cx| {
+                    let result = call.await;
+                    let _ = this.update_in(cx, |this, window, cx| match result {
+                        Ok(val) => {
+                            if let Ok(reply) = serde_json::from_value::<
+                                explorer_platform::installed_plugins::ui_protocol::UiReply,
+                            >(val)
+                            {
+                                this.apply_plugin_effects(package_id, reply.effects, window, cx);
+                            }
+                        }
+                        Err(err) => {
+                            crate::ui::plugins::report_failure(&package_id, &err, window, cx);
+                        }
+                    });
+                })
+                .detach();
+            }
+            CommandAction::OpenSettings { .. } => self.open_settings(window, cx),
+            CommandAction::OpenImageEditor { .. } => self.open_image_editor(window, cx),
+            CommandAction::ToggleFileView { view_id } => {
+                self.show_toast(
+                    crate::domain::toast::ToastKind::Info,
+                    format!("File view '{view_id}' is not supported natively yet."),
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Opens an SDK v4 plugin dialog resolved by `dialog_id` across enabled
+    /// installed packages.
+    pub fn open_plugin_dialog(
+        &mut self,
+        dialog_id: &str,
+        context: explorer_platform::installed_plugins::ui_protocol::UiContext,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((package_id, package_name, decl)) =
+            crate::ui::plugins::find_dialog(dialog_id, cx)
+        else {
+            self.show_toast(
+                crate::domain::toast::ToastKind::Error,
+                format!("No enabled plugin provides dialog '{dialog_id}'."),
+                cx,
+            );
+            return;
+        };
+        let origin = crate::ui::mutations::session(window, cx).client.to_string();
+        self.open_dialog(
+            Overlay::PluginSurface,
+            move |w, cx| {
+                PluginSurfaceView::new(package_id, package_name, decl, origin, context, w, cx)
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Executes host side effects returned by an SDK v4 plugin surface or
+    /// backend action.
+    pub fn apply_plugin_effects(
+        &mut self,
+        package_id: String,
+        effects: Vec<explorer_platform::installed_plugins::ui_protocol::UiEffect>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use explorer_platform::installed_plugins::ui_protocol::{Tone, UiEffect};
+        for effect in effects {
+            match effect {
+                UiEffect::Close => {
+                    let opener = self.overlay.take().and_then(|o| o.opener?.upgrade());
+                    match opener {
+                        Some(opener) => opener.focus(window, cx),
+                        None => self.focus_active(window, cx),
+                    }
+                }
+                UiEffect::Toast { tone, message } => {
+                    let kind = match tone {
+                        Tone::Critical => crate::domain::toast::ToastKind::Error,
+                        Tone::Accent => crate::domain::toast::ToastKind::Success,
+                        _ => crate::domain::toast::ToastKind::Info,
+                    };
+                    self.show_toast(kind, message, cx);
+                }
+                UiEffect::OpenDialog { dialog_id, params } => {
+                    let mut ctx = self.current_plugin_ui_context(cx);
+                    ctx.params = params;
+                    self.open_plugin_dialog(&dialog_id, ctx, window, cx);
+                }
+                UiEffect::OpenSettings { .. } => self.open_settings(window, cx),
+                UiEffect::RevealFile { path } => {
+                    let parent = crate::domain::paths::parent(&path).unwrap_or_default();
+                    if !parent.is_empty() {
+                        let pane = self.active_pane();
+                        pane.update(cx, |p, cx| {
+                            p.navigate_exact(&parent, cx);
+                        });
+                    }
+                }
+                UiEffect::OpenImageEditor { .. } => self.open_image_editor(window, cx),
+                UiEffect::RefreshDirectories { paths } => {
+                    crate::ui::mutations::publish(paths, cx);
+                }
+                UiEffect::RefreshJobs => {
+                    let client = crate::ui::mutations::session(window, cx).client;
+                    crate::ui::jobs::refresh_packages(client, cx);
+                }
+            }
+        }
+        let _ = package_id;
     }
 
     /// "Crop Image…" for the active pane's one croppable image.

@@ -40,6 +40,7 @@ pub mod option_picker;
 pub mod pane;
 pub mod picker;
 pub mod plugin_keys;
+pub mod plugin_surface;
 pub mod plugins;
 pub mod plugins_dialog;
 #[cfg(target_os = "linux")]
@@ -152,6 +153,7 @@ pub fn init(store: AppState, cx: &mut App) {
     drain_runtime_changes(cx);
     recovery::start(cx);
     plugins::start(cx);
+    plugins::refresh_installed_packages(cx);
     drain_plugin_events(cx);
     // Before GPUI releases the windows on quit: they are not being closed
     // by the user (`AppState::window_closed`).
@@ -172,9 +174,19 @@ fn drain_plugin_events(cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Some((event, payload)) = events.next().await {
             if event == "plugins:changed" {
-                cx.update(|cx| cx.global_mut::<AppState>().packages_revision += 1);
+                cx.update(|cx| {
+                    cx.global_mut::<AppState>().packages_revision += 1;
+                    plugins::refresh_installed_packages(cx);
+                });
             } else if event == "plugin-jobs:changed" {
                 cx.update(|cx| jobs::package_event(&payload, cx));
+            } else if event == "plugin:ui-update" {
+                if let Ok(update) = serde_json::from_value::<
+                    explorer_platform::installed_plugins::ui_protocol::UiPushUpdate,
+                >(payload)
+                {
+                    cx.update(|cx| plugins::deliver_ui_update(update, cx));
+                }
             }
         }
     })

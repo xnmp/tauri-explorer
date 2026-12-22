@@ -26,7 +26,7 @@ use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
 
 /// What a dialog asks of the window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum DialogEvent {
     Close,
     /// Open the Keyboard Shortcuts editor in its place.
@@ -37,6 +37,16 @@ pub enum DialogEvent {
     OpenPlugins,
     /// Close, and go to the layouts folder (made if missing).
     OpenLayoutsFolder,
+    /// Run a declarative SDK v4 action emitted from a plugin settings row.
+    RunPluginAction {
+        package_id: String,
+        action: explorer_platform::installed_plugins::ui_protocol::CommandAction,
+    },
+    /// Execute side effects returned by an interactive SDK v4 plugin surface.
+    PluginEffects {
+        package_id: String,
+        effects: Vec<explorer_platform::installed_plugins::ui_protocol::UiEffect>,
+    },
 }
 
 pub(crate) use crate::ui::modal::{backdrop, card, RADIUS_LG, RADIUS_SM};

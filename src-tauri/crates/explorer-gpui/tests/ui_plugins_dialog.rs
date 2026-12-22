@@ -1758,10 +1758,11 @@ fn a_menu_choice_is_an_action_and_a_fixed_height_dialog_keeps_its_size(cx: &mut 
     );
 }
 
-/// Ctrl+Enter presses the primary footer button, and only while it is enabled.
+/// Ctrl+Enter (Cmd on macOS) presses the primary footer button, and only while it is enabled.
 #[gpui_kit::test]
 fn ctrl_enter_presses_an_enabled_primary_button(cx: &mut TestAppContext) {
     use serde_json::json;
+    let submit = common::field_chord("ctrl-enter");
     let fx = plugin_dialog(cx, |_, event| {
         let submitted = event["id"] == "submit";
         let typed = event["value"].as_str().unwrap_or("");
@@ -1772,12 +1773,12 @@ fn ctrl_enter_presses_an_enabled_primary_button(cx: &mut TestAppContext) {
             "footer": { "actions": [{ "id": "submit", "label": "Go", "variant": "primary", "disabled": typed.is_empty() }] } }})
     });
     click(cx, &fx, "ps-input-prompt");
-    fx.keys(cx, "ctrl-enter");
+    fx.keys(cx, &submit);
     fx.settle(cx);
     assert!(surface_shows(cx, &fx, "Waiting"));
     cx.simulate_input(fx.handle, "warm light");
     fx.settle(cx);
-    fx.keys(cx, "ctrl-enter");
+    fx.keys(cx, &submit);
     fx.settle(cx);
     assert!(surface_shows(cx, &fx, "Submitted"));
 }

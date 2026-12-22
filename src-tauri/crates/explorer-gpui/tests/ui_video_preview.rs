@@ -1276,8 +1276,15 @@ fn a_download_still_saves_after_the_player_moves_on(cx: &mut TestAppContext) {
     picker_open(cx, picker, &copies);
     click(cx, &fx, "video-open");
     picker_click(cx, picker, "picker-confirm");
-    settle(cx, &fx);
-    assert!(copies.join("broken.webm").is_file());
+    // The copy runs on the platform's own threads.
+    for _ in 0..1000 {
+        settle(cx, &fx);
+        if copies.join("broken.webm").is_file() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the copy was never saved");
 }
 
 /// PV-b-P1: an unsupported video keeps the stage's full height above the

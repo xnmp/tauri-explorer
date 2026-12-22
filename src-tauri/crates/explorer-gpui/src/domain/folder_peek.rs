@@ -5,7 +5,7 @@
 //! The expanded set is session-only and per pane. The tree it opens is a
 //! flat list of rows: entries (with depth and parent) and the
 //! Loading/Empty/Error status rows of open peeks, which are never
-//! selectable. Lineage peek (#1431) is not ported.
+//! selectable.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -110,12 +110,6 @@ impl ExpandedPaths {
         if !self.contains(path) {
             self.toggle(path);
         }
-    }
-
-    /// Closes every open path at or below any of `roots` (`collapseSubtree`).
-    pub fn collapse_subtree(&mut self, roots: &[String]) {
-        self.paths
-            .retain(|path, _| !roots.iter().any(|root| paths::is_within(path, root)));
     }
 
     pub fn clear(&mut self) {
@@ -425,27 +419,8 @@ impl<I> PeekRows<I> {
 /// reachable open folder's level inserted after it. `level` answers a
 /// folder's projected listing (`None`: not requested yet). `filtered`: the
 /// pane filter is on, so a childless peek reads "No matching items" (#1510).
+/// `lineage` groups the root's rows under their parents (#1431).
 pub fn flatten<I: Clone>(
-    root: &str,
-    root_children: Vec<Child<I>>,
-    expanded: &ExpandedPaths,
-    capability: PeekCapability,
-    filtered: bool,
-    level: impl FnMut(&str) -> Option<Level<I>>,
-) -> PeekRows<I> {
-    flatten_with_lineage(
-        root,
-        root_children,
-        expanded,
-        capability,
-        filtered,
-        None,
-        level,
-    )
-}
-
-/// [`flatten`] composed with an optional [`GroupedLineage`] projection (#1431).
-pub fn flatten_with_lineage<I: Clone>(
     root: &str,
     root_children: Vec<Child<I>>,
     expanded: &ExpandedPaths,
@@ -733,16 +708,6 @@ pub fn flatten_with_lineage<I: Clone>(
     }
 }
 
-/// The guides crossing row `row` (`PeekGuides.svelte`): every open group of
-/// depth `d` whose rows include it draws a line at `d`.
-pub fn guides_at(groups: &[PeekGroup], row: usize) -> Vec<usize> {
-    groups
-        .iter()
-        .filter(|g| g.start_row <= row && row < g.end_row)
-        .map(|g| g.depth)
-        .collect()
-}
-
 /// One directory entry as the filter scan reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanEntry {
@@ -861,6 +826,7 @@ mod tests {
             expanded,
             capability,
             false,
+            None,
             |p| listings.get(p).cloned(),
         )
     }
@@ -877,20 +843,6 @@ mod tests {
         assert_eq!(e.len(), EXPANDED_CAP);
         assert!(!e.contains("/d0"), "the oldest opening is forgotten");
         assert!(e.contains(&format!("/d{EXPANDED_CAP}")));
-    }
-
-    #[test]
-    fn collapse_subtree_closes_descendants_only() {
-        let mut e = ExpandedPaths::default();
-        for p in ["/r/a", "/r/a/n", "/r/ab", "/r/b"] {
-            e.toggle(p);
-        }
-        e.collapse_subtree(&["/r/a".into()]);
-        assert_eq!(
-            e.paths(),
-            ["/r/ab", "/r/b"],
-            "siblings sharing a prefix stay"
-        );
     }
 
     #[test]
@@ -988,7 +940,6 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(guides_at(&rows.groups, 2), [0, 1]);
         assert_eq!(rows.open, ["/r/a", "/r/a/n", "/r/b"]);
     }
 
@@ -1033,6 +984,7 @@ mod tests {
             &e,
             PeekCapability::Tree,
             true,
+            None,
             |_| Some(Level::Loaded(vec![])),
         );
         assert_eq!(entry_paths(&rows), ["0:/r/a", "1:[No matching items]"]);

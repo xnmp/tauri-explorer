@@ -1,14 +1,20 @@
-//! Which optional Details columns show (`columnVisibility` in
+//! The Details columns, and which optional ones show (`columnVisibility` in
 //! `settings.svelte.ts`, the header's column menu in `DetailsView.svelte`).
 //!
 //! Name always shows. The others are toggled from the menu a right-click on
 //! the header opens; the choice is a setting shared by every pane.
 
+use explorer_core::SortField;
 use serde::{Deserialize, Serialize};
 
-/// A Details column the user can hide.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum OptionalColumn {
+use crate::domain::meta_sort::MetaField;
+
+/// Details columns (`detail-columns.ts`), in the WebView's default set and
+/// order. Length, Resolution and Date opened read their values lazily as
+/// rows draw (`ui::resolutions`, `ui::opened`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Column {
+    Name,
     Date,
     Type,
     Size,
@@ -16,29 +22,104 @@ pub enum OptionalColumn {
     Resolution,
     Opened,
     Prompt,
+    /// A plugin's column (`#1523`): the pane's offered plugin column at
+    /// this index (`ui::pane::PluginColumn`), drawn after the built-ins.
+    Plugin(usize),
 }
 
-impl OptionalColumn {
-    /// Menu order (the WebView's, without its AI Prompt column).
-    pub const ALL: [OptionalColumn; 6] = [
-        OptionalColumn::Date,
-        OptionalColumn::Type,
-        OptionalColumn::Size,
-        OptionalColumn::Length,
-        OptionalColumn::Resolution,
-        OptionalColumn::Opened,
+pub const COLUMN_COUNT: usize = 8;
+
+/// `PLUGIN_COLUMN_SIZE.min`.
+pub const PLUGIN_COLUMN_MIN: f32 = 60.;
+
+impl Column {
+    pub const ALL: [Column; COLUMN_COUNT] = [
+        Column::Name,
+        Column::Date,
+        Column::Type,
+        Column::Size,
+        Column::Length,
+        Column::Resolution,
+        Column::Opened,
+        Column::Prompt,
     ];
 
-    /// The menu item's label.
+    /// The ones the header's menu toggles, in its order (the WebView's,
+    /// without its AI Prompt column).
+    pub const OPTIONAL: [Column; 6] = [
+        Column::Date,
+        Column::Type,
+        Column::Size,
+        Column::Length,
+        Column::Resolution,
+        Column::Opened,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
-            OptionalColumn::Date => "Date modified",
-            OptionalColumn::Type => "Type",
-            OptionalColumn::Size => "Size",
-            OptionalColumn::Length => "Length",
-            OptionalColumn::Resolution => "Resolution",
-            OptionalColumn::Opened => "Date opened",
-            OptionalColumn::Prompt => "Prompt",
+            Column::Name => "Name",
+            Column::Date => "Date modified",
+            Column::Type => "Type",
+            Column::Size => "Size",
+            Column::Length => "Length",
+            Column::Resolution => "Resolution",
+            Column::Opened => "Date opened",
+            Column::Prompt => "Prompt",
+            Column::Plugin(_) => "",
+        }
+    }
+
+    pub fn sort_field(self) -> Option<SortField> {
+        match self {
+            Column::Name => Some(SortField::Name),
+            Column::Date => Some(SortField::Modified),
+            Column::Size => Some(SortField::Size),
+            // The Type header is not a sort button in the WebView shell,
+            // nor is Resolution; Length and Date opened sort through
+            // [`Column::meta_sort`].
+            Column::Type
+            | Column::Length
+            | Column::Resolution
+            | Column::Opened
+            | Column::Prompt
+            | Column::Plugin(_) => None,
+        }
+    }
+
+    /// Length and Date opened sort by values read after listing
+    /// (`domain::meta_sort`).
+    pub fn meta_sort(self) -> Option<MetaField> {
+        match self {
+            Column::Length => Some(MetaField::Length),
+            Column::Opened => Some(MetaField::Opened),
+            _ => None,
+        }
+    }
+
+    /// Size and Length are right-aligned (`.size-cell, .length-cell`).
+    pub fn right_aligned(self) -> bool {
+        matches!(self, Column::Size | Column::Length)
+    }
+
+    pub fn default_width(self) -> f32 {
+        match self {
+            Column::Name => 300.0,
+            Column::Date => 180.0,
+            Column::Type => 140.0,
+            Column::Size => 100.0,
+            Column::Length => 90.0,
+            Column::Resolution => 160.0,
+            Column::Opened => 180.0,
+            Column::Prompt => 220.0,
+            Column::Plugin(_) => 120.0,
+        }
+    }
+
+    pub fn min_width(self) -> f32 {
+        match self {
+            Column::Name => 150.0,
+            Column::Length | Column::Plugin(_) => PLUGIN_COLUMN_MIN,
+            _ => 80.0,
         }
     }
 }
@@ -74,39 +155,31 @@ impl Default for ColumnVisibility {
 }
 
 impl ColumnVisibility {
-    pub fn shows(&self, column: OptionalColumn) -> bool {
-        *self.slot(column)
+    /// Whether the settings show `column`. Name, and a plugin's column
+    /// (which has its own setting), have no entry here to hide them.
+    pub fn shows(mut self, column: Column) -> bool {
+        self.slot(column).is_none_or(|shown| *shown)
     }
 
     /// A copy with `column` flipped (`toggleColumn`).
-    pub fn toggled(mut self, column: OptionalColumn) -> Self {
-        let slot = self.slot_mut(column);
-        *slot = !*slot;
+    pub fn toggled(mut self, column: Column) -> Self {
+        if let Some(shown) = self.slot(column) {
+            *shown = !*shown;
+        }
         self
     }
 
-    fn slot(&self, column: OptionalColumn) -> &bool {
-        match column {
-            OptionalColumn::Date => &self.date,
-            OptionalColumn::Type => &self.kind,
-            OptionalColumn::Size => &self.size,
-            OptionalColumn::Length => &self.length,
-            OptionalColumn::Resolution => &self.resolution,
-            OptionalColumn::Opened => &self.opened,
-            OptionalColumn::Prompt => &self.prompt,
-        }
-    }
-
-    fn slot_mut(&mut self, column: OptionalColumn) -> &mut bool {
-        match column {
-            OptionalColumn::Date => &mut self.date,
-            OptionalColumn::Type => &mut self.kind,
-            OptionalColumn::Size => &mut self.size,
-            OptionalColumn::Length => &mut self.length,
-            OptionalColumn::Resolution => &mut self.resolution,
-            OptionalColumn::Opened => &mut self.opened,
-            OptionalColumn::Prompt => &mut self.prompt,
-        }
+    fn slot(&mut self, column: Column) -> Option<&mut bool> {
+        Some(match column {
+            Column::Date => &mut self.date,
+            Column::Type => &mut self.kind,
+            Column::Size => &mut self.size,
+            Column::Length => &mut self.length,
+            Column::Resolution => &mut self.resolution,
+            Column::Opened => &mut self.opened,
+            Column::Prompt => &mut self.prompt,
+            Column::Name | Column::Plugin(_) => return None,
+        })
     }
 }
 
@@ -153,8 +226,8 @@ mod tests {
     #[test]
     fn defaults_show_every_column_but_date_opened() {
         let v = ColumnVisibility::default();
-        for c in OptionalColumn::ALL {
-            assert_eq!(v.shows(c), c != OptionalColumn::Opened, "{c:?}");
+        for c in Column::OPTIONAL {
+            assert_eq!(v.shows(c), c != Column::Opened, "{c:?}");
         }
     }
 
@@ -173,10 +246,10 @@ mod tests {
 
     #[test]
     fn toggling_flips_only_that_column() {
-        let v = ColumnVisibility::default().toggled(OptionalColumn::Size);
-        assert!(!v.shows(OptionalColumn::Size));
-        assert!(v.shows(OptionalColumn::Date) && v.shows(OptionalColumn::Length));
-        assert_eq!(v.toggled(OptionalColumn::Size), ColumnVisibility::default());
+        let v = ColumnVisibility::default().toggled(Column::Size);
+        assert!(!v.shows(Column::Size));
+        assert!(v.shows(Column::Date) && v.shows(Column::Length));
+        assert_eq!(v.toggled(Column::Size), ColumnVisibility::default());
     }
 
     #[test]
@@ -184,9 +257,9 @@ mod tests {
         // Saved before Length, Resolution and Date opened existed.
         let v: ColumnVisibility =
             serde_json::from_str(r#"{"date": false, "type": true, "size": true}"#).unwrap();
-        assert!(!v.shows(OptionalColumn::Date));
-        assert!(v.shows(OptionalColumn::Length) && v.shows(OptionalColumn::Resolution));
-        assert!(!v.shows(OptionalColumn::Opened));
+        assert!(!v.shows(Column::Date));
+        assert!(v.shows(Column::Length) && v.shows(Column::Resolution));
+        assert!(!v.shows(Column::Opened));
         let json = serde_json::to_value(v).unwrap();
         assert_eq!(json["type"], serde_json::Value::Bool(true), "WebView key");
     }

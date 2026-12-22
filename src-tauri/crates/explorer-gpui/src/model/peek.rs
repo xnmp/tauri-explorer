@@ -304,66 +304,13 @@ fn children(arena: &DirArena, level: u32, order: &[u32]) -> Vec<Child<Slot>> {
 
 /// Projects the pane's listing (`root`) and every reachable open folder,
 /// each level sorted like the pane, hidden by its rule and filtered by its
-/// query (#1272, #1510).
+/// query (#1272, #1510). The root's rows come in `root_order` (a metadata
+/// sort's order of the listing's indices, already without manually hidden
+/// names) when not filtering, `hidden` leaves manually hidden names out of
+/// every level (`MillerColumns`/`explorer.svelte.ts`'s `visibleEntriesFor`)
+/// and `lineage` groups the root's rows (#1431).
 #[allow(clippy::too_many_arguments)]
 pub fn build_tree(
-    root: &PaneModel,
-    session: &PeekSession,
-    folders: &FolderListings,
-    capability: PeekCapability,
-    sort: SortSpec,
-    show_hidden: bool,
-    filter: &str,
-    now: Instant,
-) -> Tree {
-    build_tree_in(
-        root,
-        None,
-        session,
-        folders,
-        capability,
-        sort,
-        show_hidden,
-        filter,
-        now,
-        &|_, _| false,
-    )
-}
-
-/// [`build_tree`] with the root's rows in `root_order` (a metadata sort's
-/// order of the listing's indices, already without manually hidden names)
-/// when not filtering, and `hidden` leaving manually hidden names out of
-/// every level (`MillerColumns`/`explorer.svelte.ts`'s `visibleEntriesFor`).
-#[allow(clippy::too_many_arguments)]
-pub fn build_tree_in(
-    root: &PaneModel,
-    root_order: Option<&[u32]>,
-    session: &PeekSession,
-    folders: &FolderListings,
-    capability: PeekCapability,
-    sort: SortSpec,
-    show_hidden: bool,
-    filter: &str,
-    now: Instant,
-    hidden: ManuallyHidden<'_>,
-) -> Tree {
-    build_tree_in_with_lineage(
-        root,
-        root_order,
-        session,
-        folders,
-        capability,
-        sort,
-        show_hidden,
-        filter,
-        now,
-        hidden,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn build_tree_in_with_lineage(
     root: &PaneModel,
     root_order: Option<&[u32]>,
     session: &PeekSession,
@@ -432,7 +379,7 @@ pub fn build_tree_in_with_lineage(
     let mut arenas = vec![Arc::clone(root.arena())];
     let root_children = children(root.arena(), 0, &root_order);
     let mut level_ids: HashMap<String, u32> = HashMap::new();
-    let rows = folder_peek::flatten_with_lineage(
+    let rows = folder_peek::flatten(
         &root_path,
         root_children,
         &session.open_folders(),
@@ -606,6 +553,29 @@ mod tests {
         )
     }
 
+    fn tree(
+        root: &PaneModel,
+        s: &S,
+        sort: SortSpec,
+        show_hidden: bool,
+        filter: &str,
+        now: Instant,
+    ) -> Tree {
+        build_tree(
+            root,
+            None,
+            &s.s,
+            &s.f,
+            PeekCapability::Tree,
+            sort,
+            show_hidden,
+            filter,
+            now,
+            &|_, _| false,
+            None,
+        )
+    }
+
     fn paths(t: &Tree) -> Vec<String> {
         t.rows
             .rows
@@ -632,16 +602,7 @@ mod tests {
         let mut s = S::default();
         let now = Instant::now();
         open_and_load(&mut s, &v, "/r/a", now);
-        let t = build_tree(
-            &root,
-            &s.s,
-            &s.f,
-            PeekCapability::Tree,
-            SortSpec::default(),
-            false,
-            "",
-            now,
-        );
+        let t = tree(&root, &s, SortSpec::default(), false, "", now);
         assert_eq!(
             paths(&t),
             [
@@ -660,16 +621,7 @@ mod tests {
             field: explorer_core::SortField::Size,
             direction: explorer_core::SortDirection::Desc,
         };
-        let t = build_tree(
-            &root,
-            &s.s,
-            &s.f,
-            PeekCapability::Tree,
-            by_size,
-            true,
-            "",
-            now,
-        );
+        let t = tree(&root, &s, by_size, true, "", now);
         assert_eq!(
             paths(&t)[1..5],
             ["/r/a/n", "/r/a/big.txt", "/r/a/small.txt", "/r/a/.dot"]
@@ -689,22 +641,11 @@ mod tests {
             s.loads(&["/r/b".into()], t0).is_empty(),
             "one scan in flight"
         );
-        let quiet = build_tree(
-            &root,
-            &s.s,
-            &s.f,
-            PeekCapability::Tree,
-            SortSpec::default(),
-            false,
-            "",
-            t0,
-        );
+        let quiet = tree(&root, &s, SortSpec::default(), false, "", t0);
         assert_eq!(paths(&quiet), ["/r/a", "/r/b", "/r/z.txt"]);
-        let late = build_tree(
+        let late = tree(
             &root,
-            &s.s,
-            &s.f,
-            PeekCapability::Tree,
+            &s,
             SortSpec::default(),
             false,
             "",
@@ -713,16 +654,7 @@ mod tests {
         assert_eq!(paths(&late)[2], "[Loading\u{2026}]");
         assert!(!s.apply_load(loads[0].ticket - 1, "/r/b", Ok(scan(&v, "/r/b"))));
         assert!(s.apply_load(loads[0].ticket, "/r/b", Ok(scan(&v, "/r/b"))));
-        let done = build_tree(
-            &root,
-            &s.s,
-            &s.f,
-            PeekCapability::Tree,
-            SortSpec::default(),
-            false,
-            "",
-            t0,
-        );
+        let done = tree(&root, &s, SortSpec::default(), false, "", t0);
         assert_eq!(paths(&done)[2], "[Empty folder]");
         assert!(!s.f.is_loading("/r/b"));
     }
@@ -738,11 +670,9 @@ mod tests {
         s.toggle("/r/a");
         let loads = s.loads(&["/r/a".into()], now);
         assert_eq!(loads.len(), 1, "a reopen revalidates");
-        let t = build_tree(
+        let t = tree(
             &root,
-            &s.s,
-            &s.f,
-            PeekCapability::Tree,
+            &s,
             SortSpec::default(),
             false,
             "",
@@ -776,44 +706,17 @@ mod tests {
         let walked = filter_walk(&v, "/r");
         assert!(walked.contains_key("/r/a/n") && !walked.contains_key("/r"));
         assert!(s.apply_filter_scan(request.ticket, walked));
-        let t = build_tree(
-            &root,
-            &s.s,
-            &s.f,
-            PeekCapability::Tree,
-            SortSpec::default(),
-            false,
-            "modal",
-            now,
-        );
+        let t = tree(&root, &s, SortSpec::default(), false, "modal", now);
         assert_eq!(paths(&t), ["/r/a"], "a folder stays for its deeper match");
         open_and_load(&mut s, &v, "/r/a", now);
         open_and_load(&mut s, &v, "/r/b", now);
-        let t = build_tree(
-            &root,
-            &s.s,
-            &s.f,
-            PeekCapability::Tree,
-            SortSpec::default(),
-            false,
-            "modal",
-            now,
-        );
+        let t = tree(&root, &s, SortSpec::default(), false, "modal", now);
         assert_eq!(paths(&t), ["/r/a", "/r/a/n"]);
         s.toggle("/r/a/n");
         for load in s.loads(&["/r/a/n".into()], now) {
             s.apply_load(load.ticket, &load.path, Ok(scan(&v, &load.path)));
         }
-        let t = build_tree(
-            &root,
-            &s.s,
-            &s.f,
-            PeekCapability::Tree,
-            SortSpec::default(),
-            false,
-            "modal",
-            now,
-        );
+        let t = tree(&root, &s, SortSpec::default(), false, "modal", now);
         assert_eq!(paths(&t), ["/r/a", "/r/a/n", "/r/a/n/Modal.tsx"]);
     }
 

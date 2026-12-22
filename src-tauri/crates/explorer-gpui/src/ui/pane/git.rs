@@ -136,11 +136,7 @@ impl PaneView {
             .ok();
         }));
         if let Some((panel, _)) = &self.git.scm {
-            if self
-                .git
-                .scm_choice
-                .unwrap_or(AppState::get(cx).settings.show_scm_panel)
-            {
+            if self.scm_wanted(cx) {
                 let floor = change_seen.unwrap_or_else(std::time::Instant::now);
                 panel.update(cx, |p, cx| p.load_since(&dir, floor, cx));
             }
@@ -312,11 +308,7 @@ impl PaneView {
 
     /// The Git status indicators setting changed.
     pub fn git_setting_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if Self::git_enabled(cx) && self.scm_wanted(cx) && self.git.scm.is_none() {
-            self.open_scm(window, cx);
-        } else if !self.scm_wanted(cx) {
-            self.git.scm = None;
-        }
+        self.sync_scm(window, cx);
         self.refresh_git(cx);
         cx.notify();
     }

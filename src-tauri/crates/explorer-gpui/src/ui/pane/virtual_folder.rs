@@ -17,7 +17,7 @@ impl PaneView {
         entries: &[DemoEntry],
         cx: &mut Context<Self>,
     ) {
-        self._watch = None;
+        self.watch = None;
         self.refresh_timer = None;
         let mut arena = DirArenaBuilder::with_capacity(path.to_string(), entries.len());
         for e in entries {

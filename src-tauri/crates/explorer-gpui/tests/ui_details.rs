@@ -165,9 +165,9 @@ fn open_menu(cx: &mut TestAppContext, fx: &Fixture, at_edge: bool) -> Point<Pixe
     at
 }
 
-/// The column menu's row for `label`, in `OptionalColumn::ALL` order.
+/// The column menu's row for `label`, in `Column::OPTIONAL` order.
 fn column_item(label: &str) -> usize {
-    explorer_gpui::domain::details_columns::OptionalColumn::ALL
+    explorer_gpui::domain::details_columns::Column::OPTIONAL
         .iter()
         .position(|c| c.label() == label)
         .unwrap_or_else(|| panic!("{label} is a column"))
@@ -1235,7 +1235,7 @@ fn hiding_the_dragged_column_keeps_what_it_reached(cx: &mut TestAppContext) {
     cx.dispatch_action(
         fx.handle,
         explorer_gpui::ui::menus::ToggleColumn(
-            explorer_gpui::domain::details_columns::OptionalColumn::Date,
+            explorer_gpui::domain::details_columns::Column::Date,
         ),
     );
     settle(cx, &fx);
@@ -1245,7 +1245,7 @@ fn hiding_the_dragged_column_keeps_what_it_reached(cx: &mut TestAppContext) {
     cx.dispatch_action(
         fx.handle,
         explorer_gpui::ui::menus::ToggleColumn(
-            explorer_gpui::domain::details_columns::OptionalColumn::Date,
+            explorer_gpui::domain::details_columns::Column::Date,
         ),
     );
     settle(cx, &fx);

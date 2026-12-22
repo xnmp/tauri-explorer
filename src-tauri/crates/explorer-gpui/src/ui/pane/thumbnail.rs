@@ -7,6 +7,7 @@
 //! version, so a re-laid-out or re-created row finds it again.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use futures::StreamExt as _;
@@ -39,34 +40,26 @@ type Listed = (Option<i64>, u32);
 /// (`docs/lessons/2022-gpui-preview-watch-thrash.md`), and one that left
 /// the screen lets go of its watch. Only folders of the listed folder are
 /// kept.
+///
+/// One the platform refused (inotify out of watches, say) stays in the set,
+/// so it is not asked for again at every frame that draws it, only once the
+/// pane's listing reloads ([`PreviewWatches::listing_reloaded`]).
 #[derive(Default)]
 pub(super) struct PreviewWatches {
-    /// Oldest first.
-    entries: Vec<PreviewWatch>,
-    /// Folders drawn since the set last followed the frames, in draw order.
-    drawn: RefCell<Vec<(String, Listed)>>,
-    /// The set follows the frame once it is drawn.
-    scheduled: Cell<bool>,
-    /// Folders whose watch the platform refused (inotify out of watches,
-    /// say): not asked for again at every frame that draws them, only once
-    /// the pane's listing reloads ([`PreviewWatches::listing_reloaded`],
-    /// as the peeks' refused watches wait for their next update). Bounded.
-    refused: Vec<String>,
+    watches: BTreeMap<String, PreviewWatch>,
+    /// Folders drawn since the set last followed the frames, at the version
+    /// last listed.
+    drawn: RefCell<BTreeMap<String, Listed>>,
 }
-
-/// Most refused folders remembered; the oldest is forgotten, and so asked
-/// for again, past it.
-const MAX_REFUSED_PREVIEW_WATCHES: usize = 64;
 
 impl PreviewWatches {
     /// The listing reloaded: refused folders are asked for again.
     pub(super) fn listing_reloaded(&mut self) {
-        self.refused.clear();
+        self.watches.retain(|_, watch| !watch.slot.refused());
     }
 }
 
 struct PreviewWatch {
-    folder: String,
     /// The folder's listed version at its latest draw: its landing compares
     /// the preview cached under it.
     listed: Rc<Cell<Listed>>,
@@ -77,73 +70,40 @@ impl PaneView {
     /// `folder` (a child of the listed folder) drew its preview at listed
     /// version `listed`; once the frame is drawn the watches follow it.
     fn saw_preview_folder(&self, folder: &str, listed: Listed, cx: &mut Context<Self>) {
-        let watches = &self.preview_watches;
-        watches
-            .drawn
-            .borrow_mut()
-            .push((folder.to_string(), listed));
-        if !watches.scheduled.replace(true) {
+        let mut drawn = self.preview_watches.drawn.borrow_mut();
+        if drawn.is_empty() {
             let pane = cx.weak_entity();
             cx.defer(move |cx| {
                 let _ = pane.update(cx, |pane, cx| pane.follow_preview_frame(cx));
             });
         }
+        drawn.insert(folder.to_string(), listed);
     }
 
     /// Keeps a watch on every folder the frame drew a preview for and lets
     /// go of the rest.
     fn follow_preview_frame(&mut self, cx: &mut Context<Self>) {
-        self.preview_watches.scheduled.set(false);
-        let drawn = std::mem::take(&mut *self.preview_watches.drawn.borrow_mut());
+        let mut drawn = self.preview_watches.drawn.take();
         let listed = self.state.path().to_string();
         let child = |p: &str| crate::domain::paths::parent(p).as_deref() == Some(listed.as_str());
-        let mut old = std::mem::take(&mut self.preview_watches.entries);
-        old.retain(|w| child(&w.folder));
-        // A refused watch waits for the listing's next reload.
-        let (refused, mut old): (Vec<_>, Vec<_>) = old.into_iter().partition(|w| w.slot.refused());
-        let remembered = &mut self.preview_watches.refused;
-        remembered.retain(|f| child(f));
-        for watch in refused {
-            if !remembered.contains(&watch.folder) {
-                remembered.push(watch.folder.clone());
+        drawn.retain(|folder, _| child(folder));
+        self.preview_watches.watches.retain(|folder, watch| {
+            child(folder) && (drawn.contains_key(folder) || watch.slot.refused())
+        });
+        for (folder, version) in drawn {
+            if let Some(watch) = self.preview_watches.watches.get(&folder) {
+                watch.listed.set(version);
+            } else {
+                let watch = self.watch_preview_folder(&folder, version, cx);
+                self.preview_watches.watches.insert(folder, watch);
             }
         }
-        let excess = remembered.len().saturating_sub(MAX_REFUSED_PREVIEW_WATCHES);
-        remembered.drain(..excess);
-        let remembered = remembered.clone();
-        let mut keep: Vec<String> = Vec::new();
-        for (folder, _) in &drawn {
-            if child(folder) && !remembered.contains(folder) && !keep.contains(folder) {
-                keep.push(folder.clone());
-            }
-        }
-        let latest = |folder: &str| {
-            drawn
-                .iter()
-                .rev()
-                .find(|(f, _)| f == folder)
-                .map(|(_, v)| *v)
-        };
-        let mut next = Vec::with_capacity(keep.len());
-        for folder in keep {
-            let version = latest(&folder).unwrap_or_default();
-            match old.iter().position(|w| w.folder == folder) {
-                Some(i) => {
-                    let watch = old.swap_remove(i);
-                    watch.listed.set(version);
-                    next.push(watch);
-                }
-                None => next.push(self.watch_preview_folder(folder, version, cx)),
-            }
-        }
-        // What `old` still holds is let go here, its guard with it.
-        self.preview_watches.entries = next;
     }
 
     /// Starts watching `folder` for its preview.
     fn watch_preview_folder(
         &self,
-        folder: String,
+        folder: &str,
         listed: Listed,
         cx: &mut Context<Self>,
     ) -> PreviewWatch {
@@ -151,10 +111,10 @@ impl PaneView {
         // freeze the window.
         let pending = AppState::get(cx)
             .watcher
-            .registration(&crate::domain::wire::native(&folder));
+            .registration(&crate::domain::wire::native(folder));
         let registration = AppState::spawn_registration(cx, pending);
         let listed = Rc::new(Cell::new(listed));
-        let (path, drawn) = (folder.clone(), listed.clone());
+        let (path, drawn) = (folder.to_string(), listed.clone());
         let slot = WatchSlot::new(registration, |reg| {
             cx.spawn(async move |pane, cx| {
                 let Some((_guard, mut changes)) = reg.watch().await else {
@@ -204,11 +164,7 @@ impl PaneView {
                 }
             })
         });
-        PreviewWatch {
-            folder,
-            listed,
-            slot,
-        }
+        PreviewWatch { listed, slot }
     }
 
     /// The thumbnail of the entry at `pos`, `size.display` px square, made

@@ -226,10 +226,8 @@ pub struct PaneState {
     reselect: Option<(u64, Selection)>,
     next_ticket: u64,
     error: Option<LoadError>,
-    sort_by_dir: HashMap<String, SortSpec>,
-    /// Folders sorted by Length or Date opened (`domain::meta_sort`):
-    /// these win over `sort_by_dir` for their folder.
-    meta_sort_by_dir: HashMap<String, (MetaField, SortDirection)>,
+    /// Each sorted folder's sort, which Details shows.
+    sorts: HashMap<String, SortPref>,
     /// The sort the pane shows now, carried into a folder with no saved
     /// sort (the WebView's one `sortBy`/`sortAscending`, which a load
     /// overrides only from `getSortPref`; DV2-R1).
@@ -313,8 +311,7 @@ impl PaneState {
             reselect: None,
             next_ticket: 1,
             error: None,
-            sort_by_dir: HashMap::new(),
-            meta_sort_by_dir: HashMap::new(),
+            sorts: HashMap::new(),
             carried: SortPref::default(),
             meta_order: None,
             manual_hidden: Arc::default(),
@@ -352,8 +349,7 @@ impl PaneState {
         let mut pane = Self::new(source.path());
         pane.show_hidden = source.show_hidden;
         pane.view = source.view;
-        pane.sort_by_dir = source.sort_by_dir.clone();
-        pane.meta_sort_by_dir = source.meta_sort_by_dir.clone();
+        pane.sorts = source.sorts.clone();
         pane.carried = source.carried;
         pane.miller = source.miller;
         pane.row_metrics = source.row_metrics;
@@ -748,38 +744,48 @@ impl PaneState {
     /// has sort headers, so List and Tiles always list by name, ascending,
     /// whatever the folder's saved sort (`peekSort`).
     pub fn sort(&self) -> SortSpec {
-        if self.view != ViewMode::Details || self.meta_sort().is_some() {
-            return SortSpec::default();
+        match self.sort_pref() {
+            SortPref {
+                key: SortKey::Field(field),
+                direction,
+            } => SortSpec { field, direction },
+            _ => SortSpec::default(),
         }
-        self.saved_sort()
-    }
-
-    /// The folder's saved sort, which Details shows.
-    fn saved_sort(&self) -> SortSpec {
-        self.sort_by_dir
-            .get(self.path())
-            .copied()
-            .unwrap_or_default()
     }
 
     /// The folder's Length or Date opened sort, if it has one and the view
     /// sorts (Details).
     pub fn meta_sort(&self) -> Option<(MetaField, SortDirection)> {
-        (self.view == ViewMode::Details)
-            .then(|| self.saved_meta_sort())
-            .flatten()
+        match self.sort_pref() {
+            SortPref {
+                key: SortKey::Meta(field),
+                direction,
+            } => Some((field, direction)),
+            _ => None,
+        }
     }
 
-    fn saved_meta_sort(&self) -> Option<(MetaField, SortDirection)> {
-        self.meta_sort_by_dir.get(self.path()).copied()
+    /// The sort the view shows, as the persisted preference records it
+    /// (`domain::sort_prefs`, RM-21): the folder's saved one in Details.
+    pub fn sort_pref(&self) -> SortPref {
+        if self.view == ViewMode::Details {
+            self.saved_sort()
+        } else {
+            SortPref::default()
+        }
+    }
+
+    /// The folder's saved sort, which Details shows.
+    fn saved_sort(&self) -> SortPref {
+        self.sorts.get(self.path()).copied().unwrap_or_default()
     }
 
     /// Switches the view; leaving or entering Details reorders the listing
     /// by the sort the new view uses.
     pub fn set_view(&mut self, view: ViewMode) {
-        let before = (self.sort(), self.meta_sort());
+        let before = self.sort_pref();
         self.view = view;
-        if (self.sort(), self.meta_sort()) != before {
+        if self.sort_pref() != before {
             self.reproject_all();
         }
     }
@@ -787,36 +793,36 @@ impl PaneState {
     /// Header click: same column toggles direction, another column sorts
     /// ascending. Persisted per directory.
     pub fn click_sort(&mut self, field: SortField) {
-        let current = self.saved_sort();
-        let direction = if self.saved_meta_sort().is_none()
-            && current.field == field
-            && current.direction == SortDirection::Asc
-        {
+        self.click(SortKey::Field(field));
+    }
+
+    /// [`Self::click_sort`] for Length or Date opened. The order follows
+    /// once the pane supplies the values ([`Self::set_meta_values`]).
+    pub fn click_meta_sort(&mut self, field: MetaField) {
+        self.click(SortKey::Meta(field));
+    }
+
+    fn click(&mut self, key: SortKey) {
+        let ascending = SortPref {
+            key,
+            direction: SortDirection::Asc,
+        };
+        let direction = if self.saved_sort() == ascending {
             SortDirection::Desc
         } else {
             SortDirection::Asc
         };
-        self.set_sort(SortSpec { field, direction });
+        self.save_sort(SortPref { key, direction });
     }
 
     pub fn set_sort(&mut self, spec: SortSpec) {
-        let path = self.path().to_string();
-        self.meta_sort_by_dir.remove(&path);
-        self.meta_order = None;
-        self.sort_by_dir.insert(self.path().to_string(), spec);
-        self.carried = SortPref::field(spec);
-        self.reproject();
-        self.rebuild_positions();
-        self.rebuild_tree();
+        self.save_sort(SortPref::field(spec));
     }
 
-    /// The folder's sort as the persisted preference records it
-    /// (`domain::sort_prefs`, RM-21).
-    pub fn sort_pref(&self) -> SortPref {
-        match self.meta_sort() {
-            Some((field, direction)) => SortPref::meta(field, direction),
-            None => SortPref::field(self.sort()),
-        }
+    fn save_sort(&mut self, pref: SortPref) {
+        self.sorts.insert(self.path().to_string(), pref);
+        self.carried = pref;
+        self.reproject_all();
     }
 
     /// Adopts the folder's remembered sort (`getSortPref` as a listing
@@ -827,28 +833,10 @@ impl PaneState {
             return;
         }
         let path = self.path().to_string();
-        match pref.key {
-            SortKey::Field(field) => {
-                self.meta_sort_by_dir.remove(&path);
-                self.sort_by_dir.insert(
-                    path.clone(),
-                    SortSpec {
-                        field,
-                        direction: pref.direction,
-                    },
-                );
-            }
-            SortKey::Meta(field) => {
-                self.meta_sort_by_dir
-                    .insert(path.clone(), (field, pref.direction));
-            }
-        }
         let shown = self.listing.as_ref().is_some_and(|l| l.path_wire() == path);
+        self.sorts.insert(path, pref);
         if shown {
-            self.meta_order = None;
-            self.reproject();
-            self.rebuild_positions();
-            self.rebuild_tree();
+            self.reproject_all();
         }
     }
 
@@ -856,22 +844,6 @@ impl PaneState {
     /// else the pane's current sort (DV2-R1, `getSortPref` misses).
     pub fn adopt_sort(&mut self, saved: Option<SortPref>) {
         self.restore_sort(saved.unwrap_or(self.carried));
-    }
-
-    /// [`Self::click_sort`] for Length or Date opened. The order follows
-    /// once the pane supplies the values ([`Self::set_meta_values`]).
-    pub fn click_meta_sort(&mut self, field: MetaField) {
-        let direction = match self.saved_meta_sort() {
-            Some((current, SortDirection::Asc)) if current == field => SortDirection::Desc,
-            _ => SortDirection::Asc,
-        };
-        self.meta_sort_by_dir
-            .insert(self.path().to_string(), (field, direction));
-        self.carried = SortPref::meta(field, direction);
-        self.meta_order = None;
-        self.reproject();
-        self.rebuild_positions();
-        self.rebuild_tree();
     }
 
     /// Orders the folder by its metadata sort with `value` per row (seconds
@@ -922,20 +894,18 @@ impl PaneState {
         self.show_manually_hidden = show;
         self.rebuild_positions();
         self.rebuild_tree();
-        let rows = self.rows();
-        let mut sel = self.selection.clone();
-        // A hidden cursor row hands the cursor to the row now in its place,
-        // so the keyboard carries on from there.
-        let unlisted = cursor_path.is_some_and(|c| rows.index_of(&c).is_none());
-        sel.retain_listed(&rows);
-        if unlisted {
-            let len = self.len();
-            match cursor_at.map(|i| i.min(len.saturating_sub(1))) {
-                Some(i) if len > 0 => sel.set_cursor(self.path_at(i)),
-                _ => sel.reset(),
+        self.change_selection(|sel, rows| {
+            // A hidden cursor row hands the cursor to the row now in its
+            // place, so the keyboard carries on from there.
+            let unlisted = cursor_path.is_some_and(|c| rows.index_of(&c).is_none());
+            sel.retain_listed(rows);
+            if unlisted {
+                match cursor_at.map(|i| i.min(rows.len().saturating_sub(1))) {
+                    Some(i) if !rows.is_empty() => sel.set_cursor(rows.path(i)),
+                    _ => sel.reset(),
+                }
             }
-        }
-        self.selection = sel;
+        });
     }
 
     /// Lists only what file picker `request` can choose or navigate.
@@ -1253,7 +1223,7 @@ impl PaneState {
                 let hidden = |folder: &str, name: &str| {
                     !self.show_manually_hidden && manual.is_hidden(folder, name)
                 };
-                Some(peek::build_tree_in_with_lineage(
+                Some(peek::build_tree(
                     listing,
                     self.shown.as_deref().or(self.meta_order.as_deref()),
                     &self.peek,
@@ -1269,10 +1239,10 @@ impl PaneState {
             }
             _ => None,
         };
-        let mut selection = std::mem::take(&mut self.selection);
-        selection.retain_listed(&RowsView(self));
-        selection.lift_to_listed(&RowsView(self));
-        self.selection = selection;
+        self.change_selection(|sel, rows| {
+            sel.retain_listed(rows);
+            sel.lift_to_listed(rows);
+        });
     }
 
     pub fn lineage_labels(&self) -> Option<crate::domain::entry_lineage::LineageLabels> {
@@ -1533,9 +1503,7 @@ impl PaneState {
             .filter(|&i| self.tree.as_ref().is_none_or(|t| t.depth(i) == 0))
             .map(|i| self.path_at(i))
             .collect();
-        let mut selection = std::mem::take(&mut self.selection);
-        selection.set_selected(paths);
-        self.selection = selection;
+        self.selection.set_selected(paths);
     }
 
     /// The selection reduced to operation roots: a child inside a selected
@@ -1620,11 +1588,6 @@ impl PaneState {
         self.positions.get(name).map(|&p| p as usize)
     }
 
-    pub fn position_of_name(&self, name: &str) -> Option<usize> {
-        let path = paths::join(self.path(), name);
-        self.position_of(&path)
-    }
-
     /// The folder's own shown entries (hidden and filter rules applied, no
     /// peek rows): Quick Open matches them at once (`ownDisplayEntries`).
     pub fn own_entries(&self) -> Vec<crate::domain::quick_open::PaneEntry> {
@@ -1640,6 +1603,14 @@ impl PaneState {
                 is_dir: row.is_dir(),
             })
             .collect()
+    }
+
+    /// Changes the selection over the shown rows.
+    pub fn change_selection(&mut self, change: impl FnOnce(&mut Selection, &RowsView<'_>)) {
+        // No row lookup reads the selection it is taken from.
+        let mut selection = std::mem::take(&mut self.selection);
+        change(&mut selection, &RowsView(self));
+        self.selection = selection;
     }
 
     /// Borrowed [`VisibleRows`] adapter for selection operations.
@@ -1699,10 +1670,6 @@ impl PaneState {
     /// Ends the gesture: the preview follows the settled selection.
     pub fn end_selection_gesture(&mut self) {
         self.settled = None;
-    }
-
-    pub fn selection_gesture_active(&self) -> bool {
-        self.settled.is_some()
     }
 
     /// The selection as the preview sees it (cheap for large selections):
@@ -2025,6 +1992,31 @@ mod tests {
         let req = p.back().unwrap();
         load(&mut p, &v, req);
         assert_eq!(p.sort().field, SortField::Size);
+    }
+
+    /// A folder has one sort: Length or Date opened and a listing field
+    /// replace each other, each starting ascending, and only Details
+    /// shows it.
+    #[test]
+    fn a_metadata_sort_and_a_field_sort_replace_each_other() {
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        let (asc, desc) = (SortDirection::Asc, SortDirection::Desc);
+        p.click_sort(SortField::Size);
+        p.click_meta_sort(MetaField::Length);
+        assert_eq!(p.meta_sort(), Some((MetaField::Length, asc)));
+        assert_eq!(p.sort(), SortSpec::default(), "ties go by name");
+        p.click_meta_sort(MetaField::Length);
+        assert_eq!(p.meta_sort(), Some((MetaField::Length, desc)));
+        p.set_view(ViewMode::List);
+        assert_eq!(p.sort_pref(), SortPref::default(), "List goes by name");
+        p.set_view(ViewMode::Details);
+        assert_eq!(p.sort_pref(), SortPref::meta(MetaField::Length, desc));
+        p.click_sort(SortField::Size);
+        assert_eq!(p.meta_sort(), None);
+        assert_eq!((p.sort().field, p.sort().direction), (SortField::Size, asc));
     }
 
     #[test]

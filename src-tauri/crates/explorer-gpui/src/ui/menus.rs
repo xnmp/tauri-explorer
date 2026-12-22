@@ -21,7 +21,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::commands::{shortcut_label, CommandId};
-use crate::domain::details_columns::OptionalColumn;
+use crate::domain::details_columns::Column;
 use crate::domain::manual_hidden::HideChoice;
 use crate::domain::menu::{self, MenuEntry, MenuItem};
 use crate::domain::navigation::ViewMode;
@@ -60,7 +60,7 @@ pub struct ToggleBookmark(pub String);
 /// Shows or hides one optional Details column, for every pane.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
 #[action(namespace = explorer, no_json)]
-pub struct ToggleColumn(pub OptionalColumn);
+pub struct ToggleColumn(pub Column);
 
 /// Shows or hides one plugin Details column (`pluginColumnVisibility`),
 /// for every pane.
@@ -605,7 +605,7 @@ pub fn column_menu_entries(
     plugin_columns: &[(String, String)],
     actions: &[(String, String, bool)],
 ) -> Vec<MenuEntry<MenuCommand>> {
-    let builtin = OptionalColumn::ALL.into_iter().map(|column| {
+    let builtin = Column::OPTIONAL.into_iter().map(|column| {
         MenuEntry::Item(
             MenuItem::new(column.label(), MenuCommand::action(ToggleColumn(column)))
                 .checked(visibility.shows(column)),
@@ -2039,11 +2039,11 @@ mod tests {
 
     #[test]
     fn the_column_menu_checks_the_shown_columns() {
-        use crate::domain::details_columns::{ColumnVisibility, OptionalColumn};
+        use crate::domain::details_columns::{Column, ColumnVisibility};
         let visibility = ColumnVisibility::default();
         let entries = super::column_menu_entries(&visibility, &Default::default(), &[], &[]);
-        assert_eq!(entries.len(), OptionalColumn::ALL.len());
-        for (e, column) in entries.iter().zip(OptionalColumn::ALL) {
+        assert_eq!(entries.len(), Column::OPTIONAL.len());
+        for (e, column) in entries.iter().zip(Column::OPTIONAL) {
             let MenuEntry::Item(i) = e else { panic!() };
             assert_eq!(i.command, MenuCommand::action(super::ToggleColumn(column)));
             assert_eq!(i.checked, Some(visibility.shows(column)));

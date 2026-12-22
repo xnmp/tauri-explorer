@@ -1104,6 +1104,7 @@ mod tests {
             &expanded,
             PeekCapability::Tree,
             false,
+            None,
             |p| listings.get(p).cloned(),
         )
     }
@@ -1544,6 +1545,7 @@ mod tests {
             &expanded,
             PeekCapability::Tree,
             false,
+            None,
             |_| Some(Level::Loaded(vec![])),
         );
         let model = build_model(&tree, true, 4, &ListPeekMemory::default(), &[]);

@@ -10,7 +10,6 @@ use crate::domain::word_boundary::WordEdit;
 use crate::ui::tooltip::TooltipExt as _;
 use edit_field::{EditField, FieldLook};
 use explorer_core::{CoreError, OsVfs, ScanOptions, SortDirection, SortField, Vfs};
-use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::{self, InputEvent};
@@ -23,7 +22,8 @@ use crate::domain::auto_enter;
 use crate::domain::bookmark_drop::Source;
 use crate::domain::clipboard::{self, Op as ClipOp, PasteSource};
 use crate::domain::commands::CommandId;
-use crate::domain::details_columns::{width_from_key, OptionalColumn, COLUMN_MAX_WIDTH};
+use crate::domain::details_columns::{width_from_key, COLUMN_MAX_WIDTH, PLUGIN_COLUMN_MIN};
+pub use crate::domain::details_columns::{Column, COLUMN_COUNT};
 use crate::domain::diagnostics;
 use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow};
@@ -52,6 +52,7 @@ use crate::ui::menus::{
 };
 use crate::ui::scm::ScmPanel;
 use crate::ui::theme::{hsla, Tokens};
+use crate::ui::watch_slot::{Landing, WatchSlot};
 use gpui_kit::base::TestTextExt as _;
 use inline_panel::{Panel, ScmResize};
 use spring::Zone;
@@ -75,9 +76,6 @@ mod virtual_folder;
 pub use bin::BinAction;
 pub(crate) use bin::TrashDrag;
 
-/// Details row height without row thumbnails (the Recycle Bin's rows);
-/// file lists read [`PaneState::row_metrics`].
-pub const DETAILS_ROW: f32 = crate::domain::row_thumbnails::DETAILS_ROW;
 pub const LIST_COLUMN: f32 = 260.0;
 pub const LIST_GAP: f32 = 16.0;
 
@@ -108,29 +106,6 @@ impl LoadOrigin {
 
 use explorer_platform::load_diagnostics::LoadWatch;
 
-/// Details columns (`detail-columns.ts`), in the WebView's default set and
-/// order. Length, Resolution and Date opened read their values lazily as
-/// rows draw (`ui::resolutions`, `ui::opened`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Column {
-    Name,
-    Date,
-    Type,
-    Size,
-    Length,
-    Resolution,
-    Opened,
-    Prompt,
-    /// A plugin's column (`#1523`): the pane's offered plugin column at
-    /// this index ([`PluginColumn`]), drawn after the built-ins.
-    Plugin(usize),
-}
-
-pub const COLUMN_COUNT: usize = 8;
-
-/// `PLUGIN_COLUMN_SIZE.min`.
-const PLUGIN_COLUMN_MIN: f32 = 60.;
-
 /// A plugin's Details column, as the registry offers it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PluginColumn {
@@ -140,101 +115,6 @@ pub struct PluginColumn {
     pub width: f32,
     /// Cell text the plugin states itself (see `Kind::Column`).
     pub fixed: Option<crate::domain::contributions::FixedCells>,
-}
-
-impl Column {
-    pub const ALL: [Column; COLUMN_COUNT] = [
-        Column::Name,
-        Column::Date,
-        Column::Type,
-        Column::Size,
-        Column::Length,
-        Column::Resolution,
-        Column::Opened,
-        Column::Prompt,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Column::Name => "Name",
-            Column::Date => "Date modified",
-            Column::Type => "Type",
-            Column::Size => "Size",
-            Column::Length => "Length",
-            Column::Resolution => "Resolution",
-            Column::Opened => "Date opened",
-            Column::Prompt => "Prompt",
-            Column::Plugin(_) => "",
-        }
-    }
-
-    pub fn sort_field(self) -> Option<SortField> {
-        match self {
-            Column::Name => Some(SortField::Name),
-            Column::Date => Some(SortField::Modified),
-            Column::Size => Some(SortField::Size),
-            // The Type header is not a sort button in the WebView shell,
-            // nor is Resolution; Length and Date opened sort through
-            // [`Column::meta_sort`].
-            Column::Type
-            | Column::Length
-            | Column::Resolution
-            | Column::Opened
-            | Column::Prompt
-            | Column::Plugin(_) => None,
-        }
-    }
-
-    /// Length and Date opened sort by values read after listing
-    /// (`domain::meta_sort`).
-    pub fn meta_sort(self) -> Option<MetaField> {
-        match self {
-            Column::Length => Some(MetaField::Length),
-            Column::Opened => Some(MetaField::Opened),
-            _ => None,
-        }
-    }
-
-    /// Size and Length are right-aligned (`.size-cell, .length-cell`).
-    pub fn right_aligned(self) -> bool {
-        matches!(self, Column::Size | Column::Length)
-    }
-
-    pub fn default_width(self) -> f32 {
-        match self {
-            Column::Name => 300.0,
-            Column::Date => 180.0,
-            Column::Type => 140.0,
-            Column::Size => 100.0,
-            Column::Length => 90.0,
-            Column::Resolution => 160.0,
-            Column::Opened => 180.0,
-            Column::Prompt => 220.0,
-            Column::Plugin(_) => 120.0,
-        }
-    }
-
-    /// The column's toggle in the header menu; Name has none.
-    pub fn optional(self) -> Option<OptionalColumn> {
-        Some(match self {
-            Column::Name | Column::Plugin(_) => return None,
-            Column::Date => OptionalColumn::Date,
-            Column::Type => OptionalColumn::Type,
-            Column::Size => OptionalColumn::Size,
-            Column::Length => OptionalColumn::Length,
-            Column::Resolution => OptionalColumn::Resolution,
-            Column::Opened => OptionalColumn::Opened,
-            Column::Prompt => OptionalColumn::Prompt,
-        })
-    }
-
-    fn min_width(self) -> f32 {
-        match self {
-            Column::Name => 150.0,
-            Column::Length | Column::Plugin(_) => PLUGIN_COLUMN_MIN,
-            _ => 80.0,
-        }
-    }
 }
 
 /// Details grid inset: `.column-headers` and `.file-item` pad 16px each
@@ -607,9 +487,9 @@ pub struct PaneView {
     /// The editor whose rename or create is running off the UI thread
     /// (each editor is its own `InputState` entity).
     committing: Option<EntityId>,
-    /// The folder watched, its watch and the task hearing it: registered
-    /// before the folder is read (`Self::watch`).
-    _watch: Option<(String, crate::model::watch::WatchGuard, Task<()>)>,
+    /// The folder watched and its watch, registered before the folder is
+    /// read ([`Self::watch_folder`]).
+    watch: Option<(String, WatchSlot)>,
     /// Badges, the repository watch and the SCM panel.
     git: git::PaneGit,
     /// A row, status row, card or panel took the current press, so the
@@ -880,7 +760,7 @@ impl PaneView {
             cadence: (String::new(), Cadence::default()),
             refresh_timer: None,
             committing: None,
-            _watch: None,
+            watch: None,
             git: git::PaneGit::default(),
             press_claimed: Press::Free,
             marquee: marquee::PaneMarquee::default(),
@@ -1109,7 +989,7 @@ impl PaneView {
         // the load runs and rescanned after it (`serve_held_changes`). The
         // registration runs on the blocking pool (a hung mount holds it),
         // and the read starts once it lands.
-        let registration = self.register_watch(&path, cx);
+        let registered = self.watch_folder(&path, cx);
         let fall_back = origin != LoadOrigin::Navigate;
         let scan_path = path.clone();
         let latency = AppState::get(cx).listing_latency;
@@ -1151,9 +1031,7 @@ impl PaneView {
             };
             (listing, root, ancestor)
         };
-        // A later load replaces this task: a registration still running for
-        // it is dropped when it lands, its guard with it.
-        let initial_phase = if registration.is_some() {
+        let initial_phase = if registered.is_some() {
             "watch-ready"
         } else {
             "native"
@@ -1184,17 +1062,9 @@ impl PaneView {
         });
         self.slow_load = Some((watchdog, watch.clone()));
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            if let Some(registration) = registration {
-                let watched = registration.await;
-                let listening = this.update(cx, |this, cx| {
-                    watch
-                        .borrow_mut()
-                        .enter("native", cx.background_executor().now());
-                    this.listen(&path, watched, cx)
-                });
-                if listening.is_err() {
-                    return;
-                }
+            if let Some(registered) = registered {
+                registered.await;
+                watch.borrow_mut().enter("native", executor.now());
             }
             let Ok(disk) = this.update(cx, |_, cx| AppState::spawn_blocking(cx, disk)) else {
                 return;
@@ -1276,50 +1146,33 @@ impl PaneView {
         cx.notify();
     }
 
-    /// The registration of `path`'s watch, on the blocking pool, unless it
-    /// is watched already; the previous folder's watch goes now.
-    fn register_watch(
+    /// Watches `path` unless it is watched already, letting the previous
+    /// folder's watch go now. Resolves once the new watch registered or was
+    /// refused; one refused or still registering is asked for again at the
+    /// next load.
+    fn watch_folder(
         &mut self,
         path: &str,
         cx: &mut Context<Self>,
-    ) -> Option<Task<crate::model::watch::Watched>> {
-        if self
-            ._watch
-            .as_ref()
-            .is_some_and(|(watched, ..)| watched == path)
+    ) -> Option<impl std::future::Future<Output = ()> + 'static> {
+        if (self.watch.as_ref()).is_some_and(|(watched, slot)| watched == path && slot.listening())
         {
             return None;
         }
-        self._watch = None;
+        self.watch = None;
         let pending = AppState::get(cx).watcher.registration(&native(path));
-        Some(AppState::spawn_registration(cx, pending))
-    }
-
-    /// Hears `path`'s changes through the watch that registered for it;
-    /// none (the platform refused) is tried again at the next load.
-    fn listen(
-        &mut self,
-        path: &str,
-        watched: crate::model::watch::Watched,
-        cx: &mut Context<Self>,
-    ) {
-        let Some((guard, mut rx)) = watched else {
-            self._watch = None;
-            return;
-        };
+        let registration = AppState::spawn_registration(cx, pending);
         let heard = path.to_string();
-        let task = cx.spawn(async move |this, cx| {
-            while rx.next().await.is_some() {
-                while rx.try_recv().is_ok() {}
-                if this
-                    .update(cx, |this, cx| this.watch_event(&heard, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
-        self._watch = Some((path.to_string(), guard, task));
+        let slot = WatchSlot::listen(
+            registration,
+            Duration::ZERO,
+            Landing::Quiet,
+            cx,
+            move |this, cx| this.watch_event(&heard, cx),
+        );
+        let registered = slot.landed();
+        self.watch = Some((path.to_string(), slot));
+        Some(registered)
     }
 
     /// Changes heard while a load ran wait for it (`schedule_refresh`), so a
@@ -1540,7 +1393,7 @@ impl PaneView {
                 // whose path now leads elsewhere (a retargeted symlink, a
                 // mount, WATCH-1) follows it; mutations keep the cheap reload.
                 self.peek.watches.clear();
-                self._watch = None;
+                self.watch = None;
                 self.refresh(cx)
             }
             OpenSelected => self.open_selected(cx),
@@ -3411,12 +3264,10 @@ impl PaneView {
             self.prefetch_folder(pos, cx);
         }
         let path = path.to_string();
-        let rows = self.state.rows();
-        let mut sel = self.state.selection.clone();
         match e.button {
             MouseButton::Right => {
-                if !sel.is_selected(&path) {
-                    sel.select_only(path);
+                if !self.state.selection.is_selected(&path) {
+                    self.state.selection.select_only(path);
                 }
             }
             _ => {
@@ -3441,7 +3292,6 @@ impl PaneView {
                 let is_dir = place.as_ref().is_some_and(|p| p.is_dir);
                 let owns = folder_peek::row_click_owns_peek(carets, is_dir, eligible);
                 if e.click_count >= 2 && !mods.toggle && !mods.range {
-                    self.state.selection = sel;
                     if owns {
                         self.toggle_peek(&path, cx);
                         self.caretless_notice(cx);
@@ -3452,15 +3302,16 @@ impl PaneView {
                     return;
                 }
                 // Pressing an already-selected entry keeps the selection so it can be dragged.
-                if !(sel.is_selected(&path) && !mods.toggle && !mods.range && sel.count() > 1) {
-                    sel.click(&rows, pos, mods);
+                let selection = &self.state.selection;
+                let draggable = selection.count() > 1 && selection.is_selected(&path);
+                if !draggable || mods.toggle || mods.range {
+                    (self.state).change_selection(|sel, rows| sel.click(rows, pos, mods));
                 }
                 self.user_selected(&path, cx);
                 // A plain click toggles a caret-less folder's peek on release
                 // (`row_click`), so a press that starts a drag never does.
             }
         }
-        self.state.selection = sel;
         cx.notify();
     }
 
@@ -3775,10 +3626,7 @@ impl PaneView {
                 true
             }
             Some(NavOutcome::Focus(m)) => {
-                let rows = self.state.rows();
-                let mut sel = self.state.selection.clone();
-                sel.move_to(&rows, m.index, m.change);
-                self.state.selection = sel;
+                (self.state).change_selection(|sel, rows| sel.move_to(rows, m.index, m.change));
                 self.state.cursor_pos = Some(m.index);
                 self.reveal_cursor_by_keyboard();
                 cx.notify();
@@ -5373,7 +5221,7 @@ impl PaneView {
                 if *c == Column::Prompt && !has_prompt {
                     return false;
                 }
-                c.optional().is_none_or(|o| visibility.shows(o))
+                visibility.shows(*c)
             })
             .chain(plugins.map(|(k, _)| (COLUMN_COUNT + k, Column::Plugin(k))))
             .collect()

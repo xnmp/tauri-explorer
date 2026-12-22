@@ -68,7 +68,7 @@ impl PaneView {
     /// Lists the trash for load `ticket` (`listTrashLocation`): the rows
     /// land as the pane's listing, shown by the items' names.
     pub(super) fn load_bin(&mut self, ticket: u64, cx: &mut Context<Self>) {
-        self._watch = None;
+        self.watch = None;
         self.refresh_timer = None;
         self.bin_revision = AppState::get(cx).trash_revision;
         let listed = (AppState::get(cx).trash_lister)();

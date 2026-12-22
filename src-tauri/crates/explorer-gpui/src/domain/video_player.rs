@@ -356,7 +356,7 @@ use super::easing::ease_out;
 /// the opacity it had when the wanted state last changed. A reversal
 /// mid-way takes the share of the 120ms it undoes (CSS's reversing
 /// shortening).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Fade {
     pub open: bool,
     from: f32,
@@ -365,22 +365,17 @@ pub struct Fade {
 }
 
 impl Fade {
-    /// The transition once the popup is wanted `open` at `now`: `previous`
+    /// The transition once the popup is wanted `open` at `now`: this one
     /// carries on while it heads the same way, else a new one starts from
     /// where it stands.
-    pub fn toward(previous: Option<Fade>, open: bool, now: f64, reduce_motion: bool) -> Fade {
-        match previous {
-            Some(fade) if fade.open == open => fade,
-            Some(fade) => Fade {
-                open,
-                from: fade.level(now, reduce_motion),
-                since: now,
-            },
-            None => Fade {
-                open,
-                from: 0.0,
-                since: now,
-            },
+    pub fn toward(self, open: bool, now: f64, reduce_motion: bool) -> Fade {
+        if self.open == open {
+            return self;
+        }
+        Fade {
+            open,
+            from: self.level(now, reduce_motion),
+            since: now,
         }
     }
 
@@ -1069,17 +1064,17 @@ mod tests {
 
     #[test]
     fn the_popup_fades_in_and_out_over_120ms_and_reverses_from_where_it_stands() {
-        let open = Fade::toward(None, true, 10.0, false);
+        let open = Fade::default().toward(true, 10.0, false);
         assert_eq!(open.level(10.0, false), 0.0, "from transparent");
         let half = open.level(10.06, false);
         assert!(half > 0.5 && half < 1.0, "{half}");
         assert_eq!(open.level(10.12, false), 1.0);
         assert!(open.settled(10.2, false) && !open.settled(10.05, false));
         // Still opening: the same transition carries on.
-        assert_eq!(Fade::toward(Some(open), true, 10.05, false), open);
+        assert_eq!(open.toward(true, 10.05, false), open);
         // Closing mid-way starts from where it stood and takes the share
         // of the 120ms it undoes.
-        let close = Fade::toward(Some(open), false, 10.06, false);
+        let close = open.toward(false, 10.06, false);
         assert_eq!(close.level(10.06, false), half);
         let back = half as f64 * POPUP_FADE;
         assert!(close.level(10.06 + back / 2.0, false) < half);

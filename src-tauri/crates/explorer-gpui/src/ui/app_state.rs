@@ -472,11 +472,11 @@ pub struct AppState {
     /// The preview's video decoder (`model::video`): ffmpeg in the app
     /// (`ui::run`); none otherwise, so a video reads as if ffmpeg were
     /// missing. Tests install `model::video::testing::FakeDecoder`.
-    pub video_decoder: Arc<dyn crate::model::video::Decoder>,
+    pub video_decoder: Option<Arc<dyn crate::model::video::Decoder>>,
     /// Where a video's sound plays: the default output device in the app;
     /// otherwise no device is ever opened (tests install
     /// `model::video::testing::FakeSink`).
-    pub audio_sink: Arc<dyn crate::model::video::AudioSink>,
+    pub audio_sink: Option<Arc<dyn crate::model::video::AudioSink>>,
     /// The monotonic clock a silent video plays on (tests install
     /// `model::video::testing::ManualClock`).
     pub media_clock: Arc<dyn crate::model::video::MediaClock>,
@@ -870,8 +870,8 @@ impl AppState {
             package_jobs: Arc::new(crate::model::image_jobs::NoPackageJobs),
             #[cfg(not(any(test, feature = "test-support")))]
             package_jobs: Arc::new(crate::model::image_jobs::PlatformPackageJobs),
-            video_decoder: Arc::new(crate::model::video::NoDecoder),
-            audio_sink: Arc::new(crate::model::video::NoSpeaker),
+            video_decoder: None,
+            audio_sink: None,
             media_clock: Arc::new(crate::model::video::Monotonic::default()),
             clock_base: Default::default(),
         }

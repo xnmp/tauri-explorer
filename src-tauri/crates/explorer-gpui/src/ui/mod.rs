@@ -838,8 +838,10 @@ pub fn run(launch: Launch) {
         state.entry_lineage =
             std::sync::Arc::new(crate::model::entry_lineage::PlatformEntryLineage);
         // Video previews: ffmpeg children and the default output device.
-        state.video_decoder = std::sync::Arc::new(crate::model::video::ffmpeg::Ffmpeg::platform());
-        state.audio_sink = std::sync::Arc::new(crate::model::video::speaker::Speaker);
+        state.video_decoder = Some(std::sync::Arc::new(
+            crate::model::video::ffmpeg::Ffmpeg::platform(),
+        ));
+        state.audio_sink = Some(std::sync::Arc::new(crate::model::video::speaker::Speaker));
         state.recent_errors = report::app_errors();
         state.report_clipboard = report::app_clipboard();
         state.report_token = report::app_token();

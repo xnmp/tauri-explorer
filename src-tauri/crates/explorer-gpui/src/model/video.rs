@@ -22,8 +22,8 @@
 //!
 //! `AppState` holds the three ports ([`Decoder`], [`AudioSink`],
 //! [`MediaClock`]). `ui::run` installs ffmpeg, the speaker and a monotonic
-//! clock; everywhere else the defaults decode nothing and open no device,
-//! and tests install [`testing`]'s fakes, so no test opens an audio device.
+//! clock; everywhere else there is no decoder and no output device, and
+//! tests install [`testing`]'s fakes, so no test opens an audio device.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -93,72 +93,12 @@ pub trait FrameSource: Send {
     fn pull(&mut self) -> Pull<Frame>;
     /// Resolves once [`pull`](Self::pull) would give something other than
     /// `Waiting` (a frame, the end): a paused player waits on it instead of
-    /// ticking.
+    /// ticking. Only the latest wait since the last pull is woken.
     fn ready(&self) -> FrameReady;
 }
 
 /// See [`FrameSource::ready`].
 pub type FrameReady = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
-
-/// A [`FrameReady`] that is ready now.
-pub fn ready_now() -> FrameReady {
-    Box::pin(std::future::ready(()))
-}
-
-/// Something sent between a reader and its source: how many messages went
-/// in and came out, and who waits for the next. The reader counts a message
-/// once it is in the channel, so a waiter that sees `sent > taken` can pull
-/// it.
-#[derive(Default)]
-pub struct Arrivals {
-    sent: std::sync::atomic::AtomicU64,
-    taken: std::sync::atomic::AtomicU64,
-    /// The reader is gone: nothing more will come.
-    closed: AtomicBool,
-    waker: futures::task::AtomicWaker,
-}
-
-impl Arrivals {
-    /// A message went into the channel.
-    pub fn sent(&self) {
-        self.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.waker.wake();
-    }
-
-    /// One came out.
-    pub fn taken(&self) {
-        self.taken.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    /// The reader is done.
-    pub fn close(&self) {
-        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
-        self.waker.wake();
-    }
-
-    fn pending(&self) -> bool {
-        use std::sync::atomic::Ordering::SeqCst;
-        self.closed.load(SeqCst) || self.sent.load(SeqCst) > self.taken.load(SeqCst)
-    }
-
-    /// Resolves once a message waits (or the reader is gone).
-    pub fn ready(self: &Arc<Self>) -> FrameReady {
-        let this = self.clone();
-        Box::pin(std::future::poll_fn(move |cx| {
-            if this.pending() {
-                return std::task::Poll::Ready(());
-            }
-            this.waker.register(cx.waker());
-            // Checked again after registering: a message sent in between
-            // woke nobody.
-            if this.pending() {
-                std::task::Poll::Ready(())
-            } else {
-                std::task::Poll::Pending
-            }
-        }))
-    }
-}
 
 /// Interleaved PCM, `f32`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,83 +206,12 @@ impl MediaClock for Monotonic {
     }
 }
 
-/// No decoder: every file reads as if ffmpeg were missing (the default
-/// outside the app).
-pub struct NoDecoder;
-
-impl Decoder for NoDecoder {
-    fn probe(&self, _: &Path, _: &AtomicBool) -> Result<Probe, ProbeError> {
-        Err(ProbeError::NoDecoder)
-    }
-
-    fn video(&self, _: &Path, _: VideoRequest) -> Box<dyn FrameSource> {
-        Box::new(Nothing)
-    }
-
-    fn last_frame(&self, _: &Path, _: VideoRequest) -> Box<dyn FrameSource> {
-        Box::new(Nothing)
-    }
-
-    fn audio(&self, _: &Path, _: f64, _: PcmFormat) -> Box<dyn PcmSource> {
-        Box::new(Nothing)
-    }
-}
-
-struct Nothing;
-
-impl FrameSource for Nothing {
-    fn pull(&mut self) -> Pull<Frame> {
-        Pull::Failed
-    }
-
-    fn ready(&self) -> FrameReady {
-        ready_now()
-    }
-}
-
-impl PcmSource for Nothing {
-    fn read(&mut self, _: &mut [f32]) -> Pull<usize> {
-        Pull::Failed
-    }
-}
-
-/// No output device: every stream fails at once, so playback runs on the
-/// monotonic clock (the default outside the app; it opens nothing).
-pub struct NoSpeaker;
-
-impl AudioSink for NoSpeaker {
-    fn open(&self, _: f32) -> Box<dyn AudioOutput> {
-        Box::new(Silent)
-    }
-}
-
-struct Silent;
-
-impl AudioOutput for Silent {
-    fn start(&self, _: SourceFactory) {}
-
-    fn stop(&self) {}
-
-    fn played(&self) -> f64 {
-        0.0
-    }
-
-    fn progress(&self) -> u64 {
-        0
-    }
-
-    fn state(&self) -> OutputState {
-        OutputState::Failed("No audio output in this build".into())
-    }
-
-    fn set_gain(&self, _: f32) {}
-}
-
 /// The three ports, as one player uses them.
 #[derive(Clone)]
 pub struct Ports {
     pub decoder: Arc<dyn Decoder>,
-    pub audio: Arc<dyn AudioSink>,
+    /// `None`: sound never plays, and playback runs on the monotonic clock.
+    pub audio: Option<Arc<dyn AudioSink>>,
     pub clock: Arc<dyn MediaClock>,
 }
 
@@ -621,13 +490,17 @@ impl Playback {
         if !self.probe.audio || self.audio_failed {
             return;
         }
+        let Some(audio) = self.ports.audio.clone() else {
+            self.audio_failed = true;
+            return;
+        };
         let (decoder, path, start) = (
             self.ports.decoder.clone(),
             self.path.clone(),
             self.transport.position(self.ports.clock.now(), 0.0),
         );
         let factory: SourceFactory = Box::new(move |format| decoder.audio(&path, start, format));
-        let (audio, gain) = (self.ports.audio.clone(), self.gain);
+        let gain = self.gain;
         self.output
             .get_or_insert_with(|| audio.open(gain))
             .start(factory);
@@ -928,7 +801,7 @@ mod tests {
             self.decoder.add("v.webm", media);
             let ports = Ports {
                 decoder: self.decoder.clone(),
-                audio: self.sink.clone(),
+                audio: Some(self.sink.clone()),
                 clock: Arc::new(self.clock.clone()),
             };
             Playback::new(PathBuf::from("/x/v.webm"), probe, ports, (32, 18), 1.0)
@@ -1174,7 +1047,7 @@ mod tests {
         );
         let ports = Ports {
             decoder: rig.decoder.clone(),
-            audio: rig.sink.clone(),
+            audio: Some(rig.sink.clone()),
             clock: Arc::new(rig.clock.clone()),
         };
         let mut p = Playback::new("/x/v.webm".into(), probe(6.0, false), ports, (32, 18), 1.0);
@@ -1268,7 +1141,7 @@ mod tests {
         let clock = ManualClock::default();
         let ports = Ports {
             decoder,
-            audio: Arc::new(FakeSink::new(clock.clone())),
+            audio: Some(Arc::new(FakeSink::new(clock.clone()))),
             clock: Arc::new(clock.clone()),
         };
         let mut p = Playback::new(path, probe, ports, (32, 18), 1.0);
@@ -1321,7 +1194,7 @@ mod tests {
         let probe = decoder.probe(&path, &AtomicBool::new(false)).unwrap();
         let ports = Ports {
             decoder,
-            audio: Arc::new(FakeSink::new(clock.clone())),
+            audio: Some(Arc::new(FakeSink::new(clock.clone()))),
             clock: Arc::new(clock.clone()),
         };
         Some((Playback::new(path, probe, ports, (32, 18), 1.0), dir))
@@ -1425,7 +1298,7 @@ mod tests {
         let clock = ManualClock::default();
         let ports = Ports {
             decoder: decoder.clone(),
-            audio: Arc::new(FakeSink::new(clock.clone())),
+            audio: Some(Arc::new(FakeSink::new(clock.clone()))),
             clock: Arc::new(clock.clone()),
         };
         let mut p = Playback::new(path.to_path_buf(), probe, ports, (320, 180), 1.0);

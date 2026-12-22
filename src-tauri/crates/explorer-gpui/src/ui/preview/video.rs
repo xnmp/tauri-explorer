@@ -35,6 +35,7 @@ use crate::domain::video_player::{
 use crate::domain::wire;
 use crate::model::video::{Frame, Playback, Ports, ProbeError};
 use crate::ui::app_state::AppState;
+use crate::ui::keyed;
 use crate::ui::preview::fit;
 use crate::ui::preview::pdf::ring;
 use crate::ui::theme::Tokens;
@@ -231,7 +232,7 @@ pub struct VideoPlayer {
     /// Escape collapsed the popup until the pointer or focus comes back.
     volume_dismissed: bool,
     /// The popup's opacity transition and its level in the last frame.
-    popup_fade: Option<vp::Fade>,
+    popup_fade: vp::Fade,
     popup_level: f32,
     drag: Option<Drag>,
     /// What the current click sequence's first click did: a double click's
@@ -299,7 +300,7 @@ impl VideoPlayer {
             popup_hovered: false,
             volume_keyboard: false,
             volume_dismissed: false,
-            popup_fade: None,
+            popup_fade: vp::Fade::default(),
             popup_level: 0.0,
             drag: None,
             first_click: None,
@@ -329,17 +330,19 @@ impl VideoPlayer {
         this
     }
 
-    fn ports(cx: &App) -> Ports {
+    fn ports(cx: &App) -> Option<Ports> {
         let state = AppState::get(cx);
-        Ports {
-            decoder: state.video_decoder.clone(),
+        Some(Ports {
+            decoder: state.video_decoder.clone()?,
             audio: state.audio_sink.clone(),
             clock: state.media_clock.clone(),
-        }
+        })
     }
 
     fn probe(&mut self, cx: &mut Context<Self>) {
-        let decoder = AppState::get(cx).video_decoder.clone();
+        let Some(decoder) = AppState::get(cx).video_decoder.clone() else {
+            return self.unsupported(cx);
+        };
         let native = wire::native(&self.path);
         let cancelled = self.probe_cancel.0.clone();
         let probed = AppState::spawn_blocking(cx, move || decoder.probe(&native, &cancelled));
@@ -581,13 +584,16 @@ impl VideoPlayer {
         }
         match &mut self.status {
             Status::Probed(probe) => {
+                let Some(ports) = Self::ports(cx) else {
+                    return;
+                };
                 let picture = probe.video.as_ref().map_or((2, 2), |v| (v.width, v.height));
                 let size = vp::frame_size(picture, area);
                 let probe = probe.clone();
                 let playback = Playback::new(
                     wire::native(&self.path),
                     probe,
-                    Self::ports(cx),
+                    ports,
                     size,
                     vp::audible_volume(self.sound),
                 );
@@ -858,19 +864,11 @@ impl VideoPlayer {
         }
         let target = focused.map_or(KeyTarget::Surface, Control::key_target);
         if let Some(control) = focused {
-            let m = &ks.modifiers;
-            let plain = !(m.control || m.alt || m.platform);
             if target == KeyTarget::Range {
+                let m = &ks.modifiers;
+                let plain = !(m.control || m.alt || m.platform);
                 if plain && self.range_key(control, &ks.key, cx) {
                     cx.stop_propagation();
-                }
-                return;
-            }
-            if plain && matches!(ks.key.as_str(), "enter" | "space") {
-                // A focused button activates on Enter or Space, once.
-                cx.stop_propagation();
-                if !e.is_held && self.enabled(control) {
-                    self.activate(control, window, cx);
                 }
                 return;
             }
@@ -1013,16 +1011,17 @@ impl VideoPlayer {
         label: &'static str,
         glyph: AnyElement,
         extra: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let tk = Tokens::get(cx);
         let unit = self.unit;
+        let tk = Tokens {
+            scale: unit,
+            ..Tokens::get(cx)
+        };
         let u = move |v: f32| px(v * unit);
         let enabled = self.enabled(control);
         let title = self.title(control);
-        let focused =
-            self.controls[control.index()].is_focused(window) && window.last_input_was_keyboard();
         let id: &'static str = match control {
             Control::Play => "video-play",
             Control::Speaker => "video-speaker",
@@ -1033,10 +1032,9 @@ impl VideoPlayer {
             Control::Volume => "video-volume",
         };
         // `button`: min 28x28, `0 6px`, radius 4, caption text.
-        extra(div().id(id))
+        let el = extra(div().id(id))
             .test_support()
             .aria_label(label)
-            .track_focus(&self.controls[control.index()])
             .relative()
             .flex_none()
             .flex()
@@ -1053,19 +1051,21 @@ impl VideoPlayer {
                 d.cursor_pointer()
                     .hover(|s| s.bg(tk.c(|t| t.hover)).text_color(tk.c(|t| t.text_primary)))
             })
-            .when(focused, |d| {
-                d.child(ring(u(2.), u(4.), tk.c(|t| t.focus_stroke)))
-            })
             .when_some(title, |d, title| d.gtk_tooltip(title))
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                cx.stop_propagation();
-                if this.enabled(control) {
-                    this.activate(control, window, cx);
-                }
-            }))
-            .child(glyph)
-            .into_any_element()
+            .child(glyph);
+        let press = keyed::press(cx, move |this, window, cx| {
+            if this.enabled(control) {
+                this.activate(control, window, cx);
+            }
+        });
+        let stop = keyed::Stop {
+            id: id.into(),
+            radius: u(4.),
+            keys: keyed::Keys::Button,
+            click: true,
+        };
+        let handle = Some(&self.controls[control.index()]);
+        keyed::control_on(el, handle, stop, press, &tk, window, cx).into_any_element()
     }
 
     /// A range input as WebKitGTK draws it (`ui::slider::range_parts`);
@@ -1194,7 +1194,7 @@ impl VideoPlayer {
         // Drawn while wanted (transparent as its fade begins, but there to
         // hover) and while it fades out.
         let level = self.popup_level;
-        if !self.popup_fade.is_some_and(|f| f.open) && level <= 0.0 {
+        if !self.popup_fade.open && level <= 0.0 {
             return None;
         }
         let speaker = self.speaker_bounds.get()?;
@@ -1628,8 +1628,8 @@ impl VideoPlayer {
         // reduced motion), on the media clock.
         let now = AppState::get(cx).media_clock.now();
         let still = cx.reduce_motion();
-        let fade = vp::Fade::toward(self.popup_fade, self.volume_open(), now, still);
-        self.popup_fade = Some(fade);
+        let fade = self.popup_fade.toward(self.volume_open(), now, still);
+        self.popup_fade = fade;
         self.popup_level = fade.level(now, still);
         if !fade.settled(now, still) {
             window.request_animation_frame();

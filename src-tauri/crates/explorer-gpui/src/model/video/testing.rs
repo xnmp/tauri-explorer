@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{
-    ready_now, AudioOutput, AudioSink, Decoder, Frame, FrameReady, FrameSource, MediaClock,
-    OutputState, PcmFormat, PcmSource, ProbeError, Pull, SourceFactory, VideoRequest,
+    AudioOutput, AudioSink, Decoder, Frame, FrameReady, FrameSource, MediaClock, OutputState,
+    PcmFormat, PcmSource, ProbeError, Pull, SourceFactory, VideoRequest,
 };
 
 /// Seconds between the fake files' keyframes: a search for the last frame
@@ -384,7 +384,7 @@ impl FakeFrames {
         if !self.fail && self.held.is_held() {
             self.held.released()
         } else {
-            ready_now()
+            Box::pin(std::future::ready(()))
         }
     }
 }

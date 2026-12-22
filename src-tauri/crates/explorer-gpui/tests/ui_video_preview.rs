@@ -109,8 +109,8 @@ fn fixture_with(
             record.lock().unwrap().push(p.to_path_buf());
             Ok(())
         });
-        state.video_decoder = decoder.clone();
-        state.audio_sink = sink.clone();
+        state.video_decoder = Some(decoder.clone());
+        state.audio_sink = Some(sink.clone());
         state.media_clock = Arc::new(clock.clone());
         ui::init(state, cx);
         cx.set_reduce_motion(true);
@@ -504,14 +504,14 @@ fn buttons_press_on_space_and_ranges_keep_their_keys(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     open(cx, &fx, "cl");
     focus(cx, &fx, Some(Control::Speaker));
-    keys(cx, &fx, "space");
+    type_key(cx, &fx, "space");
     assert_eq!(
         label(cx, &fx, "video-speaker"),
         "Unmute video",
         "Space pressed it"
     );
     assert!(!playing(cx, &fx), "and did not play");
-    keys(cx, &fx, "enter");
+    type_key(cx, &fx, "enter");
     assert_eq!(label(cx, &fx, "video-speaker"), "Mute video");
     focus(cx, &fx, Some(Control::Seek));
     keys(cx, &fx, "end");
@@ -523,6 +523,35 @@ fn buttons_press_on_space_and_ranges_keep_their_keys(cx: &mut TestAppContext) {
     }
     let at = video(cx, &fx, |v| v.position());
     assert!((at - 5.0).abs() < 0.01, "ten 0.1s steps back: {at}");
+}
+
+/// A key pressed and released, as the platform sends it (`keys` only
+/// presses).
+fn type_key(cx: &mut TestAppContext, fx: &Fixture, key: &'static str) {
+    keys(cx, fx, key);
+    let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
+    input(
+        cx,
+        fx,
+        gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke }),
+    );
+}
+
+/// One press and release of Space or Enter presses a focused button once:
+/// neither its key's release nor the player's own keys press again.
+#[gpui_kit::test]
+fn a_released_key_presses_a_focused_button_once(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "cl");
+    focus(cx, &fx, Some(Control::Play));
+    type_key(cx, &fx, "space");
+    assert!(playing(cx, &fx), "Space plays");
+    type_key(cx, &fx, "enter");
+    assert!(!playing(cx, &fx), "Enter pauses");
+    focus(cx, &fx, Some(Control::Speaker));
+    type_key(cx, &fx, "space");
+    assert_eq!(label(cx, &fx, "video-speaker"), "Unmute video");
+    assert!(!playing(cx, &fx));
 }
 
 /// A press on the seek bar seeks to that point of the file.
@@ -1285,9 +1314,7 @@ fn an_unsupported_video_centres_its_message_in_a_full_height_stage(cx: &mut Test
 #[gpui_kit::test]
 fn without_ffmpeg_a_video_is_unsupported(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    cx.update(|cx| {
-        cx.global_mut::<AppState>().video_decoder = Arc::new(explorer_gpui::model::video::NoDecoder)
-    });
+    cx.update(|cx| cx.global_mut::<AppState>().video_decoder = None);
     open(cx, &fx, "cl");
     let message = video(cx, &fx, |v| v.message()).unwrap();
     assert!(message.contains("not supported"), "{message}");

@@ -3951,7 +3951,7 @@ fn containment_fixture(cx: &mut TestAppContext) -> Fixture {
                 audio: true,
             }),
         );
-        state.video_decoder = Arc::new(decoder);
+        state.video_decoder = Some(Arc::new(decoder));
     });
     let r = &fx.root;
     fs::write(

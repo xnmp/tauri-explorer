@@ -5,8 +5,8 @@
 //! - Probe: `ffmpeg -i FILE`, its description read from stderr
 //!   (`domain::video_player::parse_probe`), killed at [`PROBE_DEADLINE`].
 //! - Video: raw BGRA frames at the requested size and rate on stdout, read
-//!   by a thread into a channel of [`VIDEO_RING`] frames. While the ring is
-//!   full the thread stops reading and ffmpeg blocks on its pipe, so a
+//!   by a thread into a channel of [`VIDEO_RING`] frames and one more. While
+//!   it is full the thread stops reading and ffmpeg blocks on its pipe, so a
 //!   paused or slow player holds a few frames, never the file (#970).
 //! - Audio: `f32le` PCM in the output's format, read by a thread into a
 //!   ring of [`AUDIO_RING_SECONDS`] of sound (at least two pipe reads). It
@@ -36,13 +36,16 @@ use std::process::{Child, Command, Stdio};
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use futures::channel::mpsc;
+use futures::executor::block_on;
+use futures::stream::Peekable;
+use futures::{FutureExt as _, SinkExt as _, StreamExt as _};
+
 use super::{
-    ready_now, Arrivals, Decoder, Frame, FrameReady, FrameSource, PcmFormat, PcmSource, ProbeError,
-    Pull, VideoRequest,
+    Decoder, Frame, FrameReady, FrameSource, PcmFormat, PcmSource, ProbeError, Pull, VideoRequest,
 };
 use crate::domain::video_player::{parse_probe, Probe};
 use crate::model::LockExt;
@@ -54,8 +57,9 @@ pub const PROBE_DEADLINE: Duration = Duration::from_secs(10);
 const EXIT_GRACE: Duration = Duration::from_secs(2);
 /// The most stderr a probe reads.
 const PROBE_TEXT_LIMIT: u64 = 256 * 1024;
-/// Frames decoded ahead of the one on screen (in the channel; the reader
-/// holds at most one more).
+/// Frames decoded ahead of the one on screen (the channel's buffer; its
+/// sender's own place holds one more, and the reader waits there). A wait
+/// that resolved holds the frame it found until the next pull takes it.
 pub const VIDEO_RING: usize = 2;
 /// Seconds of sound decoded ahead of the output.
 pub const AUDIO_RING_SECONDS: f64 = 0.5;
@@ -164,7 +168,7 @@ impl Decoder for Ffmpeg {
             .spawn()
             .map_err(|_| ProbeError::NoDecoder)?;
         let stderr = child.stderr.take();
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
         let reader = std::thread::Builder::new()
             .name("video-probe".into())
             .spawn(move || {
@@ -174,17 +178,16 @@ impl Decoder for Ffmpeg {
                 }
                 let _ = tx.send(text);
             });
+        use std::sync::mpsc::RecvTimeoutError;
         let deadline = Instant::now() + PROBE_DEADLINE;
         let text = loop {
             match rx.recv_timeout(Duration::from_millis(25)) {
                 Ok(text) => break Some(text),
-                Err(mpsc::RecvTimeoutError::Disconnected) => break None,
+                Err(RecvTimeoutError::Disconnected) => break None,
                 // The player went away: its probe stops now.
-                Err(mpsc::RecvTimeoutError::Timeout) if cancelled.load(Ordering::SeqCst) => {
-                    break None
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
-                Err(mpsc::RecvTimeoutError::Timeout) => break None,
+                Err(RecvTimeoutError::Timeout) if cancelled.load(Ordering::SeqCst) => break None,
+                Err(RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
+                Err(RecvTimeoutError::Timeout) => break None,
             }
         };
         // Killed by its handle before it is reaped: never another process.
@@ -230,33 +233,28 @@ impl Ffmpeg {
 
     /// A source whose thread runs `read` with this binary.
     fn stream(&self, path: &Path, request: VideoRequest, read: ReadFn) -> Frames {
-        let (tx, rx) = mpsc::sync_channel(VIDEO_RING);
-        let (slot, arrivals) = (Slot::new(), Arc::new(Arrivals::default()));
-        let frames = |done| Frames {
-            rx,
+        let (tx, rx) = mpsc::channel(VIDEO_RING);
+        let slot = Slot::new();
+        let frames = Frames {
+            rx: Arc::new(Mutex::new(rx.peekable())),
             slot: slot.clone(),
-            arrivals: arrivals.clone(),
-            done,
         };
+        // Without a binary or a thread the sender drops here: the stream is
+        // over.
         let Some(binary) = self.binary() else {
-            return frames(true);
+            return frames;
         };
         let reader = Reader {
             binary,
             path: path.to_path_buf(),
-            slot: slot.clone(),
-            tx,
-            arrivals: arrivals.clone(),
+            slot,
             #[cfg(any(test, feature = "test-support"))]
             decoded: self.decoded.clone(),
         };
-        let spawned = std::thread::Builder::new()
+        let _ = std::thread::Builder::new()
             .name("video-frames".into())
-            .spawn(move || {
-                read(&reader, request);
-                reader.arrivals.close();
-            });
-        frames(spawned.is_err())
+            .spawn(move || read(&reader, request, tx));
+        frames
     }
 
     fn pcm(&self, path: &Path, start: f64, format: PcmFormat) -> Pcm {
@@ -393,24 +391,24 @@ impl Slot {
     }
 }
 
-enum Message {
-    Frame(Frame),
-    Ended,
-    Failed,
-}
-
 /// What a frame reader works with.
 struct Reader {
     binary: PathBuf,
     path: PathBuf,
     slot: Slot,
-    tx: SyncSender<Message>,
-    arrivals: Arc<Arrivals>,
     #[cfg(any(test, feature = "test-support"))]
     decoded: Arc<AtomicU64>,
 }
 
-type ReadFn = fn(&Reader, VideoRequest);
+/// Where a reader puts what [`Frames`] pulls. Dropping it ends the stream.
+type FrameSender = mpsc::Sender<Pull<Frame>>;
+type ReadFn = fn(&Reader, VideoRequest, FrameSender);
+
+/// Sends `pull`, blocking while the channel is full; `false` once the owner
+/// let go.
+fn send(tx: &mut FrameSender, pull: Pull<Frame>) -> bool {
+    block_on(tx.send(pull)).is_ok()
+}
 
 impl Reader {
     /// Frames of the file from `request.start` at its size and rate.
@@ -452,16 +450,6 @@ impl Reader {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         cmd
-    }
-
-    /// Sends `message`; `false` once the owner let go.
-    fn send(&self, message: Message) -> bool {
-        // Blocks while the ring is full; fails once the owner let go.
-        let sent = self.tx.send(message).is_ok();
-        if sent {
-            self.arrivals.sent();
-        }
-        sent
     }
 
     /// Runs `cmd`, handing each frame it writes to `each` (which stops the
@@ -576,28 +564,24 @@ impl KeyframeScan {
     }
 }
 
-fn read_frames(reader: &Reader, request: VideoRequest) {
-    let Some((written, clean)) = reader.frames_of(reader.decode(request), request, |frame| {
-        reader.send(Message::Frame(frame))
-    }) else {
-        if !reader.slot.is_cancelled() {
-            reader.send(Message::Failed);
-        }
-        return;
-    };
-    // From at or past the last frame ffmpeg writes none and exits cleanly:
-    // the stream is over there. From the start, no frame is a file it
-    // cannot play.
-    let ended = written > 0 || (clean && request.start > 0.0);
-    reader.send(if ended {
-        Message::Ended
-    } else {
-        Message::Failed
+fn read_frames(reader: &Reader, request: VideoRequest, mut tx: FrameSender) {
+    let read = reader.frames_of(reader.decode(request), request, |frame| {
+        send(&mut tx, Pull::Ready(frame))
     });
+    let failed = match read {
+        // From at or past the last frame ffmpeg writes none and exits
+        // cleanly: the stream is over there. From the start, no frame is a
+        // file it cannot play.
+        Some((written, clean)) => written == 0 && !(clean && request.start > 0.0),
+        None => !reader.slot.is_cancelled(),
+    };
+    if failed {
+        send(&mut tx, Pull::Failed);
+    }
 }
 
 /// The last frame at or before `request.start`, sent alone, then the end.
-fn read_last(reader: &Reader, request: VideoRequest) {
+fn read_last(reader: &Reader, request: VideoRequest, mut tx: FrameSender) {
     let near = VideoRequest {
         start: (request.start - tail_back(request.fps)).max(0.0),
         ..request
@@ -622,63 +606,39 @@ fn read_last(reader: &Reader, request: VideoRequest) {
             }
         }
     }
-    if reader.slot.is_cancelled() {
-        return;
-    }
     if let Some(frame) = found {
-        if !reader.send(Message::Frame(frame)) {
-            return;
-        }
+        send(&mut tx, Pull::Ready(frame));
     }
-    reader.send(Message::Ended);
 }
 
 struct Frames {
-    rx: Receiver<Message>,
+    /// Shared with the wait [`FrameSource::ready`] hands out.
+    rx: Arc<Mutex<Peekable<mpsc::Receiver<Pull<Frame>>>>>,
     slot: Slot,
-    arrivals: Arc<Arrivals>,
-    done: bool,
 }
 
 impl FrameSource for Frames {
     fn pull(&mut self) -> Pull<Frame> {
-        if self.done {
-            return Pull::Ended;
-        }
-        let message = self.rx.try_recv();
-        if message.is_ok() {
-            self.arrivals.taken();
-        }
-        match message {
-            Ok(Message::Frame(frame)) => Pull::Ready(frame),
-            Ok(Message::Ended) => {
-                self.done = true;
-                Pull::Ended
-            }
-            Ok(Message::Failed) => {
-                self.done = true;
-                Pull::Failed
-            }
-            Err(TryRecvError::Empty) => Pull::Waiting,
-            Err(TryRecvError::Disconnected) => {
-                self.done = true;
-                Pull::Ended
-            }
+        match self.rx.lock_or_recover().next().now_or_never() {
+            Some(pull) => pull.unwrap_or(Pull::Ended),
+            None => Pull::Waiting,
         }
     }
 
     fn ready(&self) -> FrameReady {
-        if self.done {
-            ready_now()
-        } else {
-            self.arrivals.ready()
-        }
+        let rx = self.rx.clone();
+        Box::pin(std::future::poll_fn(move |cx| {
+            let mut rx = rx.lock_or_recover();
+            std::pin::Pin::new(&mut *rx).poll_peek(cx).map(|_| ())
+        }))
     }
 }
 
 impl Drop for Frames {
     fn drop(&mut self) {
         self.slot.cancel();
+        // A wait still held must not keep the reader blocked on it.
+        self.rx.lock_or_recover().get_mut().close();
     }
 }
 
@@ -966,6 +926,46 @@ mod tests {
             Ffmpeg::at(dir.path().join("no-ffmpeg")).probe(&fixture, &AtomicBool::new(false)),
             Err(ProbeError::NoDecoder)
         );
+    }
+
+    /// A stream nobody pulls (a paused player) stops decoding a few frames
+    /// ahead, however long it is held (#970: no whole-file buffering), then
+    /// gives every frame in order. A wait resolves once there is something
+    /// to pull, the end included.
+    #[test]
+    fn a_held_stream_stays_a_few_frames_ahead_and_wakes_its_waiter() {
+        let Some(ffmpeg) = ffmpeg() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let video = write(dir.path(), "v.webm", FIXTURE);
+        let mut source = ffmpeg.video(
+            &video,
+            VideoRequest {
+                start: 0.0,
+                width: 320,
+                height: 180,
+                fps: 10.0,
+            },
+        );
+        // As a paused player does: wait, then show the first frame.
+        block_on(source.ready());
+        let Pull::Ready(first) = source.pull() else {
+            panic!("woken for nothing")
+        };
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(ffmpeg.frames_decoded(), 1 + VIDEO_RING as u64 + 1);
+        let mut times = vec![first.pts];
+        loop {
+            block_on(source.ready());
+            match source.pull() {
+                Pull::Ready(frame) => times.push(frame.pts),
+                Pull::Ended => break,
+                other => panic!("woken for {other:?}"),
+            }
+        }
+        assert_eq!(times.len(), 60);
+        assert!(times.is_sorted());
+        block_on(source.ready());
+        assert_eq!(source.pull(), Pull::Ended, "it stays over");
     }
 
     /// Decoded sound never piles up past the ring (#970: no whole-file
@@ -1442,6 +1442,10 @@ mod tests {
         }
         let pid = child_of(&source.slot);
         assert!(children().contains(&pid), "the decoder runs");
+        // The player's wait can outlive the source for a moment; it must not
+        // keep the reader (which reaps the child) blocked on a full channel.
+        let _wait = source.ready();
+        std::thread::sleep(Duration::from_millis(200));
         drop(source);
         wait_reaped(pid, "the child outlived its source");
     }
@@ -1595,7 +1599,7 @@ mod tests {
                 .unwrap(),
         );
         let stdout = shell.0.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             for line in std::io::BufReader::new(stdout)
                 .lines()

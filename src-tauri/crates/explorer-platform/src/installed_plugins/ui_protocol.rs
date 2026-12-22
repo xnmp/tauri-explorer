@@ -1000,6 +1000,13 @@ fn validate_effects(effects: &[UiEffect]) -> Result<(), AppError> {
     if effects.len() > MAX_EFFECTS {
         return Err(invalid("Plugin UI reply exceeds effect limit"));
     }
+    let starts = effects
+        .iter()
+        .filter(|e| matches!(e, UiEffect::StartJobs { .. }))
+        .count();
+    if starts > 1 {
+        return Err(invalid("Plugin UI reply starts jobs more than once"));
+    }
     for effect in effects {
         match effect {
             UiEffect::Close | UiEffect::RefreshJobs => {}
@@ -1569,5 +1576,22 @@ mod tests {
         assert!(!supports_ui_protocol(0));
         assert!(supports_ui_protocol(1) && supports_ui_protocol(UI_PROTOCOL_VERSION));
         assert!(!supports_ui_protocol(UI_PROTOCOL_VERSION + 1));
+    }
+
+    #[test]
+    fn a_reply_starts_jobs_once_with_a_bounded_number_of_requests() {
+        let start = |requests: usize| {
+            json!({ "kind": "startJobs", "jobKind": "k",
+                "requests": vec![json!({}); requests], "then": [] })
+        };
+        let valid = |effects: Vec<serde_json::Value>| {
+            serde_json::from_value::<UiReply>(json!({ "effects": effects }))
+                .unwrap()
+                .validate()
+                .is_ok()
+        };
+        assert!(valid(vec![start(1)]) && valid(vec![start(MAX_JOB_STARTS)]));
+        assert!(!valid(vec![start(0)]) && !valid(vec![start(MAX_JOB_STARTS + 1)]));
+        assert!(!valid(vec![start(1), start(1)]));
     }
 }

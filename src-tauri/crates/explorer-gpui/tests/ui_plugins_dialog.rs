@@ -1827,8 +1827,8 @@ fn a_dialog_job_starts_through_the_host(cx: &mut TestAppContext) {
             };
         }
         let effects = match params["event"]["id"].as_str() {
-            Some("go") => json!([{ "kind": "startJob", "jobKind": "openai-image",
-                "request": { "prompt": "warm" },
+            Some("go") => json!([{ "kind": "startJobs", "jobKind": "openai-image",
+                "requests": [{ "prompt": "warm" }, { "prompt": "warm" }],
                 "then": [{ "kind": "toast", "message": "Generating" }, { "kind": "close" }] }]),
             _ => json!([]),
         };
@@ -1844,7 +1844,7 @@ fn a_dialog_job_starts_through_the_host(cx: &mut TestAppContext) {
     assert!(fx.texts_in(cx, "plugin-surface").is_empty());
     assert!(fx.toasts(cx).iter().any(|t| t.1.contains("Generating")));
     let starts = starts.lock().unwrap();
-    assert_eq!(starts.len(), 2);
+    assert_eq!(starts.len(), 3);
     assert_eq!(
         starts[1],
         json!({ "kind": "openai-image", "request": { "prompt": "warm" } })

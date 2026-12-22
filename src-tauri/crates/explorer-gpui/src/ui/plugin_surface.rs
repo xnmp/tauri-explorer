@@ -94,8 +94,8 @@ pub struct PluginSurfaceView {
     /// Events not sent yet. One is in flight at a time, so the backend sees
     /// them in order and each reply answers the newest event it covers.
     outbox: VecDeque<UiEvent>,
-    sending: bool,
-    /// A job this surface asked for is awaiting acceptance.
+    in_flight: Option<UiEvent>,
+    /// Jobs this surface asked for are awaiting acceptance.
     starting_job: bool,
 }
 
@@ -157,7 +157,7 @@ impl PluginSurfaceView {
             thumbs: HashMap::new(),
             closed: false,
             outbox: VecDeque::new(),
-            sending: false,
+            in_flight: None,
             starting_job: false,
         };
         this.open_session(window, cx);
@@ -204,7 +204,7 @@ impl PluginSurfaceView {
             thumbs: HashMap::new(),
             closed: false,
             outbox: VecDeque::new(),
-            sending: false,
+            in_flight: None,
             starting_job: false,
         };
         this.open_session(window, cx);
@@ -294,7 +294,14 @@ impl PluginSurfaceView {
 
     fn send_event(&mut self, event: UiEvent, window: &mut Window, cx: &mut Context<Self>) {
         let is_change = matches!(event, UiEvent::Change { .. });
-        if self.starting_job && !is_change {
+        // A second press of the same button before the reply is one press.
+        let pending = matches!(event, UiEvent::Action { .. })
+            && self
+                .in_flight
+                .iter()
+                .chain(&self.outbox)
+                .any(|e| *e == event);
+        if pending || self.starting_job && !is_change {
             return;
         }
         match (self.outbox.back_mut(), &event) {
@@ -310,13 +317,13 @@ impl PluginSurfaceView {
     }
 
     fn send_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sending || self.closed {
+        if self.in_flight.is_some() || self.closed {
             return;
         }
         let Some(event) = self.outbox.pop_front() else {
             return;
         };
-        self.sending = true;
+        self.in_flight = Some(event.clone());
         let params = serde_json::to_value(UiEventRequest {
             session_id: self.session_id.clone(),
             event,
@@ -331,7 +338,7 @@ impl PluginSurfaceView {
         cx.spawn_in(window, async move |this, cx| {
             let reply = call.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.sending = false;
+                this.in_flight = None;
                 this.apply_rpc_reply(reply, window, cx);
                 this.send_next(window, cx);
             });
@@ -339,11 +346,11 @@ impl PluginSurfaceView {
         .detach();
     }
 
-    /// Starts a job through the host, which records it for the Jobs panel.
-    fn start_job(
+    /// Starts jobs through the host, which records them for the Jobs panel.
+    fn start_jobs(
         &mut self,
         kind: String,
-        request: Value,
+        requests: Vec<Value>,
         then: Vec<UiEffect>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -353,19 +360,40 @@ impl PluginSurfaceView {
         }
         self.starting_job = true;
         self.error = None;
-        let call = AppState::get(cx).packages.invoke(
-            self.origin.clone(),
-            self.package_id.clone(),
-            "jobs.start".into(),
-            json!({ "kind": kind, "request": request }),
-        );
+        let packages = AppState::get(cx).packages.clone();
+        let (origin, package) = (self.origin.clone(), self.package_id.clone());
         cx.spawn_in(window, async move |this, cx| {
-            let reply = call.await;
+            let total = requests.len();
+            let mut accepted = 0;
+            let mut refusal = None;
+            for request in requests {
+                let params = json!({ "kind": kind, "request": request });
+                let start =
+                    packages.invoke(origin.clone(), package.clone(), "jobs.start".into(), params);
+                match start.await {
+                    Ok(_) => accepted += 1,
+                    Err(err) => {
+                        refusal = Some(err);
+                        break;
+                    }
+                }
+            }
             let _ = this.update_in(cx, |this, window, cx| {
                 this.starting_job = false;
-                match reply {
-                    Ok(_) => this.run_effects(then, window, cx),
-                    Err(err) => this.error = Some(err),
+                match refusal {
+                    None => this.run_effects(then, window, cx),
+                    Some(err) if accepted == 0 => this.error = Some(err),
+                    // Staying open would invite starting the accepted ones again.
+                    Some(err) => {
+                        let failed = UiEffect::Toast {
+                            tone: Tone::Critical,
+                            message: format!("Started {accepted} of {total}: {err}"),
+                        };
+                        let rest = then
+                            .into_iter()
+                            .filter(|e| !matches!(e, UiEffect::Toast { .. }));
+                        this.run_effects(std::iter::once(failed).chain(rest).collect(), window, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -433,15 +461,15 @@ impl PluginSurfaceView {
     fn run_effects(&mut self, effects: Vec<UiEffect>, window: &mut Window, cx: &mut Context<Self>) {
         let (jobs, effects): (Vec<_>, Vec<_>) = effects
             .into_iter()
-            .partition(|e| matches!(e, UiEffect::StartJob { .. }));
+            .partition(|e| matches!(e, UiEffect::StartJobs { .. }));
         for job in jobs {
-            if let UiEffect::StartJob {
+            if let UiEffect::StartJobs {
                 job_kind,
-                request,
+                requests,
                 then,
             } = job
             {
-                self.start_job(job_kind, request, then, window, cx);
+                self.start_jobs(job_kind, requests, then, window, cx);
             }
         }
         if effects.is_empty() {
@@ -494,8 +522,9 @@ impl PluginSurfaceView {
                 self.inputs.remove(&spec.id);
             }
             let newer_queued = self
-                .outbox
+                .in_flight
                 .iter()
+                .chain(&self.outbox)
                 .any(|e| matches!(e, UiEvent::Change { id, .. } if *id == spec.id));
             if let Some(entry) = self.inputs.get_mut(&spec.id) {
                 if newer_queued {

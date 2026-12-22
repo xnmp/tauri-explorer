@@ -27,6 +27,7 @@ pub fn supports_ui_protocol(version: u32) -> bool {
 pub const MAX_TREE_DEPTH: usize = 16;
 pub const MAX_TREE_NODES: usize = 512;
 pub const MAX_EFFECTS: usize = 16;
+pub const MAX_JOB_STARTS: usize = 10;
 pub const MAX_BANNERS: usize = 8;
 pub const MAX_OPTIONS: usize = 256;
 pub const MAX_LIST_ITEMS: usize = 256;
@@ -846,13 +847,14 @@ pub enum UiEffect {
         paths: Vec<String>,
     },
     RefreshJobs,
-    /// Start one of this package's jobs through the host, so the Jobs panel
-    /// owns it. The dialog keeps its state and takes no further action until
-    /// the backend accepts the job; `then` runs only once it has.
-    StartJob {
+    /// Start this package's jobs through the host, one after another, so the
+    /// Jobs panel owns them. The dialog keeps its state and takes no further
+    /// action meanwhile; `then` runs once the backend has accepted a job. A
+    /// refusal shows in the dialog, or as a toast if a job already started.
+    StartJobs {
         #[serde(rename = "jobKind")]
         job_kind: String,
-        request: Value,
+        requests: Vec<Value>,
         #[serde(default)]
         then: Vec<UiEffect>,
     },
@@ -1013,16 +1015,19 @@ fn validate_effects(effects: &[UiEffect]) -> Result<(), AppError> {
                 check_text(path, "editor path")?;
                 check_id(tool_id, "image editor tool")?;
             }
-            UiEffect::StartJob {
+            UiEffect::StartJobs {
                 job_kind,
-                request,
+                requests,
                 then,
             } => {
                 check_id(job_kind, "job kind")?;
-                if !request.is_object() {
+                if requests.is_empty() || requests.len() > MAX_JOB_STARTS {
+                    return Err(invalid("Invalid number of jobs to start"));
+                }
+                if !requests.iter().all(Value::is_object) {
                     return Err(invalid("A job request must be an object"));
                 }
-                if then.iter().any(|e| matches!(e, UiEffect::StartJob { .. })) {
+                if then.iter().any(|e| matches!(e, UiEffect::StartJobs { .. })) {
                     return Err(invalid("A job cannot start another job"));
                 }
                 validate_effects(then)?;

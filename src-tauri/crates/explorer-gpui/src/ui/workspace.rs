@@ -5036,7 +5036,7 @@ impl WorkspaceView {
                     crate::ui::mutations::publish(paths, cx);
                 }
                 // A surface starts its own jobs, to hold itself meanwhile.
-                UiEffect::StartJob { .. } => {
+                UiEffect::StartJobs { .. } => {
                     log::warn!("plugin {package_id} asked for a job outside a dialog");
                 }
                 UiEffect::RefreshJobs => {

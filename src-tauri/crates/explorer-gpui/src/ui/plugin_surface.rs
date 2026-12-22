@@ -237,6 +237,10 @@ impl PluginSurfaceView {
         &self.session_id
     }
 
+    pub fn is_closed(&self) -> bool {
+        self.closed
+    }
+
     pub fn package_id(&self) -> &str {
         &self.package_id
     }
@@ -268,6 +272,12 @@ impl PluginSurfaceView {
     }
 
     fn open_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.on_release(|this, cx| {
+            for image in this.thumbs.drain().filter_map(|(_, image)| image) {
+                cx.drop_image(image, None);
+            }
+        })
+        .detach();
         self.loading = true;
         self.error = None;
         let params = serde_json::to_value(UiOpenRequest {
@@ -294,8 +304,9 @@ impl PluginSurfaceView {
 
     fn send_event(&mut self, event: UiEvent, window: &mut Window, cx: &mut Context<Self>) {
         let is_change = matches!(event, UiEvent::Change { .. });
-        // A second press of the same button before the reply is one press.
-        let pending = matches!(event, UiEvent::Action { .. })
+        // A second press of the same button, or Escape, before the reply is
+        // one press: it must not also answer the question the first one asks.
+        let pending = matches!(event, UiEvent::Action { .. } | UiEvent::CloseRequest)
             && self
                 .in_flight
                 .iter()
@@ -485,7 +496,7 @@ impl PluginSurfaceView {
     }
 
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.close_select() {
+        if self.close_select(window, cx) {
             cx.notify();
             return;
         }
@@ -504,8 +515,7 @@ impl PluginSurfaceView {
     fn sync_inputs(&mut self, view: &UiView, window: &mut Window, cx: &mut Context<Self>) {
         let mut specs = Vec::new();
         let mut images = Vec::new();
-        let leading = view.footer.iter().flat_map(|f| &f.leading);
-        for node in std::iter::once(&view.body).chain(leading) {
+        for node in fields(view) {
             collect_inputs(node, &mut specs, &mut images);
         }
         self.sync_thumbs(images, window, cx);
@@ -689,8 +699,14 @@ impl PluginSurfaceView {
         }
     }
 
-    fn close_select(&mut self) -> bool {
-        self.find = None;
+    fn close_select(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some((field, _)) = self.find.take() {
+            // The filter field goes away with the list: without this the
+            // dialog's own keys (Escape, Ctrl+Enter) reach nothing.
+            if field.focus_handle(cx).is_focused(window) {
+                self.focus.focus(window, cx);
+            }
+        }
         self.open_select.take().is_some()
     }
 
@@ -702,7 +718,7 @@ impl PluginSurfaceView {
         cx: &mut Context<Self>,
     ) {
         let opening = self.open_select.as_deref() != Some(id);
-        self.close_select();
+        self.close_select(window, cx);
         if opening {
             self.open_select = Some(id.to_string());
             if searchable {
@@ -736,11 +752,10 @@ impl PluginSurfaceView {
 
     /// Enter in the filter field chooses the first option still listed.
     fn pick_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((id, options)) = self
-            .open_select
-            .as_deref()
-            .and_then(|id| find_select(&self.view.as_ref()?.body, id))
-        else {
+        let Some((id, options)) = self.open_select.as_deref().and_then(|id| {
+            let view = self.view.as_ref()?;
+            fields(view).find_map(|node| find_select(node, id))
+        }) else {
             return;
         };
         let Some(value) = options
@@ -751,7 +766,7 @@ impl PluginSurfaceView {
             return;
         };
         let id = id.to_string();
-        self.close_select();
+        self.close_select(window, cx);
         self.send_event(
             UiEvent::Change {
                 id,
@@ -1505,6 +1520,9 @@ impl PluginSurfaceView {
                 .when(disabled, |d| d.opacity(0.5))
                 .when(!disabled, |d| {
                     d.on_click(cx.listener(move |this, _, window, cx| {
+                        if this.starting_job {
+                            return;
+                        }
                         let val = input.value(cx);
                         if write_only {
                             input.set_value(String::new(), window, cx);
@@ -1808,7 +1826,7 @@ impl PluginSurfaceView {
                             .font_weight(FontWeight::MEDIUM)
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.close_select();
+                        this.close_select(window, cx);
                         let (id, value) = (field.clone(), Value::String(value.clone()));
                         let event = if is_menu {
                             UiEvent::Action { id, value }
@@ -1848,7 +1866,7 @@ impl PluginSurfaceView {
                 .child(
                     row(format!("ps-btn-{}", btn.id))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.close_select();
+                            this.close_select(window, cx);
                             this.send_event(
                                 UiEvent::Action {
                                     id: action_id.clone(),
@@ -1884,9 +1902,9 @@ impl PluginSurfaceView {
                     .text_size(tk.text_px(13.))
                     .text_color(tk.c(|t| t.text_primary))
                     .on_mouse_down_out(crate::ui::modal::outside_press(cx.listener(
-                        move |this, _, _, cx| {
+                        move |this, _, window, cx| {
                             if this.open_select.as_deref() == Some(open_id.as_str()) {
-                                this.close_select();
+                                this.close_select(window, cx);
                                 cx.notify();
                             }
                         },
@@ -2587,6 +2605,11 @@ fn children(node: &UiNode) -> Vec<&UiNode> {
     }
 }
 
+/// The parts of a view that hold fields: its body and the footer's start.
+fn fields(view: &UiView) -> impl Iterator<Item = &UiNode> {
+    std::iter::once(&view.body).chain(view.footer.iter().flat_map(|f| &f.leading))
+}
+
 fn find_select<'a>(node: &'a UiNode, id: &str) -> Option<(&'a str, &'a [SelectOption])> {
     match node {
         UiNode::Select {
@@ -2862,7 +2885,8 @@ impl Render for PluginSurfaceView {
         }
         // Plugin dialogs hold typed work: a click outside only closes a list.
         backdrop("plugin-surface-backdrop", cx, |this, cx| {
-            if this.close_select() {
+            this.find = None;
+            if this.open_select.take().is_some() {
                 cx.notify();
             }
         })

@@ -2274,7 +2274,7 @@ impl WorkspaceView {
             let opener = this.overlay.take().and_then(|o| o.opener?.upgrade());
             match ev {
                 DialogEvent::Close => {
-                    if let Some(parent) = this.plugin_surface_stack.pop() {
+                    if let Some(parent) = this.pop_plugin_surface(cx) {
                         this.restore_plugin_surface(parent, window, cx);
                     } else {
                         match opener {
@@ -4862,6 +4862,12 @@ impl WorkspaceView {
         }
     }
 
+    /// The nearest paused dialog still open. A dialog can close while covered
+    /// (a reply or push that was under way); restored, it would answer nothing.
+    fn pop_plugin_surface(&mut self, cx: &App) -> Option<Entity<PluginSurfaceView>> {
+        std::iter::from_fn(|| self.plugin_surface_stack.pop()).find(|v| !v.read(cx).is_closed())
+    }
+
     /// Restores a previously paused parent `PluginSurfaceView` when its child
     /// dialog closes, notifying it via `"__host.resume"` so it can refresh any
     /// cross-plugin state (such as newly configured connections).
@@ -4886,7 +4892,7 @@ impl WorkspaceView {
             }
             let opener = this.overlay.take().and_then(|o| o.opener?.upgrade());
             if let DialogEvent::Close = ev {
-                if let Some(next_parent) = this.plugin_surface_stack.pop() {
+                if let Some(next_parent) = this.pop_plugin_surface(cx) {
                     this.restore_plugin_surface(next_parent, window, cx);
                 } else {
                     match opener {
@@ -4996,7 +5002,7 @@ impl WorkspaceView {
                         v.update(cx, |v, cx| v.release(window, cx));
                     }
                     let opener = self.overlay.take().and_then(|o| o.opener?.upgrade());
-                    if let Some(parent) = self.plugin_surface_stack.pop() {
+                    if let Some(parent) = self.pop_plugin_surface(cx) {
                         self.restore_plugin_surface(parent, window, cx);
                     } else {
                         match opener {

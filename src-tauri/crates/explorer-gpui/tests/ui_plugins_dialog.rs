@@ -1850,3 +1850,68 @@ fn a_dialog_job_starts_through_the_host(cx: &mut TestAppContext) {
         json!({ "kind": "openai-image", "request": { "prompt": "warm" } })
     );
 }
+
+/// Closing a list hands the keyboard back to the dialog, however it closed.
+#[gpui_kit::test]
+fn the_dialog_takes_keys_again_after_a_searchable_list_closes(cx: &mut TestAppContext) {
+    use serde_json::json;
+    for close in ["enter", "click", "escape"] {
+        let fx = plugin_dialog(cx, |_, event| {
+            let effects = match event["kind"].as_str() {
+                Some("closeRequest") => json!([{ "kind": "close" }]),
+                _ => json!([]),
+            };
+            json!({ "effects": effects, "view": { "title": "Edit", "canClose": true, "body":
+                { "kind": "select", "id": "model", "label": "Model", "value": "a",
+                  "compact": true, "searchable": true,
+                  "options": [{ "value": "a", "label": "First" }, { "value": "b", "label": "Other" }] } } })
+        });
+        click(cx, &fx, "ps-select-model");
+        match close {
+            "click" => click(cx, &fx, "ps-opt-model-b"),
+            key => fx.keys(cx, key),
+        }
+        assert!(surface_shows(cx, &fx, "Edit"), "{close} closes the list");
+        fx.keys(cx, "escape");
+        fx.settle(cx);
+        assert!(
+            fx.texts_in(cx, "plugin-surface").is_empty(),
+            "Escape reaches the dialog after {close}"
+        );
+    }
+}
+
+/// A dialog that closed while another covered it does not come back: it
+/// would answer no key or button.
+#[gpui_kit::test]
+fn a_dialog_closed_while_covered_is_not_restored(cx: &mut TestAppContext) {
+    use serde_json::json;
+    let fx = plugin_dialog(cx, |_, event| {
+        let effects = match (event["kind"].as_str(), event["id"].as_str()) {
+            (_, Some("manage")) => json!([{ "kind": "openDialog", "dialogId": "acme.edit" }]),
+            (Some("closeRequest"), _) => json!([{ "kind": "close" }]),
+            _ => json!([]),
+        };
+        json!({ "effects": effects, "view": { "title": "Edit", "canClose": true,
+            "body": { "kind": "button", "id": "manage", "label": "Manage" } } })
+    });
+    let shown = |cx: &mut TestAppContext| {
+        fx.with_window(cx, |_, cx| match fx.ws.read(cx).overlay() {
+            Some(Overlay::PluginSurface(v)) => Some(v.clone()),
+            _ => None,
+        })
+    };
+    let parent = shown(cx).expect("a dialog");
+    click(cx, &fx, "ps-btn-manage");
+    assert_ne!(shown(cx).as_ref(), Some(&parent), "a second dialog opened");
+    fx.with_window(cx, |window, cx| {
+        parent.update(cx, |v, cx| {
+            let update = json!({ "sessionId": v.session_id(), "effects": [{ "kind": "close" }] });
+            v.apply_push(serde_json::from_value(update).unwrap(), window, cx)
+        })
+    });
+    fx.settle(cx);
+    fx.keys(cx, "escape");
+    fx.settle(cx);
+    assert!(shown(cx).is_none());
+}

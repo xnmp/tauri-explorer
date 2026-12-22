@@ -305,6 +305,14 @@ fn drag_bitmap(image: &DragImage) -> Option<HBITMAP> {
         return None;
     }
     let (w, h) = (image.size.width.0, image.size.height.0);
+    bgra_bitmap(w, h, &premultiply(&image.bgra))
+}
+
+/// A top-down 32-bit HBITMAP of `pixels`, `w * h` BGRA.
+pub(crate) fn bgra_bitmap(w: i32, h: i32, pixels: &[u8]) -> Option<HBITMAP> {
+    if pixels.len() != w as usize * h as usize * 4 {
+        return None;
+    }
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -317,7 +325,6 @@ fn drag_bitmap(image: &DragImage) -> Option<HBITMAP> {
         },
         ..Default::default()
     };
-    let pixels = premultiply(&image.bgra);
     let mut bits = std::ptr::null_mut();
     // SAFETY: the DIB section owns `w * h * 4` bytes, which `pixels` matches.
     unsafe {

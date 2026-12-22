@@ -524,6 +524,51 @@ fn sorting_by_date_opened_keeps_never_opened_files_last(cx: &mut TestAppContext)
     );
 }
 
+/// #2275: clicking Resolution orders images by their pixel count (not by
+/// the text, where "900" sorts after "1000"), clicking again puts the
+/// largest first, and entries without one stay last both ways.
+#[gpui_kit::test]
+fn clicking_resolution_orders_images_by_pixel_count(cx: &mut TestAppContext) {
+    let png = |root: &Path, name: &str, w: u32, h: u32| {
+        image::RgbImage::new(w, h).save(root.join(name)).unwrap();
+    };
+    let fx = fixture_prepared(
+        cx,
+        Ok(()),
+        |s| s.column_visibility.resolution = true,
+        |root| {
+            for f in ["clip.mp4", "tutorial.mp4", "song.mp3"] {
+                fs::remove_file(root.join(f)).unwrap();
+            }
+            png(root, "a.png", 1000, 40);
+            png(root, "b.png", 900, 10);
+            png(root, "c.png", 90, 900);
+            fs::write(root.join("broken.png"), "not an image").unwrap();
+        },
+    );
+    click(cx, &fx, "col-Resolution");
+    let unknown = ["broken.png", "notes.txt", "report.pdf"];
+    await_names(
+        cx,
+        &fx,
+        &[&["docs", "b.png", "a.png", "c.png"], &unknown[..]].concat(),
+    );
+    click(cx, &fx, "col-Resolution");
+    await_names(
+        cx,
+        &fx,
+        &[
+            "docs",
+            "c.png",
+            "a.png",
+            "b.png",
+            "report.pdf",
+            "notes.txt",
+            "broken.png",
+        ],
+    );
+}
+
 /// A rename keeps the entry's Date opened (`moveOpenHistory`, #1525), and a
 /// delete forgets it, so a new file at the old path never inherits it.
 #[gpui_kit::test]

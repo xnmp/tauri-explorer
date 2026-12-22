@@ -182,8 +182,8 @@ pub struct Settings {
     /// Descend into a folder's only subfolder (`autoEnterSingleSubdir`).
     /// Not ported yet: the row stores it for the WebView.
     pub auto_enter_single_subdir: bool,
-    /// Install updates automatically (`autoUpdate`, #1679). This shell has
-    /// no updater (RD); the row stores it for the WebView.
+    /// Download updates in the background (`autoUpdate`, #1679); off, a new
+    /// release is only announced.
     pub auto_update: bool,
     /// How "New Pane" places a pane: `dwindle`, `right` or `down`
     /// (`defaultPaneLayout`, #228).

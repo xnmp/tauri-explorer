@@ -1258,6 +1258,9 @@ pub struct Window {
     layout_engine: Option<TaffyLayoutEngine>,
     pub(crate) root: Option<AnyView>,
     pub(crate) element_id_stack: ElementIdStack,
+    /// Priority of the deferred draw being prepainted. A draw deferred inside
+    /// it never sorts below it: a dialog's popup is above the dialog.
+    deferred_priority_floor: usize,
     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
@@ -2466,6 +2469,7 @@ impl Window {
             layout_engine: Some(TaffyLayoutEngine::new()),
             root: None,
             element_id_stack: ElementIdStack::default(),
+            deferred_priority_floor: 0,
             text_style_stack: Vec::new(),
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
@@ -4397,6 +4401,8 @@ impl Window {
                     )
                 };
                 self.next_frame.dispatch_tree.set_active_node(parent_node);
+                self.deferred_priority_floor =
+                    self.next_frame.deferred_draws[deferred_draw_ix].priority;
 
                 let prepaint_start = self.prepaint_index();
                 if let Some(mut element) = element {
@@ -4434,6 +4440,7 @@ impl Window {
             self.text_style_stack.clear();
             round_start = round_end;
         }
+        self.deferred_priority_floor = 0;
     }
 
     fn paint_deferred_draws(&mut self, cx: &mut App) {
@@ -4999,7 +5006,8 @@ impl Window {
 
     /// Defers the drawing of the given element, scheduling it to be painted on top of the currently-drawn tree
     /// at a later time. The `priority` parameter determines the drawing order relative to other deferred elements,
-    /// with higher values being drawn on top.
+    /// with higher values being drawn on top. An element deferred from inside another deferred element is
+    /// never drawn below it, whatever its own priority.
     ///
     /// When `content_mask` is provided, the deferred element will be clipped to that region during
     /// both prepaint and paint. When `None`, no additional clipping is applied.
@@ -5021,7 +5029,7 @@ impl Window {
             text_style_stack: self.text_style_stack.clone(),
             content_mask,
             rem_size: self.rem_size(),
-            priority,
+            priority: priority.max(self.deferred_priority_floor),
             element: Some(element),
             absolute_offset,
             prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),

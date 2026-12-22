@@ -4,7 +4,9 @@
 
 ## Stack
 
-Tauri v2 (Rust) + Svelte 5 runes + TypeScript + Vite. Package manager: `bun`, never npm, yarn or pnpm.
+**The released app is the native GPUI shell, `src-tauri/crates/explorer-gpui`** (ADR 0032; its `CLAUDE.md` and `README.md` hold its rules and commands). User-facing work goes there. Both shells share `explorer-core` and `explorer-platform`.
+
+The WebView shell below is no longer released. It stays as the browser demo and reference: Tauri v2 (Rust) + Svelte 5 runes + TypeScript + Vite. Package manager: `bun`, never npm, yarn or pnpm.
 
 - `src/lib/`:
   - `domain/`: pure logic, where business logic goes.
@@ -18,12 +20,13 @@ Tauri v2 (Rust) + Svelte 5 runes + TypeScript + Vite. Package manager: `bun`, ne
 
 | Task | Command |
 | --- | --- |
-| Dev (frontend / full app) | `bun run dev` / `bun run start` |
+| **App: run / test / lint** | in `src-tauri/crates/explorer-gpui`: `cargo run -- [FOLDER]` / `cargo test --test <suite>` / `cargo clippy --all-targets -- -D warnings` |
+| **App: release build / Linux packages** | `scripts/build-app.sh` / `scripts/linux-packages.sh` |
+| WebView dev (frontend / full) | `bun run dev` / `bun run start` |
 | Type check / unit tests | `bun run check` / `bun run test` (one file: `bunx vitest run <file>`) |
 | Browser E2E | `bun run test:e2e`; all view modes `ALL_VIEW_MODES=1 npx playwright test`; WebKit `WEBKIT=1 npx playwright test --project=webkit` (Arch: prefix `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true`) |
 | Native E2E | `bun run test:e2e:tauri`. Build the binary with `VITE_E2E_HOOKS=1 bun run tauri build --debug --no-bundle --features e2e-hooks`: plain `cargo build` dials a dev server on :1420, and without both hook gates every spec times out (`e2e-tauri/README.md`) |
 | Rust | `cd src-tauri && cargo test`. For `cfg(windows)` code, also `cargo xwin check --target x86_64-pc-windows-msvc --lib --tests` |
-| Release binary | `bun run build && cd src-tauri && cargo build --release --features tauri/custom-protocol` (without the feature it is a dev binary) |
 | Bundle budget | `bun run check:bundle`. Even internal refactors can push the main chunk over its cap (#1357), so unit tests do not prove this |
 | Other suites | `test:perf`, `test:load` (`e2e-load/README.md`), `perf:sweep` (A/B against an old checkout by copying `e2e-sweep/` and comparing `taskMs` from concurrent runs), `bench:rust`, native soak (`e2e-tauri/README.md`) |
 
@@ -49,7 +52,7 @@ Port 1420 belongs to the main session. Agents use their own port and config. Che
 - The merge hook does not close issues: run `gh issue close N` yourself.
 - Agent worktrees start from `main`. Branch from `origin/dev`, check `git merge-base`, and use relative paths only.
 - In WSL, push after committing: the Windows side builds from the remote.
-- Releases: in a `chore/release-vX.Y.Z` PR, add a dated `## vX.Y.Z — YYYY-MM-DD` entry to `CHANGELOG.md`, then run `bun run bump-version X.Y.Z` (never hand-edit versions). Once dev-push CI is green, merge a `dev` → `main` PR when `release-gate` passes. Minor versions are for large features; everything else is a patch.
+- Releases: in a `chore/release-vX.Y.Z` PR, add a dated `## vX.Y.Z — YYYY-MM-DD` entry to `CHANGELOG.md`, then run `bun run bump-version X.Y.Z` (never hand-edit versions). Once dev-push CI, native smoke and GPUI platforms are green, merge a `dev` → `main` PR when `release-gate` passes. Minor versions are for large features; everything else is a patch.
 
 ## Verification
 

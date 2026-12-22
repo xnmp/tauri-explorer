@@ -6,7 +6,14 @@ use windows::{
         Color,
         ViewManagement::{UIColorType, UISettings},
     },
-    Win32::{Foundation::*, Graphics::Dwm::*, UI::WindowsAndMessaging::*},
+    Win32::{
+        Foundation::*,
+        Graphics::{
+            Dwm::*,
+            Gdi::{CreateBitmap, DeleteObject},
+        },
+        UI::WindowsAndMessaging::*,
+    },
     core::BOOL,
 };
 
@@ -97,9 +104,18 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
     static SIZENESW: OnceLock<SafeCursor> = OnceLock::new();
     static NO: OnceLock<SafeCursor> = OnceLock::new();
     // explorer-gpui patch: `move` is the four-way arrow, as in Chromium and
-    // Firefox. Windows has no system zoom cursor (browsers ship their own
-    // bitmaps), so `zoom-in` and `zoom-out` stay on the arrow below.
+    // Firefox. Windows has no system zoom cursor, so they are drawn (#2270).
     static SIZEALL: OnceLock<SafeCursor> = OnceLock::new();
+    static ZOOM_IN: OnceLock<Option<SafeCursor>> = OnceLock::new();
+    static ZOOM_OUT: OnceLock<Option<SafeCursor>> = OnceLock::new();
+    let zoom = match style {
+        CursorStyle::ZoomIn => *ZOOM_IN.get_or_init(|| zoom_cursor(true)),
+        CursorStyle::ZoomOut => *ZOOM_OUT.get_or_init(|| zoom_cursor(false)),
+        _ => None,
+    };
+    if let Some(cursor) = zoom {
+        return Some(*cursor);
+    }
     let (lock, name) = match style {
         CursorStyle::IBeam | CursorStyle::IBeamCursorForVerticalLayout => (&IBEAM, IDC_IBEAM),
         CursorStyle::Crosshair => (&CROSS, IDC_CROSS),
@@ -129,6 +145,34 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
             .into()
         })),
     )
+}
+
+/// explorer-gpui patch (#2270): the drawn magnifying glass at the system's
+/// cursor size. `None` leaves the arrow.
+fn zoom_cursor(zoom_in: bool) -> Option<SafeCursor> {
+    // SAFETY: reads a system metric only.
+    let side = unsafe { GetSystemMetrics(SM_CXCURSOR) }.max(32);
+    let picture = crate::zoom_cursor::draw(side as u32, zoom_in);
+    // The alpha channel is the shape; the mask is required but unused. Its
+    // rows are padded to 16 bits.
+    let mask_bits = vec![0u8; (side as usize).div_ceil(16) * 2 * side as usize];
+    let color = crate::outbound_drag::bgra_bitmap(side, side, &picture.bgra)?;
+    // SAFETY: `mask_bits` covers the mask, both bitmaps are live for the
+    // call, which copies them, and are ours to delete after it.
+    unsafe {
+        let mask = CreateBitmap(side, side, 1, 1, Some(mask_bits.as_ptr().cast()));
+        let cursor = CreateIconIndirect(&ICONINFO {
+            fIcon: false.into(),
+            xHotspot: picture.hotspot.0,
+            yHotspot: picture.hotspot.1,
+            hbmMask: mask,
+            hbmColor: color,
+        })
+        .log_err();
+        let _ = DeleteObject(mask.into());
+        let _ = DeleteObject(color.into());
+        cursor.map(|icon| HCURSOR(icon.0).into())
+    }
 }
 
 /// This function is used to configure the dark mode for the window built-in title bar.

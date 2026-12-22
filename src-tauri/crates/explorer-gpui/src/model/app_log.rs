@@ -23,10 +23,10 @@ const KEEP: usize = 7;
 /// The targets the app logs at `app_log_level` (`level_for`).
 const OWN_TARGETS: [&str; 2] = ["explorer_gpui", "explorer_platform"];
 
-/// `<data dir>/tauri-explorer-gpui`, the shell's counterpart of the app's
-/// `app_log_dir`: the log, `crashes/` and `sessions/` live here.
+/// The app's log folder, where `--diagnostics` reads: the log, `crashes/`
+/// and `sessions/` live here.
 pub fn default_dir() -> Option<PathBuf> {
-    dirs::data_local_dir().map(|d| d.join("tauri-explorer-gpui"))
+    explorer_platform::diagnostics_cli::log_dir()
 }
 
 /// `RotatingFile` (tauri-plugin-log 2): appends to `<dir>/tauri-explorer.log`

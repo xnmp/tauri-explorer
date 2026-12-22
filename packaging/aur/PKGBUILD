@@ -15,18 +15,22 @@ arch=('x86_64')
 url="https://github.com/xnmp/tauri-explorer"
 license=('MIT')
 depends=(
-  'cairo'
+  'alsa-lib'
+  'dbus'
   'desktop-file-utils'
-  'gdk-pixbuf2'
+  'fontconfig'
   'glib2'
-  'gtk3'
   'hicolor-icon-theme'
-  'libsoup3'
-  'pango'
-  'webkit2gtk-4.1'
+  'libxcb'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'vulkan-icd-loader'
+  'wayland'
   'wl-clipboard'
   'xclip'
+  'zlib'
 )
+optdepends=('ffmpeg: video previews and thumbnails')
 provides=('tauri-explorer')
 conflicts=('tauri-explorer')
 source=(
@@ -42,7 +46,7 @@ sha256sums_x86_64=('d1fa5acd47b0b1de24a09ca810ff45d6f4f40c208d186aebcee89ba001eb
 
 package() {
   # Binary, .desktop file, and hicolor icons straight from the deb payload.
-  bsdtar -xf "$srcdir/data.tar.gz" -C "$pkgdir" usr
+  bsdtar -xf "$srcdir/data.tar.gz" -C "$pkgdir"
   # The .deb's APT signing key (#2001) means nothing to pacman.
   rm -rf -- "$pkgdir/usr/share/keyrings"
 

@@ -1,9 +1,7 @@
 # Native GPUI shell rules (#2022)
 
-This crate lives only on `feat/gpui-migration`. Never merge it to `dev`, never
-release it, and never open a PR for it until the user has tested it. Backend
-extractions it needs land on `dev` separately, through
-`crates/explorer-platform` (#2023).
+This crate is the released app (#2281, ADR 0032). Code both shells need belongs
+in `crates/explorer-platform` or `crates/explorer-core`.
 
 ## Scar tissue: read before porting
 
@@ -32,7 +30,7 @@ Do not update `docs/code-map/` for this crate: `validate.py --coverage` skips it
 Filesystem mutations, trash and Recycle Bin, removal, recovery, drives,
 recents, launching files, search and git belong to `explorer-platform` or
 `explorer-core`. If the code you need is still Tauri-coupled, extract it
-there in a `dev` PR (#2023). Do not write a private `std::fs` version here.
+there. Do not write a private `std::fs` version here.
 The audit traced the shell's worst defects to exactly such reimplementations
 in `model/fs_ops.rs`.
 

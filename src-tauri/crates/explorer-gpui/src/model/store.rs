@@ -226,6 +226,22 @@ pub struct SavedGraphFilter {
     pub hide_remote_only: bool,
 }
 
+/// The bookmarks of the WebView app this one replaced (`bookmarks.json`
+/// beside `gpui-state.json`, `[{ path, … }]`), for a profile's first run.
+fn webview_bookmarks(state: &Path) -> Vec<String> {
+    let entries = std::fs::read(state.with_file_name("bookmarks.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<serde_json::Value>>(&bytes).ok())
+        .unwrap_or_default();
+    let mut paths: Vec<String> = Vec::new();
+    for path in entries.iter().filter_map(|entry| entry["path"].as_str()) {
+        if !path.is_empty() && !paths.iter().any(|kept| kept == path) {
+            paths.push(path.into());
+        }
+    }
+    paths
+}
+
 /// A value of the wrong type reads as `T::default()` instead of failing the
 /// store. Untagged buffering preserves JSON map insertion order (`sortPrefs`).
 fn lenient_or_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(
@@ -281,7 +297,10 @@ impl Store {
         crate::model::atomic_file::sweep_stale_temps(path);
         let (mut opened, existed) = match std::fs::read(path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
-                Opened::fresh(Store::default()),
+                Opened::fresh(Store {
+                    bookmarks: webview_bookmarks(path),
+                    ..Store::default()
+                }),
                 crate::model::atomic_file::was_set_aside(path),
             ),
             Err(e) => (Opened::unreadable(path, e), true),
@@ -973,6 +992,26 @@ mod tests {
         assert!(!crashed.exists(), "an old temp file of this store goes");
         assert!(in_flight.exists(), "a fresh one may be another writer's");
         assert!(unrelated.exists(), "another file's temp files are not ours");
+    }
+
+    #[test]
+    fn a_first_run_takes_the_webview_apps_bookmarks_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gpui-state.json");
+        let bookmarks = dir.path().join("bookmarks.json");
+        let open = || Store::open(&path, 0).store.bookmarks;
+        assert!(open().is_empty());
+        std::fs::write(&bookmarks, "not json").unwrap();
+        assert!(open().is_empty());
+        std::fs::write(
+            &bookmarks,
+            r#"[{"name":"a","path":"/a","icon":"folder"},{"path":7},null,{"path":"/a"},{"path":"/b"}]"#,
+        )
+        .unwrap();
+        assert_eq!(open(), ["/a", "/b"]);
+        // A profile this shell has written keeps its own.
+        std::fs::write(&path, r#"{"bookmarks":[]}"#).unwrap();
+        assert!(open().is_empty());
     }
 
     #[test]

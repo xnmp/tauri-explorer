@@ -1,5 +1,5 @@
-//! `explorer-gpui [--new-tab] [PATH]` — the native GPUI shell (ADR 0032,
-//! user testing only). `explorer-gpui --file-chooser-portal` serves the
+//! `tauri-explorer [--new-tab] [PATH]` — the app's native GPUI shell (ADR
+//! 0032), built as `explorer-gpui` and shipped as `tauri-explorer`. `explorer-gpui --file-chooser-portal` serves the
 //! FileChooser portal (Linux; `ui::portal`).
 
 // A release build is a GUI app on Windows, so launching it opens no console
@@ -16,10 +16,22 @@ fn main() {
     if let Some(code) = explorer_gpui::model::svg_raster::child_mode() {
         std::process::exit(code);
     }
-    // Headless `--install-plugin <package.teplugin>` parity with the WebView app.
+    // Plugin backends' process groups are anchored by this binary too
+    // (`process_supervisor`): unserved, each run would open the app instead.
+    #[cfg(unix)]
+    if let Some(code) = explorer_platform::process_supervisor::early_mode() {
+        std::process::exit(code);
+    }
     if let Some(code) = explorer_platform::installed_plugins::cli::run_if_requested() {
         std::process::exit(code);
     }
+    if let Some(code) =
+        explorer_platform::diagnostics_cli::run_if_requested(explorer_gpui::ui::about::VERSION)
+    {
+        std::process::exit(code);
+    }
+    #[cfg(all(target_os = "linux", not(debug_assertions)))]
+    detach_from_terminal();
     // Large listings' transient buffers must not pin glibc arenas (L:1416):
     // fixed thresholds before any large allocation, as the app sets them.
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -71,6 +83,28 @@ fn main() {
         #[cfg(target_os = "linux")]
         portal: None,
     });
+}
+
+/// Frees the terminal that launched the app: the parent exits and the child
+/// carries on in its own session. A launch from anywhere else keeps its
+/// process, and so does portal mode, whose D-Bus activation tracks it.
+/// Must run before anything starts a thread.
+#[cfg(all(target_os = "linux", not(debug_assertions)))]
+fn detach_from_terminal() {
+    use std::io::IsTerminal as _;
+    if !std::io::stdin().is_terminal() || explorer_platform::portal_mode::is_portal_mode() {
+        return;
+    }
+    // SAFETY: this process has one thread, and the parent only exits.
+    unsafe {
+        match libc::fork() {
+            0 => {
+                libc::setsid();
+            }
+            pid if pid > 0 => libc::_exit(0),
+            _ => {} // The fork failed: stay in the foreground.
+        }
+    }
 }
 
 /// Takes this profile's single instance, or hands the launch to the

@@ -74,8 +74,8 @@ impl Column {
             Column::Name => Some(SortField::Name),
             Column::Date => Some(SortField::Modified),
             Column::Size => Some(SortField::Size),
-            // The Type header is not a sort button in the WebView shell,
-            // nor is Resolution; Length and Date opened sort through
+            // The Type header is not a sort button in the WebView shell;
+            // Length, Resolution and Date opened sort through
             // [`Column::meta_sort`].
             Column::Type
             | Column::Length
@@ -86,12 +86,13 @@ impl Column {
         }
     }
 
-    /// Length and Date opened sort by values read after listing
+    /// Length, Resolution and Date opened sort by values read after listing
     /// (`domain::meta_sort`).
     pub fn meta_sort(self) -> Option<MetaField> {
         match self {
             Column::Length => Some(MetaField::Length),
             Column::Opened => Some(MetaField::Opened),
+            Column::Resolution => Some(MetaField::Resolution),
             _ => None,
         }
     }

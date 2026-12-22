@@ -23,9 +23,9 @@ const MODE: &str = "GPUI_SESSION_TEST_MODE";
 #[cfg(unix)]
 fn log_dir(data: &Path) -> PathBuf {
     if cfg!(target_os = "macos") {
-        data.join("Library/Application Support/tauri-explorer-gpui")
+        data.join("Library/Logs/io.github.xnmp.tauri-explorer")
     } else {
-        data.join("tauri-explorer-gpui")
+        data.join("io.github.xnmp.tauri-explorer/logs")
     }
 }
 

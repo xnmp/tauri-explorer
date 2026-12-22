@@ -1,5 +1,5 @@
 //! Sorting by values that are not in the listing (`sortEntries` "length",
-//! #1531, and "opened", #1525): playback length and Date opened resolve
+//! #1531, "opened", #1525, and "resolution", #2275): these values resolve
 //! after the folder is listed, so the order is recomputed as they land.
 //! Pure: the pane supplies each row's value.
 
@@ -13,6 +13,9 @@ pub enum MetaField {
     /// Last opened (epoch ms); never-opened files sort last in both
     /// directions.
     Opened,
+    /// Pixel count (#2275); entries without one sort last in both
+    /// directions.
+    Resolution,
 }
 
 /// One row to order: its listing index, whether it is a folder, its place
@@ -47,8 +50,8 @@ pub fn order(mut rows: Vec<Row>, field: MetaField, direction: SortDirection) -> 
         };
         let by_name = || a.name_rank.cmp(&b.name_rank);
         let comparison = match (field, va, vb) {
-            (MetaField::Opened, Some(_), None) => return Ordering::Less,
-            (MetaField::Opened, None, Some(_)) => return Ordering::Greater,
+            (MetaField::Opened | MetaField::Resolution, Some(_), None) => return Ordering::Less,
+            (MetaField::Opened | MetaField::Resolution, None, Some(_)) => return Ordering::Greater,
             (_, Some(x), Some(y)) => x.total_cmp(&y).then_with(by_name),
             (_, Some(_), None) => Ordering::Less,
             (_, None, Some(_)) => Ordering::Greater,

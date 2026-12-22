@@ -59,7 +59,7 @@ impl Package {
     /// Whether this package exposes a native host-rendered UI (SDK v4).
     pub fn has_native_ui(&self) -> bool {
         self.ui_protocol
-            == Some(explorer_platform::installed_plugins::ui_protocol::UI_PROTOCOL_VERSION)
+            .is_some_and(explorer_platform::installed_plugins::ui_protocol::supports_ui_protocol)
     }
 
     /// Whether `query` matches its name, description or version.

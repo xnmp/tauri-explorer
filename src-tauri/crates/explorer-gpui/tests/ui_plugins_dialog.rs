@@ -1037,6 +1037,8 @@ fn sdk_v4_package_registers_contributions_renders_surface_and_runs_effects(
 
     let make_view = |banner: Option<&str>, secret_saved: bool| -> UiView {
         UiView {
+            height: None,
+            header_actions: vec![],
             title: "Acme connections".into(),
             subtitle: Some("Shared connections".into()),
             width: Some(720.0),
@@ -1053,6 +1055,7 @@ fn sdk_v4_package_registers_contributions_renders_surface_and_runs_effects(
                 .unwrap_or_default(),
             body: UiNode::SplitPane {
                 left_width: Some(200.0),
+                left_footer: None,
                 left: Box::new(UiNode::List {
                     id: "profiles".into(),
                     items: vec![ListItem {
@@ -1084,6 +1087,9 @@ fn sdk_v4_package_registers_contributions_renders_surface_and_runs_effects(
                             secondary_action: None,
                             disabled: false,
                             multiline: false,
+                            compact: false,
+                            autofocus: false,
+                            toolbar: vec![],
                         },
                         UiNode::TextInput {
                             id: "api-key".into(),
@@ -1102,6 +1108,9 @@ fn sdk_v4_package_registers_contributions_renders_surface_and_runs_effects(
                             secondary_action: None,
                             disabled: false,
                             multiline: false,
+                            compact: false,
+                            autofocus: false,
+                            toolbar: vec![],
                         },
                         UiNode::Button(ButtonNode {
                             id: "test".into(),
@@ -1114,6 +1123,7 @@ fn sdk_v4_package_registers_contributions_renders_surface_and_runs_effects(
                 }),
             },
             footer: Some(FooterNode {
+                leading: vec![],
                 status: Some(if secret_saved {
                     "Key stored".into()
                 } else {
@@ -1399,6 +1409,8 @@ fn sdk_v4_stage2_surfaces_cover_multiline_stacked_dialogs_preview_info_and_edito
                             title,
                             subtitle: None,
                             width: Some(640.0),
+                            height: None,
+                            header_actions: vec![],
                             busy: false,
                             can_close: true,
                             banners: vec![],
@@ -1418,6 +1430,9 @@ fn sdk_v4_stage2_surfaces_cover_multiline_stacked_dialogs_preview_info_and_edito
                                         secondary_action: None,
                                         disabled: false,
                                         multiline: true,
+                                        compact: false,
+                                        autofocus: false,
+                                        toolbar: vec![],
                                     },
                                     UiNode::Button(ButtonNode {
                                         id: "open-beta".into(),
@@ -1467,6 +1482,8 @@ fn sdk_v4_stage2_surfaces_cover_multiline_stacked_dialogs_preview_info_and_edito
                         UiEvent::Action { ref id, .. } if id == "__host.resume" => {
                             Ok(serde_json::to_value(UiReply {
                                 view: Some(UiView {
+                                    height: None,
+                                    header_actions: vec![],
                                     title: "Alpha Create (Resumed)".into(),
                                     subtitle: None,
                                     width: Some(640.0),
@@ -1493,6 +1510,8 @@ fn sdk_v4_stage2_surfaces_cover_multiline_stacked_dialogs_preview_info_and_edito
                 }
                 ("acme.beta", "ui.open") => Ok(serde_json::to_value(UiReply {
                     view: Some(UiView {
+                        height: None,
+                        header_actions: vec![],
                         title: "Beta Connections".into(),
                         subtitle: None,
                         width: Some(560.0),
@@ -1587,4 +1606,247 @@ fn sdk_v4_stage2_surfaces_cover_multiline_stacked_dialogs_preview_info_and_edito
     let txt_providers = cx
         .read(|cx| explorer_gpui::ui::plugins::preview_info_providers("/tmp/notes.txt", false, cx));
     assert!(txt_providers.is_empty());
+}
+
+/// A dialog whose backend is `reply(method, event)`, opened from Settings.
+fn plugin_dialog(
+    cx: &mut TestAppContext,
+    reply: impl Fn(&str, &serde_json::Value) -> serde_json::Value + Send + Sync + 'static,
+) -> Fixture {
+    plugin_dialog_with(cx, Memory::default(), move |method, params| {
+        Ok(reply(method, &params["event"]))
+    })
+}
+
+fn plugin_dialog_with(
+    cx: &mut TestAppContext,
+    packages: Memory,
+    reply: impl Fn(&str, &serde_json::Value) -> Result<serde_json::Value, String>
+        + Send
+        + Sync
+        + 'static,
+) -> Fixture {
+    use explorer_platform::installed_plugins::ui_protocol::*;
+    use serde_json::json;
+    let contributes: Contributes = serde_json::from_value(json!({
+        "settingsSections": [{ "id": "acme", "title": "Acme", "actions": [{
+            "id": "configure", "label": "Configure", "description": "Edit.",
+            "action": { "kind": "openDialog", "dialogId": "acme.edit" } }] }],
+        "dialogs": [{ "id": "acme.edit", "title": "Edit", "surfaceId": "edit", "width": 720.0 }]
+    }))
+    .unwrap();
+    {
+        let mut inner = packages.0.lock().unwrap();
+        inner.packages = vec![Package {
+            sdk_version: 4,
+            ui_protocol: Some(UI_PROTOCOL_VERSION),
+            contributes: Some(contributes),
+            ..package("acme.edit", "Acme", "1.0.0", true)
+        }];
+        inner.invoker = Some(std::sync::Arc::new(move |_, method, params| match method {
+            "ui.close" => Ok(json!({})),
+            _ => reply(method, &params),
+        }));
+    }
+    let fx = with_packages(cx, packages);
+    open(cx, &fx);
+    click(cx, &fx, "pkg-action-acme-configure");
+    fx
+}
+
+fn surface_shows(cx: &mut TestAppContext, fx: &Fixture, text: &str) -> bool {
+    fx.texts_in(cx, "plugin-surface").iter().any(|t| t == text)
+}
+
+/// The backend owns a select's value: a pick reaches it, and its reply is
+/// what shows, for the plain control and the grouped chip alike.
+#[gpui_kit::test]
+fn picking_a_plugin_select_option_sends_it_and_shows_the_backends_choice(cx: &mut TestAppContext) {
+    use serde_json::json;
+    for compact in [false, true] {
+        let fx = plugin_dialog(cx, move |_, event| {
+            let value = event["value"].as_str().unwrap_or("nano");
+            json!({ "view": { "title": "Edit", "body": { "kind": "column", "children": [
+                { "kind": "row", "children": [
+                    { "kind": "select", "id": "model", "label": "Model", "value": value,
+                      "compact": compact, "searchable": compact,
+                      "options": [
+                        { "value": "nano", "label": "Nano Banana 2.1", "group": "Nano Banana" },
+                        { "value": "wave", "label": "Seedream 5.5", "group": "WaveSpeed" } ] },
+                    { "kind": "button", "id": "configure", "label": "Configure" } ]},
+                { "kind": "text", "text": format!("Using {value}") } ]}}})
+        });
+        assert!(surface_shows(cx, &fx, "Using nano"));
+        click(cx, &fx, "ps-select-model");
+        click(cx, &fx, "ps-opt-model-wave");
+        assert!(surface_shows(cx, &fx, "Using wave"), "compact {compact}");
+        assert!(surface_shows(cx, &fx, "Seedream 5.5"), "compact {compact}");
+    }
+}
+
+/// Typing narrows a searchable select by option and by group; Enter takes
+/// the first match and Escape closes the list, not the dialog.
+#[gpui_kit::test]
+fn a_searchable_select_filters_and_enter_takes_the_first_match(cx: &mut TestAppContext) {
+    use serde_json::json;
+    let fx = plugin_dialog(cx, |_, event| {
+        let value = event["value"].as_str().unwrap_or("nano");
+        json!({ "view": { "title": "Edit", "body":
+            { "kind": "textInput", "id": "prompt", "label": "Prompt", "multiline": true, "compact": true, "toolbar": [
+                { "kind": "select", "id": "model", "label": "Model", "value": value, "compact": true, "searchable": true,
+                  "action": { "id": "manage", "label": "Manage connections" },
+                  "options": [
+                    { "value": "nano", "label": "Nano 2.1", "group": "Gemini" },
+                    { "value": "pro", "label": "Gem Pro", "group": "Gemini" },
+                    { "value": "sea", "label": "Seedream", "group": "WaveSpeed", "note": "Default" } ] } ] } }})
+    });
+    click(cx, &fx, "ps-select-model");
+    assert!(surface_shows(cx, &fx, "Manage connections"));
+    cx.simulate_input(fx.handle, "wavesp");
+    fx.settle(cx);
+    assert!(surface_shows(cx, &fx, "Seedream"));
+    assert!(!surface_shows(cx, &fx, "Gem Pro"));
+    fx.keys(cx, "enter");
+    fx.settle(cx);
+    assert!(
+        surface_shows(cx, &fx, "Seedream"),
+        "the chip shows the choice"
+    );
+    assert!(
+        !surface_shows(cx, &fx, "Manage connections"),
+        "the list closed"
+    );
+
+    click(cx, &fx, "ps-select-model");
+    fx.keys(cx, "escape");
+    fx.settle(cx);
+    assert!(!surface_shows(cx, &fx, "Manage connections"));
+    assert!(surface_shows(cx, &fx, "Edit"), "the dialog stays open");
+}
+
+/// A menu's choice is an action carrying the option; a fixed-height split
+/// dialog keeps its size when the choice swaps in a much taller pane.
+#[gpui_kit::test]
+fn a_menu_choice_is_an_action_and_a_fixed_height_dialog_keeps_its_size(cx: &mut TestAppContext) {
+    use serde_json::json;
+    let fx = plugin_dialog(cx, |_, event| {
+        let added = event["kind"] == "action" && event["id"] == "add" && event["value"] == "wave";
+        let rows = if added { 40 } else { 1 };
+        json!({ "view": { "title": "Connections", "width": 760, "height": 420, "body": {
+            "kind": "splitPane", "leftWidth": 250,
+            "left": { "kind": "list", "id": "all", "items": [{ "id": "a", "title": "Nano Banana" }] },
+            "leftFooter": { "kind": "menu", "id": "add", "label": "Add connection",
+                "options": [{ "value": "wave", "label": "WaveSpeed", "note": "Second key" }] },
+            "right": { "kind": "column", "children":
+                (0..rows).map(|i| json!({ "kind": "text", "text": format!("Field {i}") })).collect::<Vec<_>>() }
+        }, "footer": { "status": "Saved", "actions": [{ "id": "close", "label": "Done" }] } }})
+    });
+    let bounds =
+        |cx: &mut TestAppContext, id: &'static str| fx.with_window(cx, |w, _| w.find(id).bounds());
+    let before = bounds(cx, "plugin-surface");
+    click(cx, &fx, "ps-select-add");
+    click(cx, &fx, "ps-opt-add-wave");
+    assert!(surface_shows(cx, &fx, "Field 39"));
+    assert_eq!(bounds(cx, "plugin-surface"), before);
+    let (menu, footer) = (
+        bounds(cx, "ps-select-add"),
+        bounds(cx, "plugin-surface-footer"),
+    );
+    assert!(
+        menu.bottom() <= footer.top() && footer.bottom() <= before.bottom(),
+        "{menu:?} {footer:?} {before:?}"
+    );
+}
+
+/// Ctrl+Enter presses the primary footer button, and only while it is enabled.
+#[gpui_kit::test]
+fn ctrl_enter_presses_an_enabled_primary_button(cx: &mut TestAppContext) {
+    use serde_json::json;
+    let fx = plugin_dialog(cx, |_, event| {
+        let submitted = event["id"] == "submit";
+        let typed = event["value"].as_str().unwrap_or("");
+        json!({ "view": { "title": "Edit",
+            "body": { "kind": "column", "children": [
+                { "kind": "textInput", "id": "prompt", "label": "Prompt", "value": typed, "multiline": true, "compact": true },
+                { "kind": "text", "text": if submitted { "Submitted" } else { "Waiting" } } ] },
+            "footer": { "actions": [{ "id": "submit", "label": "Go", "variant": "primary", "disabled": typed.is_empty() }] } }})
+    });
+    click(cx, &fx, "ps-input-prompt");
+    fx.keys(cx, "ctrl-enter");
+    fx.settle(cx);
+    assert!(surface_shows(cx, &fx, "Waiting"));
+    cx.simulate_input(fx.handle, "warm light");
+    fx.settle(cx);
+    fx.keys(cx, "ctrl-enter");
+    fx.settle(cx);
+    assert!(surface_shows(cx, &fx, "Submitted"));
+}
+
+/// Image tiles: removing one asks the backend, and the add tile goes away at
+/// the limit.
+#[gpui_kit::test]
+fn image_tiles_can_be_removed_and_stop_offering_more_at_the_limit(cx: &mut TestAppContext) {
+    use serde_json::json;
+    let fx = plugin_dialog(cx, |_, event| {
+        let removed = event["kind"] == "removeFile" && event["path"] == "/nowhere/meadow.jpg";
+        let paths = if removed {
+            vec![]
+        } else {
+            vec!["/nowhere/meadow.jpg"]
+        };
+        json!({ "view": { "title": "Edit", "body": { "kind": "fileDropZone", "id": "inputs",
+            "label": "Add image", "thumbnails": true, "maxFiles": 1, "paths": paths } }})
+    });
+    assert!(
+        surface_shows(cx, &fx, "meadow.jpg"),
+        "named while it has no picture"
+    );
+    assert!(!surface_shows(cx, &fx, "Add image"));
+    click(cx, &fx, "ps-drop-rm-inputs-0");
+    assert!(!surface_shows(cx, &fx, "meadow.jpg"));
+    assert!(surface_shows(cx, &fx, "Add image"));
+}
+
+/// A job a dialog asks for starts through the host. The dialog stays open with
+/// the reason when it is refused, and closes once it is accepted; a second
+/// press meanwhile starts nothing.
+#[gpui_kit::test]
+fn a_dialog_job_starts_through_the_host(cx: &mut TestAppContext) {
+    use serde_json::json;
+    let packages = Memory::default();
+    let starts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = starts.clone();
+    let fx = plugin_dialog_with(cx, packages, move |method, params| {
+        if method == "jobs.start" {
+            let mut seen = seen.lock().unwrap();
+            seen.push(params.clone());
+            return if seen.len() == 1 {
+                Err("Connection was removed".into())
+            } else {
+                Ok(json!(7))
+            };
+        }
+        let effects = match params["event"]["id"].as_str() {
+            Some("go") => json!([{ "kind": "startJobs", "jobKind": "openai-image",
+                "requests": [{ "prompt": "warm" }, { "prompt": "warm" }],
+                "then": [{ "kind": "toast", "message": "Generating" }, { "kind": "close" }] }]),
+            _ => json!([]),
+        };
+        Ok(json!({ "effects": effects, "view": {
+            "title": "Edit", "canClose": true,
+            "body": { "kind": "text", "text": "Ready" },
+            "footer": { "actions": [{ "id": "go", "label": "Go", "variant": "primary" }] } }}))
+    });
+    click(cx, &fx, "ps-btn-go");
+    assert!(surface_shows(cx, &fx, "Connection was removed"));
+    click(cx, &fx, "ps-btn-go");
+    fx.settle(cx);
+    assert!(fx.texts_in(cx, "plugin-surface").is_empty());
+    assert!(fx.toasts(cx).iter().any(|t| t.1.contains("Generating")));
+    let starts = starts.lock().unwrap();
+    assert_eq!(starts.len(), 3);
+    assert_eq!(
+        starts[1],
+        json!({ "kind": "openai-image", "request": { "prompt": "warm" } })
+    );
 }

@@ -78,7 +78,7 @@ pub fn loads_started(cx: &App) -> Vec<(ThumbKey, usize)> {
         .unwrap_or_default()
 }
 
-fn render_image(bitmap: Bitmap) -> Option<Arc<RenderImage>> {
+pub(crate) fn render_image(bitmap: Bitmap) -> Option<Arc<RenderImage>> {
     let buffer = image::ImageBuffer::from_raw(bitmap.width, bitmap.height, bitmap.bgra)?;
     Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
 }

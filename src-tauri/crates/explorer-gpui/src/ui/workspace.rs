@@ -5035,6 +5035,10 @@ impl WorkspaceView {
                 UiEffect::RefreshDirectories { paths } => {
                     crate::ui::mutations::publish(paths, cx);
                 }
+                // A surface starts its own jobs, to hold itself meanwhile.
+                UiEffect::StartJobs { .. } => {
+                    log::warn!("plugin {package_id} asked for a job outside a dialog");
+                }
                 UiEffect::RefreshJobs => {
                     let client = crate::ui::mutations::session(window, cx).client;
                     crate::ui::jobs::refresh_packages(client, cx);

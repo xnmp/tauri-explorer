@@ -12,16 +12,15 @@
 //! KaTeX reports (the WebView's `throwOnError: false` then shows the
 //! source in `#cc0000`).
 
-use std::io::{self, Read, Write};
+use std::io::Read;
 use std::sync::{Arc, OnceLock};
 
-use crate::domain::image_budget::RGBA;
-use crate::model::svg_raster::{wire, Malformed};
+use serde::{Deserialize, Serialize};
+
+use crate::model::raster_ipc::{self, Answer, Malformed};
+use crate::model::svg_raster::Ask;
 use crate::model::svg_worker::{Exchange, Lane};
 use explorer_platform::thumbnails::MAX_IMAGE_ALLOC_BYTES;
-
-pub const REQUEST: &[u8; 8] = b"TEMATH1\0";
-const RESPONSE: &[u8; 8] = b"TEMATHR1";
 
 /// Formulas longer than this stay literal text (`markdown-math.ts`).
 pub const MAX_TEX_LENGTH: usize = 5_000;
@@ -31,15 +30,13 @@ pub const MAX_FORMULAS: usize = 512;
 pub const MAX_SIDE: u32 = 4096;
 /// The most device pixels per em a formula is drawn at.
 pub const MAX_PX_PER_EM: f32 = 256.0;
-/// The longest error message kept.
-const MAX_MESSAGE: usize = 256;
 /// The child's answer for a formula drawn past the request's decode
 /// budget ([`render`]): not the formula's fault, so the shell shows it as
 /// too large to display, never as KaTeX's red error (PV-a-R1).
 pub const PAST_BUDGET: &str = "past the document's math budget";
 
 /// One formula to typeset.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Formula {
     pub tex: String,
     pub display: bool,
@@ -47,16 +44,24 @@ pub struct Formula {
 
 /// A request: the formulas, at `px_per_em` device pixels per em, in
 /// `color` (straight RGBA) wherever a formula sets none.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Request {
     pub px_per_em: f32,
     pub color: [u8; 4],
     pub formulas: Vec<Formula>,
 }
 
-#[cfg(any(test, feature = "test-support"))]
 impl Request {
+    /// Whether the child typesets it.
+    pub fn in_bounds(&self) -> bool {
+        self.px_per_em > 0.0
+            && self.px_per_em <= MAX_PX_PER_EM
+            && self.formulas.len() <= MAX_FORMULAS
+            && self.formulas.iter().all(|f| f.tex.len() <= MAX_TEX_LENGTH)
+    }
+
     /// What the test build's faults read (`svg_raster::fault`).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn faults(&self) -> String {
         self.formulas.iter().map(|f| f.tex.as_str()).collect()
     }
@@ -97,111 +102,57 @@ impl Exchange for MathJob {
         &[MAX_SIDE]
     }
 
-    fn write(&self, out: &mut dyn Write, _: u32) -> io::Result<()> {
-        let mut out = out;
-        write_request(&mut out, &self.0)
+    fn ask(&self, _: u32) -> (Ask, &[u8]) {
+        (Ask::Math((*self.0).clone()), &[])
     }
 
     fn read(&self, input: &mut dyn Read, _: u32) -> Result<Option<Self::Answer>, Malformed> {
-        let mut input = input;
-        read_response(&mut input, self.0.formulas.len()).map(Some)
+        read_response(input, self.0.formulas.len())
     }
 }
 
-// ── The protocol ──────────────────────────────────────────────────────────
+/// Per formula, the baseline of its picture (the next frame) or its error.
+type Baselines = Vec<Result<f32, String>>;
 
-pub fn write_request(out: &mut impl Write, request: &Request) -> io::Result<()> {
-    out.write_all(REQUEST)?;
-    out.write_all(&request.px_per_em.to_bits().to_le_bytes())?;
-    out.write_all(&request.color)?;
-    let formulas = &request.formulas[..request.formulas.len().min(MAX_FORMULAS)];
-    out.write_all(&(formulas.len() as u32).to_le_bytes())?;
-    for formula in formulas {
-        out.write_all(&[formula.display as u8])?;
-        wire::put_text(out, &formula.tex, MAX_TEX_LENGTH)?;
-    }
-    out.flush()
-}
-
-/// A request after its tag.
-pub fn read_request(input: &mut impl Read) -> Result<Request, Malformed> {
-    let px_per_em = wire::f32(input)?;
-    if !(px_per_em > 0.0 && px_per_em <= MAX_PX_PER_EM) {
-        return Err(Malformed);
-    }
-    let mut color = [0u8; 4];
-    for c in &mut color {
-        *c = wire::u8(input)?;
-    }
-    let count = wire::u32(input)? as usize;
-    if count > MAX_FORMULAS {
-        return Err(Malformed);
-    }
-    let formulas = (0..count)
-        .map(|_| {
-            let display = match wire::u8(input)? {
-                0 => false,
-                1 => true,
-                _ => return Err(Malformed),
-            };
-            let tex = wire::text(input, MAX_TEX_LENGTH as u64)?;
-            Ok(Formula { tex, display })
-        })
-        .collect::<Result<_, _>>()?;
-    Ok(Request {
-        px_per_em,
-        color,
-        formulas,
-    })
-}
-
-pub fn write_response(out: &mut impl Write, answers: &[Typeset]) -> io::Result<()> {
-    out.write_all(RESPONSE)?;
-    out.write_all(&(answers.len() as u32).to_le_bytes())?;
-    for answer in answers {
-        match answer {
+/// The typeset formulas as they are answered.
+pub fn answer(typeset: Vec<Typeset>) -> Answer<Baselines> {
+    let mut frames = Vec::new();
+    let baselines = typeset
+        .into_iter()
+        .map(|answer| match answer {
             Ok(drawn) => {
-                out.write_all(&[0])?;
-                out.write_all(&drawn.baseline.to_bits().to_le_bytes())?;
-                wire::put_frame(out, &drawn.frame)?;
+                frames.push(drawn.frame);
+                Ok(drawn.baseline)
             }
-            Err(message) => {
-                out.write_all(&[1])?;
-                wire::put_text(out, message, MAX_MESSAGE)?;
-            }
-        }
-    }
-    out.flush()
+            Err(message) => Err(raster_ipc::cut(&message, raster_ipc::MAX_MESSAGE).into()),
+        })
+        .collect();
+    Ok((baselines, frames))
 }
 
-/// The answer for `expected` formulas: exactly that many, every picture
-/// within [`MAX_SIDE`] and all of them within the decode budget together.
-pub fn read_response(input: &mut impl Read, expected: usize) -> Result<Vec<Typeset>, Malformed> {
-    if &wire::tag(input)? != RESPONSE {
-        return Err(Malformed);
-    }
-    if wire::u32(input)? as usize != expected.min(MAX_FORMULAS) {
-        return Err(Malformed);
-    }
-    let mut budget = MAX_IMAGE_ALLOC_BYTES;
-    let mut out = Vec::with_capacity(expected);
-    for _ in 0..expected.min(MAX_FORMULAS) {
-        out.push(match wire::u8(input)? {
-            0 => {
-                let baseline = wire::f32(input)?;
-                let frame = wire::frame(input, MAX_SIDE)?;
-                let (w, h) = frame.buffer().dimensions();
-                budget = budget
-                    .checked_sub(w as u64 * h as u64 * RGBA)
-                    .ok_or(Malformed)?;
-                Ok(Drawn { frame, baseline })
-            }
-            1 => Err(wire::text(input, MAX_MESSAGE as u64)?),
-            _ => return Err(Malformed),
-        });
-    }
-    wire::end(input)?;
-    Ok(out)
+/// The answer for `expected` formulas: exactly that many, a picture within
+/// [`MAX_SIDE`] for each one drawn.
+fn read_response(input: &mut dyn Read, expected: usize) -> Result<Option<Vec<Typeset>>, Malformed> {
+    let answer = raster_ipc::read_answer(input, MAX_SIDE, |baselines: &Baselines, frames| {
+        baselines.len() == expected
+            && baselines.iter().flatten().count() == frames.len()
+            && baselines.iter().all(|b| match b {
+                Ok(baseline) => baseline.is_finite(),
+                Err(message) => message.len() <= raster_ipc::MAX_MESSAGE,
+            })
+    })?;
+    let Ok((baselines, frames)) = answer else {
+        return Ok(None);
+    };
+    let mut frames = frames.into_iter();
+    let typeset = baselines.into_iter().map(|answer| match answer {
+        Ok(baseline) => {
+            let frame = frames.next().ok_or(Malformed)?;
+            Ok(Ok(Drawn { frame, baseline }))
+        }
+        Err(message) => Ok(Err(message)),
+    });
+    typeset.collect::<Result<_, _>>().map(Some)
 }
 
 // ── The child's side ──────────────────────────────────────────────────────
@@ -318,20 +269,9 @@ pub fn typeset(
     }
     let mut pixmap = resvg::tiny_skia::Pixmap::new(pw, ph).ok_or("formula too large")?;
     resvg::render(&tree, Default::default(), &mut pixmap.as_mut());
-    let mut data = pixmap.take();
-    // Premultiplied RGBA to straight BGRA, as GPUI draws.
-    for px in data.as_chunks_mut::<4>().0 {
-        if px[3] > 0 {
-            let a = px[3] as f32 / 255.0;
-            for c in &mut px[..3] {
-                *c = (*c as f32 / a).round().min(255.0) as u8;
-            }
-        }
-        px.swap(0, 2);
-    }
-    let buffer = image::RgbaImage::from_raw(pw, ph, data).ok_or("formula too large")?;
+    let frame = raster_ipc::bgra_frame(pw, ph, pixmap.take()).ok_or("formula too large")?;
     Ok(Drawn {
-        frame: image::Frame::new(buffer),
+        frame,
         baseline: (top * px) as f32,
     })
 }
@@ -404,9 +344,8 @@ pub fn render(request: &Request) -> Vec<Typeset> {
         .iter()
         .map(|formula| {
             let drawn = typeset(&ctx, formula, request.px_per_em, request.color)?;
-            let (w, h) = drawn.frame.buffer().dimensions();
             budget = budget
-                .checked_sub(w as u64 * h as u64 * RGBA)
+                .checked_sub(raster_ipc::frame_bytes(drawn.frame.buffer().dimensions()))
                 .ok_or(PAST_BUDGET)?;
             Ok(drawn)
         })
@@ -499,32 +438,72 @@ mod tests {
     }
 
     #[test]
-    fn requests_and_answers_round_trip_within_their_bounds() {
-        let r = request(&[("x", false), ("y", true)]);
-        let mut out = Vec::new();
-        write_request(&mut out, &r).unwrap();
-        let mut input = Cursor::new(&out[8..]);
-        assert_eq!(read_request(&mut input).unwrap(), r);
-        let answers = render(&r);
-        let mut out = Vec::new();
-        write_response(&mut out, &answers).unwrap();
-        let read = read_response(&mut Cursor::new(&out), 2).unwrap();
-        assert_eq!(read.len(), 2);
-        assert!(
-            read_response(&mut Cursor::new(&out), 3).is_err(),
-            "a count other than asked"
-        );
+    fn answers_round_trip_and_anything_else_is_refused() {
+        let bytes = |answer: Answer<Baselines>| {
+            let mut out = Vec::new();
+            raster_ipc::write_answer(&mut out, answer).unwrap();
+            out
+        };
+        let read = |bytes: &[u8], expected| read_response(&mut Cursor::new(bytes), expected);
+        let typeset = render(&request(&[("x", false), (r"\frac{", false), ("y", true)]));
+        let out = bytes(answer(typeset.clone()));
+        let back = read(&out, 3).unwrap().unwrap();
+        for (sent, got) in typeset.iter().zip(&back) {
+            match (sent, got) {
+                (Ok(sent), Ok(got)) => {
+                    assert_eq!(sent.baseline, got.baseline);
+                    assert_eq!(sent.frame.buffer(), got.frame.buffer());
+                }
+                (Err(sent), Err(got)) => assert_eq!(sent, got),
+                _ => panic!("{sent:?} came back as {got:?}"),
+            }
+        }
+        assert!(read(&out, 4).is_err(), "a count other than asked");
         let mut long = out.clone();
         long.push(1);
-        assert!(read_response(&mut Cursor::new(&long), 2).is_err());
-        let mut bad = Vec::new();
-        bad.extend(0f32.to_bits().to_le_bytes());
-        assert!(read_request(&mut Cursor::new(bad)).is_err(), "zero scale");
-        let mut many = Vec::new();
-        many.extend(20f32.to_bits().to_le_bytes());
-        many.extend([0, 0, 0, 255]);
-        many.extend((MAX_FORMULAS as u32 + 1).to_le_bytes());
-        assert!(read_request(&mut Cursor::new(many)).is_err());
+        assert!(read(&long, 3).is_err(), "bytes after it");
+        let frame = || image::Frame::new(image::RgbaImage::new(1, 1));
+        for (what, baselines, frames) in [
+            ("a picture short", vec![Ok(1.0), Ok(1.0)], vec![frame()]),
+            ("a picture over", vec![Err("e".into())], vec![frame()]),
+            ("no baseline", vec![Ok(f32::NAN)], vec![frame()]),
+            ("a long error", vec![Err("e".repeat(1000))], vec![]),
+        ] {
+            let expected = baselines.len();
+            let out = bytes(Ok((baselines, frames)));
+            assert!(read(&out, expected).is_err(), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_request_is_refused_outside_its_bounds() {
+        let fine = request(&[("x", false), ("y", true)]);
+        assert!(fine.in_bounds());
+        for px_per_em in [0.0, -1.0, f32::NAN, MAX_PX_PER_EM + 1.0] {
+            let scaled = Request {
+                px_per_em,
+                ..fine.clone()
+            };
+            assert!(!scaled.in_bounds(), "{px_per_em}");
+        }
+        assert!(request(&[("x", false); MAX_FORMULAS]).in_bounds());
+        assert!(!request(&[("x", false); MAX_FORMULAS + 1]).in_bounds());
+        let long = "x".repeat(MAX_TEX_LENGTH + 1);
+        assert!(request(&[(&long[1..], false)]).in_bounds());
+        assert!(!request(&[(&long, false)]).in_bounds());
+    }
+
+    /// The largest request within the bounds, every byte escaped sixfold,
+    /// still fits a head.
+    #[test]
+    fn the_largest_request_fits_the_wire() {
+        let tex = "\u{1}".repeat(MAX_TEX_LENGTH);
+        let largest = request(&[(tex.as_str(), false); MAX_FORMULAS]);
+        assert!(largest.in_bounds());
+        let mut out = Vec::new();
+        raster_ipc::write_request(&mut out, &largest, &[]).unwrap();
+        let read: Request = raster_ipc::read_head(&mut Cursor::new(out)).unwrap();
+        assert_eq!(read, largest);
     }
 
     /// KaTeX draws formulas whose box has no width (or a negative one) as

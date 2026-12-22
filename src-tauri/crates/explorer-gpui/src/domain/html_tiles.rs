@@ -10,6 +10,8 @@
 //! so a long document costs what is on screen, not its height. Everything
 //! here is in device pixels unless it says CSS.
 
+use serde::{Deserialize, Serialize};
+
 /// A tile's side, device pixels.
 pub const TILE: u32 = 1024;
 /// The widest page drawn, device pixels: a wider one is drawn at a smaller
@@ -32,14 +34,14 @@ pub const MAX_TILES_PER_REQUEST: usize = 16;
 pub const MAX_HELD: usize = 48;
 
 /// One tile of the page: its row and column.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Tile {
     pub row: u32,
     pub col: u32,
 }
 
 /// How a page is laid out and drawn.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Paint {
     /// The layout viewport's width (`html_zoom::Frame::width`), CSS px.
     pub width: u32,
@@ -55,7 +57,7 @@ pub struct Paint {
 
 /// How far a selection grows around each of its ends: a click and drag
 /// selects characters, a double click words, a triple click blocks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Unit {
     Char,
     Word,
@@ -65,7 +67,7 @@ pub enum Unit {
 
 /// The text selected: the page's CSS pixels where the press began and where
 /// the pointer now is, grown by `unit` at both ends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Selection {
     pub points: [i32; 4],
     pub unit: Unit,

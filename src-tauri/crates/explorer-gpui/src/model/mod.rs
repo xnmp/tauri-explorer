@@ -39,6 +39,7 @@ pub mod platform;
 pub mod plugins;
 pub mod preview;
 pub mod quick_open;
+pub mod raster_ipc;
 pub mod recovery;
 pub mod settings_file;
 pub mod shared_config;

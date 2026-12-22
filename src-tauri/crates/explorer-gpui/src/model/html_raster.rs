@@ -13,23 +13,20 @@
 //! refuses every stylesheet, frame document and other URL at once), and the
 //! document sees the system's fonts.
 
-use std::io::{self, Read, Write};
+use std::io::Read;
 use std::sync::Arc;
 
-use crate::domain::html_tiles::{self, Paint, Selection, Tile, Unit, TILE};
-use crate::domain::image_budget::RGBA;
-use crate::model::svg_raster::{wire, Malformed};
+use serde::{Deserialize, Serialize};
+
+use crate::domain::html_tiles::{self, Paint, Selection, Tile, TILE};
+use crate::model::raster_ipc::{self, frame_bytes, Answer, Malformed};
+use crate::model::svg_raster::Ask;
 use crate::model::svg_worker::{Exchange, Lane};
 use explorer_platform::thumbnails::MAX_IMAGE_ALLOC_BYTES;
-
-pub const REQUEST: &[u8; 8] = b"TEHTML1\0";
-const RESPONSE: &[u8; 8] = b"TEHTMLR1";
 
 /// The most HTML one request carries: the preview's read limit
 /// (`model::preview::read_text`).
 pub const MAX_SOURCE_BYTES: u64 = 512 * 1024;
-/// The longest error message kept.
-const MAX_MESSAGE: usize = 256;
 /// The most links an answer carries, the most boxes one link has (a link
 /// wrapped over lines has one a line), the longest URL kept (longer ones
 /// are not links) and the most selected text returned.
@@ -43,22 +40,44 @@ const SNAP_REACH: i32 = 32;
 const SNAP_STEP: i32 = 4;
 
 /// The furthest a selection's point is from the page's origin, CSS pixels.
-const MAX_POINT: i32 = 2_000_000;
+const MAX_POINT: u32 = 2_000_000;
 
 /// A request: the document, how it is laid out and drawn, and the tiles
 /// wanted.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Request {
+    /// Crosses the wire as the request's document.
+    #[serde(skip)]
     pub source: Arc<str>,
     pub paint: Paint,
     pub tiles: Vec<Tile>,
 }
 
-#[cfg(any(test, feature = "test-support"))]
 impl Request {
-    /// What the test build's faults read (`svg_raster::fault`).
-    pub fn faults(&self) -> &[u8] {
-        self.source.as_bytes()
+    /// Whether the child draws it: within the layout, scale, width and tile
+    /// bounds the shell sends within (`domain::html_tiles`).
+    pub fn in_bounds(&self) -> bool {
+        let Paint {
+            width,
+            height,
+            scale,
+            selection,
+        } = self.paint;
+        let layout = 1..=html_tiles::MAX_LAYOUT;
+        layout.contains(&width)
+            && layout.contains(&height)
+            && (html_tiles::MIN_SCALE..=html_tiles::MAX_SCALE).contains(&scale)
+            && width as f32 * scale <= html_tiles::MAX_DEVICE_WIDTH as f32 + 1.0
+            && selection.is_none_or(|s| s.points.iter().all(|v| v.unsigned_abs() <= MAX_POINT))
+            && self.tiles.len() <= html_tiles::MAX_TILES_PER_REQUEST
+    }
+
+    /// The request with the document that came with it.
+    pub fn with_source(self, document: &[u8]) -> Self {
+        Self {
+            source: String::from_utf8_lossy(document).into(),
+            ..self
+        }
     }
 }
 
@@ -66,7 +85,7 @@ impl Request {
 /// the page's CSS pixels (one box a line it wraps over), and its `href`
 /// as written (`<a href>`; the shell opens only what
 /// `domain::pdf_view::safe_link` allows).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Link {
     pub boxes: Vec<[f32; 4]>,
     pub url: String,
@@ -132,264 +151,90 @@ impl Exchange for HtmlJob {
         &[TILE]
     }
 
-    fn write(&self, out: &mut dyn Write, _: u32) -> io::Result<()> {
-        let mut out = out;
-        write_request(&mut out, &self.0)
+    fn ask(&self, _: u32) -> (Ask, &[u8]) {
+        let source = raster_ipc::cut(&self.0.source, MAX_SOURCE_BYTES as usize);
+        (Ask::Html((*self.0).clone()), source.as_bytes())
     }
 
     fn read(&self, input: &mut dyn Read, _: u32) -> Result<Option<Self::Answer>, Malformed> {
-        let mut input = input;
-        read_response(&mut input, &self.0).map(Some)
+        read_response(input, &self.0).map(Some)
     }
 }
 
-// ── The protocol ──────────────────────────────────────────────────────────
-
-pub fn write_request(out: &mut impl Write, request: &Request) -> io::Result<()> {
-    out.write_all(REQUEST)?;
-    out.write_all(&request.paint.width.to_le_bytes())?;
-    out.write_all(&request.paint.height.to_le_bytes())?;
-    out.write_all(&request.paint.scale.to_bits().to_le_bytes())?;
-    match request.paint.selection {
-        Some(Selection { points, unit }) => {
-            out.write_all(&[match unit {
-                Unit::Char => 1,
-                Unit::Word => 2,
-                Unit::Block => 3,
-            }])?;
-            for v in points {
-                out.write_all(&v.to_le_bytes())?;
-            }
-        }
-        None => out.write_all(&[0])?,
-    }
-    let tiles = &request.tiles[..request.tiles.len().min(html_tiles::MAX_TILES_PER_REQUEST)];
-    out.write_all(&(tiles.len() as u32).to_le_bytes())?;
-    for tile in tiles {
-        out.write_all(&tile.row.to_le_bytes())?;
-        out.write_all(&tile.col.to_le_bytes())?;
-    }
-    wire::put_text(out, &request.source, MAX_SOURCE_BYTES as usize)?;
-    out.flush()
+/// A [`Page`] on the wire. Its frames follow: the fixed boxes' layer if
+/// `pinned`, then each tile's.
+#[derive(Serialize, Deserialize)]
+pub struct PageHead {
+    height: f32,
+    links: Vec<Link>,
+    text: Option<String>,
+    pinned: bool,
+    tiles: Vec<Tile>,
 }
 
-/// A request after its tag: refused past the layout, scale, width and tile
-/// bounds the shell sends within (`domain::html_tiles`).
-pub fn read_request(input: &mut impl Read) -> Result<Request, Malformed> {
-    let width = wire::u32(input)?;
-    let height = wire::u32(input)?;
-    let scale = wire::f32(input)?;
-    let layout = 1..=html_tiles::MAX_LAYOUT;
-    if !layout.contains(&width)
-        || !layout.contains(&height)
-        || !(html_tiles::MIN_SCALE..=html_tiles::MAX_SCALE).contains(&scale)
-        || width as f32 * scale > html_tiles::MAX_DEVICE_WIDTH as f32 + 1.0
-    {
-        return Err(Malformed);
-    }
-    let selection = match wire::u8(input)? {
-        0 => None,
-        tag @ 1..=3 => {
-            let unit = [Unit::Char, Unit::Word, Unit::Block][tag as usize - 1];
-            let mut points = [0i32; 4];
-            for v in &mut points {
-                *v = wire::u32(input)? as i32;
-                if v.abs() > MAX_POINT {
-                    return Err(Malformed);
-                }
-            }
-            Some(Selection { points, unit })
-        }
-        _ => return Err(Malformed),
-    };
-    let count = wire::u32(input)? as usize;
-    if count > html_tiles::MAX_TILES_PER_REQUEST {
-        return Err(Malformed);
-    }
-    let tiles = (0..count)
-        .map(|_| {
-            Ok(Tile {
-                row: wire::u32(input)?,
-                col: wire::u32(input)?,
+impl PageHead {
+    /// Whether it, with frames of `sizes`, answers `request`: only tiles it
+    /// asked for, each once and its size on the page (`Paint::tile_size`),
+    /// and everything within its bound.
+    fn answers(&self, request: &Request, sizes: &[(u32, u32)]) -> bool {
+        let link = |link: &Link| {
+            link.url.len() <= MAX_URL
+                && link.boxes.len() <= MAX_LINK_BOXES
+                && link.boxes.iter().flatten().all(|v| v.is_finite())
+                && link.target.is_none_or(f32::is_finite)
+        };
+        let (pinned, drawn) = sizes.split_at(sizes.len().min(self.pinned as usize));
+        (0.0..=html_tiles::MAX_DOCUMENT_HEIGHT).contains(&self.height)
+            && self.links.len() <= MAX_LINKS
+            && self.links.iter().all(link)
+            && self.text.as_ref().is_none_or(|t| t.len() <= MAX_SELECTED)
+            && pinned.len() == self.pinned as usize
+            && pinned.iter().all(|s| *s == request.paint.viewport_size())
+            && self.tiles.len() <= request.tiles.len()
+            && self.tiles.len() == drawn.len()
+            && self.tiles.iter().zip(drawn).enumerate().all(|(i, (t, s))| {
+                request.tiles.contains(t)
+                    && !self.tiles[..i].contains(t)
+                    && request.paint.tile_size(self.height, *t) == Some(*s)
             })
-        })
-        .collect::<Result<_, Malformed>>()?;
-    let source = wire::text(input, MAX_SOURCE_BYTES)?;
-    Ok(Request {
-        source: source.into(),
-        paint: Paint {
-            width,
-            height,
-            scale,
-            selection,
-        },
-        tiles,
+    }
+}
+
+/// A drawn page as it is answered.
+pub fn answer(page: Result<Page, String>) -> Answer<PageHead> {
+    page.map(|page| {
+        let (tiles, drawn): (_, Vec<_>) = page.tiles.into_iter().unzip();
+        let head = PageHead {
+            height: page.height,
+            links: page.links,
+            text: page.text,
+            pinned: page.pinned.is_some(),
+            tiles,
+        };
+        (head, page.pinned.into_iter().chain(drawn).collect())
     })
 }
 
-pub fn write_response(out: &mut impl Write, page: &Result<Page, String>) -> io::Result<()> {
-    out.write_all(RESPONSE)?;
-    match page {
-        Ok(page) => {
-            out.write_all(&[0])?;
-            out.write_all(&page.height.to_bits().to_le_bytes())?;
-            let links = &page.links[..page.links.len().min(MAX_LINKS)];
-            out.write_all(&(links.len() as u32).to_le_bytes())?;
-            for link in links {
-                let boxes = &link.boxes[..link.boxes.len().min(MAX_LINK_BOXES)];
-                out.write_all(&(boxes.len() as u32).to_le_bytes())?;
-                for v in boxes.iter().flatten() {
-                    out.write_all(&v.to_bits().to_le_bytes())?;
-                }
-                wire::put_text(out, &link.url, MAX_URL)?;
-                out.write_all(&[link.pinned as u8])?;
-                match link.target {
-                    Some(y) => {
-                        out.write_all(&[1])?;
-                        out.write_all(&y.to_bits().to_le_bytes())?;
-                    }
-                    None => out.write_all(&[0])?,
-                }
-            }
-            match &page.text {
-                Some(text) => {
-                    out.write_all(&[1])?;
-                    wire::put_text(out, text, MAX_SELECTED)?;
-                }
-                None => out.write_all(&[0])?,
-            }
-            match &page.pinned {
-                Some(frame) => {
-                    out.write_all(&[1])?;
-                    wire::put_frame(out, frame)?;
-                }
-                None => out.write_all(&[0])?,
-            }
-            out.write_all(&(page.tiles.len() as u32).to_le_bytes())?;
-            for (tile, frame) in &page.tiles {
-                out.write_all(&tile.row.to_le_bytes())?;
-                out.write_all(&tile.col.to_le_bytes())?;
-                wire::put_frame(out, frame)?;
-            }
-        }
-        Err(message) => {
-            out.write_all(&[1])?;
-            wire::put_text(out, message, MAX_MESSAGE)?;
-        }
-    }
-    out.flush()
-}
-
-/// The answer to `request`: only tiles it asked for, each its size on the
-/// page (`Paint::tile_size`), all within the decode budget together, and
-/// nothing after them.
-pub fn read_response(
-    input: &mut impl Read,
+/// The answer to `request` ([`PageHead::answers`]).
+fn read_response(
+    input: &mut dyn Read,
     request: &Request,
 ) -> Result<Result<Page, String>, Malformed> {
-    if &wire::tag(input)? != RESPONSE {
-        return Err(Malformed);
-    }
-    let page = match wire::u8(input)? {
-        0 => {
-            let height = wire::f32(input)?;
-            if !(0.0..=html_tiles::MAX_DOCUMENT_HEIGHT).contains(&height) {
-                return Err(Malformed);
-            }
-            let count = wire::u32(input)? as usize;
-            if count > MAX_LINKS {
-                return Err(Malformed);
-            }
-            let mut links = Vec::with_capacity(count);
-            for _ in 0..count {
-                let n = wire::u32(input)? as usize;
-                if n > MAX_LINK_BOXES {
-                    return Err(Malformed);
-                }
-                let mut boxes = Vec::with_capacity(n);
-                for _ in 0..n {
-                    boxes.push([
-                        wire::f32(input)?,
-                        wire::f32(input)?,
-                        wire::f32(input)?,
-                        wire::f32(input)?,
-                    ]);
-                }
-                let url = wire::text(input, MAX_URL as u64)?;
-                let pinned = match wire::u8(input)? {
-                    0 => false,
-                    1 => true,
-                    _ => return Err(Malformed),
-                };
-                let target = match wire::u8(input)? {
-                    0 => None,
-                    1 => Some(wire::f32(input)?),
-                    _ => return Err(Malformed),
-                };
-                links.push(Link {
-                    boxes,
-                    url,
-                    pinned,
-                    target,
-                });
-            }
-            let text = match wire::u8(input)? {
-                0 => None,
-                1 => Some(wire::text(input, MAX_SELECTED as u64)?),
-                _ => return Err(Malformed),
-            };
-            let mut budget = MAX_IMAGE_ALLOC_BYTES;
-            let pinned = match wire::u8(input)? {
-                0 => None,
-                1 => {
-                    let frame = wire::frame(input, html_tiles::MAX_DEVICE_WIDTH)?;
-                    let (w, h) = frame.buffer().dimensions();
-                    if (w, h) != request.paint.viewport_size() {
-                        return Err(Malformed);
-                    }
-                    budget = budget
-                        .checked_sub(w as u64 * h as u64 * RGBA)
-                        .ok_or(Malformed)?;
-                    Some(frame)
-                }
-                _ => return Err(Malformed),
-            };
-            let count = wire::u32(input)? as usize;
-            if count > request.tiles.len() {
-                return Err(Malformed);
-            }
-            let mut tiles: Vec<(Tile, image::Frame)> = Vec::with_capacity(count);
-            for _ in 0..count {
-                let tile = Tile {
-                    row: wire::u32(input)?,
-                    col: wire::u32(input)?,
-                };
-                if !request.tiles.contains(&tile) || tiles.iter().any(|(t, _)| *t == tile) {
-                    return Err(Malformed);
-                }
-                let frame = wire::frame(input, TILE)?;
-                let size = frame.buffer().dimensions();
-                if Some(size) != request.paint.tile_size(height, tile) {
-                    return Err(Malformed);
-                }
-                budget = budget
-                    .checked_sub(size.0 as u64 * size.1 as u64 * RGBA)
-                    .ok_or(Malformed)?;
-                tiles.push((tile, frame));
-            }
-            Ok(Page {
-                height,
-                links,
-                text,
-                pinned,
-                tiles,
-            })
+    let answer = raster_ipc::read_answer(
+        input,
+        html_tiles::MAX_DEVICE_WIDTH,
+        |head: &PageHead, sizes| head.answers(request, sizes),
+    )?;
+    Ok(answer.map(|(head, frames)| {
+        let mut frames = frames.into_iter();
+        Page {
+            height: head.height,
+            links: head.links,
+            text: head.text,
+            pinned: head.pinned.then(|| frames.next()).flatten(),
+            tiles: head.tiles.into_iter().zip(frames).collect(),
         }
-        1 => Err(wire::text(input, MAX_MESSAGE as u64)?),
-        _ => return Err(Malformed),
-    };
-    wire::end(input)?;
-    Ok(page)
+    }))
 }
 
 // ── The child's side ──────────────────────────────────────────────────────
@@ -536,24 +381,22 @@ pub fn render(request: &Request) -> Result<Page, String> {
     // they are out of flow, so nothing else moves).
     let (vw, vh) = paint.viewport_size();
     let anchored = anchored_boxes(doc);
-    let pinned =
-        if !anchored.is_empty() && vw as u64 * vh as u64 * RGBA <= html_tiles::MAX_PINNED_BYTES {
-            for id in anchored {
-                doc.set_style_property(id, "display", "none");
-            }
-            doc.resolve_at_time_origin();
-            Some(pinned_layer(request, height)?)
-        } else {
-            None
-        };
+    let pinned = if !anchored.is_empty() && frame_bytes((vw, vh)) <= html_tiles::MAX_PINNED_BYTES {
+        for id in anchored {
+            doc.set_style_property(id, "display", "none");
+        }
+        doc.resolve_at_time_origin();
+        Some(pinned_layer(request, height)?)
+    } else {
+        None
+    };
     let text = select(doc, paint.selection);
     let (w, h) = paint.device_size(height);
     // Painted once over the whole page (Blitz culls by the size it is
     // given), then replayed into each tile moved to its place.
     let mut scene = anyrender::Scene::new();
     blitz_paint::paint_scene(&mut scene, doc, f64::from(paint.scale), w, h, 0, 0);
-    let mut budget =
-        MAX_IMAGE_ALLOC_BYTES - pinned.as_ref().map_or(0, |_| vw as u64 * vh as u64 * RGBA);
+    let mut budget = MAX_IMAGE_ALLOC_BYTES - pinned.as_ref().map_or(0, |_| frame_bytes((vw, vh)));
     let mut tiles = Vec::new();
     for tile in request.tiles.iter().take(html_tiles::MAX_TILES_PER_REQUEST) {
         let Some((tw, th)) = paint.tile_size(height, *tile) else {
@@ -563,16 +406,15 @@ pub fn render(request: &Request) -> Result<Page, String> {
             continue;
         }
         budget = budget
-            .checked_sub(tw as u64 * th as u64 * RGBA)
+            .checked_sub(frame_bytes((tw, th)))
             .ok_or("past the page's budget")?;
         let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(tw, th);
         let mut pixels = Vec::new();
         let at =
             kurbo::Affine::translate((-f64::from(tile.col * TILE), -f64::from(tile.row * TILE)));
         renderer.render_to_vec(|painter| scene.replay(painter, at), &mut pixels);
-        straight_bgra(&mut pixels);
-        let buffer = image::RgbaImage::from_raw(tw, th, pixels).ok_or("tile could not be drawn")?;
-        tiles.push((*tile, image::Frame::new(buffer)));
+        let frame = raster_ipc::bgra_frame(tw, th, pixels).ok_or("tile could not be drawn")?;
+        tiles.push((*tile, frame));
     }
     Ok(Page {
         height,
@@ -635,9 +477,7 @@ fn pinned_layer(request: &Request, height: f32) -> Result<image::Frame, String> 
         |painter| scene.replay(painter, kurbo::Affine::IDENTITY),
         &mut pixels,
     );
-    straight_bgra(&mut pixels);
-    let buffer = image::RgbaImage::from_raw(w, h, pixels).ok_or("layer could not be drawn")?;
-    Ok(image::Frame::new(buffer))
+    raster_ipc::bgra_frame(w, h, pixels).ok_or_else(|| "layer could not be drawn".into())
 }
 
 /// The document's `<a href>` links with where they draw (the page's CSS
@@ -725,6 +565,7 @@ fn select(doc: &mut blitz_dom::BaseDocument, selection: Option<Selection>) -> Op
     };
     doc.set_text_selection(anchor, a, focus, f);
     doc.get_selected_text()
+        .map(|text| raster_ipc::cut(&text, MAX_SELECTED).into())
 }
 
 /// The text position at a point, or at the nearest line of text a few
@@ -740,23 +581,30 @@ fn text_position_near(
         .find_map(|dy| doc.find_text_position(x as f32, (y + dy) as f32))
 }
 
-/// Premultiplied RGBA to straight BGRA, as GPUI draws.
-fn straight_bgra(data: &mut [u8]) {
-    for px in data.as_chunks_mut::<4>().0 {
-        if px[3] > 0 && px[3] < 255 {
-            let a = px[3] as f32 / 255.0;
-            for c in &mut px[..3] {
-                *c = (*c as f32 / a).round().min(255.0) as u8;
-            }
-        }
-        px.swap(0, 2);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::html_tiles::Unit;
     use std::io::Cursor;
+
+    fn answer_bytes(page: Result<Page, String>) -> Vec<u8> {
+        let mut out = Vec::new();
+        raster_ipc::write_answer(&mut out, answer(page)).unwrap();
+        out
+    }
+
+    /// `request` as the child reads it.
+    fn sent(request: &Request) -> Request {
+        let job = HtmlJob(Arc::new(request.clone()));
+        let (ask, document) = job.ask(0);
+        let mut out = Vec::new();
+        raster_ipc::write_request(&mut out, &ask, document).unwrap();
+        let (ask, document) = crate::model::svg_raster::read_ask(&mut Cursor::new(out)).unwrap();
+        let Ask::Html(read) = ask else {
+            panic!("another kind");
+        };
+        read.with_source(&document)
+    }
 
     fn request(source: &str, width: u32, height: u32, scale: f32, tiles: &[Tile]) -> Request {
         Request {
@@ -813,12 +661,8 @@ mod tests {
             1.5,
             &[ORIGIN, Tile { row: 1, col: 0 }],
         );
-        let mut out = Vec::new();
-        write_request(&mut out, &r).unwrap();
-        assert_eq!(read_request(&mut Cursor::new(&out[8..])).unwrap(), r);
-        let page = render(&r);
-        let mut out = Vec::new();
-        write_response(&mut out, &page).unwrap();
+        assert_eq!(sent(&r), r);
+        let out = answer_bytes(render(&r));
         let read = read_response(&mut Cursor::new(&out), &r).unwrap().unwrap();
         assert_eq!(read.tiles.len(), 2);
         // An answer with a tile not asked for, or trailing bytes, is refused.
@@ -828,13 +672,58 @@ mod tests {
         long.push(0);
         assert!(read_response(&mut Cursor::new(&long), &r).is_err());
         // A paint past the device width or the scale bounds is refused.
+        assert!(r.in_bounds());
         for (w, s) in [(16_384, 2.0), (0, 1.0), (100, 0.0), (100, 9.0)] {
-            let mut out = Vec::new();
-            write_request(&mut out, &request("x", w, 800, s, &[])).unwrap();
-            assert!(
-                read_request(&mut Cursor::new(&out[8..])).is_err(),
-                "{w} {s}"
-            );
+            assert!(!request("x", w, 800, s, &[]).in_bounds(), "{w} {s}");
+        }
+        let mut far = r.clone();
+        far.paint.selection = Some(Selection::new([0, i32::MIN, 0, 0], Unit::Char));
+        assert!(!far.in_bounds());
+        let many = [ORIGIN; html_tiles::MAX_TILES_PER_REQUEST + 1];
+        assert!(!request("x", 100, 100, 1.0, &many).in_bounds());
+    }
+
+    #[test]
+    fn an_answer_past_a_bound_or_with_the_wrong_frames_is_refused() {
+        let below = Tile { row: 1, col: 0 };
+        let r = request("", 600, 800, 1.0, &[ORIGIN, below]);
+        let frame = |w, h| image::Frame::new(image::RgbaImage::new(w, h));
+        let link = Link {
+            boxes: vec![[0.0, 0.0, 1.0, 1.0]; MAX_LINK_BOXES],
+            url: "x".repeat(MAX_URL),
+            pinned: false,
+            target: None,
+        };
+        let fine = Page {
+            height: 3000.0,
+            links: vec![link; MAX_LINKS],
+            text: Some("x".into()),
+            pinned: Some(frame(600, 800)),
+            tiles: vec![(ORIGIN, frame(600, 1024)), (below, frame(600, 1024))],
+        };
+        let read = |page: Page| read_response(&mut Cursor::new(answer_bytes(Ok(page))), &r);
+        assert_eq!(read(fine.clone()).unwrap().unwrap().links, fine.links);
+        let refused: [(&str, fn(&mut Page)); 11] = [
+            ("a height", |p| p.height = f32::INFINITY),
+            ("a negative height", |p| p.height = -1.0),
+            ("links", |p| p.links.push(p.links[0].clone())),
+            ("a link's boxes", |p| p.links[0].boxes.push([0.0; 4])),
+            ("a box", |p| p.links[0].boxes[0][2] = f32::NAN),
+            ("a URL", |p| p.links[0].url.push('x')),
+            ("text", |p| p.text = Some("x".repeat(MAX_SELECTED + 1))),
+            ("a tile twice", |p| p.tiles[1].0 = ORIGIN),
+            ("a tile past the page", |p| p.height = 900.0),
+            ("a tile's size", |p| {
+                p.tiles[0].1 = image::Frame::new(image::RgbaImage::new(1024, 600));
+            }),
+            ("the layer's size", |p| {
+                p.pinned = p.tiles.first().map(|t| t.1.clone())
+            }),
+        ];
+        for (what, spoil) in refused {
+            let mut page = fine.clone();
+            spoil(&mut page);
+            assert!(read(page).is_err(), "{what}");
         }
     }
 
@@ -1040,9 +929,7 @@ mod tests {
             "the highlight is drawn"
         );
         // The request carries the selection across the wire.
-        let mut out = Vec::new();
-        write_request(&mut out, &selected).unwrap();
-        assert_eq!(read_request(&mut Cursor::new(&out[8..])).unwrap(), selected);
+        assert_eq!(sent(&selected), selected);
         // Over no text there is none.
         selected.paint.selection = Some(Selection::new([500, 150, 600, 180], Unit::Char));
         assert_eq!(render(&selected).unwrap().text, None);
@@ -1113,9 +1000,8 @@ mod tests {
         .unwrap();
         assert!(plain.pinned.is_none());
         // The layer crosses the wire.
-        let mut out = Vec::new();
         let r = request(FIXED_PAGE, 600, 800, 1.0, &[ORIGIN]);
-        write_response(&mut out, &render(&r)).unwrap();
+        let out = answer_bytes(render(&r));
         let read = read_response(&mut Cursor::new(&out), &r).unwrap().unwrap();
         assert_eq!(read.pinned.unwrap().buffer().dimensions(), (600, 800));
         assert!(read.links[0].pinned);

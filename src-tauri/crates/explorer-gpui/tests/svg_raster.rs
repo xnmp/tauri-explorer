@@ -145,6 +145,19 @@ fn a_hung_child_is_killed_at_its_deadline_and_retried_when_shown_again() {
     assert!(again.expect("answered").is_ok(), "drawn the second time");
 }
 
+/// A started child never outlives its handle, whatever way its owner ends:
+/// dropped, it is killed and reaped.
+#[test]
+fn a_dropped_child_is_killed_and_reaped() {
+    let scratch = tempfile::tempdir().unwrap();
+    // It waits for a request that never comes.
+    let mut child = helper(scratch.path()).spawn().unwrap();
+    let pid = child.child.id();
+    assert!(child.child.try_wait().unwrap().is_none(), "running");
+    drop(child);
+    assert!(gone(pid));
+}
+
 /// A child drawing a picture nobody shows any more is killed, the newest
 /// job runs next, and a job passed over before its turn never starts.
 #[test]

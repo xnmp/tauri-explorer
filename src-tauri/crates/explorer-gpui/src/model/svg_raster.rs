@@ -8,15 +8,14 @@
 //! CPU time, no core dump. The parent (`model::svg_worker`) kills it at
 //! its deadline or when no preview wants it any more.
 //!
-//! The protocol is one request on stdin ([`write_request`]: the source)
-//! and one response on stdout ([`read_response`]: the BGRA frame the child
-//! planned, `image_budget::svg_plan`, or a refusal). Every other kind of
-//! untrusted document goes through the same child under its own request
-//! tag: a PDF's page sizes and pages (`model::pdf_raster`), a Markdown
-//! file's math (`model::math_raster`), an HTML file's page
-//! (`model::html_raster`); the child reads the tag first and
-//! answers in that kind's protocol ([`child`]). The parent accepts no
-//! frame past the decode budget, whatever the child says. The child
+//! The protocol (`model::raster_ipc`) is one request on stdin ([`Ask`] and
+//! the document's bytes) and one answer on stdout. Every kind of untrusted
+//! document goes through the same child: an SVG, answered with the BGRA
+//! frame the child planned (`image_budget::svg_plan`) or a refusal; a PDF's
+//! page sizes and pages (`model::pdf_raster`); a Markdown file's math
+//! (`model::math_raster`); an HTML file's page (`model::html_raster`). The
+//! parent accepts no frame past the decode budget, whatever the child says.
+//! The child
 //! inherits no environment but what its loader and fonts need, reads no
 //! file beside the SVG (`picture::svg_options`), and has no network code
 //! path; a panic in it writes no crash report (its hook is silent).
@@ -27,18 +26,18 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
+use serde::{Deserialize, Serialize};
+
 use crate::domain::image_budget::{SVG_MAX_SIDE, SVG_MAX_SOURCE_BYTES};
+use crate::model::raster_ipc::{self, Malformed};
 use crate::model::{html_raster, math_raster, pdf_raster, picture};
 
 /// The argument that starts this binary as the rasteriser.
-pub const MARKER: &str = "--te-svg-raster-v2";
+pub const MARKER: &str = "--te-svg-raster-v3";
 
 /// Any rasteriser marker, this version's or another's: a binary never
 /// starts its GUI for one (an older shell may start a newer binary).
 const MARKER_FAMILY: &str = "--te-svg-raster";
-
-const REQUEST: &[u8; 8] = b"TESVG2\0\0";
-const RESPONSE: &[u8; 8] = b"TESVGR2\0";
 
 /// The parent's process id, which the child checks is still its parent.
 pub const PARENT_ENV: &str = "TE_SVG_RASTER_PARENT";
@@ -73,193 +72,62 @@ const KEPT_ENV: &[&str] = &[
 #[cfg(any(test, feature = "test-support"))]
 pub const FAULTS_ENV: &str = "TE_SVG_RASTER_TEST_FAULTS";
 
-/// The response does not follow the protocol (garbage, a short frame, a
-/// frame past the budget).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Malformed;
-
-fn malformed<E>(_: E) -> Malformed {
-    Malformed
-}
-
 // ── The protocol ──────────────────────────────────────────────────────────
 
-/// What the child is asked to draw: SVG source, at most `max_side`
-/// pixels a side.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Request {
-    pub max_side: u32,
-    pub source: Vec<u8>,
+/// What the child is asked to do with the document that follows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Ask {
+    /// Draw an SVG at most `max_side` pixels a side.
+    Svg { max_side: u32 },
+    /// Read a PDF's page sizes.
+    PdfInfo,
+    /// Draw a page of a PDF.
+    PdfPage(pdf_raster::PageRequest),
+    /// Typeset formulas (no document follows).
+    Math(math_raster::Request),
+    /// Lay out an HTML file and draw tiles of its page.
+    Html(html_raster::Request),
 }
 
-pub fn write_request(out: &mut impl Write, max_side: u32, source: &[u8]) -> io::Result<()> {
-    out.write_all(REQUEST)?;
-    out.write_all(&max_side.to_le_bytes())?;
-    out.write_all(&(source.len() as u64).to_le_bytes())?;
-    out.write_all(source)?;
-    out.flush()
-}
-
-/// The request on `input`, refused past [`SVG_MAX_SOURCE_BYTES`] or with a
-/// side outside 1 to [`SVG_MAX_SIDE`].
-pub fn read_request(input: &mut impl Read) -> Result<Request, Malformed> {
-    if &wire::tag(input)? != REQUEST {
-        return Err(Malformed);
-    }
-    read_svg_body(input)
-}
-
-/// An SVG request after its tag.
-fn read_svg_body(input: &mut impl Read) -> Result<Request, Malformed> {
-    let max_side = wire::u32(input)?;
-    if max_side == 0 || max_side > SVG_MAX_SIDE as u32 {
-        return Err(Malformed);
-    }
-    let source = wire::bytes(input, SVG_MAX_SOURCE_BYTES)?;
-    Ok(Request { max_side, source })
-}
-
-/// The pieces every kind's protocol is made of: little-endian numbers,
-/// length-prefixed bytes refused past a cap, and BGRA frames.
-pub mod wire {
-    use super::{malformed, Malformed};
-    use crate::domain::image_budget::RGBA;
-    use explorer_platform::thumbnails::MAX_IMAGE_ALLOC_BYTES;
-    use std::io::{self, Read, Write};
-
-    pub fn tag(input: &mut impl Read) -> Result<[u8; 8], Malformed> {
-        let mut tag = [0u8; 8];
-        input.read_exact(&mut tag).map_err(malformed)?;
-        Ok(tag)
-    }
-
-    pub fn u8(input: &mut impl Read) -> Result<u8, Malformed> {
-        let mut b = [0u8; 1];
-        input.read_exact(&mut b).map_err(malformed)?;
-        Ok(b[0])
-    }
-
-    pub fn u32(input: &mut impl Read) -> Result<u32, Malformed> {
-        let mut b = [0u8; 4];
-        input.read_exact(&mut b).map_err(malformed)?;
-        Ok(u32::from_le_bytes(b))
-    }
-
-    /// A finite `f32`.
-    pub fn f32(input: &mut impl Read) -> Result<f32, Malformed> {
-        let v = f32::from_bits(u32(input)?);
-        if v.is_finite() {
-            Ok(v)
-        } else {
-            Err(Malformed)
-        }
-    }
-
-    pub fn u64(input: &mut impl Read) -> Result<u64, Malformed> {
-        let mut b = [0u8; 8];
-        input.read_exact(&mut b).map_err(malformed)?;
-        Ok(u64::from_le_bytes(b))
-    }
-
-    /// Length-prefixed bytes, refused past `cap` before any is read.
-    pub fn bytes(input: &mut impl Read, cap: u64) -> Result<Vec<u8>, Malformed> {
-        let len = u64(input)?;
-        if len > cap {
-            return Err(Malformed);
-        }
-        let mut out = vec![0; len as usize];
-        input.read_exact(&mut out).map_err(malformed)?;
-        Ok(out)
-    }
-
-    /// Length-prefixed UTF-8, refused past `cap` bytes.
-    pub fn text(input: &mut impl Read, cap: u64) -> Result<String, Malformed> {
-        String::from_utf8(bytes(input, cap)?).map_err(malformed)
-    }
-
-    pub fn put_bytes(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
-        out.write_all(&(bytes.len() as u64).to_le_bytes())?;
-        out.write_all(bytes)
-    }
-
-    /// `text` cut to at most `cap` bytes on a character boundary.
-    pub fn put_text(out: &mut impl Write, text: &str, cap: usize) -> io::Result<()> {
-        let mut end = text.len().min(cap);
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        put_bytes(out, &text.as_bytes()[..end])
-    }
-
-    /// A frame's size and BGRA pixels.
-    pub fn put_frame(out: &mut impl Write, frame: &image::Frame) -> io::Result<()> {
-        let (w, h) = frame.buffer().dimensions();
-        out.write_all(&w.to_le_bytes())?;
-        out.write_all(&h.to_le_bytes())?;
-        out.write_all(frame.buffer().as_raw())
-    }
-
-    /// A frame of at most `side` pixels a side and within the decode
-    /// budget, refused before its pixels are read otherwise.
-    pub fn frame(input: &mut impl Read, side: u32) -> Result<image::Frame, Malformed> {
-        let (w, h) = (u32(input)?, u32(input)?);
-        let bytes = w as u64 * h as u64 * RGBA;
-        if w == 0 || h == 0 || w > side || h > side || bytes > MAX_IMAGE_ALLOC_BYTES {
-            return Err(Malformed);
-        }
-        let mut data = vec![0; bytes as usize];
-        input.read_exact(&mut data).map_err(malformed)?;
-        let buffer = image::RgbaImage::from_raw(w, h, data).ok_or(Malformed)?;
-        Ok(image::Frame::new(buffer))
-    }
-
-    /// Nothing follows the answer.
-    pub fn end(input: &mut impl Read) -> Result<(), Malformed> {
-        let mut rest = [0u8; 1];
-        match input.read(&mut rest) {
-            Ok(0) => Ok(()),
-            _ => Err(Malformed),
-        }
+impl Ask {
+    /// The longest document it may come with; `None` when it asks for
+    /// something outside its kind's bounds.
+    fn document_cap(&self) -> Option<u64> {
+        let (in_bounds, cap) = match self {
+            Ask::Svg { max_side } => (
+                (1..=SVG_MAX_SIDE as u32).contains(max_side),
+                SVG_MAX_SOURCE_BYTES,
+            ),
+            Ask::PdfInfo => (true, pdf_raster::MAX_PDF_BYTES),
+            Ask::PdfPage(request) => (request.in_bounds(), pdf_raster::MAX_PDF_BYTES),
+            Ask::Math(request) => (request.in_bounds(), 0),
+            Ask::Html(request) => (request.in_bounds(), html_raster::MAX_SOURCE_BYTES),
+        };
+        in_bounds.then_some(cap)
     }
 }
 
-/// Writes `frame` (BGRA), or a refusal when `None`.
-pub fn write_response(out: &mut impl Write, frame: Option<&image::Frame>) -> io::Result<()> {
-    out.write_all(RESPONSE)?;
-    match frame {
-        Some(frame) => {
-            out.write_all(&[0])?;
-            wire::put_frame(out, frame)?;
-        }
-        None => out.write_all(&[1, 0, 0, 0, 0, 0, 0, 0, 0])?,
-    }
-    out.flush()
+/// The request on `input`, refused outside its kind's bounds before its
+/// document is read, and with a document past its cap.
+pub fn read_ask(input: &mut dyn Read) -> Result<(Ask, Vec<u8>), Malformed> {
+    let ask: Ask = raster_ipc::read_head(input)?;
+    let cap = ask.document_cap().ok_or(Malformed)?;
+    Ok((ask, raster_ipc::read_sized(input, cap)?))
 }
 
-/// The frame a response to a request for at most `max_side` a side carries
-/// (`None`: refused). Refused as malformed: any other header, a side past
-/// `max_side` or a frame past the decode budget, a short frame, or bytes
-/// after it.
+/// Asks for the SVG `source` drawn at most `max_side` a side.
+pub fn write_request(out: &mut dyn Write, max_side: u32, source: &[u8]) -> io::Result<()> {
+    raster_ipc::write_request(out, &Ask::Svg { max_side }, source)
+}
+
+/// The frame an SVG asked for at most `max_side` a side came back as
+/// (`None`: refused).
 pub fn read_response(
-    input: &mut impl Read,
+    input: &mut dyn Read,
     max_side: u32,
 ) -> Result<Option<image::Frame>, Malformed> {
-    if &wire::tag(input)? != RESPONSE {
-        return Err(Malformed);
-    }
-    let frame = match wire::u8(input)? {
-        0 => Some(wire::frame(input, max_side.min(SVG_MAX_SIDE as u32))?),
-        1 => {
-            let (w, h) = (wire::u32(input)?, wire::u32(input)?);
-            if (w, h) != (0, 0) {
-                return Err(Malformed);
-            }
-            None
-        }
-        _ => return Err(Malformed),
-    };
-    wire::end(input)?;
-    Ok(frame)
+    let answer = raster_ipc::read_answer(input, max_side, |(): &(), frames| frames.len() == 1)?;
+    Ok(answer.ok().and_then(|((), mut frames)| frames.pop()))
 }
 
 // ── The parent's side ─────────────────────────────────────────────────────
@@ -341,10 +209,18 @@ impl Helper {
 }
 
 /// A started rasteriser and what confines it: on Windows its Job object,
-/// which kills it when dropped (with the shell, too).
+/// which kills it when dropped (with the shell, too). Dropping it kills the
+/// child, if it still runs, and reaps it.
 pub struct Confined {
     pub child: Child,
     _job: limits::Job,
+}
+
+impl Drop for Confined {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 /// Whether `status` is a child's death at a resource limit (memory, CPU
@@ -400,54 +276,38 @@ fn child() -> i32 {
     if limits::apply().is_err() {
         return 71;
     }
-    let mut input = io::stdin().lock();
-    let mut out = io::stdout().lock();
-    let answered = match wire::tag(&mut input) {
-        Ok(tag) if &tag == REQUEST => {
-            let Ok(request) = read_svg_body(&mut input) else {
-                return 65;
-            };
-            #[cfg(any(test, feature = "test-support"))]
-            fault(&request.source);
-            let frame = picture::render_svg_within(&request.source, request.max_side as f32).ok();
-            write_response(&mut out, frame.as_ref())
+    let Ok((ask, document)) = read_ask(&mut io::stdin().lock()) else {
+        return 65;
+    };
+    #[cfg(any(test, feature = "test-support"))]
+    match &ask {
+        Ask::Math(request) => fault(request.faults().as_bytes()),
+        _ => fault(&document),
+    }
+    let out = &mut io::stdout().lock();
+    let answered = match ask {
+        Ask::Svg { max_side } => {
+            let frame = picture::render_svg_within(&document, max_side as f32);
+            let answer = frame.map(|frame| ((), vec![frame]));
+            raster_ipc::write_answer(out, answer.map_err(|_| String::new()))
         }
-        Ok(tag) if &tag == pdf_raster::INFO_REQUEST => {
-            let Ok(bytes) = pdf_raster::read_info_request(&mut input) else {
-                return 65;
-            };
-            #[cfg(any(test, feature = "test-support"))]
-            fault(&bytes);
-            pdf_raster::write_info(&mut out, &pdf_raster::info(&bytes))
+        Ask::PdfInfo => {
+            let info = pdf_raster::info(&document);
+            raster_ipc::write_answer(out, info.map(|info| (info, Vec::new())))
         }
-        Ok(tag) if &tag == pdf_raster::PAGE_REQUEST => {
-            let Ok(request) = pdf_raster::read_page_request(&mut input) else {
-                return 65;
-            };
+        Ask::PdfPage(request) => {
+            let page = pdf_raster::page(&request, &document);
             #[cfg(any(test, feature = "test-support"))]
-            fault(&request.bytes);
-            let page = pdf_raster::page(&request);
-            #[cfg(any(test, feature = "test-support"))]
-            let page = page_fault(&request.bytes, page);
-            pdf_raster::write_page(&mut out, &page)
+            let page = page_fault(&document, page);
+            raster_ipc::write_answer(out, pdf_raster::page_answer(page))
         }
-        Ok(tag) if &tag == math_raster::REQUEST => {
-            let Ok(request) = math_raster::read_request(&mut input) else {
-                return 65;
-            };
-            #[cfg(any(test, feature = "test-support"))]
-            fault(request.faults().as_bytes());
-            math_raster::write_response(&mut out, &math_raster::render(&request))
+        Ask::Math(request) => {
+            raster_ipc::write_answer(out, math_raster::answer(math_raster::render(&request)))
         }
-        Ok(tag) if &tag == html_raster::REQUEST => {
-            let Ok(request) = html_raster::read_request(&mut input) else {
-                return 65;
-            };
-            #[cfg(any(test, feature = "test-support"))]
-            fault(request.faults());
-            html_raster::write_response(&mut out, &html_raster::render(&request))
+        Ask::Html(request) => {
+            let page = html_raster::render(&request.with_source(&document));
+            raster_ipc::write_answer(out, html_raster::answer(page))
         }
-        _ => return 65,
     };
     match answered {
         Ok(()) => 0,
@@ -512,9 +372,10 @@ fn fault(source: &[u8]) {
         let _ = out.write_all(&[0xAB; 64]);
         std::process::exit(0);
     } else if after("short").is_some() {
-        let _ = out.write_all(RESPONSE);
-        let _ = out.write_all(&[0, 64, 0, 0, 0, 64, 0, 0, 0]);
-        let _ = out.write_all(&[0; 100]);
+        let frame = image::Frame::new(image::RgbaImage::new(64, 64));
+        let mut answer = Vec::new();
+        let _ = raster_ipc::write_answer(&mut answer, Ok(((), vec![frame])));
+        let _ = out.write_all(&answer[..answer.len() - 100]);
         std::process::exit(0);
     } else if after("env").is_some() {
         // Answers garbage when it inherited anything it should not have.
@@ -692,102 +553,89 @@ mod tests {
         ))
     }
 
-    fn respond(frame: Option<&image::Frame>) -> Vec<u8> {
+    fn respond(frame: Option<image::Frame>) -> Vec<u8> {
         let mut out = Vec::new();
-        write_response(&mut out, frame).unwrap();
+        let answer = frame.map(|frame| ((), vec![frame])).ok_or_else(String::new);
+        raster_ipc::write_answer(&mut out, answer).unwrap();
         out
     }
 
     #[test]
     fn a_request_carries_its_side_and_its_source_within_the_caps() {
+        let read = |bytes: &[u8]| read_ask(&mut Cursor::new(bytes));
         let mut out = Vec::new();
         write_request(&mut out, 2048, b"<svg/>").unwrap();
         assert_eq!(
-            read_request(&mut Cursor::new(&out)).unwrap(),
-            Request {
-                max_side: 2048,
-                source: b"<svg/>".to_vec()
-            }
+            read(&out).unwrap(),
+            (Ask::Svg { max_side: 2048 }, b"<svg/>".to_vec())
         );
-        assert_eq!(
-            read_request(&mut Cursor::new(&out[..24])),
-            Err(Malformed),
-            "short"
-        );
-        let head = |side: u32, len: u64| {
-            let mut r = REQUEST.to_vec();
-            r.extend(side.to_le_bytes());
-            r.extend(len.to_le_bytes());
-            r
-        };
-        let huge = head(1024, SVG_MAX_SOURCE_BYTES + 1);
-        assert_eq!(
-            read_request(&mut Cursor::new(&huge)),
-            Err(Malformed),
-            "past the cap"
-        );
+        assert_eq!(read(&out[..out.len() - 1]), Err(Malformed), "short");
         for side in [0, SVG_MAX_SIDE as u32 + 1] {
-            let mut r = head(side, 6);
-            r.extend(b"<svg/>");
-            assert_eq!(read_request(&mut Cursor::new(&r)), Err(Malformed), "{side}");
+            let mut out = Vec::new();
+            write_request(&mut out, side, b"<svg/>").unwrap();
+            assert_eq!(read(&out), Err(Malformed), "{side}");
         }
-        let mut v1 = b"TESVG1\0\0".to_vec();
-        v1.extend(6u64.to_le_bytes());
-        v1.extend(b"<svg/>");
-        assert_eq!(
-            read_request(&mut Cursor::new(&v1)),
-            Err(Malformed),
-            "another version"
-        );
-        assert_eq!(
-            read_request(&mut Cursor::new(b"GET / HTTP/1.1\r\n\r\n\r\n")),
-            Err(Malformed)
-        );
+        assert_eq!(read(b"GET / HTTP/1.1\r\n\r\n\r\n"), Err(Malformed));
+    }
+
+    /// Each kind's document is refused past its cap by its length alone.
+    #[test]
+    fn a_document_past_its_kinds_cap_is_refused() {
+        let paint = crate::domain::html_tiles::paint(800.0, 600.0, 1.0, 1.0);
+        let html = html_raster::Request {
+            source: "".into(),
+            paint,
+            tiles: Vec::new(),
+        };
+        let page = pdf_raster::PageRequest {
+            index: 0,
+            scale: 1.0,
+            max_side: 1024,
+        };
+        let math = math_raster::Request {
+            px_per_em: 16.0,
+            color: [0; 4],
+            formulas: Vec::new(),
+        };
+        for (ask, cap) in [
+            (Ask::Svg { max_side: 1024 }, SVG_MAX_SOURCE_BYTES),
+            (Ask::PdfInfo, pdf_raster::MAX_PDF_BYTES),
+            (Ask::PdfPage(page), pdf_raster::MAX_PDF_BYTES),
+            (Ask::Math(math), 0),
+            (Ask::Html(html), html_raster::MAX_SOURCE_BYTES),
+        ] {
+            let mut out = Vec::new();
+            raster_ipc::write_request(&mut out, &ask, &[]).unwrap();
+            assert!(read_ask(&mut Cursor::new(&out)).is_ok(), "{ask:?}");
+            let at = out.len() - 8;
+            out[at..].copy_from_slice(&(cap + 1).to_le_bytes());
+            let mut input = Cursor::new(out).chain(io::repeat(0));
+            assert_eq!(read_ask(&mut input), Err(Malformed), "{ask:?}");
+        }
     }
 
     #[test]
     fn a_response_is_its_frame_or_a_refusal_and_nothing_else() {
         let side = SVG_MAX_SIDE as u32;
-        let drawn = respond(Some(&frame(3, 2)));
-        let read = read_response(&mut Cursor::new(&drawn), side)
-            .unwrap()
-            .unwrap();
-        assert_eq!(read.buffer().dimensions(), (3, 2));
-        assert_eq!(&read.buffer().as_raw()[..4], &[1, 2, 3, 4]);
-        assert!(read_response(&mut Cursor::new(respond(None)), side)
-            .unwrap()
-            .is_none());
+        let read = |bytes: &[u8], side| read_response(&mut Cursor::new(bytes), side);
+        let drawn = respond(Some(frame(3, 2)));
+        let back = read(&drawn, side).unwrap().unwrap();
+        assert_eq!(back.buffer().dimensions(), (3, 2));
+        assert_eq!(&back.buffer().as_raw()[..4], &[1, 2, 3, 4]);
+        assert!(read(&respond(None), side).unwrap().is_none());
+        assert!(read(&drawn, 2).is_err(), "wider than it was asked for");
         assert!(
-            read_response(&mut Cursor::new(&drawn), 2).is_err(),
-            "wider than it was asked for"
-        );
-
-        let short = &drawn[..drawn.len() - 1];
-        assert!(
-            read_response(&mut Cursor::new(short), side).is_err(),
+            read(&drawn[..drawn.len() - 1], side).is_err(),
             "a short frame"
         );
         let mut long = drawn.clone();
         long.push(0);
-        assert!(
-            read_response(&mut Cursor::new(&long), side).is_err(),
-            "bytes after it"
-        );
-        assert!(
-            read_response(&mut Cursor::new([0xAB; 64]), side).is_err(),
-            "garbage"
-        );
-        // A frame past the budget is refused before it is read.
-        let mut big = RESPONSE.to_vec();
-        big.push(0);
-        big.extend(8192u32.to_le_bytes());
-        big.extend(8193u32.to_le_bytes());
-        assert!(read_response(&mut Cursor::new(&big), side).is_err());
-        let mut odd = RESPONSE.to_vec();
-        odd.extend([1, 5, 0, 0, 0, 5, 0, 0, 0]);
-        assert!(
-            read_response(&mut Cursor::new(&odd), side).is_err(),
-            "a sized refusal"
-        );
+        assert!(read(&long, side).is_err(), "bytes after it");
+        assert!(read(&[0xAB; 64], side).is_err(), "garbage");
+        for frames in [vec![], vec![frame(1, 1), frame(1, 1)]] {
+            let mut out = Vec::new();
+            raster_ipc::write_answer(&mut out, Ok(((), frames))).unwrap();
+            assert!(read(&out, side).is_err(), "one frame, no other count");
+        }
     }
 }

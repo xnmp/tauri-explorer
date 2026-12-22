@@ -6,9 +6,9 @@
 //! (PDF pages, math), so a slow PDF page never holds up an SVG in any
 //! window. A slow document never holds up the executor that decodes every
 //! other picture, and can always be stopped: its child is killed.
-//! Each kind of document is an [`Exchange`]: what it writes to the child
-//! and how it reads the answer, under the kind's own protocol tag; the
-//! queue, the deadline, the kills and the size ladder are shared.
+//! Each kind of document is an [`Exchange`]: what it asks of the child and
+//! how it reads the answer; the queue, the deadline, the kills and the size
+//! ladder are shared.
 //!
 //! A job for a picture its preview moved away from, and that no other
 //! preview shows, is dropped before it starts, or its child killed if it
@@ -23,7 +23,8 @@
 use std::any::Any;
 use std::collections::HashMap;
 use std::future::Future;
-use std::io::{self, BufReader, Read, Write};
+use std::io::{BufReader, Read};
+use std::process::ExitStatus;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -32,7 +33,8 @@ use futures::channel::oneshot;
 
 use crate::domain::image_budget::SVG_MAX_SIDE;
 use crate::model::picture::NoPicture;
-use crate::model::svg_raster::{self, Helper, Malformed};
+use crate::model::raster_ipc::{self, Malformed};
+use crate::model::svg_raster::{self, Ask, Confined, Helper};
 use crate::model::LockExt;
 
 type Answer = Box<dyn Any + Send>;
@@ -56,9 +58,9 @@ impl Lane {
     }
 }
 
-/// One kind of document the helper draws: the request it writes for a try
-/// at `side` pixels a side, and how it reads the answer. `Ok(None)` is the
-/// child's refusal; a malformed answer fails the job.
+/// One kind of document the helper draws: what it asks for in a try at
+/// `side` pixels a side, with the document, and how it reads the answer.
+/// `Ok(None)` is the child's refusal; a malformed answer fails the job.
 pub trait Exchange: Send + Sync + 'static {
     type Answer: Send + 'static;
 
@@ -71,32 +73,25 @@ pub trait Exchange: Send + Sync + 'static {
     /// limit is tried again at the next. One entry: no second try.
     fn sides(&self) -> &[u32];
 
-    fn write(&self, out: &mut dyn Write, side: u32) -> io::Result<()>;
+    fn ask(&self, side: u32) -> (Ask, &[u8]);
 
     fn read(&self, input: &mut dyn Read, side: u32) -> Result<Option<Self::Answer>, Malformed>;
 }
 
 /// An [`Exchange`] with its answer's type erased, for the shared queue.
 trait Erased: Send + Sync {
-    #[cfg(any(test, feature = "test-support"))]
-    fn lane(&self) -> Lane;
     fn sides(&self) -> &[u32];
-    fn write(&self, out: &mut dyn Write, side: u32) -> io::Result<()>;
+    fn ask(&self, side: u32) -> (Ask, &[u8]);
     fn read(&self, input: &mut dyn Read, side: u32) -> Result<Option<Answer>, Malformed>;
 }
 
 impl<E: Exchange> Erased for E {
-    #[cfg(any(test, feature = "test-support"))]
-    fn lane(&self) -> Lane {
-        Exchange::lane(self)
-    }
-
     fn sides(&self) -> &[u32] {
         Exchange::sides(self)
     }
 
-    fn write(&self, out: &mut dyn Write, side: u32) -> io::Result<()> {
-        Exchange::write(self, out, side)
+    fn ask(&self, side: u32) -> (Ask, &[u8]) {
+        Exchange::ask(self, side)
     }
 
     fn read(&self, input: &mut dyn Read, side: u32) -> Result<Option<Answer>, Malformed> {
@@ -114,12 +109,12 @@ impl Exchange for Svg {
         &SIDES
     }
 
-    fn write(&self, mut out: &mut dyn Write, side: u32) -> io::Result<()> {
-        svg_raster::write_request(&mut out, side, &self.0)
+    fn ask(&self, max_side: u32) -> (Ask, &[u8]) {
+        (Ask::Svg { max_side }, &self.0)
     }
 
-    fn read(&self, mut input: &mut dyn Read, side: u32) -> Result<Option<image::Frame>, Malformed> {
-        svg_raster::read_response(&mut input, side)
+    fn read(&self, input: &mut dyn Read, side: u32) -> Result<Option<image::Frame>, Malformed> {
+        svg_raster::read_response(input, side)
     }
 }
 
@@ -415,7 +410,8 @@ fn drive(shared: &Shared, lane: Lane) {
             exchange,
             reply,
         } = job;
-        let (outcome, frame) = draw(shared, path.as_deref(), exchange, &reply);
+        let answer = draw(shared, lane, path.as_deref(), exchange, &reply);
+        let outcome = answer.as_ref().err().copied().unwrap_or(Outcome::Drawn);
         let mut state = shared.state.lock_or_recover();
         #[cfg(any(test, feature = "test-support"))]
         {
@@ -423,7 +419,7 @@ fn drive(shared: &Shared, lane: Lane) {
         }
         state.settle(path, outcome);
         drop(state);
-        let _ = reply.send(frame.map_err(|_| outcome));
+        let _ = reply.send(answer);
     }
 }
 
@@ -459,49 +455,49 @@ pub const SIDES: [u32; 4] = [SVG_MAX_SIDE as u32, 4096, 2048, 1024];
 /// once nobody wants `path` (or the waiter is gone).
 fn draw(
     shared: &Shared,
+    lane: Lane,
     path: Option<&str>,
     exchange: Arc<dyn Erased>,
     reply: &Reply,
-) -> (Outcome, Result<Answer, NoPicture>) {
+) -> Result<Answer, Outcome> {
     let started = Instant::now();
-    let sides = exchange.sides().to_vec();
-    for side in sides {
-        match attempt(shared, path, &exchange, side, reply, started) {
-            Attempt::Ended(outcome, frame) => return (outcome, frame),
-            Attempt::HitALimit => {}
+    let stopped = || {
+        if started.elapsed() >= shared.deadline {
+            return Some(Outcome::TimedOut);
         }
-    }
-    (Outcome::Failed, Err(NoPicture))
+        let unwanted = reply.is_canceled()
+            || path.is_some_and(|p| shared.state.lock_or_recover().superseded(p));
+        unwanted.then_some(Outcome::Superseded)
+    };
+    exchange
+        .sides()
+        .iter()
+        .find_map(|side| attempt(shared, lane, &exchange, *side, &stopped))
+        .unwrap_or(Err(Outcome::Failed))
 }
 
-enum Attempt {
-    Ended(Outcome, Result<Answer, NoPicture>),
-    /// The child died at a resource limit.
-    HitALimit,
-}
-
-/// One child running `exchange` at most `side` a side.
+/// One child running `exchange` at most `side` a side, until `stopped` says
+/// why it is killed. `None`: it died at a resource limit.
 fn attempt(
     shared: &Shared,
-    path: Option<&str>,
+    lane: Lane,
     exchange: &Arc<dyn Erased>,
     side: u32,
-    reply: &Reply,
-    started: Instant,
-) -> Attempt {
-    let not_started = Attempt::Ended(Outcome::NotStarted, Err(NoPicture));
-    // Held to the end: on Windows dropping it kills the child.
+    stopped: &impl Fn() -> Option<Outcome>,
+) -> Option<Result<Answer, Outcome>> {
+    // Dropped on every way out, which kills and reaps the child.
     let Some(mut confined) = shared.helper.as_ref().and_then(|h| h.spawn().ok()) else {
-        return not_started;
+        return Some(Err(Outcome::NotStarted));
     };
     let child = &mut confined.child;
     #[cfg(any(test, feature = "test-support"))]
     {
-        shared.state.lock_or_recover().lanes[exchange.lane().index()].child = Some(child.id());
+        shared.state.lock_or_recover().lanes[lane.index()].child = Some(child.id());
     }
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = lane;
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-        stop(child);
-        return not_started;
+        return Some(Err(Outcome::NotStarted));
     };
     // The exchange runs on its own thread, so the child can be killed
     // whatever it blocks on; killing it closes its pipes and ends the
@@ -511,13 +507,13 @@ fn attempt(
     let io = std::thread::Builder::new()
         .name("svg-raster-io".into())
         .spawn(move || {
-            let _ = request.write(&mut stdin, side);
+            let (ask, document) = request.ask(side);
+            let _ = raster_ipc::write_request(&mut stdin, &ask, document);
             drop(stdin);
             let _ = tx.send(request.read(&mut BufReader::new(stdout), side));
         });
     let Ok(io) = io else {
-        stop(child);
-        return not_started;
+        return Some(Err(Outcome::NotStarted));
     };
     let answer = loop {
         match rx.recv_timeout(TICK) {
@@ -525,56 +521,32 @@ fn attempt(
             Err(RecvTimeoutError::Disconnected) => break Ok(Err(Malformed)),
             Err(RecvTimeoutError::Timeout) => {}
         }
-        if started.elapsed() >= shared.deadline {
-            break Err(Outcome::TimedOut);
-        }
-        let unwanted = reply.is_canceled()
-            || path.is_some_and(|p| shared.state.lock_or_recover().superseded(p));
-        if unwanted {
-            break Err(Outcome::Superseded);
+        if let Some(outcome) = stopped() {
+            break Err(outcome);
         }
     };
     let result = match answer {
-        Ok(answer) => match (answer, exit_within(child, EXIT_GRACE)) {
-            (Ok(Some(answer)), Some(status)) if status.success() => {
-                Attempt::Ended(Outcome::Drawn, Ok(answer))
-            }
+        Ok(answer) => match (answer, exit_within(&mut confined, EXIT_GRACE)) {
+            (Ok(Some(answer)), Some(status)) if status.success() => Some(Ok(answer)),
             // It died before it answered, at a memory or CPU limit.
-            (Err(Malformed), Some(status)) if svg_raster::hit_a_limit(&status) => {
-                Attempt::HitALimit
-            }
-            _ => Attempt::Ended(Outcome::Failed, Err(NoPicture)),
+            (Err(Malformed), Some(status)) if svg_raster::hit_a_limit(&status) => None,
+            _ => Some(Err(Outcome::Failed)),
         },
-        Err(stopped) => {
-            stop(child);
-            Attempt::Ended(stopped, Err(NoPicture))
-        }
+        Err(outcome) => Some(Err(outcome)),
     };
+    drop(confined);
     let _ = io.join();
     result
 }
 
-/// Kills `child` and reaps it.
-fn stop(child: &mut std::process::Child) {
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-/// How `child` exited, if it did within `grace`; `None` (and killed) if
-/// it had not by then.
-fn exit_within(
-    child: &mut std::process::Child,
-    grace: Duration,
-) -> Option<std::process::ExitStatus> {
+/// How the child exited, if it did within `grace`.
+fn exit_within(confined: &mut Confined, grace: Duration) -> Option<ExitStatus> {
     let until = Instant::now() + grace;
     loop {
-        match child.try_wait() {
+        match confined.child.try_wait() {
             Ok(Some(status)) => return Some(status),
             Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(5)),
-            _ => {
-                stop(child);
-                return None;
-            }
+            _ => return None,
         }
     }
 }

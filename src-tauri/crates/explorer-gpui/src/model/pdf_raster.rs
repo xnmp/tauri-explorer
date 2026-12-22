@@ -2,8 +2,8 @@
 //! them with PDF.js in a worker). A PDF is untrusted input whose parse and
 //! rasterisation have no complete in-process bound, so the shell never
 //! opens one itself: the helper child (`model::svg_raster`, under its hard
-//! limits) reads the bytes with hayro, a pure-Rust renderer, and answers in
-//! this module's protocol. Two requests, each with the document's bytes
+//! limits) reads the bytes with hayro, a pure-Rust renderer, and answers
+//! over `model::raster_ipc`. Two requests, each with the document's bytes
 //! (the platform's bounded read, at most [`MAX_PDF_BYTES`]):
 //!
 //! - [`InfoJob`]: the page count and each page's size in PDF units (one
@@ -16,16 +16,14 @@
 //! Pages are drawn one at a time, lazily: the viewer asks for the page it
 //! shows, never the whole document.
 
-use std::io::{self, Read, Write};
+use std::io::Read;
 use std::sync::Arc;
 
-use crate::model::svg_raster::{wire, Malformed};
-use crate::model::svg_worker::{Exchange, Lane};
+use serde::{Deserialize, Serialize};
 
-pub const INFO_REQUEST: &[u8; 8] = b"TEPDFI1\0";
-pub const PAGE_REQUEST: &[u8; 8] = b"TEPDFP1\0";
-const INFO_RESPONSE: &[u8; 8] = b"TEPDFIR1";
-const PAGE_RESPONSE: &[u8; 8] = b"TEPDFPR1";
+use crate::model::raster_ipc::{self, Answer, Malformed};
+use crate::model::svg_raster::Ask;
+use crate::model::svg_worker::{Exchange, Lane};
 
 /// The platform's PDF read bound (`files::pdf_preview`).
 pub const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
@@ -35,8 +33,6 @@ pub const MAX_PAGES: u32 = 100_000;
 pub const MAX_LINKS: usize = 512;
 /// The longest URL kept (longer ones are not links).
 pub const MAX_URL: usize = 2048;
-/// The longest error message.
-const MAX_MESSAGE: usize = 256;
 /// The most device pixels per PDF unit a page is drawn at.
 pub const MAX_SCALE: f32 = 16.0;
 
@@ -45,20 +41,20 @@ pub const MAX_SCALE: f32 = 16.0;
 pub const PAGE_SIDES: [u32; 3] = [4096, 2048, 1024];
 
 /// A page's size in PDF units, rotation applied.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PageSize {
     pub width: f32,
     pub height: f32,
 }
 
 /// What a document holds.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Info {
     pub pages: Vec<PageSize>,
 }
 
 /// Where a link goes.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum LinkTarget {
     /// A page of this document (0-based).
     Page(u32),
@@ -69,7 +65,7 @@ pub enum LinkTarget {
 }
 
 /// A link annotation: its box in PDF units from the page's top left.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Link {
     pub rect: [f32; 4],
     pub target: LinkTarget,
@@ -84,12 +80,18 @@ pub struct Page {
 
 /// A page request: which page, at what scale, at most how many pixels a
 /// side.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PageRequest {
     pub index: u32,
     pub scale: f32,
     pub max_side: u32,
-    pub bytes: Vec<u8>,
+}
+
+impl PageRequest {
+    /// Whether the child draws it.
+    pub fn in_bounds(&self) -> bool {
+        self.scale > 0.0 && self.scale <= MAX_SCALE && (1..=PAGE_SIDES[0]).contains(&self.max_side)
+    }
 }
 
 impl std::fmt::Debug for Page {
@@ -117,16 +119,12 @@ impl Exchange for InfoJob {
         &[1]
     }
 
-    fn write(&self, out: &mut dyn Write, _: u32) -> io::Result<()> {
-        let mut out = out;
-        out.write_all(INFO_REQUEST)?;
-        wire::put_bytes(&mut out, &self.0)?;
-        out.flush()
+    fn ask(&self, _: u32) -> (Ask, &[u8]) {
+        (Ask::PdfInfo, &self.0)
     }
 
     fn read(&self, input: &mut dyn Read, _: u32) -> Result<Option<Self::Answer>, Malformed> {
-        let mut input = input;
-        read_info(&mut input).map(Some)
+        read_info(input).map(Some)
     }
 }
 
@@ -148,166 +146,52 @@ impl Exchange for PageJob {
         &PAGE_SIDES
     }
 
-    fn write(&self, out: &mut dyn Write, side: u32) -> io::Result<()> {
-        let mut out = out;
-        out.write_all(PAGE_REQUEST)?;
-        out.write_all(&self.index.to_le_bytes())?;
-        out.write_all(&self.scale.to_bits().to_le_bytes())?;
-        out.write_all(&side.to_le_bytes())?;
-        wire::put_bytes(&mut out, &self.bytes)?;
-        out.flush()
+    fn ask(&self, max_side: u32) -> (Ask, &[u8]) {
+        let request = PageRequest {
+            index: self.index,
+            scale: self.scale,
+            max_side,
+        };
+        (Ask::PdfPage(request), &self.bytes)
     }
 
     fn read(&self, input: &mut dyn Read, side: u32) -> Result<Option<Self::Answer>, Malformed> {
-        let mut input = input;
-        read_page(&mut input, side).map(Some)
+        read_page(input, side).map(Some)
     }
 }
 
-// ── The protocol ──────────────────────────────────────────────────────────
-
-/// An info request after its tag: the bytes.
-pub fn read_info_request(input: &mut impl Read) -> Result<Vec<u8>, Malformed> {
-    wire::bytes(input, MAX_PDF_BYTES)
+/// An info answer: at least one page, each of a size the viewer can lay out
+/// (positive and finite).
+fn read_info(input: &mut dyn Read) -> Result<Result<Info, String>, Malformed> {
+    let side = |v: f32| v > 0.0 && v.is_finite();
+    let answer = raster_ipc::read_answer(input, 0, |info: &Info, _| {
+        (1..=MAX_PAGES as usize).contains(&info.pages.len())
+            && info.pages.iter().all(|p| side(p.width) && side(p.height))
+    })?;
+    Ok(answer.map(|(info, _)| info))
 }
 
-/// A page request after its tag.
-pub fn read_page_request(input: &mut impl Read) -> Result<PageRequest, Malformed> {
-    let index = wire::u32(input)?;
-    let scale = wire::f32(input)?;
-    let max_side = wire::u32(input)?;
-    if !(scale > 0.0 && scale <= MAX_SCALE) || max_side == 0 || max_side > PAGE_SIDES[0] {
-        return Err(Malformed);
-    }
-    let bytes = wire::bytes(input, MAX_PDF_BYTES)?;
-    Ok(PageRequest {
-        index,
-        scale,
-        max_side,
-        bytes,
-    })
-}
-
-fn put_error(out: &mut impl Write, message: &str) -> io::Result<()> {
-    out.write_all(&[1])?;
-    wire::put_text(out, message, MAX_MESSAGE)
-}
-
-pub fn write_info(out: &mut impl Write, info: &Result<Info, String>) -> io::Result<()> {
-    out.write_all(INFO_RESPONSE)?;
-    match info {
-        Ok(info) => {
-            out.write_all(&[0])?;
-            let count = info.pages.len().min(MAX_PAGES as usize);
-            out.write_all(&(count as u32).to_le_bytes())?;
-            for page in &info.pages[..count] {
-                out.write_all(&page.width.to_bits().to_le_bytes())?;
-                out.write_all(&page.height.to_bits().to_le_bytes())?;
-            }
-        }
-        Err(message) => put_error(out, message)?,
-    }
-    out.flush()
-}
-
-/// An error message, or the answer `ok` reads.
-fn status<T>(
-    input: &mut impl Read,
-    ok: impl FnOnce(&mut dyn Read) -> Result<T, Malformed>,
-) -> Result<Result<T, String>, Malformed> {
-    let answer = match wire::u8(input)? {
-        0 => Ok(ok(input)?),
-        1 => Err(wire::text(input, MAX_MESSAGE as u64)?),
-        _ => return Err(Malformed),
-    };
-    wire::end(input)?;
-    Ok(answer)
-}
-
-/// A page size the viewer can lay out: positive and finite.
-fn size(input: &mut dyn Read) -> Result<PageSize, Malformed> {
-    let mut input = input;
-    let (width, height) = (wire::f32(&mut input)?, wire::f32(&mut input)?);
-    if width > 0.0 && height > 0.0 {
-        Ok(PageSize { width, height })
-    } else {
-        Err(Malformed)
-    }
-}
-
-pub fn read_info(input: &mut impl Read) -> Result<Result<Info, String>, Malformed> {
-    if &wire::tag(input)? != INFO_RESPONSE {
-        return Err(Malformed);
-    }
-    status(input, |mut input| {
-        let count = wire::u32(&mut input)?;
-        if count == 0 || count > MAX_PAGES {
-            return Err(Malformed);
-        }
-        let pages = (0..count)
-            .map(|_| size(&mut input))
-            .collect::<Result<_, _>>()?;
-        Ok(Info { pages })
-    })
-}
-
-pub fn write_page(out: &mut impl Write, page: &Result<Page, String>) -> io::Result<()> {
-    out.write_all(PAGE_RESPONSE)?;
-    match page {
-        Ok(page) => {
-            out.write_all(&[0])?;
-            let links = &page.links[..page.links.len().min(MAX_LINKS)];
-            out.write_all(&(links.len() as u32).to_le_bytes())?;
-            for link in links {
-                for v in link.rect {
-                    out.write_all(&v.to_bits().to_le_bytes())?;
-                }
-                match &link.target {
-                    LinkTarget::Page(index) => {
-                        out.write_all(&[0])?;
-                        out.write_all(&index.to_le_bytes())?;
-                    }
-                    LinkTarget::Url(url) => {
-                        out.write_all(&[1])?;
-                        wire::put_text(out, url, MAX_URL)?;
-                    }
-                    LinkTarget::Unresolved => out.write_all(&[2])?,
-                }
-            }
-            wire::put_frame(out, &page.frame)?;
-        }
-        Err(message) => put_error(out, message)?,
-    }
-    out.flush()
+/// A drawn page as it is answered.
+pub fn page_answer(page: Result<Page, String>) -> Answer<Vec<Link>> {
+    page.map(|page| (page.links, vec![page.frame]))
 }
 
 /// A page answer to a request for at most `side` pixels a side.
-pub fn read_page(input: &mut impl Read, side: u32) -> Result<Result<Page, String>, Malformed> {
-    if &wire::tag(input)? != PAGE_RESPONSE {
-        return Err(Malformed);
+fn read_page(input: &mut dyn Read, side: u32) -> Result<Result<Page, String>, Malformed> {
+    let link = |link: &Link| {
+        link.rect.iter().all(|v| v.is_finite())
+            && !matches!(&link.target, LinkTarget::Url(url) if url.len() > MAX_URL)
+    };
+    let answer = raster_ipc::read_answer(input, side, |links: &Vec<Link>, frames| {
+        frames.len() == 1 && links.len() <= MAX_LINKS && links.iter().all(link)
+    })?;
+    match answer {
+        Ok((links, mut frames)) => {
+            let frame = frames.pop().ok_or(Malformed)?;
+            Ok(Ok(Page { frame, links }))
+        }
+        Err(message) => Ok(Err(message)),
     }
-    status(input, |mut input| {
-        let count = wire::u32(&mut input)? as usize;
-        if count > MAX_LINKS {
-            return Err(Malformed);
-        }
-        let mut links = Vec::with_capacity(count);
-        for _ in 0..count {
-            let mut rect = [0.0; 4];
-            for v in &mut rect {
-                *v = wire::f32(&mut input)?;
-            }
-            let target = match wire::u8(&mut input)? {
-                0 => LinkTarget::Page(wire::u32(&mut input)?),
-                1 => LinkTarget::Url(wire::text(&mut input, MAX_URL as u64)?),
-                2 => LinkTarget::Unresolved,
-                _ => return Err(Malformed),
-            };
-            links.push(Link { rect, target });
-        }
-        let frame = wire::frame(&mut input, side)?;
-        Ok(Page { frame, links })
-    })
 }
 
 /// `links` with every page target past a `pages`-page document made
@@ -368,12 +252,12 @@ pub fn page_pixels(size: PageSize, scale: f32, max_side: u32) -> (u32, u32, f32)
     (w, h, scale)
 }
 
-/// Draws page `request.index` (child only).
-pub fn page(request: &PageRequest) -> Result<Page, String> {
+/// Draws page `request.index` of the document `bytes` (child only).
+pub fn page(request: &PageRequest, bytes: &[u8]) -> Result<Page, String> {
     use hayro::hayro_interpret::InterpreterSettings;
     use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
-    let pdf = open(&request.bytes)?;
+    let pdf = open(bytes)?;
     let pages = pdf.pages();
     let page = pages
         .get(request.index as usize)
@@ -395,14 +279,10 @@ pub fn page(request: &PageRequest) -> Result<Page, String> {
         &settings,
     );
     let (pw, ph) = (pixmap.width() as u32, pixmap.height() as u32);
-    let mut data = pixmap.data_as_u8_slice().to_vec();
-    // Opaque (on white) RGBA to BGRA, as GPUI draws.
-    for px in data.as_chunks_mut::<4>().0 {
-        px.swap(0, 2);
-    }
-    let buffer = image::RgbaImage::from_raw(pw, ph, data).ok_or("The page could not be drawn.")?;
+    let pixels = pixmap.data_as_u8_slice().to_vec();
+    let frame = raster_ipc::bgra_frame(pw, ph, pixels).ok_or("The page could not be drawn.")?;
     Ok(Page {
-        frame: image::Frame::new(buffer),
+        frame,
         links: links(&pdf, page),
     })
 }
@@ -455,7 +335,8 @@ fn links(pdf: &hayro::hayro_syntax::Pdf, page: &hayro::hayro_syntax::page::Page<
                 Some(b"URI") => match action.get::<hayro::hayro_syntax::object::String<'_>>(b"URI")
                 {
                     Some(uri) if uri.len() <= MAX_URL => {
-                        LinkTarget::Url(std::string::String::from_utf8_lossy(&uri).into_owned())
+                        let url = std::string::String::from_utf8_lossy(&uri);
+                        LinkTarget::Url(raster_ipc::cut(&url, MAX_URL).into())
                     }
                     _ => continue,
                 },
@@ -579,13 +460,12 @@ mod tests {
     }
 
     fn draw(bytes: &[u8], index: u32, scale: f32) -> Page {
-        page(&PageRequest {
+        let request = PageRequest {
             index,
             scale,
             max_side: 4096,
-            bytes: bytes.to_vec(),
-        })
-        .unwrap()
+        };
+        page(&request, bytes).unwrap()
     }
 
     #[test]
@@ -632,13 +512,12 @@ mod tests {
             info(b"broken document"),
             Err("Invalid PDF structure.".into())
         );
-        let missing = page(&PageRequest {
+        let missing = PageRequest {
             index: 3,
             scale: 1.0,
             max_side: 1024,
-            bytes: LANDMARKS.to_vec(),
-        });
-        assert!(missing.is_err());
+        };
+        assert!(page(&missing, LANDMARKS).is_err());
     }
 
     #[test]
@@ -651,42 +530,50 @@ mod tests {
         let (w, h, scale) = page_pixels(size, 16.0, 1024);
         assert_eq!((w, h), (768, 1024));
         assert!((scale - 1.28).abs() < 1e-4);
-        let page = page(&PageRequest {
+        let request = PageRequest {
             index: 0,
             scale: 16.0,
             max_side: 1024,
-            bytes: LANDMARKS.to_vec(),
-        })
-        .unwrap();
+        };
+        let page = page(&request, LANDMARKS).unwrap();
         assert_eq!(page.frame.buffer().dimensions(), (768, 1024));
+    }
+
+    fn info_bytes(answer: Answer<Info>) -> Vec<u8> {
+        let mut out = Vec::new();
+        raster_ipc::write_answer(&mut out, answer).unwrap();
+        out
+    }
+
+    fn page_bytes(page: Page) -> Vec<u8> {
+        let mut out = Vec::new();
+        raster_ipc::write_answer(&mut out, page_answer(Ok(page))).unwrap();
+        out
     }
 
     #[test]
     fn answers_round_trip_and_anything_else_is_refused() {
-        let info_ok: Result<Info, String> = Ok(Info {
+        let info = Info {
             pages: vec![PageSize {
                 width: 1.,
                 height: 2.,
             }],
-        });
-        let mut out = Vec::new();
-        write_info(&mut out, &info_ok).unwrap();
-        assert_eq!(read_info(&mut Cursor::new(&out)).unwrap(), info_ok);
+        };
+        let out = info_bytes(Ok((info.clone(), Vec::new())));
+        assert_eq!(read_info(&mut Cursor::new(&out)).unwrap(), Ok(info));
         let mut long = out.clone();
         long.push(0);
         assert!(
             read_info(&mut Cursor::new(&long)).is_err(),
             "bytes after it"
         );
-        let mut out = Vec::new();
-        write_info(&mut out, &Err("x".repeat(1000))).unwrap();
+        let out = info_bytes(Err("x".repeat(1000)));
         assert_eq!(
             read_info(&mut Cursor::new(&out)).unwrap(),
-            Err("x".repeat(MAX_MESSAGE))
+            Err("x".repeat(raster_ipc::MAX_MESSAGE))
         );
         let page_ok = draw(LANDMARKS, 0, 0.1);
-        let mut out = Vec::new();
-        write_page(&mut out, &Ok(page_ok.clone())).unwrap();
+        let out = page_bytes(page_ok.clone());
         let read = read_page(&mut Cursor::new(&out), 4096).unwrap().unwrap();
         assert_eq!(read.links, page_ok.links);
         assert_eq!(
@@ -698,46 +585,36 @@ mod tests {
             "wider than asked for"
         );
         assert!(read_page(&mut Cursor::new([0xAB; 64]), 4096).is_err());
-        let mut zero = INFO_RESPONSE.to_vec();
-        zero.extend([0, 0, 0, 0, 0]);
-        assert!(read_info(&mut Cursor::new(&zero)).is_err(), "no pages");
-    }
-
-    /// A page answer with `count` links, each to page 0, and a 1x1 frame.
-    fn page_answer(count: u32) -> Vec<u8> {
-        let mut out = PAGE_RESPONSE.to_vec();
-        out.push(0);
-        out.extend(count.to_le_bytes());
-        for _ in 0..count {
-            for v in [1f32, 2., 3., 4.] {
-                out.extend(v.to_bits().to_le_bytes());
-            }
-            out.push(0);
-            out.extend(0u32.to_le_bytes());
-        }
-        let frame = image::Frame::new(image::RgbaImage::new(1, 1));
-        wire::put_frame(&mut out, &frame).unwrap();
-        out
+        let none = info_bytes(Ok((Info { pages: Vec::new() }, Vec::new())));
+        assert!(read_info(&mut Cursor::new(&none)).is_err(), "no pages");
     }
 
     #[test]
-    fn a_page_answer_carries_at_most_its_links_limit() {
-        let at = read_page(&mut Cursor::new(page_answer(MAX_LINKS as u32)), 16).unwrap();
+    fn a_page_answers_links_are_bounded() {
+        let link = |rect, target| Link { rect, target };
+        let read = |links: Vec<Link>| {
+            let frame = image::Frame::new(image::RgbaImage::new(1, 1));
+            read_page(&mut Cursor::new(page_bytes(Page { frame, links })), 16)
+        };
+        let fine = link([1., 2., 3., 4.], LinkTarget::Page(0));
+        let at = read(vec![fine.clone(); MAX_LINKS]).unwrap();
         assert_eq!(at.unwrap().links.len(), MAX_LINKS);
         assert!(
-            read_page(&mut Cursor::new(page_answer(MAX_LINKS as u32 + 1)), 16).is_err(),
+            read(vec![fine; MAX_LINKS + 1]).is_err(),
             "one link past the limit"
         );
+        let url = |len| link([0.; 4], LinkTarget::Url("x".repeat(len)));
+        assert!(read(vec![url(MAX_URL)]).is_ok());
+        assert!(read(vec![url(MAX_URL + 1)]).is_err());
+        let endless = link([0., 0., f32::INFINITY, 1.], LinkTarget::Unresolved);
+        assert!(read(vec![endless]).is_err());
     }
 
     #[test]
     fn page_sizes_must_be_positive_and_finite() {
         let info = |width: f32, height: f32| {
-            let mut out = INFO_RESPONSE.to_vec();
-            out.push(0);
-            out.extend(1u32.to_le_bytes());
-            out.extend(width.to_bits().to_le_bytes());
-            out.extend(height.to_bits().to_le_bytes());
+            let pages = vec![PageSize { width, height }];
+            let out = info_bytes(Ok((Info { pages }, Vec::new())));
             read_info(&mut Cursor::new(out))
         };
         assert!(info(40., 50.).is_ok());
@@ -751,6 +628,12 @@ mod tests {
         ] {
             assert!(info(w, h).is_err(), "{w}x{h}");
         }
+        // A number past `f32`'s range reads as infinite.
+        let mut past = Vec::new();
+        let head = br#"{"body":{"Ok":{"pages":[{"width":1e300,"height":1}]}},"frames":[]}"#;
+        past.extend((head.len() as u64).to_le_bytes());
+        past.extend(head);
+        assert!(read_info(&mut Cursor::new(past)).is_err());
     }
 
     #[test]
@@ -784,16 +667,15 @@ mod tests {
 
     #[test]
     fn a_page_request_is_refused_outside_its_bounds() {
-        let request = |scale: f32, side: u32| {
-            let mut r = Vec::new();
-            r.extend(0u32.to_le_bytes());
-            r.extend(scale.to_bits().to_le_bytes());
-            r.extend(side.to_le_bytes());
-            r.extend(3u64.to_le_bytes());
-            r.extend(b"pdf");
-            read_page_request(&mut Cursor::new(r))
+        let within = |scale: f32, max_side: u32| {
+            let request = PageRequest {
+                index: 0,
+                scale,
+                max_side,
+            };
+            request.in_bounds()
         };
-        assert!(request(1.0, 1024).is_ok());
+        assert!(within(1.0, 1024));
         for (scale, side) in [
             (0.0, 1024),
             (f32::NAN, 1024),
@@ -801,10 +683,7 @@ mod tests {
             (1.0, 0),
             (1.0, 9000),
         ] {
-            assert!(request(scale, side).is_err(), "{scale} {side}");
+            assert!(!within(scale, side), "{scale} {side}");
         }
-        let mut huge = Vec::new();
-        huge.extend((MAX_PDF_BYTES + 1).to_le_bytes());
-        assert!(read_info_request(&mut Cursor::new(huge)).is_err());
     }
 }

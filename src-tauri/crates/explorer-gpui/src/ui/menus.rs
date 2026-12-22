@@ -1738,6 +1738,7 @@ mod tests {
         let unknown = file_menu_entries(&bin(&[("trash://1", false)], false), |_| None);
         assert_eq!(labels(&unknown), ["Permanently Delete\u{2026}"]);
         let off = file_menu_entries(&bin(&[], true), |_| None);
+        let empty = crate::domain::trash_label::platform_trash_text("Empty Trash\u{2026}");
         assert_eq!(
             labels(&off),
             [
@@ -1747,14 +1748,11 @@ mod tests {
                 "Tiles",
                 "Show hidden files",
                 "-",
-                "Empty Trash\u{2026}",
+                empty.as_str(),
                 "Open in System File Manager"
             ]
         );
-        assert_eq!(
-            item(&off, "Empty Trash\u{2026}").command,
-            dispatch(BinAction::EmptyTrash)
-        );
+        assert_eq!(item(&off, &empty).command, dispatch(BinAction::EmptyTrash));
         assert_eq!(
             item(&off, "Open in System File Manager").command,
             dispatch(BinAction::OpenSystemView)
@@ -1865,7 +1863,7 @@ mod tests {
         );
         assert_eq!(
             item(&entries, "Open with\u{2026}").disabled,
-            !cfg!(target_os = "linux"),
+            !cfg!(any(target_os = "linux", windows)),
             "offered for one regular file"
         );
         let MenuCommand::Submenu { entries: ai, .. } = item(&entries, "AI").command else {

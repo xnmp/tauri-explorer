@@ -522,11 +522,13 @@ fn exit_offers_restart_which_starts_a_new_shell(cx: &mut TestAppContext) {
     panel.update(cx, |p, cx| p.insert_paths(vec![sub.clone()], cx));
     cx.update_window(fx.handle, |_, w, cx| w.click("terminal-restart", cx))
         .unwrap();
-    let typed = format!("READY> '{sub}'");
+    let typed = format!("'{sub}'");
     wait_until(cx, &fx, "a new prompt with the held path", |cx| {
-        // Written as typeahead, it is echoed again at the first prompt.
+        // The terminal echoes it once, before or after the prompt: the
+        // shell may still be starting, and dash does not draw it again.
         !panel.read_with(cx, |p, _| p.exited())
-            && painted(cx, &fx).iter().any(|l| l.ends_with(&typed))
+            && screen(cx, &fx).contains("READY>")
+            && painted(cx, &fx).iter().any(|l| l.contains(&typed))
     });
     assert_ne!(panel.read_with(cx, |p, _| p.terminal_id()), first);
     keys(cx, &fx, "ctrl-u");

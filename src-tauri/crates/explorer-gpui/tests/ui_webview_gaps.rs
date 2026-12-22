@@ -193,48 +193,55 @@ fn controls_with_a_webview_title_say_it_on_hover(cx: &mut TestAppContext) {
     assert_eq!(tip(cx, &remove), ["Remove from Bookmarks"]);
 }
 
-/// `git-warm.ts` (#287): a pane that stays in a repository has its commit
-/// graph read before it is opened; one that leaves within the delay reads
-/// nothing.
-#[gpui_kit::test]
-fn staying_in_a_repository_reads_its_graph_ahead(cx: &mut TestAppContext) {
-    let (dir, root, _other) = graph::repo_with_origin();
-    let fx = graph::open(cx, dir, root);
-    let cached =
-        |cx: &mut TestAppContext| cx.update(|cx| !AppState::get(cx).git_graph_cache.is_empty());
-    let go = |cx: &mut TestAppContext, to: &std::path::Path| {
-        let to = common::wire(to);
-        let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
-        pane.update(cx, |p, cx| p.navigate(&to, cx));
-        graph::settle(cx, &fx);
-    };
-    let stay = |cx: &mut TestAppContext| {
-        cx.executor().advance_clock(Duration::from_millis(400));
-        graph::settle(cx, &fx);
-    };
-    assert!(!cached(cx), "not before the pane has settled");
-    go(cx, fx.root.parent().unwrap());
-    stay(cx);
-    assert!(!cached(cx), "a repository left behind is not read");
-
-    go(cx, &fx.root);
-    stay(cx);
-    assert!(cached(cx), "read ahead");
-    graph::show_graph(cx, &fx);
-    assert!(
-        graph::graph(cx, &fx).read_with(cx, |g, _| g.hydrated_from_cache()),
-        "the graph opens with its rows"
-    );
+/// Opens the graph and says whether it had rows before its own read.
+fn opens_filled(cx: &mut TestAppContext, fx: &graph::Fixture) -> bool {
+    graph::show_graph(cx, fx);
+    graph::graph(cx, fx).read_with(cx, |g, _| g.hydrated_from_cache())
 }
 
-/// With the commit graph off nothing is read for it.
+fn stay(cx: &mut TestAppContext, fx: &graph::Fixture) {
+    cx.executor().advance_clock(Duration::from_millis(400));
+    graph::settle(cx, fx);
+}
+
+/// `git-warm.ts` (#287): a pane that stays in a repository has its commit
+/// graph read before it is opened. The graph still loads, so a commit no
+/// watch reported is there too.
 #[gpui_kit::test]
-fn a_disabled_graph_is_not_read_ahead(cx: &mut TestAppContext) {
+fn a_graph_read_ahead_opens_filled_and_up_to_date(cx: &mut TestAppContext) {
+    let (dir, root, _other) = graph::repo_with_origin();
+    let fx = graph::open(cx, dir, root);
+    stay(cx, &fx);
+    let unheard = graph::commit(&fx.root, "c.txt", "c\n", "unheard", graph::T0 + 900);
+    assert!(opens_filled(cx, &fx));
+    assert!(graph::exists(cx, &fx, &graph::row(&unheard)));
+}
+
+/// Nothing is read for a pane that left, or that has just come, or while
+/// the graph is off.
+#[gpui_kit::test]
+fn a_graph_is_not_read_ahead_for_a_pane_passing_through(cx: &mut TestAppContext) {
     let (dir, root, _other) = graph::repo_with_origin();
     let fx = graph::open_with(cx, dir, root, |state| {
         state.settings.enable_git_graph = false;
     });
-    cx.executor().advance_clock(Duration::from_millis(400));
-    graph::settle(cx, &fx);
-    assert!(cx.update(|cx| AppState::get(cx).git_graph_cache.is_empty()));
+    stay(cx, &fx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.enable_git_graph = true));
+    assert!(!opens_filled(cx, &fx), "the graph was off");
+    graph::run(cx, &fx, CommandId::GitShowGraph);
+
+    // The cache keeps the graph just closed; only the read-ahead is asked.
+    cx.update(|cx| {
+        let root = common::wire(&fx.root);
+        cx.global_mut::<AppState>()
+            .git_graph_cache
+            .evict_repo(&root)
+    });
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    for to in [fx.root.parent().unwrap(), &fx.root] {
+        let to = common::wire(to);
+        pane.update(cx, |p, cx| p.navigate(&to, cx));
+        graph::settle(cx, &fx);
+    }
+    assert!(!opens_filled(cx, &fx), "it only just came");
 }

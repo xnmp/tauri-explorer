@@ -1723,3 +1723,15 @@ fn a_refused_drag_out_of_the_bin_says_why(cx: &mut TestAppContext) {
     said(cx, TRASH_HAS_NO_PATH);
     assert_eq!(names_in_bin(cx, &fx), ["notes.txt"]);
 }
+
+/// #2284: F5 reports its result in the bin as in a folder.
+#[gpui_kit::test]
+fn a_refresh_of_the_bin_says_whether_anything_changed(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    trash(cx, &fx, &fx.root.join("notes.txt"));
+    open_bin(cx, &fx, 1);
+    press(cx, &fx, "f5");
+    let toasts = ws_toasts(cx, &fx);
+    let want = (ToastKind::Info, "Already up to date".to_string());
+    assert!(toasts.contains(&want), "{toasts:?}");
+}

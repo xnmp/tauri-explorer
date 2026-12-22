@@ -40,6 +40,10 @@ impl PaneView {
         self.loading_reveal = (None, false);
         self.follow_graph(None, cx);
         self.repo_scope = None;
+        self.read_git_ahead(cx);
+        if let Some((_, landing)) = self.on_landing.take_if(|(t, _)| *t == ticket) {
+            self.say_landed(landing, true, true, cx);
+        }
         self.sync_peek(cx);
         cx.notify();
     }

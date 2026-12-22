@@ -210,6 +210,10 @@ impl RecoveryView {
             .child(
                 div()
                     .id("recovery-storage-meter")
+                    .aria_label(format!(
+                        "{}% of the retained file budget is in use",
+                        storage.percent.round()
+                    ))
                     .test_support()
                     .w_full()
                     .h(tk.px(6.))

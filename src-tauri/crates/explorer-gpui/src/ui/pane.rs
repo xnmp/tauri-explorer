@@ -1185,7 +1185,7 @@ impl PaneView {
                     }
                     this.follow_graph(scope.as_ref().map(|s| s.root.as_str()), cx);
                     this.repo_scope = scope.map(|s| (path.clone(), s));
-                    this.warm_git(cx);
+                    this.read_git_ahead(cx);
                     this.sync_peek(cx);
                     this.resolve_pending_select();
                     this.serve_held_changes(cx);

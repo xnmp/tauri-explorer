@@ -87,6 +87,10 @@ impl PaneView {
             let listed = listed.await;
             this.update(cx, |this, cx| {
                 let shown = this.in_bin();
+                let (read, before) = (
+                    listed.is_ok(),
+                    this.state.listing().map(|l| l.arena().clone()),
+                );
                 let landed = match listed {
                     Ok(listing) => {
                         let issues = trash::issues_message(&listing.issues);
@@ -124,6 +128,11 @@ impl PaneView {
                 this.loading_reveal = (None, false);
                 this.follow_graph(None, cx);
                 this.repo_scope = None;
+                this.read_git_ahead(cx);
+                if let Some((_, landing)) = this.on_landing.take_if(|(t, _)| *t == ticket) {
+                    let after = this.state.listing().map(|l| l.arena().clone());
+                    this.say_landed(landing, read, before == after, cx);
+                }
                 this.sync_peek(cx);
                 if !shown {
                     this.rows_scroll.scroll_to_item(0, ScrollStrategy::Top);

@@ -167,11 +167,11 @@ impl Focusable for ScmPanel {
 }
 
 impl ScmPanel {
-    /// A panel for `dir`, showing `last` (its repository's latest status
-    /// scan, if any) until its own scan lands.
+    /// A panel for `dir`, showing `ahead` (its repository's status, read
+    /// before it opened) until its own scan lands.
     pub fn new(
         dir: &str,
-        last: Option<model::ScmSnapshot>,
+        ahead: Option<model::ScmSnapshot>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -218,8 +218,8 @@ impl ScmPanel {
             _message_resize_sub: message_resize_sub,
             follow: None,
         };
-        if let Some(last) = last {
-            panel.state.seed(dir, last);
+        if let Some(ahead) = ahead {
+            panel.state.seed(dir, ahead);
         }
         panel.load(dir, cx);
         panel

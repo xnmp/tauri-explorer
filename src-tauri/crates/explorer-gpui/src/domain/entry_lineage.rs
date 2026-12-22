@@ -215,16 +215,22 @@ impl GroupedLineage {
     }
 
     /// The rows to open so that every one of `edits`, the
-    /// [`Self::descendants`] of `paths`, shows once, under one of `paths`.
-    pub fn edit_peeks(&self, paths: &[String], edits: &[String]) -> Vec<String> {
+    /// [`Self::descendants`] of `paths`, shows once, under one of `paths`,
+    /// where that shows already: under the files `open`.
+    pub fn edit_peeks(&self, paths: &[String], edits: &[String], open: &[String]) -> Vec<String> {
         let within: HashSet<String> = paths
             .iter()
             .chain(edits)
             .filter_map(|p| path_key(p, self.windows))
             .collect();
+        let open: HashSet<String> = open
+            .iter()
+            .filter_map(|key| path_key(occurrence_path(key), self.windows))
+            .collect();
+        let prefer = [&within, &open];
         edits
             .iter()
-            .flat_map(|edit| self.chain(edit, |parent| within.contains(parent)))
+            .flat_map(|edit| self.chain(edit, &prefer))
             .collect()
     }
 
@@ -261,13 +267,13 @@ impl GroupedLineage {
     /// The rows to open to show `path` once, root first: each ancestor file,
     /// and the group it sits in under that ancestor. Empty for a root.
     pub fn reveal_chain(&self, path: &str) -> Vec<String> {
-        self.chain(path, |_| false)
+        self.chain(path, &[])
     }
 
-    /// [`Self::reveal_chain`] through `preferred` parents where there are
-    /// some, else the first. The rows are named by occurrence, as a file is
+    /// [`Self::reveal_chain`] through a parent in the first of `preferred`
+    /// that has one, else the first parent. The rows are named by occurrence, as a file is
     /// open per place it shows ([`occurrence_key`]).
-    fn chain(&self, path: &str, preferred: impl Fn(&str) -> bool) -> Vec<String> {
+    fn chain(&self, path: &str, preferred: &[&HashSet<String>]) -> Vec<String> {
         let mut ids = Vec::new();
         let mut visited = HashSet::new();
         let Some(mut key) = path_key(path, self.windows) else {
@@ -277,7 +283,8 @@ impl GroupedLineage {
             if !visited.insert(key.clone()) {
                 break;
             }
-            let parent = parents.iter().find(|p| preferred(p));
+            let mut wanted = preferred.iter();
+            let parent = wanted.find_map(|set| parents.iter().find(|p| set.contains(*p)));
             let Some(parent_key) = parent.or(parents.first()) else {
                 break;
             };
@@ -784,12 +791,17 @@ mod tests {
         );
         // From b, m opens under b, though a is its first parent.
         assert_eq!(
-            grouped.edit_peeks(&paths(&["b"]), &paths(&["m"])),
+            grouped.edit_peeks(&paths(&["b"]), &paths(&["m"]), &[]),
             [
                 "/pics/a.png",
                 "/pics/a.png\0/pics/b.png",
                 "/pics/a.png\0/pics/b.png\0group:/pics/b.png|/pics/a.png",
             ]
+        );
+        // Above the selection, through the parent that is open already.
+        assert_eq!(
+            grouped.edit_peeks(&paths(&["m"]), &paths(&["m"]), &paths(&["b"]))[1],
+            "/pics/a.png\0/pics/b.png"
         );
     }
 

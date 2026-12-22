@@ -158,13 +158,6 @@ impl GraphSnapshotCache {
         self.entries.remove_if(|(r, _), _| r == root);
     }
 
-    /// The repositories with a read in progress.
-    pub fn reading(&self) -> impl Iterator<Item = String> + '_ {
-        self.reads
-            .iter()
-            .filter_map(|r| r.upgrade().map(|r| r.to_string()))
-    }
-
     /// The repositories with a cached snapshot.
     pub fn roots(&self) -> HashSet<String> {
         self.entries

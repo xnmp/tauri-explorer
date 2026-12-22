@@ -195,8 +195,9 @@ mod tests {
     #[test]
     fn a_toast_replaces_its_own_type_and_copy_and_cut_share_one() {
         let mut toasts = Toasts::default();
-        toasts.show(ToastKind::Info, "Saved bad\u{EFFF}.png");
+        let saved = toasts.show(ToastKind::Info, "Saved bad\u{EFFF}.png");
         assert_eq!(toasts.items[0].text(), "Saved bad\u{FFFD}.png");
+        assert!(toasts.dismiss(saved));
         let copy = toasts.show(ToastKind::Clipboard { cut: false }, "Copied: a");
         toasts.show(ToastKind::Error, "nope");
         let cut = toasts.show(ToastKind::Clipboard { cut: true }, "Cut: a");

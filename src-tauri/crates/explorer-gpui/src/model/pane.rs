@@ -1304,7 +1304,7 @@ impl PaneState {
         };
         let selected = self.selection.ordered(&self.rows());
         let mut edits = grouped.descendants(&selected);
-        for key in grouped.edit_peeks(&selected, &edits) {
+        for key in grouped.edit_peeks(&selected, &edits, &self.peek.expanded.paths()) {
             self.peek.expanded.open(&key);
         }
         self.rebuild_tree();

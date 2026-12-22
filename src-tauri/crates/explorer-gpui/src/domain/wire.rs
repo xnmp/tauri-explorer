@@ -154,7 +154,8 @@ fn plain_component(part: &str, root: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{display, native, to_wire, without_verbatim_prefix};
+    use super::{display, edited_name, native, to_wire, without_verbatim_prefix};
+    use explorer_core::wire_path;
     use std::path::Path;
 
     #[test]

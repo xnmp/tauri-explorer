@@ -124,10 +124,19 @@ fn saved_filter(root: &str, state: &AppState) -> GraphFilter {
     }
 }
 
+/// What a pane read of its repository before either Git view was opened:
+/// shown at once by the view that opens, which still loads.
+#[derive(Default)]
+pub struct Ahead {
+    pub graph: Option<model::Snapshot>,
+    pub status: Option<explorer_platform::git_scm::GitStatusSummary>,
+}
+
 /// Reads what `root`'s commit graph and Source Control panel show first
-/// (#287, `domain/git-warm.ts`), each while its feature is on, unless it is
-/// held already. Dropping the task cancels the walk.
-pub fn warm(root: &str, cx: &mut App) -> Task<()> {
+/// (#287, `domain/git-warm.ts`), each while its feature is on. A status scan
+/// that started at or after `floor` is shared. Dropping the task cancels the
+/// walk.
+pub fn read_ahead(root: &str, floor: std::time::Instant, cx: &mut App) -> Task<Ahead> {
     struct CancelOnDrop(Arc<AtomicBool>);
     impl Drop for CancelOnDrop {
         fn drop(&mut self) {
@@ -139,51 +148,29 @@ pub fn warm(root: &str, cx: &mut App) -> Task<()> {
     let state = AppState::get(cx);
     let (pool, scans) = (state.blocking, state.status_scans.clone());
     let filter = saved_filter(&root, state);
+    let status = state.settings.show_git_status;
     let graph = state.settings.enable_git_graph;
-    let status = state.settings.show_git_status && scans.last(&root).is_none();
-    let cache = &mut cx.global_mut::<AppState>().git_graph_cache;
-    let read = (graph && cache.get(&root, &filter).is_none()).then(|| cache.begin_read(&root));
     let background = cx.background_executor().clone();
-    let Some(read) = read else {
-        if !status {
-            return Task::ready(());
-        }
-        let scan = pool.spawn(&background, move || {
-            drop(scans.scan(&root, std::time::Instant::now()));
-        });
-        return cx.spawn(async move |_| scan.await);
-    };
-    // The read holds the repository's lease, and starts once it listens, so
-    // the lease has no reason to evict what the read caches.
-    lease_cached_repos(cx);
-    let leased = AppState::get(cx)
-        .git_graph_leases
-        .get(&root)
-        .map(WatchSlot::landed);
-    cx.spawn(async move |cx| {
-        if let Some(leased) = leased {
-            leased.await;
-        }
+    cx.spawn(async move |_| {
         let cancel = CancelOnDrop(Arc::default());
-        let history = background.spawn({
-            let (root, filter, cancelled) = (root.clone(), filter.clone(), cancel.0.clone());
-            async move { model::load_history(&root, &filter, model::PAGE_SIZE, &cancelled) }
-        });
-        let Ok(mut snapshot) = history.await else {
-            return; // The graph says why when it opens.
-        };
-        let scan = move || model::load_working_shared(&scans, &root, std::time::Instant::now());
-        snapshot.working = Some(pool.spawn(&background, scan).await);
-        cx.update(|cx| {
-            let cache = &mut cx.global_mut::<AppState>().git_graph_cache;
-            cache.put(&read, &filter, snapshot);
-            lease_cached_repos(cx);
-        });
+        let mut ahead = Ahead::default();
+        if graph {
+            let (root, cancelled) = (root.clone(), cancel.0.clone());
+            let history = background.spawn(async move {
+                model::load_history(&root, &filter, model::PAGE_SIZE, &cancelled)
+            });
+            ahead.graph = history.await.ok(); // The graph says why it failed.
+        }
+        if status {
+            let scan = pool.spawn(&background, move || scans.scan(&root, floor));
+            ahead.status = scan.await.as_ref().clone().ok();
+        }
+        ahead
     })
 }
 
-/// Keeps one repository watch (a lease) per root the snapshot cache holds,
-/// is being read for or an open graph shows, and lets go of the others (#505,
+/// Keeps one repository watch (a lease) per root the snapshot cache holds
+/// or an open graph shows, and lets go of the others (#505,
 /// `git-cache-lifetime`). It is the one watch of a repository's graphs: a
 /// change evicts every snapshot of the repository, then wakes the graphs
 /// showing it, so a remount may paint a cached graph without reloading. A
@@ -193,7 +180,6 @@ pub fn warm(root: &str, cx: &mut App) -> Task<()> {
 pub fn lease_cached_repos(cx: &mut App) {
     let state = AppState::get(cx);
     let mut roots = state.git_graph_cache.roots();
-    roots.extend(state.git_graph_cache.reading());
     roots.extend(state.git_graph_views.values().map(|(root, _)| root.clone()));
     let watcher = state.watcher.clone();
     let mut leases = std::mem::take(&mut cx.global_mut::<AppState>().git_graph_leases);
@@ -513,8 +499,9 @@ fn copy(text: &str, cx: &mut App) {
 }
 
 impl GitGraphView {
-    /// A graph of the repository whose work tree is `root` (wire).
-    pub fn new(root: &str, cx: &mut Context<Self>) -> Self {
+    /// A graph of the repository whose work tree is `root` (wire), showing
+    /// `ahead` (read before it opened) until its own load lands.
+    pub fn new(root: &str, ahead: Option<model::Snapshot>, cx: &mut Context<Self>) -> Self {
         let state = AppState::get(cx);
         let initial_filter = saved_filter(root, state);
         let path_debounce_delay = match state.blocking {
@@ -525,7 +512,8 @@ impl GitGraphView {
             .global_mut::<AppState>()
             .git_graph_cache
             .get(root, &initial_filter);
-        let (graph, hydrated) = match cached {
+        let from_cache = cached.is_some();
+        let (graph, hydrated) = match cached.or(ahead) {
             Some(snap) => (
                 GraphState::from_cached(root, initial_filter, snap, AppState::now_ms()),
                 true,
@@ -619,7 +607,7 @@ impl GitGraphView {
             .git_graph_leases
             .get(root)
             .is_some_and(WatchSlot::listening);
-        let current = hydrated && leased;
+        let current = from_cache && leased;
         if current {
             view.reload_pr_badges(cx);
         }

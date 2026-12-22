@@ -194,6 +194,11 @@ pub struct AppState {
     /// snapshots (the hidden graph's watch lease, #505;
     /// `ui::git_graph::lease_cached_repos`).
     pub git_graph_leases: std::collections::HashMap<String, crate::ui::watch_slot::WatchSlot>,
+    /// Each open graph's repository, and where its lease reports changes.
+    pub git_graph_views: std::collections::HashMap<
+        gpui_kit::EntityId,
+        (String, futures::channel::mpsc::UnboundedSender<()>),
+    >,
     /// The working-tree status scans the graph and the SCM panel share
     /// (A:203, `model::status_scan`).
     pub status_scans: Arc<crate::model::status_scan::StatusScans>,
@@ -754,6 +759,7 @@ impl AppState {
             git_undo: UndoLedger::default(),
             git_graph_cache: crate::model::git_graph::GraphSnapshotCache::default(),
             git_graph_leases: Default::default(),
+            git_graph_views: Default::default(),
             status_scans: Arc::default(),
             git_commit_files: Default::default(),
             listing_latency: std::time::Duration::ZERO,

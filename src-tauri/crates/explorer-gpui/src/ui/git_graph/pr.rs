@@ -73,7 +73,6 @@ struct PrDialog {
 #[derive(Default)]
 pub(super) struct PrPanel {
     by_branch: HashMap<String, PrInfo>,
-    badges_ticket: u64,
     badges_task: Option<Task<()>>,
     /// The last [`git_pr::RepoPrs::published`] applied.
     seen_published: u64,
@@ -81,7 +80,7 @@ pub(super) struct PrPanel {
     detail: Option<(String, PrInfo)>,
     checks: Option<Checks>,
     log: Option<CheckLog>,
-    ticket: u64,
+    /// Reads the failed checks or a check's log, whichever was asked last.
     side_task: Option<Task<()>>,
     dialog: Option<PrDialog>,
     context_busy: bool,
@@ -140,18 +139,11 @@ impl GitGraphView {
 
     /// Reads the repository's open PRs again (`reloadBadges`, every reload).
     pub(super) fn reload_pr_badges(&mut self, cx: &mut Context<Self>) {
-        self.pr.badges_ticket += 1;
-        let ticket = self.pr.badges_ticket;
         let github = AppState::get(cx).github.clone();
         let work = crate::ui::mutations::tracked(github.open_prs(self.graph.root().into()), cx);
         self.pr.badges_task = Some(cx.spawn(async move |this, cx| {
             let prs = work.await;
-            this.update(cx, |this, cx| {
-                if this.pr.badges_ticket == ticket {
-                    this.apply_prs(prs, cx);
-                }
-            })
-            .ok();
+            this.update(cx, |this, cx| this.apply_prs(prs, cx)).ok();
         }));
     }
 
@@ -178,7 +170,6 @@ impl GitGraphView {
         if repo.published > self.pr.seen_published {
             self.pr.seen_published = repo.published;
             // A badge read already in flight predates the mutation.
-            self.pr.badges_ticket += 1;
             self.pr.badges_task = None;
             self.apply_prs(repo.prs, cx);
             if let Some((oid, open)) = self.pr.detail.take() {
@@ -204,7 +195,7 @@ impl GitGraphView {
     /// The badge toggles its dropdown under row `oid`; another badge or a
     /// commit's details take its place (`togglePrDetail`).
     pub(super) fn toggle_pr_detail(&mut self, oid: &str, pr: PrInfo, cx: &mut Context<Self>) {
-        self.graph.cancel_merge_base();
+        self.cancel_merge_base();
         let same = self
             .pr
             .detail
@@ -212,11 +203,8 @@ impl GitGraphView {
             .is_some_and(|(o, open)| o == oid && open.number == pr.number);
         self.pr.close_detail();
         if !same {
-            let prev = self.graph.selected_row();
+            self.invalidate_selected();
             self.graph.close_detail();
-            if let Some(row) = prev {
-                self.invalidate_row_height(row);
-            }
             self.open_pr_detail(oid.to_string(), pr, cx);
         }
         self.sync_list_reset();
@@ -230,8 +218,6 @@ impl GitGraphView {
         if !failing {
             return;
         }
-        self.pr.ticket += 1;
-        let ticket = self.pr.ticket;
         self.pr.checks = Some(Checks::Loading(number));
         let github = AppState::get(cx).github.clone();
         let work = crate::ui::mutations::tracked(
@@ -241,9 +227,6 @@ impl GitGraphView {
         self.pr.side_task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |this, cx| {
-                if this.pr.ticket != ticket {
-                    return;
-                }
                 this.pr.checks = Some(match result {
                     Ok(checks) => Checks::Ready(number, checks),
                     Err(e) => Checks::Failed(number, e),
@@ -260,8 +243,6 @@ impl GitGraphView {
             return;
         };
         let number = pr.number;
-        self.pr.ticket += 1;
-        let ticket = self.pr.ticket;
         self.pr.log = Some(CheckLog {
             pr: number,
             check: check.clone(),
@@ -273,9 +254,6 @@ impl GitGraphView {
         self.pr.side_task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |this, cx| {
-                if this.pr.ticket != ticket {
-                    return;
-                }
                 if let Some(log) = this.pr.log.as_mut() {
                     log.result = Some(result);
                 }
@@ -1067,25 +1045,15 @@ impl GitGraphView {
                 .gap(tk.px(4.))
                 .pr(tk.px(14. + 20.))
                 .child(
-                    div()
-                        .id("graph-pr-detail-close")
-                        .test_support()
-                        .absolute()
-                        .top(tk.px(8.))
-                        .right(tk.px(10.))
-                        .text_color(tertiary)
-                        .text_size(caption)
-                        .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.pr.close_detail();
-                                this.sync_list_reset();
-                                cx.notify();
-                            }),
-                        )
-                        .child("\u{2715}"),
+                    super::detail::close_button("graph-pr-detail-close", tk).on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.pr.close_detail();
+                            this.sync_list_reset();
+                            cx.notify();
+                        }),
+                    ),
                 )
                 .children(body)
                 .into_any_element(),

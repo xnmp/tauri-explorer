@@ -49,6 +49,21 @@ pub(super) enum OverlayMenu {
     },
 }
 
+impl OverlayMenu {
+    /// The scroller position the menu hangs from, if a scroll dismisses it.
+    pub(super) fn anchor(&self) -> Option<GraphViewportPosition> {
+        match self {
+            OverlayMenu::References {
+                anchor_viewport, ..
+            } => Some(*anchor_viewport),
+            OverlayMenu::CommitActions {
+                anchor_viewport, ..
+            } => *anchor_viewport,
+            OverlayMenu::ColumnMenu { .. } => None,
+        }
+    }
+}
+
 /// An open overlay menu with the hold it keeps on its window's tooltips
 /// (`tooltip::MenuGuard`): both go together, whichever way the menu
 /// closes (`overlay_menu = None`, `take`, a replacement).
@@ -89,6 +104,14 @@ enum BuiltItem {
     Separator,
 }
 
+fn action(label: impl Into<String>, cmd: MenuCmd) -> BuiltItem {
+    BuiltItem::Action {
+        id: None,
+        label: label.into(),
+        cmd,
+    }
+}
+
 impl GitGraphView {
     pub(super) fn current_viewport_position(&self) -> GraphViewportPosition {
         // Vertical offset from ListState's scrollbar offset; horizontal offset
@@ -103,16 +126,8 @@ impl GitGraphView {
     /// delivery at the same position preserves the menu.
     pub fn notify_scroll_position(&mut self, cx: &mut Context<Self>) {
         let current = self.current_viewport_position();
-        let moved = match self.overlay_menu.as_deref() {
-            Some(OverlayMenu::References {
-                anchor_viewport, ..
-            }) => graph_viewport_moved(*anchor_viewport, current),
-            Some(OverlayMenu::CommitActions {
-                anchor_viewport: Some(anchor),
-                ..
-            }) => graph_viewport_moved(*anchor, current),
-            _ => false,
-        };
+        let anchor = self.overlay_menu.as_deref().and_then(OverlayMenu::anchor);
+        let moved = anchor.is_some_and(|anchor| graph_viewport_moved(anchor, current));
         if moved {
             self.overlay_menu = None;
             cx.notify();
@@ -139,19 +154,8 @@ impl GitGraphView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let anchor_viewport = if inherit_anchor {
-            match self.overlay_menu.as_deref() {
-                Some(OverlayMenu::References {
-                    anchor_viewport, ..
-                }) => Some(*anchor_viewport),
-                Some(OverlayMenu::CommitActions {
-                    anchor_viewport, ..
-                }) => *anchor_viewport,
-                _ => None,
-            }
-        } else {
-            None
-        };
+        let open = self.overlay_menu.as_deref().filter(|_| inherit_anchor);
+        let anchor_viewport = open.and_then(OverlayMenu::anchor);
         self.modal = None;
         self.overlay_menu = Some(OpenOverlay::new(
             OverlayMenu::CommitActions {
@@ -577,22 +581,16 @@ fn build_commit_menu_items(
     let oid = c.oid.clone();
     if let Some(stash) = &c.stash {
         return vec![
-            BuiltItem::Action {
-                id: None,
-                label: format!("Apply Stash {stash}"),
-                cmd: MenuCmd::StashApply(stash.clone()),
-            },
-            BuiltItem::Action {
-                id: None,
-                label: format!("Pop Stash {stash}"),
-                cmd: MenuCmd::StashPop(stash.clone()),
-            },
+            action(
+                format!("Apply Stash {stash}"),
+                MenuCmd::StashApply(stash.clone()),
+            ),
+            action(
+                format!("Pop Stash {stash}"),
+                MenuCmd::StashPop(stash.clone()),
+            ),
             BuiltItem::Separator,
-            BuiltItem::Action {
-                id: None,
-                label: "Copy Commit Hash".into(),
-                cmd: MenuCmd::CopyHash(oid),
-            },
+            action("Copy Commit Hash", MenuCmd::CopyHash(oid)),
         ];
     }
 
@@ -602,102 +600,68 @@ fn build_commit_menu_items(
     };
 
     let mut out = vec![
-        BuiltItem::Action {
-            id: None,
-            label: "Create Branch\u{2026}".into(),
-            cmd: MenuCmd::CreateBranch(oid.clone()),
-        },
-        BuiltItem::Action {
-            id: None,
-            label: "Create Tag\u{2026}".into(),
-            cmd: MenuCmd::CreateTag(oid.clone()),
-        },
+        action("Create Branch\u{2026}", MenuCmd::CreateBranch(oid.clone())),
+        action("Create Tag\u{2026}", MenuCmd::CreateTag(oid.clone())),
         BuiltItem::Separator,
     ];
 
-    match scope {
-        MenuScope::Remote(remote) => {
-            out.push(BuiltItem::Action {
-                id: Some("graph-menu-checkout-tracking".into()),
-                label: format!("Checkout {} (tracking {})", remote.branch, remote.name),
-                cmd: MenuCmd::CheckoutTracking {
-                    remote: remote.remote.clone(),
-                    branch: remote.branch.clone(),
-                },
-            });
-        }
-        MenuScope::Row => {
-            for remote in &chips.remotes {
-                out.push(BuiltItem::Action {
-                    id: Some("graph-menu-checkout-tracking".into()),
-                    label: format!("Checkout {} (tracking {})", remote.branch, remote.name),
-                    cmd: MenuCmd::CheckoutTracking {
-                        remote: remote.remote.clone(),
-                        branch: remote.branch.clone(),
-                    },
-                });
-            }
-        }
-        MenuScope::Branch(_) | MenuScope::Tag(_) => {}
-    }
+    let tracked = match scope {
+        MenuScope::Remote(remote) => std::slice::from_ref(remote),
+        MenuScope::Row => &chips.remotes[..],
+        MenuScope::Branch(_) | MenuScope::Tag(_) => &[],
+    };
+    out.extend(tracked.iter().map(|remote| BuiltItem::Action {
+        id: Some("graph-menu-checkout-tracking".into()),
+        label: format!("Checkout {} (tracking {})", remote.branch, remote.name),
+        cmd: MenuCmd::CheckoutTracking {
+            remote: remote.remote.clone(),
+            branch: remote.branch.clone(),
+        },
+    }));
 
     let checkout_label = match &checkout_branch {
         Some(b) => format!("Checkout {b}"),
         None => "Checkout (detached)".into(),
     };
-    out.push(BuiltItem::Action {
-        id: None,
-        label: checkout_label,
-        cmd: MenuCmd::Checkout {
+    out.push(action(
+        checkout_label,
+        MenuCmd::Checkout {
             branch: checkout_branch.clone(),
             oid: oid.clone(),
         },
-    });
-    out.push(BuiltItem::Action {
-        id: None,
-        label: "Cherry-pick".into(),
-        cmd: MenuCmd::CherryPick(oid.clone()),
-    });
-    out.push(BuiltItem::Action {
-        id: None,
-        label: "Revert".into(),
-        cmd: MenuCmd::Revert(oid.clone()),
-    });
+    ));
+    out.push(action("Cherry-pick", MenuCmd::CherryPick(oid.clone())));
+    out.push(action("Revert", MenuCmd::Revert(oid.clone())));
     out.push(BuiltItem::Separator);
-    out.push(BuiltItem::Action {
-        id: None,
-        label: "Merge into current branch".into(),
-        cmd: MenuCmd::Merge(checkout_branch.unwrap_or_else(|| oid.clone())),
-    });
-    out.push(BuiltItem::Action {
-        id: None,
-        label: "Rebase current branch on this Commit".into(),
-        cmd: MenuCmd::Rebase(oid.clone()),
-    });
-    out.push(BuiltItem::Action {
-        id: None,
-        label: "Reset current branch to this Commit\u{2026}".into(),
-        cmd: MenuCmd::Reset {
+    out.push(action(
+        "Merge into current branch",
+        MenuCmd::Merge(checkout_branch.unwrap_or_else(|| oid.clone())),
+    ));
+    out.push(action(
+        "Rebase current branch on this Commit",
+        MenuCmd::Rebase(oid.clone()),
+    ));
+    out.push(action(
+        "Reset current branch to this Commit\u{2026}",
+        MenuCmd::Reset {
             oid: oid.clone(),
             summary: c.summary.clone(),
         },
-    });
+    ));
 
     match scope {
         MenuScope::Branch(b) => {
-            out.push(BuiltItem::Action {
-                id: None,
-                label: format!("Rename Branch '{b}'\u{2026}"),
-                cmd: MenuCmd::Rename(b.clone()),
-            });
+            out.push(action(
+                format!("Rename Branch '{b}'\u{2026}"),
+                MenuCmd::Rename(b.clone()),
+            ));
         }
         MenuScope::Row => {
             for head in &chips.heads {
-                out.push(BuiltItem::Action {
-                    id: None,
-                    label: format!("Rename Branch '{}'\u{2026}", head.name),
-                    cmd: MenuCmd::Rename(head.name.clone()),
-                });
+                out.push(action(
+                    format!("Rename Branch '{}'\u{2026}", head.name),
+                    MenuCmd::Rename(head.name.clone()),
+                ));
             }
         }
         MenuScope::Remote(_) | MenuScope::Tag(_) => {}
@@ -739,11 +703,10 @@ fn build_commit_menu_items(
     if !deletable_branches.is_empty() || !remotes.is_empty() || !deletable_tags.is_empty() {
         out.push(BuiltItem::Separator);
         for (name, remotes) in deletable_branches {
-            out.push(BuiltItem::Action {
-                id: None,
-                label: format!("Delete Branch '{name}'\u{2026}"),
-                cmd: MenuCmd::DeleteBranch { name, remotes },
-            });
+            out.push(action(
+                format!("Delete Branch '{name}'\u{2026}"),
+                MenuCmd::DeleteBranch { name, remotes },
+            ));
         }
         for remote in remotes {
             out.push(BuiltItem::Action {
@@ -756,24 +719,18 @@ fn build_commit_menu_items(
             });
         }
         for tag in deletable_tags {
-            out.push(BuiltItem::Action {
-                id: None,
-                label: format!("Delete Tag '{tag}'\u{2026}"),
-                cmd: MenuCmd::DeleteTag(tag),
-            });
+            out.push(action(
+                format!("Delete Tag '{tag}'\u{2026}"),
+                MenuCmd::DeleteTag(tag),
+            ));
         }
     }
 
     out.push(BuiltItem::Separator);
-    out.push(BuiltItem::Action {
-        id: None,
-        label: "Copy Commit Hash".into(),
-        cmd: MenuCmd::CopyHash(oid),
-    });
-    out.push(BuiltItem::Action {
-        id: None,
-        label: "Copy Commit Subject".into(),
-        cmd: MenuCmd::CopySubject(c.summary.clone()),
-    });
+    out.push(action("Copy Commit Hash", MenuCmd::CopyHash(oid)));
+    out.push(action(
+        "Copy Commit Subject",
+        MenuCmd::CopySubject(c.summary.clone()),
+    ));
     out
 }

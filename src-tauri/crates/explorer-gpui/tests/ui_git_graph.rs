@@ -4399,7 +4399,7 @@ fn one_repository_change_scans_the_status_once_for_graph_and_scm(cx: &mut TestAp
 /// the change was heard stays cached, so the next remount paints from the
 /// cache (L:505). The order is driven, not left to timers: the change is
 /// heard, the graph is reopened (a fresh read), and only then do the
-/// debounces of the pane's, the graph's and the cache's watches expire.
+/// debounces of the pane's and the graph's reloads expire.
 #[gpui_kit::test]
 fn a_graph_read_after_a_change_was_heard_stays_cached(cx: &mut TestAppContext) {
     let (fx, _) = fixture(cx);
@@ -4418,9 +4418,10 @@ fn a_graph_read_after_a_change_was_heard_stays_cached(cx: &mut TestAppContext) {
     assert!(cached(cx, &fx));
 
     fs::write(fx.root.join("late.txt"), "late\n").unwrap();
-    assert!(
-        fx.watcher.changed(&fx.root) >= 3,
-        "pane, graph and cache watch it"
+    assert_eq!(
+        fx.watcher.changed(&fx.root),
+        3,
+        "the pane's folder and repository watches and the graph's one lease"
     );
     settle(cx, &fx); // heard everywhere; no debounce has expired
     run(cx, &fx, CommandId::GitShowGraph);
@@ -4441,7 +4442,7 @@ fn a_graph_read_after_a_change_was_heard_stays_cached(cx: &mut TestAppContext) {
     // The review's case: the graph stays shown through the change, its own
     // debounced reload re-caches it, and the remount paints from that.
     fs::write(fx.root.join("later.txt"), "later\n").unwrap();
-    assert!(fx.watcher.changed(&fx.root) >= 3);
+    assert_eq!(fx.watcher.changed(&fx.root), 3);
     cx.executor().advance_clock(Duration::from_millis(400));
     settle(cx, &fx);
     assert!(cached(cx, &fx), "re-cached after the change");
@@ -4832,6 +4833,90 @@ fn a_refused_graph_lease_is_tried_again(cx: &mut TestAppContext) {
     cx.update(explorer_gpui::ui::git_graph::lease_cached_repos);
     settle(cx, &fx);
     assert!(listening(cx), "the next update leased it");
+}
+
+/// A graph whose lease the platform refuses still reads its repository.
+#[gpui_kit::test]
+fn a_graph_without_a_watch_still_shows_its_history(cx: &mut TestAppContext) {
+    let (fx, o) = fixture(cx);
+    fx.watcher.refuse(&fx.root, true);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert_eq!(row_oids(cx, &fx), [o.feature, o.second, o.init]);
+}
+
+/// A:202 (#432): a reload asked for while another is loading is never
+/// dropped, however far the earlier one got: the later one lands and shows
+/// what changed in between. The rounds are many because only a commit between
+/// the first one's walk and its landing tells the two apart.
+#[gpui_kit::test]
+fn a_reload_asked_for_mid_load_supersedes_it_and_lands(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    let g = graph(cx, &fx);
+    for round in 0..24 {
+        let ticks = round % 4;
+        g.update(cx, |g, cx| g.reload(cx));
+        for _ in 0..ticks {
+            cx.executor().tick();
+        }
+        let msg = format!("round {round}");
+        let new = commit(&fx.root, "c.txt", &msg, &msg, T0 + 1000 + round);
+        g.update(cx, |g, cx| g.reload(cx));
+        settle(cx, &fx);
+        assert_eq!(
+            row_oids(cx, &fx)[0],
+            new,
+            "round {round}: {ticks} steps into the first"
+        );
+    }
+}
+
+/// A page still loading when the filter changes never lands on the filtered
+/// history.
+#[gpui_kit::test]
+fn a_page_in_flight_does_not_land_on_a_reloaded_history(cx: &mut TestAppContext) {
+    let (dir, root, _) = linear_repo(750);
+    let own = commit(&root, "own.txt", "own\n", "own", T0 + 9000);
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    press(cx, &fx, "end");
+    let g = graph(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.press("end", cx);
+        assert!(g.read(cx).state().loading_more(), "a page is loading");
+        g.update(cx, |g, cx| g.show_file_history("own.txt", w, cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(row_oids(cx, &fx), [own]);
+}
+
+/// Selecting a commit drops a merge-base jump, but not the reload the jump
+/// started when it cleared the history filters.
+#[gpui_kit::test]
+fn dropping_a_merge_base_jump_keeps_the_history_it_unfiltered(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    let g = graph(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| {
+        g.update(cx, |g, cx| g.show_file_history("f.txt", w, cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(row_oids(cx, &fx), std::slice::from_ref(&o.feature));
+    cx.update_window(fx.handle, |_, w, cx| {
+        g.update(cx, |g, cx| {
+            let head = |name: &str| Some(format!("refs/heads/{name}"));
+            g.set_merge_base_branches(head("main"), head("feature"), cx);
+            g.jump_to_merge_base(w, cx);
+        });
+    })
+    .unwrap();
+    while !g.read_with(cx, |g, _| g.file_filter().is_empty()) {
+        assert!(cx.executor().tick(), "the jump never cleared the filter");
+    }
+    g.update(cx, |g, cx| g.select(&o.feature, cx));
+    settle(cx, &fx);
+    assert_eq!(selected(cx, &fx).as_ref(), Some(&o.feature));
+    assert_eq!(row_oids(cx, &fx), [o.feature, o.second, o.init]);
 }
 
 /// `zoom-positioning.spec.ts` "git graph commit menu opens at the cursor

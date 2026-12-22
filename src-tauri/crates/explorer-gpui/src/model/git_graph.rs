@@ -1,26 +1,25 @@
 //! The commit graph behind a pane: history pages, refs, the working-tree
 //! row, selection and the selected commit's changed files. GPUI-free.
 //!
-//! Loads run off the UI thread and land through [`Tickets`], so a slow result
-//! for an earlier repository or filter never overwrites a newer one. A reload
-//! (repository change, filter change, mutation) supersedes every page and
-//! detail load in flight. There is no private refresh stack: the pane drives
-//! reloads from the shared repository watch (`DirWatcher::watch_repo`), the
-//! same seam the badges and the SCM panel use (#431/#432).
+//! Loads run off the UI thread, each owned by a task of the view: a reload
+//! (repository change, filter change, mutation) or a newer read drops the
+//! task it supersedes, so a slow result for an earlier repository or filter
+//! never overwrites a newer one. There is no private refresh stack: reloads
+//! follow the repository's watch lease (`ui::git_graph::lease_cached_repos`,
+//! #431/#432).
 
 use std::collections::{HashMap, HashSet};
+use std::rc::{Rc, Weak};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use explorer_platform::git_branch_status::{self, DEFAULT_LIMITS};
 use explorer_platform::git_common::open_repo_at;
-use explorer_platform::git_history::{
-    self, GitLogOptions, GitLogPage, GitRefs, STALE_CURSOR_CODE,
-};
+use explorer_platform::git_history::{self, GitLogOptions, GitLogPage, GitRefs, STALE_CURSOR_CODE};
 use explorer_platform::git_scm;
 
 use crate::domain::diff::{parse_unified_diff, ParsedDiff};
-use crate::domain::git::letter;
+use crate::domain::git::{letter, Section};
 use crate::domain::git_graph::{
     assign_layout, base_update_merge_oids, branch_status_badge, branch_walk_query, palette_targets,
     row_geometry, step_on_branch_line, trace_branch_lineage, uncommitted_connector,
@@ -28,7 +27,7 @@ use crate::domain::git_graph::{
     GraphLayout, LineDirection, LineageTrace, OpenPrBase, PaletteTarget, RefDecoration, RefKind,
     RowGeometry, UNCOMMITTED_OID,
 };
-use crate::model::git::Tickets;
+use crate::domain::weighted_lru::WeightedLru;
 
 /// Commits per page (`git-graph-cache.ts` `PAGE_SIZE`).
 pub const PAGE_SIZE: usize = 300;
@@ -46,30 +45,6 @@ pub struct GraphFilter {
     pub local_only: bool,
     /// Repository-relative path whose commits are shown (#529).
     pub file_path: String,
-}
-
-/// Working-tree grouping for the Uncommitted Changes inline commit panel (#466).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkingSection {
-    Staged,
-    Changes,
-    Untracked,
-    Merge,
-}
-
-impl WorkingSection {
-    pub fn label(self) -> &'static str {
-        match self {
-            WorkingSection::Staged => "Staged Changes",
-            WorkingSection::Changes => "Changes",
-            WorkingSection::Untracked => "Untracked",
-            WorkingSection::Merge => "Merge Conflicts",
-        }
-    }
-
-    pub fn is_staged(self) -> bool {
-        self == WorkingSection::Staged
-    }
 }
 
 /// One page of history in graph terms.
@@ -91,7 +66,7 @@ pub struct ChangedFile {
     /// Porcelain letter: A, M, D, R, C, T (U, ? for the working tree).
     pub status: String,
     /// Set for working-tree files on the Uncommitted Changes row (#466).
-    pub section: Option<WorkingSection>,
+    pub section: Option<Section>,
 }
 
 /// Trunk-aware branch-status snapshot (#1081).
@@ -112,142 +87,89 @@ pub struct Snapshot {
     pub working: Option<Vec<ChangedFile>>,
 }
 
-/// Bounded LRU snapshot cache across graph remounts (`git-graph-cache.ts`, #505).
-/// Keyed by `(repo_root, normalized_filter)`. External watcher changes and
-/// local mutations evict every variant of that repository.
-#[derive(Debug, Default)]
+/// Bounded LRU snapshot cache across graph remounts (`git-graph-cache.ts`, #505),
+/// by repository and filter. External watcher changes and local mutations
+/// evict every variant of that repository.
+#[derive(Debug)]
 pub struct GraphSnapshotCache {
-    entries: Vec<(CacheKey, Snapshot)>,
-    /// When each repository was last invalidated, on [`Self::clock`]. A
-    /// load records [`Self::stamp`] before reading and publishes only if
-    /// its repository was not invalidated since, so a change seen during
-    /// the read never leaves a stale snapshot behind. Bounded by
-    /// [`INVALIDATIONS_MAX`]: a dropped entry raises `floor`.
-    invalidated: std::collections::HashMap<String, u64>,
-    clock: u64,
-    /// The latest dropped invalidation: a repository without an entry
-    /// counts as invalidated then, so dropping never lets a load that
-    /// started before it publish.
-    floor: u64,
+    entries: WeightedLru<(String, GraphFilter), Snapshot>,
+    /// Reads in progress whose repository has not changed since they began.
+    reads: Vec<Weak<str>>,
     /// Count of backend `load_history` invocations (test probe for #505).
     pub log_loads: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct CacheKey {
-    root: String,
-    branches: Option<Vec<String>>,
-    local_only: bool,
-    hide_remote_only: bool,
-    file_path: String,
-}
+/// A history read in progress, named by its repository. A change seen while
+/// it runs ends it: what it read may predate the change, so
+/// [`GraphSnapshotCache::put`] refuses it.
+#[derive(Debug)]
+pub struct CacheRead(Rc<str>);
 
-impl CacheKey {
-    fn new(root: &str, filter: &GraphFilter) -> Self {
+impl Default for GraphSnapshotCache {
+    fn default() -> Self {
         Self {
-            root: root.to_string(),
-            branches: filter.branches.clone(),
-            local_only: filter.local_only,
-            hide_remote_only: filter.hide_remote_only,
-            file_path: filter.file_path.trim().to_string(),
+            entries: WeightedLru::new(GRAPH_CACHE_MAX, 0),
+            reads: Vec::new(),
+            log_loads: 0,
         }
     }
+}
+
+fn cache_key(root: &str, filter: &GraphFilter) -> (String, GraphFilter) {
+    let file_path = filter.file_path.trim().to_string();
+    let filter = GraphFilter {
+        file_path,
+        ..filter.clone()
+    };
+    (root.to_string(), filter)
 }
 
 impl GraphSnapshotCache {
     pub fn get(&mut self, root: &str, filter: &GraphFilter) -> Option<Snapshot> {
-        let key = CacheKey::new(root, filter);
-        let pos = self.entries.iter().position(|(k, _)| *k == key)?;
-        let entry = self.entries.remove(pos);
-        let snap = entry.1.clone();
-        self.entries.push(entry);
-        Some(snap)
+        self.entries.get(&cache_key(root, filter)).cloned()
     }
 
-    /// The moment a load starts reading, to pass to [`Self::put`].
-    pub fn stamp(&self) -> u64 {
-        self.clock
+    /// A load of `root` starts reading; pass the token to [`Self::put`].
+    pub fn begin_read(&mut self, root: &str) -> CacheRead {
+        let read: Rc<str> = root.into();
+        self.reads.retain(|r| r.strong_count() > 0);
+        self.reads.push(Rc::downgrade(&read));
+        CacheRead(read)
     }
 
-    fn invalidated_at(&self, root: &str) -> u64 {
-        self.invalidated.get(root).copied().unwrap_or(self.floor)
-    }
-
-    /// Keeps `snapshot`, whose read started at [`Self::stamp`] `read_at`,
-    /// unless `root` was invalidated since. Returns whether it was kept.
-    pub fn put(
-        &mut self,
-        root: &str,
-        filter: &GraphFilter,
-        snapshot: Snapshot,
-        read_at: u64,
-    ) -> bool {
-        if self.invalidated_at(root) > read_at {
-            return false;
+    /// Keeps the `snapshot` that `read` got under `filter`, unless its
+    /// repository changed meanwhile. Returns whether it was kept.
+    pub fn put(&mut self, read: &CacheRead, filter: &GraphFilter, snapshot: Snapshot) -> bool {
+        let current = self
+            .reads
+            .iter()
+            .any(|r| r.upgrade().is_some_and(|r| Rc::ptr_eq(&r, &read.0)));
+        if current {
+            self.entries.insert(cache_key(&read.0, filter), snapshot, 0);
         }
-        let key = CacheKey::new(root, filter);
-        if let Some(pos) = self.entries.iter().position(|(k, _)| *k == key) {
-            self.entries.remove(pos);
-        }
-        self.entries.push((key, snapshot));
-        if self.entries.len() > GRAPH_CACHE_MAX {
-            let excess = self.entries.len() - GRAPH_CACHE_MAX;
-            self.entries.drain(..excess);
-        }
-        true
+        current
     }
 
-    /// Drops every cached variant of `root` (all filters and local-only modes).
+    /// Drops every cached variant of `root` (all filters and local-only
+    /// modes) and ends its reads in progress.
     pub fn evict_repo(&mut self, root: &str) {
-        self.clock += 1;
-        self.invalidated.insert(root.to_string(), self.clock);
-        if self.invalidated.len() > INVALIDATIONS_MAX {
-            let oldest = self
-                .invalidated
-                .iter()
-                .min_by_key(|(_, at)| **at)
-                .map(|(r, at)| (r.clone(), *at));
-            if let Some((r, at)) = oldest {
-                self.invalidated.remove(&r);
-                self.floor = self.floor.max(at);
-            }
-        }
-        self.entries.retain(|(k, _)| k.root != root);
-    }
-
-    /// Whether a snapshot of `root` under `filter` is cached.
-    pub fn holds(&self, root: &str, filter: &GraphFilter) -> bool {
-        let key = CacheKey::new(root, filter);
-        self.entries.iter().any(|(k, _)| *k == key)
-    }
-
-    /// Whether `root` was invalidated after `read_at` ([`Self::stamp`]):
-    /// a snapshot read then may be stale.
-    pub fn changed_since(&self, root: &str, read_at: u64) -> bool {
-        self.invalidated_at(root) > read_at
-    }
-
-    /// How many repositories' invalidations are remembered.
-    pub fn invalidations_held(&self) -> usize {
-        self.invalidated.len()
+        self.reads
+            .retain(|r| r.upgrade().is_some_and(|r| &*r != root));
+        self.entries.remove_if(|(r, _), _| r == root);
     }
 
     /// The repositories with a cached snapshot.
     pub fn roots(&self) -> HashSet<String> {
-        self.entries.iter().map(|(k, _)| k.root.clone()).collect()
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
+        self.entries
+            .iter()
+            .map(|((root, _), _)| root.clone())
+            .collect()
     }
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 }
-
-/// Repositories whose last invalidation [`GraphSnapshotCache`] remembers.
-pub const INVALIDATIONS_MAX: usize = 256;
 
 /// Entries the commit-file cache keeps (`git-commit-files-cache.ts`, #431).
 pub const COMMIT_FILES_MAX: usize = 50;
@@ -255,44 +177,31 @@ pub const COMMIT_FILES_MAX: usize = 50;
 /// The changed files of commits already opened, by repository and OID
 /// (#431, A:203): a commit's files never change, so reopening one needs no
 /// second read. The Uncommitted Changes row is never cached here.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct CommitFilesCache {
-    entries: Vec<((String, String), Vec<ChangedFile>)>,
+    entries: WeightedLru<(String, String), Vec<ChangedFile>>,
     /// Reads that went to git (test probe).
     pub loads: u64,
 }
 
+impl Default for CommitFilesCache {
+    fn default() -> Self {
+        Self {
+            entries: WeightedLru::new(COMMIT_FILES_MAX, 0),
+            loads: 0,
+        }
+    }
+}
+
 impl CommitFilesCache {
     pub fn get(&mut self, root: &str, oid: &str) -> Option<Vec<ChangedFile>> {
-        let pos = self
-            .entries
-            .iter()
-            .position(|((r, o), _)| r == root && o == oid)?;
-        let entry = self.entries.remove(pos);
-        let files = entry.1.clone();
-        self.entries.push(entry);
-        Some(files)
+        self.entries.get(&(root.into(), oid.into())).cloned()
     }
 
     pub fn put(&mut self, root: &str, oid: &str, files: Vec<ChangedFile>) {
-        if oid == UNCOMMITTED_OID {
-            return;
+        if oid != UNCOMMITTED_OID {
+            self.entries.insert((root.into(), oid.into()), files, 0);
         }
-        self.entries.retain(|((r, o), _)| !(r == root && o == oid));
-        self.entries
-            .push(((root.to_string(), oid.to_string()), files));
-        if self.entries.len() > COMMIT_FILES_MAX {
-            let excess = self.entries.len() - COMMIT_FILES_MAX;
-            self.entries.drain(..excess);
-        }
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
     }
 }
 
@@ -355,18 +264,10 @@ fn log_options(filter: &GraphFilter, refs: &Refs) -> GitLogOptions {
     }
 }
 
-/// Blocking: the working tree's changed files, a full status scan. It costs
-/// seconds on a big repository where the revwalk costs milliseconds, so the
-/// graph paints [`load_history`] first and adds these after (A:013).
-pub fn load_working(root: &str) -> Vec<ChangedFile> {
-    match crate::model::git::status_summary(root) {
-        Ok(summary) => working_files(&summary),
-        Err(_) => Vec::new(),
-    }
-}
-
-/// Blocking: [`load_working`] through the scan it shares with the Source
-/// Control panel (A:203): a scan that started at or after `floor`.
+/// Blocking: the working tree's changed files, a full status scan that
+/// started at or after `floor`, shared with the Source Control panel (A:203).
+/// It costs seconds on a big repository where the revwalk costs milliseconds,
+/// so the graph paints [`load_history`] first and adds these after (A:013).
 pub fn load_working_shared(
     scans: &crate::model::status_scan::StatusScans,
     root: &str,
@@ -378,24 +279,25 @@ pub fn load_working_shared(
     }
 }
 
+/// The order the Uncommitted Changes details list their groups in.
+pub const WORKING_SECTIONS: [Section; 4] = [
+    Section::Staged,
+    Section::Changes,
+    Section::Untracked,
+    Section::Merge,
+];
+
 /// The Uncommitted Changes row's files, from a status summary.
 pub fn working_files(summary: &git_scm::GitStatusSummary) -> Vec<ChangedFile> {
-    let mut out = Vec::new();
-    for (section, list) in [
-        (WorkingSection::Staged, &summary.staged),
-        (WorkingSection::Changes, &summary.changes),
-        (WorkingSection::Untracked, &summary.untracked),
-        (WorkingSection::Merge, &summary.merge),
-    ] {
-        for e in list {
-            out.push(ChangedFile {
-                path: e.path.clone(),
-                status: letter(e.status).to_string(),
-                section: Some(section),
-            });
-        }
-    }
-    out
+    WORKING_SECTIONS
+        .into_iter()
+        .flat_map(|section| section.rows(summary).iter().map(move |e| (section, e)))
+        .map(|(section, e)| ChangedFile {
+            path: e.path.clone(),
+            status: letter(e.status).to_string(),
+            section: Some(section),
+        })
+        .collect()
 }
 
 /// Blocking: trunk-aware branch-status classifications (#1081).
@@ -512,7 +414,7 @@ pub fn load_working_file_diff(
 }
 
 /// Blocking: refs and the first `limit` commits under `filter`, without the
-/// working tree (see [`load_working`]).
+/// working tree (see [`load_working_shared`]).
 pub fn load_history(
     root: &str,
     filter: &GraphFilter,
@@ -530,18 +432,6 @@ pub fn load_history(
         refs,
         working: None,
     })
-}
-
-/// Blocking: [`load_history`] and [`load_working`] together.
-pub fn load_snapshot(
-    root: &str,
-    filter: &GraphFilter,
-    limit: usize,
-    cancelled: &AtomicBool,
-) -> Result<Snapshot, String> {
-    let mut snapshot = load_history(root, filter, limit, cancelled)?;
-    snapshot.working = Some(load_working(root));
-    Ok(snapshot)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -611,61 +501,13 @@ pub struct Detail {
     pub open_diff: Option<FileDiffState>,
 }
 
-/// Fork-point lookup state (`state/git-graph-branches.svelte.ts`, #1083, #1281).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum MergeBaseState {
-    #[default]
-    Idle,
-    Busy {
-        ticket: u64,
-        first_label: String,
-        second_label: String,
-    },
-    Found {
-        first_label: String,
-        second_label: String,
-        oid: String,
-    },
-    Error(String),
-}
-
 /// What [`GraphState::apply_more`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MoreOutcome {
     Appended,
-    /// Superseded by a reload; nothing changed.
-    Ignored,
     /// The cursor went stale: the caller reloads from the top.
     ReloadNeeded,
     Failed,
-}
-
-/// Next step produced by [`GraphState::next_merge_base_reveal_step`] for the
-/// view's thin async driver (#1083, #1281).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MergeBaseStep {
-    /// Active history filters must be cleared and reloaded before revealing.
-    ClearFilterAndReload { reload_ticket: u64, limit: usize },
-    /// Ancestor is not in the loaded pages yet; load the next cursor page.
-    LoadMore {
-        more_ticket: u64,
-        cursor: String,
-        filter: GraphFilter,
-        refs: Refs,
-    },
-    /// Ancestor is loaded and ready to select/reveal.
-    Reveal(String),
-    /// Lookup settled with an error state.
-    Failed,
-    /// Lookup ticket was superseded; stop silently.
-    Stale,
-}
-
-#[derive(Debug, Clone)]
-struct CachedTrace {
-    row: usize,
-    generation: u64,
-    trace: Arc<LineageTrace>,
 }
 
 /// One pane's commit graph.
@@ -675,16 +517,10 @@ pub struct GraphState {
     pub filter: GraphFilter,
     snapshot: Option<Snapshot>,
     load_error: Option<String>,
-    reload_tickets: Tickets,
     /// A reload is in flight: no page may start from the current cursor.
     reloading: bool,
-    more_tickets: Tickets,
     /// A page load is in flight (one at a time).
     loading_more: bool,
-    detail_tickets: Tickets,
-    diff_tickets: Tickets,
-    merge_base_tickets: Tickets,
-    merge_base: MergeBaseState,
     branch_statuses: BranchStatusSnapshot,
     branch_authors: HashMap<String, String>,
     open_prs: Vec<OpenPrBase>,
@@ -694,15 +530,12 @@ pub struct GraphState {
     rows: Vec<GraphCommit>,
     layout: GraphLayout,
     geometry: Vec<RowGeometry>,
-    /// Bumped on every `rebuild()` so cached lineage traces stay coherent.
-    layout_generation: u64,
-    cached_trace: Option<CachedTrace>,
+    /// The lineage trace of one row, until the next `rebuild()`.
+    cached_trace: Option<(usize, Arc<LineageTrace>)>,
     trace_computations: usize,
     selected: Option<String>,
     detail: Option<Detail>,
     now_ms: i64,
-    /// The reload whose history is on screen; its status scan may land.
-    applied_reload: Option<u64>,
 }
 
 impl GraphState {
@@ -712,14 +545,8 @@ impl GraphState {
             filter: GraphFilter::default(),
             snapshot: None,
             load_error: None,
-            reload_tickets: Tickets::default(),
             reloading: false,
-            more_tickets: Tickets::default(),
             loading_more: false,
-            detail_tickets: Tickets::default(),
-            diff_tickets: Tickets::default(),
-            merge_base_tickets: Tickets::default(),
-            merge_base: MergeBaseState::Idle,
             branch_statuses: BranchStatusSnapshot::default(),
             branch_authors: HashMap::new(),
             open_prs: Vec::new(),
@@ -727,13 +554,11 @@ impl GraphState {
             rows: Vec::new(),
             layout: assign_layout(&[], None),
             geometry: Vec::new(),
-            layout_generation: 0,
             cached_trace: None,
             trace_computations: 0,
             selected: None,
             detail: None,
             now_ms: 0,
-            applied_reload: None,
         }
     }
 
@@ -760,43 +585,20 @@ impl GraphState {
         Some(s.clone())
     }
 
-    /// Starts a full reload. Supersedes page and detail loads in flight. The
-    /// limit keeps every page already loaded, so a refresh never shrinks the
-    /// scrolled history. Any pending merge-base lookup is retired (#1083).
-    pub fn request_reload(&mut self) -> (u64, usize) {
-        self.cancel_merge_base();
-        self.more_tickets.cancel();
+    /// Starts a full reload: no page starts until it lands. Returns its
+    /// limit, which keeps every page already loaded, so a refresh never
+    /// shrinks the scrolled history.
+    pub fn begin_reload(&mut self) -> usize {
         self.loading_more = false;
         self.reloading = true;
         let loaded = self.snapshot.as_ref().map_or(0, |s| {
             s.page.commits.iter().filter(|c| c.stash.is_none()).count()
         });
-        (self.reload_tickets.issue(), loaded.max(PAGE_SIZE))
+        loaded.max(PAGE_SIZE)
     }
 
-    /// Starts a reload keeping an in-flight merge-base lookup alive (used when
-    /// the merge-base reveal itself clears filters before paging).
-    pub fn request_reload_for_reveal(&mut self) -> (u64, usize) {
-        self.more_tickets.cancel();
-        self.loading_more = false;
-        self.reloading = true;
-        (self.reload_tickets.issue(), PAGE_SIZE)
-    }
-
-    pub fn apply_reload(
-        &mut self,
-        ticket: u64,
-        result: Result<Snapshot, String>,
-        now_ms: i64,
-    ) -> bool {
-        if !self.reload_tickets.accept(ticket) {
-            return false;
-        }
-        // A page requested from the old snapshot (between the reload's
-        // request and now) must not land on the new rows.
+    pub fn apply_reload(&mut self, result: Result<Snapshot, String>, now_ms: i64) {
         self.reloading = false;
-        self.more_tickets.cancel();
-        self.loading_more = false;
         match result {
             Ok(mut snapshot) => {
                 // History without its status scan keeps the last scan's
@@ -806,7 +608,6 @@ impl GraphState {
                 }
                 self.snapshot = Some(snapshot);
                 self.load_error = None;
-                self.applied_reload = Some(ticket);
             }
             Err(e) => {
                 self.snapshot = None;
@@ -815,47 +616,34 @@ impl GraphState {
         }
         self.now_ms = now_ms;
         self.rebuild();
-        // A selection that left the history closes its details; one that
-        // stayed reloads them (the files of "*" change with the tree).
-        if self
-            .selected
-            .as_ref()
-            .is_some_and(|oid| !self.rows.iter().any(|r| &r.oid == oid))
-        {
-            self.selected = None;
-            self.detail = None;
-            self.detail_tickets.cancel();
-        }
-        true
+        self.drop_lost_selection();
     }
 
-    /// The status scan of reload `ticket` finished: the uncommitted row
-    /// appears or updates, and an open "*" detail shows the new files.
-    /// False for a scan of a superseded reload.
-    pub fn apply_working(&mut self, ticket: u64, files: Vec<ChangedFile>) -> bool {
-        if self.applied_reload != Some(ticket) || self.reloading {
-            return false;
+    /// A selection that left the rows closes its details.
+    fn drop_lost_selection(&mut self) {
+        if self.selected_row().is_none() {
+            self.deselect();
         }
+    }
+
+    /// The reload's status scan finished: the uncommitted row appears or
+    /// updates, and an open "*" detail shows the new files.
+    pub fn apply_working(&mut self, files: Vec<ChangedFile>) {
         let Some(snapshot) = &mut self.snapshot else {
-            return false;
+            return;
         };
         snapshot.working = Some(files);
         self.rebuild();
+        self.drop_lost_selection();
         if self.selected.as_deref() == Some(UNCOMMITTED_OID) {
-            if self.position_of(UNCOMMITTED_OID).is_some() {
-                self.detail = None;
-                self.select(UNCOMMITTED_OID);
-            } else {
-                self.selected = None;
-                self.detail = None;
-            }
+            self.detail = None;
+            self.select(UNCOMMITTED_OID);
         }
-        true
     }
 
-    /// The next page's ticket and cursor, unless one is loading or there is
-    /// no more history.
-    pub fn request_more(&mut self) -> Option<(u64, String)> {
+    /// The next page's cursor, unless one is loading or there is no more
+    /// history.
+    pub fn request_more(&mut self) -> Option<String> {
         if self.loading_more || self.reloading {
             return None;
         }
@@ -865,16 +653,13 @@ impl GraphState {
         }
         let cursor = page.next_cursor.clone()?;
         self.loading_more = true;
-        Some((self.more_tickets.issue(), cursor))
+        Some(cursor)
     }
 
-    pub fn apply_more(&mut self, ticket: u64, result: Result<Page, MoreError>) -> MoreOutcome {
-        if !self.more_tickets.accept(ticket) {
-            return MoreOutcome::Ignored;
-        }
+    pub fn apply_more(&mut self, result: Result<Page, MoreError>) -> MoreOutcome {
         self.loading_more = false;
         let Some(snapshot) = &mut self.snapshot else {
-            return MoreOutcome::Ignored;
+            return MoreOutcome::Failed;
         };
         match result {
             Ok(page) => {
@@ -904,7 +689,6 @@ impl GraphState {
     }
 
     fn rebuild(&mut self) {
-        self.layout_generation = self.layout_generation.wrapping_add(1);
         self.cached_trace = None;
         let Some(s) = &self.snapshot else {
             self.rows.clear();
@@ -927,40 +711,26 @@ impl GraphState {
             base_update_merge_oids(&s.page.commits, &s.page.decorations, &self.open_prs);
     }
 
-    /// Computes or reuses the cached lineage trace for `(target_oid, enabled)`,
-    /// keyed by `(row, layout_generation)` so rendering N visible rows never
-    /// recomputes `trace_branch_lineage` per row or per frame.
-    pub fn sync_trace(&mut self, target_oid: Option<&str>, enabled: bool) -> Option<&LineageTrace> {
-        if !enabled {
-            self.cached_trace = None;
-            return None;
+    /// Computes or reuses the lineage trace of `target_oid` (none unless
+    /// `enabled`), so rendering N visible rows never recomputes
+    /// `trace_branch_lineage` per row or per frame.
+    pub fn sync_trace(&mut self, target_oid: Option<&str>, enabled: bool) {
+        let row = target_oid
+            .filter(|_| enabled)
+            .and_then(|oid| self.position_of(oid));
+        if row == self.cached_trace.as_ref().map(|(row, _)| *row) {
+            return;
         }
-        let Some(row) = target_oid.and_then(|oid| self.position_of(oid)) else {
-            self.cached_trace = None;
-            return None;
-        };
-        let hit = self
-            .cached_trace
-            .as_ref()
-            .is_some_and(|c| c.row == row && c.generation == self.layout_generation);
-        if !hit {
-            let trace = Arc::new(trace_branch_lineage(&self.rows, &self.layout, row));
+        self.cached_trace = row.map(|row| {
             self.trace_computations += 1;
-            self.cached_trace = Some(CachedTrace {
-                row,
-                generation: self.layout_generation,
-                trace,
-            });
-        }
-        self.cached_trace.as_ref().map(|c| c.trace.as_ref())
+            let trace = trace_branch_lineage(&self.rows, &self.layout, row);
+            (row, Arc::new(trace))
+        });
     }
 
-    /// The currently cached lineage trace (populated by [`GraphState::sync_trace`]).
+    /// The trace [`GraphState::sync_trace`] left.
     pub fn cached_trace(&self) -> Option<Arc<LineageTrace>> {
-        self.cached_trace
-            .as_ref()
-            .filter(|c| c.generation == self.layout_generation)
-            .map(|c| Arc::clone(&c.trace))
+        self.cached_trace.as_ref().map(|(_, trace)| trace.clone())
     }
 
     /// Number of times `trace_branch_lineage` has been computed (perf probe).
@@ -1000,137 +770,6 @@ impl GraphState {
 
     pub fn base_update_merges(&self) -> &HashSet<String> {
         &self.base_update_merges
-    }
-
-    // ── Fork-point / merge-base lookup (#1083, #1281) ─────────────────────
-
-    pub fn merge_base(&self) -> &MergeBaseState {
-        &self.merge_base
-    }
-
-    pub fn merge_base_busy(&self) -> bool {
-        matches!(self.merge_base, MergeBaseState::Busy { .. })
-    }
-
-    /// Accepts a merge-base lookup and returns its ticket, or `None` if one is
-    /// already running.
-    pub fn begin_merge_base(&mut self, first_label: String, second_label: String) -> Option<u64> {
-        if self.merge_base_busy() {
-            return None;
-        }
-        let ticket = self.merge_base_tickets.issue();
-        self.merge_base = MergeBaseState::Busy {
-            ticket,
-            first_label,
-            second_label,
-        };
-        Some(ticket)
-    }
-
-    pub fn is_merge_base_current(&self, ticket: u64) -> bool {
-        matches!(self.merge_base, MergeBaseState::Busy { ticket: t, .. } if t == ticket)
-    }
-
-    pub fn cancel_merge_base(&mut self) {
-        self.merge_base_tickets.cancel();
-        self.merge_base = MergeBaseState::Idle;
-    }
-
-    pub fn settle_merge_base(&mut self, ticket: u64, result: Result<String, String>) -> bool {
-        if !self.is_merge_base_current(ticket) || !self.merge_base_tickets.accept(ticket) {
-            return false;
-        }
-        let (first_label, second_label) = match &self.merge_base {
-            MergeBaseState::Busy {
-                first_label,
-                second_label,
-                ..
-            } => (first_label.clone(), second_label.clone()),
-            _ => return false,
-        };
-        self.merge_base = match result {
-            Ok(oid) => MergeBaseState::Found {
-                first_label,
-                second_label,
-                oid,
-            },
-            Err(e) => MergeBaseState::Error(e),
-        };
-        true
-    }
-
-    /// Processes the backend `find_merge_base` reply for `ticket`. Returns
-    /// `Some(oid)` when the ticket is still current and a common ancestor was
-    /// found, or settles any error / missing-ancestor state and returns `None`.
-    pub fn settle_merge_base_lookup(
-        &mut self,
-        ticket: u64,
-        found: Result<Option<String>, String>,
-    ) -> Option<String> {
-        if !self.is_merge_base_current(ticket) {
-            return None;
-        }
-        match found {
-            Ok(Some(oid)) => Some(oid),
-            Ok(None) => {
-                self.settle_merge_base(
-                    ticket,
-                    Err("These branches have no common ancestor".into()),
-                );
-                None
-            }
-            Err(e) => {
-                self.settle_merge_base(ticket, Err(e));
-                None
-            }
-        }
-    }
-
-    /// Drives the post-lookup reveal loop for `ticket` and `oid`:
-    /// 1. If any history filter is active, clears it and returns
-    ///    `MergeBaseStep::ClearFilterAndReload`.
-    /// 2. If `oid` is already loaded, returns `MergeBaseStep::Reveal(oid)`.
-    /// 3. Otherwise requests the next cursor page (`MergeBaseStep::LoadMore`),
-    ///    or settles an error (`MergeBaseStep::Failed`) if history ran out.
-    pub fn next_merge_base_reveal_step(&mut self, ticket: u64, oid: &str) -> MergeBaseStep {
-        if !self.is_merge_base_current(ticket) {
-            return MergeBaseStep::Stale;
-        }
-        if self.filter != GraphFilter::default() {
-            self.filter = GraphFilter::default();
-            let (reload_ticket, limit) = self.request_reload_for_reveal();
-            return MergeBaseStep::ClearFilterAndReload {
-                reload_ticket,
-                limit,
-            };
-        }
-        if self.position_of(oid).is_some() {
-            return MergeBaseStep::Reveal(oid.to_string());
-        }
-        match self.request_more() {
-            Some((more_ticket, cursor)) => MergeBaseStep::LoadMore {
-                more_ticket,
-                cursor,
-                filter: self.filter.clone(),
-                refs: self.refs().cloned().unwrap_or_default(),
-            },
-            None => {
-                self.fail_merge_base_reveal(ticket);
-                MergeBaseStep::Failed
-            }
-        }
-    }
-
-    /// Settles `ticket` with the standard reveal failure error when paging or
-    /// filter-clear reload could not expose the ancestor commit.
-    pub fn fail_merge_base_reveal(&mut self, ticket: u64) {
-        self.settle_merge_base(
-            ticket,
-            Err(
-                "Could not reveal the merge-base; history changed or is incomplete. Try again."
-                    .into(),
-            ),
-        );
     }
 
     /// Nothing loaded yet and no error: the first load is running.
@@ -1202,147 +841,88 @@ impl GraphState {
         self.detail.as_ref()
     }
 
-    /// Selects `oid` and opens its details. Returns the detail ticket when
-    /// the files must be loaded (the working-tree row's are known already).
-    pub fn select(&mut self, oid: &str) -> Option<u64> {
+    /// Selects `oid` and opens its details. Returns whether its files must
+    /// be loaded (the working-tree row's are known already).
+    pub fn select(&mut self, oid: &str) -> bool {
         if self.selected.as_deref() == Some(oid) && self.detail.is_some() {
-            return None;
-        }
-        self.selected = Some(oid.to_string());
-        self.diff_tickets.cancel();
-        if oid == UNCOMMITTED_OID {
-            self.detail_tickets.cancel();
-            self.detail = Some(Detail {
-                oid: oid.to_string(),
-                files: Some(Ok(self
-                    .snapshot
-                    .as_ref()
-                    .and_then(|s| s.working.clone())
-                    .unwrap_or_default())),
-                open_diff: None,
-            });
-            return None;
-        }
-        self.detail = Some(Detail {
-            oid: oid.to_string(),
-            files: None,
-            open_diff: None,
-        });
-        Some(self.detail_tickets.issue())
-    }
-
-    /// Click semantics on a commit row: clicking the already-open row closes
-    /// its inline detail panel; clicking another row opens it (#221).
-    pub fn toggle_select(&mut self, oid: &str) -> (bool, Option<u64>) {
-        if self.selected.as_deref() == Some(oid) && self.detail.is_some() {
-            self.close_detail();
-            self.selected = None;
-            return (false, None);
-        }
-        (true, self.select(oid))
-    }
-
-    /// Re-requests the open commit's files (after a reload). A closed
-    /// detail stays closed.
-    pub fn reload_detail(&mut self) -> Option<(u64, String)> {
-        self.detail.as_ref()?;
-        let oid = self.selected.clone()?;
-        self.diff_tickets.cancel();
-        if oid == UNCOMMITTED_OID {
-            self.detail = None;
-            self.select(&oid);
-            return None;
-        }
-        self.detail = Some(Detail {
-            oid: oid.clone(),
-            files: None,
-            open_diff: None,
-        });
-        Some((self.detail_tickets.issue(), oid))
-    }
-
-    pub fn apply_detail(
-        &mut self,
-        ticket: u64,
-        oid: &str,
-        files: Result<Vec<ChangedFile>, String>,
-    ) -> bool {
-        if !self.detail_tickets.accept(ticket) {
             return false;
         }
-        match &mut self.detail {
-            Some(d) if d.oid == oid => {
-                d.files = Some(files);
-                true
-            }
-            _ => false,
-        }
+        self.selected = Some(oid.to_string());
+        let known = (oid == UNCOMMITTED_OID).then(|| {
+            let working = self.snapshot.as_ref().and_then(|s| s.working.clone());
+            Ok(working.unwrap_or_default())
+        });
+        let load = known.is_none();
+        self.detail = Some(Detail {
+            oid: oid.to_string(),
+            files: known,
+            open_diff: None,
+        });
+        load
+    }
+
+    pub fn deselect(&mut self) {
+        self.selected = None;
+        self.detail = None;
+    }
+
+    /// Opens an open detail afresh after a reload (the files of "*" change
+    /// with the tree); a closed one stays closed. Returns the commit whose
+    /// files must be loaded.
+    pub fn reload_detail(&mut self) -> Option<String> {
+        self.detail.take()?;
+        let oid = self.selected.clone()?;
+        self.select(&oid).then_some(oid)
+    }
+
+    /// The files of `oid` arrived: false when its details are not open.
+    pub fn apply_detail(&mut self, oid: &str, files: Result<Vec<ChangedFile>, String>) -> bool {
+        let open = self.detail.as_mut().filter(|d| d.oid == oid);
+        open.map(|d| d.files = Some(files)).is_some()
     }
 
     /// Toggles the inline diff for `(path, staged)` inside the currently open
-    /// detail panel (#221). Returns `Some(ticket)` when a diff load must start,
-    /// or `None` when collapsed.
-    pub fn toggle_file_diff(&mut self, path: &str, staged: bool) -> Option<u64> {
-        let detail = self.detail.as_mut()?;
-        if detail
-            .open_diff
-            .as_ref()
-            .is_some_and(|d| d.path == path && d.staged == staged)
-        {
-            detail.open_diff = None;
-            self.diff_tickets.cancel();
-            return None;
-        }
-        detail.open_diff = Some(FileDiffState {
+    /// detail panel (#221). Returns whether it opened and must be loaded.
+    pub fn toggle_file_diff(&mut self, path: &str, staged: bool) -> bool {
+        let Some(detail) = &mut self.detail else {
+            return false;
+        };
+        let shown = |d: &FileDiffState| d.path == path && d.staged == staged;
+        detail.open_diff = (!detail.open_diff.as_ref().is_some_and(shown)).then(|| FileDiffState {
             path: path.to_string(),
             staged,
             content: None,
         });
-        Some(self.diff_tickets.issue())
+        detail.open_diff.is_some()
     }
 
     /// Collapses the inline diff, if any (it moved to the preview).
     pub fn close_file_diff(&mut self) {
-        if let Some(detail) = self.detail.as_mut() {
-            if detail.open_diff.take().is_some() {
-                self.diff_tickets.cancel();
-            }
+        if let Some(detail) = &mut self.detail {
+            detail.open_diff = None;
         }
     }
 
+    /// The diff of `(path, staged)` arrived: nothing when it closed meanwhile.
     pub fn apply_file_diff(
         &mut self,
-        ticket: u64,
-        oid: &str,
         path: &str,
         staged: bool,
         content: Result<ParsedDiff, String>,
-    ) -> bool {
-        if !self.diff_tickets.accept(ticket) {
-            return false;
+    ) {
+        let open = self.detail.as_mut().and_then(|d| d.open_diff.as_mut());
+        if let Some(diff) = open.filter(|d| d.path == path && d.staged == staged) {
+            diff.content = Some(content);
         }
-        let Some(detail) = self.detail.as_mut().filter(|d| d.oid == oid) else {
-            return false;
-        };
-        let Some(diff) = detail
-            .open_diff
-            .as_mut()
-            .filter(|d| d.path == path && d.staged == staged)
-        else {
-            return false;
-        };
-        diff.content = Some(content);
-        true
     }
 
     pub fn close_detail(&mut self) {
         self.detail = None;
-        self.detail_tickets.cancel();
-        self.diff_tickets.cancel();
     }
 
-    /// Moves the selection by `delta` rows (clamped); returns the new row.
-    pub fn move_selection(&mut self, delta: isize) -> Option<(usize, Option<u64>)> {
+    /// Moves the selection by `delta` rows (clamped); returns the new row
+    /// and whether its files must be loaded.
+    pub fn move_selection(&mut self, delta: isize) -> Option<(usize, bool)> {
         if self.rows.is_empty() {
             return None;
         }
@@ -1356,7 +936,7 @@ impl GraphState {
     }
 
     /// Ctrl+Down / Ctrl+Up (#530): jump along the selected commit's line.
-    pub fn step_on_line(&mut self, direction: LineDirection) -> Option<(usize, Option<u64>)> {
+    pub fn step_on_line(&mut self, direction: LineDirection) -> Option<(usize, bool)> {
         let from = self.selected_row()?;
         let to = step_on_branch_line(&self.rows, from, direction)?;
         let oid = self.rows[to].oid.clone();
@@ -1432,12 +1012,28 @@ mod tests {
         AtomicBool::new(false)
     }
 
+    fn load_working(root: &str) -> Vec<ChangedFile> {
+        working_files(&crate::model::git::status_summary(root).unwrap())
+    }
+
+    /// History and working tree together.
+    fn load_snapshot(
+        root: &str,
+        filter: &GraphFilter,
+        limit: usize,
+        cancelled: &AtomicBool,
+    ) -> Result<Snapshot, String> {
+        let mut snapshot = load_history(root, filter, limit, cancelled)?;
+        snapshot.working = Some(load_working(root));
+        Ok(snapshot)
+    }
+
     fn loaded(root: &str, filter: GraphFilter) -> GraphState {
         let mut g = GraphState::new(root);
         g.filter = filter;
-        let (t, limit) = g.request_reload();
-        let snap = load_snapshot(root, &g.filter.clone(), limit, &no_cancel());
-        assert!(g.apply_reload(t, snap, 0));
+        let limit = g.begin_reload();
+        let snap = load_snapshot(root, &g.filter, limit, &no_cancel());
+        g.apply_reload(snap, 0);
         g
     }
 
@@ -1454,7 +1050,7 @@ mod tests {
 
     /// History paints before the status scan (A:013): a history-only
     /// reload shows the commits at once, keeps the last scan's uncommitted
-    /// row meanwhile, and the scan of a superseded reload is dropped.
+    /// row meanwhile.
     #[test]
     fn history_paints_before_the_working_tree_scan() {
         let (_d, root) = repo();
@@ -1466,45 +1062,23 @@ mod tests {
             "no status scan in the history load"
         );
         let mut g = GraphState::new(&root);
-        let (t1, _) = g.request_reload();
-        assert!(g.apply_reload(t1, history, 0));
+        g.begin_reload();
+        g.apply_reload(history, 0);
         assert_eq!(g.rows().len(), 4, "commits paint without the scan");
         assert!(g.position_of(UNCOMMITTED_OID).is_none());
-        assert!(g.apply_working(t1, load_working(&root)));
+        g.apply_working(load_working(&root));
         assert_eq!(g.position_of(UNCOMMITTED_OID), Some(0));
 
-        let (t2, _) = g.request_reload();
-        assert!(!g.apply_working(t1, Vec::new()), "superseded scan dropped");
+        g.begin_reload();
         let again = load_history(&root, &GraphFilter::default(), PAGE_SIZE, &no_cancel());
-        assert!(g.apply_reload(t2, again, 0));
+        g.apply_reload(again, 0);
         assert_eq!(
             g.position_of(UNCOMMITTED_OID),
             Some(0),
             "the last scan's row stays until the new scan lands"
         );
-        assert!(g.apply_working(t2, Vec::new()));
+        g.apply_working(Vec::new());
         assert!(g.position_of(UNCOMMITTED_OID).is_none(), "clean now");
-    }
-
-    /// A:202 (#432): a reload asked for while another is still loading is
-    /// never dropped. The earlier load, read before the new commit, lands
-    /// after the second request and is refused; the second's lands and
-    /// shows the commit.
-    #[test]
-    fn a_reload_asked_for_mid_load_supersedes_it_and_lands() {
-        let (_d, root) = repo();
-        let mut g = loaded(&root, GraphFilter::default());
-        let (first, limit) = g.request_reload();
-        let stale = load_snapshot(&root, &g.filter.clone(), limit, &no_cancel());
-        commit(Path::new(&root), "c.txt", "after");
-        let (second, limit) = g.request_reload();
-        let fresh = load_snapshot(&root, &g.filter.clone(), limit, &no_cancel());
-        assert!(
-            !g.apply_reload(first, stale, 0),
-            "the earlier load is refused"
-        );
-        assert!(g.apply_reload(second, fresh, 0), "the later one lands");
-        assert_eq!(summaries(&g)[0], "after");
     }
 
     #[test]
@@ -1535,7 +1109,7 @@ mod tests {
         fs::write(Path::new(&root).join("new.txt"), "n").unwrap();
         let mut g = loaded(&root, GraphFilter::default());
         assert_eq!(g.rows()[0].summary, "Uncommitted Changes (2)");
-        assert_eq!(g.select(UNCOMMITTED_OID), None, "files known already");
+        assert!(!g.select(UNCOMMITTED_OID), "files known already");
         let files = g.detail().unwrap().files.clone().unwrap().unwrap();
         let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths, ["a.txt", "new.txt"]);
@@ -1621,38 +1195,24 @@ mod tests {
         let mut g = loaded(&root, GraphFilter::default());
         assert_eq!(g.rows().len(), PAGE_SIZE);
         assert!(g.has_more());
-        let (t, cursor) = g.request_more().unwrap();
+        let cursor = g.request_more().unwrap();
         assert!(g.request_more().is_none(), "one page at a time");
         let refs = g.refs().unwrap().clone();
         let page = load_more(&root, &g.filter, &refs, &cursor, &no_cancel());
-        assert_eq!(g.apply_more(t, page), MoreOutcome::Appended);
+        assert_eq!(g.apply_more(page), MoreOutcome::Appended);
         assert_eq!(g.rows().len(), PAGE_SIZE + 5);
         assert_eq!(g.rows().last().unwrap().summary, "c0");
         assert!(!g.has_more());
 
-        // A reload supersedes a page in flight.
+        // While a reload is pending no page starts from the old cursor.
         let mut g = loaded(&root, GraphFilter::default());
-        let (t, _) = g.request_more().unwrap();
-        let _ = g.request_reload();
-        assert_eq!(g.apply_more(t, Ok(Page::default())), MoreOutcome::Ignored);
-
-        // While a reload is pending no page starts from the old cursor, and
-        // one requested before the reload cannot land on its rows.
-        let mut g = loaded(&root, GraphFilter::default());
-        let (stale, _) = g.request_more().unwrap();
-        let (t, limit) = g.request_reload();
+        g.request_more().unwrap();
+        let limit = g.begin_reload();
         assert!(g.request_more().is_none(), "no page while reloading");
         let snap = load_snapshot(&root, &GraphFilter::default(), limit, &no_cancel());
-        assert!(g.apply_reload(t, snap, 0));
-        let bogus = Page {
-            commits: vec![g.rows()[0].clone()],
-            has_more: true,
-            next_cursor: Some("bogus".into()),
-            ..Default::default()
-        };
-        assert_eq!(g.apply_more(stale, Ok(bogus)), MoreOutcome::Ignored);
+        g.apply_reload(snap, 0);
         assert_eq!(g.rows().len(), PAGE_SIZE);
-        let (_, cursor) = g.request_more().expect("paging resumes");
+        let cursor = g.request_more().expect("paging resumes");
         assert_eq!(cursor, g.rows().last().unwrap().oid, "the reload's cursor");
 
         // A cursor rewritten away (history rewrite) is stale.
@@ -1665,9 +1225,9 @@ mod tests {
         );
         assert_eq!(err, Err(MoreError::StaleCursor));
         let mut g = loaded(&root, GraphFilter::default());
-        let (t, _) = g.request_more().unwrap();
+        g.request_more().unwrap();
         assert_eq!(
-            g.apply_more(t, Err(MoreError::StaleCursor)),
+            g.apply_more(Err(MoreError::StaleCursor)),
             MoreOutcome::ReloadNeeded
         );
     }
@@ -1677,17 +1237,17 @@ mod tests {
         let (_d, root) = repo();
         let mut g = loaded(&root, GraphFilter::default());
         let (_, s1) = row_of(&g, "s1");
-        g.select(&s1).unwrap();
+        assert!(g.select(&s1));
         g.close_detail();
-        let (t, limit) = g.request_reload();
+        let limit = g.begin_reload();
         let snap = load_snapshot(&root, &GraphFilter::default(), limit, &no_cancel());
-        assert!(g.apply_reload(t, snap, 0));
+        g.apply_reload(snap, 0);
         assert_eq!(g.reload_detail(), None);
         assert!(g.detail().is_none());
         assert_eq!(g.selected(), Some(s1.as_str()), "the selection stays");
         // An open one is re-requested.
-        g.select(&s1).unwrap();
-        assert_eq!(g.reload_detail().map(|(_, oid)| oid), Some(s1));
+        assert!(g.select(&s1));
+        assert_eq!(g.reload_detail(), Some(s1));
     }
 
     #[test]
@@ -1696,10 +1256,10 @@ mod tests {
         let mut g = loaded(&root, GraphFilter::default());
         let (_, s1) = row_of(&g, "s1");
         let (_, m1) = row_of(&g, "m1");
-        let t1 = g.select(&s1).unwrap();
-        let t2 = g.select(&m1).unwrap();
+        assert!(g.select(&s1));
+        assert!(g.select(&m1));
         let files = load_commit_files(&root, &s1);
-        assert!(!g.apply_detail(t1, &s1, files), "superseded selection");
+        assert!(!g.apply_detail(&s1, files), "superseded selection");
         let files = load_commit_files(&root, &m1).unwrap();
         assert_eq!(
             files,
@@ -1709,7 +1269,7 @@ mod tests {
                 section: None,
             }]
         );
-        assert!(g.apply_detail(t2, &m1, Ok(files)));
+        assert!(g.apply_detail(&m1, Ok(files)));
         assert_eq!(g.detail().unwrap().oid, m1);
     }
 
@@ -1722,9 +1282,9 @@ mod tests {
         g.filter.branches = Some(vec!["main".into()]);
         git(Path::new(&root), &["reset", "-q", "--hard", "HEAD~1"]);
         git(Path::new(&root), &["branch", "-q", "-D", "side"]);
-        let (t, limit) = g.request_reload();
-        let snap = load_snapshot(&root, &g.filter.clone(), limit, &no_cancel());
-        g.apply_reload(t, snap, 0);
+        let limit = g.begin_reload();
+        let snap = load_snapshot(&root, &g.filter, limit, &no_cancel());
+        g.apply_reload(snap, 0);
         assert_eq!(g.selected(), None);
         assert!(g.detail().is_none());
     }
@@ -1761,10 +1321,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = crate::domain::wire::to_wire(dir.path());
         let mut g = GraphState::new(&root);
-        let (t, limit) = g.request_reload();
-        let snap = load_snapshot(&root, &GraphFilter::default(), limit, &no_cancel());
+        let limit = g.begin_reload();
+        let snap = load_history(&root, &GraphFilter::default(), limit, &no_cancel());
         assert!(snap.is_err());
-        g.apply_reload(t, snap, 0);
+        g.apply_reload(snap, 0);
         assert!(!g.pending());
         assert!(g.load_error().is_some());
         assert!(g.rows().is_empty());
@@ -1788,7 +1348,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_base_requires_exact_ref_identities_and_reload_retires_pending() {
+    fn merge_base_requires_exact_ref_identities() {
         let (_d, root) = repo();
         let p = Path::new(&root);
         let base = git(p, &["rev-parse", "main~1"]);
@@ -1799,16 +1359,6 @@ mod tests {
             .unwrap();
         assert_eq!(found, git(p, &["rev-parse", "side"]));
         assert!(find_merge_base(&root, "main", "side").is_err());
-
-        let mut g = loaded(&root, GraphFilter::default());
-        let ticket = g
-            .begin_merge_base("main".into(), "side".into())
-            .expect("accepted");
-        assert!(g.merge_base_busy());
-        // A reload retires the in-flight merge-base lookup (#1281).
-        let _ = g.request_reload();
-        assert!(!g.merge_base_busy());
-        assert!(!g.settle_merge_base(ticket, Ok(found)));
     }
 
     #[test]
@@ -1837,17 +1387,19 @@ mod tests {
             local_only: true,
             ..Default::default()
         };
-        cache.put(&root, &default_filter, snap.clone(), 0);
-        cache.put(&root, &local_filter, snap.clone(), 0);
+        let read = cache.begin_read(&root);
+        assert!(cache.put(&read, &default_filter, snap.clone()));
+        assert!(cache.put(&read, &local_filter, snap.clone()));
         assert!(cache.get(&root, &default_filter).is_some());
         cache.evict_repo(&root);
         assert!(cache.get(&root, &default_filter).is_none());
         assert!(cache.get(&root, &local_filter).is_none());
 
         for i in 0..(GRAPH_CACHE_MAX + 4) {
-            cache.put(&format!("/repo/{i}"), &default_filter, snap.clone(), 0);
+            let read = cache.begin_read(&format!("/repo/{i}"));
+            cache.put(&read, &default_filter, snap.clone());
         }
-        assert_eq!(cache.len(), GRAPH_CACHE_MAX);
+        assert_eq!(cache.roots().len(), GRAPH_CACHE_MAX);
         assert!(cache.get("/repo/0", &default_filter).is_none());
         assert!(cache.get("/repo/4", &default_filter).is_some());
     }
@@ -1860,37 +1412,15 @@ mod tests {
         let snap = load_snapshot(&root, &GraphFilter::default(), PAGE_SIZE, &no_cancel()).unwrap();
         let mut cache = GraphSnapshotCache::default();
         let filter = GraphFilter::default();
-        let read_at = cache.stamp();
+        let read = cache.begin_read(&root);
         cache.evict_repo(&root); // a change lands during the read
-        assert!(!cache.put(&root, &filter, snap.clone(), read_at));
+        let after = cache.begin_read(&root);
+        assert!(!cache.put(&read, &filter, snap.clone()));
         assert!(cache.get(&root, &filter).is_none());
         // Another repository's change during a read does not matter.
-        let read_at = cache.stamp();
         cache.evict_repo("/elsewhere");
-        assert!(cache.put(&root, &filter, snap, read_at));
+        assert!(cache.put(&after, &filter, snap));
         assert!(cache.get(&root, &filter).is_some());
-    }
-
-    #[test]
-    fn remembered_invalidations_are_bounded_and_forgetting_one_never_admits_a_stale_read() {
-        let (_d, root) = repo();
-        let snap = load_snapshot(&root, &GraphFilter::default(), PAGE_SIZE, &no_cancel()).unwrap();
-        let filter = GraphFilter::default();
-        let mut cache = GraphSnapshotCache::default();
-        let read_at = cache.stamp();
-        cache.evict_repo(&root); // during the read
-        for i in 0..INVALIDATIONS_MAX * 4 {
-            cache.evict_repo(&format!("/other/{i}"));
-            assert!(cache.invalidations_held() <= INVALIDATIONS_MAX);
-        }
-        assert!(
-            !cache.put(&root, &filter, snap.clone(), read_at),
-            "its invalidation was forgotten, the read is still refused"
-        );
-        assert!(
-            cache.put(&root, &filter, snap, cache.stamp()),
-            "a fresh read is kept"
-        );
     }
 
     #[test]
@@ -1903,74 +1433,31 @@ mod tests {
         assert_eq!(g.trace_computations(), 0);
         // Repeated syncs for the same row across many renders compute only once.
         for _ in 0..20 {
-            assert!(g.sync_trace(Some(&first), true).is_some());
+            g.sync_trace(Some(&first), true);
         }
         assert_eq!(g.trace_computations(), 1);
         assert!(g.cached_trace().is_some());
 
         // Switching target recomputes once.
-        assert!(g.sync_trace(Some(&second), true).is_some());
+        g.sync_trace(Some(&second), true);
+        assert!(g.cached_trace().is_some());
         assert_eq!(g.trace_computations(), 2);
 
         // Disabling clears cache without recomputing.
-        assert!(g.sync_trace(Some(&second), false).is_none());
+        g.sync_trace(Some(&second), false);
         assert!(g.cached_trace().is_none());
         assert_eq!(g.trace_computations(), 2);
 
         // Re-enabling recomputes once, and a layout rebuild invalidates the cache.
-        assert!(g.sync_trace(Some(&second), true).is_some());
+        g.sync_trace(Some(&second), true);
+        assert!(g.cached_trace().is_some());
         assert_eq!(g.trace_computations(), 3);
-        let (t, limit) = g.request_reload();
+        let limit = g.begin_reload();
         let snap = load_snapshot(&root, &g.filter, limit, &no_cancel());
-        assert!(g.apply_reload(t, snap, 0));
+        g.apply_reload(snap, 0);
         assert!(g.cached_trace().is_none());
-        assert!(g.sync_trace(Some(&second), true).is_some());
+        g.sync_trace(Some(&second), true);
+        assert!(g.cached_trace().is_some());
         assert_eq!(g.trace_computations(), 4);
-    }
-
-    #[test]
-    fn merge_base_state_machine_clears_filter_pages_and_retires_stale_tickets() {
-        let (_d, root) = repo();
-        let p = Path::new(&root);
-        let side_oid = git(p, &["rev-parse", "side"]);
-
-        // Start with an active file_path filter that hides `side`.
-        let mut g = loaded(
-            &root,
-            GraphFilter {
-                file_path: "a.txt".into(),
-                ..Default::default()
-            },
-        );
-        let ticket = g
-            .begin_merge_base("main".into(), "side".into())
-            .expect("accepted");
-        let oid = g
-            .settle_merge_base_lookup(ticket, Ok(Some(side_oid.clone())))
-            .expect("oid");
-        // Step 1: active filter must be cleared and reloaded first.
-        let (rt, limit) = match g.next_merge_base_reveal_step(ticket, &oid) {
-            MergeBaseStep::ClearFilterAndReload {
-                reload_ticket,
-                limit,
-            } => (reload_ticket, limit),
-            other => panic!("expected ClearFilterAndReload, got {other:?}"),
-        };
-        assert_eq!(g.filter, GraphFilter::default());
-        let snap = load_snapshot(&root, &g.filter, limit, &no_cancel());
-        assert!(g.apply_reload(rt, snap, 0));
-
-        // Step 2: `side_oid` is now loaded -> Reveal!
-        assert_eq!(
-            g.next_merge_base_reveal_step(ticket, &oid),
-            MergeBaseStep::Reveal(side_oid.clone())
-        );
-
-        // Stale ticket returns Stale without mutating state.
-        let _ = g.request_reload();
-        assert_eq!(
-            g.next_merge_base_reveal_step(ticket, &oid),
-            MergeBaseStep::Stale
-        );
     }
 }

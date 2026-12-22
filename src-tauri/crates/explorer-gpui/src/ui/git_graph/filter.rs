@@ -5,10 +5,10 @@
 //! per-branch rows with `only` buttons.
 
 use std::collections::HashSet;
-use std::sync::atomic::AtomicBool;
 #[cfg(any(test, feature = "test-support"))]
 use std::time::Duration;
 
+use futures::channel::oneshot;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -19,14 +19,28 @@ use crate::domain::git_graph::{
     is_branch_shown, remote_only_branch_names, toggle_all_branches, toggle_author_in_filter,
     toggle_branch_in_filter, BranchEntry,
 };
-use crate::model::git_graph::{self as model, GraphFilter, MergeBaseState, MergeBaseStep};
+use crate::model::git_graph::{self as model, GraphFilter};
 use crate::model::store::SavedGraphFilter;
 use crate::ui::app_state::AppState;
 use crate::ui::field::{Field, TextField};
 use crate::ui::settings::{dropdown, Dropdown};
 use crate::ui::theme::Tokens;
 
-use super::{CheckRow, GitGraphView, GraphEvent};
+use super::{CheckRow, GitGraphView};
+
+/// Why a found fork point could not be shown.
+const UNREVEALED: &str =
+    "Could not reveal the merge-base; history changed or is incomplete. Try again.";
+
+/// Fork-point lookup state (`state/git-graph-branches.svelte.ts`, #1083, #1281).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum MergeBaseState {
+    Idle,
+    Busy,
+    /// The header's "Fork point: …" label.
+    Found(String),
+    Error(String),
+}
 
 impl GitGraphView {
     /// Sets the file-path filter debounce delay (tests use this to exercise
@@ -57,7 +71,7 @@ impl GitGraphView {
     ) {
         self.first_merge_ref = first_ref;
         self.second_merge_ref = second_ref;
-        self.graph.cancel_merge_base();
+        self.cancel_merge_base();
         cx.notify();
     }
 
@@ -97,172 +111,116 @@ impl GitGraphView {
         cx.notify();
     }
 
-    /// Thin async driver over [`GraphState::settle_merge_base_lookup`] and
-    /// [`GraphState::next_merge_base_reveal_step`] (#1083, #1281, R:gg-02):
-    /// synchronously cancels any pending debounced path-filter reload before
-    /// awaiting `git_history::merge_base`, then executes each model step until
-    /// the ancestor is revealed or settled.
+    pub(super) fn merge_base_busy(&self) -> bool {
+        self.merge_base == MergeBaseState::Busy
+    }
+
+    /// Drops a lookup in flight, or the last one's outcome.
+    pub(super) fn cancel_merge_base(&mut self) {
+        self.merge_base_task = None;
+        self.merge_base = MergeBaseState::Idle;
+    }
+
+    /// Looks up the fork point of the two chosen refs and selects it (#1083,
+    /// #1281, R:gg-02). A selection, a reload or another choice meanwhile
+    /// drops it ([`Self::cancel_merge_base`]).
     pub fn jump_to_merge_base(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(first_ref), Some(second_ref)) =
+        let (Some(first), Some(second)) =
             (self.first_merge_ref.clone(), self.second_merge_ref.clone())
         else {
             return;
         };
-        if first_ref == second_ref || self.graph.merge_base_busy() {
+        if first == second || self.merge_base_busy() {
             return;
         }
         // #1281 (C:afe5cc888): cancel pending debounced filter reload
         // synchronously at lookup acceptance, BEFORE any await!
         self.path_debounce_task = None;
-        let Some(ticket) = self.graph.begin_merge_base(
-            ref_display_label(&first_ref),
-            ref_display_label(&second_ref),
-        ) else {
-            return;
-        };
-        let root = self.graph.root().to_string();
+        self.merge_base = MergeBaseState::Busy;
+        let label = format!(
+            "Fork point: {} / {}",
+            ref_display_label(&first),
+            ref_display_label(&second)
+        );
         #[cfg(any(test, feature = "test-support"))]
         let latency = self.merge_base_latency;
-        let bg = cx.background_executor().clone();
-        let path_input = self.path_input.as_ref().map(|(i, _)| i.clone());
-        let win_handle = window.window_handle();
-        self.merge_base_task = Some(cx.spawn(async move |this, cx| {
+        self.merge_base_task = Some(cx.spawn_in(window, async move |this, cx| {
             #[cfg(any(test, feature = "test-support"))]
             if !latency.is_zero() {
-                bg.timer(latency).await;
+                cx.background_executor().timer(latency).await;
             }
-            let r = root.clone();
-            let found = bg
-                .spawn(async move { model::find_merge_base(&r, &first_ref, &second_ref) })
-                .await;
-            let Some(oid) = this
-                .update(cx, |this, cx| {
-                    let res = this.graph.settle_merge_base_lookup(ticket, found);
-                    cx.notify();
-                    res
-                })
-                .ok()
-                .flatten()
-            else {
-                return;
-            };
-
-            loop {
-                let step = this
-                    .update(cx, |this, cx| {
-                        let step = this.graph.next_merge_base_reveal_step(ticket, &oid);
-                        if matches!(step, MergeBaseStep::ClearFilterAndReload { .. }) {
-                            this.persist_repo_filter(cx);
-                        }
-                        if matches!(step, MergeBaseStep::Failed) {
-                            cx.notify();
-                        }
-                        step
-                    })
-                    .unwrap_or(MergeBaseStep::Stale);
-
-                match step {
-                    MergeBaseStep::Stale | MergeBaseStep::Failed => return,
-                    MergeBaseStep::ClearFilterAndReload {
-                        reload_ticket,
-                        limit,
-                    } => {
-                        if let Some(input) = path_input.as_ref() {
-                            let input = input.clone();
-                            let _ = cx.update_window(win_handle, |_, w, cx| {
-                                input.update(cx, |s, cx| s.set_value("", w, cx));
-                            });
-                        }
-                        let r = root.clone();
-                        let snap = bg
-                            .spawn(async move {
-                                model::load_snapshot(
-                                    &r,
-                                    &GraphFilter::default(),
-                                    limit,
-                                    &AtomicBool::new(false),
-                                )
-                            })
-                            .await;
-                        let ok = this
-                            .update(cx, |this, cx| {
-                                if !this.graph.is_merge_base_current(ticket) {
-                                    return false;
-                                }
-                                let applied = this.graph.apply_reload(
-                                    reload_ticket,
-                                    snap,
-                                    AppState::now_ms(),
-                                );
-                                if applied {
-                                    this.sync_list_reset();
-                                    cx.emit(GraphEvent::TargetsChanged);
-                                    cx.notify();
-                                }
-                                applied
-                            })
-                            .unwrap_or(false);
-                        if !ok {
-                            return;
-                        }
+            let found = Self::load_merge_base(&this, first, second, cx).await;
+            this.update(cx, |this, cx| {
+                match found {
+                    Ok(oid) => {
+                        this.merge_base = MergeBaseState::Found(label);
+                        this.filter_open = false;
+                        this.merge_picker_open = None;
+                        this.select_without_cancelling_merge_base(&oid, cx);
                     }
-                    MergeBaseStep::LoadMore {
-                        more_ticket,
-                        cursor,
-                        filter,
-                        refs,
-                    } => {
-                        let r = root.clone();
-                        let page = bg
-                            .spawn(async move {
-                                model::load_more(
-                                    &r,
-                                    &filter,
-                                    &refs,
-                                    &cursor,
-                                    &AtomicBool::new(false),
-                                )
-                            })
-                            .await;
-                        let ok = this
-                            .update(cx, |this, cx| {
-                                if !this.graph.is_merge_base_current(ticket) {
-                                    return false;
-                                }
-                                let old_len = this.graph.rows().len();
-                                if this.graph.apply_more(more_ticket, page)
-                                    == model::MoreOutcome::Appended
-                                {
-                                    let new_len = this.graph.rows().len();
-                                    this.list.splice(old_len..old_len, new_len - old_len);
-                                    cx.notify();
-                                    true
-                                } else {
-                                    this.graph.fail_merge_base_reveal(ticket);
-                                    cx.notify();
-                                    false
-                                }
-                            })
-                            .unwrap_or(false);
-                        if !ok {
-                            return;
-                        }
-                    }
-                    MergeBaseStep::Reveal(reveal_oid) => {
-                        let _ = this.update(cx, |this, cx| {
-                            if this.graph.settle_merge_base(ticket, Ok(reveal_oid.clone())) {
-                                this.filter_open = false;
-                                this.merge_picker_open = None;
-                                this.select_without_cancelling_merge_base(&reveal_oid, cx);
-                                cx.notify();
-                            }
-                        });
-                        return;
-                    }
+                    Err(e) => this.merge_base = MergeBaseState::Error(e),
                 }
-            }
+                cx.notify();
+            })
+            .ok();
         }));
         cx.notify();
+    }
+
+    /// The common ancestor of two exact refs, once it is among the loaded
+    /// rows: clears the history filters that may hide it, then pages down
+    /// to it.
+    async fn load_merge_base(
+        this: &WeakEntity<Self>,
+        first: String,
+        second: String,
+        cx: &mut AsyncWindowContext,
+    ) -> Result<String, String> {
+        let gone = |_| UNREVEALED.to_string();
+        let root = this
+            .read_with(cx, |this, _| this.graph.root().to_string())
+            .map_err(gone)?;
+        let oid = cx
+            .background_executor()
+            .spawn(async move { model::find_merge_base(&root, &first, &second) })
+            .await?
+            .ok_or("These branches have no common ancestor")?;
+        let reloaded = this
+            .update_in(cx, |this, window, cx| this.clear_filters(window, cx))
+            .map_err(gone)?;
+        if let Some(shown) = reloaded {
+            shown.await.map_err(|_| UNREVEALED)?;
+        }
+        while this
+            .read_with(cx, |this, _| this.graph.position_of(&oid).is_none())
+            .map_err(gone)?
+        {
+            let page = this
+                .update(cx, |this, cx| this.load_more(cx))
+                .map_err(gone)?;
+            page.ok_or(UNREVEALED)?.await.map_err(|_| UNREVEALED)?;
+        }
+        Ok(oid)
+    }
+
+    /// Drops every history filter and reloads when any was on; the receiver
+    /// resolves once the whole history shows.
+    fn clear_filters(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<oneshot::Receiver<()>> {
+        if self.graph.filter == GraphFilter::default() {
+            return None;
+        }
+        self.graph.filter = GraphFilter::default();
+        self.persist_repo_filter(cx);
+        if let Some((input, _)) = &self.path_input {
+            input
+                .clone()
+                .update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        Some(self.load_history(cx))
     }
 
     pub(super) fn render_filter_popover(
@@ -298,12 +256,12 @@ impl GitGraphView {
             .as_deref()
             .map(ref_display_label)
             .unwrap_or_else(|| "Second branch\u{2026}".into());
-        let busy = self.graph.merge_base_busy();
+        let busy = self.merge_base_busy();
         let can_jump = !busy
             && self.first_merge_ref.is_some()
             && self.second_merge_ref.is_some()
             && self.first_merge_ref != self.second_merge_ref;
-        let mb_error = match self.graph.merge_base() {
+        let mb_error = match &self.merge_base {
             MergeBaseState::Error(e) => Some(e.clone()),
             _ => None,
         };
@@ -336,7 +294,6 @@ impl GitGraphView {
                 tk,
                 |this, cx| {
                     this.set_filter(|f| f.local_only = !f.local_only, cx);
-                    this.persist_repo_filter(cx);
                 },
                 cx,
             ),
@@ -350,7 +307,6 @@ impl GitGraphView {
                 tk,
                 |this, cx| {
                     this.set_filter(|f| f.hide_remote_only = !f.hide_remote_only, cx);
-                    this.persist_repo_filter(cx);
                 },
                 cx,
             ),
@@ -365,7 +321,6 @@ impl GitGraphView {
                 |this, cx| {
                     let next = toggle_all_branches(this.graph.filter.branches.as_deref());
                     this.set_filter(|f| f.branches = next, cx);
-                    this.persist_repo_filter(cx);
                 },
                 cx,
             ),
@@ -396,7 +351,6 @@ impl GitGraphView {
                             &governed_click,
                         );
                         this.set_filter(|f| f.branches = next, cx);
-                        this.persist_repo_filter(cx);
                     },
                     cx,
                 ));
@@ -451,7 +405,6 @@ impl GitGraphView {
                                                 &name,
                                             );
                                             this.set_filter(|f| f.branches = next, cx);
-                                            this.persist_repo_filter(cx);
                                         },
                                     ))
                                 })
@@ -505,7 +458,6 @@ impl GitGraphView {
                                             |f| f.branches = Some(vec![only_name.clone()]),
                                             cx,
                                         );
-                                        this.persist_repo_filter(cx);
                                     }))
                                     .child("only"),
                             )
@@ -770,7 +722,7 @@ impl GitGraphView {
                     this.second_merge_ref = full;
                 }
                 this.merge_picker_open = None;
-                this.graph.cancel_merge_base();
+                this.cancel_merge_base();
                 cx.notify();
             },
         )

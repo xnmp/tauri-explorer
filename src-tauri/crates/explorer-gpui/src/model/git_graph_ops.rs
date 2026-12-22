@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use explorer_platform::git_actions::SyncLocalBranchesResult;
 use explorer_platform::git_graph_ops as ops;
 pub use explorer_platform::git_graph_ops::{GitUndoAction, HeadMoveOperation};
 
@@ -110,37 +111,14 @@ pub fn behind_upstream(root: &str, branch: &str) -> Option<usize> {
     ops::branch_behind_upstream(root, branch).ok().flatten()
 }
 
-/// Outcome of F5 local-branch sync (`explorer_platform::git_actions::git_sync_local_branches`,
-/// #432, #1590).
-pub use explorer_platform::git_actions::SyncLocalBranchesResult as SyncOutcome;
-
 /// Blocking: fast-forwards every local branch strictly behind its upstream
 /// without moving any branch checked out, rebased, or bisected in any
 /// worktree (#1590). Delegates directly to `explorer_platform::git_actions`.
-pub fn sync_local_branches(root: &str) -> Result<SyncOutcome, String> {
+pub fn sync_local_branches(root: &str) -> Result<SyncLocalBranchesResult, String> {
     futures::executor::block_on(crate::model::platform::spawn(
         explorer_platform::git_actions::git_sync_local_branches(root.to_string()),
     ))
     .map_err(|e| e.to_string())
-}
-
-/// Blocking: stages repo-relative paths from the inline commit panel (#466).
-pub fn stage_paths(root: &str, paths: &[String]) -> Result<(), String> {
-    crate::model::git::stage(root, paths)
-}
-
-/// Blocking: unstages repo-relative paths from the inline commit panel (#466).
-pub fn unstage_paths(root: &str, paths: &[String]) -> Result<(), String> {
-    crate::model::git::unstage(root, paths)
-}
-
-/// Blocking: commits staged changes from the inline commit panel (#466).
-pub fn commit_staged(root: &str, message: &str) -> Result<String, String> {
-    let req = crate::domain::git::CommitRequest {
-        message: message.trim().to_string(),
-        amend: false,
-    };
-    crate::model::git::commit(root, &req).map(|res| res.commit_id)
 }
 
 fn short(oid: &str) -> &str {

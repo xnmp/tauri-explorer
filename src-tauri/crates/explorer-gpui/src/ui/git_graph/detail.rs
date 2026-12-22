@@ -13,16 +13,17 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::diff::{self, LineKind, ParsedDiff};
+use crate::domain::git::{CommitRequest, Section};
 use crate::domain::git_graph::{format_graph_date_locale, GraphCommit, UNCOMMITTED_OID};
 use crate::domain::wire;
-use crate::model::git_graph::{self as model, ChangedFile, FileDiffState, WorkingSection};
-use crate::model::git_graph_ops as ops;
+use crate::model::git;
+use crate::model::git_graph::{self as model, ChangedFile, FileDiffState, WORKING_SECTIONS};
 use crate::ui::app_state::AppState;
 use crate::ui::field::{self, Placeholder as _};
 use crate::ui::pane::ToastKind;
 use crate::ui::theme::{css_monospace, Tokens};
 
-use super::{split_path, GitGraphView, GraphEvent};
+use super::{in_turn, split_path, GitGraphView, GraphEvent};
 use crate::ui::tooltip::TooltipExt as _;
 
 /// `.commit-box-input`'s height: `rows="2"` at the textarea's normal line
@@ -41,6 +42,20 @@ const DETAIL_LINE: f32 = 21.;
 const CAPTION: f32 = 11.;
 /// `--radius-sm`.
 const RADIUS_SM: f32 = 8.;
+
+/// The ✕ in the top right corner of an inline card.
+pub(super) fn close_button(id: &'static str, tk: &Tokens) -> base::ObservedElement<Stateful<Div>> {
+    div()
+        .id(id)
+        .test_support()
+        .absolute()
+        .top(tk.px(8.))
+        .right(tk.px(10.))
+        .text_size(tk.text_px(CAPTION))
+        .text_color(tk.c(|t| t.text_tertiary))
+        .cursor_pointer()
+        .child("\u{2715}")
+}
 
 /// `.commit-detail-inline`, the box of either inline expansion (commit
 /// details and the PR dropdown) right of the lanes: the window background
@@ -124,7 +139,7 @@ impl GitGraphView {
         // `canCommit`: a message, something staged and no conflicts.
         if self.committing
             || self.staged_working_count() == 0
-            || self.working_count(WorkingSection::Merge) > 0
+            || self.working_count(Section::Merge) > 0
         {
             return false;
         }
@@ -134,10 +149,10 @@ impl GitGraphView {
     }
 
     fn staged_working_count(&self) -> usize {
-        self.working_count(WorkingSection::Staged)
+        self.working_count(Section::Staged)
     }
 
-    fn working_count(&self, section: WorkingSection) -> usize {
+    fn working_count(&self, section: Section) -> usize {
         let Some(detail) = self.graph.detail() else {
             return 0;
         };
@@ -152,11 +167,8 @@ impl GitGraphView {
 
     /// The inline detail's close (x) and Escape (`closeDetails`).
     pub(super) fn close_inline_detail(&mut self, cx: &mut Context<Self>) {
-        let old = self.graph.selected_row();
         self.graph.close_detail();
-        if let Some(r) = old {
-            self.invalidate_row_height(r);
-        }
+        self.invalidate_selected();
         cx.notify();
     }
 
@@ -177,7 +189,6 @@ impl GitGraphView {
         preview: bool,
         cx: &mut Context<Self>,
     ) {
-        let row = self.graph.selected_row();
         // With the preview pane open a committed file's diff shows there
         // (`toggleFileDiff`, #366). Uncommitted files keep the inline diff:
         // the WebView hands those to the SCM store only when it owns this
@@ -185,108 +196,57 @@ impl GitGraphView {
         if oid != UNCOMMITTED_OID && preview {
             self.graph.close_file_diff();
             self.diff_task = None;
-            if let Some(r) = row {
-                self.invalidate_row_height(r);
-            }
             cx.emit(GraphEvent::OpenCommitDiff {
                 root: self.graph.root().to_string(),
                 oid,
                 path,
             });
-            cx.notify();
-            return;
-        }
-        let Some(ticket) = self.graph.toggle_file_diff(&path, staged) else {
-            self.diff_task = None;
-            if let Some(r) = row {
-                self.invalidate_row_height(r);
-            }
-            cx.notify();
-            return;
-        };
-        if let Some(r) = row {
-            self.invalidate_row_height(r);
-        }
-        let root = self.graph.root().to_string();
-        let job_oid = oid.clone();
-        let job_path = path.clone();
-        let job = cx.background_executor().spawn(async move {
-            if job_oid == UNCOMMITTED_OID {
-                model::load_working_file_diff(&root, &job_path, staged)
-            } else {
-                model::load_commit_file_diff(&root, &job_oid, &job_path)
-            }
-        });
-        self.diff_task = Some(cx.spawn(async move |this, cx| {
-            let content = job.await;
-            this.update(cx, |this, cx| {
-                if this
-                    .graph
-                    .apply_file_diff(ticket, &oid, &path, staged, content)
-                {
-                    if let Some(r) = this.graph.selected_row() {
-                        this.invalidate_row_height(r);
+        } else if self.graph.toggle_file_diff(&path, staged) {
+            let job_path = path.clone();
+            self.diff_task = Some(self.read(
+                move |root| {
+                    if oid == UNCOMMITTED_OID {
+                        model::load_working_file_diff(root, &job_path, staged)
+                    } else {
+                        model::load_commit_file_diff(root, &oid, &job_path)
                     }
-                    cx.notify();
-                }
-            })
-            .ok();
-        }));
+                },
+                move |this, content, _| {
+                    this.graph.apply_file_diff(&path, staged, content);
+                    this.invalidate_selected();
+                },
+                cx,
+            ));
+        } else {
+            self.diff_task = None;
+        }
+        self.invalidate_selected();
         cx.notify();
     }
 
-    pub(super) fn stage_working_paths(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+    /// Stages (or unstages) working-tree `paths` (#466).
+    fn set_staged(&mut self, paths: Vec<String>, staged: bool, cx: &mut Context<Self>) {
         if paths.is_empty() {
             return;
         }
-        let root = self.graph.root().to_string();
-        let ops_lock = self.ops.clone();
-        let background = cx.background_executor().clone();
-        cx.spawn(async move |this, cx| {
-            let _turn = ops_lock.lock().await;
-            let job_root = root.clone();
-            let result = background
-                .spawn(async move { ops::stage_paths(&job_root, &paths) })
-                .await;
-            this.update(cx, |this, cx| {
-                if let Err(e) = result {
-                    cx.emit(GraphEvent::Toast(ToastKind::Error, e));
-                }
-                this.evict_repo_cache(cx);
-                cx.emit(GraphEvent::RepoChanged);
-                this.reload(cx);
-            })
-            .ok();
-        })
-        .detach();
+        let turns = self.ops.clone();
+        self.mutate(
+            async move |root, cx| {
+                let root = root.to_string();
+                let job = move || match staged {
+                    true => git::stage(&root, &paths),
+                    false => git::unstage(&root, &paths),
+                };
+                let failed = in_turn(&turns, job, cx).await.err();
+                let toasts = failed.into_iter().map(|e| (ToastKind::Error, e));
+                (toasts.collect(), ())
+            },
+            |_, ()| {},
+            cx,
+        );
     }
 
-    pub(super) fn unstage_working_paths(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
-        if paths.is_empty() {
-            return;
-        }
-        let root = self.graph.root().to_string();
-        let ops_lock = self.ops.clone();
-        let background = cx.background_executor().clone();
-        cx.spawn(async move |this, cx| {
-            let _turn = ops_lock.lock().await;
-            let job_root = root.clone();
-            let result = background
-                .spawn(async move { ops::unstage_paths(&job_root, &paths) })
-                .await;
-            this.update(cx, |this, cx| {
-                if let Err(e) = result {
-                    cx.emit(GraphEvent::Toast(ToastKind::Error, e));
-                }
-                this.evict_repo_cache(cx);
-                cx.emit(GraphEvent::RepoChanged);
-                this.reload(cx);
-            })
-            .ok();
-        })
-        .detach();
-    }
-
+    /// Commits what is staged with the commit box's message (#466).
     pub(super) fn commit_from_graph(&mut self, cx: &mut Context<Self>) {
         if !self.commit_enabled(cx) {
             return;
@@ -294,47 +254,34 @@ impl GitGraphView {
         let Some((input, _)) = &self.commit_input else {
             return;
         };
-        let message = input.read(cx).value().trim().to_string();
-        if message.is_empty() {
-            return;
-        }
+        let request = CommitRequest {
+            message: input.read(cx).value().trim().to_string(),
+            amend: false,
+        };
         self.committing = true;
         self.commit_error = None;
-        let root = self.graph.root().to_string();
-        let ops_lock = self.ops.clone();
-        let background = cx.background_executor().clone();
-        cx.spawn(async move |this, cx| {
-            let _turn = ops_lock.lock().await;
-            let job_root = root.clone();
-            let result = background
-                .spawn(async move { ops::commit_staged(&job_root, &message) })
-                .await;
-            this.update(cx, |this, cx| {
+        let turns = self.ops.clone();
+        self.mutate(
+            async move |root, cx| {
+                let root = root.to_string();
+                let job = move || git::commit(&root, &request);
+                let error = in_turn(&turns, job, cx).await.err();
+                let toast = match &error {
+                    None => (ToastKind::Success, "Committed changes".into()),
+                    Some(e) => (ToastKind::Error, e.clone()),
+                };
+                (vec![toast], error)
+            },
+            |this, error| {
                 this.committing = false;
-                match result {
-                    Ok(_) => {
-                        this.commit_error = None;
-                        // Reset the commit box after a successful commit; the
-                        // next open creates a fresh empty textarea.
-                        this.commit_input = None;
-                        cx.emit(GraphEvent::Toast(
-                            ToastKind::Success,
-                            "Committed changes".into(),
-                        ));
-                    }
-                    Err(e) => {
-                        this.commit_error = Some(e.clone());
-                        cx.emit(GraphEvent::Toast(ToastKind::Error, e));
-                    }
+                if error.is_none() {
+                    // The next open creates a fresh empty textarea.
+                    this.commit_input = None;
                 }
-                this.evict_repo_cache(cx);
-                cx.emit(GraphEvent::RepoChanged);
-                this.reload(cx);
-            })
-            .ok();
-        })
-        .detach();
-        cx.notify();
+                this.commit_error = error;
+            },
+            cx,
+        );
     }
 
     /// Renders the inline detail block directly below the expanded commit row.
@@ -542,6 +489,17 @@ impl GitGraphView {
         let guttered = crate::ui::scrollbar::shows(&self.detail_files_scroll, true);
         let gutter = tk.px(tk.t.scrollbar().gutter);
         let this = &*self;
+        let file_list = || {
+            div()
+                .id("graph-detail-files")
+                .test_support()
+                .flex()
+                .flex_col()
+                .max_h(tk.px(320.))
+                .overflow_y_scroll()
+                .track_scroll(&this.detail_files_scroll)
+                .when(guttered, |d| d.pr(gutter))
+        };
         let files_col: AnyElement = match &detail.files {
             None => div()
                 .text_color(tk.c(|t| t.text_secondary))
@@ -559,12 +517,7 @@ impl GitGraphView {
                         .into_any_element()
                 } else {
                     let mut groups = Vec::new();
-                    for section in [
-                        WorkingSection::Staged,
-                        WorkingSection::Changes,
-                        WorkingSection::Untracked,
-                        WorkingSection::Merge,
-                    ] {
+                    for section in WORKING_SECTIONS {
                         let section_files: Vec<&ChangedFile> = files
                             .iter()
                             .filter(|f| f.section == Some(section))
@@ -574,13 +527,8 @@ impl GitGraphView {
                         }
                         let all_paths: Vec<String> =
                             section_files.iter().map(|f| f.path.clone()).collect();
-                        let is_staged = section.is_staged();
-                        let section_id = match section {
-                            WorkingSection::Staged => "staged",
-                            WorkingSection::Changes => "changes",
-                            WorkingSection::Untracked => "untracked",
-                            WorkingSection::Merge => "merge",
-                        };
+                        let is_staged = section == Section::Staged;
+                        let section_id = section.key();
                         let rows: Vec<AnyElement> = section_files
                             .into_iter()
                             .map(|f| {
@@ -595,7 +543,11 @@ impl GitGraphView {
                                 )
                             })
                             .collect();
-                        let label = section.label().to_uppercase();
+                        let label = match section {
+                            Section::Merge => "Merge Conflicts",
+                            _ => section.label(),
+                        };
+                        let label = label.to_uppercase();
                         let count = all_paths.len().to_string();
                         // `.stage-group`: 8px apart; its head caption-size
                         // tertiary uppercase at regular weight (2px 0, 6px
@@ -652,17 +604,11 @@ impl GitGraphView {
                                                 .hover(move |s| s.bg(hover))
                                                 .on_click(cx.listener(
                                                     move |this, _: &ClickEvent, _, cx| {
-                                                        if is_staged {
-                                                            this.unstage_working_paths(
-                                                                all_paths.clone(),
-                                                                cx,
-                                                            );
-                                                        } else {
-                                                            this.stage_working_paths(
-                                                                all_paths.clone(),
-                                                                cx,
-                                                            );
-                                                        }
+                                                        this.set_staged(
+                                                            all_paths.clone(),
+                                                            !is_staged,
+                                                            cx,
+                                                        );
                                                     },
                                                 ))
                                                 .child(if is_staged {
@@ -675,17 +621,7 @@ impl GitGraphView {
                                 .child(div().flex().flex_col().gap(tk.px(3.)).children(rows)),
                         );
                     }
-                    div()
-                        .id("graph-detail-files")
-                        .test_support()
-                        .flex()
-                        .flex_col()
-                        .max_h(tk.px(320.))
-                        .overflow_y_scroll()
-                        .track_scroll(&this.detail_files_scroll)
-                        .when(guttered, |d| d.pr(gutter))
-                        .children(groups)
-                        .into_any_element()
+                    file_list().children(groups).into_any_element()
                 }
             }
             Some(Ok(files)) => {
@@ -703,18 +639,7 @@ impl GitGraphView {
                         )
                     })
                     .collect();
-                div()
-                    .id("graph-detail-files")
-                    .test_support()
-                    .flex()
-                    .flex_col()
-                    .gap(tk.px(3.))
-                    .max_h(tk.px(320.))
-                    .overflow_y_scroll()
-                    .track_scroll(&this.detail_files_scroll)
-                    .when(guttered, |d| d.pr(gutter))
-                    .children(rows)
-                    .into_any_element()
+                file_list().gap(tk.px(3.)).children(rows).into_any_element()
             }
         };
 
@@ -735,24 +660,15 @@ impl GitGraphView {
                     ),
                 ))
                 .child(
-                    div()
-                        .id("graph-detail-close")
-                        .test_support()
-                        .absolute()
-                        .top(tk.px(8.))
-                        .right(tk.px(10.))
+                    close_button("graph-detail-close", tk)
                         .py(tk.px(1.))
-                        .text_size(tk.text_px(CAPTION))
                         .line_height(tk.px(14.))
-                        .text_color(tk.c(|t| t.text_tertiary))
-                        .cursor_pointer()
                         .gtk_tooltip("Close details")
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
                             this.close_inline_detail(cx);
                             this.focus(w, cx);
-                        }))
-                        .child("\u{2715}"),
+                        })),
                 )
                 .into_any_element(),
         )
@@ -820,11 +736,7 @@ impl GitGraphView {
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
-                    if is_staged {
-                        this.unstage_working_paths(vec![p.clone()], cx);
-                    } else {
-                        this.stage_working_paths(vec![p.clone()], cx);
-                    }
+                    this.set_staged(vec![p.clone()], !is_staged, cx);
                 }))
                 .child(
                     div()

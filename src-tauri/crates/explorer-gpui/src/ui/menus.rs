@@ -230,6 +230,8 @@ pub struct MenuModel {
     pub bin_restorable: Option<bool>,
     /// Offered `entryLineage` providers for this folder: `(id, title, shown)` (RM-35).
     pub lineage_providers: Vec<(String, String, bool)>,
+    /// Platform OS for platform-gated actions such as Open with… (#2199).
+    pub os: crate::domain::titlebar::WindowOs,
 }
 
 impl MenuModel {
@@ -299,6 +301,7 @@ impl MenuModel {
                     })
                     .collect()
             },
+            os: state.window_os,
         }
     }
 }
@@ -485,14 +488,14 @@ pub fn file_menu_entries(
     if file.is_some() {
         out.push(Item(cmd("Open", CommandId::OpenSelected, "menu-open")));
     }
-    // `openWithUnavailableReason`: one regular file, on Linux.
+    // `openWithUnavailableReason`: one regular file, on Linux and Windows (#2199).
     let open_with = MenuCommand::action(OpenWith(file.unwrap_or_default().to_string()));
     out.push(Item(
         MenuItem::new("Open with\u{2026}", open_with)
             .icon("menu-open-with")
             .unavailable(crate::domain::open_with::unavailable_reason(
                 selected,
-                cfg!(target_os = "linux"),
+                model.os,
             )),
     ));
     if let Some(path) = file {
@@ -1708,6 +1711,7 @@ mod tests {
             tile_size: crate::domain::thumbnails::ThumbnailSize::Small,
             bin_restorable: None,
             lineage_providers: Vec::new(),
+            os: crate::domain::titlebar::WindowOs::current(),
         }
     }
 

@@ -316,9 +316,33 @@ impl ThemeTokens {
         self.text_primary.mix_transparent(10.0)
     }
 
-    /// Selected row fill: accent at 8%.
+    /// Selected entry fill (`--selected-fill: 17%`, `selection.css`, #2261).
     pub fn selection(&self) -> Rgba {
-        self.accent.mix_transparent(8.0)
+        self.accent.mix_transparent(17.0)
+    }
+
+    /// Keyboard-focused selected entry fill (`--selected-focus-fill: 24%`,
+    /// `selection.css`, #2261).
+    pub fn selection_focus(&self) -> Rgba {
+        self.accent.mix_transparent(24.0)
+    }
+
+    /// Secondary/tertiary text on a selected entry (`--selected-muted`,
+    /// `selection.css`, #2261): ink at 85%.
+    pub fn selected_muted(&self) -> Rgba {
+        self.text_primary.mix_transparent(85.0)
+    }
+
+    /// Git status tint on a selected entry (`--selected-git-ink: 60%`,
+    /// `selection.css`, #2261): 40% git colour mixed with 60% `selected_ink`.
+    pub fn selected_git_color(&self, tone: crate::domain::git::Tone, selected_ink: Rgba) -> Rgba {
+        self.git_color(tone).mix(selected_ink, 40.0)
+    }
+
+    /// Keyboard focus edge on file-list entries (`--entry-focus-edge`,
+    /// `selection.css`, #2261): 70% accent mixed with 30% ink.
+    pub fn entry_focus_edge(&self) -> Rgba {
+        self.accent.mix(self.text_primary, 70.0)
     }
 }
 
@@ -366,6 +390,7 @@ macro_rules! embedded_themes {
 /// and not here.
 pub const BUILTIN_CSS: &[(&str, &str)] = embedded_themes![
     "git-status.css",
+    "selection.css",
     "light.css",
     "dark.css",
     "solarized-light.css",
@@ -877,7 +902,6 @@ mod tests {
                     ("card_secondary", card_secondary),
                     ("acrylic", acrylic),
                     ("hover on card", t.hover.over(card)),
-                    ("selection on card", t.selection().over(card)),
                     ("tile outline on card", t.pressed.over(card)),
                 ];
                 for (surface_name, bg) in surfaces {
@@ -891,6 +915,32 @@ mod tests {
                             def.id,
                         );
                     }
+                }
+                // Soft-fill selection (#2261): primary text and `--selected-muted`
+                // keep 4.5:1 on both `--selected-fill` and `--selected-focus-fill`,
+                // and `--entry-focus-edge` keeps 3:1.
+                for (surface_name, fill) in [
+                    ("selection on card", t.selection()),
+                    ("selection focus on card", t.selection_focus()),
+                ] {
+                    let bg = fill.over(card);
+                    for (label, fg) in [
+                        ("primary", t.text_primary),
+                        ("selected_muted", t.selected_muted().over(bg)),
+                    ] {
+                        let ratio = fg.contrast(bg);
+                        assert!(
+                            ratio >= 4.5,
+                            "{} (premium={premium}) {label} text on {surface_name}: {ratio:.2}",
+                            def.id,
+                        );
+                    }
+                    let edge_ratio = t.entry_focus_edge().contrast(bg);
+                    assert!(
+                        edge_ratio >= 3.0,
+                        "{} (premium={premium}) entry-focus-edge on {surface_name}: {edge_ratio:.2}",
+                        def.id,
+                    );
                 }
                 for (surface_name, bg) in [
                     ("background", t.background),
@@ -1052,16 +1102,22 @@ mod tests {
             Tone::TypeChange,
         ];
         for t in [LIGHT, DARK] {
-            for surface in [t.card, t.selection()] {
-                let bg = surface.over(t.background);
-                for tone in tones {
-                    let ratio = t.git_color(tone).contrast(bg);
+            let card = t.card.over(t.background);
+            for tone in tones {
+                let ratio = t.git_color(tone).contrast(card);
+                assert!(ratio >= 4.5, "dark {} {tone:?} on card: {ratio:.2}", t.dark);
+                assert_ne!(t.git_color(tone), t.text_primary);
+                for (name, fill) in [
+                    ("selection", t.selection()),
+                    ("selection_focus", t.selection_focus()),
+                ] {
+                    let bg = fill.over(card);
+                    let sel_ratio = t.selected_git_color(tone, t.text_primary).contrast(bg);
                     assert!(
-                        ratio >= 4.5,
-                        "dark {} {tone:?} on {surface:?}: {ratio:.2}",
+                        sel_ratio >= 4.5,
+                        "dark {} {tone:?} on {name}: {sel_ratio:.2}",
                         t.dark
                     );
-                    assert_ne!(t.git_color(tone), t.text_primary);
                 }
             }
             assert_eq!(

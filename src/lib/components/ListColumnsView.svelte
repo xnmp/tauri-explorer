@@ -303,7 +303,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 4px 8px 4px calc(8px + var(--depth, 0) * 16px);
+    padding: 4px 8px 4px calc(10px + var(--depth, 0) * 16px);
     width: 100%;
     box-sizing: border-box;
     height: calc(var(--list-slot-height, 30px) - 4px);
@@ -311,7 +311,6 @@
     margin: 2px 0;
     background: transparent;
     border: 1px solid transparent;
-    border-left-width: var(--selection-indicator-width);
     border-radius: var(--radius-sm);
     cursor: pointer;
     text-align: left;
@@ -332,9 +331,10 @@
   }
 
   .list-view :global(.list-entry:where(.selected)) {
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    background: color-mix(in srgb, var(--accent) var(--selected-fill), transparent);
     border-color: transparent;
-    border-left-color: var(--accent);
+    --text-secondary: var(--selected-muted);
+    --text-tertiary: var(--selected-muted);
   }
 
   /* Ghosted entries (hidden, empty folder, cut) dim their icon and quiet
@@ -381,14 +381,14 @@
      4px from the icon; every row keeps the gutter so names align, and the 16px
      indent puts a child's caret under its parent's icon. */
   .list-view.carets :global(.list-entry) {
-    padding-left: calc(24px + var(--depth, 0) * 16px);
+    padding-left: calc(26px + var(--depth, 0) * 16px);
   }
 
   .list-view :global(.list-entry .peek-caret) {
     position: absolute;
-    /* Against the slot: vertically centred; past the row's 1px border and indicator edge. */
+    /* Against the slot: vertically centred; 11px past the row's edge. */
     top: calc((var(--list-slot-height, 30px) - 20px) / 2);
-    left: calc(var(--selection-indicator-width, 3px) + 8px + var(--depth, 0) * 16px);
+    left: calc(11px + var(--depth, 0) * 16px);
     display: flex;
     align-items: center;
     justify-content: center;

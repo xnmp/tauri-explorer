@@ -795,19 +795,22 @@ pub struct ColumnHeader {
     pub rule: Option<Rgba>,
 }
 
-/// Selected row presentation in Details vs List/Tiles.
+/// Selected row presentation in Details vs List/Tiles (#2261).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RowSelection {
     /// Custom selected background (`None` uses the theme's `selection()`).
     pub bg: Option<Rgba>,
-    /// Custom selected-row hover background (`None` uses `bg` or `pressed`).
-    pub hover_bg: Option<Rgba>,
+    /// Custom keyboard-focused selected background (`None` uses the theme's
+    /// `selection_focus()` unless `bg` is a fixed non-accent colour like
+    /// Hairline Ledger Details' inverted fill).
+    pub focus_bg: Option<Rgba>,
     /// Custom foreground text colour (Hairline Ledger Details inverts to `--background-solid`).
     pub fg: Option<Rgba>,
-    /// 1px inset ring colour (Soft Cards: accent 55%; Hairline Ledger List/Tiles: accent).
+    /// 1px border/ring colour (Soft Cards: accent 55%; Hairline Ledger List/Tiles: accent).
     pub ring: Option<Rgba>,
-    /// Whether the 3px accent side/bottom bar draws (`false` when the layout clears border-color).
-    pub bar: bool,
+    /// Custom keyboard focus ring `(colour, inset_px)` for `:focus-visible`
+    /// (Hairline Ledger Details draws `--background-solid` inset 2px inside the band).
+    pub focus_edge: Option<(Rgba, f32)>,
 }
 
 /// File list row geometry and decoration (`--layout-row-inset`, `[data-region="row"]`).
@@ -1916,28 +1919,44 @@ impl LayoutTokens {
                 region!("file-list" ":not([data-view=\"tiles\"]) [data-region=\"row\"]");
             const CELL_NON_TILES: &str = region!("file-list" ":not([data-view=\"tiles\"]) [data-region=\"row\"] [data-cell]");
             const DATE_CELL: &str = region!("row" " [data-cell=\"date\"]");
-            // The selected rows of any view, then of the views `list` names.
+            // The selected rows of any view, then of the views `list` names (#2261).
             let selected = |list: &str| {
                 let row = " [data-region=\"row\"][aria-selected=\"true\"]";
                 let any = format!("{}{row}", region!("file-list"));
                 let these = format!("{}{list}{row}", region!("file-list"));
-                let (any_hover, these_hover) = (format!("{any}:hover"), format!("{these}:hover"));
+                let (any_focus, these_focus) = (
+                    format!("{any}:focus-visible"),
+                    format!("{these}:focus-visible"),
+                );
                 let chain = &[any.as_str(), these.as_str()][..];
-                let hover = &[any.as_str(), &any_hover, &these, &these_hover][..];
+                let focus_chain = &[any_focus.as_str(), these_focus.as_str()][..];
                 let bg = r.color(chain, "background").filter(visible);
-                RowSelection {
-                    bg,
-                    hover_bg: r.color(hover, "background").filter(visible).or(bg),
-                    fg: r.color(chain, "color").filter(visible),
-                    ring: r
-                        .shadows(chain)
+                let default_fill = r.var_color("accent").map(|a| a.mix_transparent(17.0));
+                let default_focus = r.var_color("accent").map(|a| a.mix_transparent(24.0));
+                // Layouts whose background resolves to the shared `--selected-fill`
+                // raise to `--selected-focus-fill` under the keyboard cursor; fixed
+                // backgrounds (Hairline Ledger Details' inverted fill) stay put.
+                let focus_bg = match bg {
+                    None => default_focus,
+                    Some(c) if Some(c) == default_fill => default_focus,
+                    Some(c) => Some(c),
+                };
+                let ring = r.color(chain, "border-color").filter(visible).or_else(|| {
+                    r.shadows(chain)
                         .into_iter()
                         .find(|s| s.inset && s.blur == 0.0 && s.spread > 0.0 && visible(&s.color))
-                        .map(|s| s.color),
-                    // A layout that clears `border-color` on selected rows
-                    // replaces the 3px accent side/bottom bar with its own
-                    // highlight.
-                    bar: r.color(chain, "border-color").is_none_or(|c| visible(&c)),
+                        .map(|s| s.color)
+                });
+                let focus_edge = r.color(focus_chain, "outline-color").filter(visible).map(|c| {
+                    let offset = r.px(focus_chain, "outline-offset").unwrap_or(-1.0);
+                    (c, (-offset - 1.0).max(0.0))
+                });
+                RowSelection {
+                    bg,
+                    focus_bg,
+                    fg: r.color(chain, "color").filter(visible),
+                    ring,
+                    focus_edge,
                 }
             };
             RowStyle {
@@ -2777,11 +2796,7 @@ mod tests {
         assert_eq!(details.bg, Some(Rgba(17, 17, 17, 255)));
         assert_eq!(details.fg, Some(Rgba(255, 255, 255, 255)));
         assert_eq!(details.ring, Some(Rgba(34, 34, 34, 255)));
-        assert!(!details.bar, "a cleared border-color drops the accent bar");
-        assert!(
-            other.bar && other.bg.is_none(),
-            "List and Tiles keep theirs"
-        );
+        assert!(other.bg.is_none(), "List and Tiles keep theirs");
         assert_eq!(t.status_bar.height, 28.0);
         let dense = user_tokens(css, Context::opaque(true, 2.0, true));
         assert_eq!(dense.toolbar.height, 28.0, "one attribute more wins");
@@ -3192,13 +3207,17 @@ mod tests {
         assert_eq!(t.row_height, 28.0);
         let d = &rows.details_selected;
         assert_eq!(
-            (d.bg, d.fg, d.bar),
-            (Some(theme.text_primary), Some(theme.background), false)
+            (d.bg, d.fg, d.focus_edge),
+            (
+                Some(theme.text_primary),
+                Some(theme.background),
+                Some((theme.background, 2.0))
+            )
         );
         let o = &rows.other_selected;
         assert_eq!(o.ring, Some(theme.accent));
-        assert_eq!(o.bg, Some(theme.accent.mix_transparent(14.0)));
-        assert!(!o.bar);
+        assert_eq!(o.bg, Some(theme.accent.mix_transparent(17.0)));
+        assert_eq!(o.focus_bg, Some(theme.accent.mix_transparent(24.0)));
         // Status bar: one ruled monospaced line.
         assert_eq!((t.status_bar.height, t.status_bar.pad_x), (24.0, 14.0));
     }
@@ -3292,10 +3311,9 @@ mod tests {
         let rows = &t.row_style;
         assert_eq!((rows.radius, rows.inset), (4.0, 3.0));
         for sel in [&rows.details_selected, &rows.other_selected] {
-            assert_eq!(sel.bg, Some(theme.accent.mix_transparent(16.0)));
-            assert_eq!(sel.hover_bg, Some(theme.accent.mix_transparent(22.0)));
+            assert_eq!(sel.bg, Some(theme.accent.mix_transparent(17.0)));
+            assert_eq!(sel.focus_bg, Some(theme.accent.mix_transparent(24.0)));
             assert_eq!(sel.ring, Some(theme.accent.mix_transparent(55.0)));
-            assert!(!sel.bar);
         }
         // The source control card, inset in the pane.
         assert!(t.scm.is_island());
@@ -3313,7 +3331,8 @@ mod tests {
             "--miller-bg"
         );
         let d = tokens(DEFAULT_ID, "dark", CTX);
-        assert!(d.tab.active_accent_bar && d.row_style.details_selected.bar);
+        assert!(d.tab.active_accent_bar);
+        assert_eq!(d.row_style.details_selected.bg, None);
         assert_eq!((d.row_style.radius, d.row_style.inset), (8.0, 0.0));
         assert!(!d.scm.is_island() && d.sidebar.top_highlight.is_none());
     }

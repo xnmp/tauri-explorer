@@ -45,12 +45,12 @@ test("Premium Theme Effects toggle renders a complete, clearly selected switch",
     };
   });
   // Chromium can apply a fractional effective zoom in the test viewport;
-  // accept that rounding while rejecting the pre-fix ~24px collapsed control.
-  expect(offStyle.trackWidth).toBeGreaterThanOrEqual(43);
-  expect(offStyle.trackHeight).toBeGreaterThanOrEqual(23);
-  expect(offStyle.trackRadius).toBe("12px");
-  expect(offStyle.thumbWidth).toBe("18px");
-  expect(offStyle.thumbHeight).toBe("18px");
+  // accept that rounding while rejecting the pre-fix ~24px-wide collapsed control.
+  expect(offStyle.trackWidth).toBeGreaterThanOrEqual(35);
+  expect(offStyle.trackHeight).toBeGreaterThanOrEqual(19);
+  expect(offStyle.trackRadius).toBe("10px");
+  expect(offStyle.thumbWidth).toBe("14px");
+  expect(offStyle.thumbHeight).toBe("14px");
   expect(offStyle.thumbTop).toBe("2px");
 
   await row.locator("label.toggle").click();
@@ -72,10 +72,10 @@ test("Premium Theme Effects toggle renders a complete, clearly selected switch",
     )
     .toEqual({
       colorsChanged: true,
-      thumbWidth: "18px",
-      thumbHeight: "18px",
+      thumbWidth: "14px",
+      thumbHeight: "14px",
       thumbTop: "2px",
-      thumbOffsetX: 20,
+      thumbOffsetX: 16,
     });
   await page.screenshot({ path: shot("ac-1-settings-toggle-styling.png") });
 });

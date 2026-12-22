@@ -882,11 +882,22 @@ impl Section {
         Section::Shortcuts,
     ];
 
+    /// Sections shown in the dialog's own sidebar and main pane (`SETTINGS_SECTIONS`, #2271).
+    pub const SIDEBAR: [Section; 7] = [
+        Section::Ai,
+        Section::Appearance,
+        Section::NavBar,
+        Section::Behavior,
+        Section::Terminal,
+        Section::Experimental,
+        Section::IssueReports,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             Section::Ai => "AI",
             Section::Appearance => "Appearance",
-            Section::NavBar => "Navigation Bar Buttons",
+            Section::NavBar => "Navigation Bar",
             Section::Behavior => "Behavior",
             Section::Terminal => "Terminal",
             Section::Experimental => "Experimental",
@@ -915,6 +926,10 @@ impl Section {
 pub struct SettingRow {
     pub key: SettingKey,
     pub section: Section,
+    /// The card group this row sits in within its section (`SettingsGroup`, #2271).
+    /// `None` is an untitled card; `Some("")` is a separate untitled card;
+    /// `Some(title)` is a titled card.
+    pub group: Option<&'static str>,
     pub label: &'static str,
     /// What the dialog shows under the label ([`shown_description`] fills
     /// in `{shortcut}` / `{, shortcut}`).
@@ -991,37 +1006,50 @@ pub const DOCK_OPTIONS: &[(&str, &str)] = &[
 ];
 
 macro_rules! row {
-    ($key:ident, $section:ident, $label:literal, $desc:literal, [$($kw:literal),*], $control:expr) => {
-        row!($key, $section, $label, $desc, search: $desc, [$($kw),*], $control)
+    ($key:ident, $section:ident, $group:expr, $label:literal, $desc:literal, [$($kw:literal),*], $control:expr) => {
+        row!($key, $section, $group, $label, $desc, search: $desc, [$($kw),*], $control)
     };
-    ($key:ident, $section:ident, $label:literal, $desc:literal, search: $search:literal, [$($kw:literal),*], $control:expr) => {
-        SettingRow { key: SettingKey::$key, section: Section::$section, label: $label, description: $desc, search: $search, keywords: &[$($kw),*], control: $control, shortcut: None }
+    ($key:ident, $section:ident, $group:expr, $label:literal, $desc:literal, search: $search:literal, [$($kw:literal),*], $control:expr) => {
+        SettingRow { key: SettingKey::$key, section: Section::$section, group: $group, label: $label, description: $desc, search: $search, keywords: &[$($kw),*], control: $control, shortcut: None }
     };
-    ($key:ident, $section:ident, $label:literal, $desc:literal, search: $search:literal, shortcut: $cmd:ident, [$($kw:literal),*], $control:expr) => {
-        SettingRow { key: SettingKey::$key, section: Section::$section, label: $label, description: $desc, search: $search, keywords: &[$($kw),*], control: $control, shortcut: Some(crate::domain::commands::CommandId::$cmd) }
+    ($key:ident, $section:ident, $group:expr, $label:literal, $desc:literal, search: $search:literal, shortcut: $cmd:ident, [$($kw:literal),*], $control:expr) => {
+        SettingRow { key: SettingKey::$key, section: Section::$section, group: $group, label: $label, description: $desc, search: $search, keywords: &[$($kw),*], control: $control, shortcut: Some(crate::domain::commands::CommandId::$cmd) }
     };
 }
 
 const TOGGLE: Control = Control::Toggle;
 
-/// Rows in `SettingsDialog.svelte`'s order, with its labels and the
-/// descriptions it shows; search uses `SETTINGS_ROWS`' terms. Zoom, Default
-/// View and Preview Pane Position are this shell's own rows for preferences
-/// the WebView sets only by command; each closes its section.
+/// Rows in `SettingsDialog.svelte`'s section/card order (#2271), with its
+/// labels and descriptions; search uses `SETTINGS_ROWS`' terms (#2273).
+/// Zoom, Default View and Preview Pane Position are this shell's own rows
+/// for preferences the WebView sets only by command.
 pub const ROWS: &[SettingRow] = &[
+    // ── Appearance: Theme card ───────────────────────────────────────────
     row!(
         Theme,
         Appearance,
+        None,
         "Theme",
         "Choose the color theme for the app",
-        [],
+        ["themes", "colors", "dark mode", "light mode"],
         Control::ThemeSelect
+    ),
+    row!(
+        IconTheme,
+        Appearance,
+        None,
+        "Icon Theme",
+        "Choose file icon style",
+        ["icons"],
+        Control::Select(ICON_THEME_OPTIONS)
     ),
     row!(
         Layout,
         Appearance,
+        None,
         "Layout",
-        "Panel spacing, borders, rounding and density. Add your own CSS layouts to the layouts folder",
+        "Panel spacing, borders and rounding. Add your own CSS layouts to the layouts folder",
+        search: "Panel spacing, borders, rounding and density. Add your own CSS layouts to the layouts folder",
         [
             "floating islands",
             "hairline ledger",
@@ -1034,72 +1062,30 @@ pub const ROWS: &[SettingRow] = &[
     row!(
         Compact,
         Appearance,
+        None,
         "Compact",
-        "Tighter title bar, toolbar, status bar and rows, and closer tiles, in any layout",
+        "Tighter bars, rows and tiles in any layout",
+        search: "Tighter title bar, toolbar, status bar and rows, and closer tiles, in any layout",
         ["density", "dense", "small", "row height", "spacing"],
         TOGGLE
     ),
     row!(
-        IconTheme,
+        PremiumTheme,
         Appearance,
-        "Icon Theme",
-        "Choose file icon style",
-        [],
-        Control::Select(ICON_THEME_OPTIONS)
-    ),
-    row!(
-        ThumbnailSize,
-        Appearance,
-        "Thumbnail Size",
-        "Size of image thumbnails in tiles view",
-        [],
-        Control::Select(THUMBNAIL_SIZE_OPTIONS)
-    ),
-    row!(
-        TileNames,
-        Appearance,
-        "Show File Names in Tiles",
-        "Show each file's name under its tile. When off, tiles show only thumbnails and icons, and names appear on hover",
-        ["hide names", "labels", "filenames", "icon only"],
-        TOGGLE
-    ),
-    row!(
-        RowThumbnails,
-        Appearance,
-        "Thumbnails in Details and List",
-        "Show image and video thumbnails in taller Details and List rows",
-        ["preview", "image", "video", "row height"],
-        TOGGLE
-    ),
-    row!(
-        ShowSidebar,
-        Appearance,
-        "Show Sidebar",
-        "Display bookmarks and quick access panel",
-        [],
-        TOGGLE
-    ),
-    row!(
-        ShowWindowControls,
-        Appearance,
-        "Show Window Controls",
-        "Display minimize, maximize and close buttons",
-        [],
-        TOGGLE
-    ),
-    row!(
-        IntegratedTitleBar,
-        Appearance,
-        "Integrated Title Bar",
-        "Show tabs in the title bar alongside window controls (requires restart)",
-        [],
+        None,
+        "Premium Theme Effects",
+        "Glow, tinted hairlines and translucent panels. Off is flatter and higher contrast",
+        search: "Aurora-style surface treatment: accent-tinted hairlines, soft glow shadows, breadcrumb pills, translucent panels and a subtle depth backdrop. Off = flatter, higher-contrast look",
+        ["aurora", "glow", "gradient", "glass"],
         TOGGLE
     ),
     row!(
         Translucency,
         Appearance,
+        None,
         "Translucency",
-        "Frosted-glass window material: macOS vibrancy, Windows acrylic or Mica, or the compositor's blur on Linux (applies to new windows)",
+        "Frosted-glass window material",
+        search: "Frosted-glass window material: macOS vibrancy, Windows acrylic or Mica, or the compositor's blur on Linux (on macOS, applies to new windows)",
         [
             "vibrancy",
             "blur",
@@ -1114,6 +1100,7 @@ pub const ROWS: &[SettingRow] = &[
     row!(
         TranslucencyOpacity,
         Appearance,
+        None,
         "Translucency Opacity",
         "How much of the frosted-glass material the panels hide (lower = more see-through)",
         [
@@ -1130,33 +1117,123 @@ pub const ROWS: &[SettingRow] = &[
             step: 1
         }
     ),
+    // ── Appearance: Background card ──────────────────────────────────────
     row!(
-        PremiumTheme,
+        BackgroundOpacity,
         Appearance,
-        "Premium Theme Effects",
-        "Aurora-style surface treatment: accent-tinted hairlines, soft glow shadows, breadcrumb pills, translucent panels and a subtle depth backdrop. Off = flatter, higher-contrast look",
-        ["aurora", "glow", "gradient", "glass"],
+        Some("Background"),
+        "Background Opacity",
+        "Window background transparency",
+        [],
+        Control::Slider {
+            min: 20,
+            max: 100,
+            step: 5
+        }
+    ),
+    row!(
+        BackgroundImage,
+        Appearance,
+        Some("Background"),
+        "Background Image",
+        "Custom wallpaper path (PNG, JPG, WEBP, SVG)",
+        [],
+        Control::Text {
+            placeholder: "/path/to/image.jpg"
+        }
+    ),
+    row!(
+        WallpaperBlur,
+        Appearance,
+        Some("Background"),
+        "Wallpaper Blur",
+        "Blur the background image",
+        [],
+        Control::Slider {
+            min: BACKGROUND_BLUR_RANGE.0,
+            max: BACKGROUND_BLUR_RANGE.1,
+            step: 1
+        }
+    ),
+    // ── Appearance: Thumbnails card ──────────────────────────────────────
+    row!(
+        ThumbnailSize,
+        Appearance,
+        Some("Thumbnails"),
+        "Thumbnail Size",
+        "Size of image thumbnails in tiles view",
+        [],
+        Control::Select(THUMBNAIL_SIZE_OPTIONS)
+    ),
+    row!(
+        TileNames,
+        Appearance,
+        Some("Thumbnails"),
+        "Show File Names in Tiles",
+        "Show each file's name under its tile. When off, tiles show only thumbnails and icons, and names appear on hover",
+        ["hide names", "labels", "filenames", "icon only"],
+        TOGGLE
+    ),
+    row!(
+        RowThumbnails,
+        Appearance,
+        Some("Thumbnails"),
+        "Thumbnails in Details and List",
+        "Show image and video thumbnails in taller Details and List rows",
+        ["preview", "image", "video", "row height"],
+        TOGGLE
+    ),
+    // ── Appearance: Window card ──────────────────────────────────────────
+    row!(
+        ShowSidebar,
+        Appearance,
+        Some("Window"),
+        "Show Sidebar",
+        "Display bookmarks and quick access panel",
+        [],
         TOGGLE
     ),
     row!(
         ShowAddressBar,
         Appearance,
+        Some("Window"),
         "Show Address Bar",
-        "Display the breadcrumb/path bar above the file list",
+        "Show the path bar above the file list",
+        search: "Display the breadcrumb/path bar above the file list",
         [],
         TOGGLE
     ),
     row!(
         ShowStatusBar,
         Appearance,
+        Some("Window"),
         "Show Status Bar",
         "Display file info bar at the bottom (Alt+M U)",
         [],
         TOGGLE
     ),
     row!(
+        ShowWindowControls,
+        Appearance,
+        Some("Window"),
+        "Show Window Controls",
+        "Display minimize, maximize and close buttons",
+        [],
+        TOGGLE
+    ),
+    row!(
+        IntegratedTitleBar,
+        Appearance,
+        Some("Window"),
+        "Integrated Title Bar",
+        "Show tabs in the title bar alongside window controls (requires restart)",
+        [],
+        TOGGLE
+    ),
+    row!(
         Zoom,
         Appearance,
+        Some("Window"),
         "Zoom",
         "Scale the whole interface (Ctrl+= / Ctrl+- / Ctrl+0)",
         ["scale", "font size", "magnify"],
@@ -1166,9 +1243,11 @@ pub const ROWS: &[SettingRow] = &[
             step: 10
         }
     ),
+    // ── Navigation Bar ───────────────────────────────────────────────────
     row!(
         NavBack,
         NavBar,
+        None,
         "Back",
         "Show the back navigation button",
         [],
@@ -1177,6 +1256,7 @@ pub const ROWS: &[SettingRow] = &[
     row!(
         NavForward,
         NavBar,
+        None,
         "Forward",
         "Show the forward navigation button",
         [],
@@ -1185,6 +1265,7 @@ pub const ROWS: &[SettingRow] = &[
     row!(
         NavUp,
         NavBar,
+        None,
         "Up",
         "Show the go-up-one-level button",
         [],
@@ -1193,14 +1274,17 @@ pub const ROWS: &[SettingRow] = &[
     row!(
         NavRefresh,
         NavBar,
+        None,
         "Refresh",
         "Show the refresh/reload button",
         [],
         TOGGLE
     ),
+    // ── Behavior: Files card ─────────────────────────────────────────────
     row!(
         ShowHidden,
         Behavior,
+        Some("Files"),
         "Show Hidden Files",
         "Show files and folders starting with a dot{shortcut}",
         search: "Show files and folders starting with a dot (Ctrl+H)",
@@ -1209,108 +1293,90 @@ pub const ROWS: &[SettingRow] = &[
         TOGGLE
     ),
     row!(
-        MillerHideEmpty,
+        ShowManuallyHidden,
         Behavior,
-        "Hide Empty Folders in Miller View",
-        "Don't show folders that have no visible entries in miller columns",
+        Some("Files"),
+        "Show Manually Hidden Items",
+        "Show items hidden with the right-click Hide action, dimmed",
+        search: "Reveal items hidden via the right-click Hide action (shown dimmed)",
         [],
         TOGGLE
     ),
     row!(
-        YaziNavigation,
+        ConfirmDelete,
         Behavior,
-        "Yazi-style Navigation",
-        "Left/right arrows navigate up/into folders in Details view (and List view when Folder Peek is off)",
-        [],
-        TOGGLE
-    ),
-    row!(
-        FolderPeek,
-        Behavior,
-        "Folder Peek",
-        "Expand folders in place with a caret; List view flows into columns that scroll sideways. Off restores the classic views",
-        [],
-        TOGGLE
-    ),
-    row!(
-        FolderPeekCarets,
-        Behavior,
-        "Show Folder Peek Carets",
-        "Show expand carets beside folders in Details and List. Off: a single click on a folder expands or collapses it",
+        Some("Files"),
+        "Confirm before deleting",
+        "Show confirmation dialog when moving files to trash",
         [],
         TOGGLE
     ),
     row!(
         OsRecentSources,
         Behavior,
+        Some("Files"),
         "Use OS Recent Files for Date Opened",
-        "Linux only for now: also read the desktop's recent-files list (recently-used.xbel) for files opened in other applications. Read-only and local. Off: Date opened shows only files opened in Tauri Explorer",
+        "Also count files opened in other applications (Linux only). Read-only and local",
+        search: "Linux only for now: also read the desktop's recent-files list (recently-used.xbel) for files opened in other applications. Read-only and local. Off: Date opened shows only files opened in Tauri Explorer",
+        [],
+        TOGGLE
+    ),
+    // ── Behavior: Navigation card ────────────────────────────────────────
+    row!(
+        FolderPeek,
+        Behavior,
+        Some("Navigation"),
+        "Folder Peek",
+        "Expand folders in place with a caret. List view flows into sideways columns",
+        search: "Expand folders in place with a caret; List view flows into columns that scroll sideways. Off restores the classic views",
+        [],
+        TOGGLE
+    ),
+    row!(
+        FolderPeekCarets,
+        Behavior,
+        Some("Navigation"),
+        "Show Folder Peek Carets",
+        "When off, a single click on a folder expands or collapses it",
+        search: "Show expand carets beside folders in Details and List. Off: a single click on a folder expands or collapses it",
+        [],
+        TOGGLE
+    ),
+    row!(
+        YaziNavigation,
+        Behavior,
+        Some("Navigation"),
+        "Yazi-style Navigation",
+        "Left and right arrows go up and into folders in Details view (and List view when Folder Peek is off)",
+        search: "Left/right arrows navigate up/into folders in Details view (and List view when Folder Peek is off)",
         [],
         TOGGLE
     ),
     row!(
         AutoEnterSingleSubdir,
         Behavior,
+        Some("Navigation"),
         "Auto-Enter Single Subfolder",
-        "When a folder contains only one subfolder (and nothing else), descend into it automatically",
+        "Skip through folders that contain only one subfolder",
+        search: "When a folder contains only one subfolder (and nothing else), descend into it automatically",
         [],
         TOGGLE
     ),
     row!(
-        TabTitleGitRoot,
+        MillerHideEmpty,
         Behavior,
-        "Git Repo Root in Tab Title",
-        "When the folder is inside a git repository, show the repo's root folder name in the tab title",
+        Some("Navigation"),
+        "Hide Empty Folders in Miller View",
+        "Hide folders with nothing visible inside from Miller columns",
+        search: "Don't show folders that have no visible entries in miller columns",
         [],
         TOGGLE
     ),
-    row!(
-        AutoUpdate,
-        Behavior,
-        "Install Updates Automatically",
-        "Download new versions in the background and offer to restart into them. When off, or when a system package manager owns the install, you are only notified.",
-        search: "Download new versions in the background and offer to restart into them",
-        ["auto update upgrade release version"],
-        TOGGLE
-    ),
-    row!(
-        DefaultPaneLayout,
-        Behavior,
-        "New Pane Layout",
-        "How the New Pane command places panes: dwindle splits along the longer axis (Hyprland-style), or always right/down",
-        ["split", "pane"],
-        Control::Select(PANE_LAYOUT_OPTIONS)
-    ),
-    row!(
-        WarmWindow,
-        Behavior,
-        "Pre-warm New Windows",
-        "Keep a hidden window ready so opening a new window{shortcut} is near-instant. Uses extra memory for one background window. The first new window after enabling still opens cold.",
-        search: "Keep a hidden window ready so opening a new window (Ctrl+N) is near-instant. Uses extra memory for one background window. The first new window after enabling still opens cold.",
-        shortcut: NewWindow,
-        ["performance", "speed"],
-        TOGGLE
-    ),
-    row!(
-        ShowManuallyHidden,
-        Behavior,
-        "Show Manually Hidden Items",
-        "Reveal items hidden via the right-click Hide action (shown dimmed)",
-        [],
-        TOGGLE
-    ),
-    row!(
-        GitStatus,
-        Behavior,
-        "Git Status Indicators",
-        "Show modified/untracked indicators for files in git repositories",
-        [],
-        TOGGLE
-    ),
-    row!(F5SyncsLocalBranches, Behavior, "F5 Syncs Local Branches", "In the git graph, F5 also fetches and fast-forwards any local branch strictly behind its upstream. Diverged branches are reported in a toast, never touched.", search: "In the git graph, F5 also fetches and fast-forwards any local branch that is strictly behind its upstream. Diverged branches are never touched \u{2014} they're reported in a toast.", ["git graph", "fetch", "fast-forward", "sync"], TOGGLE),
+    // ── Behavior: Sidebar card ───────────────────────────────────────────
     row!(
         RecentItems,
         Behavior,
+        Some("Sidebar"),
         "Recent Items in Sidebar",
         "Number of recent locations to show (0 to hide)",
         [],
@@ -1323,78 +1389,82 @@ pub const ROWS: &[SettingRow] = &[
     row!(
         RecycleBin,
         Behavior,
+        Some("Sidebar"),
         "Recycle Bin in Sidebar",
         "Show a shortcut to the system recycle bin below Bookmarks",
         [],
         TOGGLE
     ),
+    // ── Behavior: Panes and windows card ─────────────────────────────────
     row!(
-        QuickOpenDebug,
+        DefaultPaneLayout,
         Behavior,
-        "QuickOpen Debug Scores",
-        "Show score breakdown (name, frecency, dir bonus) in Quick Open{shortcut} results",
-        search: "Show score breakdown (name, frecency, dir bonus) in Ctrl+P results",
-        shortcut: QuickOpen,
+        Some("Panes and windows"),
+        "New Pane Layout",
+        "Where the New Pane command places panes. Dwindle splits the longer axis",
+        search: "How the New Pane command places panes: dwindle splits along the longer axis (Hyprland-style), or always right/down",
+        ["split", "pane"],
+        Control::Select(PANE_LAYOUT_OPTIONS)
+    ),
+    row!(
+        WarmWindow,
+        Behavior,
+        Some("Panes and windows"),
+        "Pre-warm New Windows",
+        "Keep a hidden window ready so a new window{shortcut} opens near-instantly. Uses extra memory",
+        search: "Keep a hidden window ready so opening a new window (Ctrl+N) is near-instant. Uses extra memory for one background window. The first new window after enabling still opens cold.",
+        shortcut: NewWindow,
+        ["performance", "speed"],
+        TOGGLE
+    ),
+    row!(
+        DefaultView,
+        Behavior,
+        Some("Panes and windows"),
+        "Default View",
+        "View mode for new panes and tabs",
+        ["details", "list", "tiles", "layout"],
+        Control::Select(VIEW_OPTIONS)
+    ),
+    // ── Behavior: Git card ───────────────────────────────────────────────
+    row!(
+        GitStatus,
+        Behavior,
+        Some("Git"),
+        "Git Status Indicators",
+        "Mark modified and untracked files in git repositories",
+        search: "Show modified/untracked indicators for files in git repositories",
         [],
         TOGGLE
     ),
     row!(
-        ConfirmDelete,
+        TabTitleGitRoot,
         Behavior,
-        "Confirm before deleting",
-        "Show confirmation dialog when moving files to trash",
+        Some("Git"),
+        "Git Repo Root in Tab Title",
+        "Name tabs after the repository's root folder",
+        search: "When the folder is inside a git repository, show the repo's root folder name in the tab title",
         [],
         TOGGLE
     ),
     row!(
-        BackgroundOpacity,
+        F5SyncsLocalBranches,
         Behavior,
-        "Background Opacity",
-        "Window background transparency",
-        [],
-        Control::Slider {
-            min: 20,
-            max: 100,
-            step: 5
-        }
+        Some("Git"),
+        "F5 Syncs Local Branches",
+        "In the git graph, F5 also fetches and fast-forwards local branches behind their upstream. Diverged branches are never touched",
+        search: "In the git graph, F5 also fetches and fast-forwards any local branch that is strictly behind its upstream. Diverged branches are never touched \u{2014} they're reported in a toast.",
+        ["git graph", "fetch", "fast-forward", "sync"],
+        TOGGLE
     ),
-    row!(
-        BackgroundImage,
-        Behavior,
-        "Background Image",
-        "Custom wallpaper path (PNG, JPG, WEBP, SVG)",
-        [],
-        Control::Text {
-            placeholder: "/path/to/image.jpg"
-        }
-    ),
-    row!(
-        WallpaperBlur,
-        Behavior,
-        "Wallpaper Blur",
-        "Blur the background image",
-        [],
-        Control::Slider {
-            min: BACKGROUND_BLUR_RANGE.0,
-            max: BACKGROUND_BLUR_RANGE.1,
-            step: 1
-        }
-    ),
-    row!(
-        TerminalApp,
-        Behavior,
-        "Terminal Application",
-        "Choose an installed terminal (Auto-detect picks the first available)",
-        search: "Command to open terminal (empty = auto-detect)",
-        [],
-        Control::TerminalSelect
-    ),
+    // ── Behavior: Preview card ───────────────────────────────────────────
     row!(
         PreviewFontSize,
         Behavior,
+        Some("Preview"),
         "Preview Font Size",
         "Font size for text, code and markdown previews",
-        [],
+        ["fonts"],
         Control::Slider {
             min: PREVIEW_FONT_SLIDER.0,
             max: PREVIEW_FONT_SLIDER.1,
@@ -1404,16 +1474,19 @@ pub const ROWS: &[SettingRow] = &[
     row!(
         ShowPreviewInfo,
         Behavior,
+        Some("Preview"),
         "Preview Info",
-        "Show the file name, type badge, size and modified date in the preview pane (off = content only)",
+        "Show the name, type, size and modified date in the preview pane",
+        search: "Show the file name, type badge, size and modified date in the preview pane (off = content only)",
         ["preview", "metadata", "auxiliary", "minimal"],
         TOGGLE
     ),
     row!(
         FfmpegPath,
         Behavior,
+        Some("Preview"),
         "FFmpeg Path",
-        "Path to ffmpeg for video/audio thumbnails (empty = auto-detect)",
+        "For video and audio thumbnails. Leave empty to auto-detect",
         search: "Path to the ffmpeg binary for video/audio thumbnails (leave empty to auto-detect)",
         ["video", "thumbnail"],
         Control::Text {
@@ -1421,32 +1494,61 @@ pub const ROWS: &[SettingRow] = &[
         }
     ),
     row!(
-        DefaultView,
-        Behavior,
-        "Default View",
-        "View mode for new panes and tabs",
-        ["details", "list", "tiles", "layout"],
-        Control::Select(VIEW_OPTIONS)
-    ),
-    row!(
         PreviewPosition,
         Behavior,
+        Some("Preview"),
         "Preview Pane Position",
         "Where the preview pane docks (Auto picks the edge from the window's shape)",
         ["preview", "dock", "right", "bottom", "top"],
         Control::Select(DOCK_OPTIONS)
     ),
+    // ── Behavior: Application card ───────────────────────────────────────
+    row!(
+        AutoUpdate,
+        Behavior,
+        Some("Application"),
+        "Install Updates Automatically",
+        "Download new versions in the background. When off, or when a package manager owns the install, you are only notified",
+        search: "Download new versions in the background and offer to restart into them",
+        ["auto update upgrade release version"],
+        TOGGLE
+    ),
+    row!(
+        TerminalApp,
+        Behavior,
+        Some("Application"),
+        "Terminal Application",
+        "Choose an installed terminal (Auto-detect picks the first available)",
+        search: "Command to open terminal (empty = auto-detect)",
+        [],
+        Control::TerminalSelect
+    ),
+    row!(
+        QuickOpenDebug,
+        Behavior,
+        Some("Application"),
+        "QuickOpen Debug Scores",
+        "Show how results are ranked in Quick Open{shortcut}",
+        search: "Show score breakdown (name, frecency, dir bonus) in Ctrl+P results",
+        shortcut: QuickOpen,
+        [],
+        TOGGLE
+    ),
+    // ── Terminal ─────────────────────────────────────────────────────────
     row!(
         TerminalFollowsExplorer,
         Terminal,
+        None,
         "Terminal Follows Explorer",
-        "Auto-cd the embedded terminal when the active pane navigates (queued if a command is running)",
+        "Change the embedded terminal's folder when the active pane navigates (waits for a running command)",
+        search: "Auto-cd the embedded terminal when the active pane navigates (queued if a command is running)",
         ["terminal", "cwd", "sync"],
         TOGGLE
     ),
     row!(
         ExplorerFollowsTerminal,
         Terminal,
+        None,
         "Explorer Follows Terminal",
         "Navigate the active pane when the terminal's shell changes directory (OSC 7)",
         ["terminal", "cwd", "sync"],
@@ -1455,15 +1557,18 @@ pub const ROWS: &[SettingRow] = &[
     row!(
         TerminalShortcuts,
         Terminal,
+        Some(""),
         "Line-Editing Shortcuts",
         "Click a binding, then press the keys. Backspace clears (the key keeps its native behavior); Esc cancels.",
         search: "Terminal Shortcuts",
         ["line editing", "readline", "home", "end", "delete word"],
         Control::LineShortcuts
     ),
+    // ── Experimental ─────────────────────────────────────────────────────
     row!(
         EnableTerminal,
         Experimental,
+        None,
         "Integrated Terminal",
         "Enable the embedded terminal panel",
         search: "Feature flag: the embedded terminal panel and its toggle shortcut",
@@ -1473,6 +1578,7 @@ pub const ROWS: &[SettingRow] = &[
     row!(
         EnableGitGraph,
         Experimental,
+        None,
         "Git Commit Graph",
         "Show the repo's commit graph in the active pane (command palette: Git: Toggle Commit Graph{, shortcut})",
         search: "Feature flag: the git graph tab and its palette command",
@@ -1480,9 +1586,11 @@ pub const ROWS: &[SettingRow] = &[
         ["experimental", "feature flag", "git graph"],
         TOGGLE
     ),
+    // ── Issue Reports ────────────────────────────────────────────────────
     row!(
         GitHubReportToken,
         IssueReports,
+        None,
         "GitHub Token for Reports",
         "Optional. Paste a GitHub personal access token to file Report Issue submissions as yourself in xnmp/tauri-explorer instead of anonymously. A fine-grained token needs public repository access with Issues: write; a classic token needs public_repo. Reports with images or videos still go through the anonymous report service. The token is kept in your OS credential store and never shown again.",
         search: "Optional GitHub personal access token to file Report Issue submissions as yourself",
@@ -1522,25 +1630,33 @@ pub fn row(key: SettingKey) -> &'static SettingRow {
         .expect("every SettingKey has a row")
 }
 
-/// `matchesSettingsQuery`: every whitespace token is a substring or a
-/// subsequence of the joined terms; an empty query matches everything.
+/// `matchesSettingsQuery` (#2273): every word of `query` must start a word
+/// (or punctuation mark) somewhere in `terms`. Never accepts scattered
+/// subsequence letters across a sentence.
 pub fn matches_query(query: &str, terms: &[&str]) -> bool {
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
         return true;
     }
-    let haystack = terms.join(" ").to_lowercase();
-    needle.split_whitespace().all(|token| {
-        haystack.contains(token) || {
-            let mut want = token.chars().peekable();
-            for ch in haystack.chars() {
-                if want.peek() == Some(&ch) {
-                    want.next();
-                }
+    let text = terms.join(" ").to_lowercase();
+    let mut word_starts = Vec::new();
+    let mut prev_alnum = false;
+    for (idx, ch) in text.char_indices() {
+        if ch.is_alphanumeric() {
+            if !prev_alnum {
+                word_starts.push(idx);
             }
-            want.peek().is_none()
+            prev_alnum = true;
+        } else if ch.is_whitespace() {
+            prev_alnum = false;
+        } else {
+            word_starts.push(idx);
+            prev_alnum = false;
         }
-    })
+    }
+    needle
+        .split_whitespace()
+        .all(|token| word_starts.iter().any(|&start| text[start..].starts_with(token)))
 }
 
 /// Whether a row applies on this platform (`settingsSectionRows`): macOS
@@ -1658,19 +1774,22 @@ mod tests {
                 Section::Appearance,
                 vec![
                     "Theme",
+                    "Icon Theme",
                     "Layout",
                     "Compact",
-                    "Icon Theme",
+                    "Premium Theme Effects",
+                    "Translucency",
+                    "Translucency Opacity",
+                    "Background Opacity",
+                    "Background Image",
+                    "Wallpaper Blur",
                     "Thumbnail Size",
                     "Show File Names in Tiles",
                     "Thumbnails in Details and List",
                     "Show Sidebar",
-                    "Show Window Controls",
-                    "Translucency",
-                    "Translucency Opacity",
-                    "Premium Theme Effects",
                     "Show Address Bar",
                     "Show Status Bar",
+                    "Show Window Controls",
                     "Zoom",
                 ],
             ),
@@ -1679,32 +1798,29 @@ mod tests {
                 Section::Behavior,
                 vec![
                     "Show Hidden Files",
-                    "Hide Empty Folders in Miller View",
-                    "Yazi-style Navigation",
+                    "Show Manually Hidden Items",
+                    "Confirm before deleting",
+                    "Use OS Recent Files for Date Opened",
                     "Folder Peek",
                     "Show Folder Peek Carets",
-                    "Use OS Recent Files for Date Opened",
+                    "Yazi-style Navigation",
                     "Auto-Enter Single Subfolder",
-                    "Git Repo Root in Tab Title",
-                    "Install Updates Automatically",
-                    "New Pane Layout",
-                    "Pre-warm New Windows",
-                    "Show Manually Hidden Items",
-                    "Git Status Indicators",
-                    "F5 Syncs Local Branches",
+                    "Hide Empty Folders in Miller View",
                     "Recent Items in Sidebar",
                     "Recycle Bin in Sidebar",
-                    "QuickOpen Debug Scores",
-                    "Confirm before deleting",
-                    "Background Opacity",
-                    "Background Image",
-                    "Wallpaper Blur",
-                    "Terminal Application",
+                    "New Pane Layout",
+                    "Pre-warm New Windows",
+                    "Default View",
+                    "Git Status Indicators",
+                    "Git Repo Root in Tab Title",
+                    "F5 Syncs Local Branches",
                     "Preview Font Size",
                     "Preview Info",
                     "FFmpeg Path",
-                    "Default View",
                     "Preview Pane Position",
+                    "Install Updates Automatically",
+                    "Terminal Application",
+                    "QuickOpen Debug Scores",
                 ],
             ),
             (
@@ -1735,7 +1851,7 @@ mod tests {
         let shown = |k: SettingKey, shortcut: Option<&str>| shown_description(row(k), shortcut);
         assert_eq!(
             shown(SettingKey::Translucency, None),
-            "Frosted-glass window material: macOS vibrancy, Windows acrylic or Mica, or the compositor's blur on Linux (applies to new windows)"
+            "Frosted-glass window material"
         );
         assert_eq!(
             shown(SettingKey::ShowHidden, Some("Ctrl+H")),
@@ -1747,15 +1863,15 @@ mod tests {
         );
         assert_eq!(
             shown(SettingKey::QuickOpenDebug, Some("Ctrl+P")),
-            "Show score breakdown (name, frecency, dir bonus) in Quick Open (Ctrl+P) results"
+            "Show how results are ranked in Quick Open (Ctrl+P)"
         );
         assert_eq!(
             shown(SettingKey::WarmWindow, Some("Ctrl+Shift+N")),
-            "Keep a hidden window ready so opening a new window (Ctrl+Shift+N) is near-instant. Uses extra memory for one background window. The first new window after enabling still opens cold."
+            "Keep a hidden window ready so a new window (Ctrl+Shift+N) opens near-instantly. Uses extra memory"
         );
         assert_eq!(
             shown(SettingKey::F5SyncsLocalBranches, None),
-            "In the git graph, F5 also fetches and fast-forwards any local branch strictly behind its upstream. Diverged branches are reported in a toast, never touched."
+            "In the git graph, F5 also fetches and fast-forwards local branches behind their upstream. Diverged branches are never touched"
         );
         assert_eq!(
             shown(SettingKey::EnableTerminal, None),
@@ -1813,7 +1929,14 @@ mod tests {
             "command to open terminal"
         ));
         assert!(row_matches(row(SettingKey::EnableTerminal), "feature flag"));
-        assert!(!row_matches(row(SettingKey::Theme), "dark mode"));
+        // #2273: word-prefix matching, not scattered letters, with keywords for
+        // themes, dark mode, icons and fonts.
+        assert!(row_matches(row(SettingKey::Theme), "dark mode"));
+        assert!(row_matches(row(SettingKey::IconTheme), "icons"));
+        assert!(row_matches(row(SettingKey::PreviewFontSize), "fonts"));
+        assert!(!matches_query("git status", &["Git Repo Root in Tab Title", "When the folder is inside a git repository"]));
+        assert!(matches_query("git status", &["Git Status Indicators", "Show modified/untracked indicators"]));
+        assert!(!matches_query("ai", &["Show Sidebar", "Display bookmarks and quick access panel"]));
     }
 
     /// `isValidNumericSetting`: a persisted number must be a finite JSON
@@ -1923,8 +2046,8 @@ mod tests {
             .iter()
             .flat_map(|(_, rows)| rows.iter().map(|r| r.key))
             .collect();
-        // Subsequence matching is the WebView's: "hidden" also reaches rows
-        // like "sHow sIDebar ..."; Theme and Zoom must stay out.
+        // #2273: word-prefix matching reaches rows with "hidden" as a word
+        // prefix, never unrelated rows whose text happens to scatter its letters.
         assert!(keys.contains(&SettingKey::ShowHidden));
         assert!(!keys.contains(&SettingKey::Theme) && !keys.contains(&SettingKey::Zoom));
         assert!(!sections.iter().any(|s| s.0 == Section::NavBar));
@@ -1932,32 +2055,19 @@ mod tests {
             .iter()
             .flat_map(|(_, rows)| rows.iter().map(|r| r.key))
             .collect();
-        // As in the WebView (settings-search.ts), whose Layout and Warm
-        // Window search terms also hold each word as a subsequence (Auto-
-        // Update's `SETTINGS_ROWS` terms do not: no "m" after "confirm"'s
-        // "r").
-        assert_eq!(
-            exact,
-            [
-                SettingKey::Layout,
-                SettingKey::WarmWindow,
-                SettingKey::ConfirmDelete
-            ]
-        );
-        // Subsequence ("shwhdn") and multi-token queries.
-        assert!(row_matches(row(SettingKey::ShowHidden), "shwhdn"));
+        assert_eq!(exact, [SettingKey::ConfirmDelete]);
+        // Scattered subsequence ("shwhdn") does not match; multi-word prefixes do.
+        assert!(!row_matches(row(SettingKey::ShowHidden), "shwhdn"));
         assert!(row_matches(row(SettingKey::GitStatus), "git indicators"));
         assert!(!row_matches(row(SettingKey::GitStatus), "git zzz"));
         assert_eq!(visible_sections("").len(), Section::ALL.len());
         assert!(visible_sections("xyznonexistent123").is_empty());
-        // The Warm Window row's long description holds "keybindings" as a
-        // subsequence, in the WebView too.
         assert_eq!(
             visible_sections("keybindings")
                 .iter()
                 .map(|s| s.0)
                 .collect::<Vec<_>>(),
-            [Section::Behavior, Section::Shortcuts]
+            [Section::Shortcuts]
         );
         let flags = visible_sections("feature flag");
         let experimental = flags

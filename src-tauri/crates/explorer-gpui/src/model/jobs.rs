@@ -91,6 +91,33 @@ pub enum JobStatus {
 /// Asks a running job to stop. `false`: it is past the point of cancelling.
 pub type Canceller = Box<dyn Fn() -> bool>;
 
+/// Too little history makes the projection swing wildly; show nothing until then (#2256).
+const MIN_ELAPSED_FOR_ESTIMATE_MS: u64 = 1000;
+
+/// Remaining time projected from the average rate so far (`estimateRemainingMs`, #2256).
+pub fn estimate_remaining_ms(start_ms: u64, progress: f32, now_ms: u64) -> Option<u64> {
+    let elapsed = now_ms.checked_sub(start_ms)?;
+    if !(progress > 0.0) || progress >= 100.0 || elapsed < MIN_ELAPSED_FOR_ESTIMATE_MS {
+        return None;
+    }
+    Some(((elapsed as f64 * (100.0 - f64::from(progress))) / f64::from(progress)) as u64)
+}
+
+/// `"3 of 10 items"`, or `None` for a single-item operation (`itemCountLabel`, #2256).
+pub fn item_count_label(done: Option<usize>, total: Option<usize>) -> Option<String> {
+    let (done, total) = (done?, total?);
+    (total > 1).then(|| format!("{} of {total} items", done.min(total)))
+}
+
+/// `"about 1m 5s left"`, or `None` when no estimate is available yet (`remainingLabel`, #2256).
+pub fn remaining_label(start_ms: u64, progress: f32, now_ms: u64) -> Option<String> {
+    let remaining = estimate_remaining_ms(start_ms, progress, now_ms)?;
+    Some(format!(
+        "about {} left",
+        native_jobs::format_duration(remaining.max(1000))
+    ))
+}
+
 pub struct Job {
     pub id: u64,
     pub kind: JobKind,
@@ -98,6 +125,9 @@ pub struct Job {
     pub label: String,
     /// 0-100, or `None` while nothing is measured (a delete).
     pub percent: Option<f32>,
+    /// Top-level items finished, and how many were requested (#2256).
+    pub items_done: Option<usize>,
+    pub items_total: Option<usize>,
     pub status: JobStatus,
     /// `None` for a job that cannot be cancelled (a delete).
     cancel: Option<Canceller>,
@@ -154,12 +184,20 @@ impl Job {
             ..Row::new(JobRef::Job(self.id), self.id, self.label.clone())
         };
         let Some(image) = self.image() else {
+            let progress = self
+                .percent
+                .filter(|_| running)
+                .map(|p| (p.round() as u8, format!("{}%", p.round())));
+            let progress_detail = self.percent.filter(|_| running).and_then(|p| {
+                let items = item_count_label(self.items_done, self.items_total);
+                let left = remaining_label(self.start_ms, p, now_ms);
+                (items.is_some() || left.is_some())
+                    .then(|| (items.unwrap_or_default(), left.unwrap_or_default()))
+            });
             return Row {
                 verb: self.kind.running_label(),
-                progress: self
-                    .percent
-                    .filter(|_| running)
-                    .map(|p| (p.round() as u8, format!("{}%", p.round()))),
+                progress,
+                progress_detail,
                 error: failure,
                 cancel: (running && self.cancel.is_some()).then_some(true),
                 dismiss: (!running).then_some(true),
@@ -235,6 +273,9 @@ pub struct Row {
     /// `(percent, text)`: a file operation's measure, or an image job's
     /// estimate while generating, never provider progress.
     pub progress: Option<(u8, String)>,
+    /// `(items, time_left)` for a running file operation (#2256): `"3 of 10
+    /// items"` and/or `"about 15s left"`.
+    pub progress_detail: Option<(String, String)>,
     /// The state line ("Complete", "Recovering original operation ·
     /// cancellation requested", an image job's error).
     pub status: String,
@@ -269,6 +310,7 @@ impl Row {
             detail: String::new(),
             icon: RowIcon::Running,
             progress: None,
+            progress_detail: None,
             status: String::new(),
             error: None,
             control_error: None,
@@ -343,6 +385,8 @@ impl Jobs {
         self.jobs.push(Job {
             id: self.next,
             percent: (!matches!(kind, JobKind::Delete | JobKind::Image(_))).then_some(0.),
+            items_done: None,
+            items_total: None,
             kind,
             label,
             status: JobStatus::Running,
@@ -361,6 +405,8 @@ impl Jobs {
     pub fn item_done(&mut self, id: u64, item: usize, total: usize) {
         if let Some(job) = self.job(id) {
             job.percent = Some(percent(item as f64 + 1., total));
+            job.items_done = Some(item + 1);
+            job.items_total = Some(total);
         }
     }
 
@@ -373,6 +419,8 @@ impl Jobs {
         };
         if let Some(job) = self.job(id) {
             job.percent = Some(percent(item as f64 + fraction, total));
+            job.items_done = Some(item);
+            job.items_total = Some(total);
         }
     }
 
@@ -547,6 +595,12 @@ impl Jobs {
     pub fn files_timed(&self) -> bool {
         self.files()
             .any(|j| !matches!(j.status, JobStatus::Failed(_)))
+    }
+
+    /// Whether any visible file operation is running (its time-left estimate
+    /// ticks once a second, #2256).
+    pub fn files_running(&self) -> bool {
+        self.shown && self.files().any(|j| j.status == JobStatus::Running)
     }
 
     /// The windows showing a running image or package job, whose elapsed
@@ -1145,5 +1199,41 @@ mod tests {
         assert_eq!(row.progress, None, "no fabricated progress");
         assert_eq!(row.cancel, Some(false));
         assert_eq!(row.dismiss, None);
+    }
+
+    /// `tests/domain/operation-progress.test.ts` (#2256): running file
+    /// operations show `"N of M items"` for multi-item copies and `"about Xs
+    /// left"` once a second of history exists.
+    #[test]
+    fn running_file_operations_report_item_counts_and_time_left() {
+        assert_eq!(item_count_label(Some(0), Some(1)), None);
+        assert_eq!(
+            item_count_label(Some(3), Some(10)).as_deref(),
+            Some("3 of 10 items")
+        );
+        assert_eq!(
+            item_count_label(Some(12), Some(10)).as_deref(),
+            Some("10 of 10 items")
+        );
+        assert_eq!(remaining_label(1_000, 0.0, 5_000), None);
+        assert_eq!(remaining_label(1_000, 50.0, 1_500), None, "< 1s elapsed");
+        assert_eq!(
+            remaining_label(1_000, 25.0, 11_000).as_deref(),
+            Some("about 30s left")
+        );
+        assert_eq!(
+            remaining_label(1_000, 50.0, 66_000).as_deref(),
+            Some("about 1m 5s left")
+        );
+
+        let mut jobs = Jobs::default();
+        let id = jobs.start(JobKind::Copy, "4 items".into(), None, 1_000);
+        jobs.item_done(id, 0, 4);
+        jobs.tick(1_000 + GATE_MS);
+        let rows = jobs.file_rows(1_000 + 10_000);
+        assert_eq!(
+            rows[0].progress_detail,
+            Some(("1 of 4 items".into(), "about 30s left".into()))
+        );
     }
 }

@@ -30,7 +30,7 @@ use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, RegisterWindowMessageW, WM_NCACTIVATE, WM_NCDESTROY,
+    DefWindowProcW, GetForegroundWindow, RegisterWindowMessageW, WM_NCACTIVATE, WM_NCDESTROY,
 };
 
 /// Identifies this subclass among the window's others. Ids are scoped per
@@ -72,10 +72,28 @@ pub fn keep_backdrop_while_inactive<R: Runtime>(window: &Window<R>) {
         let ok = unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, 0) };
         if !ok.as_bool() {
             log::warn!("Inactive backdrop: SetWindowSubclass failed for {label}");
+            return;
         }
+        // An open window that turns translucent while inactive (#1923) has
+        // had its deactivation already.
+        // SAFETY: as above.
+        unsafe { DefWindowProcW(hwnd, WM_NCACTIVATE, WPARAM(1), LPARAM(0)) };
     });
     if let Err(error) = installed {
         log::warn!("Inactive backdrop: could not reach the UI thread: {error}");
+    }
+}
+
+/// Undoes [`keep_backdrop_while_inactive`] for a window that turned opaque
+/// (#1923), and gives its frame back its real state. Call on the UI thread.
+pub fn release_inactive_backdrop<R: Runtime>(window: &Window<R>) {
+    let Ok(hwnd) = window.hwnd() else { return };
+    // SAFETY: `hwnd` is a live top-level window owned by this (the UI) thread.
+    // Removing a subclass that is not installed does nothing.
+    unsafe {
+        let _ = RemoveWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID);
+        let active = GetForegroundWindow() == hwnd;
+        DefWindowProcW(hwnd, WM_NCACTIVATE, WPARAM(active.into()), LPARAM(0));
     }
 }
 

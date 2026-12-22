@@ -15,6 +15,7 @@
   import { formatSize } from "$lib/domain/file";
   import { imageJobProgress, imageJobEstimateLabel, formatJobDuration, isTimingSettled } from "$lib/domain/image-job-progress";
   import { jobStateLabel, nativeJobTerminal } from "$lib/domain/native-plugin-jobs";
+  import { itemCountLabel, remainingLabel } from "$lib/domain/operation-progress";
 
   let now = $state(Date.now());
 
@@ -25,8 +26,10 @@
   const hasActive = $derived(operationsManager.hasActiveOperations || imageJobs.some(isJobActive));
   let region: HTMLElement | undefined = $state();
 
-  // A settled job's duration is frozen: only unsettled jobs need a tick.
-  const ticking = $derived(imageJobs.some((job) => !isTimingSettled(job)));
+  // A settled job's duration is frozen: only unsettled jobs, and running file
+  // operations' time-left estimates, need a tick.
+  const ticking = $derived(imageJobs.some((job) => !isTimingSettled(job))
+    || operations.some((op) => op.status === "running"));
 
   $effect(() => {
     if (!ticking) return;
@@ -160,6 +163,14 @@
                       </span>
                     {/if}
                   </div>
+                  {@const items = itemCountLabel(op.itemsDone, op.itemsTotal)}
+                  {@const left = remainingLabel(op.startTime, op.progress, now)}
+                  {#if items || left}
+                    <div class="progress-text" data-testid="operation-progress-detail">
+                      <span>{items ?? ""}</span>
+                      <span>{left ?? ""}</span>
+                    </div>
+                  {/if}
                 {:else if op.status === "error" && op.error}
                   <div class="error-text">{op.error}</div>
                 {:else if op.status === "completed"}

@@ -12,10 +12,14 @@ pub struct Application {
 }
 
 /// Why Open with… is disabled for this selection, or `None` when it is
-/// offered (`openWithUnavailableReason`). `selected` is (path, is_dir).
-pub fn unavailable_reason(selected: &[(String, bool)], linux: bool) -> Option<&'static str> {
-    if !linux {
-        return Some("Open with is currently available on Linux");
+/// offered (`openWithUnavailableReason`, #822, #2199). `selected` is
+/// `(path, is_dir)`.
+pub fn unavailable_reason(
+    selected: &[(String, bool)],
+    os: crate::domain::titlebar::WindowOs,
+) -> Option<&'static str> {
+    if os.is_mac() {
+        return Some("Open with is not available on macOS yet");
     }
     match selected {
         [(_, false)] => None,
@@ -174,23 +178,27 @@ mod tests {
             .collect()
     }
 
-    /// `e2e/open-with.spec.ts` "folders and multiple selection show an
-    /// explained disabled action", and other platforms disable it too.
+    /// `e2e/open-with.spec.ts` & `tests/domain/open-with.test.ts` (#2199):
+    /// one regular file is offered on Linux and Windows; macOS disables it.
     #[test]
-    fn only_one_regular_file_on_linux_is_offered() {
+    fn only_one_regular_file_on_linux_and_windows_is_offered() {
+        use crate::domain::titlebar::WindowOs;
         let file = vec![("/a/x.txt".to_string(), false)];
-        assert_eq!(unavailable_reason(&file, true), None);
+        assert_eq!(unavailable_reason(&file, WindowOs::Linux), None);
+        assert_eq!(unavailable_reason(&file, WindowOs::Windows), None);
         let folder = vec![("/a/d".to_string(), true)];
         let two = vec![("/a/x".to_string(), false), ("/a/y".to_string(), false)];
-        for selection in [&folder, &two, &Vec::new()] {
-            assert_eq!(
-                unavailable_reason(selection, true),
-                Some("Select one regular file to choose an application")
-            );
+        for os in [WindowOs::Linux, WindowOs::Windows] {
+            for selection in [&folder, &two, &Vec::new()] {
+                assert_eq!(
+                    unavailable_reason(selection, os),
+                    Some("Select one regular file to choose an application")
+                );
+            }
         }
         assert_eq!(
-            unavailable_reason(&file, false),
-            Some("Open with is currently available on Linux")
+            unavailable_reason(&file, WindowOs::Mac),
+            Some("Open with is not available on macOS yet")
         );
     }
 

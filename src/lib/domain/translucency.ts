@@ -11,8 +11,9 @@
  * knows the OS build) and publishes it to every page as
  * `window.__TRANSLUCENCY_MATERIAL__`; this module turns that and the user's
  * setting into window options and page state. A material is a property of the
- * window, fixed when the window is created: a window built opaque cannot show
- * one, so turning the setting on applies to new windows and after a restart.
+ * window. Windows can change it while the window is open (#1923); a macOS
+ * window keeps the one it was created with, so there the setting applies to
+ * new windows and after a restart.
  */
 
 /** A native window material the app can put behind a translucent window. */
@@ -95,6 +96,11 @@ export function activeMaterial(
   enabled: unknown,
 ): TranslucencyMaterial | null {
   return enabled === true ? available : null;
+}
+
+/** Whether an open window can gain or lose this material (#1923). */
+export function changesWhileOpen(material: TranslucencyMaterial | null): boolean {
+  return material === "acrylic" || material === "mica";
 }
 
 /** Native window effects for a material, in Tauri's serialized names. */

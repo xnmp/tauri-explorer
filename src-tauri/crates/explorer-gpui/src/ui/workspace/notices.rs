@@ -275,10 +275,25 @@ impl WorkspaceView {
     ) -> Option<AnyElement> {
         let offer = self.update_offer.clone()?;
         let installing = self.update_installing;
+        let how_it_arrives = match offer.system_updater {
+            Some(explorer_platform::update_check::system_updater::SystemUpdater::Apt) => {
+                " It installs with your system updates (apt)."
+            }
+            Some(explorer_platform::update_check::system_updater::SystemUpdater::Dnf) => {
+                " It installs with your system updates (dnf)."
+            }
+            Some(explorer_platform::update_check::system_updater::SystemUpdater::Arch) => {
+                " Run arch_install.sh again to update."
+            }
+            None => "",
+        };
         let text = if offer.ready {
             format!("Tauri Explorer {} is ready to install.", offer.version)
         } else {
-            format!("Tauri Explorer {} is available.", offer.version)
+            format!(
+                "Tauri Explorer {} is available.{how_it_arrives}",
+                offer.version
+            )
         };
         let button = |id: &'static str, kind, label: &'static str| {
             let shown = if installing {

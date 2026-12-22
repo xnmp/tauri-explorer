@@ -1376,11 +1376,36 @@ fn hidden_names_leave_icon_only_tiles_and_the_status_bar_offers_them_back(cx: &m
         hidden.size.height < shown.size.height,
         "shorter tiles: {hidden:?} vs {shown:?}"
     );
-    assert!(texts_all(cx, &fx).iter().any(|t| t == "Names hidden"));
+    assert!(
+        find(cx, &fx, id("status-names-hidden")).is_some(),
+        "the ? hint sits in the status bar (#2262)"
+    );
     click_id(cx, &fx, "status-names-hidden");
+    assert!(texts_all(cx, &fx)
+        .iter()
+        .any(|t| t == "File names are hidden"));
+    click_id(cx, &fx, "status-names-show");
     assert!(has_name_row(cx, &fx, "notes.txt"), "names are back");
-    assert!(!texts_all(cx, &fx).iter().any(|t| t == "Names hidden"));
+    assert!(find(cx, &fx, id("status-names-hidden")).is_none());
     assert!(cx.read(|cx| AppState::get(cx).settings.tile_names));
+
+    // #2262: a folder with no images or videos keeps its names even when the
+    // setting is off, and shows no hidden-names hint.
+    let no_media = tempfile::tempdir().unwrap();
+    let no_media_root = explorer_gpui::domain::wire::canonicalize(no_media.path()).unwrap();
+    std::fs::write(no_media_root.join("readme.txt"), "hi").unwrap();
+    cx.update(|cx| AppState::update_settings(cx, |s| s.tile_names = false));
+    let dest = explorer_gpui::domain::wire::to_wire(&no_media_root);
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&dest, cx));
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, id(format!("tile-name-{}", explorer_gpui::domain::wire::to_wire(&no_media_root.join("readme.txt"))))).is_some(),
+        "folder without media keeps tile names (#2262)"
+    );
+    assert!(
+        find(cx, &fx, id("status-names-hidden")).is_none(),
+        "no hidden-names hint when names are shown"
+    );
 }
 
 /// #2226: inline rename edits a tile's visible name, so a Tiles pane with

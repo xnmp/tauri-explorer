@@ -367,7 +367,7 @@ impl PaneView {
         let texts = self.entry_texts(pos, now, cx)?;
         let selected = self.state.selection.is_selected(&texts.path);
         let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
-        let deco = self.peek_deco(
+        let mut deco = self.peek_deco(
             &texts.path,
             depth,
             expanded,
@@ -376,6 +376,7 @@ impl PaneView {
             tk,
             cx,
         );
+        deco.selected = selected;
         let metrics = self.state.row_metrics;
         let row = self
             .row_shell(pos, &texts, selected, tk, cx)
@@ -410,7 +411,8 @@ impl PaneView {
                     })
                     .flex()
                     .items_center()
-                    .px(tk.px(8.))
+                    .pl(tk.px(10.))
+                    .pr(tk.px(8.))
                     .text_size(tk.text_px(13.))
                     .child(self.name_cell_with(pos, &texts, editing, tk, deco, cx)),
             )

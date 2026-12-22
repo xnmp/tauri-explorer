@@ -1120,14 +1120,14 @@ fn the_first_entry_starts_selected_and_the_ring_follows_the_keyboard(cx: &mut Te
     );
     let row = row_of(cx, &fx, "Documents");
     let y = f32::from(row.center().y);
-    let bar = top(cx, &fx, point(f32::from(row.left()) + 3.5, y));
+    let fill = top(cx, &fx, point(f32::from(row.left()) + 6.0, y));
     assert!(
-        is(bar.first(), c(t.accent)),
-        "accent bar: {}",
-        describe(&bar)
+        is(fill.first(), c(t.selection())),
+        "soft selection fill (#2261): {}",
+        describe(&fill)
     );
 
-    // The keyboard moves the cursor: the ring, on the new cursor.
+    // The keyboard moves the cursor: the 1px focus edge + stronger fill, on the new cursor.
     cx.update_window(fx.handle, |_, w, cx| w.press("down", cx))
         .unwrap();
     settle(cx, &fx);
@@ -1136,20 +1136,20 @@ fn the_first_entry_starts_selected_and_the_ring_follows_the_keyboard(cx: &mut Te
     let ring = find(cx, &fx, "focus-ring").expect("ring after a key");
     assert_eq!(ring, row, "the ring covers the row's outer edge");
     let mid = f32::from(row.center().x);
-    let paints = top(cx, &fx, point(mid, f32::from(row.top()) + 1.5));
+    let paints = top(cx, &fx, point(mid, f32::from(row.top()) + 0.5));
     assert!(
-        is(paints.first(), c(t.focus_stroke)),
-        "2px ring on the top edge: {}",
+        is(paints.first(), c(t.entry_focus_edge())),
+        "1px entry-focus-edge on the top edge (#2261): {}",
         describe(&paints)
     );
-    let inside = top(cx, &fx, point(mid, f32::from(row.top()) + 3.5));
+    let inside = top(cx, &fx, point(mid, f32::from(row.top()) + 2.5));
     assert!(
-        !is(inside.first(), c(t.focus_stroke)),
-        "not wider than 2px: {}",
+        !is(inside.first(), c(t.entry_focus_edge())),
+        "not wider than 1px: {}",
         describe(&inside)
     );
 
-    // A pointer press hides it; the bar shows its accent, 3px at 140%.
+    // A pointer press hides the ring; the row keeps its soft fill, with no left bar.
     let notes = entry_id(cx, &fx, "notes.md");
     cx.update_window(fx.handle, |_, w, cx| w.click(notes, cx))
         .unwrap();
@@ -1161,13 +1161,17 @@ fn the_first_entry_starts_selected_and_the_ring_follows_the_keyboard(cx: &mut Te
     );
     let row = row_of(cx, &fx, "notes.md");
     let y = f32::from(row.center().y);
-    let bar = top(cx, &fx, point(f32::from(row.left()) + 3.5, y));
-    assert!(is(bar.first(), c(t.accent)), "bar {}", describe(&bar));
-    let past = top(cx, &fx, point(f32::from(row.left()) + 4.5, y));
+    let fill = top(cx, &fx, point(f32::from(row.left()) + 6.0, y));
     assert!(
-        !is(past.first(), c(t.accent)),
-        "4px bar: {}",
-        describe(&past)
+        is(fill.first(), c(t.selection())),
+        "soft selection fill {}",
+        describe(&fill)
+    );
+    let edge = top(cx, &fx, point(f32::from(row.left()) + 1.0, y));
+    assert!(
+        !is(edge.first(), c(t.accent)),
+        "no 3px accent bar (#2261): {}",
+        describe(&edge)
     );
 }
 

@@ -58,6 +58,13 @@ describe("language model settings coordination", () => {
     const { controller } = fixture(); await controller.start(); controller.deleteProfile("codex"); expect(get(controller).draft?.profiles).toHaveLength(1);
     controller.edit(draft => ({ ...draft, enabled: false })); controller.deleteProfile("codex"); expect(get(controller).draft).toMatchObject({ enabled: false, defaultProfileId: null, profiles: [] }); controller.dispose();
   });
+  it("makes the first profile the default, and leaves an existing default alone", async () => {
+    const { controller } = fixture(); await controller.start();
+    controller.addProfile(); expect(get(controller).draft?.defaultProfileId).toBe("codex");
+    controller.edit(draft => ({ ...draft, enabled: false, defaultProfileId: null, profiles: [] }));
+    controller.addProfile(); const { draft, selectedProfileId } = get(controller);
+    expect(draft?.profiles).toHaveLength(1); expect(draft?.defaultProfileId).toBe(selectedProfileId); controller.dispose();
+  });
   it("keeps failed saves editable and preserves their error", async () => {
     const { controller, backend } = fixture(); await controller.start(); controller.edit(draft => ({ ...draft, profiles: draft.profiles.map(p => ({ ...p, name: "Retained" })) }));
     backend.saveTextConnections = vi.fn(async () => { throw { code: "storage_unavailable", message: "Store locked" }; });

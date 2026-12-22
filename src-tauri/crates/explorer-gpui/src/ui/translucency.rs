@@ -6,10 +6,10 @@
 //! (Hyprland's `decoration:blur`, KDE; GNOME shows it unblurred). With the
 //! setting off, or on Windows 10, the window is opaque.
 //!
-//! A window gets its background when it is built (`ui::window_options`)
-//! and keeps it, as its surfaces keep the material's coverage
-//! (`ui::layout::window_material`): the WebView fixes a window's material
-//! at creation too (#1757).
+//! A window gets its background when it is built (`ui::window_options`).
+//! Windows windows also follow later changes of the Translucency setting
+//! while open (`changes_while_open`, #1923); macOS windows keep the material
+//! they were built with (#1757).
 
 use explorer_platform::translucency::Material;
 use gpui_kit::WindowBackgroundAppearance;
@@ -21,6 +21,11 @@ use gpui_kit::WindowBackgroundAppearance;
 pub fn shell_material() -> Option<Material> {
     explorer_platform::translucency::platform_material()
         .or(cfg!(target_os = "linux").then_some(Material::Vibrancy))
+}
+
+/// Whether an open window can gain or lose `material` while open (#1923).
+pub fn changes_while_open(material: Option<Material>) -> bool {
+    matches!(material, Some(Material::Acrylic | Material::Mica))
 }
 
 /// The background for `material` (the shell's, if any) with the
@@ -41,6 +46,10 @@ mod tests {
 
     #[test]
     fn each_material_maps_to_its_backdrop_and_off_is_opaque() {
+        assert!(!super::changes_while_open(None));
+        assert!(!super::changes_while_open(Some(Material::Vibrancy)));
+        assert!(super::changes_while_open(Some(Material::Acrylic)));
+        assert!(super::changes_while_open(Some(Material::Mica)));
         assert_eq!(
             background(Some(Material::Vibrancy), true),
             B::Blurred,

@@ -1037,7 +1037,10 @@ fn a_tiles_rename_moves_no_tile_and_stays_inside_the_pane(cx: &mut TestAppContex
 /// RN-R2 (`TileSurface.svelte`, "While renaming, hide the selection accent
 /// underline"): `.tile-item.selected:has(.tile-rename)` sets
 /// `border-bottom-color: transparent`, so no accent bar is drawn under the
-/// renaming tile's box. Escape brings it back.
+/// #2261 deleted the 3px bottom accent bar on tiles in favour of soft-fill
+/// selection with an even 1px border; renaming a selected tile still shows
+/// its rename box cleanly without any bottom accent bar, and Escape restores
+/// the selected soft fill.
 #[gpui_kit::test]
 fn a_tiles_rename_hides_the_selected_tiles_bottom_bar(cx: &mut TestAppContext) {
     use common::paint::{same, top_paint, Paint};
@@ -1047,20 +1050,19 @@ fn a_tiles_rename_hides_the_selected_tiles_bottom_bar(cx: &mut TestAppContext) {
     let accent = cx.read(|cx| {
         explorer_gpui::ui::theme::hsla(explorer_gpui::ui::theme::Tokens::get(cx).t.accent)
     });
-    let bar_is_accent = |cx: &mut TestAppContext| -> bool {
+    let bottom_is_accent = |cx: &mut TestAppContext| -> bool {
         let tile = entry(cx, &fx, &name(1)).expect("the tile");
-        // Mid-bar: the 3px underline is the tile's bottom edge.
         let p = point(f32::from(tile.center().x), f32::from(tile.bottom()) - 1.5);
         let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
         matches!(top_paint(&quads, scale, p), Some(Paint::Solid(c)) if same(c, accent))
     };
-    assert!(bar_is_accent(cx), "selected: the accent bar shows");
+    assert!(!bottom_is_accent(cx), "selected: no 3px accent bar (#2261)");
     keys(cx, &fx, "f2");
     assert!(find(cx, &fx, "rename-editor").is_some(), "the box shows");
-    assert!(!bar_is_accent(cx), "renaming: no bar under the box");
+    assert!(!bottom_is_accent(cx), "renaming: no bar under the box");
     keys(cx, &fx, "escape");
     assert!(find(cx, &fx, "rename-editor").is_none(), "the box is gone");
-    assert!(bar_is_accent(cx), "after Escape the bar is back");
+    assert!(!bottom_is_accent(cx), "after Escape: still soft-fill, no bar");
 }
 
 /// PX6-N11 (`PX6-N6a`): a hovered tile keeps its hover fill while keys
@@ -2192,7 +2194,7 @@ fn tile_css(size: &'static str, compact: bool) -> TileCss {
     TileCss {
         size,
         compact,
-        box_: 1. + pad_top + icon + 4. + 37. + pad_bottom + 3.,
+        box_: 1. + pad_top + icon + 4. + 37. + pad_bottom + 1.,
         pitch: pad_top + icon + 4. + 37. + pad_bottom + 2. + gap,
         name_top: 1. + pad_top + icon + 4. + 1.,
     }
@@ -3953,8 +3955,7 @@ fn classic_list_entries_sit_at_their_slots_top(cx: &mut TestAppContext) {
             .find(|q| {
                 q.bounds.origin.y.0.round() == device(first.origin.y)
                     && q.bounds.size.height.0.round() == device(first.size.height)
-                    && q.border_widths.left.0 > 0.
-                    && !q.border_color.is_transparent()
+                    && !q.background.is_transparent()
             })
             .expect("the selected entry's box");
         assert!(
@@ -4790,7 +4791,7 @@ fn a_one_column_tiles_pane_keeps_its_pitch_while_naming_a_new_folder(cx: &mut Te
                 let below = create.bottom() - editor.bottom();
                 let pad = pane(cx, &fx).read_with(cx, |p, _| p.state.tile_layout.pad_bottom);
                 assert!(
-                    near(below, px((pad + 3.) * z), 1.0),
+                    near(below, px((pad + 1.) * z), 1.0),
                     "{tag}: the box ends under the editor (fit-content): {below:?}"
                 );
                 assert!(
@@ -4909,10 +4910,10 @@ fn the_create_tile_takes_the_tile_surfaces_box_and_no_tint(cx: &mut TestAppConte
             assert!(
                 near(
                     create.bottom() - editor.bottom(),
-                    px((l.pad_bottom + 3.) * z),
+                    px((l.pad_bottom + 1.) * z),
                     0.5
                 ),
-                "{tag}: the padding and a 3px bottom border under the editor"
+                "{tag}: the padding and a 1px bottom border under the editor"
             );
             // In the top padding, over the icon: what a plain (unselected,
             // unhovered) tile there shows.

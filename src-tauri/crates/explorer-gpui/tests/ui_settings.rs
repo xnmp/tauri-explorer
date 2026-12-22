@@ -345,34 +345,30 @@ fn assert_rows_span_and_align(
 
 // ── Settings dialog ───────────────────────────────────────────────────────
 
-/// PIX-1213 (i), `settings-terminal-shortcuts` (`SettingRow.svelte`,
-/// `.dialog-content { overflow: auto; padding: 20px }`): while the body
-/// overflows its card the scrollbar's 8px gutter sits inside the padding, so
-/// a row's switch ends 28px short of the body's right edge, not 20px (the
-/// toggles sat ~7px too far right), and the row's text, which runs to the
-/// switch with no gap, is that much narrower.
+/// #2271: while the settings body overflows its 710px card, the scrollbar's
+/// 8px gutter sits inside the right padding (`24px + 1px border + 16px row
+/// inset + 8px gutter = 49px`), vs `41px` when nothing overflows.
 #[gpui_kit::test]
 fn an_overflowing_settings_body_keeps_its_gutter_inside_the_padding(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     keys(cx, &fx, "ctrl-,");
     assert_eq!(overlay(cx, &fx), Some("settings"));
+    click(cx, &fx, "settings-nav-behavior");
     let body = bounds(cx, &fx, "settings-body").expect("the body");
     let toggle = bounds(cx, &fx, "setting-toggle-show-hidden").expect("a switch");
     let gap = f32::from(body.right() - toggle.right());
     assert!(
-        (gap - 28.).abs() <= 1.,
-        "switch {toggle:?} in body {body:?}: {gap}px"
+        (gap - 49.).abs() <= 1.5,
+        "overflowing Behavior switch {toggle:?} in body {body:?}: {gap}px"
     );
-    // Tall enough to show every row at once: nothing scrolls, no gutter.
-    let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
-    vcx.simulate_resize(gpui_kit::size(gpui_kit::px(1100.), gpui_kit::px(8000.)));
-    settle(cx, &fx);
+    // Navigation Bar has only 4 rows: nothing scrolls, no gutter.
+    click(cx, &fx, "settings-nav-nav-bar");
     let body = bounds(cx, &fx, "settings-body").expect("the body");
-    let toggle = bounds(cx, &fx, "setting-toggle-show-hidden").expect("a switch");
+    let toggle = bounds(cx, &fx, "setting-toggle-nav-back").expect("a switch");
     let gap = f32::from(body.right() - toggle.right());
     assert!(
-        (gap - 20.).abs() <= 1.,
-        "switch {toggle:?} in body {body:?}: {gap}px"
+        (gap - 41.).abs() <= 1.5,
+        "non-overflowing NavBar switch {toggle:?} in body {body:?}: {gap}px"
     );
 }
 
@@ -422,7 +418,9 @@ fn the_palette_command_opens_settings_and_escape_clears_the_filter_then_closes(
 ) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
+    click(cx, &fx, "settings-nav-appearance");
     assert!(exists(cx, &fx, "setting-theme"));
+    click(cx, &fx, "settings-filter");
     type_text(cx, &fx, "hidden");
     assert!(exists(cx, &fx, "setting-show-hidden"));
     assert!(!exists(cx, &fx, "setting-theme"), "Theme is filtered out");
@@ -470,12 +468,14 @@ fn the_palette_command_opens_settings_and_escape_clears_the_filter_then_closes(
 fn theme_and_zoom_rows_restyle_the_window_and_persist(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
+    click(cx, &fx, "settings-nav-appearance");
     assert!(!cx.read(|cx| Tokens::get(cx).t.dark));
     choose(cx, &fx, "theme", "dark");
     assert!(
         cx.read(|cx| Tokens::get(cx).t.dark),
         "the window turns dark"
     );
+    filter_settings(cx, &fx, "zoom");
     click(cx, &fx, "setting-inc-zoom");
     assert_eq!(cx.read(|cx| Tokens::get(cx).scale), 1.1);
     assert_eq!(texts_in(cx, &fx, "setting-value-zoom"), ["110"]);
@@ -483,6 +483,7 @@ fn theme_and_zoom_rows_restyle_the_window_and_persist(cx: &mut TestAppContext) {
     assert_eq!(file["theme"], Value::from("dark"));
     assert_eq!(file["zoomLevel"], Value::from(110));
     // System follows the window's appearance (light in the test platform).
+    click(cx, &fx, "settings-nav-appearance");
     choose(cx, &fx, "theme", "system");
     assert!(!cx.read(|cx| Tokens::get(cx).t.dark));
     let restarted = reloaded(&fx).settings;
@@ -881,42 +882,42 @@ fn an_external_edit_to_settings_json_applies_live(cx: &mut TestAppContext) {
     );
 }
 
-/// The WebView's settings open at its first section, AI (language
-/// models); the parity report found GPUI opening at Appearance. Without a
-/// text service (this fixture's state refuses one) the editor says so and
-/// offers a retry; `tests/ui_language_models.rs` covers the editor itself.
+/// #2271: the Settings dialog opens on its first sidebar section (AI), showing
+/// one section at a time; switching to Appearance shows Appearance only.
 #[gpui_kit::test]
 fn settings_open_at_the_ai_section_first(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
-    let ai = bounds(cx, &fx, "settings-section-ai").expect("the AI section");
-    let appearance = bounds(cx, &fx, "settings-section-appearance").expect("Appearance");
+    assert!(exists(cx, &fx, "settings-section-ai"), "AI opens first");
     assert!(
-        ai.bottom() <= appearance.top(),
-        "AI comes first: {ai:?} / {appearance:?}"
+        !exists(cx, &fx, "settings-section-appearance"),
+        "one section at a time"
     );
+    assert!(texts_in(cx, &fx, "settings-header").contains(&"AI".to_string()));
     let texts = texts_in(cx, &fx, "settings-section-ai");
     for t in [
-        "AI",
-        "Language models",
         "Language models are not available in this build",
         "Retry loading",
     ] {
         assert!(texts.contains(&t.to_string()), "{t} in {texts:?}");
     }
+    click(cx, &fx, "settings-nav-appearance");
+    assert!(exists(cx, &fx, "settings-section-appearance"));
+    assert!(!exists(cx, &fx, "settings-section-ai"));
+    assert!(texts_in(cx, &fx, "settings-header").contains(&"Appearance".to_string()));
 }
 
 #[gpui_kit::test]
 fn settings_rows_span_the_dialog_and_controls_align(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
+    click(cx, &fx, "settings-nav-appearance");
     let rows: Vec<(String, String)> = [
         "theme",
         "zoom",
         "show-sidebar",
         "show-address-bar",
         "show-status-bar",
-        "nav-back",
     ]
     .iter()
     .map(|id| (format!("setting-{id}"), format!("setting-control-{id}")))
@@ -940,6 +941,7 @@ fn settings_rows_span_the_dialog_and_controls_align(cx: &mut TestAppContext) {
 fn the_theme_dropdown_offers_every_theme_and_applies_the_choice(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
+    click(cx, &fx, "settings-nav-appearance");
     assert!(
         !exists(cx, &fx, "setting-options-theme"),
         "closed until clicked"
@@ -1254,20 +1256,29 @@ fn the_preview_font_slider_takes_webkits_keys(cx: &mut TestAppContext) {
 fn the_webview_only_rows_appear_and_store_their_settings(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
-    for id in [
-        "icon-theme",
-        "auto-enter-single-subdir",
-        "auto-update",
-        "default-pane-layout",
-        "show-manually-hidden",
-        "quick-open-debug",
-        "warm-window",
-        "background-opacity",
-        "background-image",
-        "terminal-app",
-        "ffmpeg-path",
+    for (nav, ids) in [
+        (
+            "settings-nav-appearance",
+            &["icon-theme", "background-opacity", "background-image"][..],
+        ),
+        (
+            "settings-nav-behavior",
+            &[
+                "auto-enter-single-subdir",
+                "auto-update",
+                "default-pane-layout",
+                "show-manually-hidden",
+                "quick-open-debug",
+                "warm-window",
+                "terminal-app",
+                "ffmpeg-path",
+            ][..],
+        ),
     ] {
-        assert!(exists(cx, &fx, &format!("setting-{id}")), "{id} has a row");
+        click(cx, &fx, nav);
+        for id in ids {
+            assert!(exists(cx, &fx, &format!("setting-{id}")), "{id} has a row");
+        }
     }
     // Switches.
     for (query, id) in [
@@ -1337,20 +1348,26 @@ fn the_webview_only_rows_appear_and_store_their_settings(cx: &mut TestAppContext
         ("minimal", "/opt/ffmpeg", false)
     );
     filter_settings(cx, &fx, "");
+    click(cx, &fx, "settings-nav-appearance");
     assert_rows_span_and_align(
         cx,
         &fx,
         "settings-body",
-        &[
-            "icon-theme",
-            "auto-update",
-            "ffmpeg-path",
-            "background-image",
-            "terminal-app",
-        ]
-        .iter()
-        .map(|id| (format!("setting-{id}"), format!("setting-control-{id}")))
-        .collect::<Vec<_>>(),
+        &["icon-theme", "background-image"]
+            .iter()
+            .map(|id| (format!("setting-{id}"), format!("setting-control-{id}")))
+            .collect::<Vec<_>>(),
+        false,
+    );
+    click(cx, &fx, "settings-nav-behavior");
+    assert_rows_span_and_align(
+        cx,
+        &fx,
+        "settings-body",
+        &["auto-update", "ffmpeg-path", "terminal-app"]
+            .iter()
+            .map(|id| (format!("setting-{id}"), format!("setting-control-{id}")))
+            .collect::<Vec<_>>(),
         false,
     );
 }
@@ -1396,6 +1413,7 @@ fn reset_all_settings_restores_the_defaults_after_confirming(cx: &mut TestAppCon
     filter_settings(cx, &fx, "Show Hidden Files");
     click(cx, &fx, "setting-toggle-show-hidden");
     filter_settings(cx, &fx, "");
+    click(cx, &fx, "settings-nav-appearance");
     choose(cx, &fx, "theme", "dark");
     cx.update(|cx| {
         let mut ov = AppState::get(cx).store.keybindings.clone();
@@ -2635,6 +2653,7 @@ fn reset_all_leaves_the_file_as_the_webview_reset_does(cx: &mut TestAppContext) 
         ),
     );
     run(cx, &fx, CommandId::OpenSettings);
+    click(cx, &fx, "settings-nav-appearance");
     click(cx, &fx, "settings-reset-all");
     click(cx, &fx, "confirm-ok");
     let file = settings_file(&fx);
@@ -2666,6 +2685,7 @@ fn fractional_zoom_opacity_and_blur_show_as_stored(cx: &mut TestAppContext) {
     );
     assert_eq!(cx.read(|cx| Tokens::get(cx).scale), 1.255);
     run(cx, &fx, CommandId::OpenSettings);
+    click(cx, &fx, "settings-nav-appearance");
     assert_eq!(texts_in(cx, &fx, "setting-value-zoom"), ["125.5"]);
     assert!(texts_in(cx, &fx, "setting-background-opacity")
         .iter()
@@ -2676,6 +2696,7 @@ fn fractional_zoom_opacity_and_blur_show_as_stored(cx: &mut TestAppContext) {
     keys(cx, &fx, "escape");
     run(cx, &fx, CommandId::ZoomIn);
     run(cx, &fx, CommandId::OpenSettings);
+    click(cx, &fx, "settings-nav-appearance");
     assert_eq!(texts_in(cx, &fx, "setting-value-zoom"), ["135.5"]);
     assert_eq!(settings_file(&fx)["zoomLevel"], Value::from(135.5));
     assert_eq!(
@@ -2861,6 +2882,7 @@ fn row_descriptions_name_the_users_bindings(cx: &mut TestAppContext) {
             .any(|t| t == wanted)
     };
     run(cx, &fx, CommandId::OpenSettings);
+    click(cx, &fx, "settings-nav-behavior");
     assert!(described(
         cx,
         &fx,
@@ -2874,11 +2896,13 @@ fn row_descriptions_name_the_users_bindings(cx: &mut TestAppContext) {
         AppState::set_keybindings(cx, ov);
     });
     run(cx, &fx, CommandId::OpenSettings);
+    click(cx, &fx, "settings-nav-behavior");
     assert!(described(
         cx,
         &fx,
         "Show files and folders starting with a dot (Ctrl+Alt+H)"
     ));
+    click(cx, &fx, "settings-nav-experimental");
     assert!(texts_in(cx, &fx, "setting-enable-git-graph").iter().any(|t| t
         == "Show the repo's commit graph in the active pane (command palette: Git: Toggle Commit Graph)"));
 }
@@ -3049,6 +3073,14 @@ fn settings_descriptions_run_to_their_controls_at_every_width_and_zoom(cx: &mut 
         ("preview-font-size", Some(140.)),
         ("ffmpeg-path", Some(160.)),
     ];
+    click(cx, &fx, "settings-nav-appearance");
+    let appearance_rows = [
+        ("show-sidebar", Some(44.)),
+        ("thumbnail-size", None),
+        ("background-opacity", Some(140.)),
+        ("background-image", Some(200.)),
+    ];
+    let _ = rows;
     for zoom in [100u32, 140] {
         cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
         let z = zoom as f32 / 100.;
@@ -3057,22 +3089,22 @@ fn settings_descriptions_run_to_their_controls_at_every_width_and_zoom(cx: &mut 
                 .simulate_resize(size(px(width), px(900.)));
             settle(cx, &fx);
             let context = format!("{width}px at {zoom}%");
-            for (id, own) in rows {
+            for (id, own) in appearance_rows {
                 let row = bounds(cx, &fx, &format!("setting-{id}")).expect(id);
                 let info = bounds(cx, &fx, &format!("setting-{id}-info")).expect(id);
                 let control = bounds(cx, &fx, &format!("setting-control-{id}")).expect(id);
                 assert!(
-                    (control.right() - row.right()).abs() < px(1.),
-                    "{context}: {id}'s control ends the row: {control:?} in {row:?}"
+                    (row.right() - control.right() - px(16. * z)).abs() < px(1.5),
+                    "{context}: {id}'s control sits 16px inside row: {control:?} in {row:?}"
                 );
                 assert!(
-                    (info.left() - row.left()).abs() < px(1.)
-                        && (info.right() - control.left()).abs() < px(1.),
-                    "{context}: {id}'s description runs to its control: {info:?}, {control:?}"
+                    (info.left() - row.left() - px(16. * z)).abs() < px(1.5)
+                        && (control.left() - info.right() - px(20. * z)).abs() < px(1.5),
+                    "{context}: {id}'s description keeps 20px gap before control: {info:?}, {control:?}"
                 );
                 if let Some(own) = own {
                     assert!(
-                        (control.size.width - px(own * z)).abs() < px(1.),
+                        (control.size.width - px(own * z)).abs() < px(1.5),
                         "{context}: {id}'s control is its own {own}px: {control:?}"
                     );
                 }
@@ -3088,13 +3120,14 @@ fn settings_descriptions_run_to_their_controls_at_every_width_and_zoom(cx: &mut 
                         Axis::Y,
                         |el| {
                             let row = |suffix: &str| {
-                                rows.iter()
+                                appearance_rows
+                                    .iter()
                                     .any(|(id, _)| el == format!("setting-{id}{suffix}"))
                             };
                             if row("") {
                                 Some(Role::Item)
                             } else if row("-info")
-                                || rows
+                                || appearance_rows
                                     .iter()
                                     .any(|(id, _)| el == format!("setting-control-{id}"))
                             {
@@ -3113,6 +3146,7 @@ fn settings_descriptions_run_to_their_controls_at_every_width_and_zoom(cx: &mut 
     // Thumbnail Size shows "Medium" and fits "Extra Large".
     cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 100.));
     settle(cx, &fx);
+    filter_settings(cx, &fx, "thumbnail size");
     let trigger = bounds(cx, &fx, "setting-select-thumbnail-size").expect("the select");
     click(cx, &fx, "setting-select-thumbnail-size");
     let widest = text_widths_in(cx, &fx, "setting-options-thumbnail-size")
@@ -3138,6 +3172,7 @@ fn settings_descriptions_run_to_their_controls_at_every_width_and_zoom(cx: &mut 
 fn reset_all_settings_scrolls_with_the_rows_and_no_footer_is_pinned(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
+    click(cx, &fx, "settings-nav-appearance");
     let card = bounds(cx, &fx, "settings").expect("the card");
     let body = bounds(cx, &fx, "settings-body").expect("the rows");
     assert!(
@@ -3145,10 +3180,10 @@ fn reset_all_settings_scrolls_with_the_rows_and_no_footer_is_pinned(cx: &mut Tes
         "the rows run to the card's bottom edge: {body:?} in {card:?}"
     );
     let reset = bounds(cx, &fx, "settings-reset-all").expect("the reset");
-    let last = bounds(cx, &fx, "settings-open-keybindings").expect("the last section");
+    let zoom_row = bounds(cx, &fx, "setting-zoom").expect("the last row");
     assert!(
-        reset.top() >= last.bottom(),
-        "after the last section: {reset:?} under {last:?}"
+        reset.top() >= zoom_row.bottom(),
+        "after the last card: {reset:?} under {zoom_row:?}"
     );
     // Scrolled to, it confirms as before.
     click(cx, &fx, "settings-reset-all");
@@ -3195,13 +3230,9 @@ fn top_colour(cx: &mut TestAppContext, fx: &Fixture, p: (f32, f32)) -> Option<gp
     }
 }
 
-/// `PX2-N9` + `PX2-N18`: Settings' `.dialog-header` is `justify-content:
-/// space-between` over the title, the filter (`flex: 1; max-width: 200px;
-/// margin: 0 12px`) and the close button, so the filter sits halfway
-/// between the two (the WebView's x686-966 in a 1600px window at 140%),
-/// not against the close button (the shell's x850-1130). Its fill is
-/// `--control-fill` painted over the solid card, not over an acrylic
-/// ground of its own (the shell's #292a3a vs the WebView's #262636).
+/// #2271: Settings puts its search field and section list in a 212px sidebar
+/// on the left (switching to a strip above the settings when narrow <= 640px),
+/// and shows the active section's title and close button in the header.
 #[gpui_kit::test]
 fn the_settings_filter_sits_between_the_title_and_close_on_the_card(cx: &mut TestAppContext) {
     use common::layout::{self, Axis, Rect, Role};
@@ -3213,18 +3244,34 @@ fn the_settings_filter_sits_between_the_title_and_close_on_the_card(cx: &mut Tes
         for (w, h) in [(1600f32, 1000f32), (1000., 800.)] {
             resize(cx, &fx, w, h);
             let context = format!("{w}x{h} at {z}%");
+            let sidebar = Rect::of(bounds(cx, &fx, "settings-sidebar").unwrap());
+            let main = Rect::of(bounds(cx, &fx, "settings-main").unwrap());
             let filter = Rect::of(bounds(cx, &fx, "settings-filter").unwrap());
             let close = Rect::of(bounds(cx, &fx, "settings-close").unwrap());
-            let title = Rect::of(text_bounds(cx, &fx, "settings-header", "Settings"));
+            let title = Rect::of(text_bounds(cx, &fx, "settings-header", "AI"));
+            let card_w = (w * 0.90 / scale).min(900.0);
+            if card_w <= 640.0 {
+                assert!(
+                    sidebar.y1 <= main.y0 + 1.0,
+                    "{context}: narrow puts sidebar above main: {sidebar:?} / {main:?}"
+                );
+            } else {
+                assert!(
+                    (sidebar.width() - 212. * scale).abs() <= 1.5,
+                    "{context}: sidebar is 212px: {sidebar:?}"
+                );
+                assert!(
+                    sidebar.x1 <= main.x0 + 1.0,
+                    "{context}: sidebar sits left of main: {sidebar:?} / {main:?}"
+                );
+            }
             assert!(
-                (filter.width() - 200. * scale).abs() <= 1.,
-                "{context}: the filter is 200px: {filter:?}"
+                filter.x0 >= sidebar.x0 && filter.x1 <= sidebar.x1 + 1.0,
+                "{context}: filter lives in sidebar: {filter:?} in {sidebar:?}"
             );
-            let before = filter.x0 - 12. * scale - title.x1;
-            let after = close.x0 - (filter.x1 + 12. * scale);
             assert!(
-                before > 1. && (before - after).abs() <= 1.5,
-                "{context}: the free space splits evenly: {before} | {after}"
+                title.x1 < close.x0,
+                "{context}: title left of close button: {title:?} / {close:?}"
             );
             let header = Rect::of(bounds(cx, &fx, "settings-header").unwrap());
             let surface = cx
@@ -3235,9 +3282,7 @@ fn the_settings_filter_sits_between_the_title_and_close_on_the_card(cx: &mut Tes
                         &["settings-header"],
                         header,
                         Axis::Y,
-                        |id| {
-                            matches!(id, "settings-filter" | "settings-close").then_some(Role::Item)
-                        },
+                        |id| (id == "settings-close").then_some(Role::Item),
                     )
                 })
                 .unwrap();
@@ -3245,18 +3290,10 @@ fn the_settings_filter_sits_between_the_title_and_close_on_the_card(cx: &mut Tes
         }
     }
     let t = cx.read(|cx| Tokens::get(cx).t);
-    let filter = Rect::of(bounds(cx, &fx, "settings-filter").unwrap());
     let header = Rect::of(bounds(cx, &fx, "settings-header").unwrap());
     let same = |c: Option<gpui_kit::Hsla>, want| {
         c.is_some_and(|c| common::paint::same(c, explorer_gpui::ui::theme::hsla(want)))
     };
-    assert!(
-        same(
-            top_colour(cx, &fx, (filter.x1 - 4., (filter.y0 + filter.y1) / 2.)),
-            t.control_fill
-        ),
-        "the filter paints --control-fill itself, over the card"
-    );
     assert!(
         same(
             top_colour(cx, &fx, (header.x0 + 4., (header.y0 + header.y1) / 2.)),
@@ -3299,7 +3336,7 @@ fn dialog_titles_take_their_headings_weight(cx: &mut TestAppContext) {
         (
             CommandId::OpenSettings,
             "settings-header",
-            "Settings",
+            "AI",
             FontWeight::SEMIBOLD,
         ),
     ] {

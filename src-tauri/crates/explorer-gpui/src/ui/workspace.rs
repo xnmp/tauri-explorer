@@ -315,6 +315,8 @@ pub struct WorkspaceView {
     _retire_on_close: Subscription,
     /// The wallpaper and animation under the window body (AUD-1).
     backdrop: Entity<crate::ui::backdrop::BackdropView>,
+    /// Whether the status bar's "File names are hidden" card is open (#2262).
+    names_hint_open: bool,
 }
 
 impl WorkspaceView {
@@ -515,6 +517,7 @@ impl WorkspaceView {
             ai_available: false,
             _retire_on_close: retire_on_close,
             backdrop: cx.new(|cx| crate::ui::backdrop::BackdropView::new(window, cx)),
+            names_hint_open: false,
         };
         if let Some((request, answer)) = picker {
             let prefs = AppState::get(cx).store.file_picker;
@@ -1798,24 +1801,8 @@ impl WorkspaceView {
                 .into()
             }),
             ToggleTranslucency => {
-                let material = AppState::get(cx).platform_material;
-                if material.is_some() {
+                if AppState::get(cx).platform_material.is_some() {
                     AppState::update_settings(cx, |s| s.translucency = !s.translucency);
-                }
-                // Every window keeps the material it was built with; the
-                // WebView says so on Windows only (`toggleTranslucency`).
-                if matches!(
-                    material,
-                    Some(
-                        explorer_platform::translucency::Material::Acrylic
-                            | explorer_platform::translucency::Material::Mica
-                    )
-                ) {
-                    self.show_toast(
-                        crate::domain::toast::ToastKind::Info,
-                        "Translucency changes apply to new windows.".into(),
-                        cx,
-                    );
                 }
             }
             About => {
@@ -2383,8 +2370,24 @@ impl WorkspaceView {
         self.open_dialog(Overlay::AiSuggest, new, window, cx);
     }
 
-    /// Open with… for one file (`OpenWithDialog.svelte`, #822).
+    /// Open with… for one file (`OpenWithDialog.svelte`, #822, #2199).
+    /// On Windows, delegates to Windows' own chooser without recording open
+    /// history (Windows reports success for a cancelled dialog too).
     fn open_with(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        if AppState::get(cx).window_os == crate::domain::titlebar::WindowOs::Windows {
+            let show = (AppState::get(cx).open_with.show_system_dialog)(path, 0);
+            let show = crate::ui::mutations::tracked(show, cx);
+            cx.spawn(async move |this, cx| {
+                if let Err(err) = show.await {
+                    this.update(cx, |this, cx| {
+                        this.show_toast(crate::domain::toast::ToastKind::Error, err, cx);
+                    })
+                    .ok();
+                }
+            })
+            .detach();
+            return;
+        }
         let new = |w: &mut Window, cx: &mut Context<_>| OpenWithView::new(path, w, cx);
         let view = self.open_dialog(Overlay::OpenWith, new, window, cx);
         // A successful launch is an open (`onFileLaunched`, #1525).
@@ -3974,7 +3977,9 @@ impl WorkspaceView {
             .child(
                 div()
                     .flex()
+                    .items_center()
                     .gap(tk.px(8.))
+                    .children(names_hidden.then(|| self.names_hidden_hint(tk, window, cx)))
                     .child(status_item(listing, tk.c(|t| t.text_tertiary)))
                     .flex_none()
                     .whitespace_nowrap()
@@ -4007,7 +4012,6 @@ impl WorkspaceView {
                     .items_center()
                     .justify_end()
                     .gap(tk.px(12.))
-                    .children(names_hidden.then(|| self.names_hidden_chip(tk, window, cx)))
                     // The path keeps its tail: it truncates at the start
                     // (`direction: rtl` in the WebView).
                     .child(
@@ -4036,51 +4040,129 @@ impl WorkspaceView {
             .into_any_element()
     }
 
-    /// `.names-hidden` (`StatusBar.svelte`, #2226): says the active Tiles
-    /// pane shows no names, and brings them back when pressed.
-    fn names_hidden_chip(
+    /// `.names-hidden` (`StatusBar.svelte`, #2262): a `?` circle at the far
+    /// left of the status bar whose hover/click card explains that names are
+    /// hidden and offers "Show names".
+    fn names_hidden_hint(
         &self,
         tk: &Tokens,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let hover = tk.c(|t| t.hover);
-        let el = div()
+        let hover = tk.c(|t| t.pressed);
+        let primary = tk.c(|t| t.text_primary);
+        let open = self.names_hint_open;
+        let btn = div()
             .id("status-names-hidden")
             .test_support()
             .relative()
             .flex_none()
+            .size(tk.px(16.))
             .flex()
             .items_center()
-            .gap(tk.px(5.))
-            .h(tk.px(20.))
-            .px(tk.px(8.))
+            .justify_center()
             .border_1()
-            .border_color(tk.c(|t| t.surface_stroke))
+            .border_color(tk.c(|t| t.control_stroke))
             .rounded_full()
-            .bg(tk.c(|t| t.card_secondary))
-            .text_color(tk.c(|t| t.text_secondary))
-            // A <button>: letter-spacing: normal (UA stylesheet).
-            .letter_spacing(theme::FORM_CONTROL_TRACKING)
-            .whitespace_nowrap()
+            .when(open, |d| d.bg(hover).text_color(primary))
+            .when(!open, |d| d.text_color(tk.c(|t| t.text_secondary)))
+            .text_size(tk.text_px(11.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .line_height(relative(1.0))
             .cursor_pointer()
-            .hover(move |d| d.bg(hover))
-            .gtk_tooltip("File names are hidden in Tiles view. Click to show them.")
-            .child(crate::ui::icons::artwork_image(
-                crate::ui::icons::glyph("names-hidden", tk.t.text_secondary),
-                f32::from(tk.px(14.)),
-            ))
-            .child("Names hidden".test_text("Names hidden"));
+            .hover(move |d| d.bg(hover).text_color(primary))
+            .child("?".test_text("?"));
         let stop = keyed::Stop {
             id: "status-names-hidden".into(),
-            radius: tk.px(10.),
+            radius: tk.px(8.),
             keys: keyed::Keys::Button,
             click: true,
         };
-        let show = keyed::press(cx, |_, _, cx| {
-            AppState::update_settings(cx, |s| s.tile_names = true)
+        let open_card = keyed::press(cx, |this, _, cx| {
+            this.names_hint_open = true;
+            cx.notify();
         });
-        keyed::control(el, stop, show, tk, window, cx)
+        let trigger = keyed::control(btn, stop, open_card, tk, window, cx);
+        let card = open.then(|| {
+            let show_hover = tk.c(|t| t.pressed);
+            deferred(
+                anchored()
+                    .anchor(Anchor::BottomLeft)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(
+                        div()
+                            .id("status-names-hidden-card")
+                            .test_support()
+                            .occlude()
+                            .mb(tk.px(24.))
+                            .on_mouse_down_out(crate::ui::modal::outside_press(cx.listener(
+                                |this, _, _, cx| {
+                                    this.names_hint_open = false;
+                                    cx.notify();
+                                },
+                            )))
+                            .flex()
+                            .items_center()
+                            .gap(tk.px(12.))
+                            .py(tk.px(8.))
+                            .pl(tk.px(12.))
+                            .pr(tk.px(8.))
+                            .border_1()
+                            .border_color(tk.c(|t| t.surface_stroke))
+                            .rounded(tk.px(12.))
+                            .bg(tk.c(|t| t.background))
+                            .shadow(vec![BoxShadow {
+                                color: theme::hsla(crate::domain::theme::Rgba::with_alpha(
+                                    0x000000, 0.2,
+                                )),
+                                offset: point(px(0.), tk.px(4.)),
+                                blur_radius: tk.px(8.),
+                                spread_radius: px(0.),
+                                inset: false,
+                            }])
+                            .whitespace_nowrap()
+                            .text_color(primary)
+                            .child("File names are hidden".test_text("File names are hidden"))
+                            .child(
+                                div()
+                                    .id("status-names-show")
+                                    .test_support()
+                                    .flex_none()
+                                    .h(tk.px(24.))
+                                    .px(tk.px(10.))
+                                    .flex()
+                                    .items_center()
+                                    .border_1()
+                                    .border_color(tk.c(|t| t.control_stroke))
+                                    .rounded(tk.px(8.))
+                                    .bg(tk.c(|t| t.hover))
+                                    .text_color(primary)
+                                    .cursor_pointer()
+                                    .hover(move |d| d.bg(show_hover))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.names_hint_open = false;
+                                        AppState::update_settings(cx, |s| s.tile_names = true);
+                                        cx.notify();
+                                    }))
+                                    .child("Show names".test_text("Show names")),
+                            ),
+                    ),
+            )
+            .with_priority(1)
+        });
+        div()
+            .id("status-names-hidden-wrap")
+            .relative()
+            .flex()
+            .flex_none()
+            .on_hover(cx.listener(|this, &over, _, cx| {
+                if over && !this.names_hint_open {
+                    this.names_hint_open = true;
+                    cx.notify();
+                }
+            }))
+            .child(trigger)
+            .children(card)
     }
 }
 
@@ -4221,6 +4303,25 @@ fn pointer_modality() -> impl IntoElement {
 
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Open Windows windows follow the Translucency setting live (#1923);
+        // macOS keeps the material it was built with (#1757).
+        let state = AppState::get(cx);
+        let platform_material = state.platform_material;
+        if crate::ui::translucency::changes_while_open(platform_material) {
+            let wanted = state
+                .settings
+                .translucency
+                .then_some(platform_material)
+                .flatten();
+            if layout::window_material(window, cx) != wanted {
+                let window_id = window.window_handle().window_id().as_u64();
+                layout::set_window_material(window_id, wanted, cx);
+                window.set_background_appearance(crate::ui::translucency::background(
+                    platform_material,
+                    wanted.is_some(),
+                ));
+            }
+        }
         let tk = Tokens::in_window(window, cx);
         window.set_rem_size(tk.px(16.));
         let lt = layout::tokens(window, cx);

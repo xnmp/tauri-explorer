@@ -332,6 +332,10 @@ impl Draft {
             Some(list) => list.push(new),
             None => self.0["profiles"] = json!([new]),
         }
+        // With no default yet, the first profile becomes it: enabling requires one (#2271).
+        if self.default_profile().is_none() {
+            self.set_default(Some(&id));
+        }
         Some(id)
     }
 

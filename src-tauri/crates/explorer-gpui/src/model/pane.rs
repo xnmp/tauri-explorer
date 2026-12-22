@@ -1541,6 +1541,26 @@ impl PaneState {
         self.listing.as_ref()
     }
 
+    /// Whether the listed folder's own unfiltered entries contain any image or
+    /// video (`showsTileNames`, #2262): typing a filter must not toggle names.
+    pub fn has_media_entries(&self) -> bool {
+        let Some(listing) = self.listing.as_ref() else {
+            return false;
+        };
+        let arena = listing.arena();
+        (0..arena.len()).any(|i| {
+            let Some(row) = arena.row(i as u32) else {
+                return false;
+            };
+            if row.is_dir() {
+                return false;
+            }
+            let name = crate::domain::wire::display(&row.name_wire());
+            crate::domain::file_types::is_image_name(&name)
+                || crate::domain::thumbnails::is_video(&name)
+        })
+    }
+
     /// The name `row` is shown by: its label in a labeled listing, else its
     /// file name.
     pub fn display_name(&self, row: &RowRef<'_>) -> String {

@@ -120,7 +120,10 @@ pub struct PluginColumn {
 /// Details grid inset: `.column-headers` and `.file-item` pad 16px each
 /// side, and rows add their 3px selection border on the left.
 pub const DETAILS_INSET: f32 = 16.0;
-pub const SELECTION_BAR: f32 = 3.0;
+/// `.file-item { padding: 4px 16px 4px 18px; border: 1px solid transparent }`
+/// (#2261): keeps row content at the same x as the old 3px bar + 16px inset.
+pub const DETAILS_INSET_LEFT: f32 = 18.0;
+pub const ROW_BORDER: f32 = 1.0;
 
 /// The navigation bar's buttons that take the keyboard: Back, Forward, Up
 /// and Refresh (`NavigationBar.svelte`'s `.nav-btn`s).
@@ -435,6 +438,10 @@ pub struct PaneView {
     /// Horizontal scroll of the Details grid when it is wider than the pane.
     details_hscroll: ScrollHandle,
     resize_origin: Option<(usize, f32, f32)>,
+    /// The column resize handle the pointer currently rests on, and its
+    /// `--resize-hover-delay` timer (#2260).
+    column_hover: Option<usize>,
+    column_hover_delay: crate::ui::layout::DelayedHover,
     edit_input: Option<(EditField, Subscription)>,
     /// Where this frame's layout of the open edit's row put its editor
     /// ([`PaneView::editor_anchor`]), taken as the editor is placed.
@@ -741,6 +748,8 @@ impl PaneView {
             held_enter: None,
             details_hscroll: ScrollHandle::new(),
             resize_origin: None,
+            column_hover: None,
+            column_hover_delay: crate::ui::layout::DelayedHover::default(),
             edit_input: None,
             edit_anchor: Rc::default(),
             tile_reveal_asked: Cell::default(),
@@ -788,11 +797,19 @@ impl PaneView {
     }
 
     /// The Tiles geometry for the listed folder: its Icon Size override
-    /// (`folder-views.json`, `folderTileSize`), else the global size.
+    /// (`folder-views.json`, `folderTileSize`), else the global size, with
+    /// names hidden only when the folder contains media (#2262).
     pub(crate) fn wanted_tile_layout(&self, cx: &App) -> crate::domain::thumbnails::TileLayout {
-        AppState::get(cx)
-            .settings
-            .tile_layout_at(self.wanted_tile_size(cx))
+        let settings = &AppState::get(cx).settings;
+        let show_names = crate::domain::thumbnails::shows_tile_names(
+            settings.tile_names,
+            self.state.has_media_entries(),
+        );
+        crate::domain::thumbnails::tile_layout_with(
+            self.wanted_tile_size(cx),
+            settings.compact,
+            show_names,
+        )
     }
 
     /// The size the listed folder's tiles show at (`folderTileSize`): the
@@ -3410,21 +3427,11 @@ impl PaneView {
                 let list = self.list_bounds.get();
                 point(list.left(), list.bottom() - px(1.))
             }
-            // The measured box is inside the entry's border: a row's 3px
-            // selection edge on its left, a tile's bar under it.
-            Some(row) => {
-                let (left, bottom) = match self.state.view {
-                    ViewMode::Tiles if self.tile_bar() => {
-                        (0., crate::domain::thumbnails::TILE_SELECTION_BAR)
-                    }
-                    ViewMode::Tiles => (0., 0.),
-                    _ => (SELECTION_BAR, 0.),
-                };
-                point(
-                    row.left() - tk.px(left),
-                    row.bottom() + tk.px(bottom) - px(1.),
-                )
-            }
+            // The measured box is inside the entry's 1px border (#2261).
+            Some(row) => point(
+                row.left() - tk.px(ROW_BORDER),
+                row.bottom() + tk.px(ROW_BORDER) - px(1.),
+            ),
             None => {
                 let list = self.list_bounds.get();
                 point(
@@ -3726,6 +3733,8 @@ impl PaneView {
         let pos = (0..self.state.len()).find(|&i| self.state.path_at(i) == path)?;
         Some(name_rgba(
             &self.entry_texts(pos, 0, cx)?,
+            false,
+            None,
             &Tokens::get(cx).t,
         ))
     }
@@ -4047,7 +4056,8 @@ impl PaneView {
             caret,
             bold,
             trailing,
-            fg_override,
+            selected,
+            sel_ink,
             chip_at_end,
         } = deco;
         // List's `.list-icon` is 16px with an 8px gap (`.list-entry`);
@@ -4136,11 +4146,11 @@ impl PaneView {
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .text_color(fg_override.unwrap_or_else(|| name_color(texts, tk)))
+                    .text_color(name_color(texts, selected, sel_ink, tk))
                     .when(bold, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(texts.name.clone().test_text(texts.name.clone())),
             )
-            .children(git_chip(texts, tk).map(|chip| {
+            .children(git_chip(texts, selected, sel_ink, tk).map(|chip| {
                 div()
                     .flex_none()
                     .when(chip_at_end, |d| d.mr(tk.px(8.)))
@@ -4326,12 +4336,9 @@ impl PaneView {
         // During a marquee drag entries take no hover highlight (#1169).
         let marquee = self.marquee_active();
         let hover = tk.c(|t| t.hover);
-        let pressed = tk.c(|t| t.pressed);
-        // `.file-item.selected`: accent 8% with a 3px accent bar and square
-        // left corners (overridden by `LayoutTokens::row_style` for Soft Cards
-        // and Hairline Ledger); at rest every corner takes `row_style.radius`.
-        // A List entry keeps its corners, so its bar's ends curve
-        // (`.list-item:where(.selected)`, PIX-4(m)).
+        // `.file-item.selected` (#2261): soft accent fill (`--selected-fill`,
+        // raised to `--selected-focus-fill` under the keyboard cursor),
+        // uniform 1px border (overridden by `LayoutTokens::row_style`).
         let ring = self.ring_row == Some(pos);
         let row_radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
         let row_rule = self
@@ -4346,47 +4353,25 @@ impl PaneView {
                 &lt.row_style.other_selected
             }
         });
-        let draw_bar = sel_style.is_none_or(|s| s.bar);
-        let sel_bg = sel_style
-            .and_then(|s| s.bg)
-            .map(hsla)
-            .unwrap_or_else(|| tk.c(|t| t.selection()));
-        let sel_hover = sel_style
-            .and_then(|s| s.hover_bg)
-            .map(hsla)
-            .unwrap_or(pressed);
-        let sel_ring = sel_style.and_then(|s| s.ring);
+        let sel_bg = if ring {
+            sel_style
+                .and_then(|s| s.focus_bg)
+                .map(hsla)
+                .unwrap_or_else(|| tk.c(|t| t.selection_focus()))
+        } else {
+            sel_style
+                .and_then(|s| s.bg)
+                .map(hsla)
+                .unwrap_or_else(|| tk.c(|t| t.selection()))
+        };
+        let sel_ring = sel_style.and_then(|s| s.ring).map(hsla);
         el = if selected {
             el.bg(sel_bg)
-                .border_l(tk.px(SELECTION_BAR))
-                // Under the ring the bar's strip joins it
-                // (`border-left-color: var(--focus-stroke-outer)`).
-                .border_color(if !draw_bar {
-                    transparent_black()
-                } else if ring {
-                    tk.c(|t| t.focus_stroke)
-                } else {
-                    tk.c(|t| t.accent)
-                })
-                .map(|d| {
-                    if draw_bar && self.state.view != ViewMode::List {
-                        d.rounded_r(tk.px(row_radius))
-                    } else {
-                        d.rounded(tk.px(row_radius))
-                    }
-                })
-                .when(!marquee, |el| el.hover(move |s| s.bg(sel_hover)))
-                .when_some(sel_ring, |el, c| {
-                    el.shadow(vec![BoxShadow {
-                        color: hsla(c),
-                        offset: point(px(0.), px(0.)),
-                        blur_radius: px(0.),
-                        spread_radius: px(1.),
-                        inset: true,
-                    }])
-                })
+                .border_1()
+                .border_color(sel_ring.unwrap_or_else(transparent_black))
+                .rounded(tk.px(row_radius))
         } else {
-            el.border_l(tk.px(SELECTION_BAR))
+            el.border_1()
                 .border_color(transparent_black())
                 .rounded(tk.px(row_radius))
                 .when(!marquee, |el| el.hover(move |s| s.bg(hover)))
@@ -4404,7 +4389,7 @@ impl PaneView {
             el = el.child(self.copied_mark(&path, row_radius, tk));
         }
         if ring {
-            el = el.child(self.focus_ring(selected, tk));
+            el = el.child(self.focus_ring(&path, selected, tk));
         }
         // Where this entry was painted, for marquee hit testing.
         let hits = self.marquee.hits.clone();
@@ -4440,36 +4425,52 @@ impl PaneView {
         .into_any_element()
     }
 
-    /// The keyboard focus ring (`.entry-item:focus-visible`: a 2px
-    /// `--focus-stroke-outer` outline at `-2px`, so it covers the row's
-    /// outer 2px and follows its corners). Tiles keep their own corners;
-    /// the selected underline takes the ring's colour there.
-    fn focus_ring(&self, selected: bool, tk: &Tokens) -> AnyElement {
-        // Absolute offsets start inside the border; the outline covers the
-        // border box, so it reaches back over the selection edge.
-        let ring = div()
+    /// The keyboard focus ring (`.entry-item:focus-visible`, #2261): a 1px
+    /// `--entry-focus-edge` outline at `-1px`, covering the entry's uniform
+    /// 1px border and following its corners. Hairline Ledger Details selected
+    /// rows inset it inside the inverted band (`outline-offset: -3px`); open
+    /// tile tabs leave their panel side open.
+    fn focus_ring(&self, path: &str, selected: bool, tk: &Tokens) -> AnyElement {
+        let sel_style = self.layout.as_ref().map(|lt| {
+            if self.state.view == ViewMode::Details {
+                &lt.row_style.details_selected
+            } else {
+                &lt.row_style.other_selected
+            }
+        });
+        let (edge_color, inset) = selected
+            .then(|| sel_style.and_then(|s| s.focus_edge))
+            .flatten()
+            .unwrap_or((tk.t.entry_focus_edge(), 0.0));
+        let row_radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
+        let tile_radius = if row_radius == 8.0 { 12.0 } else { row_radius };
+        let offset = px(-1.0) + tk.px(inset);
+        let tab = (self.state.view == ViewMode::Tiles)
+            .then(|| self.tile_model_sides().and_then(|s| s.get(path).copied()))
+            .flatten();
+        div()
             .id("focus-ring")
             .test_support()
             .absolute()
-            .top_0()
-            .right_0()
-            .border(tk.px(2.))
-            .border_color(tk.c(|t| t.focus_stroke));
-        match self.state.view {
-            ViewMode::Tiles => ring
-                .left_0()
-                .bottom(-tk.px(crate::domain::thumbnails::TILE_SELECTION_BAR))
-                .rounded(tk.px(12.))
-                .when(selected, |d| d.rounded_b(tk.px(2.))),
-            _ => ring.bottom_0().left(-tk.px(SELECTION_BAR)).map(|d| {
-                if selected {
-                    d.rounded_r(px(8.))
-                } else {
-                    d.rounded(px(8.))
+            .top(offset)
+            .bottom(offset)
+            .left(offset)
+            .right(offset)
+            .border_1()
+            .border_color(hsla(edge_color))
+            .rounded(tk.px(if self.state.view == ViewMode::Tiles {
+                tile_radius
+            } else {
+                row_radius
+            }))
+            .map(|d| match tab {
+                Some(crate::domain::tile_panels::BandSide::Above) => {
+                    d.rounded_t(px(0.)).border_t_0()
                 }
-            }),
-        }
-        .into_any_element()
+                Some(_) => d.rounded_b(px(0.)).border_b_0(),
+                None => d,
+            })
+            .into_any_element()
     }
 
     /// Details rows: the peek tree's rows (entries and status rows) when
@@ -4558,7 +4559,8 @@ impl PaneView {
                     }
                 })
                 .flatten(),
-            fg_override: None,
+            selected: false,
+            sel_ink: None,
             chip_at_end: false,
         }
     }
@@ -4613,7 +4615,6 @@ impl PaneView {
                 };
                 let selected = self.state.selection.is_selected(&texts.path);
                 let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
-                let ring = self.ring_row == Some(pos);
                 let mut deco = self.peek_deco(
                     &texts.path,
                     depth,
@@ -4624,10 +4625,12 @@ impl PaneView {
                     cx,
                 );
                 let row_style = self.layout.as_ref().map(|lt| &lt.row_style);
-                let sel_fg = selected
-                    .then(|| row_style.and_then(|rs| rs.details_selected.fg).map(hsla))
+                let sel_ink = selected
+                    .then(|| row_style.and_then(|rs| rs.details_selected.fg))
                     .flatten();
-                let draw_bar = row_style.is_none_or(|rs| rs.details_selected.bar);
+                let cell_fg = sel_ink
+                    .map(hsla)
+                    .or_else(|| selected.then(|| tk.c(|t| t.selected_muted())));
                 let row_inset = row_style.map_or(0.0, |rs| rs.inset);
                 let name_size = row_style.map_or(13.0, |rs| rs.details_font_size);
                 let cell_size = row_style.map_or(11.0, |rs| rs.cell_font_size);
@@ -4637,9 +4640,9 @@ impl PaneView {
                     .as_ref()
                     .filter(|_| cell_mono)
                     .map(|lt| crate::ui::layout::mono_font(lt, cx));
-                deco.fg_override = sel_fg;
+                deco.selected = selected;
+                deco.sel_ink = sel_ink;
                 deco.chip_at_end = true;
-                let indent = deco.indent;
                 let name = self.name_cell_with(pos, &texts, editing, &tk, deco, cx);
                 let guides = if peek {
                     self.guides(vix, if carets { 30.0 } else { 26.0 }, folder_peek::DETAILS_INDENT, row_h, &tk)
@@ -4655,23 +4658,8 @@ impl PaneView {
                     .h_full()
                     .flex()
                     .items_center()
-                    .pl(tk.px(DETAILS_INSET))
+                    .pl(tk.px(DETAILS_INSET_LEFT))
                     .pr(tk.px(DETAILS_INSET))
-                    // A tree row's selection bar sits at its indent; under
-                    // the keyboard ring the row's own edge still takes the
-                    // ring's colour (`FileList.svelte` outranks
-                    // `.peek-row:where(.selected)`).
-                    .when(peek && selected && draw_bar, |s| {
-                        s.when(!ring, |s| s.border_color(transparent_black())).child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left(tk.px(DETAILS_INSET + indent - SELECTION_BAR))
-                                .w(tk.px(SELECTION_BAR))
-                                .bg(tk.c(|t| t.accent)),
-                        )
-                    })
                     .children(guides)
                     .child(
                         // `.name-details`: 13px regular (12px Compact), Inter.
@@ -4705,7 +4693,7 @@ impl PaneView {
                             widths[i],
                             cell_size,
                             mono.as_ref(),
-                            sel_fg,
+                            cell_fg,
                             &tk,
                         ));
                     };
@@ -4719,7 +4707,7 @@ impl PaneView {
                         value,
                         widths[i],
                         cell_size,
-                        sel_fg,
+                        cell_fg,
                         &tk,
                     ))
                 });
@@ -4812,8 +4800,8 @@ impl PaneView {
             .child(error)
     }
 
-    /// The create row's box (`.inline-new-folder`): a real row's box, its
-    /// transparent selection edge included, tinted with the accent (15%).
+    /// The create row's box (`.inline-new-folder`): a real row's box,
+    /// uniform 1px border included, tinted with the accent (15%).
     fn create_shell(&self, tk: &Tokens) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
         let radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
         div()
@@ -4823,7 +4811,7 @@ impl PaneView {
             .w_full()
             .flex()
             .items_center()
-            .border_l(tk.px(SELECTION_BAR))
+            .border_1()
             .border_color(transparent_black())
             .rounded(tk.px(radius))
             .bg(tk.c(|t| t.accent.mix_transparent(15.0)))
@@ -4902,7 +4890,7 @@ impl PaneView {
         let cell = self.create_cell(peek::CaretGeometry::DETAILS, false, tk, cx);
         self.create_shell(tk)
             .h_full()
-            .pl(tk.px(DETAILS_INSET))
+            .pl(tk.px(DETAILS_INSET_LEFT))
             .pr(tk.px(DETAILS_INSET))
             .child(
                 div()
@@ -4938,7 +4926,8 @@ impl PaneView {
                     d.h(tk.px(metrics.list_classic_entry.max(CLASSIC_CREATE_ROW)))
                 }
             })
-            .px(tk.px(8.))
+            .pl(tk.px(10.))
+            .pr(tk.px(8.))
             .text_size(tk.text_px(13.))
             .child(cell)
             .into_any_element()
@@ -5108,7 +5097,28 @@ impl PaneView {
                 } else {
                     button.into_any_element()
                 };
-                let accent = tk.c(|t| t.accent.mix_transparent(30.0));
+                // `.column-resize-handle::after` (#1644, #1925, #2260): the
+                // hairline grows into ResizeHandle's accent bar on drag, focus
+                // or after `--resize-hover-delay`, instead of a translucent
+                // block.
+                let resize_tok = self.layout.as_ref().map(|lt| &lt.resize);
+                let dragging = matches!(self.resize_origin, Some((col, _, _)) if col == i);
+                let focused = self.separator_ring == Some(i);
+                let hovered = self.column_hover == Some(i) && self.column_hover_delay.lit();
+                let active_sep = dragging || focused || hovered;
+                let sep_width = if active_sep {
+                    resize_tok.map_or(3.0, |r| r.active_width)
+                } else {
+                    resize_tok.map_or(1.0, |r| r.rest_width)
+                };
+                let sep_color = if dragging {
+                    resize_tok.map_or(tk.t.accent, |r| r.dragging)
+                } else if active_sep {
+                    resize_tok.map_or(tk.t.accent, |r| r.hot)
+                } else {
+                    header_separator(&tk.t)
+                };
+                let sep_left = px(4.0 - (sep_width - 1.0) / 2.0);
                 div()
                     .id(SharedString::from(format!("col-cell-{i}")))
                     .test_support()
@@ -5119,7 +5129,7 @@ impl PaneView {
                     .flex_none()
                     .child(button)
                     // Resize hit strip centred on the column edge, wider
-                    // than its drawn hairline (#1644, #1925).
+                    // than its drawn hairline (#1644, #1925, #2260).
                     .child(
                         div()
                             .id(SharedString::from(format!("resize-{i}")))
@@ -5130,21 +5140,38 @@ impl PaneView {
                             .h_full()
                             .w(px(8.))
                             .cursor(CursorStyle::ResizeLeftRight)
-                            .hover(move |s| s.bg(accent))
-                            // The hairline, inset 20% top and bottom. A
-                            // percentage padding here resolved against the
-                            // column's width (CSS rules), which squeezed the
-                            // line to nothing; insets resolve against height.
+                            .on_hover(cx.listener(move |this, &over, _, cx| {
+                                if over {
+                                    this.column_hover = Some(i);
+                                    this.column_hover_delay.set(
+                                        true,
+                                        |p: &mut Self| &mut p.column_hover_delay,
+                                        cx,
+                                    );
+                                } else if this.column_hover == Some(i) {
+                                    this.column_hover = None;
+                                    this.column_hover_delay.set(
+                                        false,
+                                        |p: &mut Self| &mut p.column_hover_delay,
+                                        cx,
+                                    );
+                                }
+                            }))
+                            // The hairline, inset 20% top and bottom at rest,
+                            // full height and `--resize-active-width` when hot.
                             .child(
                                 div()
                                     .id(("col-sep", i))
                                     .test_support()
                                     .absolute()
-                                    .left(px(4.))
-                                    .top(relative(0.2))
-                                    .bottom(relative(0.2))
-                                    .w(px(1.))
-                                    .bg(hsla(header_separator(&tk.t))),
+                                    .left(sep_left)
+                                    .when(active_sep, |d| d.top_0().bottom_0())
+                                    .when(!active_sep, |d| {
+                                        d.top(relative(0.2)).bottom(relative(0.2))
+                                    })
+                                    .w(px(sep_width))
+                                    .rounded(px(2.))
+                                    .bg(hsla(sep_color)),
                             )
                             .track_focus(&self.column_focus[i])
                             .when(self.separator_ring == Some(i), |el| {
@@ -5192,14 +5219,15 @@ impl PaneView {
     }
 
     /// The grid's full width in design pixels: every column plus the row
-    /// insets and selection border.
+    /// insets and 1px left/right borders (#2261).
     fn details_width(&self, cx: &App) -> f32 {
         self.shown_columns(cx)
             .iter()
             .map(|&(i, _)| self.column_width(i))
             .sum::<f32>()
-            + 2.0 * DETAILS_INSET
-            + SELECTION_BAR
+            + DETAILS_INSET_LEFT
+            + DETAILS_INSET
+            + 2.0 * ROW_BORDER
     }
 
     /// The Details columns the settings show, with their index in
@@ -5986,8 +6014,10 @@ struct NameDeco {
     bold: bool,
     /// The caret-less hover Open action.
     trailing: Option<AnyElement>,
-    /// Foreground colour override for inverted selected rows (Hairline Ledger).
-    fg_override: Option<Hsla>,
+    /// Whether this entry is selected (#2261).
+    selected: bool,
+    /// Foreground ink override for inverted selected rows (Hairline Ledger).
+    sel_ink: Option<crate::domain::theme::Rgba>,
     /// Details (`.name-cell`): the chip's 8px margin and the clipboard
     /// badge.
     chip_at_end: bool,
@@ -6100,15 +6130,32 @@ pub fn header_separator(t: &crate::domain::theme::ThemeTokens) -> crate::domain:
 }
 
 /// The entry name's colour: its Git tone (ignored entries dim), else dimmed
-/// for hidden and empty entries.
-fn name_color(texts: &RowTexts, tk: &Tokens) -> Hsla {
-    tk.c(|t| name_rgba(texts, t))
+/// for hidden and empty entries. Selected rows move muted text and Git tints
+/// toward `sel_ink` (`selection.css`, #2261).
+fn name_color(
+    texts: &RowTexts,
+    selected: bool,
+    sel_ink: Option<crate::domain::theme::Rgba>,
+    tk: &Tokens,
+) -> Hsla {
+    tk.c(|t| name_rgba(texts, selected, sel_ink, t))
 }
 
 fn name_rgba(
     texts: &RowTexts,
+    selected: bool,
+    sel_ink: Option<crate::domain::theme::Rgba>,
     t: &crate::domain::theme::ThemeTokens,
 ) -> crate::domain::theme::Rgba {
+    if selected {
+        let ink = sel_ink.unwrap_or(t.text_primary);
+        return match texts.git {
+            Some(git) if git.dimmed => sel_ink.unwrap_or_else(|| t.selected_muted()),
+            Some(git) => t.selected_git_color(git.tone, ink),
+            None if texts.ghost().quiet_name => sel_ink.unwrap_or_else(|| t.selected_muted()),
+            None => ink,
+        };
+    }
     match texts.git {
         Some(git) if git.dimmed => t.text_secondary,
         Some(git) => t.git_color(git.tone),
@@ -6155,11 +6202,22 @@ fn clipboard_badge(path: &str, cut: bool, tk: &Tokens) -> AnyElement {
 }
 
 /// The Git status chip (`GitStatusBadge.svelte`): the letter on a 14% tint
-/// of its tone, outlined for conflicts. Ignored entries have none.
-fn git_chip(texts: &RowTexts, tk: &Tokens) -> Option<AnyElement> {
+/// of its tone, outlined for conflicts. Ignored entries have none. Selected
+/// rows mix the letter toward `sel_ink` (`selection.css`, #2261).
+fn git_chip(
+    texts: &RowTexts,
+    selected: bool,
+    sel_ink: Option<crate::domain::theme::Rgba>,
+    tk: &Tokens,
+) -> Option<AnyElement> {
     let git = texts.git?;
     let letter = git.letter?;
     let tone = tk.t.git_color(git.tone);
+    let text_tone = if selected {
+        tk.t.selected_git_color(git.tone, sel_ink.unwrap_or(tk.t.text_primary))
+    } else {
+        tone
+    };
     Some(
         div()
             .id(SharedString::from(format!("git-{}", texts.path)))
@@ -6173,7 +6231,7 @@ fn git_chip(texts: &RowTexts, tk: &Tokens) -> Option<AnyElement> {
             .px(tk.px(3.))
             .rounded(px(4.))
             .bg(crate::ui::theme::hsla(tone.mix_transparent(14.0)))
-            .text_color(crate::ui::theme::hsla(tone))
+            .text_color(crate::ui::theme::hsla(text_tone))
             .text_size(tk.text_px(10.))
             .font_weight(if git.emphasis {
                 FontWeight::EXTRA_BOLD

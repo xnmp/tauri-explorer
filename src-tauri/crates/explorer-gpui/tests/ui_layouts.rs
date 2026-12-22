@@ -666,6 +666,7 @@ fn translucency_opacity_setting_and_toggle_follow_platform_material(cx: &mut Tes
     let linux = fixture(cx, 1200., FLOATING_ISLANDS_ID);
     cx.update(|cx| cx.global_mut::<AppState>().platform_material = None);
     run(cx, &linux, CommandId::OpenSettings);
+    click(cx, &linux, "settings-nav-appearance");
     assert!(find(cx, &linux, "setting-translucency").is_none());
     assert!(find(cx, &linux, "setting-translucency-opacity").is_none());
 
@@ -734,6 +735,7 @@ fn translucency_opacity_setting_and_toggle_follow_platform_material(cx: &mut Tes
 
     // Settings shows both Translucency and Translucency Opacity.
     run(cx, &fx, CommandId::OpenSettings);
+    click(cx, &fx, "settings-nav-appearance");
     assert!(find(cx, &fx, "setting-translucency").is_some());
     assert!(find(cx, &fx, "setting-translucency-opacity").is_some());
     // A 20-100 slider with its value in the description
@@ -795,8 +797,18 @@ fn translucency_opacity_setting_and_toggle_follow_platform_material(cx: &mut Tes
             .any(|t| t.contains("Translucency changes apply to new windows.")),
         "no toast for macOS vibrancy: {toasts:?}"
     );
+    // On Windows (Acrylic/Mica, #1923), toggling Translucency updates the live
+    // window's material without a restart toast.
     cx.update(|cx| cx.global_mut::<AppState>().platform_material = Some(Material::Acrylic));
     run(cx, &fx, CommandId::ToggleTranslucency);
+    settle(cx, &fx);
+    assert!(cx.read(|cx| AppState::get(cx).settings.translucency));
+    assert_eq!(
+        cx.update_window(fx.handle, |_, w, cx| ui::layout::window_material(w, cx))
+            .unwrap(),
+        Some(Material::Acrylic),
+        "Windows window adopts translucency live"
+    );
     let toasts: Vec<String> = cx
         .update_window(fx.handle, |_, w, _| {
             gpui_kit::base::test_support::texts(w)
@@ -806,13 +818,21 @@ fn translucency_opacity_setting_and_toggle_follow_platform_material(cx: &mut Tes
         })
         .unwrap();
     assert!(
-        toasts
+        !toasts
             .iter()
             .any(|t| t.contains("Translucency changes apply to new windows.")),
-        "the Windows toast: {toasts:?}"
+        "no restart toast on Windows (#1923): {toasts:?}"
     );
     run(cx, &fx, CommandId::ToggleTranslucency);
+    settle(cx, &fx);
+    assert_eq!(
+        cx.update_window(fx.handle, |_, w, cx| ui::layout::window_material(w, cx))
+            .unwrap(),
+        None,
+        "Windows window returns to opaque live"
+    );
     run(cx, &fx, CommandId::OpenSettings);
+    click(cx, &fx, "settings-nav-appearance");
     assert!(find(cx, &fx, "setting-translucency").is_some());
     assert!(
         find(cx, &fx, "setting-translucency-opacity").is_none(),

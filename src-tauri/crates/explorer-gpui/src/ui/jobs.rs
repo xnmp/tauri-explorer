@@ -73,14 +73,18 @@ fn keep_ticking(cx: &mut App) {
                 }
                 if beat % 4 == 0 {
                     let state = AppState::get(cx);
-                    let busy: Vec<_> = state
-                        .jobs
-                        .busy_windows()
-                        .iter()
-                        .filter_map(|window| state.workspace(*window))
-                        .collect();
-                    for ws in busy {
-                        ws.update(cx, |_, cx| cx.notify()).ok();
+                    if state.jobs.files_running() {
+                        cx.refresh_windows();
+                    } else {
+                        let busy: Vec<_> = state
+                            .jobs
+                            .busy_windows()
+                            .iter()
+                            .filter_map(|window| state.workspace(*window))
+                            .collect();
+                        for ws in busy {
+                            ws.update(cx, |_, cx| cx.notify()).ok();
+                        }
                     }
                 }
                 let more = timed(cx);

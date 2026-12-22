@@ -1,0 +1,16 @@
+/**
+ * Selected and keyboard-focused entries in every file-list view (#2261): an
+ * accent fill, stronger under the keyboard cursor, plus a 1px focus edge.
+ *
+ * The fills are as strong as text allows: on them, muted text and Git tints
+ * move toward the ink so every theme keeps 4.5:1, and the edge does the same
+ * to keep 3:1 (`tests/themes/theme-token-contrast.test.ts`).
+ */
+:where(:root) {
+  --selected-fill: 17%;
+  --selected-focus-fill: 24%;
+  --selected-ink: var(--text-primary);
+  --selected-muted: color-mix(in srgb, var(--text-primary) 85%, transparent);
+  --selected-git-ink: 60%;
+  --entry-focus-edge: color-mix(in srgb, var(--accent) 70%, var(--text-primary));
+}

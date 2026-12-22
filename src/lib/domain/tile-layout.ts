@@ -4,6 +4,9 @@
  * fixed row height keeps the two from drifting apart. Pure, no framework deps.
  */
 
+import type { FileEntry } from "./file";
+import { isImageFile, isVideoMediaFile } from "./file-types";
+
 export type ThumbnailSize = "small" | "medium" | "large" | "xlarge";
 
 export interface ThumbnailSizeConfig {
@@ -145,10 +148,17 @@ export function tileLayout(size: ThumbnailSize, compact = false, showNames = tru
   };
 }
 
+/** Whether a folder's tiles show their names. Hiding them (#2226) is for
+ *  browsing pictures: a folder without any keeps its names, since its icons
+ *  alone tell nothing apart (#2262). */
+export function showsTileNames(tileNames: boolean, entries: readonly FileEntry[]): boolean {
+  return tileNames || !entries.some((entry) => isImageFile(entry) || isVideoMediaFile(entry));
+}
+
 /** Inline rename edits a tile's visible name, so a Tiles view whose names are
  *  hidden (#2226) has none to edit; every other view always shows names. */
-export function canRenameInline(viewMode: string, tileNames: boolean): boolean {
-  return viewMode !== "tiles" || tileNames;
+export function canRenameInline(viewMode: string, namesShown: boolean): boolean {
+  return viewMode !== "tiles" || namesShown;
 }
 
 /**

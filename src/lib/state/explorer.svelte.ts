@@ -1309,7 +1309,7 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     selectPaths,
     selectAll,
     // Dialogs
-    startRename: (entry: FileEntry) => { if (!showsPluginView() && admitInlineRename(coreState.viewMode)) renameRequest.open(entry); },
+    startRename: (entry: FileEntry) => { if (!showsPluginView() && admitInlineRename(coreState.viewMode, coreState.entries)) renameRequest.open(entry); },
     get showsPluginView() { return showsPluginView(); },
     startDelete: paneDelete.start,
     startPermanentDelete: paneDelete.startPermanent,

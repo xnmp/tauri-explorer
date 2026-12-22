@@ -163,21 +163,66 @@ fn scope(id: CommandId, keys: &str) -> String {
     scope
 }
 
-/// Registers the command bindings for the current overrides.
+/// Key bindings contributed by enabled SDK v4 installed packages.
+fn plugin_bindings(cx: &App) -> Vec<KeyBinding> {
+    let mut out = Vec::new();
+    let predicate = match KeyBindingContextPredicate::parse(&format!("{WORKSPACE} && !Input")) {
+        Ok(p) => Rc::new(p),
+        Err(_) => return out,
+    };
+    for pkg in &AppState::get(cx).plugins.installed_packages {
+        if !pkg.enabled || !pkg.has_native_ui() {
+            continue;
+        }
+        let Some(contributes) = &pkg.contributes else {
+            continue;
+        };
+        for cmd in &contributes.commands {
+            let Some(raw) = cmd.shortcut.as_deref() else {
+                continue;
+            };
+            let Some(gpui_keys) = keybindings::from_webview(raw) else {
+                continue;
+            };
+            for keys in keybindings::variants(&gpui_keys) {
+                if let Ok(binding) = KeyBinding::load(
+                    &keys,
+                    Box::new(crate::ui::menus::RunPlugin(cmd.id.clone())),
+                    Some(predicate.clone()),
+                    false,
+                    None,
+                    cx,
+                ) {
+                    out.push(binding);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Registers the command bindings for the current overrides (and enabled SDK v4
+/// plugin command shortcuts; built-in bindings come last so they keep priority
+/// on conflicts).
 pub fn bind(cx: &mut App) {
+    let plugins = plugin_bindings(cx);
     let ours = bindings(&AppState::get(cx).store.keybindings, cx);
+    cx.bind_keys(plugins);
     cx.bind_keys(ours);
 }
 
-/// Replaces the command bindings after the overrides changed. Other
-/// bindings (the component library's) are kept, in their order and ahead
-/// of ours, as at startup.
+/// Replaces the command bindings after the overrides or installed plugins
+/// changed. Other bindings (the component library's) are kept, in their order
+/// and ahead of ours, as at startup.
 pub fn rebind(cx: &mut App) {
     let keymap = cx.key_bindings();
     let others: Vec<KeyBinding> = keymap
         .borrow()
         .bindings()
-        .filter(|b| !b.action().as_any().is::<Run>())
+        .filter(|b| {
+            !b.action().as_any().is::<Run>()
+                && !b.action().as_any().is::<crate::ui::menus::RunPlugin>()
+        })
         .cloned()
         .collect();
     cx.clear_key_bindings();

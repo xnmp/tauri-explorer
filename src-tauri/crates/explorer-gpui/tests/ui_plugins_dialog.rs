@@ -1294,6 +1294,19 @@ fn sdk_v4_stage2_surfaces_cover_multiline_stacked_dialogs_preview_info_and_edito
     let log_cb = log.clone();
 
     let parent_contributes = Contributes {
+        commands: vec![CommandDecl {
+            id: "plugin.alpha.edit".into(),
+            label: "Alpha: Edit Image…".into(),
+            category: "Plugins".into(),
+            keywords: vec![],
+            shortcut: Some("Ctrl+E".into()),
+            hidden: false,
+            when: None,
+            action: CommandAction::OpenDialog {
+                dialog_id: "alpha.create".into(),
+                params: json!({}),
+            },
+        }],
         dialogs: vec![DialogDecl {
             id: "alpha.create".into(),
             title: "Alpha Create".into(),
@@ -1522,14 +1535,8 @@ fn sdk_v4_stage2_surfaces_cover_multiline_stacked_dialogs_preview_info_and_edito
     fx.keys(cx, "escape");
     fx.settle(cx);
 
-    // 1. Open Alpha dialog (multiline TextareaState), then open child Beta dialog,
-    //    close Beta, and verify Alpha is restored and receives __host.resume.
-    let ws = fx.ws.clone();
-    fx.with_window(cx, |w, cx| {
-        ws.update(cx, |ws, cx| {
-            ws.open_plugin_dialog("alpha.create", UiContext::default(), w, cx);
-        });
-    });
+    // 1. Pressing Ctrl+E fires the plugin's declared shortcut -> opens Alpha Create.
+    fx.keys(cx, "ctrl-e");
     fx.settle(cx);
     let drawn = fx.texts_in(cx, "plugin-surface");
     assert!(drawn.iter().any(|t| t == "Alpha Create"), "{drawn:?}");
@@ -1549,6 +1556,7 @@ fn sdk_v4_stage2_surfaces_cover_multiline_stacked_dialogs_preview_info_and_edito
 
     // 2. Open Image Editor with the contributed "alpha.ai-edit" tool tab and
     //    verify embedded PluginSurfaceView renders and emits UiEffect::Toast.
+    let ws = fx.ws.clone();
     fx.with_window(cx, |w, cx| {
         ws.update(cx, |ws, cx| {
             ws.open_image_editor_for(

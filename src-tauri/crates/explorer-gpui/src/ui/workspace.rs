@@ -4655,7 +4655,9 @@ impl Render for WorkspaceView {
                 }),
             )
             .on_action(cx.listener(|this, a: &crate::ui::menus::RunPlugin, w, cx| {
-                this.run_plugin(&a.0, w, cx)
+                if this.overlay.is_none() {
+                    this.run_plugin(&a.0, w, cx);
+                }
             }))
             .on_action(cx.listener(|this, a: &crate::ui::menus::OpenWith, w, cx| {
                 this.open_with(a.0.clone(), w, cx)

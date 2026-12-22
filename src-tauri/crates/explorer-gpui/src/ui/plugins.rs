@@ -253,6 +253,7 @@ pub fn sync_installed_packages(packages: Vec<Package>, cx: &mut App) {
         }
     }
     host.installed_packages = packages;
+    crate::ui::actions::rebind(cx);
     cx.refresh_windows();
 }
 

@@ -24,7 +24,7 @@ const pathScoped = [
 const heavy = [...pathScoped, "macos-smoke.yml"];
 
 describe("CI admission policy (#1133)", () => {
-  it("admits only CI and Linux native smoke on pull requests", () => {
+  it("admits only CI, Linux native smoke and the Linux GPUI suites on pull requests", () => {
     const prWorkflows = readdirSync(workflows)
       .filter((file) => /\.ya?ml$/.test(file))
       .filter((file) => {
@@ -32,7 +32,7 @@ describe("CI admission policy (#1133)", () => {
         return Object.hasOwn(triggers, "pull_request") ||
           Object.hasOwn(triggers, "pull_request_target");
       });
-    expect(prWorkflows.sort()).toEqual(["ci.yml", "e2e-tauri.yml", "release-gate.yml"]);
+    expect(prWorkflows.sort()).toEqual(["ci.yml", "e2e-tauri.yml", "gpui-platforms.yml", "release-gate.yml"]);
     // release-gate.yml is the lightweight pre-merge release check for PRs into main (#1367).
     expect(load("release-gate.yml").on).toEqual({ pull_request: { branches: ["main"] } });
 
@@ -72,6 +72,15 @@ describe("CI admission policy (#1133)", () => {
     expect(native.jobs.smoke.strategy.matrix.os).toBe(
       "${{ fromJSON(github.event_name == 'pull_request' && '[\"ubuntu-latest\"]' || ((inputs.native_scope == 'clipboard' || inputs.native_scope == 'transfer') && '[\"windows-latest\"]' || '[\"ubuntu-latest\",\"windows-latest\"]')) }}",
     );
+  });
+
+  it("tests and packs the released app on every dev push, and only tests it on Linux for PRs", () => {
+    const { on, jobs } = load("gpui-platforms.yml");
+    expect(on.push.branches).toContain("dev");
+    expect(on.push).not.toHaveProperty("paths");
+    expect(on.pull_request.branches).toEqual(["dev"]);
+    expect(jobs.rust.strategy.matrix.os).toContain(`github.event_name == 'pull_request' && '["ubuntu-latest"]'`);
+    expect(jobs.package.if).toBe("github.event_name != 'pull_request'");
   });
 
   it("runs macos-smoke.yml on every dev push and manual dispatch", () => {

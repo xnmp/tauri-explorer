@@ -7,6 +7,7 @@ pub mod execution;
 pub mod model;
 pub mod plan;
 pub mod retention;
+pub mod service;
 
 pub use model::{Action, ForwardEffect};
 

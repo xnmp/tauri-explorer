@@ -131,25 +131,69 @@ fn missing_duplicate_and_wrong_source_callbacks_are_uncertain() {
     }
 }
 
-#[test]
-fn rejected_predelete_flags_are_unchanged_only_without_later_activity() {
-    let rejected = |item| DeleteCompletionEvidence {
+fn rejected(item: DeleteItemCompletion) -> DeleteCompletionEvidence {
+    DeleteCompletionEvidence {
         item,
         other_activity: false,
-        rejected_transfer_flags: Some(0x40),
-        perform_error: Some("E_ABORT".into()),
-        aborted: Ok(true),
+        rejected_transfer_flags: Some(0x200),
+        perform_error: Some("Operation aborted (0x80004004)".into()),
+        aborted: Ok(false),
+    }
+}
+
+fn failed_root(hresult: u32) -> DeleteItemCompletion {
+    DeleteItemCompletion::One {
+        hresult: hresult as i32,
+        artifact: DeletedArtifact::Missing,
+    }
+}
+
+/// #2276: on a removable drive the Shell offers no recycling, the sink vetoes
+/// the item, and the Shell reports that veto as the root's own failure.
+#[test]
+fn a_vetoed_root_reported_as_failed_has_no_recycle_bin() {
+    for item in [
+        DeleteItemCompletion::Missing,
+        failed_root(0x8000_4004), // E_ABORT, the veto itself
+        failed_root(0x8027_0000), // COPYENGINE_E_USER_CANCELLED
+    ] {
+        assert!(
+            matches!(
+                classify_delete(rejected(item.clone())),
+                DeleteOutcome::NoRecycleBin(_)
+            ),
+            "{item:?}"
+        );
+    }
+}
+
+#[test]
+fn a_veto_with_any_other_activity_stays_uncertain() {
+    let with_descendants = DeleteCompletionEvidence {
+        other_activity: true,
+        ..rejected(failed_root(0x8000_4004))
     };
-    assert!(matches!(
-        classify_delete(rejected(DeleteItemCompletion::Missing)),
-        DeleteOutcome::Unchanged(message) if message.contains("canceled before it began")
-    ));
-    assert!(matches!(
-        classify_delete(rejected(DeleteItemCompletion::InvalidSource(
-            "descendant callback".into()
-        ))),
-        DeleteOutcome::Uncertain(message) if message.contains("deletion activity")
-    ));
+    let committed = |artifact| DeleteItemCompletion::One {
+        hresult: 0,
+        artifact,
+    };
+    for evidence in [
+        with_descendants,
+        rejected(DeleteItemCompletion::InvalidSource(
+            "descendant callback".into(),
+        )),
+        rejected(DeleteItemCompletion::Duplicate),
+        rejected(committed(DeletedArtifact::Missing)),
+        rejected(DeleteItemCompletion::One {
+            hresult: 0x8000_4004_u32 as i32,
+            artifact: DeletedArtifact::ParsingName(vec![1]),
+        }),
+    ] {
+        assert!(matches!(
+            classify_delete(evidence),
+            DeleteOutcome::Uncertain(message) if message.contains("deletion activity")
+        ));
+    }
 }
 
 #[test]

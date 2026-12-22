@@ -4,7 +4,7 @@ import {convertFileSrc} from "@tauri-apps/api/core";
 import {fileViewRegistry} from "./file-view-registry.svelte";
 import {SVELTE_ABI} from "./svelte-abi";
 /** SDK versions this host runs; must match SDK_VERSIONS in installed_plugins/package.rs. */
-export const SUPPORTED_SDK_VERSIONS:readonly number[]=[1,2,3];
+export const SUPPORTED_SDK_VERSIONS:readonly number[]=[1,2,3,4];
 
 export interface InstalledPackage {
   digest:string;
@@ -22,7 +22,9 @@ function serial(work:()=>Promise<void>):Promise<void>{const next=transition.catc
 async function load(entry:InstalledPackage,registry:PackageRegistry,finishLoading:()=>void):Promise<void> {
   try {
     const {manifest}=entry;
-    if(!SUPPORTED_SDK_VERSIONS.includes(manifest.sdkVersion)||manifest.svelteVersion!==SVELTE_ABI)throw new Error(`${manifest.name} requires a different plugin host`);
+    if(!SUPPORTED_SDK_VERSIONS.includes(manifest.sdkVersion))throw new Error(`${manifest.name} requires a different plugin host`);
+    if(manifest.sdkVersion>=4&&!manifest.frontend){loaded.set(manifest.id,entry);failures.delete(manifest.id);return;}
+    if(manifest.svelteVersion!==SVELTE_ABI)throw new Error(`${manifest.name} requires a different plugin host`);
     (await import("./runtime-sdk")).exposePluginSDK();
     const base=`/${manifest.id}/${entry.digest}/`;
     const url=convertFileSrc(base+manifest.frontend,"plugin");

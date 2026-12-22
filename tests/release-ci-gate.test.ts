@@ -10,6 +10,7 @@ const run = (id: number, path: string, over: Record<string, unknown> = {}) => ({
 });
 const ci = (over = {}) => run(1, ".github/workflows/ci.yml", over);
 const native = (over = {}) => run(2, ".github/workflows/e2e-tauri.yml", over);
+const app = (over = {}) => run(4, ".github/workflows/gpui-platforms.yml", over);
 const jobs = (conclusion: string | null, status = "completed") => () =>
   [{ name: NATIVE_REQUIRED_JOB, status, conclusion }, { name: "smoke (windows-latest)", status: "completed", conclusion: "failure" }];
 
@@ -22,42 +23,45 @@ describe("candidateCommits", () => {
 
 describe("judgeCommit", () => {
   it("passes on successful dev push CI and Linux native smoke, Windows aside", () => {
-    expect(judgeCommit([ci(), native()], jobs("success"), REPO).verdict).toBe("pass");
+    expect(judgeCommit([ci(), native(), app()], jobs("success"), REPO).verdict).toBe("pass");
   });
 
   it.each([
-    ["CI failed", [ci({ conclusion: "failure" }), native()], jobs("success"), "fail"],
-    ["native smoke failed", [ci(), native()], jobs("failure"), "fail"],
-    ["no CI run", [native()], jobs("success"), "fail"],
-    ["no native run", [ci()], jobs("success"), "fail"],
-    ["CI still running", [ci({ status: "in_progress", conclusion: null }), native()], jobs("success"), "pending"],
-    ["only a PR run", [ci({ event: "pull_request" }), native()], jobs("success"), "fail"],
-    ["a run on main", [ci({ head_branch: "main" }), native()], jobs("success"), "fail"],
-    ["a fork's run", [ci({ head_repository: { full_name: "evil/fork" } }), native()], jobs("success"), "fail"],
+    ["CI failed", [ci({ conclusion: "failure" }), native(), app()], jobs("success"), "fail"],
+    ["native smoke failed", [ci(), native(), app()], jobs("failure"), "fail"],
+    ["no CI run", [native(), app()], jobs("success"), "fail"],
+    ["no native run", [ci(), app()], jobs("success"), "fail"],
+    ["the GPUI suites failed", [ci(), native(), app({ conclusion: "failure" })], jobs("success"), "fail"],
+    ["no GPUI run", [ci(), native()], jobs("success"), "fail"],
+    ["the GPUI suites still running", [ci(), native(), app({ status: "in_progress", conclusion: null })], jobs("success"), "pending"],
+    ["CI still running", [ci({ status: "in_progress", conclusion: null }), native(), app()], jobs("success"), "pending"],
+    ["only a PR run", [ci({ event: "pull_request" }), native(), app()], jobs("success"), "fail"],
+    ["a run on main", [ci({ head_branch: "main" }), native(), app()], jobs("success"), "fail"],
+    ["a fork's run", [ci({ head_repository: { full_name: "evil/fork" } }), native(), app()], jobs("success"), "fail"],
   ])("judges %s", (_label, runs, jobsOf, verdict) => {
     expect(judgeCommit(runs, jobsOf, REPO).verdict).toBe(verdict);
   });
 
   it("passes when a re-run succeeded beside an earlier failure", () => {
-    expect(judgeCommit([ci({ conclusion: "failure" }), ci({ id: 3 }), native()], jobs("success"), REPO).verdict).toBe("pass");
+    expect(judgeCommit([ci({ conclusion: "failure" }), ci({ id: 3 }), native(), app()], jobs("success"), REPO).verdict).toBe("pass");
   });
 
   it("refuses a commit whose dev push runs a newer push cancelled, and says why (#1798)", () => {
-    const result = judgeCommit([ci({ conclusion: "cancelled" }), native({ conclusion: "cancelled" })], jobs("cancelled"), REPO);
+    const result = judgeCommit([ci({ conclusion: "cancelled" }), native({ conclusion: "cancelled" }), app()], jobs("cancelled"), REPO);
     expect(result.verdict).toBe("fail");
     expect(result.reason).toMatch(/^CI did not succeed \(cancelled: a newer dev push superseded it/);
     expect(result.reason).toContain(`${NATIVE_REQUIRED_JOB} did not succeed (cancelled`);
   });
 
   it("does not call a genuine failure superseded", () => {
-    expect(judgeCommit([ci({ conclusion: "failure" }), native()], jobs("success"), REPO).reason).toBe("CI did not succeed");
+    expect(judgeCommit([ci({ conclusion: "failure" }), native(), app()], jobs("success"), REPO).reason).toBe("CI did not succeed");
   });
 });
 
 describe("superseded dev pushes (#1798)", () => {
   it("passes on a newer commit carrying the released tree even though an older one was cancelled", () => {
-    const older = judgeCommit([ci({ conclusion: "cancelled" }), native({ conclusion: "cancelled" })], jobs("cancelled"), REPO);
-    const newer = judgeCommit([ci(), native()], jobs("success"), REPO);
+    const older = judgeCommit([ci({ conclusion: "cancelled" }), native({ conclusion: "cancelled" }), app()], jobs("cancelled"), REPO);
+    const newer = judgeCommit([ci(), native(), app()], jobs("success"), REPO);
     expect(combine([{ sha: "new", result: newer }, { sha: "old", result: older }]).verdict).toBe("pass");
     expect(combine([{ sha: "old", result: older }, { sha: "new", result: newer }]).verdict).toBe("pass");
   });

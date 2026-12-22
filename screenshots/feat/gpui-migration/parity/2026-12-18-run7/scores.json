@@ -1,0 +1,11389 @@
+[
+ {
+  "scene": "preview-tiles-image",
+  "ssim": 0.8199,
+  "changed_pct": 6.23,
+  "shift": [
+   -4,
+   0
+  ],
+  "raw_ssim": 0.8336,
+  "raw_changed_pct": 6.29,
+  "mean_delta": 7.47,
+  "regions": [
+   {
+    "x": 1092,
+    "y": 64,
+    "w": 128,
+    "h": 896,
+    "changed_px": 19082
+   },
+   {
+    "x": 1076,
+    "y": 976,
+    "w": 496,
+    "h": 16,
+    "changed_px": 2773
+   },
+   {
+    "x": 692,
+    "y": 16,
+    "w": 240,
+    "h": 32,
+    "changed_px": 1943
+   },
+   {
+    "x": 980,
+    "y": 224,
+    "w": 80,
+    "h": 64,
+    "changed_px": 1766
+   },
+   {
+    "x": 68,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1736
+   },
+   {
+    "x": 1108,
+    "y": 368,
+    "w": 80,
+    "h": 64,
+    "changed_px": 1677
+   },
+   {
+    "x": 1108,
+    "y": 656,
+    "w": 80,
+    "h": 80,
+    "changed_px": 1673
+   },
+   {
+    "x": 1236,
+    "y": 240,
+    "w": 32,
+    "h": 352,
+    "changed_px": 1672
+   }
+  ],
+  "title": "Tiles beside an image preview",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "short-folder-preview",
+  "ssim": 0.8931,
+  "changed_pct": 5.49,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.8931,
+  "raw_changed_pct": 5.49,
+  "mean_delta": 5.64,
+  "regions": [
+   {
+    "x": 752,
+    "y": 176,
+    "w": 128,
+    "h": 96,
+    "changed_px": 2975
+   },
+   {
+    "x": 752,
+    "y": 112,
+    "w": 128,
+    "h": 96,
+    "changed_px": 2908
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 704,
+    "y": 112,
+    "w": 16,
+    "h": 160,
+    "changed_px": 1139
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 432,
+    "y": 16,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1016
+   },
+   {
+    "x": 752,
+    "y": 448,
+    "w": 128,
+    "h": 32,
+    "changed_px": 965
+   },
+   {
+    "x": 752,
+    "y": 16,
+    "w": 144,
+    "h": 16,
+    "changed_px": 959
+   }
+  ],
+  "title": "Short window: a folder preview overflowing",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "islands-preview",
+  "ssim": 0.8946,
+  "changed_pct": 2.39,
+  "shift": [
+   -1,
+   -1
+  ],
+  "raw_ssim": 0.8975,
+  "raw_changed_pct": 2.5,
+  "mean_delta": 3.05,
+  "regions": [
+   {
+    "x": 1281,
+    "y": 977,
+    "w": 304,
+    "h": 16,
+    "changed_px": 1711
+   },
+   {
+    "x": 81,
+    "y": 417,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1396
+   },
+   {
+    "x": 81,
+    "y": 369,
+    "w": 160,
+    "h": 16,
+    "changed_px": 954
+   },
+   {
+    "x": 545,
+    "y": 33,
+    "w": 128,
+    "h": 16,
+    "changed_px": 908
+   },
+   {
+    "x": 321,
+    "y": 977,
+    "w": 144,
+    "h": 16,
+    "changed_px": 890
+   },
+   {
+    "x": 81,
+    "y": 113,
+    "w": 80,
+    "h": 32,
+    "changed_px": 692
+   },
+   {
+    "x": 17,
+    "y": 977,
+    "w": 128,
+    "h": 16,
+    "changed_px": 657
+   },
+   {
+    "x": 81,
+    "y": 465,
+    "w": 96,
+    "h": 16,
+    "changed_px": 616
+   }
+  ],
+  "title": "Floating Islands, preview island",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "islands-narrow-dark",
+  "ssim": 0.9042,
+  "changed_pct": 5.58,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9053,
+  "raw_changed_pct": 5.29,
+  "mean_delta": 5.24,
+  "regions": [
+   {
+    "x": 368,
+    "y": 657,
+    "w": 400,
+    "h": 16,
+    "changed_px": 1590
+   },
+   {
+    "x": 528,
+    "y": 449,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1303
+   },
+   {
+    "x": 464,
+    "y": 33,
+    "w": 112,
+    "h": 32,
+    "changed_px": 872
+   },
+   {
+    "x": 432,
+    "y": 225,
+    "w": 160,
+    "h": 16,
+    "changed_px": 868
+   },
+   {
+    "x": 592,
+    "y": 401,
+    "w": 192,
+    "h": 16,
+    "changed_px": 850
+   },
+   {
+    "x": 432,
+    "y": 545,
+    "w": 112,
+    "h": 16,
+    "changed_px": 603
+   },
+   {
+    "x": 432,
+    "y": 177,
+    "w": 96,
+    "h": 16,
+    "changed_px": 480
+   },
+   {
+    "x": 432,
+    "y": 449,
+    "w": 80,
+    "h": 16,
+    "changed_px": 470
+   }
+  ],
+  "title": "Floating Islands, narrow window, Dark",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "peek-tiles",
+  "ssim": 0.9067,
+  "changed_pct": 3.96,
+  "shift": [
+   3,
+   0
+  ],
+  "raw_ssim": 0.9143,
+  "raw_changed_pct": 4.01,
+  "mean_delta": 4.59,
+  "regions": [
+   {
+    "x": 1280,
+    "y": 976,
+    "w": 304,
+    "h": 16,
+    "changed_px": 1987
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1945
+   },
+   {
+    "x": 1360,
+    "y": 576,
+    "w": 64,
+    "h": 64,
+    "changed_px": 1775
+   },
+   {
+    "x": 1472,
+    "y": 80,
+    "w": 96,
+    "h": 64,
+    "changed_px": 1585
+   },
+   {
+    "x": 1104,
+    "y": 576,
+    "w": 80,
+    "h": 64,
+    "changed_px": 1494
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1422
+   },
+   {
+    "x": 976,
+    "y": 160,
+    "w": 96,
+    "h": 48,
+    "changed_px": 1416
+   },
+   {
+    "x": 1216,
+    "y": 160,
+    "w": 112,
+    "h": 48,
+    "changed_px": 1314
+   }
+  ],
+  "title": "Folder Peek, Tiles view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "narrow-list",
+  "ssim": 0.9135,
+  "changed_pct": 4.56,
+  "shift": [
+   -1,
+   -1
+  ],
+  "raw_ssim": 0.9067,
+  "raw_changed_pct": 4.89,
+  "mean_delta": 4.52,
+  "regions": [
+   {
+    "x": 353,
+    "y": 65,
+    "w": 528,
+    "h": 80,
+    "changed_px": 4242
+   },
+   {
+    "x": 577,
+    "y": 673,
+    "w": 304,
+    "h": 16,
+    "changed_px": 1938
+   },
+   {
+    "x": 65,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1696
+   },
+   {
+    "x": 65,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1205
+   },
+   {
+    "x": 17,
+    "y": 673,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1124
+   },
+   {
+    "x": 433,
+    "y": 17,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1093
+   },
+   {
+    "x": 65,
+    "y": 305,
+    "w": 128,
+    "h": 16,
+    "changed_px": 874
+   },
+   {
+    "x": 65,
+    "y": 97,
+    "w": 96,
+    "h": 32,
+    "changed_px": 820
+   }
+  ],
+  "title": "Narrow window (900x700), List view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-image",
+  "ssim": 0.9144,
+  "changed_pct": 1.62,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9144,
+  "raw_changed_pct": 1.62,
+  "mean_delta": 2.49,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 874
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 416,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 485
+   }
+  ],
+  "title": "Preview pane: image",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "context-menu-shift-f10",
+  "ssim": 0.9147,
+  "changed_pct": 5.96,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9147,
+  "raw_changed_pct": 5.96,
+  "mean_delta": 4.7,
+  "regions": [
+   {
+    "x": 336,
+    "y": 112,
+    "w": 1264,
+    "h": 48,
+    "changed_px": 50955
+   },
+   {
+    "x": 352,
+    "y": 384,
+    "w": 288,
+    "h": 160,
+    "changed_px": 7542
+   },
+   {
+    "x": 368,
+    "y": 656,
+    "w": 144,
+    "h": 112,
+    "changed_px": 3732
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 368,
+    "y": 608,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1196
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 368,
+    "y": 560,
+    "w": 112,
+    "h": 32,
+    "changed_px": 981
+   },
+   {
+    "x": 400,
+    "y": 688,
+    "w": 96,
+    "h": 32,
+    "changed_px": 913
+   }
+  ],
+  "title": "File context menu from the keyboard (Menu key)",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "ledger-tabs-3",
+  "ssim": 0.9155,
+  "changed_pct": 2.49,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.914,
+  "raw_changed_pct": 3.38,
+  "mean_delta": 2.43,
+  "regions": [
+   {
+    "x": 32,
+    "y": 369,
+    "w": 144,
+    "h": 80,
+    "changed_px": 2918
+   },
+   {
+    "x": 512,
+    "y": 65,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1150
+   },
+   {
+    "x": 560,
+    "y": 433,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1024
+   },
+   {
+    "x": 48,
+    "y": 113,
+    "w": 112,
+    "h": 16,
+    "changed_px": 744
+   },
+   {
+    "x": 368,
+    "y": 17,
+    "w": 144,
+    "h": 16,
+    "changed_px": 717
+   },
+   {
+    "x": 416,
+    "y": 977,
+    "w": 96,
+    "h": 16,
+    "changed_px": 599
+   },
+   {
+    "x": 192,
+    "y": 369,
+    "w": 64,
+    "h": 32,
+    "changed_px": 509
+   },
+   {
+    "x": 48,
+    "y": 225,
+    "w": 80,
+    "h": 16,
+    "changed_px": 467
+   }
+  ],
+  "title": "Hairline Ledger, three tabs",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "settings",
+  "ssim": 0.9158,
+  "changed_pct": 2.49,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9056,
+  "raw_changed_pct": 2.75,
+  "mean_delta": 3.79,
+  "regions": [
+   {
+    "x": 416,
+    "y": 881,
+    "w": 288,
+    "h": 48,
+    "changed_px": 2422
+   },
+   {
+    "x": 416,
+    "y": 577,
+    "w": 240,
+    "h": 48,
+    "changed_px": 2364
+   },
+   {
+    "x": 416,
+    "y": 353,
+    "w": 240,
+    "h": 32,
+    "changed_px": 2070
+   },
+   {
+    "x": 400,
+    "y": 401,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1449
+   },
+   {
+    "x": 400,
+    "y": 481,
+    "w": 96,
+    "h": 48,
+    "changed_px": 1173
+   },
+   {
+    "x": 1120,
+    "y": 353,
+    "w": 64,
+    "h": 32,
+    "changed_px": 1172
+   },
+   {
+    "x": 928,
+    "y": 497,
+    "w": 160,
+    "h": 32,
+    "changed_px": 906
+   },
+   {
+    "x": 416,
+    "y": 689,
+    "w": 80,
+    "h": 32,
+    "changed_px": 810
+   }
+  ],
+  "title": "Settings dialog",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "ledger-main",
+  "ssim": 0.9209,
+  "changed_pct": 2.02,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9286,
+  "raw_changed_pct": 2.61,
+  "mean_delta": 2.04,
+  "regions": [
+   {
+    "x": 32,
+    "y": 321,
+    "w": 224,
+    "h": 80,
+    "changed_px": 3498
+   },
+   {
+    "x": 480,
+    "y": 17,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1267
+   },
+   {
+    "x": 48,
+    "y": 97,
+    "w": 112,
+    "h": 16,
+    "changed_px": 724
+   },
+   {
+    "x": 416,
+    "y": 977,
+    "w": 96,
+    "h": 16,
+    "changed_px": 599
+   },
+   {
+    "x": 64,
+    "y": 65,
+    "w": 96,
+    "h": 16,
+    "changed_px": 526
+   },
+   {
+    "x": 64,
+    "y": 289,
+    "w": 80,
+    "h": 16,
+    "changed_px": 419
+   },
+   {
+    "x": 64,
+    "y": 177,
+    "w": 64,
+    "h": 16,
+    "changed_px": 385
+   },
+   {
+    "x": 416,
+    "y": 769,
+    "w": 64,
+    "h": 16,
+    "changed_px": 359
+   }
+  ],
+  "title": "Hairline Ledger, the user's theme",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "tabs-overflow-fade-start",
+  "ssim": 0.9212,
+  "changed_pct": 4.28,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9164,
+  "raw_changed_pct": 4.13,
+  "mean_delta": 4.03,
+  "regions": [
+   {
+    "x": 544,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 838
+   },
+   {
+    "x": 64,
+    "y": 161,
+    "w": 96,
+    "h": 16,
+    "changed_px": 771
+   },
+   {
+    "x": 432,
+    "y": 81,
+    "w": 128,
+    "h": 16,
+    "changed_px": 717
+   },
+   {
+    "x": 64,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 688
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 680
+   },
+   {
+    "x": 720,
+    "y": 673,
+    "w": 160,
+    "h": 16,
+    "changed_px": 623
+   },
+   {
+    "x": 416,
+    "y": 449,
+    "w": 112,
+    "h": 16,
+    "changed_px": 585
+   },
+   {
+    "x": 784,
+    "y": 129,
+    "w": 112,
+    "h": 16,
+    "changed_px": 525
+   }
+  ],
+  "title": "Overflowing tab strip scrolled to its newest tab",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "report-small-zoom125",
+  "ssim": 0.9213,
+  "changed_pct": 2.28,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9474,
+  "raw_changed_pct": 2.01,
+  "mean_delta": 2.35,
+  "regions": [
+   {
+    "x": 336,
+    "y": 225,
+    "w": 64,
+    "h": 16,
+    "changed_px": 324
+   },
+   {
+    "x": 128,
+    "y": 225,
+    "w": 48,
+    "h": 16,
+    "changed_px": 179
+   },
+   {
+    "x": 48,
+    "y": 129,
+    "w": 32,
+    "h": 16,
+    "changed_px": 138
+   },
+   {
+    "x": 80,
+    "y": 225,
+    "w": 32,
+    "h": 16,
+    "changed_px": 137
+   },
+   {
+    "x": 464,
+    "y": 273,
+    "w": 16,
+    "h": 16,
+    "changed_px": 84
+   },
+   {
+    "x": 416,
+    "y": 65,
+    "w": 16,
+    "h": 16,
+    "changed_px": 79
+   },
+   {
+    "x": 448,
+    "y": 17,
+    "w": 16,
+    "h": 16,
+    "changed_px": 76
+   },
+   {
+    "x": 48,
+    "y": 225,
+    "w": 16,
+    "h": 16,
+    "changed_px": 67
+   }
+  ],
+  "title": "Report Issue in a 480x360 window at 125%",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "images-tiles-narrow",
+  "ssim": 0.9222,
+  "changed_pct": 4.27,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9222,
+  "raw_changed_pct": 4.27,
+  "mean_delta": 4.55,
+  "regions": [
+   {
+    "x": 608,
+    "y": 16,
+    "w": 240,
+    "h": 32,
+    "changed_px": 2128
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 352,
+    "y": 160,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1402
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 432,
+    "y": 16,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1037
+   },
+   {
+    "x": 624,
+    "y": 160,
+    "w": 112,
+    "h": 32,
+    "changed_px": 945
+   },
+   {
+    "x": 208,
+    "y": 672,
+    "w": 128,
+    "h": 16,
+    "changed_px": 896
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   }
+  ],
+  "title": "Tiles over an images folder, narrow",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "tabs-crowded",
+  "ssim": 0.9225,
+  "changed_pct": 4.24,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9174,
+  "raw_changed_pct": 4.09,
+  "mean_delta": 4.0,
+  "regions": [
+   {
+    "x": 544,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 838
+   },
+   {
+    "x": 64,
+    "y": 161,
+    "w": 96,
+    "h": 16,
+    "changed_px": 771
+   },
+   {
+    "x": 432,
+    "y": 81,
+    "w": 128,
+    "h": 16,
+    "changed_px": 717
+   },
+   {
+    "x": 64,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 688
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 680
+   },
+   {
+    "x": 720,
+    "y": 673,
+    "w": 160,
+    "h": 16,
+    "changed_px": 623
+   },
+   {
+    "x": 416,
+    "y": 449,
+    "w": 112,
+    "h": 16,
+    "changed_px": 585
+   },
+   {
+    "x": 784,
+    "y": 129,
+    "w": 112,
+    "h": 16,
+    "changed_px": 525
+   }
+  ],
+  "title": "Tab strip crowded in a narrow window",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "compact-tabs-3",
+  "ssim": 0.9226,
+  "changed_pct": 2.81,
+  "shift": [
+   0,
+   1
+  ],
+  "raw_ssim": 0.9308,
+  "raw_changed_pct": 2.87,
+  "mean_delta": 3.34,
+  "regions": [
+   {
+    "x": 416,
+    "y": 128,
+    "w": 352,
+    "h": 48,
+    "changed_px": 3946
+   },
+   {
+    "x": 416,
+    "y": 384,
+    "w": 112,
+    "h": 128,
+    "changed_px": 2726
+   },
+   {
+    "x": 416,
+    "y": 320,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2414
+   },
+   {
+    "x": 416,
+    "y": 352,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2129
+   },
+   {
+    "x": 416,
+    "y": 288,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1591
+   },
+   {
+    "x": 1280,
+    "y": 976,
+    "w": 304,
+    "h": 16,
+    "changed_px": 1533
+   },
+   {
+    "x": 416,
+    "y": 192,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1136
+   },
+   {
+    "x": 512,
+    "y": 48,
+    "w": 112,
+    "h": 32,
+    "changed_px": 920
+   }
+  ],
+  "title": "Default layout, Compact density, three tabs",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "islands-narrow",
+  "ssim": 0.9236,
+  "changed_pct": 4.48,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9217,
+  "raw_changed_pct": 4.34,
+  "mean_delta": 3.78,
+  "regions": [
+   {
+    "x": 528,
+    "y": 449,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1302
+   },
+   {
+    "x": 592,
+    "y": 401,
+    "w": 192,
+    "h": 16,
+    "changed_px": 849
+   },
+   {
+    "x": 448,
+    "y": 33,
+    "w": 128,
+    "h": 16,
+    "changed_px": 792
+   },
+   {
+    "x": 432,
+    "y": 545,
+    "w": 112,
+    "h": 16,
+    "changed_px": 611
+   },
+   {
+    "x": 432,
+    "y": 177,
+    "w": 96,
+    "h": 16,
+    "changed_px": 485
+   },
+   {
+    "x": 432,
+    "y": 321,
+    "w": 96,
+    "h": 16,
+    "changed_px": 470
+   },
+   {
+    "x": 432,
+    "y": 449,
+    "w": 80,
+    "h": 16,
+    "changed_px": 470
+   },
+   {
+    "x": 432,
+    "y": 497,
+    "w": 80,
+    "h": 16,
+    "changed_px": 469
+   }
+  ],
+  "title": "Floating Islands, narrow window",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "git-graph-narrow",
+  "ssim": 0.9246,
+  "changed_pct": 4.4,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.912,
+  "raw_changed_pct": 4.58,
+  "mean_delta": 3.73,
+  "regions": [
+   {
+    "x": 512,
+    "y": 673,
+    "w": 352,
+    "h": 16,
+    "changed_px": 1786
+   },
+   {
+    "x": 400,
+    "y": 49,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1221
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 416,
+    "y": 177,
+    "w": 176,
+    "h": 16,
+    "changed_px": 814
+   },
+   {
+    "x": 400,
+    "y": 353,
+    "w": 160,
+    "h": 16,
+    "changed_px": 770
+   },
+   {
+    "x": 16,
+    "y": 673,
+    "w": 128,
+    "h": 16,
+    "changed_px": 604
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 582
+   }
+  ],
+  "title": "Git graph, narrow window",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "softcards-split",
+  "ssim": 0.9266,
+  "changed_pct": 3.72,
+  "shift": [
+   -1,
+   0
+  ],
+  "raw_ssim": 0.9255,
+  "raw_changed_pct": 4.16,
+  "mean_delta": 3.71,
+  "regions": [
+   {
+    "x": 1569,
+    "y": 64,
+    "w": 31,
+    "h": 896,
+    "changed_px": 6903
+   },
+   {
+    "x": 961,
+    "y": 208,
+    "w": 16,
+    "h": 688,
+    "changed_px": 2752
+   },
+   {
+    "x": 1281,
+    "y": 960,
+    "w": 304,
+    "h": 32,
+    "changed_px": 2640
+   },
+   {
+    "x": 81,
+    "y": 448,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1700
+   },
+   {
+    "x": 1201,
+    "y": 496,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1220
+   },
+   {
+    "x": 33,
+    "y": 160,
+    "w": 144,
+    "h": 16,
+    "changed_px": 925
+   },
+   {
+    "x": 1153,
+    "y": 80,
+    "w": 128,
+    "h": 16,
+    "changed_px": 887
+   },
+   {
+    "x": 1057,
+    "y": 272,
+    "w": 160,
+    "h": 16,
+    "changed_px": 878
+   }
+  ],
+  "title": "Soft Cards, split panes",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "short-sidebar-miller",
+  "ssim": 0.93,
+  "changed_pct": 3.72,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.93,
+  "raw_changed_pct": 3.72,
+  "mean_delta": 3.6,
+  "regions": [
+   {
+    "x": 688,
+    "y": 16,
+    "w": 240,
+    "h": 32,
+    "changed_px": 2065
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 208,
+    "y": 496,
+    "w": 128,
+    "h": 16,
+    "changed_px": 798
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 688,
+    "y": 304,
+    "w": 112,
+    "h": 16,
+    "changed_px": 609
+   }
+  ],
+  "title": "Short window: sidebar and Miller column overflowing",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "islands-split",
+  "ssim": 0.9306,
+  "changed_pct": 3.65,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9299,
+  "raw_changed_pct": 3.72,
+  "mean_delta": 4.29,
+  "regions": [
+   {
+    "x": 992,
+    "y": 945,
+    "w": 592,
+    "h": 48,
+    "changed_px": 4567
+   },
+   {
+    "x": 1584,
+    "y": 177,
+    "w": 16,
+    "h": 736,
+    "changed_px": 2950
+   },
+   {
+    "x": 96,
+    "y": 17,
+    "w": 208,
+    "h": 32,
+    "changed_px": 1359
+   },
+   {
+    "x": 432,
+    "y": 417,
+    "w": 160,
+    "h": 16,
+    "changed_px": 736
+   },
+   {
+    "x": 80,
+    "y": 177,
+    "w": 96,
+    "h": 16,
+    "changed_px": 634
+   },
+   {
+    "x": 432,
+    "y": 369,
+    "w": 128,
+    "h": 16,
+    "changed_px": 630
+   },
+   {
+    "x": 432,
+    "y": 593,
+    "w": 112,
+    "h": 16,
+    "changed_px": 562
+   },
+   {
+    "x": 432,
+    "y": 193,
+    "w": 112,
+    "h": 16,
+    "changed_px": 475
+   }
+  ],
+  "title": "Floating Islands, split panes",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "details-hscroll-end",
+  "ssim": 0.9312,
+  "changed_pct": 4.05,
+  "shift": [
+   1,
+   0
+  ],
+  "raw_ssim": 0.9196,
+  "raw_changed_pct": 3.98,
+  "mean_delta": 3.46,
+  "regions": [
+   {
+    "x": 608,
+    "y": 672,
+    "w": 272,
+    "h": 16,
+    "changed_px": 1698
+   },
+   {
+    "x": 384,
+    "y": 128,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1643
+   },
+   {
+    "x": 64,
+    "y": 368,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1156
+   },
+   {
+    "x": 384,
+    "y": 256,
+    "w": 112,
+    "h": 16,
+    "changed_px": 653
+   },
+   {
+    "x": 480,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 540
+   },
+   {
+    "x": 384,
+    "y": 464,
+    "w": 96,
+    "h": 16,
+    "changed_px": 502
+   },
+   {
+    "x": 736,
+    "y": 64,
+    "w": 112,
+    "h": 16,
+    "changed_px": 500
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 80,
+    "h": 16,
+    "changed_px": 495
+   }
+  ],
+  "title": "Details wider than a narrow pane, scrolled to the end (130%)",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "narrow-tiles",
+  "ssim": 0.9316,
+  "changed_pct": 4.14,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9316,
+  "raw_changed_pct": 4.14,
+  "mean_delta": 4.17,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 432,
+    "y": 16,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1016
+   },
+   {
+    "x": 640,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 924
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 496,
+    "y": 320,
+    "w": 96,
+    "h": 32,
+    "changed_px": 607
+   }
+  ],
+  "title": "Narrow window (900x700), Tiles view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "tabs-overflow-fade-end",
+  "ssim": 0.9325,
+  "changed_pct": 3.93,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.929,
+  "raw_changed_pct": 3.79,
+  "mean_delta": 3.39,
+  "regions": [
+   {
+    "x": 544,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 838
+   },
+   {
+    "x": 64,
+    "y": 161,
+    "w": 96,
+    "h": 16,
+    "changed_px": 771
+   },
+   {
+    "x": 432,
+    "y": 81,
+    "w": 128,
+    "h": 16,
+    "changed_px": 717
+   },
+   {
+    "x": 64,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 688
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 680
+   },
+   {
+    "x": 720,
+    "y": 673,
+    "w": 160,
+    "h": 16,
+    "changed_px": 623
+   },
+   {
+    "x": 416,
+    "y": 449,
+    "w": 112,
+    "h": 16,
+    "changed_px": 585
+   },
+   {
+    "x": 784,
+    "y": 129,
+    "w": 112,
+    "h": 16,
+    "changed_px": 525
+   }
+  ],
+  "title": "Overflowing tab strip back at its first tab",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "split-pane-hover",
+  "ssim": 0.9345,
+  "changed_pct": 3.89,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9378,
+  "raw_changed_pct": 3.74,
+  "mean_delta": 4.01,
+  "regions": [
+   {
+    "x": 944,
+    "y": 161,
+    "w": 16,
+    "h": 752,
+    "changed_px": 4578
+   },
+   {
+    "x": 1280,
+    "y": 977,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1416
+   },
+   {
+    "x": 1040,
+    "y": 449,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1399
+   },
+   {
+    "x": 64,
+    "y": 161,
+    "w": 96,
+    "h": 16,
+    "changed_px": 771
+   },
+   {
+    "x": 544,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 769
+   },
+   {
+    "x": 992,
+    "y": 929,
+    "w": 128,
+    "h": 32,
+    "changed_px": 740
+   },
+   {
+    "x": 64,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 688
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 680
+   }
+  ],
+  "title": "Split panes: the pointer over the inactive pane",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "compact-main",
+  "ssim": 0.9372,
+  "changed_pct": 2.51,
+  "shift": [
+   0,
+   1
+  ],
+  "raw_ssim": 0.9412,
+  "raw_changed_pct": 2.56,
+  "mean_delta": 3.04,
+  "regions": [
+   {
+    "x": 400,
+    "y": 80,
+    "w": 400,
+    "h": 112,
+    "changed_px": 6590
+   },
+   {
+    "x": 416,
+    "y": 272,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2433
+   },
+   {
+    "x": 416,
+    "y": 304,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2410
+   },
+   {
+    "x": 416,
+    "y": 240,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1483
+   },
+   {
+    "x": 416,
+    "y": 528,
+    "w": 96,
+    "h": 64,
+    "changed_px": 1346
+   },
+   {
+    "x": 368,
+    "y": 368,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1129
+   },
+   {
+    "x": 64,
+    "y": 272,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1061
+   },
+   {
+    "x": 512,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 920
+   }
+  ],
+  "title": "Default layout, Compact density",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "softcards-compact-tabs-3",
+  "ssim": 0.9373,
+  "changed_pct": 2.81,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9373,
+  "raw_changed_pct": 2.81,
+  "mean_delta": 3.18,
+  "regions": [
+   {
+    "x": 432,
+    "y": 208,
+    "w": 352,
+    "h": 160,
+    "changed_px": 8739
+   },
+   {
+    "x": 384,
+    "y": 144,
+    "w": 400,
+    "h": 48,
+    "changed_px": 4623
+   },
+   {
+    "x": 432,
+    "y": 640,
+    "w": 96,
+    "h": 80,
+    "changed_px": 1699
+   },
+   {
+    "x": 384,
+    "y": 608,
+    "w": 32,
+    "h": 96,
+    "changed_px": 832
+   },
+   {
+    "x": 432,
+    "y": 416,
+    "w": 112,
+    "h": 16,
+    "changed_px": 820
+   },
+   {
+    "x": 432,
+    "y": 576,
+    "w": 96,
+    "h": 16,
+    "changed_px": 767
+   },
+   {
+    "x": 528,
+    "y": 64,
+    "w": 112,
+    "h": 16,
+    "changed_px": 765
+   },
+   {
+    "x": 80,
+    "y": 288,
+    "w": 144,
+    "h": 16,
+    "changed_px": 753
+   }
+  ],
+  "title": "Soft Cards, Compact density, three tabs",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "islands-tabs-3",
+  "ssim": 0.9375,
+  "changed_pct": 2.61,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9353,
+  "raw_changed_pct": 2.55,
+  "mean_delta": 2.65,
+  "regions": [
+   {
+    "x": 432,
+    "y": 193,
+    "w": 352,
+    "h": 16,
+    "changed_px": 1722
+   },
+   {
+    "x": 432,
+    "y": 417,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1107
+   },
+   {
+    "x": 432,
+    "y": 465,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1063
+   },
+   {
+    "x": 96,
+    "y": 17,
+    "w": 112,
+    "h": 32,
+    "changed_px": 730
+   },
+   {
+    "x": 720,
+    "y": 17,
+    "w": 112,
+    "h": 32,
+    "changed_px": 719
+   },
+   {
+    "x": 432,
+    "y": 593,
+    "w": 112,
+    "h": 16,
+    "changed_px": 655
+   },
+   {
+    "x": 80,
+    "y": 177,
+    "w": 96,
+    "h": 16,
+    "changed_px": 634
+   },
+   {
+    "x": 432,
+    "y": 369,
+    "w": 96,
+    "h": 16,
+    "changed_px": 561
+   }
+  ],
+  "title": "Floating Islands, three tabs",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "crop-editor-narrow",
+  "ssim": 0.9376,
+  "changed_pct": 1.74,
+  "shift": [
+   -1,
+   0
+  ],
+  "raw_ssim": 0.9272,
+  "raw_changed_pct": 2.43,
+  "mean_delta": 2.77,
+  "regions": [
+   {
+    "x": 577,
+    "y": 560,
+    "w": 160,
+    "h": 16,
+    "changed_px": 757
+   },
+   {
+    "x": 353,
+    "y": 528,
+    "w": 48,
+    "h": 16,
+    "changed_px": 331
+   },
+   {
+    "x": 97,
+    "y": 640,
+    "w": 48,
+    "h": 16,
+    "changed_px": 251
+   },
+   {
+    "x": 273,
+    "y": 560,
+    "w": 32,
+    "h": 32,
+    "changed_px": 247
+   },
+   {
+    "x": 369,
+    "y": 560,
+    "w": 32,
+    "h": 32,
+    "changed_px": 244
+   },
+   {
+    "x": 257,
+    "y": 528,
+    "w": 32,
+    "h": 16,
+    "changed_px": 243
+   },
+   {
+    "x": 49,
+    "y": 640,
+    "w": 32,
+    "h": 16,
+    "changed_px": 156
+   },
+   {
+    "x": 145,
+    "y": 528,
+    "w": 32,
+    "h": 16,
+    "changed_px": 122
+   }
+  ],
+  "title": "Image editor, narrow window",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "narrow-details",
+  "ssim": 0.9377,
+  "changed_pct": 3.71,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9377,
+  "raw_changed_pct": 3.71,
+  "mean_delta": 3.86,
+  "regions": [
+   {
+    "x": 880,
+    "y": 112,
+    "w": 16,
+    "h": 352,
+    "changed_px": 2116
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 432,
+    "y": 16,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1016
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 882
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   }
+  ],
+  "title": "Narrow window (900x700), Details view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-csv",
+  "ssim": 0.9386,
+  "changed_pct": 2.67,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9386,
+  "raw_changed_pct": 2.67,
+  "mean_delta": 2.77,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 882
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 416,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 485
+   }
+  ],
+  "title": "Preview pane: CSV",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "report-field-focused",
+  "ssim": 0.9387,
+  "changed_pct": 2.41,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9328,
+  "raw_changed_pct": 2.56,
+  "mean_delta": 2.53,
+  "regions": [
+   {
+    "x": 496,
+    "y": 817,
+    "w": 592,
+    "h": 48,
+    "changed_px": 8206
+   },
+   {
+    "x": 496,
+    "y": 609,
+    "w": 496,
+    "h": 16,
+    "changed_px": 3609
+   },
+   {
+    "x": 496,
+    "y": 737,
+    "w": 160,
+    "h": 48,
+    "changed_px": 1940
+   },
+   {
+    "x": 496,
+    "y": 305,
+    "w": 192,
+    "h": 16,
+    "changed_px": 1346
+   },
+   {
+    "x": 896,
+    "y": 721,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1021
+   },
+   {
+    "x": 896,
+    "y": 769,
+    "w": 112,
+    "h": 32,
+    "changed_px": 942
+   },
+   {
+    "x": 496,
+    "y": 913,
+    "w": 160,
+    "h": 16,
+    "changed_px": 862
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 726
+   }
+  ],
+  "title": "Report Issue: the focused title field",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "islands-light",
+  "ssim": 0.94,
+  "changed_pct": 3.01,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9374,
+  "raw_changed_pct": 3.01,
+  "mean_delta": 3.12,
+  "regions": [
+   {
+    "x": 528,
+    "y": 449,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1313
+   },
+   {
+    "x": 592,
+    "y": 401,
+    "w": 192,
+    "h": 16,
+    "changed_px": 883
+   },
+   {
+    "x": 432,
+    "y": 945,
+    "w": 128,
+    "h": 16,
+    "changed_px": 687
+   },
+   {
+    "x": 432,
+    "y": 545,
+    "w": 112,
+    "h": 16,
+    "changed_px": 614
+   },
+   {
+    "x": 432,
+    "y": 769,
+    "w": 96,
+    "h": 16,
+    "changed_px": 507
+   },
+   {
+    "x": 448,
+    "y": 353,
+    "w": 80,
+    "h": 32,
+    "changed_px": 498
+   },
+   {
+    "x": 432,
+    "y": 177,
+    "w": 96,
+    "h": 16,
+    "changed_px": 496
+   },
+   {
+    "x": 816,
+    "y": 81,
+    "w": 96,
+    "h": 16,
+    "changed_px": 482
+   }
+  ],
+  "title": "Floating Islands, Light, premium on",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "split-panes",
+  "ssim": 0.9402,
+  "changed_pct": 3.36,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9401,
+  "raw_changed_pct": 3.39,
+  "mean_delta": 3.49,
+  "regions": [
+   {
+    "x": 1280,
+    "y": 977,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1416
+   },
+   {
+    "x": 1040,
+    "y": 449,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1399
+   },
+   {
+    "x": 64,
+    "y": 161,
+    "w": 96,
+    "h": 16,
+    "changed_px": 771
+   },
+   {
+    "x": 992,
+    "y": 929,
+    "w": 128,
+    "h": 32,
+    "changed_px": 740
+   },
+   {
+    "x": 64,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 688
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 680
+   },
+   {
+    "x": 192,
+    "y": 17,
+    "w": 80,
+    "h": 32,
+    "changed_px": 658
+   },
+   {
+    "x": 1424,
+    "y": 129,
+    "w": 112,
+    "h": 16,
+    "changed_px": 557
+   }
+  ],
+  "title": "Split panes: per-pane bars, split tab title, active pane",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "softcards-tabs-3",
+  "ssim": 0.9414,
+  "changed_pct": 2.43,
+  "shift": [
+   -1,
+   0
+  ],
+  "raw_ssim": 0.9381,
+  "raw_changed_pct": 2.75,
+  "mean_delta": 2.59,
+  "regions": [
+   {
+    "x": 81,
+    "y": 448,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1700
+   },
+   {
+    "x": 33,
+    "y": 160,
+    "w": 144,
+    "h": 16,
+    "changed_px": 925
+   },
+   {
+    "x": 433,
+    "y": 272,
+    "w": 160,
+    "h": 16,
+    "changed_px": 873
+   },
+   {
+    "x": 529,
+    "y": 80,
+    "w": 144,
+    "h": 16,
+    "changed_px": 869
+   },
+   {
+    "x": 81,
+    "y": 352,
+    "w": 112,
+    "h": 32,
+    "changed_px": 851
+   },
+   {
+    "x": 81,
+    "y": 416,
+    "w": 160,
+    "h": 16,
+    "changed_px": 751
+   },
+   {
+    "x": 33,
+    "y": 976,
+    "w": 176,
+    "h": 16,
+    "changed_px": 713
+   },
+   {
+    "x": 65,
+    "y": 112,
+    "w": 112,
+    "h": 16,
+    "changed_px": 709
+   }
+  ],
+  "title": "Soft Cards, three tabs",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-code",
+  "ssim": 0.9415,
+  "changed_pct": 3.16,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9415,
+  "raw_changed_pct": 3.16,
+  "mean_delta": 3.37,
+  "regions": [
+   {
+    "x": 1232,
+    "y": 624,
+    "w": 240,
+    "h": 64,
+    "changed_px": 3211
+   },
+   {
+    "x": 1232,
+    "y": 544,
+    "w": 112,
+    "h": 64,
+    "changed_px": 1567
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 1312,
+    "y": 704,
+    "w": 192,
+    "h": 16,
+    "changed_px": 1246
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 1408,
+    "y": 512,
+    "w": 160,
+    "h": 16,
+    "changed_px": 947
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 882
+   },
+   {
+    "x": 1328,
+    "y": 320,
+    "w": 176,
+    "h": 16,
+    "changed_px": 839
+   }
+  ],
+  "title": "Preview pane: code",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "focus-ring-pane-switch",
+  "ssim": 0.9415,
+  "changed_pct": 3.33,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9421,
+  "raw_changed_pct": 3.34,
+  "mean_delta": 3.13,
+  "regions": [
+   {
+    "x": 1280,
+    "y": 977,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1416
+   },
+   {
+    "x": 80,
+    "y": 17,
+    "w": 192,
+    "h": 32,
+    "changed_px": 1398
+   },
+   {
+    "x": 544,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 838
+   },
+   {
+    "x": 64,
+    "y": 161,
+    "w": 96,
+    "h": 16,
+    "changed_px": 771
+   },
+   {
+    "x": 1136,
+    "y": 449,
+    "w": 160,
+    "h": 16,
+    "changed_px": 743
+   },
+   {
+    "x": 64,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 688
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 680
+   },
+   {
+    "x": 368,
+    "y": 929,
+    "w": 112,
+    "h": 32,
+    "changed_px": 630
+   }
+  ],
+  "title": "Focus ring after a keyboard pane switch",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-markdown",
+  "ssim": 0.9427,
+  "changed_pct": 3.02,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9427,
+  "raw_changed_pct": 3.02,
+  "mean_delta": 2.82,
+  "regions": [
+   {
+    "x": 1248,
+    "y": 688,
+    "w": 288,
+    "h": 96,
+    "changed_px": 4867
+   },
+   {
+    "x": 1296,
+    "y": 592,
+    "w": 192,
+    "h": 48,
+    "changed_px": 2038
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 1264,
+    "y": 480,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1421
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 1312,
+    "y": 384,
+    "w": 192,
+    "h": 16,
+    "changed_px": 1062
+   },
+   {
+    "x": 1312,
+    "y": 352,
+    "w": 160,
+    "h": 16,
+    "changed_px": 947
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 882
+   }
+  ],
+  "title": "Preview pane: Markdown",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-right-minimum-zoom150",
+  "ssim": 0.9448,
+  "changed_pct": 2.92,
+  "shift": [
+   1,
+   0
+  ],
+  "raw_ssim": 0.9543,
+  "raw_changed_pct": 2.72,
+  "mean_delta": 2.53,
+  "regions": [
+   {
+    "x": 1440,
+    "y": 576,
+    "w": 112,
+    "h": 96,
+    "changed_px": 2419
+   },
+   {
+    "x": 1248,
+    "y": 976,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1953
+   },
+   {
+    "x": 64,
+    "y": 432,
+    "w": 192,
+    "h": 16,
+    "changed_px": 1258
+   },
+   {
+    "x": 1376,
+    "y": 336,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1233
+   },
+   {
+    "x": 1376,
+    "y": 288,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1095
+   },
+   {
+    "x": 1456,
+    "y": 512,
+    "w": 96,
+    "h": 48,
+    "changed_px": 1000
+   },
+   {
+    "x": 1392,
+    "y": 400,
+    "w": 144,
+    "h": 16,
+    "changed_px": 996
+   },
+   {
+    "x": 1392,
+    "y": 480,
+    "w": 112,
+    "h": 16,
+    "changed_px": 724
+   }
+  ],
+  "title": "Preview docked right at its minimum, 150%",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "crop-editor",
+  "ssim": 0.9448,
+  "changed_pct": 1.46,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9411,
+  "raw_changed_pct": 1.45,
+  "mean_delta": 2.8,
+  "regions": [
+   {
+    "x": 1184,
+    "y": 753,
+    "w": 192,
+    "h": 16,
+    "changed_px": 1247
+   },
+   {
+    "x": 1168,
+    "y": 881,
+    "w": 128,
+    "h": 16,
+    "changed_px": 799
+   },
+   {
+    "x": 256,
+    "y": 881,
+    "w": 96,
+    "h": 16,
+    "changed_px": 594
+   },
+   {
+    "x": 160,
+    "y": 881,
+    "w": 80,
+    "h": 16,
+    "changed_px": 536
+   },
+   {
+    "x": 160,
+    "y": 833,
+    "w": 96,
+    "h": 16,
+    "changed_px": 472
+   },
+   {
+    "x": 528,
+    "y": 17,
+    "w": 96,
+    "h": 16,
+    "changed_px": 376
+   },
+   {
+    "x": 464,
+    "y": 721,
+    "w": 48,
+    "h": 32,
+    "changed_px": 370
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 64,
+    "h": 16,
+    "changed_px": 354
+   }
+  ],
+  "title": "Image editor (Crop Image\u2026)",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-bottom-zoom150",
+  "ssim": 0.9454,
+  "changed_pct": 2.43,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9454,
+  "raw_changed_pct": 2.43,
+  "mean_delta": 1.93,
+  "regions": [
+   {
+    "x": 416,
+    "y": 640,
+    "w": 704,
+    "h": 16,
+    "changed_px": 3810
+   },
+   {
+    "x": 416,
+    "y": 512,
+    "w": 208,
+    "h": 32,
+    "changed_px": 1697
+   },
+   {
+    "x": 448,
+    "y": 560,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1677
+   },
+   {
+    "x": 384,
+    "y": 832,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1156
+   },
+   {
+    "x": 448,
+    "y": 736,
+    "w": 144,
+    "h": 16,
+    "changed_px": 819
+   },
+   {
+    "x": 64,
+    "y": 112,
+    "w": 112,
+    "h": 16,
+    "changed_px": 743
+   },
+   {
+    "x": 528,
+    "y": 768,
+    "w": 128,
+    "h": 16,
+    "changed_px": 726
+   },
+   {
+    "x": 432,
+    "y": 144,
+    "w": 96,
+    "h": 16,
+    "changed_px": 440
+   }
+  ],
+  "title": "Preview docked bottom, 600px at 150% (#699)",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "softcards-main",
+  "ssim": 0.9457,
+  "changed_pct": 1.84,
+  "shift": [
+   -1,
+   -1
+  ],
+  "raw_ssim": 0.9359,
+  "raw_changed_pct": 2.55,
+  "mean_delta": 1.83,
+  "regions": [
+   {
+    "x": 1281,
+    "y": 977,
+    "w": 304,
+    "h": 16,
+    "changed_px": 1827
+   },
+   {
+    "x": 81,
+    "y": 401,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1556
+   },
+   {
+    "x": 33,
+    "y": 977,
+    "w": 192,
+    "h": 16,
+    "changed_px": 937
+   },
+   {
+    "x": 33,
+    "y": 113,
+    "w": 144,
+    "h": 16,
+    "changed_px": 929
+   },
+   {
+    "x": 529,
+    "y": 33,
+    "w": 144,
+    "h": 16,
+    "changed_px": 869
+   },
+   {
+    "x": 49,
+    "y": 65,
+    "w": 128,
+    "h": 16,
+    "changed_px": 767
+   },
+   {
+    "x": 33,
+    "y": 161,
+    "w": 112,
+    "h": 16,
+    "changed_px": 581
+   },
+   {
+    "x": 81,
+    "y": 465,
+    "w": 96,
+    "h": 16,
+    "changed_px": 474
+   }
+  ],
+  "title": "Soft Cards, the user's theme",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "rename-tiles-typed-zoomed",
+  "ssim": 0.9477,
+  "changed_pct": 3.81,
+  "shift": [
+   0,
+   1
+  ],
+  "raw_ssim": 0.9533,
+  "raw_changed_pct": 3.97,
+  "mean_delta": 2.66,
+  "regions": [
+   {
+    "x": 368,
+    "y": 64,
+    "w": 208,
+    "h": 320,
+    "changed_px": 32229
+   },
+   {
+    "x": 1264,
+    "y": 976,
+    "w": 304,
+    "h": 16,
+    "changed_px": 1488
+   },
+   {
+    "x": 752,
+    "y": 320,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1432
+   },
+   {
+    "x": 1056,
+    "y": 160,
+    "w": 112,
+    "h": 48,
+    "changed_px": 1299
+   },
+   {
+    "x": 1200,
+    "y": 176,
+    "w": 96,
+    "h": 48,
+    "changed_px": 1138
+   },
+   {
+    "x": 1344,
+    "y": 176,
+    "w": 80,
+    "h": 48,
+    "changed_px": 969
+   },
+   {
+    "x": 352,
+    "y": 976,
+    "w": 160,
+    "h": 16,
+    "changed_px": 867
+   },
+   {
+    "x": 64,
+    "y": 112,
+    "w": 112,
+    "h": 16,
+    "changed_px": 814
+   }
+  ],
+  "title": "Tiles rename mid-edit at 150%",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "settings-terminal-shortcuts",
+  "ssim": 0.9478,
+  "changed_pct": 2.16,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9299,
+  "raw_changed_pct": 2.68,
+  "mean_delta": 1.88,
+  "regions": [
+   {
+    "x": 416,
+    "y": 705,
+    "w": 560,
+    "h": 16,
+    "changed_px": 2748
+   },
+   {
+    "x": 416,
+    "y": 529,
+    "w": 352,
+    "h": 16,
+    "changed_px": 1676
+   },
+   {
+    "x": 784,
+    "y": 529,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1597
+   },
+   {
+    "x": 432,
+    "y": 785,
+    "w": 144,
+    "h": 48,
+    "changed_px": 1523
+   },
+   {
+    "x": 496,
+    "y": 673,
+    "w": 144,
+    "h": 16,
+    "changed_px": 825
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 726
+   },
+   {
+    "x": 992,
+    "y": 705,
+    "w": 112,
+    "h": 16,
+    "changed_px": 541
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 536
+   }
+  ],
+  "title": "Settings: terminal line-editing shortcuts",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "islands-dark-flat",
+  "ssim": 0.9483,
+  "changed_pct": 2.22,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9575,
+  "raw_changed_pct": 2.39,
+  "mean_delta": 2.63,
+  "regions": [
+   {
+    "x": 528,
+    "y": 449,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1303
+   },
+   {
+    "x": 432,
+    "y": 225,
+    "w": 160,
+    "h": 16,
+    "changed_px": 868
+   },
+   {
+    "x": 592,
+    "y": 401,
+    "w": 192,
+    "h": 16,
+    "changed_px": 850
+   },
+   {
+    "x": 432,
+    "y": 945,
+    "w": 128,
+    "h": 16,
+    "changed_px": 656
+   },
+   {
+    "x": 432,
+    "y": 545,
+    "w": 112,
+    "h": 16,
+    "changed_px": 603
+   },
+   {
+    "x": 432,
+    "y": 769,
+    "w": 96,
+    "h": 16,
+    "changed_px": 491
+   },
+   {
+    "x": 816,
+    "y": 81,
+    "w": 96,
+    "h": 16,
+    "changed_px": 480
+   },
+   {
+    "x": 432,
+    "y": 177,
+    "w": 96,
+    "h": 16,
+    "changed_px": 480
+   }
+  ],
+  "title": "Floating Islands, Dark, premium off",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "git-graph-detail",
+  "ssim": 0.9492,
+  "changed_pct": 2.29,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9458,
+  "raw_changed_pct": 2.42,
+  "mean_delta": 1.98,
+  "regions": [
+   {
+    "x": 1136,
+    "y": 977,
+    "w": 432,
+    "h": 16,
+    "changed_px": 2138
+   },
+   {
+    "x": 400,
+    "y": 49,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1221
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 1104,
+    "y": 209,
+    "w": 16,
+    "h": 224,
+    "changed_px": 1161
+   },
+   {
+    "x": 400,
+    "y": 289,
+    "w": 144,
+    "h": 16,
+    "changed_px": 856
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 400,
+    "y": 321,
+    "w": 144,
+    "h": 16,
+    "changed_px": 728
+   },
+   {
+    "x": 400,
+    "y": 401,
+    "w": 128,
+    "h": 16,
+    "changed_px": 723
+   }
+  ],
+  "title": "Git graph: inline commit detail",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "islands-dark",
+  "ssim": 0.9494,
+  "changed_pct": 2.59,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9575,
+  "raw_changed_pct": 2.48,
+  "mean_delta": 2.68,
+  "regions": [
+   {
+    "x": 528,
+    "y": 449,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1303
+   },
+   {
+    "x": 432,
+    "y": 225,
+    "w": 160,
+    "h": 16,
+    "changed_px": 868
+   },
+   {
+    "x": 592,
+    "y": 401,
+    "w": 192,
+    "h": 16,
+    "changed_px": 850
+   },
+   {
+    "x": 432,
+    "y": 945,
+    "w": 128,
+    "h": 16,
+    "changed_px": 656
+   },
+   {
+    "x": 432,
+    "y": 545,
+    "w": 112,
+    "h": 16,
+    "changed_px": 603
+   },
+   {
+    "x": 432,
+    "y": 769,
+    "w": 96,
+    "h": 16,
+    "changed_px": 491
+   },
+   {
+    "x": 816,
+    "y": 81,
+    "w": 96,
+    "h": 16,
+    "changed_px": 480
+   },
+   {
+    "x": 432,
+    "y": 177,
+    "w": 96,
+    "h": 16,
+    "changed_px": 480
+   }
+  ],
+  "title": "Floating Islands, Dark, premium on",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "peek-tiles-stacked",
+  "ssim": 0.95,
+  "changed_pct": 2.6,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9362,
+  "raw_changed_pct": 2.86,
+  "mean_delta": 2.76,
+  "regions": [
+   {
+    "x": 608,
+    "y": 273,
+    "w": 96,
+    "h": 96,
+    "changed_px": 1794
+   },
+   {
+    "x": 368,
+    "y": 273,
+    "w": 80,
+    "h": 96,
+    "changed_px": 1440
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 1104,
+    "y": 321,
+    "w": 80,
+    "h": 48,
+    "changed_px": 1132
+   },
+   {
+    "x": 976,
+    "y": 321,
+    "w": 96,
+    "h": 32,
+    "changed_px": 1000
+   },
+   {
+    "x": 720,
+    "y": 865,
+    "w": 112,
+    "h": 32,
+    "changed_px": 918
+   },
+   {
+    "x": 496,
+    "y": 673,
+    "w": 48,
+    "h": 80,
+    "changed_px": 899
+   },
+   {
+    "x": 592,
+    "y": 881,
+    "w": 96,
+    "h": 32,
+    "changed_px": 871
+   }
+  ],
+  "title": "Folder Peek, Tiles, a stacked panel's ribbon",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-html",
+  "ssim": 0.95,
+  "changed_pct": 2.56,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.95,
+  "raw_changed_pct": 2.56,
+  "mean_delta": 2.66,
+  "regions": [
+   {
+    "x": 1232,
+    "y": 80,
+    "w": 352,
+    "h": 112,
+    "changed_px": 13657
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 882
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   }
+  ],
+  "title": "Preview pane: HTML at Fit",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "islands-light-flat",
+  "ssim": 0.95,
+  "changed_pct": 2.44,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9494,
+  "raw_changed_pct": 2.61,
+  "mean_delta": 2.36,
+  "regions": [
+   {
+    "x": 528,
+    "y": 449,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1313
+   },
+   {
+    "x": 592,
+    "y": 401,
+    "w": 192,
+    "h": 16,
+    "changed_px": 883
+   },
+   {
+    "x": 432,
+    "y": 945,
+    "w": 128,
+    "h": 16,
+    "changed_px": 687
+   },
+   {
+    "x": 432,
+    "y": 545,
+    "w": 112,
+    "h": 16,
+    "changed_px": 614
+   },
+   {
+    "x": 432,
+    "y": 769,
+    "w": 96,
+    "h": 16,
+    "changed_px": 507
+   },
+   {
+    "x": 544,
+    "y": 33,
+    "w": 112,
+    "h": 16,
+    "changed_px": 504
+   },
+   {
+    "x": 448,
+    "y": 353,
+    "w": 80,
+    "h": 32,
+    "changed_px": 498
+   },
+   {
+    "x": 432,
+    "y": 177,
+    "w": 96,
+    "h": 16,
+    "changed_px": 496
+   }
+  ],
+  "title": "Floating Islands, Light, premium off",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-right-minimum",
+  "ssim": 0.9508,
+  "changed_pct": 2.55,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9508,
+  "raw_changed_pct": 2.55,
+  "mean_delta": 2.43,
+  "regions": [
+   {
+    "x": 1456,
+    "y": 896,
+    "w": 112,
+    "h": 64,
+    "changed_px": 1570
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 1440,
+    "y": 576,
+    "w": 128,
+    "h": 48,
+    "changed_px": 1374
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 882
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   }
+  ],
+  "title": "Preview docked right at its minimum (160px)",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-pdf-minimal",
+  "ssim": 0.9508,
+  "changed_pct": 2.32,
+  "shift": [
+   1,
+   0
+  ],
+  "raw_ssim": 0.9504,
+  "raw_changed_pct": 2.18,
+  "mean_delta": 2.33,
+  "regions": [
+   {
+    "x": 384,
+    "y": 368,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1965
+   },
+   {
+    "x": 1296,
+    "y": 976,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1847
+   },
+   {
+    "x": 384,
+    "y": 112,
+    "w": 336,
+    "h": 16,
+    "changed_px": 1832
+   },
+   {
+    "x": 64,
+    "y": 368,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1156
+   },
+   {
+    "x": 384,
+    "y": 320,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1126
+   },
+   {
+    "x": 384,
+    "y": 864,
+    "w": 112,
+    "h": 16,
+    "changed_px": 653
+   },
+   {
+    "x": 384,
+    "y": 496,
+    "w": 112,
+    "h": 16,
+    "changed_px": 618
+   },
+   {
+    "x": 384,
+    "y": 288,
+    "w": 128,
+    "h": 16,
+    "changed_px": 603
+   }
+  ],
+  "title": "Preview pane: PDF at the 160px minimum (minimal toolbar)",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "drag-ghost-multi",
+  "ssim": 0.9517,
+  "changed_pct": 2.85,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9517,
+  "raw_changed_pct": 2.85,
+  "mean_delta": 2.95,
+  "regions": [
+   {
+    "x": 480,
+    "y": 256,
+    "w": 208,
+    "h": 144,
+    "changed_px": 9818
+   },
+   {
+    "x": 688,
+    "y": 16,
+    "w": 240,
+    "h": 32,
+    "changed_px": 2065
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 192,
+    "y": 976,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1003
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 352,
+    "y": 336,
+    "w": 112,
+    "h": 32,
+    "changed_px": 739
+   }
+  ],
+  "title": "Drag ghost: every image tile",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-bottom",
+  "ssim": 0.952,
+  "changed_pct": 2.19,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.952,
+  "raw_changed_pct": 2.19,
+  "mean_delta": 2.3,
+  "regions": [
+   {
+    "x": 352,
+    "y": 784,
+    "w": 160,
+    "h": 80,
+    "changed_px": 3026
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 384,
+    "y": 496,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1359
+   },
+   {
+    "x": 416,
+    "y": 528,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1300
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   }
+  ],
+  "title": "Preview docked bottom: Markdown",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "picker-tile-size-zoomed",
+  "ssim": 0.9523,
+  "changed_pct": 1.45,
+  "shift": [
+   2,
+   1
+  ],
+  "raw_ssim": 0.9584,
+  "raw_changed_pct": 1.87,
+  "mean_delta": 2.32,
+  "regions": [
+   {
+    "x": 1312,
+    "y": 976,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1381
+   },
+   {
+    "x": 48,
+    "y": 352,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1161
+   },
+   {
+    "x": 544,
+    "y": 208,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1062
+   },
+   {
+    "x": 464,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 850
+   },
+   {
+    "x": 544,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 783
+   },
+   {
+    "x": 16,
+    "y": 400,
+    "w": 128,
+    "h": 16,
+    "changed_px": 688
+   },
+   {
+    "x": 544,
+    "y": 336,
+    "w": 64,
+    "h": 32,
+    "changed_px": 687
+   },
+   {
+    "x": 32,
+    "y": 272,
+    "w": 128,
+    "h": 16,
+    "changed_px": 662
+   }
+  ],
+  "title": "Tile View: Set Size option picker at 125%",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "islands-context-menu",
+  "ssim": 0.9529,
+  "changed_pct": 1.91,
+  "shift": [
+   -1,
+   0
+  ],
+  "raw_ssim": 0.9539,
+  "raw_changed_pct": 2.05,
+  "mean_delta": 2.04,
+  "regions": [
+   {
+    "x": 81,
+    "y": 416,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1543
+   },
+   {
+    "x": 33,
+    "y": 368,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1256
+   },
+   {
+    "x": 545,
+    "y": 32,
+    "w": 128,
+    "h": 16,
+    "changed_px": 956
+   },
+   {
+    "x": 33,
+    "y": 464,
+    "w": 144,
+    "h": 16,
+    "changed_px": 936
+   },
+   {
+    "x": 433,
+    "y": 224,
+    "w": 160,
+    "h": 16,
+    "changed_px": 875
+   },
+   {
+    "x": 1361,
+    "y": 976,
+    "w": 144,
+    "h": 16,
+    "changed_px": 744
+   },
+   {
+    "x": 81,
+    "y": 112,
+    "w": 80,
+    "h": 32,
+    "changed_px": 698
+   },
+   {
+    "x": 321,
+    "y": 976,
+    "w": 128,
+    "h": 16,
+    "changed_px": 686
+   }
+  ],
+  "title": "Floating Islands, context menu",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "peek-list",
+  "ssim": 0.953,
+  "changed_pct": 2.43,
+  "shift": [
+   -3,
+   -1
+  ],
+  "raw_ssim": 0.9362,
+  "raw_changed_pct": 2.82,
+  "mean_delta": 2.19,
+  "regions": [
+   {
+    "x": 1283,
+    "y": 977,
+    "w": 304,
+    "h": 16,
+    "changed_px": 1923
+   },
+   {
+    "x": 67,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1834
+   },
+   {
+    "x": 19,
+    "y": 977,
+    "w": 272,
+    "h": 16,
+    "changed_px": 1523
+   },
+   {
+    "x": 659,
+    "y": 369,
+    "w": 48,
+    "h": 64,
+    "changed_px": 1340
+   },
+   {
+    "x": 67,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1297
+   },
+   {
+    "x": 515,
+    "y": 17,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1069
+   },
+   {
+    "x": 67,
+    "y": 305,
+    "w": 128,
+    "h": 16,
+    "changed_px": 974
+   },
+   {
+    "x": 35,
+    "y": 17,
+    "w": 112,
+    "h": 16,
+    "changed_px": 895
+   }
+  ],
+  "title": "Folder Peek, List view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "drag-ghost-single",
+  "ssim": 0.9531,
+  "changed_pct": 2.64,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9531,
+  "raw_changed_pct": 2.64,
+  "mean_delta": 2.93,
+  "regions": [
+   {
+    "x": 480,
+    "y": 272,
+    "w": 112,
+    "h": 64,
+    "changed_px": 4279
+   },
+   {
+    "x": 688,
+    "y": 16,
+    "w": 240,
+    "h": 32,
+    "changed_px": 2065
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 352,
+    "y": 160,
+    "w": 112,
+    "h": 80,
+    "changed_px": 1289
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 208,
+    "y": 976,
+    "w": 128,
+    "h": 16,
+    "changed_px": 739
+   }
+  ],
+  "title": "Drag ghost: one image tile",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-top",
+  "ssim": 0.9545,
+  "changed_pct": 1.0,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9545,
+  "raw_changed_pct": 1.0,
+  "mean_delta": 1.63,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 800,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 64,
+    "y": 64,
+    "w": 96,
+    "h": 16,
+    "changed_px": 417
+   },
+   {
+    "x": 64,
+    "y": 208,
+    "w": 64,
+    "h": 16,
+    "changed_px": 360
+   }
+  ],
+  "title": "Preview docked top: image",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "dialog-conflict",
+  "ssim": 0.9549,
+  "changed_pct": 1.82,
+  "shift": [
+   1,
+   -1
+  ],
+  "raw_ssim": 0.9595,
+  "raw_changed_pct": 1.71,
+  "mean_delta": 1.56,
+  "regions": [
+   {
+    "x": 560,
+    "y": 401,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2176
+   },
+   {
+    "x": 864,
+    "y": 977,
+    "w": 464,
+    "h": 16,
+    "changed_px": 2038
+   },
+   {
+    "x": 1088,
+    "y": 833,
+    "w": 144,
+    "h": 16,
+    "changed_px": 934
+   },
+   {
+    "x": 1344,
+    "y": 977,
+    "w": 176,
+    "h": 16,
+    "changed_px": 666
+   },
+   {
+    "x": 400,
+    "y": 129,
+    "w": 112,
+    "h": 16,
+    "changed_px": 563
+   },
+   {
+    "x": 752,
+    "y": 337,
+    "w": 64,
+    "h": 32,
+    "changed_px": 551
+   },
+   {
+    "x": 848,
+    "y": 577,
+    "w": 64,
+    "h": 16,
+    "changed_px": 428
+   },
+   {
+    "x": 624,
+    "y": 337,
+    "w": 48,
+    "h": 32,
+    "changed_px": 427
+   }
+  ],
+  "title": "Paste conflict prompt",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "islands-terminal",
+  "ssim": 0.9552,
+  "changed_pct": 1.82,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9564,
+  "raw_changed_pct": 1.77,
+  "mean_delta": 1.72,
+  "regions": [
+   {
+    "x": 16,
+    "y": 625,
+    "w": 208,
+    "h": 32,
+    "changed_px": 1575
+   },
+   {
+    "x": 528,
+    "y": 449,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1302
+   },
+   {
+    "x": 592,
+    "y": 401,
+    "w": 192,
+    "h": 16,
+    "changed_px": 849
+   },
+   {
+    "x": 432,
+    "y": 545,
+    "w": 112,
+    "h": 16,
+    "changed_px": 611
+   },
+   {
+    "x": 432,
+    "y": 177,
+    "w": 96,
+    "h": 16,
+    "changed_px": 485
+   },
+   {
+    "x": 432,
+    "y": 321,
+    "w": 96,
+    "h": 16,
+    "changed_px": 470
+   },
+   {
+    "x": 432,
+    "y": 449,
+    "w": 80,
+    "h": 16,
+    "changed_px": 470
+   },
+   {
+    "x": 432,
+    "y": 497,
+    "w": 80,
+    "h": 16,
+    "changed_px": 469
+   }
+  ],
+  "title": "Floating Islands, terminal island",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-markdown-math",
+  "ssim": 0.9553,
+  "changed_pct": 2.95,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9553,
+  "raw_changed_pct": 2.95,
+  "mean_delta": 2.4,
+  "regions": [
+   {
+    "x": 1232,
+    "y": 240,
+    "w": 352,
+    "h": 112,
+    "changed_px": 16677
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 882
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   }
+  ],
+  "title": "Preview pane: Markdown math",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "default-main",
+  "ssim": 0.9555,
+  "changed_pct": 1.83,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9555,
+  "raw_changed_pct": 1.83,
+  "mean_delta": 2.05,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 882
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 416,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 485
+   }
+  ],
+  "title": "Default layout (geometry reference)",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "scm-not-repo",
+  "ssim": 0.9556,
+  "changed_pct": 2.01,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9556,
+  "raw_changed_pct": 2.01,
+  "mean_delta": 2.33,
+  "regions": [
+   {
+    "x": 432,
+    "y": 288,
+    "w": 208,
+    "h": 32,
+    "changed_px": 1678
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 800,
+    "y": 528,
+    "w": 112,
+    "h": 16,
+    "changed_px": 655
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   }
+  ],
+  "title": "Source Control panel outside a repository",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "default-tabs-3",
+  "ssim": 0.9561,
+  "changed_pct": 2.17,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.953,
+  "raw_changed_pct": 2.17,
+  "mean_delta": 2.29,
+  "regions": [
+   {
+    "x": 1280,
+    "y": 977,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1416
+   },
+   {
+    "x": 384,
+    "y": 17,
+    "w": 112,
+    "h": 32,
+    "changed_px": 841
+   },
+   {
+    "x": 544,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 838
+   },
+   {
+    "x": 64,
+    "y": 161,
+    "w": 96,
+    "h": 16,
+    "changed_px": 771
+   },
+   {
+    "x": 80,
+    "y": 17,
+    "w": 96,
+    "h": 32,
+    "changed_px": 703
+   },
+   {
+    "x": 64,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 688
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 680
+   },
+   {
+    "x": 512,
+    "y": 81,
+    "w": 128,
+    "h": 16,
+    "changed_px": 590
+   }
+  ],
+  "title": "Default layout, three tabs",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "git-graph-column-menu",
+  "ssim": 0.9562,
+  "changed_pct": 2.13,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9557,
+  "raw_changed_pct": 2.21,
+  "mean_delta": 2.08,
+  "regions": [
+   {
+    "x": 528,
+    "y": 241,
+    "w": 336,
+    "h": 64,
+    "changed_px": 4446
+   },
+   {
+    "x": 1136,
+    "y": 977,
+    "w": 432,
+    "h": 16,
+    "changed_px": 2138
+   },
+   {
+    "x": 528,
+    "y": 417,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1634
+   },
+   {
+    "x": 528,
+    "y": 369,
+    "w": 192,
+    "h": 32,
+    "changed_px": 1625
+   },
+   {
+    "x": 528,
+    "y": 337,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1391
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 528,
+    "y": 449,
+    "w": 144,
+    "h": 16,
+    "changed_px": 1156
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   }
+  ],
+  "title": "Git graph: column menu with avatar and Gravatar options",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "tooltip-hover",
+  "ssim": 0.9563,
+  "changed_pct": 1.41,
+  "shift": [
+   0,
+   -2
+  ],
+  "raw_ssim": 0.9455,
+  "raw_changed_pct": 1.67,
+  "mean_delta": 1.65,
+  "regions": [
+   {
+    "x": 240,
+    "y": 34,
+    "w": 144,
+    "h": 64,
+    "changed_px": 1976
+   },
+   {
+    "x": 1376,
+    "y": 978,
+    "w": 208,
+    "h": 16,
+    "changed_px": 995
+   },
+   {
+    "x": 16,
+    "y": 978,
+    "w": 192,
+    "h": 16,
+    "changed_px": 833
+   },
+   {
+    "x": 224,
+    "y": 978,
+    "w": 48,
+    "h": 16,
+    "changed_px": 252
+   },
+   {
+    "x": 48,
+    "y": 82,
+    "w": 64,
+    "h": 16,
+    "changed_px": 251
+   },
+   {
+    "x": 48,
+    "y": 322,
+    "w": 64,
+    "h": 16,
+    "changed_px": 235
+   },
+   {
+    "x": 560,
+    "y": 50,
+    "w": 48,
+    "h": 16,
+    "changed_px": 215
+   },
+   {
+    "x": 416,
+    "y": 242,
+    "w": 32,
+    "h": 16,
+    "changed_px": 128
+   }
+  ],
+  "title": "Toolbar tooltip on the Up button",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "tabs-3",
+  "ssim": 0.9567,
+  "changed_pct": 2.14,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9538,
+  "raw_changed_pct": 2.1,
+  "mean_delta": 2.28,
+  "regions": [
+   {
+    "x": 384,
+    "y": 17,
+    "w": 112,
+    "h": 32,
+    "changed_px": 841
+   },
+   {
+    "x": 544,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 838
+   },
+   {
+    "x": 64,
+    "y": 161,
+    "w": 96,
+    "h": 16,
+    "changed_px": 771
+   },
+   {
+    "x": 80,
+    "y": 17,
+    "w": 96,
+    "h": 32,
+    "changed_px": 703
+   },
+   {
+    "x": 64,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 688
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 680
+   },
+   {
+    "x": 512,
+    "y": 81,
+    "w": 128,
+    "h": 16,
+    "changed_px": 590
+   },
+   {
+    "x": 416,
+    "y": 449,
+    "w": 112,
+    "h": 16,
+    "changed_px": 585
+   }
+  ],
+  "title": "Tab strip with three tabs",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "peek-list-caretless",
+  "ssim": 0.9576,
+  "changed_pct": 2.2,
+  "shift": [
+   -1,
+   -1
+  ],
+  "raw_ssim": 0.9513,
+  "raw_changed_pct": 2.38,
+  "mean_delta": 2.05,
+  "regions": [
+   {
+    "x": 1281,
+    "y": 977,
+    "w": 304,
+    "h": 16,
+    "changed_px": 1808
+   },
+   {
+    "x": 65,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1696
+   },
+   {
+    "x": 657,
+    "y": 369,
+    "w": 48,
+    "h": 64,
+    "changed_px": 1237
+   },
+   {
+    "x": 65,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1205
+   },
+   {
+    "x": 33,
+    "y": 977,
+    "w": 192,
+    "h": 16,
+    "changed_px": 926
+   },
+   {
+    "x": 65,
+    "y": 305,
+    "w": 128,
+    "h": 16,
+    "changed_px": 874
+   },
+   {
+    "x": 65,
+    "y": 97,
+    "w": 96,
+    "h": 32,
+    "changed_px": 820
+   },
+   {
+    "x": 65,
+    "y": 49,
+    "w": 96,
+    "h": 32,
+    "changed_px": 736
+   }
+  ],
+  "title": "Folder Peek without carets, List view, hovered open folder",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "islands-main",
+  "ssim": 0.9578,
+  "changed_pct": 2.08,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9601,
+  "raw_changed_pct": 2.06,
+  "mean_delta": 1.84,
+  "regions": [
+   {
+    "x": 528,
+    "y": 449,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1302
+   },
+   {
+    "x": 592,
+    "y": 401,
+    "w": 192,
+    "h": 16,
+    "changed_px": 849
+   },
+   {
+    "x": 432,
+    "y": 945,
+    "w": 128,
+    "h": 16,
+    "changed_px": 664
+   },
+   {
+    "x": 432,
+    "y": 545,
+    "w": 112,
+    "h": 16,
+    "changed_px": 611
+   },
+   {
+    "x": 432,
+    "y": 769,
+    "w": 96,
+    "h": 16,
+    "changed_px": 490
+   },
+   {
+    "x": 432,
+    "y": 177,
+    "w": 96,
+    "h": 16,
+    "changed_px": 485
+   },
+   {
+    "x": 432,
+    "y": 321,
+    "w": 96,
+    "h": 16,
+    "changed_px": 470
+   },
+   {
+    "x": 432,
+    "y": 449,
+    "w": 80,
+    "h": 16,
+    "changed_px": 470
+   }
+  ],
+  "title": "Floating Islands, the user's theme",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "git-repo-list",
+  "ssim": 0.9593,
+  "changed_pct": 1.99,
+  "shift": [
+   -3,
+   -1
+  ],
+  "raw_ssim": 0.9463,
+  "raw_changed_pct": 2.31,
+  "mean_delta": 1.86,
+  "regions": [
+   {
+    "x": 1283,
+    "y": 977,
+    "w": 304,
+    "h": 16,
+    "changed_px": 1923
+   },
+   {
+    "x": 67,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1834
+   },
+   {
+    "x": 19,
+    "y": 977,
+    "w": 272,
+    "h": 16,
+    "changed_px": 1523
+   },
+   {
+    "x": 67,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1297
+   },
+   {
+    "x": 515,
+    "y": 17,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1069
+   },
+   {
+    "x": 67,
+    "y": 305,
+    "w": 128,
+    "h": 16,
+    "changed_px": 974
+   },
+   {
+    "x": 35,
+    "y": 17,
+    "w": 112,
+    "h": 16,
+    "changed_px": 895
+   },
+   {
+    "x": 67,
+    "y": 49,
+    "w": 96,
+    "h": 32,
+    "changed_px": 778
+   }
+  ],
+  "title": "Repository folder icon, List view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "placeholder-plugins-dialog",
+  "ssim": 0.9593,
+  "changed_pct": 1.64,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9593,
+  "raw_changed_pct": 1.64,
+  "mean_delta": 1.53,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1174
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 899
+   },
+   {
+    "x": 1088,
+    "y": 240,
+    "w": 112,
+    "h": 16,
+    "changed_px": 777
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 646
+   },
+   {
+    "x": 64,
+    "y": 112,
+    "w": 96,
+    "h": 16,
+    "changed_px": 604
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 519
+   },
+   {
+    "x": 352,
+    "y": 832,
+    "w": 112,
+    "h": 16,
+    "changed_px": 458
+   },
+   {
+    "x": 80,
+    "y": 64,
+    "w": 80,
+    "h": 16,
+    "changed_px": 304
+   }
+  ],
+  "title": "Plugins: the empty prompt",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "images-list",
+  "ssim": 0.9594,
+  "changed_pct": 2.72,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9438,
+  "raw_changed_pct": 2.78,
+  "mean_delta": 2.54,
+  "regions": [
+   {
+    "x": 352,
+    "y": 65,
+    "w": 400,
+    "h": 80,
+    "changed_px": 3819
+   },
+   {
+    "x": 688,
+    "y": 17,
+    "w": 240,
+    "h": 32,
+    "changed_px": 1953
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 208,
+    "y": 977,
+    "w": 128,
+    "h": 16,
+    "changed_px": 855
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 400,
+    "y": 417,
+    "w": 112,
+    "h": 16,
+    "changed_px": 697
+   },
+   {
+    "x": 816,
+    "y": 417,
+    "w": 112,
+    "h": 16,
+    "changed_px": 673
+   },
+   {
+    "x": 816,
+    "y": 81,
+    "w": 112,
+    "h": 16,
+    "changed_px": 665
+   }
+  ],
+  "title": "List over an images folder",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-video-unsupported",
+  "ssim": 0.9594,
+  "changed_pct": 1.74,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9594,
+  "raw_changed_pct": 1.74,
+  "mean_delta": 1.89,
+  "regions": [
+   {
+    "x": 1248,
+    "y": 352,
+    "w": 336,
+    "h": 64,
+    "changed_px": 6394
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 688,
+    "y": 16,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1282
+   },
+   {
+    "x": 1360,
+    "y": 480,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1097
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 64,
+    "y": 560,
+    "w": 144,
+    "h": 16,
+    "changed_px": 999
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   }
+  ],
+  "title": "Video preview: a file it cannot play",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "cheatsheet",
+  "ssim": 0.9597,
+  "changed_pct": 2.11,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9602,
+  "raw_changed_pct": 2.07,
+  "mean_delta": 3.32,
+  "regions": [
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 726
+   },
+   {
+    "x": 608,
+    "y": 177,
+    "w": 128,
+    "h": 16,
+    "changed_px": 625
+   },
+   {
+    "x": 576,
+    "y": 897,
+    "w": 160,
+    "h": 16,
+    "changed_px": 594
+   },
+   {
+    "x": 992,
+    "y": 449,
+    "w": 96,
+    "h": 16,
+    "changed_px": 565
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 536
+   },
+   {
+    "x": 496,
+    "y": 177,
+    "w": 96,
+    "h": 16,
+    "changed_px": 431
+   },
+   {
+    "x": 992,
+    "y": 177,
+    "w": 80,
+    "h": 16,
+    "changed_px": 424
+   },
+   {
+    "x": 496,
+    "y": 609,
+    "w": 80,
+    "h": 16,
+    "changed_px": 398
+   }
+  ],
+  "title": "Shortcut cheatsheet",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "images-tiles",
+  "ssim": 0.9599,
+  "changed_pct": 2.33,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9599,
+  "raw_changed_pct": 2.33,
+  "mean_delta": 2.36,
+  "regions": [
+   {
+    "x": 688,
+    "y": 16,
+    "w": 240,
+    "h": 32,
+    "changed_px": 2065
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 208,
+    "y": 976,
+    "w": 128,
+    "h": 16,
+    "changed_px": 798
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 496,
+    "y": 160,
+    "w": 64,
+    "h": 48,
+    "changed_px": 709
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   }
+  ],
+  "title": "Tiles over an images folder",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "progress-failed-copy",
+  "ssim": 0.9599,
+  "changed_pct": 1.56,
+  "shift": [
+   1,
+   -1
+  ],
+  "raw_ssim": 0.9575,
+  "raw_changed_pct": 1.49,
+  "mean_delta": 1.97,
+  "regions": [
+   {
+    "x": 1152,
+    "y": 945,
+    "w": 336,
+    "h": 16,
+    "changed_px": 2349
+   },
+   {
+    "x": 880,
+    "y": 513,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1295
+   },
+   {
+    "x": 1264,
+    "y": 977,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1098
+   },
+   {
+    "x": 1088,
+    "y": 849,
+    "w": 144,
+    "h": 16,
+    "changed_px": 883
+   },
+   {
+    "x": 48,
+    "y": 17,
+    "w": 96,
+    "h": 16,
+    "changed_px": 536
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 447
+   },
+   {
+    "x": 944,
+    "y": 577,
+    "w": 80,
+    "h": 16,
+    "changed_px": 421
+   },
+   {
+    "x": 16,
+    "y": 977,
+    "w": 64,
+    "h": 16,
+    "changed_px": 352
+   }
+  ],
+  "title": "Progress panel with a failed copy",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "scm-setting",
+  "ssim": 0.96,
+  "changed_pct": 1.84,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9511,
+  "raw_changed_pct": 1.81,
+  "mean_delta": 1.9,
+  "regions": [
+   {
+    "x": 1136,
+    "y": 977,
+    "w": 432,
+    "h": 16,
+    "changed_px": 2138
+   },
+   {
+    "x": 688,
+    "y": 17,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1250
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 368,
+    "y": 561,
+    "w": 160,
+    "h": 16,
+    "changed_px": 807
+   },
+   {
+    "x": 352,
+    "y": 465,
+    "w": 112,
+    "h": 16,
+    "changed_px": 750
+   },
+   {
+    "x": 416,
+    "y": 593,
+    "w": 96,
+    "h": 32,
+    "changed_px": 683
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 582
+   }
+  ],
+  "title": "Source Control panel from the showScmPanel setting",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "tab-menu",
+  "ssim": 0.9611,
+  "changed_pct": 1.97,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9567,
+  "raw_changed_pct": 2.03,
+  "mean_delta": 1.98,
+  "regions": [
+   {
+    "x": 1280,
+    "y": 977,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1416
+   },
+   {
+    "x": 544,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 838
+   },
+   {
+    "x": 176,
+    "y": 145,
+    "w": 144,
+    "h": 16,
+    "changed_px": 708
+   },
+   {
+    "x": 64,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 688
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 680
+   },
+   {
+    "x": 64,
+    "y": 161,
+    "w": 96,
+    "h": 16,
+    "changed_px": 676
+   },
+   {
+    "x": 176,
+    "y": 97,
+    "w": 112,
+    "h": 16,
+    "changed_px": 648
+   },
+   {
+    "x": 416,
+    "y": 17,
+    "w": 80,
+    "h": 32,
+    "changed_px": 625
+   }
+  ],
+  "title": "Tab context menu",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "palette-toggles",
+  "ssim": 0.9617,
+  "changed_pct": 1.99,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9617,
+  "raw_changed_pct": 1.99,
+  "mean_delta": 2.31,
+  "regions": [
+   {
+    "x": 544,
+    "y": 384,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1418
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1267
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 987
+   },
+   {
+    "x": 544,
+    "y": 560,
+    "w": 144,
+    "h": 16,
+    "changed_px": 756
+   },
+   {
+    "x": 544,
+    "y": 672,
+    "w": 128,
+    "h": 16,
+    "changed_px": 741
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 708
+   },
+   {
+    "x": 64,
+    "y": 112,
+    "w": 96,
+    "h": 16,
+    "changed_px": 631
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 580
+   }
+  ],
+  "title": "Command palette, toggle commands",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "rename-tiles",
+  "ssim": 0.9619,
+  "changed_pct": 3.6,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9619,
+  "raw_changed_pct": 3.6,
+  "mean_delta": 2.36,
+  "regions": [
+   {
+    "x": 464,
+    "y": 208,
+    "w": 240,
+    "h": 160,
+    "changed_px": 16621
+   },
+   {
+    "x": 336,
+    "y": 64,
+    "w": 256,
+    "h": 160,
+    "changed_px": 16523
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 976,
+    "y": 160,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1037
+   },
+   {
+    "x": 1120,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 850
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 1232,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 816
+   }
+  ],
+  "title": "Inline rename, Tiles view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "rename-long-tiles",
+  "ssim": 0.9619,
+  "changed_pct": 2.1,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9619,
+  "raw_changed_pct": 2.1,
+  "mean_delta": 2.18,
+  "regions": [
+   {
+    "x": 528,
+    "y": 336,
+    "w": 240,
+    "h": 48,
+    "changed_px": 2424
+   },
+   {
+    "x": 528,
+    "y": 304,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1659
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 976,
+    "y": 160,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1037
+   },
+   {
+    "x": 368,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 895
+   },
+   {
+    "x": 1120,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 850
+   },
+   {
+    "x": 480,
+    "y": 160,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   }
+  ],
+  "title": "Inline rename with a long draft, Tiles view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "rename-tiles-typed",
+  "ssim": 0.962,
+  "changed_pct": 3.56,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.962,
+  "raw_changed_pct": 3.56,
+  "mean_delta": 2.36,
+  "regions": [
+   {
+    "x": 336,
+    "y": 64,
+    "w": 256,
+    "h": 160,
+    "changed_px": 16523
+   },
+   {
+    "x": 464,
+    "y": 208,
+    "w": 128,
+    "h": 160,
+    "changed_px": 14270
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 976,
+    "y": 160,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1037
+   },
+   {
+    "x": 1120,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 850
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 1232,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 816
+   }
+  ],
+  "title": "Tiles rename mid-edit, 'hylian-crest.md'",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "scm",
+  "ssim": 0.9621,
+  "changed_pct": 1.84,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9602,
+  "raw_changed_pct": 1.7,
+  "mean_delta": 1.9,
+  "regions": [
+   {
+    "x": 1136,
+    "y": 977,
+    "w": 432,
+    "h": 16,
+    "changed_px": 2138
+   },
+   {
+    "x": 688,
+    "y": 17,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1250
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 368,
+    "y": 561,
+    "w": 160,
+    "h": 16,
+    "changed_px": 807
+   },
+   {
+    "x": 352,
+    "y": 465,
+    "w": 112,
+    "h": 16,
+    "changed_px": 750
+   },
+   {
+    "x": 416,
+    "y": 593,
+    "w": 96,
+    "h": 32,
+    "changed_px": 683
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 582
+   }
+  ],
+  "title": "Source Control panel",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "rename-tiles-typing",
+  "ssim": 0.9622,
+  "changed_pct": 3.58,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9622,
+  "raw_changed_pct": 3.58,
+  "mean_delta": 2.34,
+  "regions": [
+   {
+    "x": 336,
+    "y": 64,
+    "w": 256,
+    "h": 160,
+    "changed_px": 16523
+   },
+   {
+    "x": 464,
+    "y": 208,
+    "w": 128,
+    "h": 160,
+    "changed_px": 14764
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 976,
+    "y": 160,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1037
+   },
+   {
+    "x": 1120,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 850
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 1232,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 816
+   }
+  ],
+  "title": "Tiles rename mid-edit, 'hyl.md'",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "scm-tree",
+  "ssim": 0.9624,
+  "changed_pct": 1.83,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9604,
+  "raw_changed_pct": 1.7,
+  "mean_delta": 1.86,
+  "regions": [
+   {
+    "x": 1136,
+    "y": 977,
+    "w": 432,
+    "h": 16,
+    "changed_px": 2138
+   },
+   {
+    "x": 688,
+    "y": 17,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1250
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 352,
+    "y": 529,
+    "w": 160,
+    "h": 16,
+    "changed_px": 917
+   },
+   {
+    "x": 352,
+    "y": 497,
+    "w": 160,
+    "h": 16,
+    "changed_px": 885
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 582
+   },
+   {
+    "x": 368,
+    "y": 465,
+    "w": 96,
+    "h": 16,
+    "changed_px": 491
+   }
+  ],
+  "title": "Source Control panel, tree view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "rename-long-details",
+  "ssim": 0.9626,
+  "changed_pct": 2.0,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9626,
+  "raw_changed_pct": 2.0,
+  "mean_delta": 2.21,
+  "regions": [
+   {
+    "x": 400,
+    "y": 640,
+    "w": 480,
+    "h": 48,
+    "changed_px": 7190
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 882
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   }
+  ],
+  "title": "Inline rename with a long draft, Details view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "empty-folder",
+  "ssim": 0.9627,
+  "changed_pct": 1.43,
+  "shift": [
+   1,
+   -1
+  ],
+  "raw_ssim": 0.9614,
+  "raw_changed_pct": 1.31,
+  "mean_delta": 1.78,
+  "regions": [
+   {
+    "x": 1184,
+    "y": 977,
+    "w": 336,
+    "h": 16,
+    "changed_px": 1764
+   },
+   {
+    "x": 880,
+    "y": 513,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1295
+   },
+   {
+    "x": 48,
+    "y": 17,
+    "w": 96,
+    "h": 16,
+    "changed_px": 536
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 447
+   },
+   {
+    "x": 944,
+    "y": 577,
+    "w": 80,
+    "h": 16,
+    "changed_px": 421
+   },
+   {
+    "x": 16,
+    "y": 977,
+    "w": 64,
+    "h": 16,
+    "changed_px": 352
+   },
+   {
+    "x": 64,
+    "y": 305,
+    "w": 80,
+    "h": 16,
+    "changed_px": 346
+   },
+   {
+    "x": 64,
+    "y": 449,
+    "w": 64,
+    "h": 16,
+    "changed_px": 269
+   }
+  ],
+  "title": "Empty folder state",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "copied-tiles",
+  "ssim": 0.9632,
+  "changed_pct": 1.94,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9632,
+  "raw_changed_pct": 1.94,
+  "mean_delta": 2.01,
+  "regions": [
+   {
+    "x": 1264,
+    "y": 944,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1745
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 976,
+    "y": 160,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1037
+   },
+   {
+    "x": 368,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 895
+   },
+   {
+    "x": 1120,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 850
+   },
+   {
+    "x": 480,
+    "y": 160,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   }
+  ],
+  "title": "A copied entry's mark, Tiles view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "placeholder-keybindings",
+  "ssim": 0.9633,
+  "changed_pct": 1.43,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9586,
+  "raw_changed_pct": 1.49,
+  "mean_delta": 1.36,
+  "regions": [
+   {
+    "x": 368,
+    "y": 849,
+    "w": 192,
+    "h": 16,
+    "changed_px": 935
+   },
+   {
+    "x": 592,
+    "y": 177,
+    "w": 176,
+    "h": 16,
+    "changed_px": 912
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 722
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 535
+   },
+   {
+    "x": 352,
+    "y": 177,
+    "w": 112,
+    "h": 16,
+    "changed_px": 485
+   },
+   {
+    "x": 480,
+    "y": 177,
+    "w": 96,
+    "h": 16,
+    "changed_px": 407
+   },
+   {
+    "x": 528,
+    "y": 17,
+    "w": 96,
+    "h": 16,
+    "changed_px": 385
+   },
+   {
+    "x": 1152,
+    "y": 849,
+    "w": 64,
+    "h": 16,
+    "changed_px": 329
+   }
+  ],
+  "title": "Keyboard Shortcuts: the empty prompt",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "new-folder-list-peek",
+  "ssim": 0.9634,
+  "changed_pct": 2.08,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9634,
+  "raw_changed_pct": 2.08,
+  "mean_delta": 1.99,
+  "regions": [
+   {
+    "x": 432,
+    "y": 80,
+    "w": 112,
+    "h": 48,
+    "changed_px": 1787
+   },
+   {
+    "x": 432,
+    "y": 624,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1462
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 448,
+    "y": 192,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1387
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   }
+  ],
+  "title": "Inline new folder, List view, row thumbnails, Folder Peek on",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "context-menu-zoom-edge",
+  "ssim": 0.9636,
+  "changed_pct": 1.76,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9636,
+  "raw_changed_pct": 1.76,
+  "mean_delta": 1.82,
+  "regions": [
+   {
+    "x": 1392,
+    "y": 96,
+    "w": 64,
+    "h": 64,
+    "changed_px": 880
+   },
+   {
+    "x": 864,
+    "y": 144,
+    "w": 64,
+    "h": 32,
+    "changed_px": 585
+   },
+   {
+    "x": 960,
+    "y": 160,
+    "w": 80,
+    "h": 16,
+    "changed_px": 556
+   },
+   {
+    "x": 304,
+    "y": 160,
+    "w": 80,
+    "h": 16,
+    "changed_px": 509
+   },
+   {
+    "x": 528,
+    "y": 160,
+    "w": 80,
+    "h": 16,
+    "changed_px": 489
+   },
+   {
+    "x": 1072,
+    "y": 160,
+    "w": 64,
+    "h": 16,
+    "changed_px": 458
+   },
+   {
+    "x": 960,
+    "y": 256,
+    "w": 80,
+    "h": 16,
+    "changed_px": 384
+   },
+   {
+    "x": 1344,
+    "y": 912,
+    "w": 80,
+    "h": 16,
+    "changed_px": 375
+   }
+  ],
+  "title": "Menu clamped at the bottom-right edge, 120%",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "new-folder-list-classic",
+  "ssim": 0.9638,
+  "changed_pct": 2.17,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9638,
+  "raw_changed_pct": 2.17,
+  "mean_delta": 2.03,
+  "regions": [
+   {
+    "x": 848,
+    "y": 96,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1669
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 864,
+    "y": 272,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1407
+   },
+   {
+    "x": 432,
+    "y": 80,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1319
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 448,
+    "y": 272,
+    "w": 160,
+    "h": 16,
+    "changed_px": 910
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   }
+  ],
+  "title": "Inline new folder, List view, row thumbnails, Folder Peek off",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "rename-tiles-hanging-spaces",
+  "ssim": 0.964,
+  "changed_pct": 2.0,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.964,
+  "raw_changed_pct": 2.0,
+  "mean_delta": 2.05,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 560,
+    "y": 304,
+    "w": 192,
+    "h": 16,
+    "changed_px": 1309
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 976,
+    "y": 160,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1037
+   },
+   {
+    "x": 368,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 895
+   },
+   {
+    "x": 1120,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 850
+   },
+   {
+    "x": 480,
+    "y": 160,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   }
+  ],
+  "title": "Tiles rename with spaces at a full row",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "sidebar-row-menu",
+  "ssim": 0.9644,
+  "changed_pct": 1.47,
+  "shift": [
+   0,
+   -2
+  ],
+  "raw_ssim": 0.9585,
+  "raw_changed_pct": 1.74,
+  "mean_delta": 1.26,
+  "regions": [
+   {
+    "x": 0,
+    "y": 50,
+    "w": 304,
+    "h": 80,
+    "changed_px": 9006
+   },
+   {
+    "x": 1376,
+    "y": 978,
+    "w": 208,
+    "h": 16,
+    "changed_px": 995
+   },
+   {
+    "x": 16,
+    "y": 978,
+    "w": 192,
+    "h": 16,
+    "changed_px": 833
+   },
+   {
+    "x": 224,
+    "y": 978,
+    "w": 48,
+    "h": 16,
+    "changed_px": 252
+   },
+   {
+    "x": 48,
+    "y": 322,
+    "w": 64,
+    "h": 16,
+    "changed_px": 235
+   },
+   {
+    "x": 560,
+    "y": 50,
+    "w": 48,
+    "h": 16,
+    "changed_px": 215
+   },
+   {
+    "x": 272,
+    "y": 50,
+    "w": 32,
+    "h": 16,
+    "changed_px": 162
+   },
+   {
+    "x": 416,
+    "y": 242,
+    "w": 32,
+    "h": 16,
+    "changed_px": 128
+   }
+  ],
+  "title": "Sidebar: a Bookmarks row's menu",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "islands-zoom100",
+  "ssim": 0.9645,
+  "changed_pct": 1.09,
+  "shift": [
+   0,
+   -2
+  ],
+  "raw_ssim": 0.9646,
+  "raw_changed_pct": 1.25,
+  "mean_delta": 1.11,
+  "regions": [
+   {
+    "x": 16,
+    "y": 978,
+    "w": 192,
+    "h": 16,
+    "changed_px": 758
+   },
+   {
+    "x": 32,
+    "y": 82,
+    "w": 96,
+    "h": 16,
+    "changed_px": 502
+   },
+   {
+    "x": 1392,
+    "y": 978,
+    "w": 128,
+    "h": 16,
+    "changed_px": 472
+   },
+   {
+    "x": 32,
+    "y": 18,
+    "w": 80,
+    "h": 16,
+    "changed_px": 395
+   },
+   {
+    "x": 400,
+    "y": 258,
+    "w": 64,
+    "h": 16,
+    "changed_px": 260
+   },
+   {
+    "x": 320,
+    "y": 386,
+    "w": 64,
+    "h": 16,
+    "changed_px": 240
+   },
+   {
+    "x": 448,
+    "y": 98,
+    "w": 64,
+    "h": 16,
+    "changed_px": 231
+   },
+   {
+    "x": 480,
+    "y": 322,
+    "w": 48,
+    "h": 16,
+    "changed_px": 187
+   }
+  ],
+  "title": "Floating Islands at 100% zoom",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "copied-details",
+  "ssim": 0.9646,
+  "changed_pct": 1.81,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9646,
+  "raw_changed_pct": 1.81,
+  "mean_delta": 2.02,
+  "regions": [
+   {
+    "x": 1264,
+    "y": 944,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1745
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 882
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   }
+  ],
+  "title": "A copied entry's mark, Details view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "new-folder-tiles",
+  "ssim": 0.9646,
+  "changed_pct": 1.93,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9646,
+  "raw_changed_pct": 1.93,
+  "mean_delta": 1.91,
+  "regions": [
+   {
+    "x": 352,
+    "y": 144,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1426
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 1104,
+    "y": 160,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1033
+   },
+   {
+    "x": 1232,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 955
+   },
+   {
+    "x": 480,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 863
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   }
+  ],
+  "title": "Inline new folder, Tiles view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "rename-long-list",
+  "ssim": 0.9654,
+  "changed_pct": 2.14,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9532,
+  "raw_changed_pct": 2.25,
+  "mean_delta": 2.18,
+  "regions": [
+   {
+    "x": 368,
+    "y": 209,
+    "w": 528,
+    "h": 64,
+    "changed_px": 8679
+   },
+   {
+    "x": 400,
+    "y": 161,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1883
+   },
+   {
+    "x": 400,
+    "y": 81,
+    "w": 336,
+    "h": 16,
+    "changed_px": 1838
+   },
+   {
+    "x": 816,
+    "y": 161,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1823
+   },
+   {
+    "x": 1280,
+    "y": 977,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1416
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 582
+   }
+  ],
+  "title": "Inline rename with a long draft, List view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "details-header-menu",
+  "ssim": 0.9654,
+  "changed_pct": 2.47,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9654,
+  "raw_changed_pct": 2.47,
+  "mean_delta": 1.93,
+  "regions": [
+   {
+    "x": 0,
+    "y": 64,
+    "w": 352,
+    "h": 80,
+    "changed_px": 15565
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 882
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 416,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 485
+   }
+  ],
+  "title": "Details column header menu",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "git-repo-tiles",
+  "ssim": 0.966,
+  "changed_pct": 1.81,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.966,
+  "raw_changed_pct": 1.81,
+  "mean_delta": 1.85,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 976,
+    "y": 160,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1037
+   },
+   {
+    "x": 352,
+    "y": 160,
+    "w": 96,
+    "h": 48,
+    "changed_px": 1004
+   },
+   {
+    "x": 1120,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 850
+   },
+   {
+    "x": 480,
+    "y": 160,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 1232,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 816
+   }
+  ],
+  "title": "Repository folder icon, Tiles view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "context-menu-submenu-flip",
+  "ssim": 0.9662,
+  "changed_pct": 1.7,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9662,
+  "raw_changed_pct": 1.7,
+  "mean_delta": 1.7,
+  "regions": [
+   {
+    "x": 1392,
+    "y": 96,
+    "w": 64,
+    "h": 64,
+    "changed_px": 880
+   },
+   {
+    "x": 1408,
+    "y": 976,
+    "w": 176,
+    "h": 16,
+    "changed_px": 788
+   },
+   {
+    "x": 864,
+    "y": 144,
+    "w": 64,
+    "h": 32,
+    "changed_px": 585
+   },
+   {
+    "x": 960,
+    "y": 160,
+    "w": 80,
+    "h": 16,
+    "changed_px": 556
+   },
+   {
+    "x": 1264,
+    "y": 672,
+    "w": 112,
+    "h": 16,
+    "changed_px": 522
+   },
+   {
+    "x": 304,
+    "y": 160,
+    "w": 80,
+    "h": 16,
+    "changed_px": 509
+   },
+   {
+    "x": 528,
+    "y": 160,
+    "w": 80,
+    "h": 16,
+    "changed_px": 489
+   },
+   {
+    "x": 1072,
+    "y": 160,
+    "w": 64,
+    "h": 16,
+    "changed_px": 458
+   }
+  ],
+  "title": "View submenu flipped left and up, 120%",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "peek-details",
+  "ssim": 0.9663,
+  "changed_pct": 1.67,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9663,
+  "raw_changed_pct": 1.67,
+  "mean_delta": 1.79,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 624,
+    "y": 704,
+    "w": 144,
+    "h": 16,
+    "changed_px": 721
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 464,
+    "y": 480,
+    "w": 112,
+    "h": 16,
+    "changed_px": 572
+   }
+  ],
+  "title": "Folder Peek, Details view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-pdf",
+  "ssim": 0.9668,
+  "changed_pct": 1.8,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9668,
+  "raw_changed_pct": 1.8,
+  "mean_delta": 1.94,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 882
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 1280,
+    "y": 320,
+    "w": 80,
+    "h": 16,
+    "changed_px": 519
+   }
+  ],
+  "title": "Preview pane: PDF",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "placeholder-theme-picker",
+  "ssim": 0.9668,
+  "changed_pct": 1.73,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9668,
+  "raw_changed_pct": 1.73,
+  "mean_delta": 2.14,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1268
+   },
+   {
+    "x": 608,
+    "y": 784,
+    "w": 96,
+    "h": 48,
+    "changed_px": 1046
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 987
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 708
+   },
+   {
+    "x": 64,
+    "y": 112,
+    "w": 96,
+    "h": 16,
+    "changed_px": 631
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 580
+   },
+   {
+    "x": 464,
+    "y": 624,
+    "w": 112,
+    "h": 16,
+    "changed_px": 501
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 486
+   }
+  ],
+  "title": "Switch Theme...: the empty prompt",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "new-folder-details-peek",
+  "ssim": 0.9673,
+  "changed_pct": 1.81,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.968,
+  "raw_changed_pct": 1.73,
+  "mean_delta": 1.71,
+  "regions": [
+   {
+    "x": 432,
+    "y": 129,
+    "w": 112,
+    "h": 48,
+    "changed_px": 1505
+   },
+   {
+    "x": 1280,
+    "y": 977,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1416
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 448,
+    "y": 385,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1017
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 448,
+    "y": 225,
+    "w": 176,
+    "h": 16,
+    "changed_px": 832
+   },
+   {
+    "x": 352,
+    "y": 193,
+    "w": 16,
+    "h": 80,
+    "changed_px": 701
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 582
+   }
+  ],
+  "title": "Inline new folder, Details view, row thumbnails, Folder Peek on",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "miller",
+  "ssim": 0.9678,
+  "changed_pct": 1.46,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9616,
+  "raw_changed_pct": 1.38,
+  "mean_delta": 1.56,
+  "regions": [
+   {
+    "x": 688,
+    "y": 17,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1290
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 208,
+    "y": 977,
+    "w": 128,
+    "h": 16,
+    "changed_px": 768
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 582
+   },
+   {
+    "x": 64,
+    "y": 449,
+    "w": 96,
+    "h": 16,
+    "changed_px": 475
+   },
+   {
+    "x": 1104,
+    "y": 977,
+    "w": 64,
+    "h": 16,
+    "changed_px": 332
+   },
+   {
+    "x": 1360,
+    "y": 977,
+    "w": 64,
+    "h": 16,
+    "changed_px": 304
+   }
+  ],
+  "title": "Miller columns (2 layers)",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "tab-rename",
+  "ssim": 0.9678,
+  "changed_pct": 1.79,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9654,
+  "raw_changed_pct": 1.81,
+  "mean_delta": 1.66,
+  "regions": [
+   {
+    "x": 1280,
+    "y": 977,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1416
+   },
+   {
+    "x": 384,
+    "y": 17,
+    "w": 112,
+    "h": 32,
+    "changed_px": 841
+   },
+   {
+    "x": 544,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 838
+   },
+   {
+    "x": 80,
+    "y": 17,
+    "w": 112,
+    "h": 32,
+    "changed_px": 819
+   },
+   {
+    "x": 64,
+    "y": 161,
+    "w": 96,
+    "h": 16,
+    "changed_px": 771
+   },
+   {
+    "x": 64,
+    "y": 449,
+    "w": 176,
+    "h": 16,
+    "changed_px": 688
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 680
+   },
+   {
+    "x": 512,
+    "y": 81,
+    "w": 128,
+    "h": 16,
+    "changed_px": 590
+   }
+  ],
+  "title": "Window tab being renamed",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "main-tiles",
+  "ssim": 0.968,
+  "changed_pct": 1.77,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.968,
+  "raw_changed_pct": 1.77,
+  "mean_delta": 1.79,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 976,
+    "y": 160,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1037
+   },
+   {
+    "x": 352,
+    "y": 160,
+    "w": 96,
+    "h": 48,
+    "changed_px": 1004
+   },
+   {
+    "x": 1120,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 850
+   },
+   {
+    "x": 480,
+    "y": 160,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 1232,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 816
+   }
+  ],
+  "title": "Main window, Tiles view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-pdf-compact",
+  "ssim": 0.968,
+  "changed_pct": 1.72,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.968,
+  "raw_changed_pct": 1.72,
+  "mean_delta": 1.82,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 882
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 416,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 485
+   }
+  ],
+  "title": "Preview pane: PDF at the 280px default (compact toolbar)",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "context-menu-zoom120",
+  "ssim": 0.968,
+  "changed_pct": 1.65,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.968,
+  "raw_changed_pct": 1.65,
+  "mean_delta": 1.63,
+  "regions": [
+   {
+    "x": 1392,
+    "y": 96,
+    "w": 64,
+    "h": 64,
+    "changed_px": 880
+   },
+   {
+    "x": 1408,
+    "y": 976,
+    "w": 176,
+    "h": 16,
+    "changed_px": 788
+   },
+   {
+    "x": 864,
+    "y": 144,
+    "w": 64,
+    "h": 32,
+    "changed_px": 585
+   },
+   {
+    "x": 960,
+    "y": 160,
+    "w": 80,
+    "h": 16,
+    "changed_px": 556
+   },
+   {
+    "x": 864,
+    "y": 576,
+    "w": 112,
+    "h": 16,
+    "changed_px": 519
+   },
+   {
+    "x": 304,
+    "y": 160,
+    "w": 80,
+    "h": 16,
+    "changed_px": 509
+   },
+   {
+    "x": 528,
+    "y": 160,
+    "w": 80,
+    "h": 16,
+    "changed_px": 489
+   },
+   {
+    "x": 1072,
+    "y": 160,
+    "w": 64,
+    "h": 16,
+    "changed_px": 458
+   }
+  ],
+  "title": "Background menu at the pointer, Tiles at 120%",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "quick-open",
+  "ssim": 0.9681,
+  "changed_pct": 1.64,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9681,
+  "raw_changed_pct": 1.64,
+  "mean_delta": 1.94,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1267
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 987
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 708
+   },
+   {
+    "x": 64,
+    "y": 112,
+    "w": 96,
+    "h": 16,
+    "changed_px": 631
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 580
+   },
+   {
+    "x": 1088,
+    "y": 480,
+    "w": 64,
+    "h": 48,
+    "changed_px": 568
+   },
+   {
+    "x": 1056,
+    "y": 672,
+    "w": 80,
+    "h": 16,
+    "changed_px": 497
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 486
+   }
+  ],
+  "title": "Quick Open",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "sidebar-menu",
+  "ssim": 0.9685,
+  "changed_pct": 1.01,
+  "shift": [
+   0,
+   -2
+  ],
+  "raw_ssim": 0.962,
+  "raw_changed_pct": 1.28,
+  "mean_delta": 1.0,
+  "regions": [
+   {
+    "x": 1376,
+    "y": 978,
+    "w": 208,
+    "h": 16,
+    "changed_px": 995
+   },
+   {
+    "x": 16,
+    "y": 978,
+    "w": 192,
+    "h": 16,
+    "changed_px": 833
+   },
+   {
+    "x": 80,
+    "y": 34,
+    "w": 80,
+    "h": 16,
+    "changed_px": 341
+   },
+   {
+    "x": 224,
+    "y": 978,
+    "w": 48,
+    "h": 16,
+    "changed_px": 252
+   },
+   {
+    "x": 48,
+    "y": 82,
+    "w": 64,
+    "h": 16,
+    "changed_px": 251
+   },
+   {
+    "x": 48,
+    "y": 322,
+    "w": 64,
+    "h": 16,
+    "changed_px": 235
+   },
+   {
+    "x": 560,
+    "y": 50,
+    "w": 48,
+    "h": 16,
+    "changed_px": 215
+   },
+   {
+    "x": 272,
+    "y": 50,
+    "w": 32,
+    "h": 16,
+    "changed_px": 162
+   }
+  ],
+  "title": "Sidebar: Bookmarks header menu",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "git-graph-uncommitted",
+  "ssim": 0.9687,
+  "changed_pct": 1.95,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9687,
+  "raw_changed_pct": 1.95,
+  "mean_delta": 1.73,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 928,
+    "y": 288,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1167
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 400,
+    "y": 48,
+    "w": 160,
+    "h": 16,
+    "changed_px": 894
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 960,
+    "y": 336,
+    "w": 112,
+    "h": 16,
+    "changed_px": 614
+   }
+  ],
+  "title": "Git graph: uncommitted commit panel",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "main-details",
+  "ssim": 0.9688,
+  "changed_pct": 1.67,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9688,
+  "raw_changed_pct": 1.67,
+  "mean_delta": 1.77,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 882
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 416,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 485
+   }
+  ],
+  "title": "Main window, Details view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "quick-open-no-recents",
+  "ssim": 0.9688,
+  "changed_pct": 1.35,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9688,
+  "raw_changed_pct": 1.35,
+  "mean_delta": 1.8,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1268
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 987
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 708
+   },
+   {
+    "x": 64,
+    "y": 112,
+    "w": 96,
+    "h": 16,
+    "changed_px": 631
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 580
+   },
+   {
+    "x": 1056,
+    "y": 400,
+    "w": 80,
+    "h": 16,
+    "changed_px": 537
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 486
+   },
+   {
+    "x": 768,
+    "y": 400,
+    "w": 96,
+    "h": 16,
+    "changed_px": 434
+   }
+  ],
+  "title": "Quick Open, no recent entries",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "copied-list",
+  "ssim": 0.9688,
+  "changed_pct": 1.93,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9571,
+  "raw_changed_pct": 2.0,
+  "mean_delta": 1.88,
+  "regions": [
+   {
+    "x": 1264,
+    "y": 945,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1939
+   },
+   {
+    "x": 400,
+    "y": 161,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1883
+   },
+   {
+    "x": 400,
+    "y": 81,
+    "w": 336,
+    "h": 16,
+    "changed_px": 1838
+   },
+   {
+    "x": 816,
+    "y": 161,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1823
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 400,
+    "y": 209,
+    "w": 112,
+    "h": 16,
+    "changed_px": 720
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 582
+   }
+  ],
+  "title": "A copied entry's mark, List view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "git-repo-details",
+  "ssim": 0.969,
+  "changed_pct": 1.6,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.969,
+  "raw_changed_pct": 1.6,
+  "mean_delta": 1.7,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 432,
+    "y": 304,
+    "w": 160,
+    "h": 16,
+    "changed_px": 767
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 448,
+    "y": 528,
+    "w": 112,
+    "h": 16,
+    "changed_px": 594
+   }
+  ],
+  "title": "Repository folder icon, Details view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "new-folder-details",
+  "ssim": 0.969,
+  "changed_pct": 1.76,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.965,
+  "raw_changed_pct": 1.75,
+  "mean_delta": 1.58,
+  "regions": [
+   {
+    "x": 1280,
+    "y": 977,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1416
+   },
+   {
+    "x": 400,
+    "y": 113,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1206
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 416,
+    "y": 577,
+    "w": 112,
+    "h": 16,
+    "changed_px": 606
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 582
+   },
+   {
+    "x": 528,
+    "y": 17,
+    "w": 112,
+    "h": 16,
+    "changed_px": 524
+   },
+   {
+    "x": 64,
+    "y": 449,
+    "w": 96,
+    "h": 16,
+    "changed_px": 475
+   }
+  ],
+  "title": "Inline new folder, Details view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "new-folder-details-classic",
+  "ssim": 0.9696,
+  "changed_pct": 1.75,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9699,
+  "raw_changed_pct": 1.68,
+  "mean_delta": 1.6,
+  "regions": [
+   {
+    "x": 432,
+    "y": 129,
+    "w": 112,
+    "h": 48,
+    "changed_px": 1505
+   },
+   {
+    "x": 1280,
+    "y": 977,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1416
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 448,
+    "y": 385,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1017
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 448,
+    "y": 225,
+    "w": 176,
+    "h": 16,
+    "changed_px": 832
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 582
+   },
+   {
+    "x": 448,
+    "y": 865,
+    "w": 80,
+    "h": 32,
+    "changed_px": 542
+   }
+  ],
+  "title": "Inline new folder, Details view, row thumbnails, Folder Peek off",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "placeholder-content-search",
+  "ssim": 0.9698,
+  "changed_pct": 1.26,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9691,
+  "raw_changed_pct": 1.23,
+  "mean_delta": 1.55,
+  "regions": [
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 928,
+    "y": 529,
+    "w": 96,
+    "h": 16,
+    "changed_px": 578
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 553
+   },
+   {
+    "x": 80,
+    "y": 353,
+    "w": 112,
+    "h": 16,
+    "changed_px": 467
+   },
+   {
+    "x": 528,
+    "y": 17,
+    "w": 96,
+    "h": 16,
+    "changed_px": 407
+   },
+   {
+    "x": 1184,
+    "y": 177,
+    "w": 64,
+    "h": 16,
+    "changed_px": 304
+   },
+   {
+    "x": 320,
+    "y": 977,
+    "w": 64,
+    "h": 16,
+    "changed_px": 296
+   },
+   {
+    "x": 1056,
+    "y": 529,
+    "w": 32,
+    "h": 16,
+    "changed_px": 258
+   }
+  ],
+  "title": "Search in Files: the empty prompt",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "rename-details",
+  "ssim": 0.9702,
+  "changed_pct": 1.66,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9702,
+  "raw_changed_pct": 1.66,
+  "mean_delta": 1.61,
+  "regions": [
+   {
+    "x": 368,
+    "y": 640,
+    "w": 128,
+    "h": 48,
+    "changed_px": 1786
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 882
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   }
+  ],
+  "title": "Inline rename, Details view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "address-edit",
+  "ssim": 0.9705,
+  "changed_pct": 1.84,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9615,
+  "raw_changed_pct": 2.04,
+  "mean_delta": 1.55,
+  "regions": [
+   {
+    "x": 1280,
+    "y": 977,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1416
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 582
+   },
+   {
+    "x": 64,
+    "y": 449,
+    "w": 96,
+    "h": 16,
+    "changed_px": 475
+   },
+   {
+    "x": 432,
+    "y": 353,
+    "w": 80,
+    "h": 16,
+    "changed_px": 417
+   },
+   {
+    "x": 320,
+    "y": 977,
+    "w": 64,
+    "h": 16,
+    "changed_px": 352
+   },
+   {
+    "x": 416,
+    "y": 577,
+    "w": 64,
+    "h": 16,
+    "changed_px": 331
+   }
+  ],
+  "title": "Address bar in edit mode",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "rename-list-typed",
+  "ssim": 0.9708,
+  "changed_pct": 1.89,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9587,
+  "raw_changed_pct": 1.99,
+  "mean_delta": 1.75,
+  "regions": [
+   {
+    "x": 368,
+    "y": 209,
+    "w": 176,
+    "h": 64,
+    "changed_px": 3305
+   },
+   {
+    "x": 400,
+    "y": 161,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1883
+   },
+   {
+    "x": 400,
+    "y": 81,
+    "w": 336,
+    "h": 16,
+    "changed_px": 1838
+   },
+   {
+    "x": 816,
+    "y": 161,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1823
+   },
+   {
+    "x": 1280,
+    "y": 977,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1416
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 582
+   }
+  ],
+  "title": "List rename mid-edit",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "quick-open-empty",
+  "ssim": 0.9714,
+  "changed_pct": 1.32,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9714,
+  "raw_changed_pct": 1.32,
+  "mean_delta": 1.76,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1268
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 987
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 708
+   },
+   {
+    "x": 64,
+    "y": 112,
+    "w": 96,
+    "h": 16,
+    "changed_px": 631
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 580
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 486
+   },
+   {
+    "x": 416,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 412
+   },
+   {
+    "x": 1056,
+    "y": 448,
+    "w": 80,
+    "h": 16,
+    "changed_px": 398
+   }
+  ],
+  "title": "Quick Open, empty prompt",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "focus-ring-tab-in",
+  "ssim": 0.9716,
+  "changed_pct": 1.59,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9716,
+  "raw_changed_pct": 1.59,
+  "mean_delta": 1.5,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 882
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 416,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 485
+   }
+  ],
+  "title": "Focus ring after Tab into the list",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "git-graph",
+  "ssim": 0.9718,
+  "changed_pct": 1.67,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9656,
+  "raw_changed_pct": 1.92,
+  "mean_delta": 1.31,
+  "regions": [
+   {
+    "x": 1136,
+    "y": 977,
+    "w": 432,
+    "h": 16,
+    "changed_px": 2138
+   },
+   {
+    "x": 400,
+    "y": 49,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1221
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 656,
+    "y": 129,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1125
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 582
+   },
+   {
+    "x": 416,
+    "y": 129,
+    "w": 128,
+    "h": 16,
+    "changed_px": 554
+   },
+   {
+    "x": 400,
+    "y": 81,
+    "w": 64,
+    "h": 32,
+    "changed_px": 499
+   }
+  ],
+  "title": "Git graph",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "islands-miller",
+  "ssim": 0.9718,
+  "changed_pct": 0.91,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9768,
+  "raw_changed_pct": 0.85,
+  "mean_delta": 0.84,
+  "regions": [
+   {
+    "x": 656,
+    "y": 33,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1129
+   },
+   {
+    "x": 208,
+    "y": 977,
+    "w": 128,
+    "h": 16,
+    "changed_px": 750
+   },
+   {
+    "x": 1296,
+    "y": 977,
+    "w": 128,
+    "h": 16,
+    "changed_px": 516
+   },
+   {
+    "x": 752,
+    "y": 81,
+    "w": 112,
+    "h": 16,
+    "changed_px": 469
+   },
+   {
+    "x": 368,
+    "y": 225,
+    "w": 80,
+    "h": 16,
+    "changed_px": 425
+   },
+   {
+    "x": 544,
+    "y": 33,
+    "w": 64,
+    "h": 16,
+    "changed_px": 306
+   },
+   {
+    "x": 368,
+    "y": 177,
+    "w": 64,
+    "h": 16,
+    "changed_px": 301
+   },
+   {
+    "x": 96,
+    "y": 977,
+    "w": 64,
+    "h": 16,
+    "changed_px": 298
+   }
+  ],
+  "title": "Floating Islands, Miller columns hoisted",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "rename-list",
+  "ssim": 0.9718,
+  "changed_pct": 1.86,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9597,
+  "raw_changed_pct": 1.95,
+  "mean_delta": 1.67,
+  "regions": [
+   {
+    "x": 368,
+    "y": 209,
+    "w": 144,
+    "h": 64,
+    "changed_px": 2811
+   },
+   {
+    "x": 400,
+    "y": 161,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1883
+   },
+   {
+    "x": 400,
+    "y": 81,
+    "w": 336,
+    "h": 16,
+    "changed_px": 1838
+   },
+   {
+    "x": 816,
+    "y": 161,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1823
+   },
+   {
+    "x": 1280,
+    "y": 977,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1416
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 582
+   }
+  ],
+  "title": "Inline rename, List view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "dialog-delete-multi",
+  "ssim": 0.9723,
+  "changed_pct": 1.34,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9707,
+  "raw_changed_pct": 1.32,
+  "mean_delta": 1.14,
+  "regions": [
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 726
+   },
+   {
+    "x": 832,
+    "y": 641,
+    "w": 96,
+    "h": 16,
+    "changed_px": 614
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 536
+   },
+   {
+    "x": 608,
+    "y": 545,
+    "w": 64,
+    "h": 32,
+    "changed_px": 502
+   },
+   {
+    "x": 912,
+    "y": 465,
+    "w": 96,
+    "h": 16,
+    "changed_px": 462
+   },
+   {
+    "x": 528,
+    "y": 17,
+    "w": 96,
+    "h": 16,
+    "changed_px": 381
+   },
+   {
+    "x": 800,
+    "y": 465,
+    "w": 64,
+    "h": 16,
+    "changed_px": 313
+   },
+   {
+    "x": 608,
+    "y": 513,
+    "w": 64,
+    "h": 16,
+    "changed_px": 300
+   }
+  ],
+  "title": "Multiple delete confirmation",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "bin-row-shift-f10",
+  "ssim": 0.9724,
+  "changed_pct": 0.82,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9609,
+  "raw_changed_pct": 0.83,
+  "mean_delta": 1.25,
+  "regions": [
+   {
+    "x": 288,
+    "y": 161,
+    "w": 128,
+    "h": 16,
+    "changed_px": 646
+   },
+   {
+    "x": 128,
+    "y": 977,
+    "w": 112,
+    "h": 16,
+    "changed_px": 583
+   },
+   {
+    "x": 288,
+    "y": 81,
+    "w": 80,
+    "h": 32,
+    "changed_px": 497
+   },
+   {
+    "x": 48,
+    "y": 81,
+    "w": 64,
+    "h": 16,
+    "changed_px": 275
+   },
+   {
+    "x": 288,
+    "y": 129,
+    "w": 48,
+    "h": 16,
+    "changed_px": 251
+   },
+   {
+    "x": 1552,
+    "y": 977,
+    "w": 32,
+    "h": 16,
+    "changed_px": 162
+   },
+   {
+    "x": 272,
+    "y": 49,
+    "w": 32,
+    "h": 16,
+    "changed_px": 142
+   },
+   {
+    "x": 48,
+    "y": 145,
+    "w": 32,
+    "h": 16,
+    "changed_px": 127
+   }
+  ],
+  "title": "Recycle Bin: Shift+F10 on a row",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "main-list",
+  "ssim": 0.9725,
+  "changed_pct": 1.83,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9609,
+  "raw_changed_pct": 1.85,
+  "mean_delta": 1.71,
+  "regions": [
+   {
+    "x": 352,
+    "y": 81,
+    "w": 400,
+    "h": 64,
+    "changed_px": 4007
+   },
+   {
+    "x": 400,
+    "y": 161,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1883
+   },
+   {
+    "x": 816,
+    "y": 161,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1823
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 400,
+    "y": 209,
+    "w": 112,
+    "h": 16,
+    "changed_px": 720
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 582
+   },
+   {
+    "x": 816,
+    "y": 81,
+    "w": 96,
+    "h": 16,
+    "changed_px": 580
+   }
+  ],
+  "title": "Main window, List view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-video",
+  "ssim": 0.9725,
+  "changed_pct": 1.27,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9725,
+  "raw_changed_pct": 1.27,
+  "mean_delta": 1.44,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 688,
+    "y": 16,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1282
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 64,
+    "y": 560,
+    "w": 144,
+    "h": 16,
+    "changed_px": 999
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 1328,
+    "y": 896,
+    "w": 96,
+    "h": 16,
+    "changed_px": 563
+   }
+  ],
+  "title": "Preview pane: video, paused on its first frame",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "tiles-video",
+  "ssim": 0.9725,
+  "changed_pct": 1.21,
+  "shift": [
+   1,
+   -1
+  ],
+  "raw_ssim": 0.9769,
+  "raw_changed_pct": 1.01,
+  "mean_delta": 1.16,
+  "regions": [
+   {
+    "x": 1152,
+    "y": 977,
+    "w": 432,
+    "h": 16,
+    "changed_px": 2690
+   },
+   {
+    "x": 352,
+    "y": 161,
+    "w": 112,
+    "h": 32,
+    "changed_px": 806
+   },
+   {
+    "x": 496,
+    "y": 161,
+    "w": 80,
+    "h": 16,
+    "changed_px": 654
+   },
+   {
+    "x": 400,
+    "y": 97,
+    "w": 48,
+    "h": 48,
+    "changed_px": 573
+   },
+   {
+    "x": 48,
+    "y": 17,
+    "w": 96,
+    "h": 16,
+    "changed_px": 536
+   },
+   {
+    "x": 624,
+    "y": 161,
+    "w": 80,
+    "h": 16,
+    "changed_px": 489
+   },
+   {
+    "x": 176,
+    "y": 977,
+    "w": 80,
+    "h": 16,
+    "changed_px": 462
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 447
+   }
+  ],
+  "title": "Tiles over videos and audio",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "terminal",
+  "ssim": 0.9726,
+  "changed_pct": 1.3,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9726,
+  "raw_changed_pct": 1.3,
+  "mean_delta": 1.37,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 0,
+    "y": 624,
+    "w": 192,
+    "h": 32,
+    "changed_px": 1386
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 368,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 882
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   }
+  ],
+  "title": "Terminal panel",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "picker-list-columns",
+  "ssim": 0.9729,
+  "changed_pct": 1.34,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9732,
+  "raw_changed_pct": 1.26,
+  "mean_delta": 1.83,
+  "regions": [
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 783
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 553
+   },
+   {
+    "x": 80,
+    "y": 353,
+    "w": 112,
+    "h": 16,
+    "changed_px": 468
+   },
+   {
+    "x": 528,
+    "y": 17,
+    "w": 96,
+    "h": 16,
+    "changed_px": 407
+   },
+   {
+    "x": 528,
+    "y": 385,
+    "w": 64,
+    "h": 16,
+    "changed_px": 306
+   },
+   {
+    "x": 416,
+    "y": 577,
+    "w": 64,
+    "h": 16,
+    "changed_px": 296
+   },
+   {
+    "x": 320,
+    "y": 977,
+    "w": 64,
+    "h": 16,
+    "changed_px": 296
+   },
+   {
+    "x": 1280,
+    "y": 977,
+    "w": 64,
+    "h": 16,
+    "changed_px": 250
+   }
+  ],
+  "title": "Set List View Column Count option picker",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-pdf-bottom",
+  "ssim": 0.9731,
+  "changed_pct": 1.11,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9731,
+  "raw_changed_pct": 1.11,
+  "mean_delta": 1.38,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 768,
+    "y": 304,
+    "w": 112,
+    "h": 16,
+    "changed_px": 743
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 64,
+    "y": 64,
+    "w": 96,
+    "h": 16,
+    "changed_px": 417
+   }
+  ],
+  "title": "Preview docked bottom: PDF",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "palette",
+  "ssim": 0.9732,
+  "changed_pct": 1.28,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9732,
+  "raw_changed_pct": 1.28,
+  "mean_delta": 1.68,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1267
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 987
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 708
+   },
+   {
+    "x": 64,
+    "y": 112,
+    "w": 96,
+    "h": 16,
+    "changed_px": 631
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 580
+   },
+   {
+    "x": 608,
+    "y": 384,
+    "w": 96,
+    "h": 16,
+    "changed_px": 569
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 486
+   },
+   {
+    "x": 544,
+    "y": 672,
+    "w": 80,
+    "h": 16,
+    "changed_px": 388
+   }
+  ],
+  "title": "Command palette",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "git-status-details",
+  "ssim": 0.9738,
+  "changed_pct": 1.2,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9738,
+  "raw_changed_pct": 1.2,
+  "mean_delta": 1.37,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 688,
+    "y": 16,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1351
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 416,
+    "y": 304,
+    "w": 160,
+    "h": 16,
+    "changed_px": 856
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 535
+   }
+  ],
+  "title": "Git status chips and names, Details view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "context-menu",
+  "ssim": 0.974,
+  "changed_pct": 1.4,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.974,
+  "raw_changed_pct": 1.4,
+  "mean_delta": 1.46,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 813
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 464,
+    "y": 304,
+    "w": 96,
+    "h": 16,
+    "changed_px": 469
+   },
+   {
+    "x": 64,
+    "y": 64,
+    "w": 96,
+    "h": 16,
+    "changed_px": 417
+   }
+  ],
+  "title": "File context menu",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "picker-tile-size",
+  "ssim": 0.9744,
+  "changed_pct": 1.27,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9739,
+  "raw_changed_pct": 1.21,
+  "mean_delta": 1.8,
+  "regions": [
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 783
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 553
+   },
+   {
+    "x": 80,
+    "y": 353,
+    "w": 112,
+    "h": 16,
+    "changed_px": 468
+   },
+   {
+    "x": 528,
+    "y": 17,
+    "w": 96,
+    "h": 16,
+    "changed_px": 407
+   },
+   {
+    "x": 512,
+    "y": 385,
+    "w": 64,
+    "h": 16,
+    "changed_px": 303
+   },
+   {
+    "x": 320,
+    "y": 977,
+    "w": 64,
+    "h": 16,
+    "changed_px": 296
+   },
+   {
+    "x": 32,
+    "y": 977,
+    "w": 48,
+    "h": 16,
+    "changed_px": 243
+   },
+   {
+    "x": 416,
+    "y": 577,
+    "w": 48,
+    "h": 16,
+    "changed_px": 242
+   }
+  ],
+  "title": "Tile View: Set Size option picker",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-bottom-minimum-zoom150",
+  "ssim": 0.9747,
+  "changed_pct": 1.72,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9747,
+  "raw_changed_pct": 1.72,
+  "mean_delta": 1.64,
+  "regions": [
+   {
+    "x": 544,
+    "y": 224,
+    "w": 272,
+    "h": 16,
+    "changed_px": 1245
+   },
+   {
+    "x": 448,
+    "y": 176,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1233
+   },
+   {
+    "x": 448,
+    "y": 112,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1201
+   },
+   {
+    "x": 448,
+    "y": 928,
+    "w": 176,
+    "h": 16,
+    "changed_px": 888
+   },
+   {
+    "x": 352,
+    "y": 976,
+    "w": 160,
+    "h": 16,
+    "changed_px": 836
+   },
+   {
+    "x": 64,
+    "y": 112,
+    "w": 112,
+    "h": 16,
+    "changed_px": 743
+   },
+   {
+    "x": 736,
+    "y": 928,
+    "w": 128,
+    "h": 16,
+    "changed_px": 687
+   },
+   {
+    "x": 432,
+    "y": 592,
+    "w": 96,
+    "h": 32,
+    "changed_px": 642
+   }
+  ],
+  "title": "Preview docked bottom at its minimum (120px), 150%",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "dialog-delete",
+  "ssim": 0.9752,
+  "changed_pct": 1.14,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9752,
+  "raw_changed_pct": 1.14,
+  "mean_delta": 0.97,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1187
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 912
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 660
+   },
+   {
+    "x": 64,
+    "y": 112,
+    "w": 96,
+    "h": 16,
+    "changed_px": 605
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 539
+   },
+   {
+    "x": 688,
+    "y": 592,
+    "w": 80,
+    "h": 16,
+    "changed_px": 463
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 96,
+    "h": 16,
+    "changed_px": 407
+   },
+   {
+    "x": 848,
+    "y": 592,
+    "w": 64,
+    "h": 16,
+    "changed_px": 391
+   }
+  ],
+  "title": "Delete confirmation",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "menu-tile-size",
+  "ssim": 0.9756,
+  "changed_pct": 1.0,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9756,
+  "raw_changed_pct": 1.0,
+  "mean_delta": 1.14,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 688,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 968
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 535
+   },
+   {
+    "x": 1232,
+    "y": 688,
+    "w": 64,
+    "h": 32,
+    "changed_px": 479
+   }
+  ],
+  "title": "Background menu: Tiles' Icon Size submenu",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "miller-focus",
+  "ssim": 0.9758,
+  "changed_pct": 1.2,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9751,
+  "raw_changed_pct": 1.09,
+  "mean_delta": 1.12,
+  "regions": [
+   {
+    "x": 688,
+    "y": 17,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1290
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 208,
+    "y": 977,
+    "w": 144,
+    "h": 16,
+    "changed_px": 830
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 582
+   },
+   {
+    "x": 64,
+    "y": 449,
+    "w": 96,
+    "h": 16,
+    "changed_px": 475
+   },
+   {
+    "x": 576,
+    "y": 17,
+    "w": 64,
+    "h": 16,
+    "changed_px": 301
+   },
+   {
+    "x": 80,
+    "y": 65,
+    "w": 80,
+    "h": 16,
+    "changed_px": 278
+   }
+  ],
+  "title": "Miller column entry with keyboard focus",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "sidebar-zoom150",
+  "ssim": 0.9762,
+  "changed_pct": 1.61,
+  "shift": [
+   1,
+   0
+  ],
+  "raw_ssim": 0.9761,
+  "raw_changed_pct": 1.69,
+  "mean_delta": 1.25,
+  "regions": [
+   {
+    "x": 1264,
+    "y": 976,
+    "w": 304,
+    "h": 16,
+    "changed_px": 1914
+   },
+   {
+    "x": 64,
+    "y": 432,
+    "w": 192,
+    "h": 16,
+    "changed_px": 1258
+   },
+   {
+    "x": 64,
+    "y": 64,
+    "w": 112,
+    "h": 16,
+    "changed_px": 695
+   },
+   {
+    "x": 64,
+    "y": 480,
+    "w": 112,
+    "h": 16,
+    "changed_px": 656
+   },
+   {
+    "x": 848,
+    "y": 80,
+    "w": 112,
+    "h": 16,
+    "changed_px": 632
+   },
+   {
+    "x": 64,
+    "y": 320,
+    "w": 128,
+    "h": 16,
+    "changed_px": 613
+   },
+   {
+    "x": 48,
+    "y": 16,
+    "w": 96,
+    "h": 16,
+    "changed_px": 506
+   },
+   {
+    "x": 64,
+    "y": 160,
+    "w": 64,
+    "h": 32,
+    "changed_px": 410
+   }
+  ],
+  "title": "Sidebar at 150% zoom",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "dialog-delete-permanent",
+  "ssim": 0.9764,
+  "changed_pct": 1.18,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9764,
+  "raw_changed_pct": 1.18,
+  "mean_delta": 1.02,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1187
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 912
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 660
+   },
+   {
+    "x": 64,
+    "y": 112,
+    "w": 96,
+    "h": 16,
+    "changed_px": 605
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 539
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 96,
+    "h": 16,
+    "changed_px": 407
+   },
+   {
+    "x": 416,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 360
+   },
+   {
+    "x": 688,
+    "y": 608,
+    "w": 64,
+    "h": 16,
+    "changed_px": 339
+   }
+  ],
+  "title": "Permanent delete confirmation",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "workspaces-dialog",
+  "ssim": 0.9767,
+  "changed_pct": 1.1,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9767,
+  "raw_changed_pct": 1.1,
+  "mean_delta": 0.89,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1187
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 912
+   },
+   {
+    "x": 720,
+    "y": 480,
+    "w": 160,
+    "h": 16,
+    "changed_px": 743
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 660
+   },
+   {
+    "x": 64,
+    "y": 112,
+    "w": 96,
+    "h": 16,
+    "changed_px": 605
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 539
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 96,
+    "h": 16,
+    "changed_px": 407
+   },
+   {
+    "x": 416,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 366
+   }
+  ],
+  "title": "Workspaces: Manage...",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-video-fullscreen",
+  "ssim": 0.9772,
+  "changed_pct": 1.6,
+  "shift": [
+   28,
+   -14
+  ],
+  "raw_ssim": 0.959,
+  "raw_changed_pct": 3.73,
+  "mean_delta": 1.15,
+  "regions": [
+   {
+    "x": 176,
+    "y": 974,
+    "w": 1392,
+    "h": 26,
+    "changed_px": 12602
+   },
+   {
+    "x": 1520,
+    "y": 14,
+    "w": 52,
+    "h": 80,
+    "changed_px": 1586
+   },
+   {
+    "x": 80,
+    "y": 958,
+    "w": 48,
+    "h": 32,
+    "changed_px": 312
+   },
+   {
+    "x": 48,
+    "y": 974,
+    "w": 16,
+    "h": 16,
+    "changed_px": 102
+   },
+   {
+    "x": 64,
+    "y": 958,
+    "w": 16,
+    "h": 16,
+    "changed_px": 54
+   },
+   {
+    "x": 16,
+    "y": 974,
+    "w": 16,
+    "h": 16,
+    "changed_px": 54
+   }
+  ],
+  "title": "Video preview, fullscreen",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "git-status-list",
+  "ssim": 0.9772,
+  "changed_pct": 1.24,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9757,
+  "raw_changed_pct": 1.11,
+  "mean_delta": 1.2,
+  "regions": [
+   {
+    "x": 352,
+    "y": 81,
+    "w": 400,
+    "h": 48,
+    "changed_px": 2400
+   },
+   {
+    "x": 1136,
+    "y": 977,
+    "w": 432,
+    "h": 16,
+    "changed_px": 2138
+   },
+   {
+    "x": 688,
+    "y": 17,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1250
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1198
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 851
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 582
+   },
+   {
+    "x": 64,
+    "y": 449,
+    "w": 96,
+    "h": 16,
+    "changed_px": 475
+   },
+   {
+    "x": 320,
+    "y": 977,
+    "w": 64,
+    "h": 16,
+    "changed_px": 344
+   }
+  ],
+  "title": "Git status chips and names, List view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "filter-focused",
+  "ssim": 0.9772,
+  "changed_pct": 0.95,
+  "shift": [
+   1,
+   -1
+  ],
+  "raw_ssim": 0.9789,
+  "raw_changed_pct": 0.9,
+  "mean_delta": 0.76,
+  "regions": [
+   {
+    "x": 1280,
+    "y": 977,
+    "w": 304,
+    "h": 16,
+    "changed_px": 1892
+   },
+   {
+    "x": 192,
+    "y": 977,
+    "w": 144,
+    "h": 16,
+    "changed_px": 716
+   },
+   {
+    "x": 48,
+    "y": 17,
+    "w": 96,
+    "h": 16,
+    "changed_px": 536
+   },
+   {
+    "x": 784,
+    "y": 81,
+    "w": 112,
+    "h": 16,
+    "changed_px": 497
+   },
+   {
+    "x": 400,
+    "y": 129,
+    "w": 80,
+    "h": 16,
+    "changed_px": 491
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 447
+   },
+   {
+    "x": 80,
+    "y": 977,
+    "w": 80,
+    "h": 16,
+    "changed_px": 355
+   },
+   {
+    "x": 64,
+    "y": 305,
+    "w": 80,
+    "h": 16,
+    "changed_px": 346
+   }
+  ],
+  "title": "Pane filter focused with text",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "git-status-tiles",
+  "ssim": 0.9774,
+  "changed_pct": 1.12,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9774,
+  "raw_changed_pct": 1.12,
+  "mean_delta": 1.13,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 688,
+    "y": 16,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1351
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 535
+   },
+   {
+    "x": 864,
+    "y": 160,
+    "w": 64,
+    "h": 32,
+    "changed_px": 458
+   }
+  ],
+  "title": "Git status chips and names, Tiles view",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "settings-language-models",
+  "ssim": 0.9774,
+  "changed_pct": 1.21,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9486,
+  "raw_changed_pct": 1.48,
+  "mean_delta": 1.02,
+  "regions": [
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 726
+   },
+   {
+    "x": 896,
+    "y": 545,
+    "w": 96,
+    "h": 16,
+    "changed_px": 544
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 536
+   },
+   {
+    "x": 432,
+    "y": 593,
+    "w": 64,
+    "h": 32,
+    "changed_px": 528
+   },
+   {
+    "x": 512,
+    "y": 609,
+    "w": 96,
+    "h": 16,
+    "changed_px": 452
+   },
+   {
+    "x": 528,
+    "y": 17,
+    "w": 96,
+    "h": 16,
+    "changed_px": 384
+   },
+   {
+    "x": 1040,
+    "y": 545,
+    "w": 64,
+    "h": 16,
+    "changed_px": 282
+   },
+   {
+    "x": 320,
+    "y": 977,
+    "w": 64,
+    "h": 16,
+    "changed_px": 279
+   }
+  ],
+  "title": "Settings: language models section",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "menu-list-columns",
+  "ssim": 0.9775,
+  "changed_pct": 0.9,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9775,
+  "raw_changed_pct": 0.9,
+  "mean_delta": 1.06,
+  "regions": [
+   {
+    "x": 64,
+    "y": 400,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1424
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1084
+   },
+   {
+    "x": 688,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 968
+   },
+   {
+    "x": 64,
+    "y": 96,
+    "w": 96,
+    "h": 32,
+    "changed_px": 821
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 128,
+    "h": 16,
+    "changed_px": 781
+   },
+   {
+    "x": 64,
+    "y": 448,
+    "w": 96,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 528,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 535
+   },
+   {
+    "x": 1232,
+    "y": 560,
+    "w": 80,
+    "h": 16,
+    "changed_px": 452
+   }
+  ],
+  "title": "Background menu: List's Columns submenu (Folder Peek off)",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "settings-slider",
+  "ssim": 0.9777,
+  "changed_pct": 1.05,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9448,
+  "raw_changed_pct": 2.19,
+  "mean_delta": 0.94,
+  "regions": [
+   {
+    "x": 64,
+    "y": 401,
+    "w": 176,
+    "h": 16,
+    "changed_px": 726
+   },
+   {
+    "x": 64,
+    "y": 113,
+    "w": 96,
+    "h": 16,
+    "changed_px": 536
+   },
+   {
+    "x": 528,
+    "y": 17,
+    "w": 96,
+    "h": 16,
+    "changed_px": 384
+   },
+   {
+    "x": 320,
+    "y": 977,
+    "w": 64,
+    "h": 16,
+    "changed_px": 279
+   },
+   {
+    "x": 64,
+    "y": 305,
+    "w": 48,
+    "h": 16,
+    "changed_px": 222
+   },
+   {
+    "x": 32,
+    "y": 977,
+    "w": 48,
+    "h": 16,
+    "changed_px": 216
+   },
+   {
+    "x": 64,
+    "y": 257,
+    "w": 48,
+    "h": 16,
+    "changed_px": 197
+   },
+   {
+    "x": 64,
+    "y": 209,
+    "w": 48,
+    "h": 16,
+    "changed_px": 179
+   }
+  ],
+  "title": "Settings: Preview font size slider",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "preview-video-narrow",
+  "ssim": 0.981,
+  "changed_pct": 1.08,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.981,
+  "raw_changed_pct": 1.08,
+  "mean_delta": 1.2,
+  "regions": [
+   {
+    "x": 1376,
+    "y": 912,
+    "w": 192,
+    "h": 48,
+    "changed_px": 3392
+   },
+   {
+    "x": 1360,
+    "y": 352,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1434
+   },
+   {
+    "x": 1360,
+    "y": 496,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1195
+   },
+   {
+    "x": 192,
+    "y": 976,
+    "w": 144,
+    "h": 16,
+    "changed_px": 782
+   },
+   {
+    "x": 64,
+    "y": 112,
+    "w": 112,
+    "h": 16,
+    "changed_px": 743
+   },
+   {
+    "x": 432,
+    "y": 128,
+    "w": 128,
+    "h": 16,
+    "changed_px": 549
+   },
+   {
+    "x": 1488,
+    "y": 880,
+    "w": 80,
+    "h": 16,
+    "changed_px": 530
+   },
+   {
+    "x": 448,
+    "y": 224,
+    "w": 64,
+    "h": 16,
+    "changed_px": 275
+   }
+  ],
+  "title": "Video preview at the 160px minimum, 150%",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "bin-background-menu",
+  "ssim": 0.9882,
+  "changed_pct": 0.42,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9815,
+  "raw_changed_pct": 0.46,
+  "mean_delta": 0.45,
+  "regions": [
+   {
+    "x": 48,
+    "y": 81,
+    "w": 64,
+    "h": 16,
+    "changed_px": 275
+   },
+   {
+    "x": 1552,
+    "y": 977,
+    "w": 32,
+    "h": 16,
+    "changed_px": 162
+   },
+   {
+    "x": 48,
+    "y": 145,
+    "w": 32,
+    "h": 16,
+    "changed_px": 127
+   },
+   {
+    "x": 912,
+    "y": 545,
+    "w": 32,
+    "h": 16,
+    "changed_px": 124
+   },
+   {
+    "x": 80,
+    "y": 321,
+    "w": 32,
+    "h": 16,
+    "changed_px": 123
+   },
+   {
+    "x": 1056,
+    "y": 641,
+    "w": 32,
+    "h": 16,
+    "changed_px": 120
+   },
+   {
+    "x": 1104,
+    "y": 785,
+    "w": 32,
+    "h": 16,
+    "changed_px": 119
+   },
+   {
+    "x": 80,
+    "y": 289,
+    "w": 32,
+    "h": 16,
+    "changed_px": 113
+   }
+  ],
+  "title": "Recycle Bin: background menu",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "dialog-empty-bin",
+  "ssim": 0.9924,
+  "changed_pct": 0.3,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9795,
+  "raw_changed_pct": 0.55,
+  "mean_delta": 0.28,
+  "regions": [
+   {
+    "x": 128,
+    "y": 977,
+    "w": 96,
+    "h": 16,
+    "changed_px": 404
+   },
+   {
+    "x": 720,
+    "y": 577,
+    "w": 48,
+    "h": 16,
+    "changed_px": 236
+   },
+   {
+    "x": 48,
+    "y": 81,
+    "w": 64,
+    "h": 16,
+    "changed_px": 229
+   },
+   {
+    "x": 832,
+    "y": 577,
+    "w": 32,
+    "h": 16,
+    "changed_px": 178
+   },
+   {
+    "x": 16,
+    "y": 145,
+    "w": 16,
+    "h": 16,
+    "changed_px": 59
+   }
+  ],
+  "title": "Recycle Bin: permanent delete confirmation",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "image-fullscreen-bottom",
+  "ssim": 0.9942,
+  "changed_pct": 0.15,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9953,
+  "raw_changed_pct": 0.21,
+  "mean_delta": 0.34,
+  "regions": [
+   {
+    "x": 784,
+    "y": 961,
+    "w": 32,
+    "h": 16,
+    "changed_px": 207
+   }
+  ],
+  "title": "Image preview fullscreen from the bottom dock",
+  "theme": "catppuccin-mocha"
+ },
+ {
+  "scene": "image-fullscreen",
+  "ssim": 0.9995,
+  "changed_pct": 0.02,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9995,
+  "raw_changed_pct": 0.02,
+  "mean_delta": 0.09,
+  "regions": [
+   {
+    "x": 784,
+    "y": 960,
+    "w": 32,
+    "h": 16,
+    "changed_px": 221
+   }
+  ],
+  "title": "Image preview, fullscreen",
+  "theme": "catppuccin-mocha"
+ }
+]

@@ -11,41 +11,27 @@ import { describe, expect, it } from 'vitest';
 const execFileAsync = promisify(execFile);
 
 describe.skipIf(process.platform !== 'linux')('Arch source build', () => {
-  it('reuses an unchanged frontend while still asking Cargo to check native changes', async () => {
+  it('stages the GPUI executable as the packaged app', async () => {
     const root = await mkdtemp(join(tmpdir(), 'arch installer '));
-    const { stdout: bunPath } = await execFileAsync('bash', ['-c', 'command -v bun']);
     try {
       await mkdir(join(root, 'bin'));
-      await mkdir(join(root, 'src'));
       await mkdir(join(root, 'scripts'));
-      await writeFile(join(root, 'package.json'), '{"version":"1.0.0"}');
-      await writeFile(join(root, 'bun.lock'), 'locked dependencies');
-      await writeFile(join(root, 'src/app.ts'), 'current app');
-      await copyFile(new URL('../PKGBUILD', import.meta.url), join(root, 'PKGBUILD'));
-      await copyFile(new URL('../scripts/build-arch-frontend.mjs', import.meta.url), join(root, 'scripts/build-arch-frontend.mjs'));
-      await writeFile(join(root, 'bin/bun'), `#!/usr/bin/env bash
+      await mkdir(join(root, 'src-tauri/crates/explorer-gpui'), { recursive: true });
+      for (const file of ['PKGBUILD', 'scripts/build-app.sh']) {
+        await copyFile(new URL(`../${file}`, import.meta.url), join(root, file));
+      }
+      await writeFile(join(root, 'bin/cargo'), `#!/usr/bin/env bash
 set -eu
-if [[ "$*" == "--version" ]]; then echo fixture-bun; exit 0; fi
-if [[ "$*" == "run build" ]]; then
-  echo frontend >> "$BUILD_CALLS"
-  mkdir -p build
-  echo "$RANDOM" > build/index.html
-elif [[ "$*" == "install --frozen-lockfile" ]]; then
-  echo prepare >> "$BUILD_CALLS"
-else
-  exec "$REAL_BUN" "$@"
-fi
+[[ "$PWD" == */src-tauri/crates/explorer-gpui && "$*" == *--release* ]]
+mkdir -p target/release
+echo 'gpui executable' > target/release/explorer-gpui
 `, { mode: 0o755 });
-      await writeFile(join(root, 'bin/cargo'), '#!/usr/bin/env bash\necho native >> "$BUILD_CALLS"\n', { mode: 0o755 });
-
-      await execFileAsync('bash', ['-c', 'set -e; source PKGBUILD; prepare; build; build'], {
+      const { CARGO_TARGET_DIR: _, ...env } = process.env;
+      await execFileAsync('bash', ['-c', 'set -e; source PKGBUILD; build'], {
         cwd: root,
-        env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH}`, REAL_BUN: bunPath.trim(), _srcdir: root, _arch_reuse_frontend: '1', BUILD_CALLS: join(root, 'calls') },
-      }).catch((error) => { throw new Error(`${error.message}\n${error.stdout}\n${error.stderr}`); });
-
-      expect((await readFile(join(root, 'calls'), 'utf8')).trim().split('\n')).toEqual([
-        'prepare', 'frontend', 'native', 'native',
-      ]);
+        env: { ...env, PATH: `${join(root, 'bin')}:${process.env.PATH}`, _srcdir: root } as unknown as NodeJS.ProcessEnv,
+      });
+      expect(await readFile(join(root, 'src-tauri/target/release/tauri-explorer'), 'utf8')).toBe('gpui executable\n');
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -53,56 +39,17 @@ fi
 });
 
 describe.skipIf(process.platform !== 'linux')('Arch installer wrapper', () => {
-  it('keeps a surviving frontend builder exclusive after its helper is killed', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'arch interrupted build '));
-    const { stdout: bunPath } = await execFileAsync('bash', ['-c', 'command -v bun']);
-    await mkdir(join(root, 'bin'));
-    await writeFile(join(root, 'package.json'), '{}');
-    await writeFile(join(root, 'bin/bun'), `#!/usr/bin/env bash
-set -eu
-if [[ "$*" == '--version' ]]; then echo fixture-bun; exit 0; fi
-if [[ "$*" == 'run build' ]]; then
-  echo ready > "$BUILD_READY"
-  while [[ ! -f "$BUILD_RELEASE" ]]; do sleep 0.02; done
-  exit 1
-fi
-exit 2
-`, { mode: 0o755 });
-    const environment = { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH}`, BUILD_READY: join(root, 'ready'), BUILD_RELEASE: join(root, 'release') };
-    const helper = fileURLToPath(new URL('../scripts/build-arch-frontend.mjs', import.meta.url));
-    const child = spawn(bunPath.trim(), [helper], { cwd: root, env: environment, detached: true, stdio: 'ignore' });
-    const exited = once(child, 'exit');
-    try {
-      const deadline = performance.now() + 5000;
-      while (!await readFile(join(root, 'ready')).then(() => true, () => false)) {
-        if (performance.now() > deadline) throw new Error('Frontend builder never became ready');
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-      child.kill('SIGKILL');
-      await exited;
-      await expect(execFileAsync(bunPath.trim(), [helper], { cwd: root, env: environment })).rejects.toThrow('Another frontend build is running');
-    } finally {
-      // This group contains only this fixture's helper and its build children.
-      if (child.pid) {
-        try { process.kill(-child.pid, 'SIGKILL'); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
-      }
-      await exited;
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
-  it.each([{ args: [] }, { args: ['--rebuild'] }])('authenticates before building and installs the produced package: %j', async ({ args }) => withInstaller(async ({ invoke, calls }) => {
-    await invoke(args);
+  it('authenticates before building and installs the produced package', async () => withInstaller(async ({ invoke, calls }) => {
+    await invoke([]);
     const events = await calls();
     expect(events[0]).toBe('sudo -v');
-    expect(events[1]).toBe(`makepkg reuse=1 rebuild=${args.length ? '1' : '0'}`);
+    expect(events[1]).toBe('makepkg');
     expect(events[2]).toMatch(/^sudo -n pacman -U tauri-explorer-1\.0\.0-1-.*\.pkg\.tar\.zst --noconfirm --ask=4$/);
   }));
 
   it('builds ahead without credentials, then installs that package without rebuilding', async () => withInstaller(async ({ invoke, calls }) => {
     const built = await invoke(['--build-only']) as { stdout: string };
-    expect(await calls()).toEqual(['makepkg reuse=1 rebuild=0']);
+    expect(await calls()).toEqual(['makepkg']);
     expect(built.stdout).toContain('--install-only');
 
     const installed = await invoke(['--install-only']) as { stdout: string; stderr: string };
@@ -122,7 +69,7 @@ exit 2
     await invoke(['--build-only']);
     await rm(join(root, `tauri-explorer-1.0.0-1-${await machine()}.pkg.tar.zst`));
     await expect(invoke(['--install-only'])).rejects.toThrow('is missing');
-    expect(await calls()).toEqual(['makepkg reuse=1 rebuild=0']);
+    expect(await calls()).toEqual(['makepkg']);
   }));
 
   it('rejects combining build-only and install-only before authentication', async () => withInstaller(async ({ invoke, calls }) => {
@@ -157,7 +104,7 @@ exit 2
     expect(await calls()).toEqual([]);
   }));
 
-  it.each([{ args: ['--plugin-path'] }, { args: ['--plugin-path', '--rebuild'] }])('rejects a missing plugin path before authentication: %j', async ({ args }) => withInstaller(async ({ invoke, calls }) => {
+  it.each([{ args: ['--plugin-path'] }, { args: ['--plugin-path', '--source'] }])('rejects a missing plugin path before authentication: %j', async ({ args }) => withInstaller(async ({ invoke, calls }) => {
     await expect(invoke(args)).rejects.toThrow('--plugin-path requires a file or directory');
     expect(await calls()).toEqual([]);
   }));
@@ -328,7 +275,7 @@ describe.skipIf(process.platform !== 'linux')('Arch installer release route', ()
     const notifications = events.filter((event) => event.startsWith('notify'));
     expect(notifications).toHaveLength(1);
     expect(notifications[0]).toContain(reason);
-    expect(events.some((event) => event.startsWith('sudo -n') || event.startsWith('makepkg reuse'))).toBe(false);
+    expect(events.some((event) => event.startsWith('sudo -n') || event === 'makepkg')).toBe(false);
   }));
 
   it('asks for credentials before any release work, and stops there when they fail', async () => withInstaller(async ({ invokeDefault, calls }) => {
@@ -347,7 +294,7 @@ describe.skipIf(process.platform !== 'linux')('Arch installer release route', ()
     const events = await calls();
     expect(events[0]).toBe('sudo -v');
     expect(events[1]).toContain('notify');
-    expect(events[2]).toBe('makepkg reuse=1 rebuild=0');
+    expect(events[2]).toBe('makepkg');
     expect(events[3]).toMatch(/^sudo -n pacman -U tauri-explorer-1\.0\.0-1-/);
   }));
 
@@ -355,13 +302,13 @@ describe.skipIf(process.platform !== 'linux')('Arch installer release route', ()
     await invokeAnswering('n').catch(() => undefined);
     expect((await calls()).filter((event) => !event.startsWith('notify'))).toEqual(['sudo -v']);
     await invokeAnswering('y');
-    expect(await calls()).toContain('makepkg reuse=1 rebuild=0');
+    expect(await calls()).toContain('makepkg');
   }));
 
-  it.each([['--source'], ['--rebuild'], ['--build-only']])('%s compiles this checkout without consulting the release', async (flag) => withInstaller(async ({ invokeDefault, calls }) => {
+  it.each([['--source'], ['--build-only']])('%s compiles this checkout without consulting the release', async (flag) => withInstaller(async ({ invokeDefault, calls }) => {
     await invokeDefault([flag], { RELEASE_JSON: releaseJson() });
     const events = await calls();
-    expect(events.some((event) => event.startsWith('makepkg reuse=1'))).toBe(true);
+    expect(events.some((event) => event === 'makepkg')).toBe(true);
     expect(events.some((event) => event.includes('release'))).toBe(false);
     expect(events.some((event) => event.startsWith('notify'))).toBe(false);
   }));
@@ -456,7 +403,7 @@ if [[ "$*" == '-f --nodeps --noconfirm' ]]; then
   touch "$PKGDEST/tauri-explorer-bin-\${epoch:+$epoch:}$version-1-x86_64.pkg.tar.zst"
   exit
 fi
-printf 'makepkg reuse=%s rebuild=%s\\n' "$_arch_reuse_frontend" "$_arch_rebuild_frontend" >> "$INSTALL_CALLS"
+echo makepkg >> "$INSTALL_CALLS"
 echo "$SOURCE_DATE_EPOCH" >> "$INSTALL_EPOCHS"
 epoch=$(sed -n 's/^epoch=//p' PKGBUILD)
 touch "tauri-explorer-\${epoch:+$epoch:}1.0.0-1-$(uname -m).pkg.tar.zst"

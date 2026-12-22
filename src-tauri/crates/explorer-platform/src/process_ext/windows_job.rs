@@ -8,9 +8,25 @@ use windows_sys::Win32::{
         Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME},
     },
 };
-pub(super) struct Job(Cell<HANDLE>);
+/// Optional memory and CPU limits for [`Job::with_limits`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct JobLimits {
+    pub memory_bytes: Option<usize>,
+    pub cpu_seconds: Option<u64>,
+    pub die_on_unhandled_exception: bool,
+}
+
+pub struct Job(Cell<HANDLE>);
+
+// SAFETY: a Win32 Job handle may be closed from any thread once owned exclusively.
+unsafe impl Send for Job {}
+
 impl Job {
-    pub(super) fn new() -> io::Result<Self> {
+    pub fn new() -> io::Result<Self> {
+        Self::with_limits(JobLimits::default())
+    }
+
+    pub fn with_limits(cfg: JobLimits) -> io::Result<Self> {
         // SAFETY: unnamed, noninheritable job; null security descriptor is valid.
         let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if handle.is_null() {
@@ -18,7 +34,19 @@ impl Job {
         }
         let job = Self(Cell::new(handle));
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let mut flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if let Some(mem) = cfg.memory_bytes {
+            flags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+            limits.ProcessMemoryLimit = mem;
+        }
+        if let Some(cpu) = cfg.cpu_seconds {
+            flags |= JOB_OBJECT_LIMIT_PROCESS_TIME;
+            limits.BasicLimitInformation.PerProcessUserTimeLimit = cpu as i64 * 10_000_000;
+        }
+        if cfg.die_on_unhandled_exception {
+            flags |= JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+        }
+        limits.BasicLimitInformation.LimitFlags = flags;
         // SAFETY: correctly sized Win32 limit structure and owned live handle.
         if unsafe {
             SetInformationJobObject(
@@ -33,7 +61,7 @@ impl Job {
         }
         Ok(job)
     }
-    pub(super) fn attach_and_resume(&self, child: &mut Child) -> io::Result<()> {
+    pub fn attach_and_resume(&self, child: &mut Child) -> io::Result<()> {
         // SAFETY: Child retains this process handle. Its primary thread has
         // CREATE_SUSPENDED, so no descendant can escape before assignment.
         if unsafe { AssignProcessToJobObject(self.0.get(), child.as_raw_handle()) } == 0 {

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Tauri Explorer
+Comment=A keyboard-first file manager
+Exec=tauri-explorer
+Icon=tauri-explorer
+Terminal=false
+Type=Application
+Categories=System;FileManager;
+StartupWMClass=tauri-explorer

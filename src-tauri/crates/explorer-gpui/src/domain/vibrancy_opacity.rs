@@ -84,11 +84,7 @@ pub fn dark_coverage(percent: f64) -> VibrancyCoverage {
 
 /// `1` at the slider's solid end (100%), `0` below it.
 pub fn material_opaque(percent: f64) -> u8 {
-    if clamp_translucency_opacity(percent) >= TRANSLUCENCY_OPACITY_MAX as f64 {
-        1
-    } else {
-        0
-    }
+    (clamp_translucency_opacity(percent) >= TRANSLUCENCY_OPACITY_MAX as f64).into()
 }
 
 /// Share of the strip shade colour Floating Islands paints, `(light, dark)`.
@@ -126,23 +122,10 @@ pub fn opacity_for_island_alpha(alpha: f64) -> u32 {
     if !alpha.is_finite() {
         return TRANSLUCENCY_OPACITY_DEFAULT;
     }
-    let mut best = TRANSLUCENCY_OPACITY_MIN;
-    let mut best_diff = (dark_island_alpha(best as f64) - alpha).abs();
-    for p in (TRANSLUCENCY_OPACITY_MIN + 1)..=TRANSLUCENCY_OPACITY_MAX {
-        let diff = (dark_island_alpha(p as f64) - alpha).abs();
-        if diff < best_diff {
-            best = p;
-            best_diff = diff;
-        }
-    }
-    best
-}
-
-fn fmt(v: f64) -> String {
-    // Strip trailing zeros after decimal point to match JS String(number).
-    let s = format!("{v:.6}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    s.to_string()
+    let miss = |p: &u32| (dark_island_alpha(*p as f64) - alpha).abs();
+    (TRANSLUCENCY_OPACITY_MIN..=TRANSLUCENCY_OPACITY_MAX)
+        .min_by(|a, b| miss(a).total_cmp(&miss(b)))
+        .unwrap_or(TRANSLUCENCY_OPACITY_DEFAULT)
 }
 
 /// The 12 inline custom properties for a slider percent (without leading `--`
@@ -150,28 +133,24 @@ fn fmt(v: f64) -> String {
 pub fn vibrancy_coverage_variables(percent: f64) -> HashMap<String, String> {
     let l = light_coverage(percent);
     let d = dark_coverage(percent);
-    let (wl, wd) = window_coverage(percent);
-    let (sl, sd) = strip_shade_share(percent);
-    let mut map = HashMap::with_capacity(12);
-    map.insert("island-coverage".into(), fmt(l.island));
-    map.insert("island-structural-coverage".into(), fmt(l.structural));
-    map.insert("island-body-coverage".into(), fmt(l.body));
-    map.insert("island-coverage-dark".into(), fmt(d.island));
-    map.insert("island-structural-coverage-dark".into(), fmt(d.structural));
-    map.insert("island-body-coverage-dark".into(), fmt(d.body));
-    map.insert("material-window-coverage".into(), fmt(wl));
-    map.insert("material-window-coverage-dark".into(), fmt(wd));
-    map.insert(
-        "material-surface-coverage".into(),
-        fmt(surface_coverage(percent)),
-    );
-    map.insert("island-strip-shade".into(), fmt(sl));
-    map.insert("island-strip-shade-dark".into(), fmt(sd));
-    map.insert(
-        "material-opaque".into(),
-        material_opaque(percent).to_string(),
-    );
-    map
+    let (window_light, window_dark) = window_coverage(percent);
+    let (strip_light, strip_dark) = strip_shade_share(percent);
+    [
+        ("island-coverage", l.island),
+        ("island-structural-coverage", l.structural),
+        ("island-body-coverage", l.body),
+        ("island-coverage-dark", d.island),
+        ("island-structural-coverage-dark", d.structural),
+        ("island-body-coverage-dark", d.body),
+        ("material-window-coverage", window_light),
+        ("material-window-coverage-dark", window_dark),
+        ("material-surface-coverage", surface_coverage(percent)),
+        ("island-strip-shade", strip_light),
+        ("island-strip-shade-dark", strip_dark),
+        ("material-opaque", material_opaque(percent).into()),
+    ]
+    .map(|(name, value)| (name.to_string(), value.to_string()))
+    .into()
 }
 
 #[cfg(test)]

@@ -6,81 +6,26 @@
 
 use crate::domain::theme::Rgba;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MaterialResponse {
-    /// Backdrop luminance over a black wallpaper, 0..=255.
-    pub l0: f64,
-    /// Share of the wallpaper's luminance the backdrop keeps.
-    pub k: f64,
-}
+/// Luminance (0..=255) Windows 11 build 26200's dark acrylic shows over a
+/// black wallpaper with Transparency effects on (#1966).
+const ACRYLIC_DARK_FLOOR: f64 = 54.0;
 
-/// Measured on Windows 11 build 26200 with Transparency effects on (#1966).
-pub const ACRYLIC_DARK: MaterialResponse = MaterialResponse {
-    l0: 54.0,
-    k: 92.0 / 255.0,
-};
-
-pub const ACRYLIC_LIGHT: MaterialResponse = MaterialResponse {
-    l0: 135.0,
-    k: 92.0 / 255.0,
-};
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MaterialLayer {
-    pub target: [f64; 3],
-    pub alpha: f64,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Compensation {
-    pub colors: Vec<[f64; 3]>,
-    pub clamped: bool,
-}
-
-/// Solves bottom-up neutral offsets for `layers` so the floor `response` adds
-/// over `wallpaper_lum` cancels without shifting hue.
-pub fn compensate(
-    layers: &[MaterialLayer],
-    response: MaterialResponse,
-    wallpaper_lum: f64,
-) -> Compensation {
-    let mut excess = response.l0 - (1.0 - response.k) * wallpaper_lum;
-    let mut clamped = false;
-    let colors = layers
-        .iter()
-        .map(|layer| {
-            if layer.alpha.is_nan() || layer.alpha <= 0.0 {
-                return layer.target;
-            }
-            let a = layer.alpha.min(1.0);
-            let ideal = ((1.0 - a) * excess) / a;
-            let min_ch = layer.target[0].min(layer.target[1]).min(layer.target[2]);
-            let max_ch = layer.target[0].max(layer.target[1]).max(layer.target[2]);
-            let offset = min_ch.min((max_ch - 255.0).max(ideal));
-            if (offset - ideal).abs() > 1e-9 {
-                clamped = true;
-            }
-            excess = (1.0 - a) * excess - a * offset;
-            [
-                layer.target[0] - offset,
-                layer.target[1] - offset,
-                layer.target[2] - offset,
-            ]
-        })
-        .collect();
-    Compensation { colors, clamped }
-}
-
-fn layer_of(c: Rgba) -> MaterialLayer {
-    MaterialLayer {
-        target: [c.0 as f64, c.1 as f64, c.2 as f64],
-        alpha: c.3 as f64 / 255.0,
+/// Darkens `layer` by the neutral offset that cancels `excess` luminance
+/// behind it without shifting its hue. Returns its colour, and the excess a
+/// clamped offset leaves for the layer above.
+fn darken(layer: Rgba, excess: f64) -> (Rgba, f64) {
+    if layer.3 == 0 {
+        return (layer, excess);
     }
-}
-
-fn to_rgba(rgb: [f64; 3], alpha: u8) -> Rgba {
-    let ch = |v: f64| v.round().clamp(0.0, 255.0) as u8;
-    Rgba(ch(rgb[0]), ch(rgb[1]), ch(rgb[2]), alpha)
+    let a = layer.3 as f64 / 255.0;
+    let min = layer.0.min(layer.1).min(layer.2) as f64;
+    let max = layer.0.max(layer.1).max(layer.2) as f64;
+    let offset = min.min((max - 255.0).max(((1.0 - a) * excess) / a));
+    let ch = |v: u8| (v as f64 - offset).round().clamp(0.0, 255.0) as u8;
+    (
+        Rgba(ch(layer.0), ch(layer.1), ch(layer.2), layer.3),
+        (1.0 - a) * excess - a * offset,
+    )
 }
 
 /// Compensated `(window, island, structural)` colours under Windows 11 acrylic
@@ -94,16 +39,9 @@ pub fn compensate_acrylic(
     if !dark {
         return (window, island, structural);
     }
-    let body_layer = layer_of(window);
-    let body_comp = compensate(&[body_layer], ACRYLIC_DARK, 0.0).colors[0];
-    let out_window = to_rgba(body_comp, window.3);
-    let comp_over = |surface: Option<Rgba>| {
-        surface.map(|s| {
-            let res = compensate(&[body_layer, layer_of(s)], ACRYLIC_DARK, 0.0);
-            to_rgba(res.colors[1], s.3)
-        })
-    };
-    (out_window, comp_over(island), comp_over(structural))
+    let (window, excess) = darken(window, ACRYLIC_DARK_FLOOR);
+    let over = |surface: Option<Rgba>| surface.map(|s| darken(s, excess).0);
+    (window, over(island), over(structural))
 }
 
 #[cfg(test)]

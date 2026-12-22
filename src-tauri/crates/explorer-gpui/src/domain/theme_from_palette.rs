@@ -5,20 +5,9 @@
 //! `--background-solid`, `--divider`, `--accent`, contrast-solved `--text-*`
 //! and `-text` companion tokens).
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Rgb {
-    pub r: f64,
-    pub g: f64,
-    pub b: f64,
-}
-
-/// OKLCH colour: perceptual lightness 0..=1, chroma >= 0, hue in degrees.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Oklch {
-    pub l: f64,
-    pub c: f64,
-    pub h: f64,
-}
+/// sRGB channels, 0..=255. Unrounded, unlike `theme::Rgba`: the port matches
+/// the WebView's stylesheet byte for byte only if mixes round where it does.
+type Rgb = [f64; 3];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GeneratedTheme {
@@ -44,58 +33,54 @@ const SYSTEM_FILLS: [(&str, &str); 3] = [
     ("system-caution", "#ffa726"),
 ];
 
-const BLACK: Rgb = Rgb {
-    r: 8.0,
-    g: 9.0,
-    b: 12.0,
-};
-const WHITE: Rgb = Rgb {
-    r: 248.0,
-    g: 249.0,
-    b: 252.0,
-};
+const BLACK: Rgb = [8.0, 9.0, 12.0];
+const WHITE: Rgb = [248.0, 249.0, 252.0];
 
 /// JavaScript `Math.round` (rounds half toward +∞, matching TS `Math.round`).
-fn js_round(v: f64) -> i64 {
-    (v + 0.5).floor() as i64
+fn js_round(v: f64) -> f64 {
+    (v + 0.5).floor()
 }
 
-pub fn hex_to_rgb(hex: &str) -> Option<Rgb> {
+fn hex_to_rgb(hex: &str) -> Option<Rgb> {
     let trimmed = hex.trim();
     let digits = trimmed.strip_prefix('#').unwrap_or(trimmed);
     if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let n = u32::from_str_radix(digits, 16).ok()?;
-    Some(Rgb {
-        r: ((n >> 16) & 0xff) as f64,
-        g: ((n >> 8) & 0xff) as f64,
-        b: (n & 0xff) as f64,
-    })
+    let [_, r, g, b] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
+    Some([r, g, b].map(f64::from))
 }
 
-pub fn rgb_to_hex(c: Rgb) -> String {
-    let ch = |v: f64| js_round(v.clamp(0.0, 255.0)).clamp(0, 255) as u8;
-    format!("#{:02x}{:02x}{:02x}", ch(c.r), ch(c.g), ch(c.b))
+fn quantize(c: Rgb) -> Rgb {
+    c.map(|v| js_round(v.clamp(0.0, 255.0)))
+}
+
+fn rgb_to_hex(c: Rgb) -> String {
+    let [r, g, b] = quantize(c).map(|v| v as u8);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// An sRGB channel's linear light. WCAG's luminance and OKLCH bend at
+/// different `knee`s.
+fn to_linear(v: f64, knee: f64) -> f64 {
+    let s = v / 255.0;
+    if s <= knee {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 /// WCAG relative luminance, 0 (black) ..= 1 (white).
-pub fn luminance(c: Rgb) -> f64 {
-    let lin = |v: f64| {
-        let s = v / 255.0;
-        if s <= 0.03928 {
-            s / 12.92
-        } else {
-            ((s + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+fn luminance(c: Rgb) -> f64 {
+    let [r, g, b] = c.map(|v| to_linear(v, 0.03928));
+    0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
 /// Saturation in [0, 1] (HSL definition).
-fn saturation(c: Rgb) -> f64 {
-    let max = c.r.max(c.g).max(c.b) / 255.0;
-    let min = c.r.min(c.g).min(c.b) / 255.0;
+fn saturation([r, g, b]: Rgb) -> f64 {
+    let max = r.max(g).max(b) / 255.0;
+    let min = r.min(g).min(b) / 255.0;
     if max == min {
         return 0.0;
     }
@@ -109,19 +94,9 @@ fn saturation(c: Rgb) -> f64 {
 }
 
 /// WCAG contrast ratio, 1 (identical) ..= 21 (black on white).
-pub fn contrast_ratio(a: Rgb, b: Rgb) -> f64 {
+fn contrast_ratio(a: Rgb, b: Rgb) -> f64 {
     let (la, lb) = (luminance(a), luminance(b));
-    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
-    (hi + 0.05) / (lo + 0.05)
-}
-
-fn to_linear(v: f64) -> f64 {
-    let s = v / 255.0;
-    if s <= 0.04045 {
-        s / 12.92
-    } else {
-        ((s + 0.055) / 1.055).powf(2.4)
-    }
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
 fn from_linear(v: f64) -> f64 {
@@ -133,42 +108,41 @@ fn from_linear(v: f64) -> f64 {
         }
 }
 
-pub fn rgb_to_oklch(c: Rgb) -> Oklch {
-    let (lr, lg, lb) = (to_linear(c.r), to_linear(c.g), to_linear(c.b));
+/// OKLCH chroma (>= 0) and hue in degrees.
+fn chroma_and_hue(c: Rgb) -> (f64, f64) {
+    let [lr, lg, lb] = c.map(|v| to_linear(v, 0.04045));
     let l = (0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb).cbrt();
     let m = (0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb).cbrt();
     let s = (0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb).cbrt();
-    let big_l = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
     let a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
     let b = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
-    Oklch {
-        l: big_l,
-        c: a.hypot(b),
-        h: ((b.atan2(a) * 180.0) / std::f64::consts::PI + 360.0) % 360.0,
-    }
+    let hue = ((b.atan2(a) * 180.0) / std::f64::consts::PI + 360.0) % 360.0;
+    (a.hypot(b), hue)
 }
 
-fn oklch_to_linear(color: Oklch) -> [f64; 3] {
-    let rad = (color.h * std::f64::consts::PI) / 180.0;
-    let a = color.c * rad.cos();
-    let b = color.c * rad.sin();
-    let l = (color.l + 0.3963377774 * a + 0.2158037573 * b).powi(3);
-    let m = (color.l - 0.1055613458 * a - 0.0638541728 * b).powi(3);
-    let s = (color.l - 0.0894841775 * a - 1.291485548 * b).powi(3);
+/// `l`: perceptual lightness 0..=1.
+fn oklch_to_linear(l: f64, c: f64, h: f64) -> [f64; 3] {
+    let rad = (h * std::f64::consts::PI) / 180.0;
+    let a = c * rad.cos();
+    let b = c * rad.sin();
+    let l3 = (l + 0.3963377774 * a + 0.2158037573 * b).powi(3);
+    let m3 = (l - 0.1055613458 * a - 0.0638541728 * b).powi(3);
+    let s3 = (l - 0.0894841775 * a - 1.291485548 * b).powi(3);
     [
-        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-        -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+        4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
+        -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
+        -0.0041960863 * l3 - 0.7034186147 * m3 + 1.707614701 * s3,
     ]
 }
 
-fn oklch_to_rgb(color: Oklch) -> Rgb {
+/// The colour at the most chroma up to `chroma` that sRGB can show.
+fn oklch_to_rgb(l: f64, chroma: f64, h: f64) -> Rgb {
     let in_gamut = |c: f64| {
-        oklch_to_linear(Oklch { c, ..color })
+        oklch_to_linear(l, c, h)
             .into_iter()
             .all(|v| (-1e-6..=1.0 + 1e-6).contains(&v))
     };
-    let mut c = color.c;
+    let mut c = chroma;
     if !in_gamut(c) {
         let mut lo = 0.0;
         for _ in 0..24 {
@@ -181,17 +155,7 @@ fn oklch_to_rgb(color: Oklch) -> Rgb {
         }
         c = lo;
     }
-    let lin = oklch_to_linear(Oklch {
-        l: color.l.clamp(0.0, 1.0),
-        c,
-        h: color.h,
-    });
-    let ch = |v: f64| js_round(from_linear(v.clamp(0.0, 1.0)).clamp(0.0, 255.0)) as f64;
-    Rgb {
-        r: ch(lin[0]),
-        g: ch(lin[1]),
-        b: ch(lin[2]),
-    }
+    quantize(oklch_to_linear(l.clamp(0.0, 1.0), c, h).map(|v| from_linear(v.clamp(0.0, 1.0))))
 }
 
 fn worst_contrast(text: Rgb, surfaces: &[Rgb]) -> f64 {
@@ -202,8 +166,8 @@ fn worst_contrast(text: Rgb, surfaces: &[Rgb]) -> f64 {
 }
 
 fn solve_text_lightness(seed: Rgb, target: f64, surfaces: &[Rgb], lighter: bool) -> Rgb {
-    let Oklch { c, h, .. } = rgb_to_oklch(seed);
-    let at = |l: f64| oklch_to_rgb(Oklch { l, c, h });
+    let (c, h) = chroma_and_hue(seed);
+    let at = |l: f64| oklch_to_rgb(l, c, h);
     let mut pass = if lighter { 1.0 } else { 0.0 };
     let mut fail = if lighter { 0.0 } else { 1.0 };
     for _ in 0..30 {
@@ -216,50 +180,28 @@ fn solve_text_lightness(seed: Rgb, target: f64, surfaces: &[Rgb], lighter: bool)
     }
     let solved = at(pass);
     if worst_contrast(solved, surfaces) >= target {
-        return solved;
-    }
-    if lighter {
-        Rgb {
-            r: 255.0,
-            g: 255.0,
-            b: 255.0,
-        }
+        solved
     } else {
-        Rgb {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-        }
+        extreme(lighter)
     }
+}
+
+/// Pure white or black: the most contrast text can have.
+fn extreme(lighter: bool) -> Rgb {
+    [if lighter { 255.0 } else { 0.0 }; 3]
 }
 
 fn over(top: Rgb, alpha: f64, under: Rgb) -> Rgb {
-    let ch = |t: f64, u: f64| {
-        js_round(js_round(t) as f64 * alpha + js_round(u) as f64 * (1.0 - alpha)) as f64
-    };
-    Rgb {
-        r: ch(top.r, under.r),
-        g: ch(top.g, under.g),
-        b: ch(top.b, under.b),
-    }
+    std::array::from_fn(|i| js_round(js_round(top[i]) * alpha + js_round(under[i]) * (1.0 - alpha)))
 }
 
-pub fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
-    Rgb {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-    }
+fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
 
 fn rgba(c: Rgb, a: f64) -> String {
-    let ch = |v: f64| js_round(v);
-    let a_str = if (a - a.round()).abs() < 1e-12 {
-        format!("{}", a.round() as i64)
-    } else {
-        format!("{a}")
-    };
-    format!("rgba({}, {}, {}, {})", ch(c.r), ch(c.g), ch(c.b), a_str)
+    let [r, g, b] = c.map(js_round);
+    format!("rgba({r}, {g}, {b}, {a})")
 }
 
 /// A filesystem- and CSS-safe theme id from an arbitrary image name.
@@ -270,19 +212,12 @@ pub fn theme_id_from_name(image_name: &str) -> String {
         Some(i) if i + 1 < image_name.len() => &image_name[..i],
         _ => image_name,
     };
-    let mut slug = String::new();
-    let mut last_dash = true;
-    for ch in stem.chars().flat_map(char::to_lowercase) {
-        if ch.is_ascii_alphanumeric() {
-            slug.push(ch);
-            last_dash = false;
-        } else if !last_dash {
-            slug.push('-');
-            last_dash = true;
-        }
-    }
-    let slug = slug.trim_matches('-');
-    let clipped: String = slug.chars().take(40).collect();
+    let lower = stem.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let clipped: String = words.join("-").chars().take(40).collect();
     let base = if clipped.is_empty() {
         "theme"
     } else {
@@ -301,11 +236,10 @@ pub fn build_theme(hex_colors: &[String], id: &str, name: &str) -> Option<Genera
     let dominant = colors[0];
     let dark = luminance(dominant) < 0.4;
 
-    let mut bg = if dark {
-        mix(dominant, BLACK, 0.72)
-    } else {
-        mix(dominant, WHITE, 0.78)
-    };
+    // The ends of the scale the surfaces and the text move towards.
+    let (away, toward) = if dark { (BLACK, WHITE) } else { (WHITE, BLACK) };
+
+    let mut bg = mix(dominant, away, if dark { 0.72 } else { 0.78 });
     let bg_lum = luminance(bg);
 
     let mut by_sat = colors.clone();
@@ -313,34 +247,18 @@ pub fn build_theme(hex_colors: &[String], id: &str, name: &str) -> Option<Genera
     let accent = by_sat
         .into_iter()
         .find(|c| (luminance(*c) - bg_lum).abs() > 0.08)
-        .unwrap_or_else(|| mix(dominant, if dark { WHITE } else { BLACK }, 0.5));
-    let accent_adj = if dark {
-        if luminance(accent) < 0.18 {
-            mix(accent, WHITE, 0.35)
-        } else {
-            accent
-        }
-    } else if luminance(accent) > 0.6 {
-        mix(accent, BLACK, 0.35)
+        .unwrap_or_else(|| mix(dominant, toward, 0.5));
+    let illegible = if dark {
+        luminance(accent) < 0.18
+    } else {
+        luminance(accent) > 0.6
+    };
+    let accent_adj = if illegible {
+        mix(accent, toward, 0.35)
     } else {
         accent
     };
 
-    let toward = if dark { WHITE } else { BLACK };
-    let extreme = if dark {
-        Rgb {
-            r: 255.0,
-            g: 255.0,
-            b: 255.0,
-        }
-    } else {
-        Rgb {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-        }
-    };
-    let quantize = |c: Rgb| hex_to_rgb(&rgb_to_hex(c)).unwrap();
     let surfaces_for = |base: Rgb, ink: Rgb| -> [Rgb; 7] {
         let card = over(mix(base, toward, 0.09), 0.45, base);
         [
@@ -353,23 +271,17 @@ pub fn build_theme(hex_colors: &[String], id: &str, name: &str) -> Option<Genera
             quantize(over(accent_adj, SELECTED_ACCENT_ALPHA, base)),
         ]
     };
-    let ink_for = |base: Rgb| {
-        if dark {
-            mix(WHITE, base, 0.06)
-        } else {
-            mix(BLACK, base, 0.08)
-        }
-    };
+    let ink_for = |base: Rgb| mix(toward, base, if dark { 0.06 } else { 0.08 });
 
     let mut surfaces = surfaces_for(bg, ink_for(bg));
     for _ in 0..24 {
-        if worst_contrast(extreme, &surfaces) >= MIN_HEADROOM {
+        if worst_contrast(extreme(dark), &surfaces) >= MIN_HEADROOM {
             break;
         }
-        bg = mix(bg, if dark { BLACK } else { WHITE }, 0.2);
+        bg = mix(bg, away, 0.2);
         surfaces = surfaces_for(bg, ink_for(bg));
     }
-    let max_contrast = worst_contrast(extreme, &surfaces);
+    let max_contrast = worst_contrast(extreme(dark), &surfaces);
 
     let ink = ink_for(bg);
     let solve = |seed: Rgb, target: f64| solve_text_lightness(seed, target, &surfaces, dark);
@@ -410,12 +322,12 @@ pub fn build_theme(hex_colors: &[String], id: &str, name: &str) -> Option<Genera
         status_text.push_str(&fill_text(token, hex_to_rgb(hex).unwrap()));
     }
 
-    let raise = |t: f64| rgb_to_hex(mix(bg, if dark { WHITE } else { BLACK }, t));
-    let on_accent = if luminance(accent_adj) > 0.45 {
-        rgb_to_hex(BLACK)
+    let on_accent = rgb_to_hex(if luminance(accent_adj) > 0.45 {
+        BLACK
     } else {
-        rgb_to_hex(WHITE)
-    };
+        WHITE
+    });
+    let shadow = |on_dark, on_light| rgba(BLACK, if dark { on_dark } else { on_light });
 
     let comment_name = name.replace("*/", "* /");
     let mut css_name = String::with_capacity(name.len());
@@ -508,7 +420,7 @@ pub fn build_theme(hex_colors: &[String], id: &str, name: &str) -> Option<Genera
         bg_acrylic = rgba(mix(bg, toward, 0.04), 0.8),
         bg_card = rgba(mix(bg, toward, 0.09), 0.45),
         bg_card_sec = rgba(mix(bg, toward, 0.05), 0.4),
-        miller_bg = raise(0.03),
+        miller_bg = rgb_to_hex(mix(bg, toward, 0.03)),
         content_bg = rgba(bg, 0.35),
         surface_stroke = rgba(ink, 0.09),
         surface_stroke_flyout = rgba(ink, 0.14),
@@ -530,11 +442,11 @@ pub fn build_theme(hex_colors: &[String], id: &str, name: &str) -> Option<Genera
         sys_crit = SYSTEM_FILLS[0].1,
         sys_succ = SYSTEM_FILLS[1].1,
         sys_caut = SYSTEM_FILLS[2].1,
-        sh_flyout = rgba(BLACK, if dark { 0.5 } else { 0.14 }),
-        sh_dialog = rgba(BLACK, if dark { 0.6 } else { 0.18 }),
-        sh_tooltip = rgba(BLACK, if dark { 0.4 } else { 0.12 }),
-        sh_card = rgba(BLACK, if dark { 0.26 } else { 0.06 }),
-        sh_subtle = rgba(BLACK, if dark { 0.2 } else { 0.05 }),
+        sh_flyout = shadow(0.5, 0.14),
+        sh_dialog = shadow(0.6, 0.18),
+        sh_tooltip = shadow(0.4, 0.12),
+        sh_card = shadow(0.26, 0.06),
+        sh_subtle = shadow(0.2, 0.05),
         mica_overlay = rgba(bg, 0.5),
     );
     Some(GeneratedTheme {

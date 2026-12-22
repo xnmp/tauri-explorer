@@ -20,7 +20,7 @@
 
 use std::collections::HashMap;
 
-use crate::domain::theme::Rgba;
+use crate::domain::theme::{Rgba, ShadowLayer, Shadows};
 
 /// One theme: metadata and its custom properties (without the `--`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,12 +110,11 @@ pub(crate) fn rules(css: &str) -> Vec<(String, String)> {
         }
         let selector = rest[..brace].trim().to_string();
         let end = block_end(&css, pos + brace);
-        let closed = css[..end].ends_with('}');
-        let body_end = if closed { end - 1 } else { end };
-        let body = css[pos + brace + 1..body_end.max(pos + brace + 1)].to_string();
         // An unterminated block is dropped, as a browser drops it.
-        if closed && !selector.starts_with('@') && !body.contains('{') {
-            out.push((selector, body));
+        if let Some(body) = css[pos + brace + 1..end].strip_suffix('}') {
+            if !selector.starts_with('@') && !body.contains('{') {
+                out.push((selector, body.to_string()));
+            }
         }
         pos = end;
     }
@@ -134,30 +133,27 @@ pub(crate) fn declarations(body: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// What a selector's declarations apply to.
 enum Target {
-    Base(String),
-    PremiumOff(String),
     Root,
+    Theme { id: String, premium_off: bool },
 }
 
 fn target(selector: &str) -> Option<Target> {
     let selector = selector.trim();
-    if selector == ":root" || selector == ":where(:root)" || selector == "html" {
+    if matches!(selector, ":root" | ":where(:root)" | "html") {
         return Some(Target::Root);
     }
     let rest = selector.strip_prefix("[data-theme=")?;
     let quote = rest.chars().next().filter(|c| *c == '"' || *c == '\'')?;
-    let rest = &rest[1..];
-    let close = rest.find(quote)?;
-    let id = rest[..close].to_string();
-    let after = rest[close + 1..].strip_prefix(']')?.trim();
-    match after.replace(' ', "").as_str() {
-        "" => Some(Target::Base(id)),
-        ":not([data-premium=\"true\"])" | ":not([data-premium='true'])" => {
-            Some(Target::PremiumOff(id))
-        }
-        _ => None,
-    }
+    let (id, after) = rest[1..].split_once(quote)?;
+    let premium_off = match after.strip_prefix(']')?.replace(' ', "").trim() {
+        "" => false,
+        ":not([data-premium=\"true\"])" | ":not([data-premium='true'])" => true,
+        _ => return None,
+    };
+    let id = id.to_string();
+    Some(Target::Theme { id, premium_off })
 }
 
 /// A CSS string token's text: quotes removed, backslash escapes decoded.
@@ -184,96 +180,75 @@ fn unquote(s: &str) -> String {
 
 /// Parses one stylesheet.
 pub fn parse(css: &str) -> Sheet {
-    let mut sheet = Sheet::default();
-    // Per id: base vars, premium-off vars, metadata seen, scheme.
+    /// The rules of one id so far.
+    #[derive(Default)]
     struct Acc {
         base: HashMap<String, String>,
         off: HashMap<String, String>,
-        named: bool,
         dark: Option<bool>,
     }
+    let mut sheet = Sheet::default();
     let mut order: Vec<String> = Vec::new();
     let mut acc: HashMap<String, Acc> = HashMap::new();
     for (selectors, body) in rules(css) {
         let decls = declarations(&body);
-        for selector in selectors.split(',') {
-            let Some(t) = target(selector) else { continue };
-            let (id, premium_off) = match t {
-                Target::Root => {
-                    for (n, v) in &decls {
-                        if let Some(var) = n.strip_prefix("--") {
-                            sheet.root.insert(var.to_string(), v.clone());
-                        }
-                    }
-                    continue;
-                }
-                Target::Base(id) => (id, false),
-                Target::PremiumOff(id) => (id, true),
+        let properties = || {
+            decls
+                .iter()
+                .filter_map(|(n, v)| Some((n.strip_prefix("--")?.to_string(), v.clone())))
+        };
+        for target in selectors.split(',').filter_map(target) {
+            let Target::Theme { id, premium_off } = target else {
+                sheet.root.extend(properties());
+                continue;
             };
-            let entry = acc.entry(id.clone()).or_insert_with(|| {
+            let entry = acc.entry(id).or_insert_with_key(|id| {
                 order.push(id.clone());
-                Acc {
-                    base: HashMap::new(),
-                    off: HashMap::new(),
-                    named: false,
-                    dark: None,
-                }
+                Acc::default()
             });
-            for (n, v) in &decls {
-                if n == "color-scheme" && !premium_off {
-                    entry.dark = Some(v.split_whitespace().next() == Some("dark"));
-                } else if let Some(var) = n.strip_prefix("--") {
-                    let map = if premium_off {
-                        &mut entry.off
-                    } else {
-                        &mut entry.base
-                    };
-                    map.insert(var.to_string(), v.clone());
-                    if var == "theme-name" && !premium_off {
-                        entry.named = true;
-                    }
-                }
+            if premium_off {
+                entry.off.extend(properties());
+                continue;
+            }
+            entry.base.extend(properties());
+            if let Some((_, v)) = decls.iter().rfind(|(n, _)| n == "color-scheme") {
+                entry.dark = Some(v.split_whitespace().next() == Some("dark"));
             }
         }
     }
     for id in order {
-        let Some(a) = acc.remove(&id) else { continue };
-        if !a.named {
+        let Some(Acc { base, off, dark }) = acc.remove(&id) else {
             continue;
+        };
+        if base.contains_key("theme-name") {
+            let mut vars = base.clone();
+            vars.extend(off);
+            sheet.themes.push(theme_def(id, vars, base, dark));
         }
-        let premium = a.base.clone();
-        let mut vars = a.base;
-        vars.extend(a.off);
-        let mut def = theme_def(id, vars, a.dark.unwrap_or(false));
-        def.premium = premium;
-        def.scheme_declared = a.dark.is_some();
-        sheet.themes.push(def);
     }
     sheet
 }
 
-fn theme_def(id: String, vars: HashMap<String, String>, dark: bool) -> ThemeDef {
-    let name = vars
-        .get("theme-name")
-        .map(|n| unquote(n))
-        .unwrap_or_default();
-    let description = vars
-        .get("theme-description")
-        .map(|d| unquote(d))
-        .unwrap_or_default();
-    let order = vars
-        .get("theme-order")
-        .and_then(|o| o.trim().parse::<i64>().ok())
-        .unwrap_or(999);
+/// `dark`: the declared scheme, if any.
+fn theme_def(
+    id: String,
+    vars: HashMap<String, String>,
+    premium: HashMap<String, String>,
+    dark: Option<bool>,
+) -> ThemeDef {
+    let text = |name: &str| vars.get(name).map(|v| unquote(v)).unwrap_or_default();
     ThemeDef {
         id,
-        name,
-        description,
-        order,
-        dark,
-        scheme_declared: false,
-        premium: vars.clone(),
+        name: text("theme-name"),
+        description: text("theme-description"),
+        order: vars
+            .get("theme-order")
+            .and_then(|o| o.trim().parse().ok())
+            .unwrap_or(999),
+        dark: dark.unwrap_or(false),
+        scheme_declared: dark.is_some(),
         vars,
+        premium,
     }
 }
 
@@ -286,51 +261,56 @@ pub fn merge(sheets: &[Sheet]) -> (Vec<ThemeDef>, HashMap<String, String>) {
     for sheet in sheets {
         root.extend(sheet.root.clone());
         for t in &sheet.themes {
-            match themes.iter().position(|e| e.id == t.id) {
+            let scheme = |t: &ThemeDef| t.scheme_declared.then_some(t.dark);
+            let merged = match themes.iter().position(|e| e.id == t.id) {
                 Some(i) => {
-                    let mut vars = std::mem::take(&mut themes[i].vars);
-                    vars.extend(t.vars.clone());
-                    let mut premium = std::mem::take(&mut themes[i].premium);
-                    premium.extend(t.premium.clone());
                     // The id moves to where its last definition stands.
-                    let earlier = themes.remove(i);
-                    let (dark, declared) = if t.scheme_declared {
-                        (t.dark, true)
-                    } else {
-                        (earlier.dark, earlier.scheme_declared)
-                    };
-                    let mut merged = theme_def(t.id.clone(), vars, dark);
-                    merged.scheme_declared = declared;
-                    merged.premium = premium;
-                    merged.name = t.name.clone();
-                    themes.push(merged);
+                    let mut earlier = themes.remove(i);
+                    let dark = scheme(t).or(scheme(&earlier));
+                    earlier.vars.extend(t.vars.clone());
+                    earlier.premium.extend(t.premium.clone());
+                    theme_def(earlier.id, earlier.vars, earlier.premium, dark)
                 }
-                None => themes.push(t.clone()),
-            }
+                None => t.clone(),
+            };
+            themes.push(merged);
         }
     }
     themes.sort_by_key(|t| t.order);
     (themes, root)
 }
 
-/// Splits function arguments at top-level commas.
-pub(crate) fn args(inner: &str) -> Vec<&str> {
+/// Splits where `separator` matches outside parentheses.
+fn split_top(s: &str, separator: impl Fn(char) -> bool) -> Vec<&str> {
     let mut out = Vec::new();
     let mut depth = 0i32;
     let mut start = 0;
-    for (i, c) in inner.char_indices() {
+    for (i, c) in s.char_indices() {
         match c {
             '(' => depth += 1,
             ')' => depth -= 1,
-            ',' if depth == 0 => {
-                out.push(inner[start..i].trim());
-                start = i + 1;
+            c if depth == 0 && separator(c) => {
+                out.push(&s[start..i]);
+                start = i + c.len_utf8();
             }
             _ => {}
         }
     }
-    out.push(inner[start..].trim());
+    out.push(&s[start..]);
     out
+}
+
+/// Splits function arguments at top-level commas.
+pub(crate) fn args(inner: &str) -> Vec<&str> {
+    let parts = split_top(inner, |c| c == ',');
+    parts.into_iter().map(str::trim).collect()
+}
+
+/// Splits at top-level whitespace.
+fn words(s: &str) -> Vec<&str> {
+    let mut words = split_top(s, char::is_whitespace);
+    words.retain(|w| !w.is_empty());
+    words
 }
 
 pub(crate) fn function<'a>(value: &'a str, name: &str) -> Option<&'a str> {
@@ -338,57 +318,32 @@ pub(crate) fn function<'a>(value: &'a str, name: &str) -> Option<&'a str> {
     rest.strip_suffix(')')
 }
 
-fn channel(v: &str) -> Option<f32> {
+/// A number, or a percentage of `whole`.
+fn number(v: &str, whole: f32) -> Option<f32> {
     let v = v.trim();
-    if let Some(p) = v.strip_suffix('%') {
-        return p.trim().parse::<f32>().ok().map(|p| p / 100.0 * 255.0);
+    match v.strip_suffix('%') {
+        Some(p) => p.trim().parse::<f32>().ok().map(|p| p / 100.0 * whole),
+        None => v.parse().ok(),
     }
-    v.parse::<f32>().ok()
-}
-
-fn alpha(v: &str) -> Option<f32> {
-    let v = v.trim();
-    if let Some(p) = v.strip_suffix('%') {
-        return p.trim().parse::<f32>().ok().map(|p| p / 100.0);
-    }
-    v.parse::<f32>().ok()
 }
 
 fn hex(digits: &str) -> Option<Rgba> {
-    // ASCII hex digits only: `from_str_radix` takes a leading `+`, and a
-    // byte slice through a multi-byte character would panic.
+    // ASCII hex digits only: `from_str_radix` takes a leading `+`.
     if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let n = |s: &str| u8::from_str_radix(s, 16).ok();
-    let d = |c: &str| n(&c.repeat(2));
-    match digits.len() {
-        3 => Some(Rgba(
-            d(&digits[0..1])?,
-            d(&digits[1..2])?,
-            d(&digits[2..3])?,
-            255,
-        )),
-        4 => Some(Rgba(
-            d(&digits[0..1])?,
-            d(&digits[1..2])?,
-            d(&digits[2..3])?,
-            d(&digits[3..4])?,
-        )),
-        6 => Some(Rgba(
-            n(&digits[0..2])?,
-            n(&digits[2..4])?,
-            n(&digits[4..6])?,
-            255,
-        )),
-        8 => Some(Rgba(
-            n(&digits[0..2])?,
-            n(&digits[2..4])?,
-            n(&digits[4..6])?,
-            n(&digits[6..8])?,
-        )),
-        _ => None,
+    let digits = match digits.len() {
+        3 | 4 => digits.chars().flat_map(|c| [c, c]).collect(),
+        _ => digits.to_string(),
+    };
+    let n = u32::from_str_radix(&digits, 16).ok()?;
+    let [r, g, b, a] = match digits.len() {
+        6 => (n << 8) | 0xff,
+        8 => n,
+        _ => return None,
     }
+    .to_be_bytes();
+    Some(Rgba(r, g, b, a))
 }
 
 fn clamp_u8(v: f32) -> u8 {
@@ -419,36 +374,35 @@ pub fn shadows(
     value: &str,
     lookup: &dyn Fn(&str) -> Option<String>,
     dark: bool,
-) -> Option<crate::domain::theme::Shadows> {
-    shadows_at(value, lookup, dark, 0)
+) -> Option<Shadows> {
+    let mut value = value.trim().to_string();
+    for _ in 0..=8 {
+        let Some(inner) = function(&value, "var") else {
+            return shadow_layers(&value, lookup, dark);
+        };
+        let parts = args(inner);
+        let name = parts.first()?.trim_start_matches("--");
+        value = match lookup(name) {
+            Some(raw) => raw.trim().to_string(),
+            None => parts.get(1)?.to_string(),
+        };
+    }
+    None // a var() cycle
 }
 
-fn shadows_at(
+fn shadow_layers(
     value: &str,
     lookup: &dyn Fn(&str) -> Option<String>,
     dark: bool,
-    depth: u8,
-) -> Option<crate::domain::theme::Shadows> {
-    use crate::domain::theme::{ShadowLayer, Shadows};
-    let value = value.trim();
-    if depth > 8 {
-        return None;
-    }
-    if let Some(inner) = function(value, "var") {
-        let parts = args(inner);
-        let name = parts.first()?.trim().trim_start_matches("--");
-        return match lookup(name) {
-            Some(raw) => shadows_at(&raw, lookup, dark, depth + 1),
-            None => shadows_at(parts.get(1)?, lookup, dark, depth + 1),
-        };
-    }
+) -> Option<Shadows> {
     if value.eq_ignore_ascii_case("none") {
         return Some(Shadows::default());
     }
-    let mut out = Shadows::default();
-    for (slot, layer) in args(value).into_iter().enumerate() {
+    let layer = |layer: &str| {
         let mut lengths = Vec::new();
-        let mut color = None;
+        // CSS: a shadow without a colour takes `currentcolor`; every
+        // theme names one, so black stands in.
+        let mut color = Rgba(0, 0, 0, 255);
         let mut inset = false;
         for token in words(layer) {
             if token.eq_ignore_ascii_case("inset") {
@@ -456,52 +410,21 @@ fn shadows_at(
             } else if let Some(len) = length(token) {
                 lengths.push(len);
             } else {
-                color = Some(self::color(token, lookup, dark)?);
+                color = self::color(token, lookup, dark)?;
             }
         }
-        if !(2..=4).contains(&lengths.len()) {
-            return None;
-        }
-        let layer = ShadowLayer {
-            x: lengths[0],
-            y: lengths[1],
-            blur: lengths.get(2).copied().unwrap_or(0),
-            spread: lengths.get(3).copied().unwrap_or(0),
-            // CSS: a shadow without a colour takes `currentcolor`; every
-            // theme names one, so black stands in.
-            color: color.unwrap_or(Rgba(0, 0, 0, 255)),
+        let at = |i: usize| lengths.get(i).copied().unwrap_or(0);
+        (2..=4).contains(&lengths.len()).then(|| ShadowLayer {
+            x: at(0),
+            y: at(1),
+            blur: at(2),
+            spread: at(3),
+            color,
             inset,
-        };
-        if let Some(cell) = out.0.get_mut(slot) {
-            *cell = Some(layer);
-        }
-    }
-    Some(out)
-}
-
-/// Splits at top-level whitespace (not inside parentheses).
-fn words(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut depth = 0i32;
-    let mut start = None;
-    for (i, c) in s.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            c if c.is_whitespace() && depth == 0 => {
-                if let Some(st) = start.take() {
-                    out.push(&s[st..i]);
-                }
-                continue;
-            }
-            _ => {}
-        }
-        start.get_or_insert(i);
-    }
-    if let Some(st) = start {
-        out.push(&s[st..]);
-    }
-    out
+        })
+    };
+    let layers: Vec<ShadowLayer> = args(value).into_iter().map(layer).collect::<Option<_>>()?;
+    Some(Shadows([layers.first().copied(), layers.get(1).copied()]))
 }
 
 /// A `px` length or a bare `0`, rounded to whole pixels.
@@ -514,143 +437,82 @@ fn length(token: &str) -> Option<i32> {
     Some(n.round() as i32)
 }
 
+/// Evaluates the alpha of a relative colour (`alpha`, a number, `calc()`,
+/// `min()`, `max()`, `+ - * /`), `alpha` being the origin's.
 fn eval_alpha_expr(expr: &str, origin_alpha: f32) -> Option<f32> {
     let mut s = expr.trim();
-    while s.starts_with('(') && s.ends_with(')') {
-        // Only strip outer parens if they match each other.
-        let mut depth = 0i32;
-        let mut wraps_all = true;
-        for (i, c) in s.char_indices() {
-            match c {
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 && i + 1 < s.len() {
-                        wraps_all = false;
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-        if wraps_all {
-            s = s[1..s.len() - 1].trim();
-        } else {
-            break;
-        }
+    while let Some(inner) = ungroup(s) {
+        s = inner.trim();
     }
+    let eval = |e: &str| eval_alpha_expr(e, origin_alpha);
     if let Some(inner) = function(s, "calc") {
-        return eval_alpha_expr(inner, origin_alpha);
+        return eval(inner);
     }
-    if let Some(inner) = function(s, "min") {
-        let vals: Option<Vec<f32>> = args(inner)
-            .into_iter()
-            .map(|a| eval_alpha_expr(a, origin_alpha))
-            .collect();
-        return vals?.into_iter().reduce(f32::min);
-    }
-    if let Some(inner) = function(s, "max") {
-        let vals: Option<Vec<f32>> = args(inner)
-            .into_iter()
-            .map(|a| eval_alpha_expr(a, origin_alpha))
-            .collect();
-        return vals?.into_iter().reduce(f32::max);
-    }
-    // Split on lowest-precedence `+` / `-` at depth 0 (rightmost binary op).
-    let find_op = |ops: &[u8]| -> Option<(usize, u8)> {
-        let bytes = s.as_bytes();
-        let mut depth = 0i32;
-        for i in (0..bytes.len()).rev() {
-            match bytes[i] {
-                b')' => depth += 1,
-                b'(' => depth -= 1,
-                b if depth == 0 && ops.contains(&b) => {
-                    // Ensure binary operator (not unary sign after operator/start).
-                    let prev = s[..i].trim_end();
-                    if prev.is_empty()
-                        || prev.ends_with('+')
-                        || prev.ends_with('-')
-                        || prev.ends_with('*')
-                        || prev.ends_with('/')
-                        || prev.ends_with('e')
-                        || prev.ends_with('E')
-                    {
-                        continue;
-                    }
-                    return Some((i, b));
-                }
-                _ => {}
-            }
+    for (name, pick) in [("min", f32::min as fn(f32, f32) -> f32), ("max", f32::max)] {
+        if let Some(inner) = function(s, name) {
+            let values: Option<Vec<f32>> = args(inner).into_iter().map(eval).collect();
+            return values?.into_iter().reduce(pick);
         }
-        None
-    };
-    if let Some((i, op)) = find_op(b"+-") {
-        let lhs = eval_alpha_expr(&s[..i], origin_alpha)?;
-        let rhs = eval_alpha_expr(&s[i + 1..], origin_alpha)?;
-        return Some(if op == b'+' { lhs + rhs } else { lhs - rhs });
     }
-    if let Some((i, op)) = find_op(b"*/") {
-        let lhs = eval_alpha_expr(&s[..i], origin_alpha)?;
-        let rhs = eval_alpha_expr(&s[i + 1..], origin_alpha)?;
-        return if op == b'*' {
-            Some(lhs * rhs)
-        } else if rhs == 0.0 {
-            None
-        } else {
-            Some(lhs / rhs)
-        };
+    for ops in [b"+-", b"*/"] {
+        if let Some(i) = binary_operator(s, ops) {
+            let (lhs, rhs) = (eval(&s[..i])?, eval(&s[i + 1..])?);
+            return match s.as_bytes()[i] {
+                b'+' => Some(lhs + rhs),
+                b'-' => Some(lhs - rhs),
+                b'*' => Some(lhs * rhs),
+                _ => (rhs != 0.0).then(|| lhs / rhs),
+            };
+        }
     }
     if s == "alpha" {
         return Some(origin_alpha);
     }
-    alpha(s)
+    number(s, 1.0)
 }
 
-/// Splits `from <origin> r g b [/ <alpha>]` at top-level depth 0.
-fn parse_relative_rgb(inner: &str) -> Option<(&str, Option<&str>)> {
-    let rest = inner.trim().strip_prefix("from")?.trim_start();
-    // Walk top-level tokens to find `r g b` outside parentheses.
+/// What `(…)` holds. `(a) + (b)` is not one group: its first `(` closes
+/// before the end.
+fn ungroup(s: &str) -> Option<&str> {
+    let inner = s.strip_prefix('(')?.strip_suffix(')')?;
     let mut depth = 0i32;
-    let mut tokens: Vec<(usize, usize)> = Vec::new();
-    let mut start = None;
-    for (i, c) in rest.char_indices() {
-        match c {
-            '(' => {
-                depth += 1;
-                start.get_or_insert(i);
+    let one_group = inner.chars().all(|c| {
+        depth += i32::from(c == '(') - i32::from(c == ')');
+        depth >= 0
+    });
+    one_group.then_some(inner)
+}
+
+/// The rightmost of `ops` outside parentheses that has a left operand (not a
+/// sign or an exponent's).
+fn binary_operator(s: &str, ops: &[u8]) -> Option<usize> {
+    let mut depth = 0i32;
+    s.bytes().enumerate().rev().find_map(|(i, b)| {
+        match b {
+            b')' => depth += 1,
+            b'(' => depth -= 1,
+            b if depth == 0 && ops.contains(&b) => {
+                let left = s[..i].trim_end();
+                return (!left.is_empty() && !left.ends_with(['+', '-', '*', '/', 'e', 'E']))
+                    .then_some(i);
             }
-            ')' => depth -= 1,
-            c if c.is_whitespace() && depth == 0 => {
-                if let Some(s) = start.take() {
-                    tokens.push((s, i));
-                }
-            }
-            '/' if depth == 0 => {
-                if let Some(s) = start.take() {
-                    tokens.push((s, i));
-                }
-                tokens.push((i, i + 1));
-            }
-            _ => {
-                start.get_or_insert(i);
-            }
+            _ => {}
         }
-    }
-    if let Some(s) = start {
-        tokens.push((s, rest.len()));
-    }
-    for i in 0..tokens.len().saturating_sub(2) {
-        if &rest[tokens[i].0..tokens[i].1] == "r"
-            && &rest[tokens[i + 1].0..tokens[i + 1].1] == "g"
-            && &rest[tokens[i + 2].0..tokens[i + 2].1] == "b"
-        {
-            let origin = rest[..tokens[i].0].trim();
-            let after = rest[tokens[i + 2].1..].trim();
-            let alpha_expr = after.strip_prefix('/').map(str::trim);
-            return (!origin.is_empty()).then_some((origin, alpha_expr));
-        }
-    }
-    None
+        None
+    })
+}
+
+/// Splits `from <origin> r g b [/ <alpha>]` into its origin and alpha.
+fn parse_relative_rgb(inner: &str) -> Option<(String, Option<String>)> {
+    let rest = inner.trim().strip_prefix("from")?;
+    let spaced = split_top(rest, |c| c == '/').join(" / ");
+    let words = words(&spaced);
+    let at = words.windows(3).position(|w| w == ["r", "g", "b"])?;
+    let alpha = match &words[at + 3..] {
+        ["/", alpha @ ..] => Some(alpha.join(" ")),
+        _ => None,
+    };
+    (at > 0).then(|| (words[..at].join(" "), alpha))
 }
 
 fn resolve_f32(
@@ -697,7 +559,7 @@ fn resolve_f32(
             let s = s.trim();
             match s.rsplit_once(' ') {
                 Some((c, p)) if p.ends_with('%') => {
-                    Some((resolve_f32(c, lookup, dark, depth + 1)?, alpha(p)))
+                    Some((resolve_f32(c, lookup, dark, depth + 1)?, number(p, 1.0)))
                 }
                 _ => Some((resolve_f32(s, lookup, dark, depth + 1)?, None)),
             }
@@ -716,33 +578,32 @@ fn resolve_f32(
     }
     let inner = function(&lower, "rgba").or_else(|| function(&lower, "rgb"))?;
     if let Some((origin, alpha_expr)) = parse_relative_rgb(inner) {
-        let base = resolve_f32(origin, lookup, dark, depth + 1)?;
+        let base = resolve_f32(&origin, lookup, dark, depth + 1)?;
         let out_a = match alpha_expr {
-            Some(expr) => eval_alpha_expr(expr, base[3])?.clamp(0.0, 1.0),
+            Some(expr) => eval_alpha_expr(&expr, base[3])?.clamp(0.0, 1.0),
             None => base[3],
         };
         return Some([base[0], base[1], base[2], out_a]);
     }
-    let (rgb, a) = match inner.split_once('/') {
-        Some((rgb, a)) => (rgb.to_string(), Some(a.to_string())),
-        None => (inner.to_string(), None),
+    let (rgb, slash) = match inner.split_once('/') {
+        Some((rgb, a)) => (rgb, Some(a)),
+        None => (inner, None),
     };
     let parts: Vec<&str> = if rgb.contains(',') {
-        rgb.split(',').map(str::trim).collect()
+        rgb.split(',').collect()
     } else {
         rgb.split_whitespace().collect()
     };
-    let (r, g, b, a) = match (parts.as_slice(), a) {
-        ([r, g, b], None) => (*r, *g, *b, "1".to_string()),
-        ([r, g, b], Some(a)) => (*r, *g, *b, a),
-        ([r, g, b, a], None) => (*r, *g, *b, a.to_string()),
+    let (r, g, b, a) = match (parts.as_slice(), slash) {
+        ([r, g, b], a) => (r, g, b, a.unwrap_or("1")),
+        ([r, g, b, a], None) => (r, g, b, *a),
         _ => return None,
     };
     Some([
-        channel(r)?,
-        channel(g)?,
-        channel(b)?,
-        alpha(&a)?.clamp(0.0, 1.0),
+        number(r, 255.0)?,
+        number(g, 255.0)?,
+        number(b, 255.0)?,
+        number(a, 1.0)?.clamp(0.0, 1.0),
     ])
 }
 
@@ -855,6 +716,22 @@ mod tests {
         assert_eq!(
             color("color-mix(in srgb, #ffffff 50%, #000000)", &vars, false),
             Some(Rgba(128, 128, 128, 255))
+        );
+    }
+
+    /// Redundant parentheses unwrap without a stack frame each.
+    #[test]
+    fn deeply_grouped_alphas_resolve() {
+        let c = |v: &str| color(v, &no_vars, false);
+        let deep = |n: usize| {
+            let (open, close) = ("(".repeat(n), ")".repeat(n));
+            c(&format!("rgb(from #fff r g b / {open}alpha * 0.5{close})"))
+        };
+        assert_eq!(deep(1), Some(Rgba(255, 255, 255, 128)));
+        assert_eq!(deep(5_000), deep(1));
+        assert_eq!(
+            c("rgb(from #fff r g b / (alpha * 0.25) + (0.5 / 2))"),
+            Some(Rgba(255, 255, 255, 128))
         );
     }
 

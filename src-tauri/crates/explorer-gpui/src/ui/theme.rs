@@ -189,15 +189,6 @@ pub fn system_dark(window: &Window) -> bool {
     )
 }
 
-/// Whether `settings` draw dark in `window` (`system` follows the window's
-/// appearance; any other theme by its colour scheme).
-pub fn is_dark(settings: &Settings, window: &Window, cx: &App) -> bool {
-    AppState::get(cx)
-        .themes
-        .resolve(&settings.theme, system_dark(window))
-        .dark
-}
-
 /// Applies the theme and zoom of `settings` (no-op when already applied).
 pub fn apply_settings(settings: &Settings, window: &Window, cx: &mut App) {
     apply_theme(&settings.theme, settings.zoom_level as f32, window, cx);
@@ -307,7 +298,7 @@ pub fn apply(t: ThemeTokens, id: &str, zoom: f32, cx: &mut App) {
     );
     // Overrides must follow `change`, which reloads the registered theme.
     Theme::update(cx, |theme| {
-        let c = |v: Rgba| hsla(v);
+        let c = hsla;
         theme.colors.background = c(t.background);
         theme.colors.foreground = c(t.text_primary);
         theme.colors.muted_foreground = c(t.text_secondary);

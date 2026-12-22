@@ -5,13 +5,14 @@
 //! [`DARK`] are the "light" and "dark" themes with Premium off; a theme that
 //! leaves a variable unset takes it from the one matching its scheme.
 
+use std::collections::HashMap;
+
+use crate::domain::file_icons::{suggested_pack, IconColors, TINTED};
+use crate::domain::theme_css::{self, Sheet, ThemeDef};
+
 /// RGBA colour, 0..=255 per channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgba(pub u8, pub u8, pub u8, pub u8);
-
-use std::collections::HashMap;
-
-use crate::domain::theme_css::{self, Sheet, ThemeDef};
 
 impl Rgba {
     pub const fn hex(rgb: u32) -> Self {
@@ -124,99 +125,159 @@ impl Shadows {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ThemeTokens {
-    pub dark: bool,
-    pub accent: Rgba,
-    /// `--accent-light`: Markdown preview headings.
-    pub accent_light: Rgba,
-    pub text_primary: Rgba,
-    pub text_secondary: Rgba,
-    pub text_tertiary: Rgba,
-    pub text_on_accent: Rgba,
-    pub background: Rgba,
-    /// Panes and title bar.
-    pub card: Rgba,
-    /// Sidebar, status bar, navigation bar.
-    pub card_secondary: Rgba,
-    /// Menus and dialogs.
-    pub acrylic: Rgba,
-    pub hover: Rgba,
-    pub pressed: Rgba,
-    pub divider: Rgba,
-    pub control_stroke: Rgba,
-    /// `--control-stroke-secondary`: the 2px bottom edge of a dialog's
-    /// text field at rest (`modal.css` `.form-field input`).
-    pub control_stroke_secondary: Rgba,
-    /// `--control-fill`: inputs, selects, buttons and switches at rest.
-    pub control_fill: Rgba,
-    /// `--control-fill-secondary`: the same controls hovered.
-    pub control_fill_secondary: Rgba,
-    /// `--surface-stroke`: the outline of dialogs and cards.
-    pub surface_stroke: Rgba,
-    /// `--surface-stroke-flyout`: the outline of a `.modal-card` dialog
-    /// (`modal.css`) and of menus.
-    pub surface_stroke_flyout: Rgba,
-    /// `--control-fill-tertiary`: a secondary dialog button pressed.
-    pub control_fill_tertiary: Rgba,
-    /// `--accent-dark`: a primary dialog button hovered.
-    pub accent_dark: Rgba,
-    /// `--shadow-dialog`: a dialog card's shadow.
-    pub shadow_dialog: Shadows,
-    pub critical: Rgba,
-    pub success: Rgba,
-    pub caution: Rgba,
-    pub folder: Rgba,
-    /// `--icon-git-badge`: a repository folder's colour. The bundled
-    /// themes set it to their accent; a theme that leaves it unset gets
-    /// `FolderIcon.svelte`'s fallback, Git red `#f05033`.
-    pub git_badge: Rgba,
-    /// `--icon-git-badge-glyph`: the branch glyph knocked out of a
-    /// repository folder (`FolderDecoration.svelte`'s filled ink). No
-    /// bundled theme sets it, so it is `--background-solid` unless a theme
-    /// overrides it.
-    pub git_badge_glyph: Rgba,
+/// Declares every colour token once: its field, its CSS variable, and its value
+/// in the bundled light and dark themes (`0xrrggbb`, or `0xrrggbb / alpha`),
+/// which a theme that leaves the variable unset draws with.
+/// `the_bundled_light_and_dark_css_resolve_to_the_reference_tokens` holds the
+/// values to the stylesheets.
+macro_rules! color_tokens {
+    (
+        ThemeTokens {
+            $($(#[$doc:meta])* $field:ident: $var:literal,
+                $light:literal $(/ $light_alpha:literal)?, $dark:literal $(/ $dark_alpha:literal)?;)*
+        }
+        $($(#[$group_doc:meta])* $group:ident: $Group:ident {
+            $($member:ident: $member_var:literal, $member_light:literal, $member_dark:literal;)*
+        })*
+    ) => {
+        $(
+            $(#[$group_doc])*
+            #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+            pub struct $Group {
+                $(pub $member: Rgba,)*
+            }
+        )*
+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub struct ThemeTokens {
+            pub dark: bool,
+            $($(#[$doc])* pub $field: Rgba,)*
+            $($(#[$group_doc])* pub $group: $Group,)*
+            /// `--shadow-dialog`: a dialog card's shadow.
+            pub shadow_dialog: Shadows,
+            /// The icon packs' paint and the theme's suggested pack.
+            pub icons: IconColors,
+        }
+
+        /// The bundled light or dark token set.
+        pub const fn tokens(dark: bool) -> ThemeTokens {
+            ThemeTokens {
+                dark,
+                $($field: if dark {
+                    Rgba::with_alpha($dark, 1.0 $(* $dark_alpha)?)
+                } else {
+                    Rgba::with_alpha($light, 1.0 $(* $light_alpha)?)
+                },)*
+                $($group: $Group {
+                    $($member: Rgba::hex(if dark { $member_dark } else { $member_light }),)*
+                },)*
+                shadow_dialog: Shadows::pair(
+                    ShadowLayer::drop(32, 64, Rgba::with_alpha(0, if dark { 0.6 } else { 0.18 })),
+                    ShadowLayer::drop(4, 24, Rgba::with_alpha(0, if dark { 0.35 } else { 0.1 })),
+                ),
+                icons: IconColors::UNSET,
+            }
+        }
+
+        impl ThemeTokens {
+            /// Every colour replaced by `color` of its variable and itself.
+            fn map_colors(self, color: impl Fn(&str, Rgba) -> Rgba) -> Self {
+                ThemeTokens {
+                    $($field: color($var, self.$field),)*
+                    $($group: $Group {
+                        $($member: color($member_var, self.$group.$member),)*
+                    },)*
+                    ..self
+                }
+            }
+        }
+    };
+}
+
+color_tokens! {
+    ThemeTokens {
+        accent: "accent", 0x0066cc, 0x4cc2f4;
+        /// `--accent-light`: Markdown preview headings.
+        accent_light: "accent-light", 0x60cdff, 0x98ecff;
+        text_primary: "text-primary", 0x1d1d1f, 0xe8e8ed;
+        text_secondary: "text-secondary", 0x5d5d5d, 0xafafb4;
+        text_tertiary: "text-tertiary", 0x6b6b6f, 0x9f9fa2;
+        text_on_accent: "text-on-accent", 0xffffff, 0x000000;
+        background: "background-solid", 0xf5f5f7, 0x1c1c1e;
+        /// Panes and title bar.
+        card: "background-card", 0xffffff / 0.72, 0x2c2c2e / 0.6;
+        /// Sidebar, status bar, navigation bar.
+        card_secondary: "background-card-secondary", 0xf9f9fb / 0.55, 0x262628 / 0.5;
+        /// Menus and dialogs.
+        acrylic: "background-acrylic", 0xffffff / 0.72, 0x262628 / 0.92;
+        hover: "subtle-fill-secondary", 0x000000 / 0.035, 0xffffff / 0.07;
+        pressed: "subtle-fill-tertiary", 0x000000 / 0.022, 0xffffff / 0.04;
+        divider: "divider", 0x000000 / 0.06, 0xffffff / 0.06;
+        control_stroke: "control-stroke", 0x000000 / 0.05, 0xffffff / 0.10;
+        /// `--control-stroke-secondary`: the 2px bottom edge of a dialog's
+        /// text field at rest (`modal.css` `.form-field input`).
+        control_stroke_secondary: "control-stroke-secondary", 0x000000 / 0.14, 0xffffff / 0.08;
+        /// `--control-fill`: inputs, selects, buttons and switches at rest.
+        control_fill: "control-fill", 0xffffff / 0.7, 0xffffff / 0.07;
+        /// `--control-fill-secondary`: the same controls hovered.
+        control_fill_secondary: "control-fill-secondary", 0xf9f9f9 / 0.5, 0xffffff / 0.09;
+        /// `--surface-stroke`: the outline of dialogs and cards.
+        surface_stroke: "surface-stroke", 0x000000 / 0.05, 0xffffff / 0.08;
+        /// `--surface-stroke-flyout`: the outline of a `.modal-card` dialog
+        /// (`modal.css`) and of menus.
+        surface_stroke_flyout: "surface-stroke-flyout", 0x000000 / 0.03, 0xffffff / 0.1;
+        /// `--control-fill-tertiary`: a secondary dialog button pressed.
+        control_fill_tertiary: "control-fill-tertiary", 0xf9f9f9 / 0.3, 0xffffff / 0.04;
+        /// `--accent-dark`: a primary dialog button hovered.
+        accent_dark: "accent-dark", 0x004a94, 0x0078d4;
+        critical: "system-critical", 0xc42b1c, 0xff6b6b;
+        success: "system-success", 0x0f7b0f, 0x69db7c;
+        caution: "system-caution", 0x9d5d00, 0xffd43b;
+        folder: "icon-folder", 0xe8a800, 0xffc83d;
+        /// `--icon-git-badge`: a repository folder's colour. The bundled
+        /// themes set it to their accent; a theme that leaves it unset gets
+        /// `FolderIcon.svelte`'s fallback, Git red `#f05033`.
+        git_badge: "icon-git-badge", 0x0066cc, 0x4cc2f4;
+        /// `--icon-git-badge-glyph`: the branch glyph knocked out of a
+        /// repository folder (`FolderDecoration.svelte`'s filled ink). No
+        /// bundled theme sets it, so it is `--background-solid` unless a theme
+        /// overrides it.
+        git_badge_glyph: "icon-git-badge-glyph", 0xf5f5f7, 0x1c1c1e;
+        /// `--address-bar-bg` / `-stroke` and their hover values: the address
+        /// field's pill.
+        address_bar: "address-bar-bg", 0x000000 / 0.04, 0xffffff / 0.12;
+        address_bar_stroke: "address-bar-stroke", 0x000000 / 0.12, 0xffffff / 0.18;
+        address_bar_hover: "address-bar-bg-hover", 0x000000 / 0.06, 0xffffff / 0.16;
+        address_bar_stroke_hover: "address-bar-stroke-hover", 0x000000 / 0.18, 0xffffff / 0.24;
+        /// `--focus-stroke-outer`: the keyboard focus ring (a file row's 2px
+        /// outline, #797).
+        focus_stroke: "focus-stroke-outer", 0x000000, 0xffffff;
+    }
     /// `--system-*-text` and `--accent-text`: a status colour's text shade
     /// where a theme sets one, else the status colour itself.
-    pub status_text: StatusText,
-    /// `--address-bar-bg` / `-stroke` and their hover values: the address
-    /// field's pill.
-    pub address_bar: Rgba,
-    pub address_bar_stroke: Rgba,
-    pub address_bar_hover: Rgba,
-    pub address_bar_stroke_hover: Rgba,
-    /// `--focus-stroke-outer`: the keyboard focus ring (a file row's 2px
-    /// outline, #797).
-    pub focus_stroke: Rgba,
+    /// The SCM panel's letters mix these with the text colour.
+    status_text: StatusText {
+        critical: "system-critical-text", 0xc42b1c, 0xff6b6b;
+        success: "system-success-text", 0x0f7b0f, 0x69db7c;
+        caution: "system-caution-text", 0x9d5d00, 0xffd43b;
+        accent: "accent-text", 0x0066cc, 0x4cc2f4;
+    }
     /// File-list Git status colours (`--git-*`, `themes/git-status.css`).
-    pub git: GitColors,
-    /// The icon packs' paint and the theme's suggested pack.
-    pub icons: crate::domain::file_icons::IconColors,
+    /// They tint names and status chips (#1852). Ignored entries use
+    /// `text_secondary`; copies share the rename colour.
+    git: GitColors {
+        modified: "git-modified", 0x985405, 0xe5b54a;
+        added: "git-added", 0x13773a, 0x4ade80;
+        untracked: "git-untracked", 0x13773a, 0x4ade80;
+        deleted: "git-deleted", 0xb91c1c, 0xf87171;
+        conflicted: "git-conflicted", 0xb91c1c, 0xf87171;
+        renamed: "git-renamed", 0x1d4ed8, 0x60a5fa;
+        typechange: "git-typechange", 0x7e22ce, 0xc084fc;
+    }
 }
 
-/// The text shades of the status colours (`var(--system-caution-text,
-/// var(--system-caution))` and friends), which the SCM panel's letters
-/// mix with the text colour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StatusText {
-    pub critical: Rgba,
-    pub success: Rgba,
-    pub caution: Rgba,
-    pub accent: Rgba,
-}
-
-/// Tinted names and status chips (#1852). Ignored entries use
-/// `text_secondary`; copies share the rename colour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GitColors {
-    pub modified: Rgba,
-    pub added: Rgba,
-    pub untracked: Rgba,
-    pub deleted: Rgba,
-    pub conflicted: Rgba,
-    pub renamed: Rgba,
-    pub typechange: Rgba,
-}
+pub const LIGHT: ThemeTokens = tokens(false);
+pub const DARK: ThemeTokens = tokens(true);
 
 impl ThemeTokens {
     /// The colour of a Git status tone.
@@ -243,13 +304,8 @@ impl ThemeTokens {
         if self.dark {
             Rgba(0, 0, 0, 102).over(pane)
         } else {
-            let mix = |p: u8, a: u8| ((p as f32) * 0.75 + (a as f32) * 0.25).round() as u8;
-            let tint = Rgba(
-                mix(self.text_primary.0, self.accent.0),
-                mix(self.text_primary.1, self.accent.1),
-                mix(self.text_primary.2, self.accent.2),
-                26,
-            );
+            let Rgba(r, g, b, _) = self.text_primary.mix(self.accent, 75.0);
+            let tint = Rgba(r, g, b, 26);
             tint.over(pane)
         }
     }
@@ -298,175 +354,30 @@ impl ThemeTokens {
     }
 }
 
-pub const LIGHT: ThemeTokens = ThemeTokens {
-    dark: false,
-    accent: Rgba::hex(0x0066cc),
-    accent_light: Rgba::hex(0x60cdff),
-    text_primary: Rgba::hex(0x1d1d1f),
-    text_secondary: Rgba::hex(0x5d5d5d),
-    text_tertiary: Rgba::hex(0x6b6b6f),
-    text_on_accent: Rgba::hex(0xffffff),
-    background: Rgba::hex(0xf5f5f7),
-    card: Rgba::with_alpha(0xffffff, 0.72),
-    card_secondary: Rgba::with_alpha(0xf9f9fb, 0.55),
-    acrylic: Rgba::with_alpha(0xffffff, 0.72),
-    hover: Rgba::with_alpha(0x000000, 0.035),
-    pressed: Rgba::with_alpha(0x000000, 0.022),
-    divider: Rgba::with_alpha(0x000000, 0.06),
-    control_stroke: Rgba::with_alpha(0x000000, 0.05),
-    control_stroke_secondary: Rgba::with_alpha(0x000000, 0.14),
-    control_fill: Rgba::with_alpha(0xffffff, 0.7),
-    control_fill_secondary: Rgba::with_alpha(0xf9f9f9, 0.5),
-    surface_stroke: Rgba::with_alpha(0x000000, 0.05),
-    surface_stroke_flyout: Rgba::with_alpha(0x000000, 0.03),
-    control_fill_tertiary: Rgba::with_alpha(0xf9f9f9, 0.3),
-    accent_dark: Rgba::hex(0x004a94),
-    shadow_dialog: Shadows::pair(
-        ShadowLayer::drop(32, 64, Rgba::with_alpha(0x000000, 0.18)),
-        ShadowLayer::drop(4, 24, Rgba::with_alpha(0x000000, 0.1)),
-    ),
-    critical: Rgba::hex(0xc42b1c),
-    success: Rgba::hex(0x0f7b0f),
-    caution: Rgba::hex(0x9d5d00),
-    folder: Rgba::hex(0xe8a800),
-    git_badge: Rgba::hex(0x0066cc),
-    git_badge_glyph: Rgba::hex(0xf5f5f7),
-    status_text: StatusText {
-        critical: Rgba::hex(0xc42b1c),
-        success: Rgba::hex(0x0f7b0f),
-        caution: Rgba::hex(0x9d5d00),
-        accent: Rgba::hex(0x0066cc),
-    },
-    address_bar: Rgba::with_alpha(0x000000, 0.04),
-    address_bar_stroke: Rgba::with_alpha(0x000000, 0.12),
-    address_bar_hover: Rgba::with_alpha(0x000000, 0.06),
-    address_bar_stroke_hover: Rgba::with_alpha(0x000000, 0.18),
-    focus_stroke: Rgba::hex(0x000000),
-    git: GitColors {
-        modified: Rgba::hex(0x985405),
-        added: Rgba::hex(0x13773a),
-        untracked: Rgba::hex(0x13773a),
-        deleted: Rgba::hex(0xb91c1c),
-        conflicted: Rgba::hex(0xb91c1c),
-        renamed: Rgba::hex(0x1d4ed8),
-        typechange: Rgba::hex(0x7e22ce),
-    },
-    icons: crate::domain::file_icons::IconColors::UNSET,
-};
-
-pub const DARK: ThemeTokens = ThemeTokens {
-    dark: true,
-    accent: Rgba::hex(0x4cc2f4),
-    accent_light: Rgba::hex(0x98ecff),
-    text_primary: Rgba::hex(0xe8e8ed),
-    text_secondary: Rgba::hex(0xafafb4),
-    text_tertiary: Rgba::hex(0x9f9fa2),
-    text_on_accent: Rgba::hex(0x000000),
-    background: Rgba::hex(0x1c1c1e),
-    card: Rgba::with_alpha(0x2c2c2e, 0.6),
-    card_secondary: Rgba::with_alpha(0x262628, 0.5),
-    acrylic: Rgba::with_alpha(0x262628, 0.92),
-    hover: Rgba::with_alpha(0xffffff, 0.07),
-    pressed: Rgba::with_alpha(0xffffff, 0.04),
-    divider: Rgba::with_alpha(0xffffff, 0.06),
-    control_stroke: Rgba::with_alpha(0xffffff, 0.10),
-    control_stroke_secondary: Rgba::with_alpha(0xffffff, 0.08),
-    control_fill: Rgba::with_alpha(0xffffff, 0.07),
-    control_fill_secondary: Rgba::with_alpha(0xffffff, 0.09),
-    surface_stroke: Rgba::with_alpha(0xffffff, 0.08),
-    surface_stroke_flyout: Rgba::with_alpha(0xffffff, 0.1),
-    control_fill_tertiary: Rgba::with_alpha(0xffffff, 0.04),
-    accent_dark: Rgba::hex(0x0078d4),
-    shadow_dialog: Shadows::pair(
-        ShadowLayer::drop(32, 64, Rgba::with_alpha(0x000000, 0.6)),
-        ShadowLayer::drop(4, 24, Rgba::with_alpha(0x000000, 0.35)),
-    ),
-    critical: Rgba::hex(0xff6b6b),
-    success: Rgba::hex(0x69db7c),
-    caution: Rgba::hex(0xffd43b),
-    folder: Rgba::hex(0xffc83d),
-    git_badge: Rgba::hex(0x4cc2f4),
-    git_badge_glyph: Rgba::hex(0x1c1c1e),
-    status_text: StatusText {
-        critical: Rgba::hex(0xff6b6b),
-        success: Rgba::hex(0x69db7c),
-        caution: Rgba::hex(0xffd43b),
-        accent: Rgba::hex(0x4cc2f4),
-    },
-    address_bar: Rgba::with_alpha(0xffffff, 0.12),
-    address_bar_stroke: Rgba::with_alpha(0xffffff, 0.18),
-    address_bar_hover: Rgba::with_alpha(0xffffff, 0.16),
-    address_bar_stroke_hover: Rgba::with_alpha(0xffffff, 0.24),
-    focus_stroke: Rgba::hex(0xffffff),
-    git: GitColors {
-        modified: Rgba::hex(0xe5b54a),
-        added: Rgba::hex(0x4ade80),
-        untracked: Rgba::hex(0x4ade80),
-        deleted: Rgba::hex(0xf87171),
-        conflicted: Rgba::hex(0xf87171),
-        renamed: Rgba::hex(0x60a5fa),
-        typechange: Rgba::hex(0xc084fc),
-    },
-    icons: crate::domain::file_icons::IconColors::UNSET,
-};
+macro_rules! embedded_themes {
+    ($($file:literal),* $(,)?) => {
+        &[$(($file, include_str!(concat!("../../../../../src/lib/themes/", $file)))),*]
+    };
+}
 
 /// The bundled theme stylesheets (`src/lib/themes/index.css` order),
 /// embedded at build time. `git-status.css` holds `:root` defaults.
 /// `bundled_stylesheets_are_all_embedded` fails when a theme is added there
 /// and not here.
-pub const BUILTIN_CSS: &[(&str, &str)] = &[
-    (
-        "git-status.css",
-        include_str!("../../../../../src/lib/themes/git-status.css"),
-    ),
-    (
-        "light.css",
-        include_str!("../../../../../src/lib/themes/light.css"),
-    ),
-    (
-        "dark.css",
-        include_str!("../../../../../src/lib/themes/dark.css"),
-    ),
-    (
-        "solarized-light.css",
-        include_str!("../../../../../src/lib/themes/solarized-light.css"),
-    ),
-    (
-        "ocean-blue.css",
-        include_str!("../../../../../src/lib/themes/ocean-blue.css"),
-    ),
-    (
-        "hacker.css",
-        include_str!("../../../../../src/lib/themes/hacker.css"),
-    ),
-    (
-        "desert.css",
-        include_str!("../../../../../src/lib/themes/desert.css"),
-    ),
-    (
-        "aurora.css",
-        include_str!("../../../../../src/lib/themes/aurora.css"),
-    ),
-    (
-        "horizon.css",
-        include_str!("../../../../../src/lib/themes/horizon.css"),
-    ),
-    (
-        "tahoe.css",
-        include_str!("../../../../../src/lib/themes/tahoe.css"),
-    ),
-    (
-        "catppuccin.css",
-        include_str!("../../../../../src/lib/themes/catppuccin.css"),
-    ),
-    (
-        "nord.css",
-        include_str!("../../../../../src/lib/themes/nord.css"),
-    ),
-    (
-        "gruvbox.css",
-        include_str!("../../../../../src/lib/themes/gruvbox.css"),
-    ),
+pub const BUILTIN_CSS: &[(&str, &str)] = embedded_themes![
+    "git-status.css",
+    "light.css",
+    "dark.css",
+    "solarized-light.css",
+    "ocean-blue.css",
+    "hacker.css",
+    "desert.css",
+    "aurora.css",
+    "horizon.css",
+    "tahoe.css",
+    "catppuccin.css",
+    "nord.css",
+    "gruvbox.css",
 ];
 
 /// The themes the app can draw: the bundled ones, then user themes
@@ -589,110 +500,43 @@ pub fn ui_font(value: Option<&str>, installed: impl Fn(&str) -> bool) -> UiFont 
     }
 }
 
-impl ThemeTokens {
-    /// Resolves a theme's variables; any it leaves unset or unparseable
-    /// (a gradient) come from [`LIGHT`] or [`DARK`] by its scheme.
-    pub fn from_def(def: &ThemeDef, root: &HashMap<String, String>) -> ThemeTokens {
-        Self::from_vars(def, &def.vars, root)
-    }
+/// `var(--icon-git-badge, #f05033)`.
+pub const GIT_BADGE_FALLBACK: Rgba = Rgba(0xf0, 0x50, 0x33, 0xff);
 
-    /// [`Self::from_def`] over one of the theme's variable sets
-    /// ([`ThemeDef::vars_for`]).
-    pub fn from_vars(
+impl ThemeTokens {
+    /// Resolves one of a theme's variable sets ([`ThemeDef::vars_for`]); any
+    /// it leaves unset or unparseable (a gradient) come from [`LIGHT`] or
+    /// [`DARK`] by its scheme, or from the token they stand in for.
+    fn from_vars(
         def: &ThemeDef,
         vars: &HashMap<String, String>,
         root: &HashMap<String, String>,
     ) -> ThemeTokens {
-        let base = if def.dark { DARK } else { LIGHT };
         let lookup = |n: &str| vars.get(n).or_else(|| root.get(n)).cloned();
-        let c = |name: &str, fallback: Rgba| {
-            lookup(name)
-                .and_then(|raw| theme_css::color(&raw, &lookup, def.dark))
-                .unwrap_or(fallback)
-        };
-        let accent = c("accent", base.accent);
-        let critical = c("system-critical", base.critical);
-        let success = c("system-success", base.success);
-        let caution = c("system-caution", base.caution);
-        let background = c("background-solid", base.background);
+        let own = |name: &str| theme_css::color(&lookup(name)?, &lookup, def.dark);
+        let color = |name: &str, fallback: Rgba| own(name).unwrap_or(fallback);
+        let base = tokens(def.dark);
         ThemeTokens {
-            dark: def.dark,
-            accent,
-            accent_light: c("accent-light", base.accent_light),
-            text_primary: c("text-primary", base.text_primary),
-            text_secondary: c("text-secondary", base.text_secondary),
-            text_tertiary: c("text-tertiary", base.text_tertiary),
-            text_on_accent: c("text-on-accent", base.text_on_accent),
-            background,
-            card: c("background-card", base.card),
-            card_secondary: c("background-card-secondary", base.card_secondary),
-            acrylic: c("background-acrylic", base.acrylic),
-            hover: c("subtle-fill-secondary", base.hover),
-            pressed: c("subtle-fill-tertiary", base.pressed),
-            divider: c("divider", base.divider),
-            control_stroke: c("control-stroke", base.control_stroke),
-            control_stroke_secondary: c("control-stroke-secondary", base.control_stroke_secondary),
-            control_fill: c("control-fill", base.control_fill),
-            control_fill_secondary: c("control-fill-secondary", base.control_fill_secondary),
-            surface_stroke: c("surface-stroke", base.surface_stroke),
-            surface_stroke_flyout: c("surface-stroke-flyout", base.surface_stroke_flyout),
-            control_fill_tertiary: c("control-fill-tertiary", base.control_fill_tertiary),
-            accent_dark: c("accent-dark", base.accent_dark),
+            git_badge: GIT_BADGE_FALLBACK,
+            git_badge_glyph: color("background-solid", base.background),
+            status_text: StatusText {
+                critical: color("system-critical", base.critical),
+                success: color("system-success", base.success),
+                caution: color("system-caution", base.caution),
+                accent: color("accent", base.accent),
+            },
             shadow_dialog: lookup("shadow-dialog")
                 .and_then(|raw| theme_css::shadows(&raw, &lookup, def.dark))
                 .unwrap_or(base.shadow_dialog),
-            critical,
-            success,
-            caution,
-            folder: c("icon-folder", base.folder),
-            git_badge: c("icon-git-badge", GIT_BADGE_FALLBACK),
-            git_badge_glyph: c("icon-git-badge-glyph", background),
-            status_text: StatusText {
-                critical: c("system-critical-text", critical),
-                success: c("system-success-text", success),
-                caution: c("system-caution-text", caution),
-                accent: c("accent-text", accent),
+            icons: IconColors {
+                file_tint: own("icon-file-tint"),
+                categories: TINTED.map(|(_, name)| own(name)),
+                link_arrow: own("icon-link-arrow"),
+                suggestion: suggested_pack(&lookup("theme-icon-pack").unwrap_or_default()),
             },
-            address_bar: c("address-bar-bg", base.address_bar),
-            address_bar_stroke: c("address-bar-stroke", base.address_bar_stroke),
-            address_bar_hover: c("address-bar-bg-hover", base.address_bar_hover),
-            address_bar_stroke_hover: c("address-bar-stroke-hover", base.address_bar_stroke_hover),
-            focus_stroke: c("focus-stroke-outer", base.focus_stroke),
-            icons: {
-                let set = |name: &str| {
-                    lookup(name).and_then(|raw| theme_css::color(&raw, &lookup, def.dark))
-                };
-                crate::domain::file_icons::IconColors {
-                    file_tint: set("icon-file-tint"),
-                    categories: crate::domain::file_icons::TINTED.map(|(_, name)| set(name)),
-                    link_arrow: set("icon-link-arrow"),
-                    suggestion: crate::domain::file_icons::suggested_pack(
-                        &lookup("theme-icon-pack").unwrap_or_default(),
-                    ),
-                }
-            },
-            git: GitColors {
-                modified: c("git-modified", base.git.modified),
-                added: c("git-added", base.git.added),
-                untracked: c("git-untracked", base.git.untracked),
-                deleted: c("git-deleted", base.git.deleted),
-                conflicted: c("git-conflicted", base.git.conflicted),
-                renamed: c("git-renamed", base.git.renamed),
-                typechange: c("git-typechange", base.git.typechange),
-            },
+            ..base
         }
-    }
-}
-
-/// `var(--icon-git-badge, #f05033)`.
-pub const GIT_BADGE_FALLBACK: Rgba = Rgba(0xf0, 0x50, 0x33, 0xff);
-
-/// The bundled light or dark token set.
-pub fn tokens(dark: bool) -> ThemeTokens {
-    if dark {
-        DARK
-    } else {
-        LIGHT
+        .map_colors(color)
     }
 }
 
@@ -767,6 +611,77 @@ mod tests {
         let catalog = ThemeCatalog::default();
         assert_eq!(catalog.tokens("light", false), LIGHT);
         assert_eq!(catalog.tokens("dark", false), DARK);
+    }
+
+    /// A user theme in the spellings a stylesheet may use: relative colours,
+    /// `color-mix()`, `light-dark()`, chained `var()`s, percentages, short
+    /// hex, `!important`, single quotes, a selector list, `:root` defaults
+    /// and a Premium-off block, beside values that fall back.
+    const SPELLINGS: &str = r##"
+        @import url("other.css");
+        :root { --git-added: light-dark(#010101, #020202); --shared: #0a0b0c }
+        [data-theme="spellings"], [data-theme='twin'] {
+          color-scheme: dark only; --theme-name: 'Spellings';
+          --accent: var(--shared); --accent-text: var(--nope, var(--accent));
+          --background-solid: rgb(20 30 40);
+          --background-card: rgb(from var(--background-solid) r g b / calc(alpha * 0.45));
+          --background-card-secondary: rgb(from #fff r g b / min(80%, max(0.1, 1 - 0.7)));
+          --divider: color-mix(in srgb, var(--accent) 12.5%, transparent) !important;
+          --text-primary: light-dark(#111, #eee);
+          --control-fill: rgba(100%, 50%, 0%, 25%);
+          --shadow-dialog: var(--sh);
+          --sh: inset 0 1px 2px 3px rgb(1 2 3 / 40%), 0 0 9.6px #fff8, 0 1px #000;
+          --background-acrylic: linear-gradient(#fff, #000);
+          --text-secondary: var(--text-secondary); --surface-stroke: initial;
+          --icon-file-tint: #abcdef; --theme-icon-pack: "catppuccin"
+        }
+        [data-theme="spellings"]:not([data-premium="true"]) { --accent: #ff0 }
+        [data-theme="spellings"][data-premium="true"] { --accent: #f0f }
+        [data-theme="twin"] { --theme-name: "Cut"; --accent: #f00;
+    "##;
+
+    /// Golden: every token of every theme, by variable, Premium Theme
+    /// Effects off and then on. Run with `UPDATE_GOLDEN=1` after a deliberate
+    /// change to a bundled stylesheet, and review the diff.
+    #[test]
+    fn every_token_of_every_theme_matches_the_golden() {
+        use std::fmt::Write;
+        let catalog = ThemeCatalog::new(&[("spellings.css".into(), SPELLINGS.into())]);
+        let mut got = String::new();
+        for def in catalog.themes() {
+            let [off, on] = [false, true].map(|premium| {
+                let t = catalog.tokens_for(&def.id, false, premium);
+                let lines = std::cell::RefCell::new(vec![
+                    format!("shadow-dialog {:?}", t.shadow_dialog.0),
+                    format!("icons {:?}", t.icons),
+                ]);
+                t.map_colors(|name, Rgba(r, g, b, a)| {
+                    let line = format!("{name} #{r:02x}{g:02x}{b:02x}{a:02x}");
+                    lines.borrow_mut().push(line);
+                    Rgba(r, g, b, a)
+                });
+                lines.into_inner()
+            });
+            writeln!(got, "{} dark={}", def.id, def.dark).unwrap();
+            for (off, on) in off.iter().zip(&on) {
+                writeln!(got, "  {off}").unwrap();
+                if on != off {
+                    writeln!(got, "    premium: {on}").unwrap();
+                }
+            }
+        }
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/domain/testdata/theme_tokens_golden.txt"
+        );
+        if std::env::var_os("UPDATE_GOLDEN").is_some() {
+            std::fs::write(path, &got).unwrap();
+        }
+        let want = std::fs::read_to_string(path).unwrap();
+        for (n, (got, want)) in got.lines().zip(want.lines()).enumerate() {
+            assert_eq!(got, want, "line {}", n + 1);
+        }
+        assert_eq!(got.lines().count(), want.lines().count());
     }
 
     #[test]

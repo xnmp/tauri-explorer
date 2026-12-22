@@ -130,6 +130,15 @@ jobs:
         run: |
           scripts/build-app.sh
           cargo tauri bundle
+          # The runner has the VC++ runtime installed; users may not.
+          dumpbin=$(find "/c/Program Files/Microsoft Visual Studio" -path '*Hostx64/x64/dumpbin.exe' -print -quit)
+          imports=$("$dumpbin" -nologo -dependents src-tauri/target/release/tauri-explorer.exe)
+          echo "$imports"
+          grep -qi 'KERNEL32' <<<"$imports"
+          if grep -qiE 'VCRUNTIME|MSVCP' <<<"$imports"; then
+            echo "::error::the app needs the VC++ runtime, which its installers do not ship"
+            exit 1
+          fi
 
       - name: Install and start the Linux packages
         if: runner.os == 'Linux'
@@ -182,6 +191,30 @@ jobs:
           Start-Sleep 15
           if ($app.HasExited) { throw "the app exited with $($app.ExitCode)" }
           Stop-Process $app
+
+      # The setup.exe pair, with the updater's /UPDATE.
+      - name: Upgrade a copy installed by setup.exe
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          function Install-Setup($path, $options) {
+            $setup = Start-Process $path -ArgumentList $options -Wait -PassThru
+            if ($setup.ExitCode -ne 0) { throw "$path exited $($setup.ExitCode)" }
+          }
+          $msi = (Get-Item src-tauri/target/release/bundle/msi/*.msi).FullName
+          Start-Process msiexec -ArgumentList '/x', "`"$msi`"", '/qn', '/norestart' -Wait
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern '*_x64-setup.exe' --dir released
+          Install-Setup (Get-Item released/*-setup.exe).FullName '/S'
+          Install-Setup (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe).FullName '/S', '/UPDATE'
+          $entries = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+            Where-Object DisplayName -eq 'tauri-explorer')
+          if ($entries.Count -ne 1) { throw "expected one installed copy, found $($entries.Count)" }
+          $exe = Join-Path $entries[0].InstallLocation.Trim('"') 'tauri-explorer.exe'
+          $built = 'src-tauri/target/release/tauri-explorer.exe'
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash $built).Hash) { throw 'the installed app is not this build' }
+          & $exe --diagnostics | Out-String
 
       - uses: actions/upload-artifact@v7
         with:

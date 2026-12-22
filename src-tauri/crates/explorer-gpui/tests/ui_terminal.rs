@@ -2329,3 +2329,59 @@ fn tab_reaches_the_restart_button_and_enter_starts_a_new_shell(cx: &mut TestAppC
         !panel.read_with(cx, |p, _| p.exited())
     });
 }
+
+/// #2201: with the terminal open, a Tiles grid at the very height where its
+/// scrollbar comes and goes settles at once. The bar must not change
+/// what decides whether it shows, or the grid, the names' wrapping and the
+/// terminal would shuffle from frame to frame.
+#[gpui_kit::test]
+fn tiles_beside_an_open_terminal_hold_still_at_the_scrollbar_threshold(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for i in 0..30 {
+        fs::write(fx.root.join(format!("a long name MOFImu{i}.jpg")), "x").unwrap();
+    }
+    keys(cx, &fx, "f5");
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::ViewTiles));
+    open_terminal(cx, &fx);
+    let frame = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            let tiles: Vec<_> = (0..30)
+                .filter_map(|i| {
+                    let path = fx.root.join(format!("a long name MOFImu{i}.jpg"));
+                    w.try_find(SharedString::from(format!("entry-{}", s(&path))))
+                        .map(|e| e.bounds())
+                })
+                .collect();
+            let bar = w.try_find("scrollbar-strip").is_some();
+            (tiles, w.find("terminal-panel").bounds(), bar)
+        })
+        .unwrap()
+    };
+    let resized = |cx: &mut TestAppContext, height: i32| {
+        gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+            .simulate_resize(size(px(900.), px(height as f32)));
+        settle(cx, &fx);
+        frame(cx)
+    };
+    // The bar shows in a short window and not in a tall one; halve down to
+    // the height where it goes.
+    let (mut short, mut tall) = (700, 1500);
+    assert!(resized(cx, short).2 && !resized(cx, tall).2);
+    while tall - short > 1 {
+        let middle = (short + tall) / 2;
+        if resized(cx, middle).2 {
+            short = middle;
+        } else {
+            tall = middle;
+        }
+    }
+    for height in short - 8..=tall + 8 {
+        let first = resized(cx, height);
+        assert!(!first.0.is_empty(), "tiles at {height}px");
+        assert_eq!(first.2, height <= short, "the bar at {height}px");
+        for _ in 0..3 {
+            assert_eq!(frame(cx), first, "a frame moved at {height}px");
+        }
+    }
+}

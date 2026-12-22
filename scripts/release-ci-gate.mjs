@@ -164,7 +164,7 @@ async function evaluate(/** @type {string} */ releaseSha) {
 
 async function main() {
   const at = process.argv.indexOf("--wait-minutes");
-  const waitMinutes = at >= 0 ? Number(process.argv[at + 1]) : 60;
+  const waitMinutes = at >= 0 ? Number(process.argv[at + 1]) : 180;
   if (!Number.isFinite(waitMinutes) || waitMinutes < 0) throw new Error("--wait-minutes needs a non-negative number");
   const releaseSha = process.env.GITHUB_SHA || git("rev-parse", "HEAD");
   const deadline = Date.now() + waitMinutes * 60_000;

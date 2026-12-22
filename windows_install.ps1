@@ -100,7 +100,8 @@ try {
 
         Write-Host 'Building tauri-explorer (this can take several minutes)...'
         # As scripts/build-app.sh: the GPUI executable, staged under the name
-        # and folder the bundler looks for.
+        # and folder the bundler looks for, which CARGO_TARGET_DIR would move.
+        $env:CARGO_TARGET_DIR = $null
         Push-Location 'src-tauri\crates\explorer-gpui'
         try {
             & cargo build --release --locked --bin explorer-gpui
@@ -110,9 +111,8 @@ try {
         if ($LASTEXITCODE -ne 0) {
             Fail 'build failed'
         }
-        $crateTarget = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'src-tauri\crates\explorer-gpui\target' }
         New-Item -ItemType Directory -Force -Path 'src-tauri\target\release' | Out-Null
-        Copy-Item -Force (Join-Path $crateTarget 'release\explorer-gpui.exe') 'src-tauri\target\release\tauri-explorer.exe'
+        Copy-Item -Force 'src-tauri\crates\explorer-gpui\target\release\explorer-gpui.exe' 'src-tauri\target\release\tauri-explorer.exe'
         & bunx tauri bundle --bundles msi
         if ($LASTEXITCODE -ne 0) {
             Fail 'packaging failed'

@@ -16,9 +16,12 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 CRATE=$ROOT/src-tauri/crates/explorer-gpui
 triple=${1:-}
 
+# One known target folder: the bundler looks beside the staged file.
+unset CARGO_TARGET_DIR
+
 (cd "$CRATE" && cargo build --release --locked --bin explorer-gpui ${triple:+--target "$triple"})
 
-built=${CARGO_TARGET_DIR:-$CRATE/target}/${triple:+$triple/}release
+built=$CRATE/target/${triple:+$triple/}release
 staged=$ROOT/src-tauri/target/${triple:+$triple/}release
 suffix=
 [[ -f $built/explorer-gpui.exe ]] && suffix=.exe

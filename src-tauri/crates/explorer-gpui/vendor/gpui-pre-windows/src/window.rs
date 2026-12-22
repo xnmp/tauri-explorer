@@ -939,6 +939,16 @@ impl PlatformWindow for WindowsWindow {
         unsafe { ShowWindowAsync(self.0.hwnd, SW_MINIMIZE).ok().log_err() };
     }
 
+    // explorer-gpui patch: the native move loop, from a press in the client
+    // area. Posted, as the loop pumps messages and this runs inside one.
+    fn start_window_move(&self) {
+        unsafe {
+            ReleaseCapture().log_err();
+            let command = WPARAM((SC_MOVE | HTCAPTION) as usize);
+            PostMessageW(Some(self.0.hwnd), WM_SYSCOMMAND, command, LPARAM(0)).log_err();
+        }
+    }
+
     fn zoom(&self) {
         unsafe {
             if IsWindowVisible(self.0.hwnd).as_bool() {

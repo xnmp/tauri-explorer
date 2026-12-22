@@ -283,6 +283,30 @@ fn window_controls_draw_under_server_decorations(cx: &mut TestAppContext) {
     );
 }
 
+/// Windows takes a press on the caption for a window move, so the click never
+/// reaches the app: the caption is the room beside the tabs and their buttons,
+/// and no part of them.
+#[gpui_kit::test]
+fn the_window_caption_covers_no_tab_or_button(cx: &mut TestAppContext) {
+    for count in [1, 3, 12] {
+        let fx = fixture(cx, 1000.);
+        open_tabs(cx, &fx, count);
+        let caption = find(cx, &fx, "title-caption").expect("caption");
+        let mut controls: Vec<_> = (0..count).map(|i| tab(cx, &fx, i)).collect();
+        controls.push(find(cx, &fx, "new-tab").expect("new tab"));
+        controls.extend(find(cx, &fx, "tab-search-button"));
+        for control in controls {
+            assert!(
+                control.right() <= caption.left(),
+                "{count} tabs: {control:?} under {caption:?}"
+            );
+        }
+        if count == 3 {
+            assert!(caption.size.width > px(100.), "room to drag: {caption:?}");
+        }
+    }
+}
+
 // ── Tab anatomy ────────────────────────────────────────────────────────────
 
 /// `window-tab-bar.css`: a title clipped by a 16px fade at its right edge

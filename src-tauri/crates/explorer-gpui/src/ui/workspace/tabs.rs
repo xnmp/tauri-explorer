@@ -1848,9 +1848,6 @@ impl WorkspaceView {
         let area = self.tabs.area.clone();
         let tab_area = div()
             .id("tab-strip")
-            // The caption (Windows `HTCAPTION`) is the tab room, a sibling
-            // of the window controls (see `window_chrome::title_row`).
-            .window_control_area(WindowControlArea::Drag)
             .test_support()
             .relative()
             .flex_1()
@@ -1881,7 +1878,19 @@ impl WorkspaceView {
                     .gap(tk.px(lt.tab.strip_gap))
                     .child(viewport)
                     .child(new_tab)
-                    .children(search_button),
+                    .children(search_button)
+                    // The caption (Windows `HTCAPTION`): only the room the
+                    // tabs and buttons leave, since Windows takes a press on
+                    // it for a window move and the click never arrives (see
+                    // `window_chrome::title_row`).
+                    .child(
+                        div()
+                            .id("title-caption")
+                            .window_control_area(WindowControlArea::Drag)
+                            .test_support()
+                            .flex_1()
+                            .h_full(),
+                    ),
             );
 
         let popover = self.tabs.search.as_ref().map(|(search, _)| {

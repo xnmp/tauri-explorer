@@ -175,10 +175,10 @@ pub fn controls(tk: &Tokens, window: &mut Window, cx: &mut App) -> Option<AnyEle
 /// (`.titlebar.integrated`). Callers add `.test_support()` (it changes the
 /// type).
 ///
-/// The Windows caption area (`WindowControlArea::Drag`) goes on the tab room
-/// beside the buttons, never on this row: Windows returns the first
-/// registered area under the pointer, and a parent registers before its
-/// children, so a draggable row would answer HTCAPTION over the buttons.
+/// The Windows caption area (`WindowControlArea::Drag`) goes on empty room
+/// only, never on this row or anything else that holds a control: Windows
+/// takes a press there for a window move, and it returns the first registered
+/// area under the pointer, a parent's before its children's.
 pub fn title_row(
     height: Pixels,
     bg: Hsla,

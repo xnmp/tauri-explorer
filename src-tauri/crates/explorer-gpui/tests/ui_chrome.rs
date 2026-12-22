@@ -691,7 +691,8 @@ fn a_split_pane_lights_up_over_the_fast_transition(cx: &mut TestAppContext) {
 }
 
 /// The painted alpha of each pane frame's own fill (panes 1 and 2), `ms`
-/// later: `None` for a frame not drawn.
+/// later: `None` for a frame not drawn (a split's new pane on its first
+/// frame, still under the held source frame, RN-11).
 fn pane_fills(cx: &mut TestAppContext, fx: &Fixture, ms: u64) -> [Option<f32>; 2] {
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(ms));
@@ -715,20 +716,36 @@ fn pane_fills(cx: &mut TestAppContext, fx: &Fixture, ms: u64) -> [Option<f32>; 2
     .unwrap()
 }
 
-/// A split shows its panes as they will stay from its first frame, with
-/// motion on: the source inactive, the new pane lit.
+/// AUD-7c: the pane a split frames was the lit lone pane, so its new
+/// frame starts lit and dims over `--transition-fast` as the new pane
+/// takes over (`.explorer-pane.inactive`'s transition), instead of
+/// snapping to inactive on its first frame.
 #[gpui_kit::test]
-fn splitting_dims_the_source_pane_at_once(cx: &mut TestAppContext) {
+fn splitting_dims_the_source_pane_over_the_fast_transition(cx: &mut TestAppContext) {
     let fx = fixture(cx, 1200., |_| {});
     cx.update(|cx| cx.set_reduce_motion(false));
     cx.dispatch_action(fx.handle, Run::keys(CommandId::SplitRight));
-    let first = pane_fills(cx, &fx, 0);
-    let [source, lit] = first.map(|a| a.expect("the pane's fill"));
-    assert!(
-        (source / lit - 0.7).abs() < 0.01,
-        "the source is inactive: {source} {lit}"
+    let [source, _] = pane_fills(cx, &fx, 0);
+    let [dimming, _] = pane_fills(cx, &fx, 40);
+    let [settled, lit] = pane_fills(cx, &fx, 200);
+    let (source, dimming, settled, lit) = (
+        source.expect("the source's fill"),
+        dimming.expect("the source's fill"),
+        settled.expect("the source's fill"),
+        lit.expect("the new pane's fill once uncovered"),
     );
-    assert_eq!(first, pane_fills(cx, &fx, 200), "and stays so");
+    assert!(
+        (source - lit).abs() < 0.01,
+        "the source starts lit: {source} {lit}"
+    );
+    assert!(
+        dimming < lit && dimming > lit * 0.7 + 0.001,
+        "dimming: {dimming} of {lit}"
+    );
+    assert!(
+        (settled / lit - 0.7).abs() < 0.01,
+        "settled inactive: {settled} {lit}"
+    );
 }
 
 /// Leaving the window mid-drag drops the drag: the ratio stays where it

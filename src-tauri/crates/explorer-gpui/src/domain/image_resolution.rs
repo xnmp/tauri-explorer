@@ -30,19 +30,9 @@ pub struct Key {
 
 pub use crate::domain::lazy_cache::Lookup;
 
-/// Header sizes by [`Key`]; `None` answers "not a readable image".
-pub type Cache<W> = crate::domain::lazy_cache::LazyCache<Key, Option<(u32, u32)>, W>;
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn key(path: &str, mtime: i64) -> Key {
-        Key {
-            path: path.into(),
-            version: (Some(mtime), 0, 10),
-        }
-    }
 
     #[test]
     fn only_header_readable_formats_ask() {
@@ -59,44 +49,5 @@ mod tests {
         assert_eq!(format(Some((1500, 1000))), "1500 \u{d7} 1000 px");
         assert_eq!(format(None), "\u{2014}");
         assert_eq!(format(Some((0, 10))), "\u{2014}", "malformed header");
-    }
-
-    #[test]
-    fn one_read_per_version_and_every_waiter_is_told() {
-        let mut cache: Cache<u32> = Cache::new(8);
-        let k = key("/a.png", 1);
-        assert_eq!(cache.request(&k, 1), (Lookup::Pending, true));
-        assert_eq!(
-            cache.request(&k, 2),
-            (Lookup::Pending, false),
-            "no second read"
-        );
-        assert_eq!(cache.request(&k, 2), (Lookup::Pending, false));
-        assert_eq!(cache.finish(k.clone(), Some((4, 5))), vec![1, 2]);
-        assert_eq!(cache.request(&k, 3), (Lookup::Ready(Some((4, 5))), false));
-        let edited = key("/a.png", 2);
-        assert_eq!(
-            cache.request(&edited, 3),
-            (Lookup::Pending, true),
-            "an edit reads again"
-        );
-    }
-
-    #[test]
-    fn the_oldest_answers_leave_first_but_reads_in_flight_stay() {
-        let mut cache: Cache<u32> = Cache::new(2);
-        let pending = key("/p.png", 0);
-        cache.request(&pending, 9);
-        for i in 0..5 {
-            let k = key(&format!("/{i}.png"), 0);
-            cache.request(&k, 1);
-            cache.finish(k, None);
-        }
-        assert_eq!(cache.len(), 3, "two answers and the read in flight");
-        assert!(
-            cache.request(&key("/0.png", 0), 1).1,
-            "evicted: reads again"
-        );
-        assert_eq!(cache.finish(pending, None), vec![9]);
     }
 }

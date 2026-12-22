@@ -158,6 +158,11 @@ impl PdfViewer {
                 .collect(),
             links: Vec::new(),
         };
+        cx.on_release(|this, cx| {
+            this.retire();
+            std::mem::take(&mut this.retired).drop_later(cx);
+        })
+        .detach();
         this.load(cx);
         this
     }
@@ -265,6 +270,11 @@ impl PdfViewer {
         let at = ((h / 2) * w + w / 2) * 4;
         let px = bytes.get(at..at + 4)?;
         Some([px[2], px[1], px[0], px[3]])
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn page_image(&self) -> Option<Arc<RenderImage>> {
+        Some(self.drawn.as_ref()?.image.clone())
     }
 
     /// The drawn page's size in device pixels.

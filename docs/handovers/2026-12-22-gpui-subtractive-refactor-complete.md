@@ -23,13 +23,10 @@ without the user asking. Pushing needs their approval each time.
   surface twice (`vendor/gpui-pre-linux/.../wayland/window.rs`, `transparent:`).
 
 ## Known issues, not fixed
-- Sorting a folder of more than 4,096 videos by Length may repaint without end
-  (`refresh_meta_order` against a 4,096-entry cache; reasoned, not reproduced).
 - A key pressed during a drag hides the sidebar bookmark's drop ring until the
   pointer moves; a release in that state never landed, before or after.
 - Markdown: maths in table cells shows a placeholder, table-cell links do nothing,
   many unclosed `\(` parse in quadratic time.
-- `PdfViewer` probably leaves its last page's picture in the GPU atlas.
 - After an inotify overflow a restored watcher is not re-registered, and partly
   watchable repositories are walked again every 500 ms.
 - The theme parser lowercases `var()` names. Toasts are lost if the SCM panel

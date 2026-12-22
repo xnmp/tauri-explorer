@@ -12,7 +12,7 @@ use crate::domain::image_resolution::Key;
 use crate::domain::lazy_cache::{LazyCache, Lookup};
 use crate::ui::app_state::AppState;
 
-/// Answers kept per kind: far more than any window shows at once.
+/// Answers kept per kind besides those in use: more than a window shows at once.
 const CAPACITY: usize = 4096;
 
 struct Lazy<K, V>(LazyCache<K, V, EntityId>);
@@ -29,7 +29,8 @@ where
     if !cx.has_global::<Lazy<K, V>>() {
         cx.set_global(Lazy::<K, V>(LazyCache::new(CAPACITY)));
     }
-    let (lookup, start) = cx.global_mut::<Lazy<K, V>>().0.request(key, viewer);
+    let now = cx.background_executor().now();
+    let (lookup, start) = cx.global_mut::<Lazy<K, V>>().0.request(key, viewer, now);
     if start {
         let key = key.clone();
         // Counted as platform work in flight, so headless tests settle
@@ -38,7 +39,8 @@ where
         cx.spawn(async move |cx| {
             let value = work.await;
             cx.update(|cx| {
-                let waiters = cx.global_mut::<Lazy<K, V>>().0.finish(key, value);
+                let now = cx.background_executor().now();
+                let waiters = cx.global_mut::<Lazy<K, V>>().0.finish(key, value, now);
                 for viewer in waiters {
                     cx.notify(viewer);
                 }

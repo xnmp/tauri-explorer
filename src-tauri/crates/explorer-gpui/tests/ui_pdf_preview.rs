@@ -1147,3 +1147,17 @@ fn a_link_past_the_last_page_is_an_invalid_destination(cx: &mut TestAppContext) 
         Some("Cannot preview PDF: Invalid PDF link destination.")
     );
 }
+
+/// The page drawn leaves GPUI's atlas once another file is shown.
+#[gpui_kit::test]
+fn a_page_leaves_the_atlas_when_another_file_is_shown(cx: &mut TestAppContext) {
+    let fx = fixture(cx, LANDMARKS);
+    open(cx, &fx, 100.0);
+    let page = pdf(cx, &fx, |v| v.page_image()).expect("a page is drawn");
+    let in_atlas =
+        |cx: &mut TestAppContext| with_window(cx, &fx, |w, _| w.has_image_atlas_entry(&page));
+    assert!(in_atlas(cx));
+    select(cx, &fx, "z");
+    assert!(viewer(cx, &fx).is_none(), "the PDF is gone");
+    assert!(!in_atlas(cx), "its page left the atlas");
+}

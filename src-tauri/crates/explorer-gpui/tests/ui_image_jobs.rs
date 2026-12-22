@@ -20,6 +20,7 @@ use explorer_gpui::model::image_jobs::{
     Control, ImageJobs, ImageKind, ImageRequest, JobEvent, JobSink, MemoryKeys, PackageJobs,
     PluginKeys, Reply,
 };
+use explorer_gpui::model::jobs::JobRef;
 use explorer_gpui::ui::image_jobs::KeyState;
 use explorer_gpui::ui::workspace::Overlay;
 use gpui_kit::test::TestWindowExt as _;
@@ -77,23 +78,21 @@ impl ImageJobs for Jobs {
         };
         inner.cancellable.remove(at);
         let kind = inner.started.last().map(|(r, _)| r.kind()).unwrap();
-        let _ = inner
-            .sinks
-            .last()
-            .unwrap()
-            .unbounded_send(JobEvent::Failed {
-                kind,
-                job_id,
-                error: "Plugin job cancelled".into(),
-            });
+        let _ = inner.sinks[job_id as usize - 101].unbounded_send(JobEvent::Failed {
+            kind,
+            job_id,
+            error: "Plugin job cancelled".into(),
+        });
         true
     }
 }
 
 impl Jobs {
+    /// Reports `event` on the channel its job was started with.
     fn send(&self, event: JobEvent) {
+        let (JobEvent::Complete { job_id, .. } | JobEvent::Failed { job_id, .. }) = &event;
         let inner = self.0.lock().unwrap();
-        let _ = inner.sinks.last().unwrap().unbounded_send(event);
+        let _ = inner.sinks[*job_id as usize - 101].unbounded_send(event);
     }
 }
 
@@ -202,7 +201,7 @@ fn dialog_key(cx: &mut TestAppContext, fx: &Fixture) -> Option<KeyState> {
     })
 }
 
-fn rows(cx: &mut TestAppContext, fx: &Fixture) -> Vec<explorer_gpui::model::background_jobs::Row> {
+fn rows(cx: &mut TestAppContext, fx: &Fixture) -> Vec<explorer_gpui::model::jobs::Row> {
     fx.ws.read_with(cx, |ws, cx| ws.job_rows(cx))
 }
 
@@ -505,6 +504,45 @@ fn an_outcome_that_arrives_before_the_start_reply_still_lands(cx: &mut TestAppCo
     assert_eq!(row.output.as_deref(), Some("early.png"));
 }
 
+/// Two jobs run at once and end in the other order: each outcome settles
+/// its own row, and the one still running keeps its estimate and Cancel.
+#[gpui_kit::test]
+fn an_outcome_settles_only_the_job_it_belongs_to(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    let fx = &f.fx;
+    generate(cx, fx, "Make it daytime");
+    // The panel covers the file rows' menu: open the dialog directly.
+    let source = fx.path("image.png");
+    fx.with_window(cx, |w, cx| {
+        fx.ws.update(cx, |ws, cx| {
+            ws.open_image_job(ImageKind::Upscale, source, w, cx)
+        })
+    });
+    fx.settle(cx);
+    click(cx, fx, "image-job-generate");
+    assert_eq!(rows(cx, fx).len(), 2);
+    f.jobs.send(JobEvent::Failed {
+        kind: ImageKind::Upscale,
+        job_id: 102,
+        error: "quota".into(),
+    });
+    fx.settle(cx);
+    let r = rows(cx, fx);
+    assert_eq!((r[0].job_id, r[0].cancel), (101, Some(true)));
+    assert!(r[0].progress.is_some(), "still running");
+    assert_eq!((r[1].job_id, r[1].status.as_str()), (102, "quota"));
+    f.jobs.send(JobEvent::Complete {
+        kind: ImageKind::NanoBanana,
+        job_id: 101,
+        output_path: fx.path("image_edit_2.png"),
+        warning: None,
+    });
+    fx.settle(cx);
+    let r = rows(cx, fx);
+    assert_eq!(r[0].status, "Complete");
+    assert_eq!(r[1].status, "quota");
+}
+
 #[gpui_kit::test]
 fn a_refused_start_keeps_the_dialog_with_the_reason(cx: &mut TestAppContext) {
     let f = setup(cx, true, Bridge::default());
@@ -695,9 +733,10 @@ fn cancelling_a_finished_job_does_nothing(cx: &mut TestAppContext) {
     fx.settle(cx);
     let r = rows(cx, fx);
     assert_eq!(r[0].cancel, None, "no Cancel on a finished job");
-    fx.ws.update(cx, |ws, cx| {
-        explorer_gpui::ui::background_jobs::cancel_built_in(ws, ImageKind::NanoBanana, 101, cx)
-    });
+    let JobRef::Job(id) = r[0].job else {
+        panic!("an image job: {:?}", r[0].job)
+    };
+    cx.update(|cx| explorer_gpui::ui::jobs::cancel(id, cx));
     fx.settle(cx);
     assert!(f.jobs.0.lock().unwrap().cancels.is_empty(), "never asked");
     let r = rows(cx, fx);
@@ -797,17 +836,14 @@ fn package_jobs_recover_without_fabricated_progress_and_dismiss_through_the_brid
     let mut forged = record(2, "completed");
     forged["owner"]["packageId"] = json!("xnmp.image-generation");
     cx.update(|cx| {
-        explorer_gpui::ui::background_jobs::package_event(
-            &json!({"type": "updated", "job": forged}),
-            cx,
-        )
+        explorer_gpui::ui::jobs::package_event(&json!({"type": "updated", "job": forged}), cx)
     });
     fx.settle(cx);
     assert!(fx
         .texts_in(cx, "jobs-panel")
         .contains(&"Recovering original operation · cancellation requested".to_string()));
     cx.update(|cx| {
-        explorer_gpui::ui::background_jobs::package_event(
+        explorer_gpui::ui::jobs::package_event(
             &json!({"type": "updated", "job": record(3, "completed")}),
             cx,
         )
@@ -1100,10 +1136,7 @@ fn show_image_follows_a_native_job_whose_output_has_since_been_saved(cx: &mut Te
     let mut saved = record(2, "completed");
     saved["outputPath"] = json!(out_wire);
     cx.update(|cx| {
-        explorer_gpui::ui::background_jobs::package_event(
-            &json!({"type": "updated", "job": saved}),
-            cx,
-        )
+        explorer_gpui::ui::jobs::package_event(&json!({"type": "updated", "job": saved}), cx)
     });
     fx.settle(cx);
     assert!(fx

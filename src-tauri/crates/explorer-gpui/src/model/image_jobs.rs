@@ -126,8 +126,9 @@ pub enum JobEvent {
     },
 }
 
-/// Where a window's job events go: its own channel, drained on the UI
-/// thread. Once the window is gone the send fails and the event is dropped.
+/// Where a job's terminal event goes: a channel of its own, read on the UI
+/// thread once the job is registered. Once the job's window is gone the send
+/// fails and the event is dropped.
 pub type JobSink = futures::channel::mpsc::UnboundedSender<JobEvent>;
 
 /// Starts image jobs.
@@ -199,7 +200,6 @@ pub trait PluginKeys: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Control {
     Cancel,
-    Resume,
     Dismiss,
 }
 
@@ -212,7 +212,7 @@ pub trait PackageJobs: Send + Sync {
 
 // ── The platform's ───────────────────────────────────────────────────────
 
-/// The platform's `PluginJobEvents` sink over a window's channel.
+/// The platform's `PluginJobEvents` sink over a job's channel.
 struct Events(JobSink);
 
 impl explorer_platform::plugin_job::PluginJobEvents for Events {
@@ -459,9 +459,6 @@ impl PackageJobs for PlatformPackageJobs {
             let done = match control {
                 Control::Cancel => {
                     crate::model::platform::spawn(ip::plugin_job_cancel(job_key)).await
-                }
-                Control::Resume => {
-                    crate::model::platform::spawn(ip::plugin_job_resume(job_key)).await
                 }
                 Control::Dismiss => {
                     crate::model::platform::spawn(ip::plugin_job_dismiss(job_key)).await

@@ -317,8 +317,6 @@ pub struct WorkspaceView {
     /// Whether the default text profile was available when the filter box
     /// last opened (shows the Alt+Enter hint).
     ai_available: bool,
-    /// This window's background jobs (image jobs, package jobs).
-    pub(crate) jobs: crate::ui::background_jobs::WindowJobs,
     /// Retires the file-history session when the window closes.
     _retire_on_close: Subscription,
     /// The wallpaper and animation under the window body (AUD-1).
@@ -400,7 +398,7 @@ impl WorkspaceView {
             }
         });
         let ai = ai_filter::WindowAi::new(client, window, cx);
-        let jobs = crate::ui::background_jobs::WindowJobs::new(client, window, cx);
+        crate::ui::jobs::open_window(client, cx);
         let preview = cx.new(PreviewView::new);
         let preview_sub = cx.subscribe_in(&preview, window, Self::on_preview_event);
         // Settings change from any window, the Settings dialog, commands or
@@ -524,7 +522,6 @@ impl WorkspaceView {
             diff_anchor: Default::default(),
             ai,
             ai_available: false,
-            jobs,
             _retire_on_close: retire_on_close,
             backdrop: cx.new(|cx| crate::ui::backdrop::BackdropView::new(window, cx)),
         };
@@ -4541,13 +4538,7 @@ impl Render for WorkspaceView {
         let update_notice = self.render_update_notice(&tk, cx);
         let toasts = self.render_toasts(&tk, window, cx.entity().downgrade(), cx);
         let history_menu = self.render_history_menu(&tk, window, cx);
-        let jobs = crate::ui::jobs::render(
-            &tk,
-            self.jobs.model.rows(AppState::clock_ms(cx)),
-            crate::ui::jobs_panel::on_action(cx.entity().downgrade()),
-            window,
-            cx,
-        );
+        let jobs = crate::ui::jobs_panel::render(&tk, self.client, window, cx);
         // The navigation bar belongs to the pane column, as in the WebView
         // (`ExplorerPane` holds its `NavigationBar`): a right preview dock
         // runs the window's full height beside it, and a top dock sits
@@ -4885,9 +4876,11 @@ impl WorkspaceView {
         .then(|| path.clone())
     }
 
-    /// The window's job rows, as both job surfaces draw them.
-    pub fn job_rows(&self, cx: &App) -> Vec<crate::model::background_jobs::Row> {
-        self.jobs.model.rows(AppState::clock_ms(cx))
+    /// The window's background job rows, as both job surfaces draw them.
+    pub fn job_rows(&self, cx: &App) -> Vec<crate::model::jobs::Row> {
+        AppState::get(cx)
+            .jobs
+            .background_rows(self.client, AppState::clock_ms(cx))
     }
 
     /// Closes the Jobs dialog (if open) and reveals `path` in the active pane

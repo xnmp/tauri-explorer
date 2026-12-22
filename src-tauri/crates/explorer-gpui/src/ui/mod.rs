@@ -8,7 +8,6 @@ pub mod ai;
 pub mod app_state;
 pub mod avatars;
 pub mod backdrop;
-pub mod background_jobs;
 pub mod button;
 pub mod cheatsheet;
 pub mod clip;
@@ -175,7 +174,7 @@ fn drain_plugin_events(cx: &mut App) {
             if event == "plugins:changed" {
                 cx.update(|cx| cx.global_mut::<AppState>().packages_revision += 1);
             } else if event == "plugin-jobs:changed" {
-                cx.update(|cx| background_jobs::package_event(&payload, cx));
+                cx.update(|cx| jobs::package_event(&payload, cx));
             }
         }
     })

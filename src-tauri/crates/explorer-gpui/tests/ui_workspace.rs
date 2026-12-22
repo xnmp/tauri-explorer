@@ -1502,11 +1502,14 @@ fn compress_and_extract_run_over_the_platform_archive_engine(cx: &mut TestAppCon
         "kept",
         "Extract Here never overwrites"
     );
-    let jobs = cx.read(|cx| AppState::get(cx).jobs.all().to_vec());
-    assert!(
+    let jobs: Vec<_> = cx.read(|cx| {
+        let jobs = AppState::get(cx).jobs.all();
         jobs.iter()
-            .any(|j| j.kind == explorer_gpui::model::jobs::JobKind::Compress
-                && j.label == "notes.txt"),
+            .map(|j| (j.kind.running_label(), j.label.clone()))
+            .collect()
+    });
+    assert!(
+        jobs.contains(&(Some("Compressing"), "notes.txt".to_string())),
         "the jobs panel lists the compression by its item: {jobs:?}"
     );
 }

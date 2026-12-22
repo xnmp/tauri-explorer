@@ -5,7 +5,6 @@ pub mod ai;
 pub mod app_log;
 pub mod atomic_file;
 pub mod avatars;
-pub mod background_jobs;
 pub mod clipboard;
 pub mod config_watch;
 pub mod content_search;

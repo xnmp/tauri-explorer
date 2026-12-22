@@ -54,6 +54,7 @@ pub fn retire(client: ClientId, cx: &mut App) {
     crate::ui::modal::retire(client, cx);
     let state = cx.global_mut::<AppState>();
     state.workspaces.remove(&client);
+    state.jobs.close_window(client);
     if let Some(owner) = state.sessions.remove(&client) {
         owner.retire();
         state.mutations.retire(client);

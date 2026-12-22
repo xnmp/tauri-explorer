@@ -1,20 +1,19 @@
-//! The job rows of the progress panel (`ProgressDialog.svelte`'s image
-//! rows, "Image generation") and the Background Jobs dialog (Ctrl+J,
-//! `JobsPanel.svelte`). Both draw `BackgroundJobs::rows`; their buttons
-//! run `ui::background_jobs` on the window's workspace.
-
-use std::rc::Rc;
+//! The two job surfaces: the progress panel (`ProgressDialog.svelte`) with
+//! the file operations and the window's background jobs, and the Background
+//! Jobs dialog (Ctrl+J, `JobsPanel.svelte`). Both draw `model::jobs` rows;
+//! their buttons run `ui::jobs`.
 
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::theme::Rgba;
-use crate::model::background_jobs::{JobRef, Row, RowIcon};
 use crate::model::image_jobs::Control;
+use crate::model::jobs::{JobRef, Row, RowIcon};
 use crate::ui::app_state::AppState;
 use crate::ui::button;
 use crate::ui::icons;
+use crate::ui::jobs;
 use crate::ui::modal::{Card, DialogFrame};
 use crate::ui::settings::DialogEvent;
 use crate::ui::theme::{hsla, Tokens};
@@ -22,35 +21,28 @@ use crate::ui::workspace::WorkspaceView;
 
 /// What a row's button asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum JobAction {
+enum JobAction {
     Cancel(JobRef),
-    Retry(JobRef),
+    Retry(u64),
     Dismiss(JobRef),
     Reveal(String),
 }
 
-pub type OnAction = Rc<dyn Fn(JobAction, &mut Window, &mut App)>;
-
-/// Runs `action` on `ws`'s jobs.
-pub fn on_action(ws: WeakEntity<WorkspaceView>) -> OnAction {
-    Rc::new(move |action, window, cx| {
-        ws.update(cx, |ws, cx| match action {
-            JobAction::Cancel(JobRef::Native(key)) => {
-                crate::ui::background_jobs::control(ws, key, Control::Cancel, cx)
+/// Runs `action` in `window`.
+fn run(action: JobAction, client: u64, window: &mut Window, cx: &mut App) {
+    match action {
+        JobAction::Cancel(JobRef::Job(id)) => jobs::cancel(id, cx),
+        JobAction::Cancel(JobRef::Package(key)) => jobs::control(client, key, Control::Cancel, cx),
+        JobAction::Retry(id) => jobs::retry(id, cx),
+        JobAction::Dismiss(job) => jobs::dismiss(client, job, cx),
+        JobAction::Reveal(path) => {
+            let workspace = AppState::get(cx).workspaces.get(&client).cloned();
+            if let Some(ws) = workspace {
+                ws.update(cx, |ws, cx| ws.reveal_job_output(path, window, cx))
+                    .ok();
             }
-            JobAction::Cancel(JobRef::BuiltIn(kind, id)) => {
-                crate::ui::background_jobs::cancel_built_in(ws, kind, id, cx)
-            }
-            JobAction::Retry(JobRef::BuiltIn(kind, id)) => {
-                crate::ui::background_jobs::retry(ws, kind, id, cx)
-            }
-            JobAction::Cancel(JobRef::File(id)) => crate::ui::jobs::cancel(id, cx),
-            JobAction::Retry(JobRef::Native(_) | JobRef::File(_)) => {}
-            JobAction::Dismiss(job) => crate::ui::background_jobs::dismiss(ws, &job, cx),
-            JobAction::Reveal(path) => ws.reveal_job_output(path, window, cx),
-        })
-        .ok();
-    })
+        }
+    }
 }
 
 /// An 11px line; `one_line` keeps it to one line, ellipsized.
@@ -73,7 +65,7 @@ fn small(
 }
 
 fn action_button(
-    id: (&'static str, usize),
+    id: impl Into<ElementId>,
     label: &'static str,
     enabled: bool,
     tk: &Tokens,
@@ -136,10 +128,10 @@ fn icon_button(
 /// output line and text buttons; the progress panel's
 /// (`ProgressDialog.svelte`'s `.operation-item`) take icon buttons, a file
 /// job's SVG status marks and a failed row's red tint.
-pub fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, on: &OnAction) -> AnyElement {
+fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, client: u64) -> AnyElement {
     let secondary = tk.c(|t| t.text_secondary);
     let critical = tk.c(|t| t.status_text.critical);
-    let file = matches!(r.job, JobRef::File(_));
+    let file = r.verb.is_some();
     // The panel's `.progress-text` and `.status-text` are tertiary.
     let quiet = if dialog {
         secondary
@@ -202,8 +194,7 @@ pub fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, on: &OnAction) -> AnyE
                       colors: (Rgba, Rgba, Rgba),
                       enabled: bool,
                       action: JobAction| {
-            let on = on.clone();
-            let click = move |w: &mut Window, cx: &mut App| on(action.clone(), w, cx);
+            let click = move |w: &mut Window, cx: &mut App| run(action.clone(), client, w, cx);
             if dialog {
                 action_button((slot, ix), label, enabled, tk, click).into_any_element()
             } else {
@@ -245,7 +236,7 @@ pub fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, on: &OnAction) -> AnyE
                 JobAction::Cancel(r.job.clone()),
             ));
         }
-        if let Some(enabled) = r.retry {
+        if let (Some(enabled), JobRef::Job(id)) = (r.retry, &r.job) {
             let accent = tk.t.status_text.accent;
             b.push(button(
                 "job-row-retry",
@@ -253,7 +244,7 @@ pub fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, on: &OnAction) -> AnyE
                 "operation-retry",
                 (accent, accent, Rgba::with_alpha(0x0078d4, 0.1)),
                 enabled,
-                JobAction::Retry(r.job.clone()),
+                JobAction::Retry(*id),
             ));
         }
         if let (Some(enabled), false) = (r.dismiss, dialog) {
@@ -426,9 +417,216 @@ pub fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, on: &OnAction) -> AnyE
         .into_any_element()
 }
 
+/// `.header-btn` (`ProgressDialog.svelte`): borderless, `4px 10px`, 12px
+/// secondary text on a `<button>`'s normal line; hover fills it with
+/// `--subtle-fill-secondary` and turns the text primary.
+fn header_button(id: &'static str, label: &'static str, tk: &Tokens) -> Stateful<Div> {
+    let (hover, primary) = (tk.c(|t| t.hover), tk.c(|t| t.text_primary));
+    div()
+        .id(id)
+        .flex_none()
+        .px(tk.px(10.))
+        .py(tk.px(4.))
+        .rounded(tk.px(crate::ui::modal::RADIUS_SM))
+        .text_size(tk.text_px(12.))
+        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
+        .line_height(px(
+            crate::domain::dialog::webkit_normal_line(12., tk.scale) * tk.scale
+        ))
+        .text_color(tk.c(|t| t.text_secondary))
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover).text_color(primary))
+        .child(label.test_text(label))
+}
+
+/// The panel, bottom right over the file area, while it is shown: file
+/// operations past their gate (a failure at once), and the window's image
+/// jobs (`ProgressDialog.svelte`'s "Background progress" region):
+/// `min(360px, 100vw - 32px)` wide, its list scrolling past 340px.
+pub fn render(tk: &Tokens, client: u64, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let now = AppState::clock_ms(cx);
+    let state = &AppState::get(cx).jobs;
+    let files = state.file_rows(now);
+    let background = state.background_rows(client, now);
+    let title = match (background.is_empty(), files.is_empty()) {
+        (true, true) => return None,
+        (false, false) => "Background Operations",
+        (false, true) => "Image generation",
+        _ => "File Operations",
+    };
+    let has_background = !background.is_empty();
+    // While a file operation runs the header stops every running one.
+    let running: Vec<JobRef> = files
+        .iter()
+        .filter(|r| r.active)
+        .map(|r| r.job.clone())
+        .collect();
+    // File operations first, then the background jobs.
+    let rows: Vec<Row> = files.into_iter().chain(background).collect();
+    let active = rows.iter().any(|r| r.active);
+    // `handleClearAll` and `handleClose`: both drop the settled file jobs
+    // and dismiss the settled background jobs.
+    let clear = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+        jobs::clear_completed(client, cx);
+        cx.global_mut::<AppState>().jobs.dismiss();
+    };
+    // `.header-btn.close`: a 14px cross in 4px, while nothing runs.
+    let close = (!active).then(|| {
+        let group = "jobs-progress-close";
+        let (rest, hovered) = (tk.t.text_secondary, tk.t.text_primary);
+        let fill = tk.c(|t| t.hover);
+        div()
+            .id("jobs-progress-close")
+            .test_support()
+            .group(group)
+            .relative()
+            .flex_none()
+            .p(tk.px(4.))
+            .rounded(tk.px(crate::ui::modal::RADIUS_SM))
+            .cursor_pointer()
+            .hover(move |s| s.bg(fill))
+            .on_click(clear)
+            .children(icons::hover_swap(
+                group,
+                icons::glyph("operation-cross", rest),
+                icons::glyph("operation-cross", hovered),
+                f32::from(tk.px(14.)),
+            ))
+    });
+    // `.header-btn.cancel-all` (`ProgressDialog.svelte:86-95`): while a
+    // file operation runs, the header stops every running one ("Cancel
+    // files" beside image jobs); otherwise it offers Clear.
+    let action = if running.is_empty() {
+        header_button("jobs-clear", "Clear", tk)
+            .test_support()
+            .on_click(clear)
+    } else {
+        let label = if has_background {
+            "Cancel files"
+        } else {
+            "Cancel All"
+        };
+        header_button("jobs-cancel-all", label, tk)
+            .test_support()
+            .text_color(tk.c(|t| t.status_text.critical))
+            .on_click(move |_, w, cx| {
+                for job in &running {
+                    run(JobAction::Cancel(job.clone()), client, w, cx);
+                }
+            })
+    };
+    // One `.operation-item` each, 12px by 16px, a divider between, a failed one tinted. GPUI does not
+    // clip to the card's corners, so the last row rounds to its inside.
+    let (count, inner) = (rows.len(), tk.px(crate::ui::modal::RADIUS_LG - 1.));
+    let scroll = window
+        .use_keyed_state("jobs-panel-scroll", cx, |_, _| ScrollHandle::new())
+        .read(cx)
+        .clone();
+    let item = |ix: usize, r: &Row| {
+        div()
+            .px(tk.px(16.))
+            .py(tk.px(12.))
+            .when(ix + 1 < count, |d| {
+                d.border_b_1().border_color(tk.c(|t| t.divider))
+            })
+            .when(ix + 1 == count, |d| d.rounded_b(inner))
+            .when(r.icon == RowIcon::Failed, |d| {
+                d.bg(hsla(Rgba::with_alpha(0xdc3545, 0.05)))
+            })
+            .child(row(ix, r, false, tk, client))
+    };
+    // `.operations-list { overflow-y: auto }`: its rows end at the bar's
+    // gutter once they overflow.
+    let list = div()
+        .id("jobs-panel-list")
+        .test_support()
+        .min_h_0()
+        .overflow_y_scroll()
+        .track_scroll(&scroll)
+        .when(crate::ui::scrollbar::shows(&scroll, true), |d| {
+            d.pr(tk.px(tk.t.scrollbar().gutter))
+        })
+        .children(rows.iter().enumerate().map(|(ix, r)| item(ix, r)));
+    let viewport = window.viewport_size();
+    let (bottom, rise) = (tk.px(16.), tk.px(crate::ui::motion::PANEL_RISE_BY));
+    let panel = div()
+        .id("jobs-panel")
+        .test_support()
+        .absolute()
+        .bottom(bottom)
+        .right(tk.px(16.))
+        .w(tk.px(360.).min(viewport.width - tk.px(32.)).max(px(0.)))
+        .max_h(tk.px(400.).min(viewport.height - tk.px(32.)).max(px(0.)))
+        .flex()
+        .flex_col()
+        .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Progress, tk))
+        .text_size(tk.text_px(12.))
+        .occlude()
+        // `.dialog-header`.
+        .child(
+            div()
+                .id("jobs-panel-header")
+                .test_support()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_between()
+                .px(tk.px(16.))
+                .py(tk.px(12.))
+                .border_b_1()
+                .border_color(tk.c(|t| t.divider))
+                .bg(tk.c(|t| t.card_secondary))
+                .rounded_t(inner)
+                .child(
+                    // `.dialog-title`: 13px, 600.
+                    div()
+                        .id("jobs-panel-heading")
+                        .test_support()
+                        .text_size(tk.text_px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tk.c(|t| t.text_primary))
+                        .child(title.test_text(title)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(tk.px(8.))
+                        .child(action)
+                        .children(close),
+                ),
+        )
+        // `.operations-list { overflow-y: auto; max-height: 340px }`.
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .max_h(tk.px(340.))
+                .child(list)
+                .child(crate::ui::scrollbar::vertical(
+                    "jobs-panel-vbar",
+                    &scroll,
+                    tk,
+                )),
+        );
+    // `slideUp` (AUD-7): it rises 20px into place as it fades in.
+    Some(
+        crate::ui::motion::enter(
+            panel,
+            "jobs-panel-in",
+            crate::ui::motion::PANEL_RISE,
+            move |d, t| d.opacity(t).bottom(bottom - rise * (1. - t)),
+        )
+        .into_any_element(),
+    )
+}
+
 /// The Background Jobs dialog (Ctrl+J).
 pub struct JobsView {
-    workspace: WeakEntity<WorkspaceView>,
+    client: u64,
     focus: FocusHandle,
 }
 
@@ -452,7 +650,8 @@ impl JobsView {
         if let Some(ws) = workspace.upgrade() {
             cx.observe(&ws, |_, _, cx| cx.notify()).detach();
         }
-        Self { workspace, focus }
+        let client = crate::ui::mutations::session(window, cx).client;
+        Self { client, focus }
     }
 
     fn close(&mut self, cx: &mut gpui_kit::Context<Self>) {
@@ -474,22 +673,11 @@ impl Render for JobsView {
         cx: &mut gpui_kit::Context<Self>,
     ) -> impl IntoElement {
         let tk = Tokens::get(cx);
-        let now = AppState::clock_ms(cx);
-        let (rows, monitoring) = self
-            .workspace
-            .upgrade()
-            .map(|ws| {
-                let ws = ws.read(cx);
-                (
-                    ws.jobs.model.rows(now),
-                    ws.jobs.model.monitoring_error.clone(),
-                )
-            })
-            .unwrap_or_default();
+        let client = self.client;
+        let state = &AppState::get(cx).jobs;
+        let rows = state.background_rows(client, AppState::clock_ms(cx));
+        let monitoring = state.monitoring_error(client);
         let any_settled = rows.iter().any(|r| !r.active);
-        let on = on_action(self.workspace.clone());
-        let ws = self.workspace.clone();
-        let ws2 = self.workspace.clone();
         let body: Vec<AnyElement> = if rows.is_empty() {
             vec![div()
                 .id("background-jobs-empty")
@@ -513,7 +701,7 @@ impl Render for JobsView {
                         .rounded(tk.px(8.))
                         .bg(tk.c(|t| t.control_fill.over(t.background)))
                         .text_size(tk.text_px(13.))
-                        .child(row(ix, r, true, &tk, &on))
+                        .child(row(ix, r, true, &tk, client))
                         .into_any_element()
                 })
                 .collect()
@@ -522,42 +710,21 @@ impl Render for JobsView {
             .card(Card::Panel)
             .title("Background Jobs")
             .focus(self.focus.clone())
-            .header_extra(
-                button::sized_frame_enabled(
-                    "background-jobs-reload",
-                    button::Family::Modal,
-                    button::Kind::Secondary,
-                    button::Size::Compact,
-                    true,
-                    tk.t.background,
-                    &tk,
-                )
-                .test_support()
-                .on_click(move |_, _, cx| {
-                    crate::ui::background_jobs::refresh_packages(ws.clone(), cx)
-                })
-                .child("Reload job status".test_text("Reload job status")),
-            );
+            .header_extra(action_button(
+                "background-jobs-reload",
+                "Reload job status",
+                true,
+                &tk,
+                move |_, cx| jobs::refresh_packages(client, cx),
+            ));
         if any_settled {
-            frame = frame.header_extra(
-                button::sized_frame_enabled(
-                    "background-jobs-clear",
-                    button::Family::Modal,
-                    button::Kind::Secondary,
-                    button::Size::Compact,
-                    true,
-                    tk.t.background,
-                    &tk,
-                )
-                .test_support()
-                .on_click(move |_, _, cx| {
-                    ws2.update(cx, |ws, cx| {
-                        crate::ui::background_jobs::clear_completed(ws, cx)
-                    })
-                    .ok();
-                })
-                .child("Clear Completed".test_text("Clear Completed")),
-            );
+            frame = frame.header_extra(action_button(
+                "background-jobs-clear",
+                "Clear Completed",
+                true,
+                &tk,
+                move |_, cx| jobs::clear_completed(client, cx),
+            ));
         }
         frame
             .body_children(monitoring.map(|m| {

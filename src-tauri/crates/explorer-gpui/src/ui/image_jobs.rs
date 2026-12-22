@@ -1,6 +1,6 @@
 //! "Edit with Nano Banana" and "Upscale Image" (`NanoBananaDialog.svelte`,
 //! `UpscaleDialog.svelte`): the request form for one image. Generate starts
-//! the job in this window (`ui::background_jobs::start`) and closes; a
+//! the job in this window (`ui::jobs::start_image`) and closes; a
 //! start that fails keeps the form with its reason. Without a stored key
 //! the form is replaced by the key warning and Open Settings, which opens
 //! the Plugins dialog, where the key is entered (its plugin sections,
@@ -210,7 +210,7 @@ impl ImageJobView {
     }
 
     /// Generate (or Enter): starts the job in this window.
-    pub fn generate(&mut self, _: &mut Window, cx: &mut gpui_kit::Context<Self>) {
+    pub fn generate(&mut self, window: &mut Window, cx: &mut gpui_kit::Context<Self>) {
         if self.submitting || self.key != KeyState::Present {
             return;
         }
@@ -221,7 +221,8 @@ impl ImageJobView {
         cx.notify();
         let name = wire::display(crate::domain::paths::basename(&self.source));
         let kind = self.kind;
-        let started = crate::ui::background_jobs::start(self.workspace.clone(), request, cx);
+        let client = crate::ui::mutations::session(window, cx).client;
+        let started = crate::ui::jobs::start_image(client, request, cx);
         let ws = self.workspace.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
             let result = started.await;
@@ -354,7 +355,7 @@ impl Render for ImageJobView {
                     .text_size(tk.text_px(13.))
                     .text_color(tk.c(|t| t.text_primary))
                     .child({
-                        let text = crate::ui::background_jobs::missing_key(self.kind);
+                        let text = crate::ui::jobs::missing_key(self.kind);
                         div().flex_1().child(text.clone().test_text(text))
                     })
                     .child(

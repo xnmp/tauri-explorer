@@ -344,7 +344,10 @@ pub fn run_archive(op: ArchiveOp, window: &Window, cx: &mut App) {
     let panel = crate::ui::jobs::start(
         kind,
         label,
-        Some(Box::new(move || canceller.cancel(job_id))),
+        Some(Box::new(move || {
+            canceller.cancel(job_id);
+            true
+        })),
         cx,
     );
     let (tx, mut progress) = mpsc::unbounded();

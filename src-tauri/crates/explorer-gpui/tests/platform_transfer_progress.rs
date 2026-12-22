@@ -53,7 +53,7 @@ fn a_folder_copy_advances_the_job_before_it_completes() {
     // Replay the session's events into a job as the shell's handler does,
     // reading the percentage the panel would draw after each one.
     let mut jobs = Jobs::default();
-    let id = jobs.start(JobKind::Copy, "folder".into(), std::time::Instant::now());
+    let id = jobs.start(JobKind::Copy, "folder".into(), None, 0);
     let mut percents = vec![];
     for event in seen.lock().unwrap().iter() {
         jobs.apply(id, 1, event);

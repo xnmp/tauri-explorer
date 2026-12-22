@@ -360,7 +360,7 @@ pub struct AppState {
     changed_dirs: crate::model::mutations::ChangedDirs,
     /// The private recovery storage, removed with the state.
     private_storage: Option<PrivateStorage>,
-    /// Running file operations (`ui::jobs`).
+    /// File operations, image jobs and package jobs (`ui::jobs`).
     pub jobs: crate::model::jobs::Jobs,
     /// Manually hidden entries (`manual-hidden.json` beside `settings.json`,
     /// the WebView's file), replaced whole on each change so panes notice by
@@ -399,8 +399,6 @@ pub struct AppState {
     /// (`file_actions::default_trash_lister`; the test sandbox lists only
     /// its private trash).
     pub trash_lister: crate::ui::file_actions::TrashLister,
-    pub(crate) job_controls: crate::ui::jobs::Controls,
-    pub(crate) jobs_ticking: bool,
     /// The colour themes: the bundled ones and the user's
     /// (`<config>/themes/*.css`).
     pub themes: crate::domain::theme::ThemeCatalog,
@@ -832,8 +830,6 @@ impl AppState {
             terminal: crate::ui::file_actions::refusing_terminal(),
             recycle_bin: crate::ui::file_actions::refusing_recycle_bin(),
             trash_lister: crate::ui::file_actions::default_trash_lister(),
-            job_controls: Default::default(),
-            jobs_ticking: false,
             themes: Default::default(),
             themes_dir,
             themes_revision: 0,

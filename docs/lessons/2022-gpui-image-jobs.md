@@ -8,20 +8,21 @@ worker, a test fake) publishes `{prefix}-complete`/`-error` through the
 applies outcomes for ids it already registered drops the outcome and the row
 spins forever.
 
-**Fix.** `model::background_jobs::BackgroundJobs` buffers an outcome for an
-unknown `(kind, id)` (bounded, 128) and applies it when `accept` registers
-the id; an applied outcome is remembered (bounded, 1024), so a repeat or a
-late second event changes nothing. This is the WebView's rule in
-`state/plugin-jobs.ts` ("listener ownership precedes the backend
-invocation"). Retry registers the replacement only after `end_retry` removed
-the failed entry, so the two never show together.
+**Fix.** The race is real under one process too: the outcome and the start
+reply cross from the platform's runtime by different routes. So each job gets
+a channel of its own (`ui::jobs::launch`), and the task that reads it starts
+only once the job is listed (`ui::jobs::register`): an early outcome waits in
+its channel, and no store has to match outcomes to ids, buffer unknown ones or
+remember settled ones (the WebView's `state/plugin-jobs.ts` must, because its
+events share one bus). Retry registers the replacement only after `end_retry`
+removed the failed entry, so the two never show together.
 `tests/ui_image_jobs.rs::an_outcome_that_arrives_before_the_start_reply_still_lands`
-and `model::background_jobs::tests::an_outcome_that_beats_its_start_reply_applies_once_registered`.
+and `an_outcome_settles_only_the_job_it_belongs_to`.
 
-**Ownership.** Each window has its own outcome channel (`ui::background_jobs::WindowJobs`).
-Closing the window closes the channel for every sender, so a job still
-running (the platform offers no cancel for the built-in image jobs, as
-under the WebView) publishes into nothing instead of another window.
+**Ownership.** `model::jobs::Jobs` holds every job; an image job names its
+window and owns the task that waits for its outcome. Closing the window drops
+its image jobs, which closes their channels, so a job still running (only
+Cancel stops it) publishes into nothing instead of another window.
 
 **Keys.** The dialogs only learn whether a key is stored; the key is read
 from the shared plugin storage at each start (Retry included) and handed to

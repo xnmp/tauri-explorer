@@ -4,127 +4,41 @@
 //! and their cost line (`domain/job-presentation.ts`). Pure: times are
 //! milliseconds since the epoch, passed in.
 
-use explorer_platform::service_state::job;
 use serde::Deserialize;
-use serde_json::Value;
 
-pub use explorer_platform::service_state::job::JobState as NativeState;
-pub use explorer_platform::service_state::model::PackageGeneration as NativeOwner;
+pub use explorer_platform::service_state::job::{JobRecord, JobState};
 
-/// One durable package job (`NativeJobRecord`).
+/// Terminal, or parked by Stop/Discard (`nativeJobSettled`): no longer
+/// active, and dismissable.
+pub fn settled(job: &JobRecord) -> bool {
+    job.state.terminal()
+        || job.state == JobState::NeedsAttention
+            && matches!(
+                job.phase.as_deref(),
+                Some("stopped" | "provider_result_discarded")
+            )
+}
+
+fn same_identity(a: &JobRecord, b: &JobRecord) -> bool {
+    a.job_key == b.job_key
+        && a.job_id == b.job_id
+        && a.kind == b.kind
+        && a.operation_id == b.operation_id
+        && a.owner.package_id == b.owner.package_id
+        && (b.ownership_epoch > a.ownership_epoch
+            || b.ownership_epoch == a.ownership_epoch && a.owner == b.owner)
+        && (a.estimate_key.is_none() || a.estimate_key == b.estimate_key)
+        && a.origin_window == b.origin_window
+        && a.created_at_ms == b.created_at_ms
+}
+
+/// One `plugin-jobs:changed` payload (`NativeJobEvent`). The host's store
+/// validates every record it publishes.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NativeRecord {
-    pub job_key: String,
-    pub owner: NativeOwner,
-    pub operation_id: String,
-    pub job_id: u64,
-    #[serde(default)]
-    pub ownership_epoch: Option<u64>,
-    #[serde(default)]
-    pub estimate_key: Option<String>,
-    #[serde(default)]
-    pub model_estimate_ms: Option<u64>,
-    #[serde(default)]
-    pub cost: Option<Value>,
-    pub kind: String,
-    pub label: String,
-    pub origin_window: String,
-    pub revision: u64,
-    pub created_at_ms: u64,
-    pub updated_at_ms: u64,
-    #[serde(default)]
-    pub settled_at_ms: Option<u64>,
-    pub state: NativeState,
-    #[serde(default)]
-    pub phase: Option<String>,
-    #[serde(default)]
-    pub output_path: Option<String>,
-    #[serde(default)]
-    pub error: Option<String>,
-}
-
-fn hex(s: &str, len: usize) -> bool {
-    s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-fn id(s: &str, limit: usize) -> bool {
-    !s.is_empty()
-        && s.len() <= limit
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
-}
-
-fn bounded(s: &str, limit: usize) -> bool {
-    s.len() <= limit && !s.contains('\0')
-}
-
-fn printable(s: &str, limit: usize) -> bool {
-    !s.is_empty() && s.len() <= limit && s.bytes().all(|b| (b'!'..=b'~').contains(&b))
-}
-
-impl NativeRecord {
-    /// The host's record shape rules (`validNativeJob`): anything else is
-    /// dropped, never drawn.
-    pub fn valid(&self) -> bool {
-        hex(&self.job_key, 48)
-            && id(&self.owner.package_id, 256)
-            && hex(&self.owner.digest, 64)
-            && self.owner.incarnation >= 1
-            && id(&self.operation_id, 128)
-            && id(&self.kind, 128)
-            && self.job_id >= 1
-            && self.revision >= 1
-            && self
-                .estimate_key
-                .as_deref()
-                .is_none_or(|k| printable(k, 128))
-            && self
-                .model_estimate_ms
-                .is_none_or(job::valid_model_estimate_ms)
-            && !self.label.is_empty()
-            && self.label.chars().count() <= 256
-            && !self.label.chars().any(char::is_control)
-            && printable(&self.origin_window, 128)
-            && self.phase.as_deref().is_none_or(|p| bounded(p, 128))
-            && self.error.as_deref().is_none_or(|e| bounded(e, 2048))
-            && self.output_path.as_deref().is_none_or(|p| bounded(p, 4096))
-    }
-
-    /// Terminal, or parked by Stop/Discard (`nativeJobSettled`): no longer
-    /// active, and dismissable.
-    pub fn settled(&self) -> bool {
-        self.state.terminal()
-            || self.state == NativeState::NeedsAttention
-                && matches!(
-                    self.phase.as_deref(),
-                    Some("stopped" | "provider_result_discarded")
-                )
-    }
-
-    fn same_identity(&self, next: &Self) -> bool {
-        let (a, b) = (self, next);
-        let epoch = |r: &Self| r.ownership_epoch.unwrap_or(0);
-        a.job_key == b.job_key
-            && a.job_id == b.job_id
-            && a.kind == b.kind
-            && a.operation_id == b.operation_id
-            && a.owner.package_id == b.owner.package_id
-            && (epoch(b) > epoch(a)
-                || epoch(b) == epoch(a)
-                    && a.owner.digest == b.owner.digest
-                    && a.owner.incarnation == b.owner.incarnation)
-            && (a.estimate_key.is_none() || a.estimate_key == b.estimate_key)
-            && a.origin_window == b.origin_window
-            && a.created_at_ms == b.created_at_ms
-    }
-}
-
-#[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum WireEvent {
+pub enum NativeEvent {
     Updated {
-        job: Box<NativeRecord>,
+        job: Box<JobRecord>,
     },
     #[serde(rename_all = "camelCase")]
     Dismissed {
@@ -133,86 +47,31 @@ enum WireEvent {
     },
 }
 
-/// One `plugin-jobs:changed` payload (`NativeJobEvent`).
-#[derive(Debug, Clone, PartialEq)]
-pub enum NativeEvent {
-    Updated(Box<NativeRecord>),
-    Dismissed { job_key: String, revision: u64 },
-}
-
-impl NativeEvent {
-    /// Reads a payload; a malformed one is `None` (`validNativeEvent`).
-    pub fn parse(value: &Value) -> Option<Self> {
-        match serde_json::from_value::<WireEvent>(value.clone()).ok()? {
-            WireEvent::Updated { job } => job.valid().then_some(Self::Updated(job)),
-            WireEvent::Dismissed { job_key, revision } => {
-                (hex(&job_key, 48) && revision >= 1).then_some(Self::Dismissed {
-                    job_key,
-                    revision,
-                })
-            }
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct WireSnapshot {
-    origin_window: String,
-    watermark: u64,
-    jobs: Vec<NativeRecord>,
-}
-
 /// One `plugin_jobs_snapshot` reply (`NativeJobSnapshot`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct NativeSnapshot {
     pub watermark: u64,
-    pub jobs: Vec<NativeRecord>,
-}
-
-impl NativeSnapshot {
-    /// Reads a reply; a malformed one is `None` (`validNativeSnapshot`).
-    pub fn parse(value: &Value) -> Option<Self> {
-        let WireSnapshot {
-            origin_window,
-            watermark,
-            jobs,
-        } = serde_json::from_value(value.clone()).ok()?;
-        if !printable(&origin_window, 128) || jobs.len() > 384 {
-            return None;
-        }
-        for (i, r) in jobs.iter().enumerate() {
-            let duplicate = jobs[..i].iter().any(|j| {
-                j.job_key == r.job_key
-                    || j.job_id == r.job_id
-                    || j.owner.package_id == r.owner.package_id && j.operation_id == r.operation_id
-            });
-            if !r.valid() || r.revision > watermark || duplicate {
-                return None;
-            }
-        }
-        Some(Self { watermark, jobs })
-    }
+    pub jobs: Vec<JobRecord>,
 }
 
 const MAX_ACTIVE: usize = 128;
 const MAX_SETTLED: usize = 256;
 const MAX_TOMBSTONES: usize = 1024;
 
-/// What the window knows of the durable jobs (`NativeJobView`): records in
+/// What the shell knows of the durable jobs (`NativeJobView`): records in
 /// arrival order, ordered by the host's revisions; a dismissal leaves a
 /// tombstone so a late, older update cannot bring the job back.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NativeView {
     pub baseline: u64,
-    pub jobs: Vec<NativeRecord>,
+    pub jobs: Vec<JobRecord>,
     pub tombstones: Vec<(String, u64)>,
     /// Tombstones were trimmed: the next snapshot must be adopted.
     pub needs_snapshot: bool,
 }
 
 impl NativeView {
-    fn get(&self, key: &str) -> Option<&NativeRecord> {
+    pub fn get(&self, key: &str) -> Option<&JobRecord> {
         self.jobs.iter().find(|r| r.job_key == key)
     }
 
@@ -250,7 +109,7 @@ impl NativeView {
     /// (`mergeNativeJobEvent`). Returns whether anything changed.
     pub fn merge(&mut self, event: NativeEvent) -> bool {
         let (key, revision) = match &event {
-            NativeEvent::Updated(r) => (r.job_key.clone(), r.revision),
+            NativeEvent::Updated { job: r } => (r.job_key.clone(), r.revision),
             NativeEvent::Dismissed { job_key, revision } => (job_key.clone(), *revision),
         };
         if revision <= self.baseline
@@ -261,26 +120,26 @@ impl NativeView {
         }
         match event {
             NativeEvent::Dismissed { .. } => {
-                if self.get(&key).is_some_and(|r| !r.settled()) {
+                if self.get(&key).is_some_and(|r| !settled(r)) {
                     return false;
                 }
                 self.jobs.retain(|r| r.job_key != key);
                 self.set_tombstone(key, revision);
             }
-            NativeEvent::Updated(next) => {
+            NativeEvent::Updated { job: next } => {
                 let previous = self.get(&key);
                 // The host verifies a late acknowledged result before it
                 // repairs settled presentation; Completed never regresses.
-                let was_completed = previous.is_some_and(|p| p.state == NativeState::Completed);
+                let was_completed = previous.is_some_and(|p| p.state == JobState::Completed);
                 let recovered = !was_completed
-                    && next.state == NativeState::Completed
+                    && next.state == JobState::Completed
                     && next.output_path.is_some();
                 let consumer_removed = !was_completed
-                    && next.state == NativeState::Error
+                    && next.state == JobState::Error
                     && next.phase.as_deref() == Some("consumer_removed")
                     && next.error.is_some();
                 if let Some(p) = previous {
-                    if !p.same_identity(&next)
+                    if !same_identity(p, &next)
                         || p.state.terminal()
                             && p.state != next.state
                             && !recovered
@@ -298,8 +157,8 @@ impl NativeView {
                     return false;
                 }
                 if previous.is_none()
-                    && !next.settled()
-                    && self.jobs.iter().filter(|r| !r.settled()).count() >= MAX_ACTIVE
+                    && !settled(&next)
+                    && self.jobs.iter().filter(|r| !settled(r)).count() >= MAX_ACTIVE
                 {
                     return false;
                 }
@@ -310,7 +169,7 @@ impl NativeView {
                 let mut finished: Vec<(u64, String)> = self
                     .jobs
                     .iter()
-                    .filter(|r| r.settled())
+                    .filter(|r| settled(r))
                     .map(|r| (r.revision, r.job_key.clone()))
                     .collect();
                 finished.sort();
@@ -342,6 +201,21 @@ impl NativeView {
 
 // ── Image job timing (`image-job-progress.ts`) ───────────────────────────
 
+/// A package job's timing: its duration ends when the host settled it,
+/// never at a later update.
+pub fn timing(job: &JobRecord) -> Timing {
+    let settled = settled(job);
+    Timing {
+        source: job.kind.clone(),
+        estimate_key: job.estimate_key.clone(),
+        model_estimate_ms: job.model_estimate_ms,
+        completed: job.state == JobState::Completed,
+        settled,
+        start_ms: job.created_at_ms,
+        end_ms: job.settled_at_ms.filter(|_| settled),
+    }
+}
+
 /// What an elapsed-time estimate reads of a job.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Timing {
@@ -359,8 +233,6 @@ pub struct Timing {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Progress {
     pub expected_ms: u64,
-    /// `None` when a settled job's end was never recorded.
-    pub elapsed_ms: Option<u64>,
     pub percent: u8,
     pub remaining_ms: u64,
     pub overdue: bool,
@@ -427,11 +299,9 @@ pub fn progress(job: &Timing, history: &[Timing], now_ms: u64) -> Progress {
         .model_estimate_ms
         .unwrap_or_else(|| estimated(job, history, now_ms))
         .max(1);
-    let elapsed_ms = duration(job, now_ms);
-    let known = elapsed_ms.unwrap_or(0);
+    let known = duration(job, now_ms).unwrap_or(0);
     Progress {
         expected_ms,
-        elapsed_ms,
         percent: if job.completed {
             100
         } else {
@@ -461,16 +331,39 @@ pub fn format_duration(ms: u64) -> String {
     }
 }
 
-/// `formatJobCost`: an exact decimal (never a float), "US$0.08",
-/// "≈<US$0.01"; empty for a malformed cost.
-pub fn format_cost(cost: &Value) -> String {
-    job::cost(cost).map_or_else(String::new, |c| c.format())
+/// A running row's `(percent, label)`.
+pub fn estimate(job: &Timing, history: &[Timing], now_ms: u64) -> (u8, String) {
+    let p = progress(job, history, now_ms);
+    (p.percent, estimate_label(&p))
+}
+
+/// A row's timing line: "1m 1s elapsed", with the cost after it, or the
+/// cost alone when the duration is unknown.
+pub fn elapsed_label(job: &Timing, cost: &str, now_ms: u64) -> Option<String> {
+    let elapsed = duration(job, now_ms).map(|ms| format!("{} elapsed", format_duration(ms)));
+    match (elapsed, cost) {
+        (elapsed, "") => elapsed,
+        (Some(elapsed), cost) => Some(format!("{elapsed} · {cost}")),
+        (None, cost) => Some(cost.to_string()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use explorer_platform::service_state::job;
+    use serde_json::{json, Value};
+
+    fn event(value: Value) -> Option<NativeEvent> {
+        serde_json::from_value(value).ok()
+    }
+
+    fn snapshot(watermark: u64, jobs: Vec<Value>) -> Option<NativeSnapshot> {
+        serde_json::from_value(
+            json!({"originWindow": "main", "watermark": watermark, "jobs": jobs}),
+        )
+        .ok()
+    }
 
     fn record(n: u8, revision: u64, state: &str) -> Value {
         json!({
@@ -484,43 +377,23 @@ mod tests {
     }
 
     fn updated(n: u8, revision: u64, state: &str) -> NativeEvent {
-        NativeEvent::parse(&json!({"type": "updated", "job": record(n, revision, state)})).unwrap()
+        event(json!({"type": "updated", "job": record(n, revision, state)})).unwrap()
     }
 
     fn view(records: Vec<Value>, watermark: u64) -> NativeView {
         let mut v = NativeView::default();
-        let snap = NativeSnapshot::parse(
-            &json!({"originWindow": "main", "watermark": watermark, "jobs": records}),
-        )
-        .unwrap();
-        assert!(v.adopt(snap));
+        assert!(v.adopt(snapshot(watermark, records).unwrap()));
         v
     }
 
     #[test]
     fn malformed_records_and_snapshots_are_refused() {
         let mut bad = record(1, 1, "running");
-        bad["jobKey"] = json!("short");
-        assert!(NativeEvent::parse(&json!({"type": "updated", "job": bad})).is_none());
-        let mut bad = record(1, 1, "running");
         bad["state"] = json!("exploded");
-        assert!(NativeEvent::parse(&json!({"type": "updated", "job": bad})).is_none());
-        assert!(
-            NativeEvent::parse(&json!({"type": "dismissed", "jobKey": "x", "revision": 1}))
-                .is_none()
-        );
-        assert!(NativeEvent::parse(&Value::Null).is_none());
-        // A record newer than its snapshot's watermark, or a duplicate id.
-        assert!(NativeSnapshot::parse(
-            &json!({"originWindow": "main", "watermark": 1, "jobs": [record(1, 2, "running")]})
-        )
-        .is_none());
-        let mut twin = record(2, 1, "running");
-        twin["jobId"] = json!(9001);
-        assert!(NativeSnapshot::parse(
-            &json!({"originWindow": "main", "watermark": 3, "jobs": [record(1, 1, "running"), twin]})
-        )
-        .is_none());
+        assert!(event(json!({"type": "updated", "job": bad})).is_none());
+        assert!(event(json!({"type": "dismissed", "jobKey": "x"})).is_none());
+        assert!(event(Value::Null).is_none());
+        assert!(snapshot(1, vec![bad]).is_none());
     }
 
     #[test]
@@ -532,12 +405,9 @@ mod tests {
             "Completed never regresses"
         );
         assert!(!v.merge(updated(1, 2, "completed")), "a repeat is ignored");
-        let older = NativeSnapshot::parse(
-            &json!({"originWindow": "main", "watermark": 1, "jobs": [record(1, 1, "recovering")]}),
-        )
-        .unwrap();
+        let older = snapshot(1, vec![record(1, 1, "recovering")]).unwrap();
         assert!(!v.adopt(older), "an older snapshot is not adopted");
-        assert_eq!(v.jobs[0].state, NativeState::Completed);
+        assert_eq!(v.jobs[0].state, JobState::Completed);
     }
 
     #[test]
@@ -547,9 +417,9 @@ mod tests {
         let mut v = view(vec![stopped], 1);
         let mut late = record(1, 2, "completed");
         late["outputPath"] = json!("/recovered/late.png");
-        let late = NativeEvent::parse(&json!({"type": "updated", "job": late})).unwrap();
+        let late = event(json!({"type": "updated", "job": late})).unwrap();
         assert!(v.merge(late));
-        assert_eq!(v.jobs[0].state, NativeState::Completed);
+        assert_eq!(v.jobs[0].state, JobState::Completed);
         assert_eq!(
             v.jobs[0].output_path.as_deref(),
             Some("/recovered/late.png")
@@ -561,7 +431,7 @@ mod tests {
         let mut v = view(vec![record(1, 1, "running")], 1);
         let mut forged = record(1, 2, "completed");
         forged["owner"]["packageId"] = json!("intruder");
-        let forged = NativeEvent::parse(&json!({"type": "updated", "job": forged})).unwrap();
+        let forged = event(json!({"type": "updated", "job": forged})).unwrap();
         assert!(!v.merge(forged));
         let dismiss = |revision| NativeEvent::Dismissed {
             job_key: format!("{:0>48}", "1"),
@@ -577,16 +447,16 @@ mod tests {
     #[test]
     fn parked_jobs_are_settled_and_states_read_as_the_webview_labels() {
         let mut parked =
-            serde_json::from_value::<NativeRecord>(record(1, 1, "needs_attention")).unwrap();
-        assert!(!parked.settled());
+            serde_json::from_value::<JobRecord>(record(1, 1, "needs_attention")).unwrap();
+        assert!(!settled(&parked));
         parked.phase = Some("stopped".into());
-        assert!(parked.settled());
+        assert!(settled(&parked));
         assert_eq!(
-            NativeState::Recovering.label(),
+            JobState::Recovering.label(),
             "Recovering original operation"
         );
-        assert_eq!(NativeState::Discarded.label(), "Discarded");
-        assert!(NativeState::Accepting.cancellable() && !NativeState::Completed.cancellable());
+        assert_eq!(JobState::Discarded.label(), "Discarded");
+        assert!(JobState::Accepting.cancellable() && !JobState::Completed.cancellable());
     }
 
     fn timing(source: &str, key: Option<&str>, start: u64, end: Option<u64>) -> Timing {
@@ -634,6 +504,7 @@ mod tests {
 
     #[test]
     fn costs_format_as_exact_decimals() {
+        let format_cost = |v: &Value| job::cost(v).map_or_else(String::new, |cost| cost.format());
         let cost = |amount: &str, estimated: bool| json!({"amount": amount, "currency": "USD", "estimated": estimated, "source": "bfl.credits"});
         assert_eq!(format_cost(&cost("0.075", false)), "US$0.08");
         assert_eq!(format_cost(&cost("0.005", true)), "≈<US$0.01");

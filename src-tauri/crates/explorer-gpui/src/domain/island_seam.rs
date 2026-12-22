@@ -174,51 +174,48 @@ impl Pixels {
 /// Samples per device pixel along each axis.
 const SS: usize = 4;
 
-/// One Gaussian pass along a row-major buffer's rows (`horizontal`) or
-/// columns, `sigma` in pixels.
-#[cfg(test)]
-fn blur(buf: &mut [f32], w: usize, h: usize, sigma: f32, horizontal: bool) {
-    blur_columns(buf, w, h, sigma, horizontal, &vec![true; w]);
+/// A Gaussian of `sigma` pixels, out to three of them each side.
+struct Gaussian {
+    kernel: Vec<f32>,
+    radius: usize,
+    sum: f32,
 }
 
-/// [`blur`] for the columns in `keep` only: the others are left as they
-/// were (the caller copies them from a kept column with the same inputs).
-fn blur_columns(buf: &mut [f32], w: usize, h: usize, sigma: f32, horizontal: bool, keep: &[bool]) {
-    if sigma <= 0.0 {
-        return;
-    }
-    let radius = (sigma * 3.0).ceil() as isize;
-    let kernel: Vec<f32> = (-radius..=radius)
-        .map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp())
-        .collect();
-    let sum: f32 = kernel.iter().sum();
-    let (len, lines) = if horizontal { (w, h) } else { (h, w) };
-    let mut line = vec![0.0f32; len];
-    for l in 0..lines {
-        if !horizontal && !keep[l] {
-            continue;
-        }
-        let idx = |i: usize| if horizontal { l * w + i } else { i * w + l };
-        let wanted = |i: usize| !horizontal || keep[i];
-        for (i, out) in line.iter_mut().enumerate() {
-            if !wanted(i) {
-                continue;
-            }
-            let mut acc = 0.0;
-            for (k, kv) in kernel.iter().enumerate() {
-                let j = i as isize + k as isize - radius;
-                if j >= 0 && (j as usize) < len {
-                    acc += kv * buf[idx(j as usize)];
-                }
-            }
-            *out = acc / sum;
-        }
-        for (i, v) in line.iter().enumerate() {
-            if wanted(i) {
-                buf[idx(i)] = *v;
-            }
+impl Gaussian {
+    fn new(sigma: f32) -> Self {
+        let radius = (sigma * 3.0).ceil() as isize;
+        let kernel: Vec<f32> = (-radius..=radius)
+            .map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp())
+            .collect();
+        Self {
+            radius: radius as usize,
+            sum: kernel.iter().sum(),
+            kernel,
         }
     }
+
+    /// Item `i` of the `len` items `at` gives, blurred; what lies outside
+    /// them counts as zero.
+    fn blur(&self, len: usize, i: usize, at: impl Fn(usize) -> f32) -> f32 {
+        let items = i.saturating_sub(self.radius)..(i + self.radius + 1).min(len);
+        let weighted = items.map(|j| self.kernel[j + self.radius - i] * at(j));
+        weighted.sum::<f32>() / self.sum
+    }
+}
+
+/// How much of device pixel `(x, y)` the region `test` (in CSS pixels)
+/// covers, 0 to 1.
+fn coverage(scale: f32, x: usize, y: usize, test: impl Fn(f32, f32) -> bool) -> f32 {
+    let at =
+        |device: usize, sample: usize| (device as f32 + (sample as f32 + 0.5) / SS as f32) / scale;
+    let mut hits = 0;
+    for sy in 0..SS {
+        let cy = at(y, sy);
+        for sx in 0..SS {
+            hits += usize::from(test(at(x, sx), cy));
+        }
+    }
+    hits as f32 / (SS * SS) as f32
 }
 
 impl Seam {
@@ -305,54 +302,48 @@ impl Seam {
         let w = (self.width * scale).ceil().max(0.0) as usize;
         let cols = |from: f32, to: f32| Self::cols(scale, w, from, to);
         let mut special = vec![false; w];
-        let mut mark = |(a, b): (usize, usize)| special[a..b].iter_mut().for_each(|s| *s = true);
+        let mut mark = |a: usize, b: usize| special[a.min(w)..b.min(w)].fill(true);
+        let mut mark_css = |from: f32, to: f32, reach: usize| {
+            let (a, b) = cols(from, to);
+            mark(a.saturating_sub(reach), b + reach);
+        };
         let (l, r) = self.corners();
-        mark(cols(0.0, l.max(0.0) + 1.0));
-        mark(cols(self.width - r.max(0.0) - 1.0, w as f32 / scale));
+        mark_css(0.0, l + 1.0, 0);
+        mark_css(self.width - r - 1.0, w as f32 / scale, 0);
         let mut shadows = Vec::new();
         if let Some(c) = self.tab {
+            let mut mark_flanks = |dx: f32, reach: usize| {
+                let (left, right) = (c.left + dx, c.right + dx);
+                mark_css(left - c.fillet - 2.0, left + c.radius + 2.0, reach);
+                mark_css(right - c.radius - 2.0, right + c.fillet + 2.0, reach);
+            };
+            mark_flanks(0.0, 0);
             for (colour, dx, dy, sigma) in [
                 (self.lift, 0.0, 0.0, LIFT_BLUR),
                 (self.key, LIGHT_DX, LIGHT_DY, KEY_BLUR),
             ] {
                 let Some(colour) = colour else { continue };
                 let reach = (sigma * scale * 3.0).ceil() as usize + 1;
-                let (m0, m1) = cols(c.left - c.fillet + dx, c.right + c.fillet + dx);
-                let (x0, x1) = (m0.saturating_sub(reach), (m1 + reach).min(w));
+                mark_flanks(dx, reach);
+                let (a, b) = cols(c.left - c.fillet + dx, c.right + c.fillet + dx);
                 shadows.push(Shadow {
                     colour,
                     dx,
                     dy,
                     sigma,
-                    x0,
-                    x1,
+                    x0: a.saturating_sub(reach),
+                    x1: (b + reach).min(w),
                 });
-                let flanks = [
-                    (c.left - c.fillet - 2.0 + dx, c.left + c.radius + 2.0 + dx),
-                    (c.right - c.radius - 2.0 + dx, c.right + c.fillet + 2.0 + dx),
-                ];
-                for (from, to) in flanks {
-                    let (a, b) = cols(from, to);
-                    mark((a.saturating_sub(reach), (b + reach).min(w)));
-                }
-                mark((x0, (x0 + reach + 1).min(w)));
-                mark((x1.saturating_sub(reach + 1), x1));
             }
-            mark(cols(c.left - c.fillet - 2.0, c.left + c.radius + 2.0));
-            mark(cols(c.right - c.radius - 2.0, c.right + c.fillet + 2.0));
             // The viewport only matters where the tab or its shadows are.
             let (lo, hi) = self.tab_span(scale, &shadows);
             for edge in [self.view.0, self.view.1] {
                 if edge >= lo && edge <= hi {
-                    mark(cols(edge - 1.0, edge + 1.0));
+                    mark_css(edge - 1.0, edge + 1.0, 0);
                 }
             }
         }
-        for &x in cuts {
-            if x < w {
-                special[x] = true;
-            }
-        }
+        cuts.iter().for_each(|&x| mark(x, x + 1));
         // Each column's representative: itself, or its run's first column.
         let mut first = 0;
         let rep: Vec<usize> = (0..w)
@@ -459,120 +450,86 @@ impl Seam {
             };
         }
         let rep = &plan.rep;
-        // The representatives this range shows, left to right.
-        let reps: Vec<usize> = (from..to).filter(|&x| rep[x] == x).collect();
-        let mut px = vec![Rgba(0, 0, 0, 0); pw * h];
-        let at = |x: usize, y: usize| y * pw + (x - from);
         let corners = self.corners();
-        let n = (SS * SS) as f32;
-        let coverage = |x: usize, y: usize, test: &dyn Fn(f32, f32) -> bool| -> f32 {
-            let mut hits = 0;
-            for sy in 0..SS {
-                for sx in 0..SS {
-                    let cx = (x as f32 + (sx as f32 + 0.5) / SS as f32) / scale;
-                    let cy = (y as f32 + (sy as f32 + 0.5) / SS as f32) / scale;
-                    if test(cx, cy) {
-                        hits += 1;
-                    }
-                }
-            }
-            hits as f32 / n
-        };
-        // The shade.
-        for y in 0..h {
-            for &x in &reps {
-                let a = coverage(x, y, &|cx, cy| self.shaded(cx, cy, corners));
-                if a > 0.0 {
-                    px[at(x, y)] = with_alpha(self.shade, a);
-                }
-            }
-        }
-        // The tab's shadows: its silhouette blurred (the key's offset down
-        // and right), never inside the silhouette, inside the strip's
-        // viewport and the bar. Only the columns the blur can reach from
-        // the silhouette are computed; elsewhere the mask is zero.
-        if let Some(c) = self.tab {
-            let bar_h = ((self.base * scale).ceil() as usize).min(h);
-            for s in &plan.shadows {
-                let (x0, x1) = (s.x0, s.x1);
-                if x0 >= x1 || x1 <= from || x0 >= to {
-                    continue;
-                }
-                let cw = x1 - x0;
+        // The shadows this range shows: each one's silhouette over the
+        // columns `[x0, x1)` its blur can reach (elsewhere it is zero), and
+        // the blur.
+        let bar_h = ((self.base * scale).ceil() as usize).min(h);
+        let shadows: Vec<_> = (plan.shadows.iter())
+            .filter(|s| s.x0 < s.x1 && s.x0 < to && from < s.x1)
+            .filter_map(|s| {
+                let c = self.tab?;
+                let cw = s.x1 - s.x0;
                 let mut mask = vec![0.0f32; cw * bar_h];
                 for y in 0..bar_h {
-                    for x in x0..x1 {
-                        mask[y * cw + (x - x0)] = if rep[x] == x || rep[x] < x0 {
-                            coverage(x, y, &|cx, cy| c.contains(0.0, cx - s.dx, cy - s.dy))
+                    for x in s.x0..s.x1 {
+                        mask[y * cw + (x - s.x0)] = if rep[x] == x || rep[x] < s.x0 {
+                            coverage(scale, x, y, |cx, cy| c.contains(0.0, cx - s.dx, cy - s.dy))
                         } else {
-                            mask[y * cw + (rep[x] - x0)]
+                            mask[y * cw + (rep[x] - s.x0)]
                         };
                     }
                 }
-                // Below the bar the silhouette continues (closed under the
-                // base); extend it so the blur does not fade at the base.
-                let extra = ((s.sigma * scale) * 3.0).ceil() as usize;
-                let total = bar_h + extra;
-                mask.resize(cw * total, 0.0);
-                for y in bar_h..total {
-                    for x in 0..cw {
-                        mask[y * cw + x] = mask[(bar_h.max(1) - 1) * cw + x];
-                    }
+                Some((s, c, mask, Gaussian::new(s.sigma * scale)))
+            })
+            .collect();
+        let mut rgba = vec![[0u8; 4]; pw * h];
+        let mut column = vec![Rgba(0, 0, 0, 0); h];
+        // Each run's representative, copied across the run.
+        for (x, end) in plan.runs(from, to) {
+            column.fill(Rgba(0, 0, 0, 0));
+            let mut paint = |y: usize, colour: Rgba, a: f32| {
+                if a > 0.0 {
+                    let (top, under) = (with_alpha(colour, a), column[y]);
+                    column[y] = if under.3 == 0 {
+                        top
+                    } else {
+                        over_any(top, under)
+                    };
                 }
-                // A run's columns see the same mask within the blur's reach
-                // (the flanks and crop edges are marked that far out), so
-                // only the representatives shown are blurred.
-                let keep: Vec<bool> = (x0..x1)
-                    .map(|x| rep[x] == x && x >= from && x < to)
+            };
+            for y in 0..h {
+                let a = coverage(scale, x, y, |cx, cy| self.shaded(cx, cy, corners));
+                paint(y, self.shade, a);
+            }
+            // The tab's shadows: its silhouette blurred (the key's offset
+            // down and right), never inside the silhouette, inside the
+            // strip's viewport and the bar.
+            for (s, c, mask, gaussian) in &shadows {
+                if !(s.x0..s.x1).contains(&x) || !self.in_view((x as f32 + 0.5) / scale) {
+                    continue;
+                }
+                let cw = s.x1 - s.x0;
+                let across: Vec<f32> = (0..bar_h)
+                    .map(|y| gaussian.blur(cw, x - s.x0, |i| mask[y * cw + i]))
                     .collect();
-                blur_columns(&mut mask, cw, total, s.sigma * scale, true, &keep);
-                blur_columns(&mut mask, cw, total, s.sigma * scale, false, &keep);
                 for y in 0..bar_h {
-                    for &x in reps.iter().filter(|&&x| x >= x0 && x < x1) {
-                        let cx = (x as f32 + 0.5) / scale;
-                        if !self.in_view(cx) {
-                            continue;
-                        }
-                        let m = mask[y * cw + (x - x0)];
-                        if m <= 0.0 {
-                            continue;
-                        }
-                        let outside = 1.0 - coverage(x, y, &|cx, cy| c.contains(0.0, cx, cy));
-                        let a = m * outside * self.presence;
-                        if a > 0.0 {
-                            px[at(x, y)] = over_any(with_alpha(s.colour, a), px[at(x, y)]);
-                        }
+                    // Below the bar the silhouette continues (closed under
+                    // the base), so the blur does not fade at the base.
+                    let below = bar_h + gaussian.radius;
+                    let m = gaussian.blur(below, y, |j| across[j.min(bar_h - 1)]);
+                    if m > 0.0 {
+                        let inside = coverage(scale, x, y, |cx, cy| c.contains(0.0, cx, cy));
+                        paint(y, s.colour, m * (1.0 - inside) * self.presence);
                     }
                 }
             }
-        }
-        // The outline: the band between the owned region and itself shrunk
-        // by the stroke.
-        for y in 0..h {
-            for &x in &reps {
-                let a = coverage(x, y, &|cx, cy| {
+            // The outline: the band between the owned region and itself
+            // shrunk by the stroke.
+            for y in 0..h {
+                let a = coverage(scale, x, y, |cx, cy| {
                     self.owned(0.0, cx, cy, corners) && !self.owned(stroke, cx, cy, corners)
                 });
-                if a > 0.0 {
-                    px[at(x, y)] = over_any(with_alpha(self.edge, a), px[at(x, y)]);
-                }
+                paint(y, self.edge, a);
             }
-        }
-        // Each representative's pixel, then copies of it across its run.
-        let mut rgba = vec![0u8; pw * h * 4];
-        for (y, row) in rgba.chunks_exact_mut(pw * 4).enumerate() {
-            for (i, &x) in reps.iter().enumerate() {
-                let p = px[at(x, y)];
-                let start = (x - from) * 4;
-                row[start..start + 4].copy_from_slice(&[p.0, p.1, p.2, p.3]);
-                let end = reps.get(i + 1).copied().unwrap_or(to) - from;
-                repeat_pixel(row, start, end * 4);
+            for (row, p) in rgba.chunks_exact_mut(pw).zip(&column) {
+                row[x - from..end - from].fill([p.0, p.1, p.2, p.3]);
             }
         }
         Pixels {
             width: pw as u32,
             height: h as u32,
-            rgba,
+            rgba: rgba.into_flattened(),
         }
     }
 }
@@ -583,6 +540,19 @@ struct Plan {
     special: Vec<bool>,
     rep: Vec<usize>,
     shadows: Vec<Shadow>,
+}
+
+impl Plan {
+    /// The runs of identical columns in `[from, to)`, each `[start, end)`.
+    fn runs(&self, from: usize, to: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.rep[from..to]
+            .chunk_by(|a, b| a == b)
+            .scan(from, |start, run| {
+                let first = *start;
+                *start += run.len();
+                Some((first, *start))
+            })
+    }
 }
 
 /// One of the tab's shadows and the device columns `[x0, x1)` it covers.
@@ -611,17 +581,6 @@ pub struct LeftKey {
     scale: u32,
     stroke: u32,
     left: usize,
-}
-
-/// Fills `row[from + 4..to]` with copies of the pixel at `row[from..]`,
-/// doubling each copy (a few `memcpy`s for a run of any length).
-fn repeat_pixel(row: &mut [u8], from: usize, to: usize) {
-    let mut filled = from + 4;
-    while filled < to {
-        let n = (filled - from).min(to - filled);
-        row.copy_within(from..from + n, filled);
-        filled += n;
-    }
 }
 
 fn with_alpha(c: Rgba, coverage: f32) -> Rgba {
@@ -657,6 +616,32 @@ mod tests {
 
     fn tab() -> Contour {
         Contour::new(100.0, 200.0, 8.0, 38.0, 14.0, TAB_FILLET)
+    }
+
+    /// One Gaussian pass along a row-major buffer's rows (`horizontal`) or
+    /// columns, `sigma` in pixels.
+    fn blur(buf: &mut [f32], w: usize, h: usize, sigma: f32, horizontal: bool) {
+        let radius = (sigma * 3.0).ceil() as isize;
+        let kernel: Vec<f32> = (-radius..=radius)
+            .map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp())
+            .collect();
+        let sum: f32 = kernel.iter().sum();
+        let (len, lines) = if horizontal { (w, h) } else { (h, w) };
+        for l in 0..lines {
+            let idx = |i: usize| if horizontal { l * w + i } else { i * w + l };
+            let line: Vec<f32> = (0..len as isize)
+                .map(|i| {
+                    let acc: f32 = (kernel.iter().zip(i - radius..))
+                        .filter(|(_, j)| (0..len as isize).contains(j))
+                        .map(|(kv, j)| kv * buf[idx(j as usize)])
+                        .sum();
+                    acc / sum
+                })
+                .collect();
+            for (i, v) in line.into_iter().enumerate() {
+                buf[idx(i)] = v;
+            }
+        }
     }
 
     /// The per-pixel rasterisation `Seam::rasterize` replaced: the oracle

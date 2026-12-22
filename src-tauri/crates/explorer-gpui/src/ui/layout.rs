@@ -18,8 +18,8 @@ use gpui_kit::*;
 use crate::domain::backdrop;
 use crate::domain::island_seam::{self, Seam};
 use crate::domain::layout::{
-    BackdropInputs, Background, Context as LayoutContext, LayoutTokens, Panel, ResizeHandle,
-    Shadow, SplitDivider, ThemeVars,
+    over_any, BackdropInputs, Background, Context as LayoutContext, LayoutTokens, Panel,
+    ResizeHandle, Shadow, SplitDivider, ThemeVars,
 };
 use crate::domain::theme::Rgba;
 use crate::ui::app_state::AppState;
@@ -31,19 +31,10 @@ struct Key {
     layout: String,
     theme: String,
     premium: bool,
-    compact: bool,
-    status_bar: bool,
-    material: Option<explorer_platform::translucency::Material>,
-    translucency_opacity: u32,
-    reduced_transparency: bool,
+    context: LayoutContext,
+    backdrop: BackdropInputs,
     layouts: u64,
     themes: u64,
-    dppx: u32,
-    /// Background Opacity in hundredths of a percent, a wallpaper set, and
-    /// motion allowed (`BackdropInputs`).
-    bg_opacity: u32,
-    wallpaper: bool,
-    motion: bool,
 }
 
 /// The tokens last resolved, and the layout the picker previews.
@@ -66,10 +57,7 @@ pub fn set_window_material(
     material: Option<explorer_platform::translucency::Material>,
     cx: &mut App,
 ) {
-    if cx.try_global::<ActiveLayout>().is_none() {
-        cx.set_global(ActiveLayout::default());
-    }
-    cx.global::<ActiveLayout>()
+    cx.default_global::<ActiveLayout>()
         .window_materials
         .borrow_mut()
         .insert(window_id, material);
@@ -105,10 +93,7 @@ pub fn requested(cx: &App) -> String {
 /// Switch Layout...'s live preview: `Some(id)` draws that layout in
 /// every window until `None` restores the setting.
 pub fn preview(id: Option<String>, cx: &mut App) {
-    if cx.try_global::<ActiveLayout>().is_none() {
-        cx.set_global(ActiveLayout::default());
-    }
-    cx.global_mut::<ActiveLayout>().preview = id;
+    cx.default_global::<ActiveLayout>().preview = id;
     cx.refresh_windows();
 }
 
@@ -134,22 +119,26 @@ pub fn tokens(window: &Window, cx: &App) -> Rc<LayoutTokens> {
         .try_global::<ActiveTheme>()
         .map(|t| t.id.clone())
         .unwrap_or_else(|| settings.theme.clone());
-    let material = window_material(window, cx);
     let key = Key {
         layout: requested(cx),
         theme: theme_id.clone(),
         premium: settings.premium_theme,
-        compact: settings.compact,
-        status_bar: settings.show_status_bar,
-        material,
-        translucency_opacity: settings.translucency_opacity,
-        reduced_transparency: state.reduced_transparency,
+        context: LayoutContext {
+            compact: settings.compact,
+            dppx: window.scale_factor(),
+            status_bar: settings.show_status_bar,
+            material: window_material(window, cx),
+            translucency_opacity: settings.translucency_opacity,
+            reduced_transparency: state.reduced_transparency,
+        },
+        backdrop: BackdropInputs {
+            // Settled to hundredths of a percent.
+            bg_opacity: (settings.background_opacity * 100.0).round() as f32 / 10_000.0,
+            wallpaper: !settings.background_image.trim().is_empty(),
+            motion: !cx.reduce_motion(),
+        },
         layouts: state.layouts_revision,
         themes: state.themes_revision,
-        dppx: (window.scale_factor() * 100.0).round() as u32,
-        bg_opacity: (settings.background_opacity * 100.0).round() as u32,
-        wallpaper: !settings.background_image.trim().is_empty(),
-        motion: !cx.reduce_motion(),
     };
     if let Some(active) = cx.try_global::<ActiveLayout>() {
         if let Some((k, t)) = active.cached.borrow().as_ref() {
@@ -172,19 +161,8 @@ pub fn tokens(window: &Window, cx: &App) -> Rc<LayoutTokens> {
         &state.layouts,
         &key.layout,
         &vars,
-        LayoutContext {
-            compact: settings.compact,
-            dppx: window.scale_factor(),
-            status_bar: settings.show_status_bar,
-            material,
-            translucency_opacity: settings.translucency_opacity,
-            reduced_transparency: state.reduced_transparency,
-        },
-        BackdropInputs {
-            bg_opacity: key.bg_opacity as f32 / 10_000.0,
-            wallpaper: key.wallpaper,
-            motion: key.motion,
-        },
+        key.context,
+        key.backdrop,
     ));
     if let Some(active) = cx.try_global::<ActiveLayout>() {
         *active.cached.borrow_mut() = Some((key, resolved.clone()));
@@ -230,7 +208,7 @@ pub fn panel<E: Styled + ParentElement>(el: E, p: &Panel, under: Rgba, tk: &Toke
     let fill = if under.3 < 255 {
         p.fill
     } else {
-        crate::domain::layout::over_any(p.fill, under)
+        over_any(p.fill, under)
     };
     let mut el = el.bg(hsla(fill)).rounded(radius);
     let (mut inset, outer): (Vec<Shadow>, Vec<Shadow>) =
@@ -252,25 +230,19 @@ pub fn panel<E: Styled + ParentElement>(el: E, p: &Panel, under: Rgba, tk: &Toke
         // WebView's edge lies over the container's fill instead: give the
         // border that composite, opaque, over an opaque body.
         let color = match p.edge_fill {
-            Some(edge) if under.3 == 255 => {
-                use crate::domain::layout::over_any;
-                over_any(b.color, over_any(edge, under))
-            }
+            Some(edge) if under.3 == 255 => over_any(b.color, over_any(edge, under)),
             _ => b.color,
         };
         el = el.border(border).border_color(hsla(color));
     }
-    let own = if border > px(0.0) {
-        outer
-    } else {
-        let mut all = outer;
-        all.extend(inset.iter().cloned());
-        all
-    };
+    let mut own = outer;
+    if border <= px(0.0) {
+        own.append(&mut inset);
+    }
     if !own.is_empty() {
         el = el.shadow(shadows(tk, &own));
     }
-    if border > px(0.0) && !inset.is_empty() {
+    if !inset.is_empty() {
         el = el.child(
             div()
                 .absolute()
@@ -286,37 +258,33 @@ pub fn panel<E: Styled + ParentElement>(el: E, p: &Panel, under: Rgba, tk: &Toke
 }
 
 /// A mark on a resize handle's 1px line (the handle's content box):
-/// `girth` across the line, centred on it, running its whole length or
-/// `len` of it, centred too. `across`: the line runs vertically (the
-/// handle resizes along x).
-fn handle_mark(across: bool, girth: Pixels, len: Option<Pixels>, colour: Rgba, round: bool) -> Div {
-    let line_box = px(1.0);
+/// `girth` across the line, centred on it, running its whole length, or a
+/// capsule `len` long, centred too (design pixels). `None` where it is
+/// transparent.
+fn handle_mark(axis: Axis, scale: f32, colour: Rgba, girth: f32, len: Option<f32>) -> Option<Div> {
+    let girth = px(girth * scale);
+    let offset = (px(1.0) - girth) / 2.0;
+    let along: Length = len.map_or(relative(1.).into(), |l| px(l * scale).into());
     let outer = div().absolute().flex().items_center().justify_center();
-    let outer = if across {
-        outer
-            .top_0()
-            .bottom_0()
-            .left((line_box - girth) / 2.0)
-            .w(girth)
-            .flex_col()
-    } else {
-        outer
-            .left_0()
-            .right_0()
-            .top((line_box - girth) / 2.0)
-            .h(girth)
-    };
     let inner = div()
         .flex_none()
         .bg(hsla(colour))
-        .when(round, |d| d.rounded_full());
-    let inner = match (across, len) {
-        (true, Some(l)) => inner.w_full().h(l),
-        (true, None) => inner.w_full().h_full(),
-        (false, Some(l)) => inner.h_full().w(l),
-        (false, None) => inner.h_full().w_full(),
-    };
-    outer.child(inner)
+        .when(len.is_some(), |d| d.rounded_full());
+    (colour.3 > 0).then(|| match axis {
+        // The line runs vertically: the handle resizes along x.
+        Axis::Horizontal => outer
+            .top_0()
+            .bottom_0()
+            .left(offset)
+            .w(girth)
+            .child(inner.w_full().h(along)),
+        Axis::Vertical => outer
+            .left_0()
+            .right_0()
+            .top(offset)
+            .h(girth)
+            .child(inner.h_full().w(along)),
+    })
 }
 
 /// What a split divider paints (`LayoutTokens::split_divider`), in place of
@@ -328,39 +296,27 @@ pub fn split_handle(d: &SplitDivider, tk: &Tokens) -> ResizeHandleRenderer {
     let d = d.clone();
     let scale = tk.scale;
     Rc::new(move |handle: &ResizeHandleContext, _, _| {
-        let state = handle.state();
-        let hot = state != ResizeHandleState::Idle;
-        let held = state.is_active();
-        let across = handle.axis() == Axis::Horizontal;
-        let mut el = div().flex_none().relative().size_full();
-        if let Some(rest) = d.line {
+        let hot = handle.state() != ResizeHandleState::Idle;
+        let held = handle.state().is_active();
+        let mark = |colour, girth, len| handle_mark(handle.axis(), scale, colour, girth, len);
+        let line = d.line.and_then(|rest| {
             let (colour, width) = if hot {
                 (d.hot, d.active_width)
             } else {
                 (rest, d.rest_width)
             };
-            el = el.child(handle_mark(across, px(width * scale), None, colour, false));
-        }
-        if let Some(g) = &d.grip {
-            let colour = if held {
-                g.dragging
-            } else if hot {
-                g.hot
-            } else {
-                g.rest
+            mark(colour, width, None)
+        });
+        let grip = d.grip.as_ref().and_then(|g| {
+            let (colour, len) = match (held, hot) {
+                (true, _) => (g.dragging, g.drag_len),
+                (_, true) => (g.hot, g.len),
+                _ => (g.rest, g.len),
             };
-            if colour.3 > 0 {
-                let len = if held { g.drag_len } else { g.len };
-                el = el.child(handle_mark(
-                    across,
-                    px(g.girth * scale),
-                    Some(px(len * scale)),
-                    colour,
-                    true,
-                ));
-            }
-        }
-        Some(el.into_any_element())
+            mark(colour, g.girth, Some(len))
+        });
+        let el = div().flex_none().relative().size_full();
+        Some(el.children(line).children(grip).into_any_element())
     })
 }
 
@@ -435,38 +391,22 @@ pub fn edge_handle(
     let scale = tk.scale;
     let ring_colour = tk.c(|t| t.focus_stroke);
     Rc::new(move |handle: &ResizeHandleContext, _, _| {
-        let state = handle.state();
-        let held = state.is_active();
+        let held = handle.state().is_active();
         // The bar grows once the pointer has rested on the handle for the
         // delay ([`DelayedHover`]), at once for a press or the keyboard.
         let hot = ringed || held || hover_lit;
         let across = handle.axis() == Axis::Horizontal;
-        let colour = if held {
-            r.dragging
-        } else if hot {
-            r.hot
-        } else {
-            r.rest
+        let colour = match (held, hot) {
+            (true, _) => r.dragging,
+            (_, true) => r.hot,
+            _ => r.rest,
         };
-        let mut el = div().flex_none().relative().size_full();
-        if colour.3 > 0 {
-            el = el.child(match &r.grip {
-                Some(g) => handle_mark(
-                    across,
-                    px(g.girth * scale),
-                    Some(px(if held { g.drag_len } else { g.len } * scale)),
-                    colour,
-                    true,
-                ),
-                None => handle_mark(
-                    across,
-                    px(if hot { r.active_width } else { r.rest_width } * scale),
-                    None,
-                    colour,
-                    false,
-                ),
-            });
-        }
+        let (girth, len) = match &r.grip {
+            Some(g) => (g.girth, Some(if held { g.drag_len } else { g.len })),
+            None => (if hot { r.active_width } else { r.rest_width }, None),
+        };
+        let mark = handle_mark(handle.axis(), scale, colour, girth, len);
+        let mut el = div().flex_none().relative().size_full().children(mark);
         if ringed {
             // The renderer's box is the edge's outermost pixel; the strip
             // runs from there into the panel.
@@ -507,14 +447,9 @@ thread_local! {
 #[derive(Debug, Clone, PartialEq)]
 enum RasterKey {
     Body(Background, u32, u32),
-    Seam(SeamKey),
+    /// The seam and its scale in thousandths.
+    Seam(Seam, u32),
     SeamLeft(island_seam::LeftKey),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-struct SeamKey {
-    seam: Seam,
-    scale: u32,
 }
 
 fn render_image(width: u32, height: u32, rgba: Vec<u8>) -> Option<Arc<RenderImage>> {
@@ -526,21 +461,11 @@ fn render_image(width: u32, height: u32, rgba: Vec<u8>) -> Option<Arc<RenderImag
     Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
 }
 
-/// The window's raster for `slot`, rebuilt (and the old one dropped from
-/// the atlas) only when `key` changes.
+/// The window's raster for `slot`, built only when `key` is not among the
+/// `keep` it used last (one, but for a raster whose key comes back: the
+/// seam's left piece across layouts and zooms). An older one leaves the
+/// atlas.
 fn raster(
-    window: &mut Window,
-    slot: &'static str,
-    key: RasterKey,
-    build: impl FnOnce() -> Option<(u32, u32, Vec<u8>)>,
-) -> Option<Arc<RenderImage>> {
-    raster_kept(window, slot, key, 1, build)
-}
-
-/// [`raster`] keeping the `keep` most recently used keys for `slot`, for a
-/// raster whose key comes back (the seam's left piece across layouts and
-/// zooms).
-fn raster_kept(
     window: &mut Window,
     slot: &'static str,
     key: RasterKey,
@@ -548,36 +473,26 @@ fn raster_kept(
     build: impl FnOnce() -> Option<(u32, u32, Vec<u8>)>,
 ) -> Option<Arc<RenderImage>> {
     let id = window.window_handle().window_id().as_u64();
-    let cached = RASTERS.with(|r| {
-        let mut r = r.borrow_mut();
-        let i = r
+    let cached = RASTERS.with_borrow_mut(|r| {
+        let hit = r
             .iter()
-            .position(|(w, s, k, _)| *w == id && *s == slot && *k == key)?;
+            .position(|(w, s, k, _)| (*w, *s) == (id, slot) && *k == key)?;
         // Most recently used last.
-        let hit = r.remove(i);
-        let image = hit.3.clone();
-        r.push(hit);
-        Some(image)
+        r[hit..].rotate_left(1);
+        r.last().map(|(.., image)| image.clone())
     });
     if cached.is_some() {
         return cached;
     }
     let (w, h, rgba) = build()?;
     let image = render_image(w, h, rgba)?;
-    let evicted = RASTERS.with(|r| {
-        let mut r = r.borrow_mut();
+    let evicted = RASTERS.with_borrow_mut(|r| {
         r.push((id, slot, key, image.clone()));
-        let mut evicted = Vec::new();
-        while r.iter().filter(|(w, s, ..)| *w == id && *s == slot).count() > keep.max(1) {
-            let oldest = r
-                .iter()
-                .position(|(w, s, ..)| *w == id && *s == slot)
-                .expect("counted above");
-            evicted.push(r.remove(oldest).3);
-        }
-        evicted
+        let mut kept = (0..r.len()).filter(|&i| (r[i].0, r[i].1) == (id, slot));
+        let oldest = kept.next()?;
+        (kept.count() >= keep).then(|| r.remove(oldest).3)
     });
-    for old in evicted {
+    if let Some(old) = evicted {
         let _ = window.drop_image(old);
     }
     Some(image)
@@ -629,12 +544,12 @@ pub fn body(t: &LayoutTokens, radii: Corners<Pixels>) -> Option<AnyElement> {
                 // a texel budget.
                 let image = if backdrop::scale_free(&bg) {
                     let key = RasterKey::Body(bg.clone(), 0, 0);
-                    raster(window, "body", key, || {
+                    raster(window, "body", key, 1, || {
                         Some(backdrop::rasterize_scale_free(&bg))
                     })
                 } else {
                     let key = RasterKey::Body(bg.clone(), w.round() as u32, h.round() as u32);
-                    raster(window, "body", key, || {
+                    raster(window, "body", key, 1, || {
                         Some(backdrop::rasterize(
                             &bg,
                             w,
@@ -701,28 +616,25 @@ pub fn seam(
             let pixels = |p: island_seam::Pixels| {
                 (p.width > 0 && p.height > 0).then_some((p.width, p.height, p.rgba))
             };
-            let full_key = RasterKey::Seam(SeamKey {
-                seam: seam.clone(),
-                scale: (scale * 1000.0).round() as u32,
-            });
+            let full_key = RasterKey::Seam(seam.clone(), (scale * 1000.0).round() as u32);
             // A strip with a plain middle draws in three: the left piece
             // (corner, tab, shadows) keyed without the strip's width, so a
             // resize keeps it; the middle as quads of its one column; the
             // small right corner. Rasterising the whole strip again at
             // every window size cost a debug build seconds a resize (#2022).
             let Some(pieces) = seam.pieces(scale) else {
-                let image = raster(window, "seam", full_key, || {
+                let image = raster(window, "seam", full_key, 1, || {
                     pixels(seam.rasterize(scale, stroke))
                 });
                 paint(window, image, 0);
                 return;
             };
             let left_key = RasterKey::SeamLeft(seam.left_key(scale, stroke, pieces.left));
-            let left = raster_kept(window, "seam-left", left_key, 4, || {
+            let left = raster(window, "seam-left", left_key, 4, || {
                 pixels(seam.raster_columns(scale, stroke, 0, pieces.left))
             });
             paint(window, left, 0);
-            let right = raster(window, "seam-right", full_key, || {
+            let right = raster(window, "seam-right", full_key, 1, || {
                 pixels(seam.raster_columns(scale, stroke, pieces.right, full))
             });
             paint(window, right, pieces.right);

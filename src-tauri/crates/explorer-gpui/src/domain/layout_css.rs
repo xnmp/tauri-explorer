@@ -102,32 +102,23 @@ impl Env {
         let Some(query) = prelude.strip_prefix("@media") else {
             return false;
         };
-        let query = query.trim();
-        let part_matches = |s: &str| -> bool {
-            let Some(inner) = s.trim().strip_prefix('(').and_then(|s| s.strip_suffix(')')) else {
+        query.split(" and ").all(|part| {
+            let feature = part.trim().strip_prefix('(');
+            let Some((name, value)) = feature
+                .and_then(|f| f.strip_suffix(')'))
+                .and_then(|f| f.split_once(':'))
+            else {
                 return false;
             };
-            let Some((name, value)) = inner.split_once(':') else {
-                return false;
-            };
+            let value = value.trim();
+            let dppx = || value.strip_suffix("dppx")?.trim().parse::<f32>().ok();
             match name.trim() {
-                "prefers-reduced-transparency" => {
-                    value.trim() == "reduce" && self.reduced_transparency
-                }
-                "max-resolution" => value
-                    .trim()
-                    .strip_suffix("dppx")
-                    .and_then(|v| v.trim().parse::<f32>().ok())
-                    .is_some_and(|v| self.dppx <= v),
-                "min-resolution" => value
-                    .trim()
-                    .strip_suffix("dppx")
-                    .and_then(|v| v.trim().parse::<f32>().ok())
-                    .is_some_and(|v| self.dppx >= v),
+                "prefers-reduced-transparency" => value == "reduce" && self.reduced_transparency,
+                "max-resolution" => dppx().is_some_and(|v| self.dppx <= v),
+                "min-resolution" => dppx().is_some_and(|v| self.dppx >= v),
                 _ => false,
             }
-        };
-        query.split(" and ").all(part_matches)
+        })
     }
 }
 
@@ -183,80 +174,42 @@ pub fn meta(css: &str) -> Result<Meta, Invalid> {
     Ok(meta)
 }
 
-/// `(a, b, c)` of a selector, packed.
+/// `(a, b, c)` of a selector, packed as [`Rule::specificity`].
 fn specificity(selector: &str) -> u32 {
-    let (mut a, mut b, mut c) = (0u32, 0u32, 0u32);
-    let bytes: Vec<char> = selector.chars().collect();
-    let mut i = 0;
-    let mut prev_boundary = true;
-    while i < bytes.len() {
-        let ch = bytes[i];
-        match ch {
-            '#' => {
-                a += 1;
-                prev_boundary = false;
-            }
-            '.' => {
-                b += 1;
-                prev_boundary = false;
-            }
-            '[' => {
-                b += 1;
-                // Skip to the matching `]` (values may hold anything).
-                while i < bytes.len() && bytes[i] != ']' {
-                    i += 1;
-                }
-                prev_boundary = false;
-            }
-            ':' => {
-                if bytes.get(i + 1) == Some(&':') {
-                    c += 1; // pseudo-element
-                    i += 1;
-                } else {
-                    let name: String = bytes[i + 1..]
-                        .iter()
-                        .take_while(|c| c.is_ascii_alphanumeric() || **c == '-')
-                        .collect();
-                    // `:not()`, `:is()`, `:has()` count their argument
-                    // (counted as the scan walks into it); `:where()` is 0.
-                    if !matches!(name.as_str(), "not" | "is" | "has" | "where") {
-                        b += 1;
-                    }
-                    if name == "where" {
-                        // Skip the whole `:where(…)`.
-                        let mut depth = 0;
-                        while i < bytes.len() {
-                            match bytes[i] {
-                                '(' => depth += 1,
-                                ')' => {
-                                    depth -= 1;
-                                    if depth == 0 {
-                                        break;
-                                    }
-                                }
-                                _ => {}
-                            }
-                            i += 1;
-                        }
-                    }
-                }
-                prev_boundary = false;
-            }
-            c2 if c2.is_ascii_alphabetic() && prev_boundary => {
-                c += 1; // a type selector
-                while i + 1 < bytes.len()
-                    && (bytes[i + 1].is_ascii_alphanumeric() || bytes[i + 1] == '-')
-                {
-                    i += 1;
-                }
-                prev_boundary = false;
-            }
-            ' ' | '>' | '+' | '~' | '(' | ',' => prev_boundary = true,
-            _ => prev_boundary = false,
-        }
-        i += 1;
+    const ID: u32 = 10_000;
+    const CLASS: u32 = 100;
+    const TYPE: u32 = 1;
+    let mut total = 0;
+    let mut rest = selector;
+    // A type selector only starts a compound (`a:hover`'s `hover` is none).
+    let mut boundary = true;
+    while let Some(c) = rest.chars().next() {
+        let (weight, len) = match c {
+            '#' => (ID, 1),
+            '.' => (CLASS, 1),
+            // Attribute values may hold anything.
+            '[' => (CLASS, rest.find(']').map_or(rest.len(), |close| close + 1)),
+            ':' if rest.starts_with("::") => (TYPE, 2),
+            ':' => match &rest[1..1 + ident_len(&rest[1..])] {
+                // These count their argument, as the scan walks into it.
+                "not" | "is" | "has" => (0, 1),
+                "where" => (0, block_end_paren(rest, 0).map_or(rest.len(), |i| i + 1)),
+                _ => (CLASS, 1),
+            },
+            c if c.is_ascii_alphabetic() && boundary => (TYPE, ident_len(rest)),
+            c => (0, c.len_utf8()),
+        };
+        total += weight;
+        boundary = matches!(c, ' ' | '>' | '+' | '~' | '(' | ',');
+        rest = &rest[len..];
     }
-    a * 10000 + b * 100 + c
+    total
+}
+
+/// The length of the ASCII identifier `s` starts with.
+fn ident_len(s: &str) -> usize {
+    s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .unwrap_or(s.len())
 }
 
 /// Splits `selector` into its root compound's conditions and the rest.
@@ -264,21 +217,15 @@ fn specificity(selector: &str) -> u32 {
 /// cannot (a pseudo-class on the root other than `:not([attr])`).
 fn split_root(selector: &str) -> Option<(Vec<AttrTest>, String)> {
     let s = selector.trim();
-    let rest = if let Some(r) = s.strip_prefix(":root") {
-        r
-    } else if let Some(r) = s.strip_prefix(":where(:root)") {
-        r
-    } else if let Some(r) = s.strip_prefix("html") {
-        if r.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-') {
-            return Some((Vec::new(), normalise(s)));
-        }
-        r
-    } else {
+    let root = [":root", ":where(:root)", "html"]
+        .iter()
+        .find_map(|root| s.strip_prefix(root))
+        .filter(|rest| ident_len(rest) == 0);
+    let Some(mut r) = root else {
         // A rule without a root compound styles its target anywhere.
         return Some((Vec::new(), normalise(s)));
     };
     let mut attrs = Vec::new();
-    let mut r = rest;
     loop {
         if let Some(inner) = r.strip_prefix('[') {
             let close = inner.find(']')?;
@@ -299,17 +246,10 @@ fn split_root(selector: &str) -> Option<(Vec<AttrTest>, String)> {
 
 fn attr_test(inner: &str, negated: bool) -> Option<AttrTest> {
     let (name, value) = match inner.split_once('=') {
-        Some((n, v)) => {
-            let v = v.trim();
-            let v = v
-                .strip_prefix('"')
-                .and_then(|v| v.strip_suffix('"'))
-                .or_else(|| v.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
-                .unwrap_or(v);
-            (n.trim(), Some(v.to_string()))
-        }
-        None => (inner.trim(), None),
+        Some((n, v)) => (n, Some(v.trim().trim_matches(['"', '\'']).to_string())),
+        None => (inner, None),
     };
+    let name = name.trim();
     (!name.is_empty()).then(|| AttrTest {
         name: name.to_string(),
         value,
@@ -320,10 +260,7 @@ fn attr_test(inner: &str, negated: bool) -> Option<AttrTest> {
 /// Collapses whitespace runs to one space and trims; `>` loses its spaces.
 pub fn normalise(selector: &str) -> String {
     let joined = selector.split_whitespace().collect::<Vec<_>>().join(" ");
-    joined
-        .replace(" > ", ">")
-        .replace("> ", ">")
-        .replace(" >", ">")
+    joined.replace("> ", ">").replace(" >", ">")
 }
 
 /// Splits a selector list at top-level commas (not inside `:is(a, b)`),
@@ -346,16 +283,7 @@ fn expand_is(selector: &str) -> Vec<String> {
         return whole(selector);
     }
     let open = at + ":is".len();
-    let mut depth = 0;
-    let close = selector[open..].char_indices().find_map(|(i, c)| {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            _ => {}
-        }
-        (depth == 0).then_some(open + i)
-    });
-    let Some(close) = close else {
+    let Some(close) = block_end_paren(selector, open) else {
         return whole(selector);
     };
     let (head, tail) = (&selector[..at], &selector[close + 1..]);
@@ -445,43 +373,33 @@ fn parse_into(css: &str, at_rule: Option<&str>, depth: usize, out: &mut Vec<Rule
 }
 
 /// Rules of several stylesheets in cascade order (earlier sheets first).
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Cascade {
-    rules: Vec<Rule>,
+pub struct Cascade<'a> {
+    sheets: Vec<&'a Vec<Rule>>,
 }
 
-impl Cascade {
-    pub fn new(sheets: impl IntoIterator<Item = Vec<Rule>>) -> Self {
+impl<'a> Cascade<'a> {
+    pub fn new(sheets: impl IntoIterator<Item = &'a Vec<Rule>>) -> Self {
         Self {
-            rules: sheets.into_iter().flatten().collect(),
+            sheets: sheets.into_iter().collect(),
         }
     }
 
     /// The winning value of `prop` on `target` (`""` for the root) in
     /// `env`: the matching declaration with the highest specificity, the
     /// later one on a tie.
-    pub fn get(&self, env: &Env, target: &str, prop: &str) -> Option<&str> {
+    pub fn get(&self, env: &Env, target: &str, prop: &str) -> Option<&'a str> {
         let target = normalise(target);
-        let mut best: Option<(u32, usize, &str)> = None;
-        for (i, rule) in self.rules.iter().enumerate() {
-            if rule.target != target || !env.matches(&rule.when) {
-                continue;
-            }
-            // The last declaration of a property in one block wins.
-            let Some((_, v)) = rule.decls.iter().rev().find(|(n, _)| n == prop) else {
-                continue;
-            };
-            if best.is_none_or(|(s, j, _)| (rule.specificity, i) >= (s, j)) {
-                best = Some((rule.specificity, i, v.as_str()));
-            }
-        }
-        best.map(|(_, _, v)| v)
-    }
-
-    /// Whether any rule matches at all (a layout whose file parses to no
-    /// rules falls back to Default).
-    pub fn is_empty(&self) -> bool {
-        self.rules.is_empty()
+        self.sheets
+            .iter()
+            .flat_map(|rules| rules.iter())
+            .filter(|rule| rule.target == target && env.matches(&rule.when))
+            .filter_map(|rule| {
+                // The last declaration of a property in one block wins.
+                let (_, value) = rule.decls.iter().rev().find(|(n, _)| n == prop)?;
+                Some((rule.specificity, value.as_str()))
+            })
+            .max_by_key(|(specificity, _)| *specificity)
+            .map(|(_, value)| value)
     }
 }
 
@@ -566,6 +484,19 @@ impl Num {
             Num::Px(v) | Num::Percent(v) | Num::Plain(v) => v,
         }
     }
+
+    /// `v` in this number's unit.
+    fn with(self, v: f32) -> Self {
+        match self {
+            Num::Px(_) => Num::Px(v),
+            Num::Percent(_) => Num::Percent(v),
+            Num::Plain(_) => Num::Plain(v),
+        }
+    }
+
+    fn scale(self, k: f32) -> Self {
+        self.with(self.value() * k)
+    }
 }
 
 /// Evaluates a length-ish term: `8px`, `0`, `50%`, `1.5`, `calc(…)`,
@@ -574,19 +505,15 @@ impl Num {
 pub fn number(value: &str) -> Option<Num> {
     // Real values nest a few levels; a hostile one must not exhaust the stack.
     let mut depth = 0usize;
-    let mut deepest = 0usize;
     for c in value.chars() {
         match c {
-            '(' => {
-                depth += 1;
-                deepest = deepest.max(depth);
-            }
+            '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),
             _ => {}
         }
-    }
-    if deepest > 32 {
-        return None;
+        if depth > 32 {
+            return None;
+        }
     }
     term(value)
 }
@@ -596,37 +523,31 @@ fn term(value: &str) -> Option<Num> {
     if let Some(inner) = function(v, "calc") {
         return sum(inner);
     }
-    for (name, pick) in [("min", true), ("max", false)] {
+    for (name, least) in [("min", true), ("max", false)] {
         if let Some(inner) = function(v, name) {
             let values: Option<Vec<Num>> = args(inner).into_iter().map(term).collect();
-            let values = values?;
-            let first = *values.first()?;
-            return Some(values.into_iter().fold(first, |acc, n| {
-                let better = if pick {
-                    n.value() < acc.value()
+            return values?.into_iter().reduce(|best, n| {
+                let (n_value, best_value) = (n.value(), best.value());
+                let better = if least {
+                    n_value < best_value
                 } else {
-                    n.value() > acc.value()
+                    n_value > best_value
                 };
                 if better {
                     n
                 } else {
-                    acc
+                    best
                 }
-            }));
+            });
         }
     }
     if let Some(inner) = function(v, "clamp") {
-        let parts = args(inner);
-        let [lo, mid, hi] = parts.as_slice() else {
+        let [lo, mid, hi] = args(inner)[..] else {
             return None;
         };
         let (lo, mid, hi) = (term(lo)?, term(mid)?, term(hi)?);
-        let x = mid.value().clamp(lo.value(), hi.value().max(lo.value()));
-        return Some(match mid {
-            Num::Px(_) => Num::Px(x),
-            Num::Percent(_) => Num::Percent(x),
-            Num::Plain(_) => Num::Plain(x),
-        });
+        let hi = hi.value().max(lo.value());
+        return Some(mid.with(mid.value().clamp(lo.value(), hi)));
     }
     if let Some(inner) = v.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
         return sum(inner);
@@ -647,7 +568,7 @@ fn sum(expr: &str) -> Option<Num> {
     for (op, term) in terms {
         let t = product(term.trim())?;
         acc = Some(match (acc, op) {
-            (None, '-') => scale(t, -1.0),
+            (None, '-') => t.scale(-1.0),
             (None, _) => t,
             (Some(a), '+') => combine(a, t, 1.0)?,
             (Some(a), _) => combine(a, t, -1.0)?,
@@ -664,11 +585,11 @@ fn product(expr: &str) -> Option<Num> {
         acc = Some(match (acc, op) {
             (None, _) => n,
             (Some(a), '*') => match (a, n) {
-                (Num::Plain(x), other) | (other, Num::Plain(x)) => scale(other, x),
+                (Num::Plain(x), other) | (other, Num::Plain(x)) => other.scale(x),
                 _ => return None,
             },
             (Some(a), _) => match n {
-                Num::Plain(x) if x != 0.0 => scale(a, 1.0 / x),
+                Num::Plain(x) if x != 0.0 => a.scale(1.0 / x),
                 _ => return None,
             },
         });
@@ -676,19 +597,11 @@ fn product(expr: &str) -> Option<Num> {
     acc
 }
 
-fn scale(n: Num, k: f32) -> Num {
-    match n {
-        Num::Px(v) => Num::Px(v * k),
-        Num::Percent(v) => Num::Percent(v * k),
-        Num::Plain(v) => Num::Plain(v * k),
-    }
-}
-
 fn combine(a: Num, b: Num, sign: f32) -> Option<Num> {
     Some(match (a, b) {
-        (Num::Px(x), Num::Px(y)) => Num::Px(x + sign * y),
-        (Num::Percent(x), Num::Percent(y)) => Num::Percent(x + sign * y),
-        (Num::Plain(x), Num::Plain(y)) => Num::Plain(x + sign * y),
+        _ if std::mem::discriminant(&a) == std::mem::discriminant(&b) => {
+            a.with(a.value() + sign * b.value())
+        }
         // `0` beside a length is that length.
         (Num::Plain(z), other) | (other, Num::Plain(z)) if z == 0.0 => other,
         _ => return None,
@@ -738,9 +651,14 @@ pub fn eval_calcs(value: &str) -> String {
             return out;
         };
         match number(&rest[at..=close]) {
-            Some(Num::Px(v)) => out.push_str(&format!("{}px", trim_float(v))),
-            Some(Num::Percent(v)) => out.push_str(&format!("{}%", trim_float(v))),
-            Some(Num::Plain(v)) => out.push_str(&trim_float(v)),
+            Some(n) => {
+                out.push_str(&trim_float(n.value()));
+                out.push_str(match n {
+                    Num::Px(_) => "px",
+                    Num::Percent(_) => "%",
+                    Num::Plain(_) => "",
+                });
+            }
             None => out.push_str(&rest[at..=close]),
         }
         rest = &rest[close + 1..];
@@ -803,7 +721,8 @@ mod tests {
 
     #[test]
     fn the_cascade_picks_by_specificity_then_order_under_the_env() {
-        let c = Cascade::new([parse(SHEET)]);
+        let sheet = parse(SHEET);
+        let c = Cascade::new([&sheet]);
         let env = islands();
         assert_eq!(
             c.get(&env, "", "--gap"),
@@ -882,11 +801,12 @@ mod tests {
     /// written.
     #[test]
     fn a_standalone_is_reaches_each_alternative() {
-        let c = Cascade::new([parse(
+        let sheet = parse(
             ":root[data-material] :is([data-region=\"app\"], [data-region=\"toolbar\"]) { background: transparent; }
             :root [data-region=\"app\"] { background: red; }
             [data-region=\"x\"] :is(.a, .b) > [data-region=\"y\"] { color: blue; }",
-        )]);
+        );
+        let c = Cascade::new([&sheet]);
         let material = Env::new(1.0).with("data-material", "acrylic");
         for target in ["[data-region=\"app\"]", "[data-region=\"toolbar\"]"] {
             assert_eq!(
@@ -979,7 +899,8 @@ mod tests {
             "/* unterminated",
             &("@media x {".repeat(500) + &"}".repeat(500)),
         ] {
-            let c = Cascade::new([parse(css)]);
+            let sheet = parse(css);
+            let c = Cascade::new([&sheet]);
             let _ = c.get(&Env::new(1.0), "", "--a");
         }
         assert!(

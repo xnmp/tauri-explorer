@@ -1,7 +1,7 @@
 //! One explorer pane: loads and watches its directory off the UI thread and
 //! renders the Details, List and Tiles views over [`PaneState`].
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -294,7 +294,10 @@ impl Render for EmptyDrag {
 /// folder.
 #[derive(Clone, Debug)]
 pub struct EntryDrag {
-    pub paths: Vec<PathBuf>,
+    /// Filled when the drag starts ([`Self::begin`]): every drawn row holds
+    /// a payload, and gathering a large selection for each cost seconds a
+    /// frame.
+    paths: OnceCell<Vec<PathBuf>>,
     pub folder: bool,
     pub client: mutations::ClientId,
     pub source: DragSource,
@@ -310,18 +313,24 @@ pub struct DragSource {
 }
 
 impl EntryDrag {
-    pub fn new(
-        paths: Vec<PathBuf>,
-        folder: bool,
-        client: mutations::ClientId,
-        source: DragSource,
-    ) -> Self {
+    pub fn new(folder: bool, client: mutations::ClientId, source: DragSource) -> Self {
         Self {
-            paths,
+            paths: OnceCell::new(),
             folder,
             client,
             source,
         }
+    }
+
+    /// The drag starts, carrying `paths`.
+    pub(crate) fn begin(&self, paths: Vec<PathBuf>, cx: &mut App) {
+        self.paths.get_or_init(|| paths);
+        crate::ui::mutations::drag_started(self, cx);
+    }
+
+    /// What the drag carries; empty until it starts.
+    pub fn paths(&self) -> &[PathBuf] {
+        self.paths.get().map_or(&[], Vec::as_slice)
     }
 
     /// What the drag carries, as a folder drop decides by it.
@@ -351,7 +360,7 @@ pub(crate) fn folder_drop<E: InteractiveElement>(
     let dest = Rc::new(dest);
     let (bin, os) = (dest.clone(), dest.clone());
     el.on_drop(
-        move |d: &EntryDrag, w, cx| match dest(d.kind(), &d.paths, w, cx) {
+        move |d: &EntryDrag, w, cx| match dest(d.kind(), d.paths(), w, cx) {
             Some((pane, to)) => pane.update(cx, |p, cx| {
                 p.drop_entries(d, native(&to), drop_mode(w), skip_resident, w, cx)
             }),
@@ -817,10 +826,9 @@ impl PaneView {
     /// names hidden only when the folder contains media (#2262).
     pub(crate) fn wanted_tile_layout(&self, cx: &App) -> crate::domain::thumbnails::TileLayout {
         let settings = &AppState::get(cx).settings;
-        let show_names = crate::domain::thumbnails::shows_tile_names(
-            settings.tile_names,
-            self.state.has_media_entries(),
-        );
+        let show_names = crate::domain::thumbnails::shows_tile_names(settings.tile_names, || {
+            self.state.has_media_entries()
+        });
         crate::domain::thumbnails::tile_layout_with(
             self.wanted_tile_size(cx),
             settings.compact,
@@ -1611,6 +1619,16 @@ impl PaneView {
             .collect()
     }
 
+    /// What a drag of the row for `path` carries: the selection when the
+    /// row is in it, else the row alone.
+    fn dragged_paths(&self, path: &str) -> Vec<PathBuf> {
+        if self.state.selection.is_selected(path) {
+            self.selected_paths()
+        } else {
+            vec![native(path)]
+        }
+    }
+
     /// A keyboard move revealed the cursor: it keeps it revealed through
     /// resizes until manual input takes the scroll over.
     fn reveal_cursor_by_keyboard(&mut self) {
@@ -1963,7 +1981,7 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) {
         crate::ui::mutations::drag_ended(cx);
-        let sources = mutations::drop_sources(&drag.paths, &dest, skip_resident);
+        let sources = mutations::drop_sources(drag.paths(), &dest, skip_resident);
         if !sources.is_empty() {
             let origin = self.foreign_origin(drag.client);
             self.transfer_from(sources, dest, mode, origin, window, cx);
@@ -4342,11 +4360,6 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
         let path = self.state.path_at(pos);
-        let drag_paths = if selected {
-            self.selected_paths()
-        } else {
-            vec![native(&path)]
-        };
         let name = texts.name.clone();
         let picture = self.drag_picture(pos, texts, tk, cx);
         let is_dir = self.state.row(pos).is_some_and(|r| r.is_dir());
@@ -4390,19 +4403,16 @@ impl PaneView {
         el = if self.in_bin() {
             // A Recycle Bin drag carries the items, which restore by ID
             // where they land (#1554, L:1554): never a move by path.
-            let dragged = if selected {
-                self.bin_selected()
-            } else {
-                self.bin_entry(&path).cloned().into_iter().collect()
-            };
-            el.on_drag(bin::TrashDrag(dragged), move |d, pointer, _, cx| {
+            let (pane, dragged) = (cx.entity().downgrade(), path.clone());
+            el.on_drag(bin::TrashDrag::default(), move |d, pointer, _, cx| {
+                let entries = pane.upgrade().map(|p| p.read(cx).bin_dragged(&dragged));
+                d.begin(entries.unwrap_or_default());
                 let picture = Some(picture.clone());
-                cx.new(|_| drag_ghost::DragGhost::new(d.0.len(), &name, picture, pointer))
+                cx.new(|_| drag_ghost::DragGhost::new(d.entries().len(), &name, picture, pointer))
             })
         } else {
             el.on_drag(
                 EntryDrag::new(
-                    drag_paths,
                     is_dir,
                     self.client,
                     DragSource {
@@ -4412,11 +4422,13 @@ impl PaneView {
                 ),
                 {
                     let (name, picture) = (name.clone(), picture.clone());
+                    let (pane, dragged) = (cx.entity().downgrade(), path.clone());
                     move |d: &EntryDrag, pointer, _, cx| {
-                        crate::ui::mutations::drag_started(d, cx);
+                        let paths = pane.upgrade().map(|p| p.read(cx).dragged_paths(&dragged));
+                        d.begin(paths.unwrap_or_default(), cx);
                         let picture = Some(picture.clone());
                         cx.new(|_| {
-                            drag_ghost::DragGhost::new(d.paths.len(), &name, picture, pointer)
+                            drag_ghost::DragGhost::new(d.paths().len(), &name, picture, pointer)
                         })
                     }
                 },
@@ -4424,7 +4436,7 @@ impl PaneView {
             .external_drag_payload::<EntryDrag>(move |d, w, cx| {
                 let viewer = d.source.pane;
                 let payload =
-                    drag_ghost::os_payload(&d.paths, &name, Some(&picture), viewer, w, cx);
+                    drag_ghost::os_payload(d.paths(), &name, Some(&picture), viewer, w, cx);
                 Some(payload)
             })
         };
@@ -4841,7 +4853,7 @@ impl PaneView {
         let native = crate::domain::wire::native(&target);
         let el = el
             .drag_over::<EntryDrag>(move |s, drag, _, cx| {
-                if drag.paths.contains(&native) {
+                if drag.paths().contains(&native) {
                     s
                 } else {
                     tint(s, cx)
@@ -6535,7 +6547,7 @@ impl Render for PaneView {
                 cx.listener(|this, e, _, cx| this.spring_hover(e, |_| &[], cx)),
             )
             .on_drag_move::<EntryDrag>(
-                cx.listener(|this, e, _, cx| this.spring_hover(e, |d: &EntryDrag| &d.paths, cx)),
+                cx.listener(|this, e, _, cx| this.spring_hover(e, EntryDrag::paths, cx)),
             )
             .on_drag_move::<ExternalPaths>(
                 cx.listener(|this, e, _, cx| this.spring_hover(e, ExternalPaths::paths, cx)),

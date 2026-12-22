@@ -71,6 +71,11 @@ impl Selection {
         self.anchor.as_deref()
     }
 
+    /// Selected paths, in no order.
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.selected.iter().map(String::as_str)
+    }
+
     /// Selected paths in display order.
     pub fn ordered<R: VisibleRows + ?Sized>(&self, rows: &R) -> Vec<String> {
         if self.selected.is_empty() {

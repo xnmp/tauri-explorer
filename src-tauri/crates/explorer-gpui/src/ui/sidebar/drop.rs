@@ -102,7 +102,7 @@ pub(super) fn ringed<E: InteractiveElement>(
 ) -> E {
     let folder = wire::native(path);
     el.drag_over::<EntryDrag>(move |s, d, _, _| {
-        if !d.folder && drop_sources(&d.paths, &folder, true).is_empty() {
+        if !d.folder && drop_sources(d.paths(), &folder, true).is_empty() {
             s
         } else {
             ring(s)

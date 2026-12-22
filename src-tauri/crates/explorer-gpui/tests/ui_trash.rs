@@ -749,6 +749,23 @@ fn drag_row(cx: &mut TestAppContext, fx: &Fixture, from: String, to: String) {
     settle(cx, fx);
 }
 
+/// Dragging a selected bin row carries every selected item.
+#[gpui_kit::test]
+fn dragging_a_selected_bin_row_restores_the_whole_selection(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    trash(cx, &fx, &fx.root.join("notes.txt"));
+    trash(cx, &fx, &fx.root.join("zeta.md"));
+    keys(cx, &fx, "ctrl-shift-d");
+    open_bin(cx, &fx, 2);
+    let row = bin_row(&bin_entries(cx, &fx)[0]);
+    keys(cx, &fx, "ctrl-a");
+    let alpha = fx.root.join("alpha");
+    drag_row(cx, &fx, row, format!("entry-{}", s(&alpha)));
+    assert!(alpha.join("notes.txt").exists());
+    assert!(alpha.join("zeta.md").exists());
+    assert_eq!(bin_entries(cx, &fx).len(), 0);
+}
+
 /// `trash-drag-restore.spec.ts` (#1554, L:1554): bin rows dragged onto a
 /// folder in another pane restore into that folder by ID (never a move by
 /// path); an occupied name is refused and the item stays in the bin.

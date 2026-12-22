@@ -53,6 +53,14 @@ export const BUILT_IN_THEMES = [
   "horizon", "light", "nord", "ocean-blue", "solarized-light", "tahoe",
 ] as const;
 
+/** Show one section of the open Settings dialog, which lists them in its sidebar. */
+export async function openSettingsSection(
+  page: Page,
+  name: "AI" | "Appearance" | "Navigation Bar" | "Behavior" | "Terminal" | "Experimental" | "Issue Reports",
+): Promise<void> {
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name, exact: true }).click();
+}
+
 /** Wait for the file list to be populated with entry items */
 export async function waitForEntries(page: Page) {
   await page.waitForSelector(".file-list");

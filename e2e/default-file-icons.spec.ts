@@ -2,7 +2,7 @@ import { test, expect } from './fixtures';
 import fs from 'node:fs';
 import { decodePng, colorDistance } from './png-pixels';
 import { FILE_ICON_EXAMPLES } from '../tests/fixtures/file-icon-examples';
-import { waitForEntries, runPaletteCommand, ALL_VIEW_MODES } from './helpers';
+import { waitForEntries, runPaletteCommand, ALL_VIEW_MODES, openSettingsSection } from './helpers';
 
 const root = '/default-icon-proof';
 const names = ['playwright.config.ts', 'main.js', 'main.mts', 'data.jsonc', 'files.bz2', 'App.tsx', 'App.jsx', 'script.py', 'lib.rs', 'main.go', 'index.html', 'style.css', 'package.json', 'README.md', 'App.svelte', 'App.vue', 'report.pdf', 'letter.docx', 'budget.xlsx', 'slides.pptx', 'files.zip', 'image.svg', 'song.mp3', 'movie.mp4', 'settings.toml', 'data.sqlite', 'font.woff2', 'app.exe', 'notes.txt', 'unknown.xyz', '.gitignore', 'Dockerfile', 'Folder', 'Linked', 'Repository'];
@@ -45,6 +45,7 @@ async function choosePack(page: import('@playwright/test').Page, pack: string) {
   await page.keyboard.press('Control+,');
   const settings=page.locator('.settings-dialog');
   await expect(settings).toBeVisible();
+  await openSettingsSection(page, 'Appearance');
   await settings.locator('.icon-theme-select').selectOption(pack);
   await page.keyboard.press('Escape');
   await expect(settings).toBeHidden();
@@ -91,6 +92,7 @@ test('icon picker previews without persisting, reverts, commits and survives rel
   await waitForEntries(page);
   await expect(page.locator('.catppuccin-file-icon:visible').first()).toBeVisible();
   await page.keyboard.press('Control+,');
+  await openSettingsSection(page, 'Appearance');
   await page.locator('.color-theme-select').selectOption('light');
   await expect(page.locator('.icon-theme-select')).toHaveValue('catppuccin');
   await page.keyboard.press('Escape');
@@ -250,6 +252,7 @@ test('photo folders retain pack styling and link/repository decorations at large
     for(const preset of ['large','xlarge']) {
       await page.keyboard.press('Control+,');
       const settings=page.locator('.settings-dialog');
+      await openSettingsSection(page, 'Appearance');
       await settings.locator('.setting-row').filter({has:page.getByText('Thumbnail Size',{exact:true})}).locator('select').selectOption(preset);
       await page.keyboard.press('Escape');await expect(settings).toBeHidden();
       for(const name of ['Folder','Linked','Repository']) {
@@ -272,6 +275,7 @@ test('all packs preserve icon size and linked/repository folder distinctions at 
     for(const [preset,pixels] of [['small',48],['medium',64],['large',96],['xlarge',128]] as const) {
       await page.keyboard.press('Control+,');
       const settings=page.locator('.settings-dialog');
+      await openSettingsSection(page, 'Appearance');
       await settings.locator('.setting-row').filter({has:page.getByText('Thumbnail Size',{exact:true})}).locator('select').selectOption(preset);
       await page.keyboard.press('Escape');await expect(settings).toBeHidden();
       for(const name of ['playwright.config.ts','main.js','Folder','Linked','Repository']) {

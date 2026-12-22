@@ -8,7 +8,7 @@
 
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
-import { waitForEntries, HOME_URL } from "./helpers";
+import { waitForEntries, HOME_URL, openSettingsSection } from "./helpers";
 
 /** Existing installs keep the pre-#2104 chords; seed that state and reload. */
 async function pinLegacyChords(page: Page, extra: Record<string, string> = {}) {
@@ -333,6 +333,7 @@ test.describe("Terminal panel", () => {
     const dialog = page.locator(".settings-dialog");
     await dialog.waitFor({ state: "visible", timeout: 2000 });
 
+    await openSettingsSection(page, "Terminal");
     for (const label of ["Terminal Follows Explorer", "Explorer Follows Terminal"]) {
       const row = dialog.locator(".setting-row", { hasText: label });
       await expect(row).toBeVisible();

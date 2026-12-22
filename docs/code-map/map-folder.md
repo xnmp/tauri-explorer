@@ -128,7 +128,9 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `ContextMenuHint.svelte` — command-owned shortcut hint for a context-menu item (`getCommandShortcut`).
 - `Modal.svelte` + `modal.css` — base modal shell + shared modal styling.
 - `UserReportDialog.svelte` — in-app issue form; closes optimistically, submits through Rust, toasts background failures, and restores saved failed drafts when reopened.
-- `SettingsDialog.svelte` — general settings dialog; links to dedicated Keyboard Shortcuts and Plugins dialogs.
+- `SettingsDialog.svelte` — general settings dialog: shows one section at a time, or every matching section while searching (#2271).
+- `settings/SettingsSidebar.svelte` — the dialog's search field and section list; its Plugins and Keyboard Shortcuts entries open those dialogs (#2271).
+- `settings/SettingsGroup.svelte` — a titled card of Settings rows, hidden while the search excludes all of them (#2271).
 - `settings/SettingRow.svelte` — one Settings row (label, description, optional `info` snippet, control slot); `hidden` while the search filter excludes it.
 - `settings/SettingToggle.svelte` — the Settings switch (restyled checkbox; extra input attributes forwarded).
 - `settings/TranslucencyOpacitySetting.svelte` — "Translucency Opacity" slider row under the Translucency toggle (#1735, #1757).
@@ -138,7 +140,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `settings/LayoutThemeSetting.svelte` — Settings → Appearance → Layout: selector, Open folder (layouts), Reset to Default, fallback reason (#1306).
 - `settings/ThumbnailSettings.svelte` — Settings → Appearance thumbnail rows: Tiles Thumbnail Size and the Details/List row-thumbnails toggle (#1465).
 - `settings/settings-select.css` — shared Settings dropdown styling (`.settings-select`).
-- `settings/settings-form.css` — stacked-field Settings chrome (`.settings-form`, `.settings-field`, `.settings-input`, `.settings-group`, visible-checkbox `.settings-switch`, `.settings-button.primary`) used by the Language models editor (#1658).
+- `settings/settings-form.css` — multi-field Settings chrome (`.settings-form`, `.settings-field`, `.settings-input`, the label-beside-control `.settings-fields`, visible-checkbox `.settings-switch`, `.settings-button.primary`) used by the Language models editor (#1658).
 - `settings/settings-button.css` — shared Settings/Plugins row button chrome (`.settings-button`, destructive `.settings-button.danger`); immediate hover (#1529).
 - `PluginsDialog.svelte`, `PluginSettings.svelte` — lazy Plugins configuration surface; installed packages, contribution toggles and descriptor-driven settings, using shared modal ownership and viewport/zoom bounds.
 - `KeybindingsSettings.svelte` — keybinding customization UI in settings.
@@ -1179,7 +1181,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 
 - `src/lib/domain/settings-search.ts` — shared multi-token substring/subsequence filtering for general and plugin Settings.
 - `src/lib/domain/terminal-shortcut-binding.ts` — displayed binding for a terminal line-editing action (user override vs platform default); Settings-only, kept out of the startup `terminal-keys.ts`.
-- `src/lib/domain/settings-rows.ts` — general Settings search terms per row (`SETTINGS_ROWS`) and per-section row lists with platform-only rows (`settingsSectionRows`).
+- `src/lib/domain/settings-rows.ts` — general Settings search terms per row (`SETTINGS_ROWS`) the cards of rows per section with platform-only rows (`settingsGroups`), and the sections and their search matches (`SETTINGS_SECTIONS`, `matchingSettingsSections`).
 
 ## Shared text services — new files
 

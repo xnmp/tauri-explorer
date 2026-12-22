@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "./fixtures";
-import { waitForEntries } from "./helpers";
+import { waitForEntries, openSettingsSection } from "./helpers";
 
 const PDF_PATH = "/home/user/Documents/report.pdf";
 const PAGE_COLORS = [
@@ -93,8 +93,7 @@ test("fullscreen PDF arrows respect focused links, buttons and modal controls", 
   await page.keyboard.press("Control+,");
   const settings = page.locator(".settings-dialog");
   await expect(settings).toBeVisible();
-  // Async language-model settings insert selects before Theme. Keep every
-  // focus assertion attached to the same control as those sections load.
+  await openSettingsSection(page, "Appearance");
   const control = settings.locator(".color-theme-select");
   await control.scrollIntoViewIfNeeded();
   await control.focus();

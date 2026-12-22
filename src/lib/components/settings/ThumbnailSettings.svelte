@@ -33,14 +33,14 @@
 </SettingRow>
 
 <SettingRow label="Show File Names in Tiles"
-  description="Show each file's name under its tile. When off, tiles show only thumbnails and icons, and names appear on hover"
+  description="When off, names appear on hover"
   hidden={!matches(...rows.tileNames)}>
   <SettingToggle checked={settingsStore.state.tileNames}
     onchange={() => settingsStore.update({ tileNames: !settingsStore.state.tileNames })} />
 </SettingRow>
 
 <SettingRow label="Thumbnails in Details and List"
-  description="Show image and video thumbnails in taller Details and List rows"
+  description="Show image and video thumbnails in taller rows"
   hidden={!matches(...rows.rowThumbnails)}>
   <SettingToggle checked={settingsStore.state.rowThumbnails}
     onchange={() => settingsStore.update({ rowThumbnails: !settingsStore.state.rowThumbnails })} />

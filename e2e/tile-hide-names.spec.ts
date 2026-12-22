@@ -9,6 +9,7 @@
  */
 
 import { test, expect, type Page } from "./fixtures";
+import { openSettingsSection } from "./helpers";
 
 const SHOTS = "screenshots/feat/tile-hide-names";
 const PICTURES = "/home/user/Pictures";
@@ -87,6 +88,7 @@ test.describe("Tiles with hidden names (#2226)", () => {
     await page.keyboard.press("Control+,");
     const dialog = page.locator(".settings-dialog");
     await expect(dialog).toBeVisible({ timeout: 2000 });
+    await openSettingsSection(page, "Appearance");
     const row = dialog.locator(".setting-row").filter({
       has: page.locator(".setting-label", { hasText: /^Show File Names in Tiles$/ }),
     });

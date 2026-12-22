@@ -6,7 +6,7 @@
  */
 import { test, expect } from './fixtures';
 import { decodePng } from './png-pixels';
-import { waitForEntries, ALL_VIEW_MODES } from './helpers';
+import { waitForEntries, ALL_VIEW_MODES, openSettingsSection } from './helpers';
 
 const gvfs = '/run/user/1000/gvfs';
 const gdriveRoot = `${gvfs}/google-drive:host=gmail.com,user=someone`;
@@ -86,6 +86,7 @@ test('Google Drive badge in the Material, Catppuccin and Minimal packs', async (
       await page.keyboard.press('Control+,');
       const settings = page.locator('.settings-dialog');
       await expect(settings).toBeVisible();
+      await openSettingsSection(page, 'Appearance');
       await settings.locator('.icon-theme-select').selectOption(pack);
       await page.keyboard.press('Escape');
       await expect(settings).toBeHidden();

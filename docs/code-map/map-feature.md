@@ -505,8 +505,8 @@ backend for E2E/browser).
 
 ## Settings
 
-- `components/SettingsDialog.svelte` — general settings and links to Keyboard Shortcuts and Plugins.
-- `components/settings/SettingRow.svelte`, `settings/SettingToggle.svelte`, `settings/TerminalShortcutSettings.svelte`, `settings/ExperimentalSettings.svelte` — row/switch chrome and the terminal shortcut recorder; `domain/settings-rows.ts` holds the search terms driving row/section visibility.
+- `components/SettingsDialog.svelte`, `settings/SettingsSidebar.svelte`, `settings/SettingsGroup.svelte` — general settings: a section sidebar with search (and links to Keyboard Shortcuts and Plugins) beside one section's cards (#2271).
+- `components/settings/SettingRow.svelte`, `settings/SettingToggle.svelte`, `settings/TerminalShortcutSettings.svelte`, `settings/ExperimentalSettings.svelte` — row/switch chrome and the terminal shortcut recorder; `domain/settings-rows.ts` holds the search terms and card grouping driving row, card and section visibility.
 - `components/PluginsDialog.svelte`, `components/PluginSettings.svelte` — dedicated lazy Plugins menu; package installation, contribution toggles and descriptor settings. Plugin settings actions and the Plugins palette command open this surface. Its rows reuse `settings/SettingRow.svelte`, `settings/SettingToggle.svelte` and `settings/settings-button.css` (#1529).
 - `state/settings.svelte.ts` — `settingsStore` (persisted flags/values)
 - `state/persisted.ts` — localStorage load/save helpers

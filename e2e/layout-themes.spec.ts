@@ -10,7 +10,7 @@
  */
 import { test, expect, type Page } from "./fixtures";
 import type { Locator } from "@playwright/test";
-import { HOME_URL, MULTI_SELECT_MODIFIER, VIEW_VARIANTS, applySettingsAndReload, pressShortcut, runPaletteCommand, seedSettings, switchViewMode, waitForEntries } from "./helpers";
+import { HOME_URL, MULTI_SELECT_MODIFIER, VIEW_VARIANTS, applySettingsAndReload, pressShortcut, runPaletteCommand, seedSettings, switchViewMode, waitForEntries, openSettingsSection } from "./helpers";
 
 const SEED_KEY = "mock-config-files";
 
@@ -46,6 +46,7 @@ async function openSettings(page: Page) {
   await pressShortcut(page, ",", { ctrlKey: true });
   const dialog = page.locator(".settings-dialog");
   await expect(dialog).toBeVisible();
+  await openSettingsSection(page, "Appearance");
   return dialog;
 }
 

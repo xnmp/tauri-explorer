@@ -10,7 +10,7 @@
  */
 
 import { test, expect, type Page } from "./fixtures";
-import { switchViewMode } from "./helpers";
+import { switchViewMode, openSettingsSection } from "./helpers";
 
 const SHOTS = "screenshots/feat/thumbnails-in-list-and-detail-view";
 
@@ -28,6 +28,7 @@ async function setRowThumbnails(page: Page, on: boolean) {
   await page.keyboard.press("Control+,");
   const dialog = page.locator(".settings-dialog");
   await expect(dialog).toBeVisible({ timeout: 2000 });
+  await openSettingsSection(page, "Appearance");
   const row = dialog.locator(".setting-row").filter({
     has: page.locator(".setting-label", { hasText: /^Thumbnails in Details and List$/ }),
   });

@@ -4,7 +4,7 @@
  */
 import { test, expect, type Page } from "./fixtures";
 import { parseCssColor } from "../src/lib/domain/material-compensation";
-import { HOME_URL, applySettingsAndReload, pressShortcut, runPaletteCommand, seedSettings, waitForEntries } from "./helpers";
+import { HOME_URL, applySettingsAndReload, pressShortcut, runPaletteCommand, seedSettings, waitForEntries, openSettingsSection } from "./helpers";
 import { colourDistance, materialShot, type Painted } from "./material-pixels";
 
 test.describe("Translucency Opacity (#1735)", () => {
@@ -28,6 +28,7 @@ test.describe("Translucency Opacity (#1735)", () => {
   async function openSettings(page: Page) {
     await pressShortcut(page, ",", { ctrlKey: true });
     await expect(page.locator(".settings-dialog")).toBeVisible();
+    await openSettingsSection(page, "Appearance");
   }
 
   /**
@@ -282,7 +283,7 @@ test.describe("Translucency Opacity (#1735)", () => {
       const html = page.locator("html");
       const opaque = await bodyBackground(page);
       await openSettings(page);
-      await page.getByPlaceholder("Filter settings...").fill("translucency");
+      await page.getByPlaceholder("Search settings").fill("translucency");
       const toggle = page.locator(".setting-row", { has: page.locator(".setting-label", { hasText: /^Translucency$/ }) }).locator(".toggle");
 
       await toggle.click();

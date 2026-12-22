@@ -3,8 +3,16 @@ import { HOME_URL, waitForEntries } from "./helpers";
 async function openSettings(page: import("@playwright/test").Page) {
   await page.goto(HOME_URL); await waitForEntries(page);
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: ",", ctrlKey: true, bubbles: true, cancelable: true })));
-  await expect(page.getByRole("heading", { name: "Language models" })).toBeVisible();
+  await expect(page.getByLabel("Enable language models", { exact: true })).toBeVisible();
 }
+/** Close and reopen the dialog, so the form shows what was saved. */
+async function reopenSettings(page: import("@playwright/test").Page) {
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await expect(page.locator(".settings-dialog")).toHaveCount(0);
+  await page.keyboard.press("Control+,");
+  await expect(page.getByLabel("Enable language models", { exact: true })).toBeVisible();
+}
+const save = (page: import("@playwright/test").Page) => page.getByRole("group", { name: "Unsaved changes" }).getByRole("button", { name: "Save", exact: true });
 test("custom text connection persists a prefix/model and explicitly tests the saved provider", async ({ page }) => {
   await openSettings(page);
   await page.getByRole("button", { name: "Add profile", exact: true }).click();
@@ -15,32 +23,31 @@ test("custom text connection persists a prefix/model and explicitly tests the sa
   await page.getByRole("combobox", { name: "Credential source", exact: true }).selectOption("environment");
   await page.getByLabel("Environment variable", { exact: true }).fill("DEEPSEEK_API_KEY");
   await expect(page.getByRole("button", { name: "Test generation", exact: true })).toBeDisabled();
-  await page.getByRole("button", { name: "Save language models", exact: true }).click();
+  await save(page).click();
   await expect(page.getByText("Language model settings saved.", { exact: true })).toBeVisible();
-  await page.getByRole("combobox", { name: "Default profile", exact: true }).selectOption({ label: "DeepSeek custom" });
-  await page.getByRole("button", { name: "Save language models", exact: true }).click();
+  await expect(save(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Make default", exact: true }).click();
+  await save(page).click();
   await page.getByRole("button", { name: "Check connection", exact: true }).click();
   await expect(page.getByText("Local checks passed. Generation and remote authentication have not been tested.", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Test generation", exact: true }).click();
   await expect(page.getByText("Test generated: Connection test succeeded", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Reload saved settings", exact: true }).click();
+  await reopenSettings(page);
   await expect(page.getByLabel("API root", { exact: true })).toHaveValue("https://example.test/custom/v1/");
   await expect(page.getByLabel("Model ID", { exact: true })).toHaveValue("deepseek-user-model");
   await expect(page.getByLabel("Environment variable", { exact: true })).toHaveValue("DEEPSEEK_API_KEY");
   await expect(page.getByRole("button", { name: "Delete profile", exact: true })).toBeDisabled();
-  await page.setViewportSize({ width: 1280, height: 1600 });
-  await page.locator(".settings-search").fill("AI");
-  await page.locator(".language-models").screenshot({ path: "evidence/language-models-settings.png" });
+  await expect(page.locator(".profile", { hasText: "DeepSeek custom" })).toContainText("Default");
 });
 test("key replacement stays write-only and explicit clearing removes its presence", async ({ page }) => {
   await openSettings(page);
   await page.getByRole("combobox", { name: "Protocol", exact: true }).selectOption("openai-chat-completions");
-  await page.getByRole("button", { name: "Save language models", exact: true }).click();
+  await save(page).click();
   await page.getByLabel("Replacement API key", { exact: true }).fill("fixture-not-a-real-key");
   await page.getByRole("button", { name: "Replace API key", exact: true }).click();
   await expect(page.getByLabel("Replacement API key", { exact: true })).toHaveValue("");
   await expect(page.getByText(/Credential present/)).toBeVisible();
-  await page.getByRole("button", { name: "Reload saved settings", exact: true }).click();
+  await reopenSettings(page);
   await expect(page.getByLabel("Replacement API key", { exact: true })).toHaveValue("");
   await page.getByRole("button", { name: "Clear credential", exact: true }).click();
   await expect(page.getByText(/No credential available/)).toBeVisible();
@@ -50,16 +57,16 @@ test("AI search synonyms find the manager and disabling allows removing the fina
   await openSettings(page);
   for (const term of ["LLM", "Claude", "DeepSeek", "endpoint", "API key"]) {
     await page.locator(".settings-search").fill(term);
-    await expect(page.getByRole("heading", { name: "Language models" })).toBeVisible();
+    await expect(page.getByLabel("Enable language models", { exact: true })).toBeVisible();
   }
   await page.getByLabel("Enable language models", { exact: true }).uncheck();
   await page.getByRole("button", { name: "Delete profile", exact: true }).click();
-  await page.getByRole("button", { name: "Save language models", exact: true }).click();
-  await page.getByRole("button", { name: "Reload saved settings", exact: true }).click();
+  await save(page).click();
+  await reopenSettings(page);
   await expect(page.getByLabel("Enable language models", { exact: true })).not.toBeChecked();
   await expect(page.getByText("Add a profile to configure a language model.", { exact: true })).toBeVisible();
   await page.getByLabel("Enable language models", { exact: true }).check();
-  await page.getByRole("button", { name: "Save language models", exact: true }).click();
+  await save(page).click();
   await expect(page.getByRole("alert")).toContainText("Select an existing default profile");
 });
 
@@ -71,12 +78,21 @@ test("language settings remain keyboard operable and fit a narrow viewport", asy
   await expect(enabled).toBeVisible();
   await page.locator(".settings-search").fill("LLM");
   await page.locator(".settings-search").press("Tab");
-  await expect(page.getByRole("button", { name: "Close settings" })).toBeFocused();
+  // Tab passes the sections that match, then Close, and reaches the form.
+  const close = page.getByRole("button", { name: "Close settings" });
+  for (let i = 0; i < 12 && !(await close.evaluate(el => el === document.activeElement)); i++) await page.keyboard.press("Tab");
+  await expect(close).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(enabled).toBeFocused(); await page.keyboard.press("Space");
   await expect(enabled).not.toBeChecked();
-  const bounds = await page.locator(".language-models").evaluate(element => ({ left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right, width: element.scrollWidth, clientWidth: element.clientWidth }));
-  expect(bounds.left).toBeGreaterThanOrEqual(0); expect(bounds.right).toBeLessThanOrEqual(320); expect(bounds.width).toBeLessThanOrEqual(bounds.clientWidth);
+  // Unsaved now, so the save bar shows too; nothing may scroll sideways.
+  await expect(save(page)).toBeVisible();
+  const bounds = await page.locator(".settings-dialog").evaluate(dialog => {
+    const pane = dialog.querySelector(".dialog-content")!;
+    const { left, right } = dialog.getBoundingClientRect();
+    return { left, right, overflow: pane.scrollWidth - pane.clientWidth };
+  });
+  expect(bounds.left).toBeGreaterThanOrEqual(0); expect(bounds.right).toBeLessThanOrEqual(320); expect(bounds.overflow).toBeLessThanOrEqual(0);
 });
 
 test("language settings use the dialog's shared control chrome, not native widgets (#1658)", async ({ page }) => {
@@ -112,6 +128,37 @@ test("language settings use the dialog's shared control chrome, not native widge
     expect(checkbox.appearance).toBe("none");
     expect(checkbox.width).toBeGreaterThanOrEqual(36);
   }
-  await expect(page.getByRole("button", { name: "Save language models", exact: true })).toHaveClass(/primary/);
+  await expect(save(page)).toHaveCount(0);
+  await page.getByLabel("Name", { exact: true }).fill("Renamed");
+  await expect(save(page)).toHaveClass(/primary/);
   await expect(page.getByRole("button", { name: "Delete profile", exact: true })).toHaveClass(/danger/);
+});
+
+test("the save bar appears only for unsaved edits, and Discard restores the saved form", async ({ page }) => {
+  await openSettings(page);
+  const name = page.getByLabel("Name", { exact: true });
+  const original = await name.inputValue();
+  const bar = page.getByRole("group", { name: "Unsaved changes" });
+  await expect(bar).toHaveCount(0);
+  await name.fill("Draft name");
+  await expect(bar).toBeVisible();
+  // The draft survives a look at another section.
+  await page.getByRole("button", { name: "Appearance", exact: true }).click();
+  await expect(name).toBeHidden();
+  await page.getByRole("button", { name: "AI", exact: true }).click();
+  await expect(name).toHaveValue("Draft name");
+  await bar.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(bar).toHaveCount(0);
+  await expect(name).toHaveValue(original);
+});
+
+test("profiles open one at a time and collapse again", async ({ page }) => {
+  await openSettings(page);
+  await page.getByRole("button", { name: "Add profile", exact: true }).click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("New connection");
+  await page.locator(".profile-header").first().click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveCount(1);
+  await expect(page.getByLabel("Name", { exact: true })).not.toHaveValue("New connection");
+  await page.locator(".profile-header").first().click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveCount(0);
 });

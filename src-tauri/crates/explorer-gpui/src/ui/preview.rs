@@ -1986,12 +1986,13 @@ impl PreviewView {
         if !matches!(content, PreviewContent::Video { .. }) {
             self.video = None;
         }
-        // New content drops the last one's math job, killing its child.
-        let math_cache = AppState::get(cx).math.clone();
-        self.math.sync(self.generation, &math_cache);
-        // What it let go of leaves the atlas now, whatever is shown next
-        // (PV-a-R2).
-        math_cache.drop_retired(window, cx);
+        let document = match &content {
+            PreviewContent::Markdown { math, .. } => math.as_ref(),
+            _ => None,
+        };
+        let math_body =
+            math::Params::new(tk.px(font), window.scale_factor(), markdown::foreground(cx));
+        self.show_math(document.map(|d| (d, math_body)), window, cx);
         // The Markdown view is built once a frame, for either layout.
         let markdown = match &content {
             PreviewContent::Markdown {
@@ -2000,9 +2001,7 @@ impl PreviewView {
             } => {
                 let view =
                     markdown::view(id.clone(), document.source.clone(), font * text_zoom, cx);
-                let body =
-                    math::Params::new(tk.px(font), window.scale_factor(), markdown::foreground(cx));
-                Some(self.with_math(view, document, body, window, cx))
+                Some(Self::with_math(view, document, math_body, cx))
             }
             PreviewContent::Markdown { source, .. } => Some(markdown::view(
                 id.clone(),

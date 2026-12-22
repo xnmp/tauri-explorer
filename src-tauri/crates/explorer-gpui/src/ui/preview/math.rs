@@ -8,12 +8,12 @@
 //!
 //! #1418: math must not lag arrow navigation. Nothing is typeset on the UI
 //! thread: a formula without a picture shows its source, asks for one, and
-//! the preview sends what is asked in one job to the helper. A new file
-//! drops the job (killing its child), so a file the selection passes over
-//! is never typeset. Pictures are cached per expression (its TeX, style,
+//! the preview sends what is asked in one job to the helper. Leaving the
+//! file drops the job (killing its child), so a file the selection passes
+//! over is never typeset. Pictures are cached per expression (its TeX, style,
 //! size, colour and scale) across files, so going back typesets nothing.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::base::TestTextExt as _;
@@ -23,12 +23,12 @@ use gpui_kit::component::text::{
 };
 use gpui_kit::*;
 
-use crate::domain::markdown_math::{placeholder, Found, Placeholder, Prepared};
+use crate::domain::markdown_math::{placeholder, Found, Prepared};
 use crate::domain::weighted_lru::WeightedLru;
 use crate::model::math_raster::{self, Formula, MathJob, Request, MAX_FORMULAS};
 use crate::model::LockExt;
 use crate::ui::app_state::AppState;
-use crate::ui::preview::PreviewView;
+use crate::ui::preview::{PreviewContent, PreviewView};
 
 /// `.katex { font-size: 1.21em }` (KaTeX's stylesheet).
 const KATEX_EM: f32 = 1.21;
@@ -100,10 +100,26 @@ impl MathKey {
     }
 }
 
+/// Pictures nothing holds any more, for a preview to drop from GPUI's atlas.
+type Retired = Arc<Mutex<Vec<Arc<RenderImage>>>>;
+
+/// A formula's pixels. The cache and every preview showing it share it; the
+/// last to let go retires it.
+pub struct Picture {
+    image: Arc<RenderImage>,
+    retired: Retired,
+}
+
+impl Drop for Picture {
+    fn drop(&mut self) {
+        self.retired.lock_or_recover().push(self.image.clone());
+    }
+}
+
 /// A typeset formula, in logical pixels.
 pub enum Typeset {
     Drawn {
-        image: Arc<RenderImage>,
+        picture: Picture,
         width: f32,
         height: f32,
         /// From the top.
@@ -116,16 +132,18 @@ pub enum Typeset {
 }
 
 impl Typeset {
-    /// The helper's answer for `key`.
-    fn from_answer(key: &MathKey, answer: math_raster::Typeset) -> Self {
+    /// The helper's answer for `key`; its picture goes to `retired` in the end.
+    fn from_answer(key: &MathKey, answer: math_raster::Typeset, retired: &Retired) -> Self {
         let scale = key.scale();
         match answer {
             Ok(drawn) => {
                 let (w, h) = drawn.frame.buffer().dimensions();
-                let image = Arc::new(RenderImage::new(vec![drawn.frame]));
                 let height = h as f32 / scale;
                 Typeset::Drawn {
-                    image,
+                    picture: Picture {
+                        image: Arc::new(RenderImage::new(vec![drawn.frame])),
+                        retired: retired.clone(),
+                    },
                     width: w as f32 / scale,
                     height,
                     // Within the picture, whose size is rounded: a baseline
@@ -149,48 +167,27 @@ impl Typeset {
     /// Its pixels' bytes (a little for an error).
     fn weight(&self) -> u64 {
         match self {
-            Typeset::Drawn { image, .. } => {
-                let size = image.size(0);
+            Typeset::Drawn { picture, .. } => {
+                let size = picture.image.size(0);
                 u64::from(size.width.0.max(0) as u32) * u64::from(size.height.0.max(0) as u32) * 4
             }
             Typeset::Failed(_) | Typeset::TooLarge => 64,
         }
     }
-
-    fn image(&self) -> Option<&Arc<RenderImage>> {
-        match self {
-            Typeset::Drawn { image, .. } => Some(image),
-            _ => None,
-        }
-    }
-}
-
-/// Pictures nobody else holds, for a preview to drop from GPUI's atlas.
-fn unheld(typesets: impl IntoIterator<Item = Arc<Typeset>>) -> Vec<Arc<RenderImage>> {
-    typesets
-        .into_iter()
-        .filter(|t| Arc::strong_count(t) == 1)
-        .filter_map(|t| t.image().cloned())
-        .collect()
 }
 
 /// The typeset formulas every preview shares (`AppState::math`). Its
 /// eviction only drops its own reference: a preview holds what it shows
-/// (its working set, [`Wants`]), so nothing on screen is ever typeset again
-/// because the cache let it go.
+/// ([`Typesetter`]), so nothing on screen is ever typeset again because the
+/// cache let it go.
 pub struct MathCache {
-    inner: Mutex<CacheInner>,
+    formulas: Mutex<WeightedLru<MathKey, Arc<Typeset>>>,
+    retired: Retired,
     /// The most bytes one document's working set holds.
     document_budget: u64,
-}
-
-struct CacheInner {
-    formulas: WeightedLru<MathKey, Arc<Typeset>>,
-    /// Pictures no longer held, for a preview to drop from GPUI's atlas.
-    retired: Vec<Arc<RenderImage>>,
     /// How many pictures have been sent out of GPUI's atlas.
     #[cfg(any(test, feature = "test-support"))]
-    dropped: usize,
+    dropped: std::sync::atomic::AtomicUsize,
 }
 
 impl Default for MathCache {
@@ -202,13 +199,11 @@ impl Default for MathCache {
 impl MathCache {
     pub fn new(max_entries: usize, max_bytes: u64) -> Self {
         Self {
-            inner: Mutex::new(CacheInner {
-                formulas: WeightedLru::new(max_entries, max_bytes),
-                retired: Vec::new(),
-                #[cfg(any(test, feature = "test-support"))]
-                dropped: 0,
-            }),
+            formulas: Mutex::new(WeightedLru::new(max_entries, max_bytes)),
+            retired: Retired::default(),
             document_budget: MAX_DOCUMENT_BYTES,
+            #[cfg(any(test, feature = "test-support"))]
+            dropped: Default::default(),
         }
     }
 
@@ -222,26 +217,26 @@ impl MathCache {
     }
 
     pub fn get(&self, key: &MathKey) -> Option<Arc<Typeset>> {
-        self.inner.lock_or_recover().formulas.get(key).cloned()
+        self.formulas.lock_or_recover().get(key).cloned()
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn contains(&self, key: &MathKey) -> bool {
-        self.inner.lock_or_recover().formulas.contains(key)
+        self.formulas.lock_or_recover().contains(key)
     }
 
     /// Whether it holds `tex` typeset at any size.
     #[cfg(any(test, feature = "test-support"))]
     pub fn holds(&self, tex: &str) -> bool {
-        let inner = self.inner.lock_or_recover();
-        let held = inner.formulas.iter().any(|(k, _)| &*k.tex == tex);
+        let formulas = self.formulas.lock_or_recover();
+        let held = formulas.iter().any(|(k, _)| &*k.tex == tex);
         held
     }
 
     /// How many formulas it holds.
     #[cfg(any(test, feature = "test-support"))]
     pub fn len(&self) -> usize {
-        self.inner.lock_or_recover().formulas.len()
+        self.formulas.lock_or_recover().len()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -251,39 +246,30 @@ impl MathCache {
 
     fn store(&self, key: MathKey, typeset: Arc<Typeset>) {
         let weight = typeset.weight();
-        let mut inner = self.inner.lock_or_recover();
-        let evicted = inner.formulas.insert(key, typeset, weight);
-        let retired = unheld(evicted);
-        inner.retired.extend(retired);
-    }
-
-    fn retire(&self, images: Vec<Arc<RenderImage>>) {
-        self.inner.lock_or_recover().retired.extend(images);
+        self.formulas.lock_or_recover().insert(key, typeset, weight);
     }
 
     /// The pictures to drop from GPUI's atlas, counted as dropped: every
     /// caller drops them.
     fn take_retired(&self) -> Vec<Arc<RenderImage>> {
-        let mut inner = self.inner.lock_or_recover();
-        let images = std::mem::take(&mut inner.retired);
+        let images = std::mem::take(&mut *self.retired.lock_or_recover());
         #[cfg(any(test, feature = "test-support"))]
-        {
-            inner.dropped += images.len();
-        }
+        self.dropped
+            .fetch_add(images.len(), std::sync::atomic::Ordering::Relaxed);
         images
     }
 
     /// How many pictures previews have dropped from GPUI's atlas.
     #[cfg(any(test, feature = "test-support"))]
     pub fn dropped_count(&self) -> usize {
-        self.inner.lock_or_recover().dropped
+        self.dropped.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// How many pictures wait to leave GPUI's atlas (PV-a-R2: none once a
     /// preview has drawn, or been released, after letting them go).
     #[cfg(any(test, feature = "test-support"))]
     pub fn retired_count(&self) -> usize {
-        self.inner.lock_or_recover().retired.len()
+        self.retired.lock_or_recover().len()
     }
 
     /// Drops the pictures no longer held from every window's atlas.
@@ -294,113 +280,47 @@ impl MathCache {
     }
 }
 
-/// One preview's formulas: what it was given (its working set, which keeps
-/// what it shows whatever the shared cache evicts) and what it asks for.
-/// Shared with its plugins.
+/// A preview's math: the document it shows, what that was given and asks
+/// for, and the job typesetting it. Another document, size, scale or colour
+/// starts a new one, which drops the job (killing its child) and lets go of
+/// the pictures.
 #[derive(Default)]
-pub struct Wants {
-    inner: Mutex<WantsInner>,
-}
-
-#[derive(Default)]
-struct WantsInner {
-    queue: Vec<MathKey>,
-    /// Queued or being typeset.
-    known: HashSet<MathKey>,
-    /// Every formula answered for this document: drawn, failed (its
-    /// source shows; the next file retries it) or past the working set.
-    /// Never asked for again.
-    held: HashMap<MathKey, Arc<Typeset>>,
-    /// The held pictures' bytes.
+pub struct Typesetter {
+    /// The document shown and its body text's parameters.
+    shown: Option<(Arc<Prepared>, Params)>,
+    /// Every formula asked for, once: `None` until it is answered, then
+    /// drawn, failed (its source shows; the next file retries it) or past
+    /// the working set. Held whatever the shared cache evicts.
+    formulas: HashMap<MathKey, Option<Arc<Typeset>>>,
+    /// The bytes of the pictures it was given.
     bytes: u64,
-    /// A job is due at the next turn of the event loop.
-    scheduled: bool,
+    /// Asked for, and not sent to the helper yet.
+    queue: Vec<MathKey>,
+    task: Option<Task<()>>,
 }
 
-impl Wants {
+impl Typesetter {
     /// Asks for `key`; whether a job must be scheduled for it.
-    fn want(&self, key: &MathKey) -> bool {
-        let mut inner = self.inner.lock_or_recover();
-        if inner.held.contains_key(key) || !inner.known.insert(key.clone()) {
+    fn want(&mut self, key: &MathKey) -> bool {
+        if self.formulas.contains_key(key) {
             return false;
         }
-        inner.queue.push(key.clone());
-        !std::mem::replace(&mut inner.scheduled, true)
+        self.formulas.insert(key.clone(), None);
+        self.queue.push(key.clone());
+        self.queue.len() == 1
     }
 
     /// What this document was given for `key`.
     fn held(&self, key: &MathKey) -> Option<Arc<Typeset>> {
-        self.inner.lock_or_recover().held.get(key).cloned()
+        self.formulas.get(key).cloned().flatten()
     }
 
     /// Keeps `typeset` for `key` within `budget` bytes in all, or
     /// [`Typeset::TooLarge`] past it; what is kept. A key already held
     /// keeps what it has.
-    fn adopt(&self, key: &MathKey, typeset: Arc<Typeset>, budget: u64) -> Arc<Typeset> {
-        self.inner.lock_or_recover().adopt(key, typeset, budget)
-    }
-
-    /// Lets go of everything held; the pictures nobody else holds.
-    fn release(&self) -> Vec<Arc<RenderImage>> {
-        let mut inner = self.inner.lock_or_recover();
-        inner.bytes = 0;
-        unheld(std::mem::take(&mut inner.held).into_values())
-    }
-
-    /// The next request: queued formulas of one group, up to [`MAX_FORMULAS`];
-    /// those the cache holds are taken from it.
-    fn take_batch(&self, cache: &MathCache) -> Vec<MathKey> {
-        let mut inner = self.inner.lock_or_recover();
-        inner.scheduled = false;
-        let queue = std::mem::take(&mut inner.queue);
-        let mut batch: Vec<MathKey> = Vec::new();
-        let mut rest = Vec::new();
-        for key in queue {
-            if let Some(typeset) = cache.get(&key) {
-                inner.known.remove(&key);
-                inner.adopt(&key, typeset, cache.document_budget);
-            } else if batch
-                .first()
-                .is_none_or(|first| first.group() == key.group() && batch.len() < MAX_FORMULAS)
-            {
-                batch.push(key);
-            } else {
-                rest.push(key);
-            }
-        }
-        inner.queue = rest;
-        batch
-    }
-
-    /// `keys` were answered (or dropped).
-    fn settle(&self, keys: &[MathKey]) {
-        let mut inner = self.inner.lock_or_recover();
-        for key in keys {
-            inner.known.remove(key);
-        }
-    }
-
-    /// A helper child ended without an answer (crash or deadline): fail the
-    /// batch's formulas so they show their source (per-formula KaTeX errors
-    /// already come back individually from the child, SUB-5).
-    fn fail(&self, keys: Vec<MathKey>, budget: u64) {
-        for key in &keys {
-            let typeset = Typeset::Failed("The formula could not be typeset.".into());
-            self.adopt(key, Arc::new(typeset), budget);
-        }
-        self.settle(&keys);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    fn is_empty(&self) -> bool {
-        self.inner.lock_or_recover().queue.is_empty()
-    }
-}
-
-impl WantsInner {
     fn adopt(&mut self, key: &MathKey, typeset: Arc<Typeset>, budget: u64) -> Arc<Typeset> {
-        if let Some(held) = self.held.get(key) {
-            return held.clone();
+        if let Some(held) = self.held(key) {
+            return held;
         }
         let weight = typeset.weight();
         let kept = if self.bytes.saturating_add(weight) > budget {
@@ -409,48 +329,50 @@ impl WantsInner {
             self.bytes += weight;
             typeset
         };
-        self.held.insert(key.clone(), kept.clone());
+        self.formulas.insert(key.clone(), Some(kept.clone()));
         kept
     }
-}
 
-/// A preview's math: what it asks for and the job typesetting it.
-#[derive(Default)]
-pub struct Typesetter {
-    generation: u64,
-    wants: Arc<Wants>,
-    task: Option<Task<()>>,
-    /// The document's formulas were asked for at these parameters.
-    requested: Option<Params>,
-    /// The document shown and its body text's parameters.
-    #[cfg(any(test, feature = "test-support"))]
-    document: Option<(Arc<Prepared>, Params)>,
-}
+    /// The next request: queued formulas of one group, up to [`MAX_FORMULAS`];
+    /// those the cache holds are taken from it.
+    fn take_batch(&mut self, cache: &MathCache) -> Vec<MathKey> {
+        let mut batch: Vec<MathKey> = Vec::new();
+        for key in std::mem::take(&mut self.queue) {
+            if let Some(typeset) = cache.get(&key) {
+                self.adopt(&key, typeset, cache.document_budget);
+            } else if batch
+                .first()
+                .is_none_or(|first| first.group() == key.group() && batch.len() < MAX_FORMULAS)
+            {
+                batch.push(key);
+            } else {
+                self.queue.push(key);
+            }
+        }
+        batch
+    }
 
-impl Typesetter {
-    /// The preview shows content `generation`: a new one drops the job
-    /// (killing its child), what the last one asked for and what it held.
-    pub fn sync(&mut self, generation: u64, cache: &MathCache) {
-        if self.generation != generation {
-            cache.retire(self.wants.release());
-            *self = Self {
-                generation,
-                ..Self::default()
-            };
+    /// A helper child ended without an answer (crash or deadline): fail the
+    /// batch's formulas so they show their source (per-formula KaTeX errors
+    /// already come back individually from the child, SUB-5).
+    fn fail(&mut self, keys: &[MathKey], budget: u64) {
+        for key in keys {
+            let typeset = Typeset::Failed("The formula could not be typeset.".into());
+            self.adopt(key, Arc::new(typeset), budget);
         }
     }
 
     /// Whether no job runs or waits.
     #[cfg(any(test, feature = "test-support"))]
     pub fn is_idle(&self) -> bool {
-        self.task.is_none() && self.wants.is_empty()
+        self.task.is_none() && self.queue.is_empty()
     }
 
     /// The preview is gone: what it held leaves the atlas, after the
     /// update that released it (a window drawing then is not in the
     /// window list), as the video player's frames do (PV-a-R2).
     pub fn release(&mut self, cache: &MathCache, cx: &mut App) {
-        cache.retire(self.wants.release());
+        *self = Self::default();
         let images = cache.take_retired();
         if images.is_empty() {
             return;
@@ -491,64 +413,81 @@ pub enum State {
 }
 
 impl PreviewView {
-    /// Adds the math plugins to the shown document's `view`, and asks for
-    /// its formulas at the body text's size and colour.
-    pub(super) fn with_math(
+    /// Shows `document`'s math (`None`: none) at its body text's size and
+    /// colour: a new one asks for all its formulas. What the last one let go
+    /// of leaves the atlas now, whatever is shown next (PV-a-R2).
+    pub(super) fn show_math(
         &mut self,
+        document: Option<(&Arc<Prepared>, Params)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let same = match (&self.math.shown, document) {
+            (Some((shown, at)), Some((new, body))) => Arc::ptr_eq(shown, new) && *at == body,
+            (shown, new) => shown.is_none() && new.is_none(),
+        };
+        if !same {
+            self.math = Typesetter {
+                shown: document.map(|(document, body)| (document.clone(), body)),
+                ..Default::default()
+            };
+            if let Some((document, body)) = document {
+                for found in &document.formulas {
+                    self.formula(&MathKey::new(found, body), cx);
+                }
+            }
+        }
+        let cache = AppState::get(cx).math.clone();
+        cache.drop_retired(window, cx);
+    }
+
+    /// Adds the plugins drawing `document`'s math to its `view`.
+    pub(super) fn with_math(
         view: gpui_kit::component::text::TextView,
         document: &Arc<Prepared>,
         body: Params,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::component::text::TextView {
-        let cache = AppState::get(cx).math.clone();
-        self.math.sync(self.generation, &cache);
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.math.document = Some((document.clone(), body));
-        }
-        if self.math.requested != Some(body) {
-            // Another size, scale or colour: what was held is not shown.
-            if self.math.requested.is_some() {
-                cache.retire(self.math.wants.release());
-            }
-            self.math.requested = Some(body);
-            for found in &document.formulas {
-                let key = MathKey::new(found, body);
-                match cache.get(&key) {
-                    Some(typeset) => {
-                        self.math.wants.adopt(&key, typeset, cache.document_budget);
-                    }
-                    None => {
-                        self.math.wants.want(&key);
-                    }
-                }
-            }
-            self.typeset_math(cx);
-        }
-        cache.drop_retired(window, cx);
         let plugin = |block| MathPlugin {
             block,
             document: document.clone(),
-            cache: cache.clone(),
-            wants: self.math.wants.clone(),
             owner: cx.weak_entity(),
             body,
         };
         view.plugin(plugin(false)).plugin(plugin(true))
     }
 
-    /// Sends what the plugins asked for to the helper, one job at a time.
+    /// `key`'s picture or error, or `None` while it is asked for. What the
+    /// document was given, else the cache's (kept in the document's working
+    /// set from now on), else asked for once.
+    fn formula(&mut self, key: &MathKey, cx: &mut Context<Self>) -> Option<Arc<Typeset>> {
+        if let Some(asked) = self.math.formulas.get(key) {
+            return asked.clone();
+        }
+        let cache = &AppState::get(cx).math;
+        if let Some(typeset) = cache.get(key) {
+            return Some(self.math.adopt(key, typeset, cache.document_budget));
+        }
+        if self.math.want(key) {
+            let owner = cx.weak_entity();
+            cx.defer(move |cx| {
+                owner.update(cx, |view, cx| view.typeset_math(cx)).ok();
+            });
+        }
+        None
+    }
+
+    /// Sends what was asked for to the helper, one job at a time.
     fn typeset_math(&mut self, cx: &mut Context<Self>) {
         if self.math.task.is_some() {
             return;
         }
-        let Some(path) = self.subject().map(|s| s.path.clone()) else {
+        let Some(document) = self.math.shown.as_ref().map(|(d, _)| d.clone()) else {
             return;
         };
         let state = AppState::get(cx);
         let cache = state.math.clone();
-        let keys = self.math.wants.take_batch(&cache);
+        let keys = self.math.take_batch(&cache);
         let Some(first) = keys.first() else {
             // Formulas taken from the cache show at the next frame.
             cx.notify();
@@ -565,36 +504,33 @@ impl PreviewView {
                 })
                 .collect(),
         };
-        let job = state
-            .svg
-            .run_reporting(Some(path.clone()), MathJob(Arc::new(request)));
-        let wants = self.math.wants.clone();
-        let generation = self.generation;
+        let path = self.subject().map(|s| s.path.clone());
+        let job = state.svg.run_reporting(path, MathJob(Arc::new(request)));
         self.math.task = Some(cx.spawn(async move |this, cx| {
             let answer = job.await;
             this.update(cx, |this, cx| {
-                if this.generation != generation {
-                    return;
-                }
                 this.math.task = None;
                 // The selection left the file: what it typeset is dropped,
                 // so a file passed over is never typeset (#1418).
-                if !this.subject().is_some_and(|s| s.path == path) {
-                    wants.settle(&keys);
+                let left = match this.content() {
+                    PreviewContent::Markdown { math: Some(m), .. } => !Arc::ptr_eq(m, &document),
+                    _ => true,
+                };
+                if left {
                     return;
                 }
                 match answer {
                     Ok(answers) => {
                         for (key, answer) in keys.iter().zip(answers) {
-                            let typeset = Arc::new(Typeset::from_answer(key, answer));
+                            let typeset =
+                                Arc::new(Typeset::from_answer(key, answer, &cache.retired));
                             if typeset.cacheable() {
                                 cache.store(key.clone(), typeset.clone());
                             }
-                            wants.adopt(key, typeset, cache.document_budget);
+                            this.math.adopt(key, typeset, cache.document_budget);
                         }
-                        wants.settle(&keys);
                     }
-                    Err(_) => wants.fail(keys, cache.document_budget),
+                    Err(_) => this.math.fail(&keys, cache.document_budget),
                 }
                 this.typeset_math(cx);
                 cx.notify();
@@ -612,7 +548,7 @@ impl PreviewView {
     /// The shown document's formulas at its body text's size and colour.
     #[cfg(any(test, feature = "test-support"))]
     pub fn math(&self, _: &App) -> Vec<Shown> {
-        let Some((document, body)) = self.math.document.as_ref() else {
+        let Some((document, body)) = self.math.shown.as_ref() else {
             return Vec::new();
         };
         document
@@ -620,16 +556,17 @@ impl PreviewView {
             .iter()
             .map(|found| {
                 let key = MathKey::new(found, *body);
-                let state = match self.math.wants.held(&key).as_deref() {
+                let state = match self.math.held(&key).as_deref() {
                     Some(Typeset::Drawn {
-                        image,
+                        picture,
                         width,
                         height,
                         ..
                     }) => State::Drawn {
                         width: *width,
                         height: *height,
-                        ink: image
+                        ink: picture
+                            .image
                             .as_bytes(0)
                             .is_some_and(|b| b.as_chunks::<4>().0.iter().any(|p| p[3] > 0)),
                     },
@@ -653,31 +590,18 @@ impl PreviewView {
 struct MathPlugin {
     block: bool,
     document: Arc<Prepared>,
-    cache: Arc<MathCache>,
-    wants: Arc<Wants>,
     owner: WeakEntity<PreviewView>,
     /// The body text's size and colour, for blocks.
     body: Params,
 }
 
 impl MathPlugin {
-    /// The formula's picture or error, or `None` while it is asked for.
-    /// What the document was given, else the cache's (kept in the
-    /// document's working set from now on), else asked for once.
+    /// [`PreviewView::formula`].
     fn lookup(&self, key: &MathKey, cx: &mut App) -> Option<Arc<Typeset>> {
-        if let Some(typeset) = self.wants.held(key) {
-            return Some(typeset);
-        }
-        if let Some(typeset) = self.cache.get(key) {
-            return Some(self.wants.adopt(key, typeset, self.cache.document_budget));
-        }
-        if self.wants.want(key) {
-            let owner = self.owner.clone();
-            cx.defer(move |cx| {
-                owner.update(cx, |view, cx| view.typeset_math(cx)).ok();
-            });
-        }
-        None
+        self.owner
+            .update(cx, |view, cx| view.formula(key, cx))
+            .ok()
+            .flatten()
     }
 
     fn found(&self, node: &MarkdownNode) -> Option<(usize, &Found)> {
@@ -686,8 +610,8 @@ impl MathPlugin {
     }
 }
 
-fn picture(image: &Arc<RenderImage>, width: f32, height: f32) -> Img {
-    img(ImageSource::Render(image.clone()))
+fn draw(picture: &Picture, width: f32, height: f32) -> Img {
+    img(ImageSource::Render(picture.image.clone()))
         .flex_none()
         .w(px(width))
         .h(px(height))
@@ -722,14 +646,8 @@ impl MarkdownPlugin for MathPlugin {
 
     fn parse(&self, node: &mdast::Node, _: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
         let index = match (node, self.block) {
-            (mdast::Node::InlineMath(math), false) => match placeholder(&math.value, true)? {
-                Placeholder::Inline(index) => index,
-                Placeholder::Block(_) => return None,
-            },
-            (mdast::Node::Math(math), true) => match placeholder(&math.value, false)? {
-                Placeholder::Block(index) => index,
-                Placeholder::Inline(_) => return None,
-            },
+            (mdast::Node::InlineMath(math), false) => placeholder(&math.value)?,
+            (mdast::Node::Math(math), true) => placeholder(&math.value)?,
             _ => return None,
         };
         let found = self.document.formulas.get(index)?;
@@ -755,7 +673,7 @@ impl MarkdownPlugin for MathPlugin {
         let key = MathKey::new(found, params);
         let content = match self.lookup(&key, cx).as_deref() {
             Some(Typeset::Drawn {
-                image,
+                picture,
                 width,
                 height,
                 ..
@@ -766,7 +684,7 @@ impl MarkdownPlugin for MathPlugin {
                 // Centred while it fits; wider, it starts at the left edge
                 // and scrolls (auto margins never go negative).
                 .mx_auto()
-                .child(picture(image, *width, *height))
+                .child(draw(picture, *width, *height))
                 .into_any_element(),
             Some(Typeset::Failed(_)) => source_in_red(&found.tex).into_any_element(),
             Some(Typeset::TooLarge) => too_large(&found.tex).into_any_element(),
@@ -803,7 +721,7 @@ impl MarkdownPlugin for MathPlugin {
         let key = MathKey::new(found, params);
         match self.lookup(&key, cx).as_deref()? {
             Typeset::Drawn {
-                image,
+                picture,
                 width,
                 height,
                 baseline,
@@ -812,7 +730,7 @@ impl MarkdownPlugin for MathPlugin {
                     div()
                         .id(("md-math-inline", index))
                         .test_support()
-                        .child(picture(image, *width, *height)),
+                        .child(draw(picture, *width, *height)),
                 )
                 .with_baseline(px(*baseline)),
             ),
@@ -825,8 +743,8 @@ impl MarkdownPlugin for MathPlugin {
 #[cfg(test)]
 mod tests {
     // Not a glob: GPUI's prelude brings its own `test` attribute.
-    use super::{Arc, Found, MathCache, MathKey, Params, Typeset, Wants, MAX_FORMULAS};
-    use crate::model::math_raster::PAST_BUDGET;
+    use super::{Arc, Found, MathCache, MathKey, Params, Typeset, Typesetter, MAX_FORMULAS};
+    use crate::model::math_raster::{self, PAST_BUDGET};
 
     /// `57613bf34` (#110): a thread that panics while it holds the shared
     /// formula cache poisons its lock. The cache stays valid, so the next
@@ -837,11 +755,11 @@ mod tests {
         let cache = Arc::new(MathCache::default());
         let worker = cache.clone();
         let died = std::thread::spawn(move || {
-            let _held = worker.inner.lock();
+            let _held = worker.formulas.lock();
             panic!("a typesetting job panicked holding the cache");
         })
         .join();
-        assert!(died.is_err() && cache.inner.is_poisoned());
+        assert!(died.is_err() && cache.formulas.is_poisoned());
         let probe = key("x", 16.);
         assert!(cache.get(&probe).is_none() && !cache.contains(&probe));
         assert!(!cache.holds("x") && cache.is_empty());
@@ -872,51 +790,48 @@ mod tests {
 
     #[test]
     fn a_batch_is_one_size_and_takes_what_is_cached() {
-        let wants = Wants::default();
+        let mut math = Typesetter::default();
         let cache = MathCache::default();
-        assert!(wants.want(&key("a", 13.0)), "the first want schedules");
-        assert!(!wants.want(&key("b", 13.0)), "one job is scheduled");
-        assert!(!wants.want(&key("a", 13.0)), "asked once");
-        wants.want(&key("c", 20.0));
+        assert!(math.want(&key("a", 13.0)), "the first want schedules");
+        assert!(!math.want(&key("b", 13.0)), "one job is scheduled");
+        assert!(!math.want(&key("a", 13.0)), "asked once");
+        math.want(&key("c", 20.0));
         cache.store(key("b", 13.0), failed());
-        let batch = wants.take_batch(&cache);
+        let batch = math.take_batch(&cache);
         assert_eq!(batch, vec![key("a", 13.0)]);
-        assert!(
-            wants.held(&key("b", 13.0)).is_some(),
-            "taken from the cache"
-        );
+        assert!(math.held(&key("b", 13.0)).is_some(), "taken from the cache");
         // The heading-sized formula waits for the next job.
-        assert_eq!(wants.take_batch(&cache), vec![key("c", 20.0)]);
-        wants.fail(vec![key("c", 20.0)], u64::MAX);
+        assert_eq!(math.take_batch(&cache), vec![key("c", 20.0)]);
+        math.fail(&[key("c", 20.0)], u64::MAX);
         assert!(matches!(
-            wants.held(&key("c", 20.0)).as_deref(),
+            math.held(&key("c", 20.0)).as_deref(),
             Some(Typeset::Failed(_))
         ));
-        assert!(!wants.want(&key("c", 20.0)), "a failure is not asked again");
-        assert!(!wants.want(&key("b", 13.0)), "nor what was given");
+        assert!(!math.want(&key("c", 20.0)), "a failure is not asked again");
+        assert!(!math.want(&key("b", 13.0)), "nor what was given");
     }
 
     #[test]
     fn a_batch_holds_at_most_the_requests_limit() {
-        let wants = Wants::default();
+        let mut math = Typesetter::default();
         let cache = MathCache::default();
         for i in 0..MAX_FORMULAS + 3 {
-            wants.want(&key(&i.to_string(), 13.0));
+            math.want(&key(&i.to_string(), 13.0));
         }
-        assert_eq!(wants.take_batch(&cache).len(), MAX_FORMULAS);
-        assert_eq!(wants.take_batch(&cache).len(), 3);
-        assert!(wants.is_empty());
+        assert_eq!(math.take_batch(&cache).len(), MAX_FORMULAS);
+        assert_eq!(math.take_batch(&cache).len(), 3);
+        assert!(math.is_idle());
     }
 
     #[test]
     fn a_failed_request_settles_the_batch_without_retrying() {
-        let wants = Wants::default();
+        let mut math = Typesetter::default();
         let keys: Vec<_> = (0..5).map(|i| key(&i.to_string(), 13.0)).collect();
-        wants.fail(keys.clone(), u64::MAX);
-        assert!(wants.is_empty());
+        math.fail(&keys, u64::MAX);
+        assert!(math.is_idle());
         for k in &keys {
             assert!(
-                matches!(wants.held(k).as_deref(), Some(Typeset::Failed(_))),
+                matches!(math.held(k).as_deref(), Some(Typeset::Failed(_))),
                 "every formula settled as failed"
             );
         }
@@ -927,24 +842,56 @@ mod tests {
     #[test]
     fn a_formula_past_the_helpers_budget_is_too_large_not_an_error() {
         let k = key("a", 13.0);
-        let past = Typeset::from_answer(&k, Err(PAST_BUDGET.into()));
+        let past = Typeset::from_answer(&k, Err(PAST_BUDGET.into()), &Default::default());
         assert!(matches!(past, Typeset::TooLarge));
         assert!(!past.cacheable());
-        let katex = Typeset::from_answer(&k, Err("KaTeX parse error: x".into()));
+        let katex =
+            Typeset::from_answer(&k, Err("KaTeX parse error: x".into()), &Default::default());
         assert!(matches!(katex, Typeset::Failed(_)));
         assert!(katex.cacheable());
     }
 
     #[test]
     fn the_working_set_keeps_what_fits_and_marks_the_rest_too_large() {
-        let wants = Wants::default();
-        let a = wants.adopt(&key("a", 13.0), failed(), 100);
+        let mut math = Typesetter::default();
+        let a = math.adopt(&key("a", 13.0), failed(), 100);
         assert!(matches!(&*a, Typeset::Failed(_)));
-        let b = wants.adopt(&key("b", 13.0), failed(), 100);
+        let b = math.adopt(&key("b", 13.0), failed(), 100);
         assert!(matches!(&*b, Typeset::TooLarge), "64 + 64 > 100");
-        let again = wants.adopt(&key("a", 13.0), Arc::new(Typeset::TooLarge), 100);
+        let again = math.adopt(&key("a", 13.0), Arc::new(Typeset::TooLarge), 100);
         assert!(Arc::ptr_eq(&again, &a), "a held key keeps what it has");
-        assert!(wants.release().is_empty(), "no pictures");
-        assert!(wants.held(&key("a", 13.0)).is_none());
+    }
+
+    /// A picture waits to leave the atlas once the cache and every preview
+    /// let it go, whichever is last, and only then.
+    #[test]
+    fn a_picture_retires_when_its_last_holder_lets_go() {
+        let cache = MathCache::new(1, 1 << 30);
+        let drawn = |tex: &str| {
+            let answer = math_raster::Drawn {
+                frame: image::Frame::new(image::RgbaImage::new(2, 2)),
+                baseline: 1.0,
+            };
+            Arc::new(Typeset::from_answer(
+                &key(tex, 13.0),
+                Ok(answer),
+                &cache.retired,
+            ))
+        };
+        let (mut one, mut two) = (Typesetter::default(), Typesetter::default());
+        let a = drawn("a");
+        one.adopt(&key("a", 13.0), a.clone(), u64::MAX);
+        two.adopt(&key("a", 13.0), a.clone(), u64::MAX);
+        cache.store(key("a", 13.0), a);
+        cache.store(key("b", 13.0), drawn("b"));
+        assert!(!cache.contains(&key("a", 13.0)), "evicted");
+        assert_eq!(cache.retired_count(), 0, "both previews show it");
+        one = Typesetter::default();
+        assert_eq!(cache.retired_count(), 0, "one still shows it");
+        two = Typesetter::default();
+        assert_eq!(cache.retired_count(), 1);
+        assert!(one.is_idle() && two.is_idle());
+        cache.store(key("c", 13.0), drawn("c"));
+        assert_eq!(cache.retired_count(), 2, "nothing showed `b`");
     }
 }

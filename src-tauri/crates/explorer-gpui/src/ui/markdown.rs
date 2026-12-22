@@ -78,83 +78,43 @@ pub struct Inline {
 }
 
 impl Inline {
-    fn of(nodes: &[mdast::Node]) -> Inline {
+    fn of(cell: &mdast::Node) -> Inline {
         let mut out = Inline::default();
-        for node in nodes {
-            out.push(node, InlineMarks::default());
-        }
+        out.push(cell, InlineMarks::default());
         out
     }
 
-    fn push(&mut self, node: &mdast::Node, marks: InlineMarks) {
-        let mut text = |s: &str, marks: InlineMarks| {
-            let start = self.text.len();
-            self.text.push_str(s);
-            if marks != InlineMarks::default() && !s.is_empty() {
-                self.runs.push((start..self.text.len(), marks));
-            }
-        };
+    fn push(&mut self, node: &mdast::Node, mut marks: InlineMarks) {
         match node {
-            mdast::Node::Text(t) => text(&t.value, marks),
-            mdast::Node::InlineCode(c) => text(
-                &c.value,
-                InlineMarks {
-                    code: true,
-                    ..marks
-                },
-            ),
-            mdast::Node::Break(_) => text(" ", marks),
+            mdast::Node::InlineCode(_) => marks.code = true,
+            mdast::Node::Strong(_) => marks.bold = true,
+            mdast::Node::Emphasis(_) => marks.italic = true,
+            mdast::Node::Delete(_) => marks.strike = true,
+            mdast::Node::Link(_) => marks.link = true,
+            _ => {}
+        }
+        if let Some(children) = node.children() {
+            for child in children {
+                self.push(child, marks);
+            }
+            return;
+        }
+        let text = match node {
+            mdast::Node::Break(_) => " ".to_string(),
             // Markdown never draws images (`domain/markdown.ts`): its
             // placeholder stands in.
             mdast::Node::Image(i) => {
                 let placeholder = image_placeholder(&i.url, &i.alt);
-                text(
-                    &placeholder.text,
-                    InlineMarks {
-                        image: true,
-                        link: marks.link || placeholder.link.is_some(),
-                        ..marks
-                    },
-                )
+                marks.image = true;
+                marks.link |= placeholder.link.is_some();
+                placeholder.text
             }
-            mdast::Node::Strong(n) => self.children(
-                &n.children,
-                InlineMarks {
-                    bold: true,
-                    ..marks
-                },
-            ),
-            mdast::Node::Emphasis(n) => self.children(
-                &n.children,
-                InlineMarks {
-                    italic: true,
-                    ..marks
-                },
-            ),
-            mdast::Node::Delete(n) => self.children(
-                &n.children,
-                InlineMarks {
-                    strike: true,
-                    ..marks
-                },
-            ),
-            mdast::Node::Link(n) => self.children(
-                &n.children,
-                InlineMarks {
-                    link: true,
-                    ..marks
-                },
-            ),
-            other => match other.children() {
-                Some(children) => self.children(children, marks),
-                None => text(&other.to_string(), marks),
-            },
-        }
-    }
-
-    fn children(&mut self, nodes: &[mdast::Node], marks: InlineMarks) {
-        for node in nodes {
-            self.push(node, marks);
+            _ => node.to_string(),
+        };
+        let start = self.text.len();
+        self.text.push_str(&text);
+        if marks != InlineMarks::default() && !text.is_empty() {
+            self.runs.push((start..self.text.len(), marks));
         }
     }
 
@@ -317,13 +277,10 @@ fn parse_block(node: &mdast::Node, source: &str) -> Option<MarkdownNode> {
                 .iter()
                 .map(|row| {
                     row.children()
-                        .map(|cells| {
-                            cells
-                                .iter()
-                                .map(|cell| Inline::of(cell.children().map_or(&[][..], |c| c)))
-                                .collect()
-                        })
-                        .unwrap_or_default()
+                        .into_iter()
+                        .flatten()
+                        .map(Inline::of)
+                        .collect()
                 })
                 .collect();
             Some(MarkdownNode::new(TABLE, TableBlock { rows, offset }).text(node.to_string()))

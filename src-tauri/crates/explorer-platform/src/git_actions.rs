@@ -441,7 +441,7 @@ pub async fn git_checkout_tracking(
 }
 
 /// Outcome of a local-branch sync (#432).
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct SyncLocalBranchesResult {
     /// Branches fast-forwarded to their upstream.
     pub fast_forwarded: Vec<String>,

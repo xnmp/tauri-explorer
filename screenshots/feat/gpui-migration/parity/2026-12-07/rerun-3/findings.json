@@ -1,0 +1,14 @@
+{
+ "main-list": "Focus ring fixed: neither app draws it after the palette's List View (a view switch leaves no row focused). Both scenes now start in Details and switch through the palette (the WebView ignores viewMode in a fresh profile), so the switch is the same in both. Remaining: List column count and truncation, chrome offsets.",
+ "main-tiles": "Focus ring fixed; the selected tile shows the accent 8% fill and the bottom accent underline in both. Remaining: label wrapping ('Photograph/y Archive' vs 'Photography/Archive...'), ~6px vertical offset.",
+ "images-tiles": "Ring fixed; underline visible. Remaining: label wrapping at the extension ('photo-01.pn/g' vs 'photo-/01.png').",
+ "narrow-tiles": "Ring fixed. Remaining as rerun-1 (overflow and label wrapping).",
+ "context-menu": "Both apps right-click notes.md (target found from each capture's selection bar, verified after the click). Open carries the 2px focus ring in both (type-ahead lit the row first). Rows are 34px in both; the menu clamps 12px above the window bottom. Remaining: the AI row is disabled in GPUI.",
+ "settings": "Captured in both (the WebView's search caret and backdrop text noise no longer read as unstable). The WebView opens at an AI section with language-model profiles; GPUI's AI section has the heading and a disabled switch.",
+ "tabs-3": "Ctrl+T restores the ring state (none after start-up) in both.",
+ "miller": "No ring at start-up in either app.",
+ "theme": "All 54 captures passed the theme check: flexoki-light (the user's settings.json since 09:47), dominant #f2efe4.",
+ "quick-open": "-0.005 against rerun-1, not a regression: both apps now list a fourth result, the window's start folder (parity-fixtures), which neither listed in rerun-1 or rerun-2 (the visit and the walk race the typing; same binaries' Quick Open code is unchanged in this batch). The extra row's text differs between the apps' renderers, which adds changed pixels. Placement, results and scores otherwise match.",
+ "scm": "-0.001: noise (the rerun-1 vs rerun-2 pair moved by 0.0001 with no SCM change).",
+ "git-graph": "-0.001: noise, as scm."
+}

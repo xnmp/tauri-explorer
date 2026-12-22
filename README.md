@@ -8,7 +8,7 @@
 
 ### → [Try it in your browser: tauri-explorer.vercel.app](https://tauri-explorer.vercel.app)
 
-The site runs a working copy of the app. Press `Ctrl+P`.
+The site runs the app's earlier web version, which looks and works much the same. Press `Ctrl+P`.
 
 ⭐ **If it's useful to you, please star the repo.** It's how other people find it.
 
@@ -46,12 +46,14 @@ Command Palette → **Report Issue**, or [open an issue](https://github.com/xnmp
 
 ## Develop
 
-Requires [Rust](https://rustup.rs/), [Bun](https://bun.sh/) and the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/).
+The app is native: Rust drawing through [GPUI](https://www.gpui.rs/). Requires [Rust](https://rustup.rs/) and the [build packages](INSTALL.md#building).
 
 ```bash
-bun install
-bun run start   # run the app in dev mode
-bun run test    # unit tests
+cd src-tauri/crates/explorer-gpui
+cargo run -- [FOLDER]   # run the app
+cargo test              # its tests
 ```
+
+The browser demo and the app up to v0.43 are the older Tauri and Svelte shell in `src/` and `src-tauri/src/`, which shares its backend crates with the app.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and the [changelog](CHANGELOG.md).

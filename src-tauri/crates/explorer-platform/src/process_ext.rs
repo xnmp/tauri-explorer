@@ -17,7 +17,7 @@ use crate::error::{AppError, ProcessRunError};
 pub mod pipe_capture;
 #[cfg(windows)]
 #[path = "process_ext/windows_job.rs"]
-mod windows_job;
+pub mod windows_job;
 
 /// Mark a `Command` so it does not pop a console window on Windows.
 pub trait NoConsole {

@@ -1,0 +1,74 @@
+[
+ {
+  "scene": "git-lab-committed-file-preview",
+  "ssim": 0.9296,
+  "changed_pct": 3.45,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9265,
+  "raw_changed_pct": 3.41,
+  "mean_delta": 7.38,
+  "regions": [
+   {
+    "x": 336,
+    "y": 945,
+    "w": 768,
+    "h": 16,
+    "changed_px": 3899
+   },
+   {
+    "x": 448,
+    "y": 113,
+    "w": 144,
+    "h": 48,
+    "changed_px": 1738
+   },
+   {
+    "x": 448,
+    "y": 49,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1695
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1485
+   },
+   {
+    "x": 1168,
+    "y": 977,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1230
+   },
+   {
+    "x": 784,
+    "y": 417,
+    "w": 192,
+    "h": 16,
+    "changed_px": 1170
+   },
+   {
+    "x": 784,
+    "y": 609,
+    "w": 192,
+    "h": 16,
+    "changed_px": 1113
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1102
+   }
+  ],
+  "title": "Git graph: a committed file's diff opens in the preview pane",
+  "theme": "teal-lagoon"
+ }
+]

@@ -5,8 +5,8 @@
 #
 # Run this script from an existing checkout to build that checkout, or download
 # it as above to clone a temporary checkout. An optional -Ref selects the tag or
-# branch when cloning. The script needs Git, Rust, Bun, and the Visual Studio C++
-# build tools; it reports an install command for each missing prerequisite.
+# branch when cloning. The script needs Git, Rust, CMake, NASM, Bun, and the
+# Visual Studio C++ build tools; it reports an install command for each missing prerequisite.
 
 [CmdletBinding()]
 param(
@@ -30,6 +30,12 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
 }
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     $missing += 'Rust — winget install --id Rustlang.Rustup -e'
+}
+if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+    $missing += 'CMake — winget install --id Kitware.CMake -e'
+}
+if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+    $missing += 'NASM — winget install --id NASM.NASM -e'
 }
 if (-not (Get-Command bun -ErrorAction SilentlyContinue)) {
     $missing += 'Bun — winget install --id Oven-sh.Bun -e'
@@ -86,16 +92,30 @@ try {
 
     Push-Location $repoDir
     try {
-        Write-Host 'Installing JavaScript dependencies...'
+        Write-Host 'Installing the bundler (tauri-cli)...'
         & bun install
         if ($LASTEXITCODE -ne 0) {
-            Fail 'could not install JavaScript dependencies'
+            Fail 'could not install the bundler'
         }
 
         Write-Host 'Building tauri-explorer (this can take several minutes)...'
-        & bunx tauri build
+        # As scripts/build-app.sh: the GPUI executable, staged under the name
+        # and folder the bundler looks for, which CARGO_TARGET_DIR would move.
+        $env:CARGO_TARGET_DIR = $null
+        Push-Location 'src-tauri\crates\explorer-gpui'
+        try {
+            & cargo build --release --locked --bin explorer-gpui
+        } finally {
+            Pop-Location
+        }
         if ($LASTEXITCODE -ne 0) {
             Fail 'build failed'
+        }
+        New-Item -ItemType Directory -Force -Path 'src-tauri\target\release' | Out-Null
+        Copy-Item -Force 'src-tauri\crates\explorer-gpui\target\release\explorer-gpui.exe' 'src-tauri\target\release\tauri-explorer.exe'
+        & bunx tauri bundle --bundles msi
+        if ($LASTEXITCODE -ne 0) {
+            Fail 'packaging failed'
         }
     } finally {
         Pop-Location

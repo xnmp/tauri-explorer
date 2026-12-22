@@ -1,9 +1,10 @@
 [workspace]
 members = [".", "crates/explorer-core", "crates/explorer-platform"]
+exclude = ["crates/explorer-gpui"]
 
 [package]
 name = "tauri-explorer"
-version = "0.44.0"
+version = "0.50.0"
 description = "A keyboard-first file manager: fuzzy quick-open, ripgrep content search, a command palette for every action"
 authors = ["xnmp"]
 license = "MIT"

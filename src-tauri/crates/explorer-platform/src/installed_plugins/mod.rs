@@ -26,6 +26,7 @@ mod startup_native_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod test_host;
 mod text_service;
+pub mod ui_protocol;
 use crate::{config_paths as config, error::AppError};
 use serde_json::Value;
 use std::{

@@ -4,8 +4,8 @@
 #
 # No prebuilt release exists for every Mac (releases only ship an
 # aarch64/Apple Silicon DMG, and it isn't notarized), so this installs by
-# building locally: it verifies prerequisites (git, cargo/rustup, bun, Xcode
-# Command Line Tools), clones the repo (or uses the checkout it's already
+# building locally: it verifies prerequisites (git, cargo/rustup, cmake, nasm, bun,
+# Xcode Command Line Tools), clones the repo (or uses the checkout it's already
 # running from), runs the project's real build via the Tauri CLI, then
 # installs the resulting tauri-explorer.app into /Applications and clears
 # the quarantine flag the un-notarized app would otherwise be blocked by
@@ -49,6 +49,8 @@ echo "Building tauri-explorer for macOS ($ARCH)..."
 missing=()
 command -v git >/dev/null 2>&1 || missing+=("git")
 command -v cargo >/dev/null 2>&1 || missing+=("cargo/rustup — https://rustup.rs/")
+command -v cmake >/dev/null 2>&1 || missing+=("cmake — brew install cmake")
+command -v nasm >/dev/null 2>&1 || missing+=("nasm — brew install nasm")
 command -v bun >/dev/null 2>&1 || missing+=("bun — https://bun.sh/")
 xcode-select -p >/dev/null 2>&1 || missing+=("Xcode Command Line Tools — run: xcode-select --install")
 
@@ -100,11 +102,12 @@ fi
 # ----- Build -----
 cd "$REPO_DIR"
 
-echo "Installing JS dependencies..."
+echo "Installing the bundler (tauri-cli)..."
 bun install
 
-echo "Building (bunx tauri build — compiles Rust in release mode, this takes a while)..."
-bunx tauri build
+echo "Building (compiles Rust in release mode, this takes a while)..."
+scripts/build-app.sh
+env -u CARGO_TARGET_DIR bunx tauri bundle
 
 APP_BUNDLE_DIR="$REPO_DIR/src-tauri/target/release/bundle/macos"
 SRC_APP="$(find "$APP_BUNDLE_DIR" -maxdepth 1 -name '*.app' -print -quit 2>/dev/null || true)"

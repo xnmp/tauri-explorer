@@ -2,7 +2,7 @@
 # Build the macOS release bundles, signed with Developer ID and notarized
 # (#1671, runbook: docs/macos-signing.md).
 #
-# Usage: scripts/macos-release-build.sh <rust-target-triple> [extra cargo-tauri-build args]
+# Usage: scripts/macos-release-build.sh <rust-target-triple> [extra cargo-tauri-bundle args]
 #
 # Credentials (all or none; repository secrets in CI):
 #   APPLE_CERTIFICATE           base64 Developer ID Application .p12
@@ -18,10 +18,16 @@
 # skips notarization, so these checks are the gate, not the build's exit code.
 set -euo pipefail
 
-target=${1:?usage: $0 <rust-target-triple> [extra cargo-tauri-build args]}
+target=${1:?usage: $0 <rust-target-triple> [extra cargo-tauri-bundle args]}
 shift
 extra_args=("$@")
 bundle_dir="src-tauri/target/$target/release/bundle"
+
+# The GPUI executable, staged for `cargo tauri bundle`.
+bundle() {
+  scripts/build-app.sh "$target"
+  cargo tauri bundle --target "$target" ${extra_args[@]+"${extra_args[@]}"}
+}
 
 credential_vars=(
   APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY
@@ -38,7 +44,7 @@ if (( ${#missing[@]} == ${#credential_vars[@]} )); then
     exit 1
   fi
   echo "::warning::No Apple signing credentials configured; the macOS DMG is unsigned and Gatekeeper will block it (docs/macos-signing.md)"
-  cargo tauri build --target "$target" ${extra_args[@]+"${extra_args[@]}"}
+  bundle
   exit 0
 fi
 if (( ${#missing[@]} > 0 )); then
@@ -62,7 +68,7 @@ export APPLE_API_KEY_PATH="$key_dir/AuthKey_${APPLE_API_KEY}.p8"
 # Tauri imports APPLE_CERTIFICATE into a temporary keychain, signs the .app
 # (hardened runtime, src-tauri/Entitlements.plist), notarizes and staples it,
 # then signs the DMG. It does not notarize the DMG; that happens below.
-cargo tauri build --target "$target" ${extra_args[@]+"${extra_args[@]}"}
+bundle
 
 # Must run under macOS's stock bash 3.2: no mapfile, no empty "${a[@]}".
 only_match() {

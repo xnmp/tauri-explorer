@@ -1189,7 +1189,7 @@ mod tests {
 }
 
 /// Explicit GitHub mutation request; strings are passed as argv, never a shell.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(
     tag = "action",
     rename_all = "camelCase",
@@ -1214,12 +1214,47 @@ pub enum PrAction {
     },
 }
 
-#[derive(Debug, Deserialize)]
+impl PrAction {
+    pub fn repo_slug(&self) -> &str {
+        match self {
+            PrAction::Create { repo_slug, .. }
+            | PrAction::Merge { repo_slug, .. }
+            | PrAction::Approve { repo_slug, .. } => repo_slug,
+        }
+    }
+
+    pub fn pr_number(&self) -> Option<u64> {
+        match self {
+            PrAction::Create { .. } => None,
+            PrAction::Merge { pr_number, .. } | PrAction::Approve { pr_number, .. } => {
+                Some(*pr_number)
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PrMergeMethod {
     Merge,
     Squash,
     Rebase,
+}
+
+impl PrMergeMethod {
+    pub const ALL: [PrMergeMethod; 3] = [
+        PrMergeMethod::Squash,
+        PrMergeMethod::Merge,
+        PrMergeMethod::Rebase,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PrMergeMethod::Squash => "Squash",
+            PrMergeMethod::Merge => "Merge commit",
+            PrMergeMethod::Rebase => "Rebase",
+        }
+    }
 }
 
 #[cfg(all(test, unix))]

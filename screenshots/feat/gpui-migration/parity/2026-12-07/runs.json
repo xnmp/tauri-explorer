@@ -1,0 +1,803 @@
+{
+ "scenes": [
+  {
+   "name": "main-details",
+   "title": "Main window, Details view",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": ".",
+   "notes": "Sidebar, address bar, tab strip (as the user's settings show it), status bar, the fixture root."
+  },
+  {
+   "name": "narrow-details",
+   "title": "Narrow window (900x700), Details view",
+   "size": [
+    900,
+    700
+   ],
+   "path": ".",
+   "notes": "Overflow and clipping at a small window."
+  },
+  {
+   "name": "main-list",
+   "title": "Main window, List view",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": ".",
+   "notes": "Sidebar, address bar, tab strip (as the user's settings show it), status bar, the fixture root."
+  },
+  {
+   "name": "narrow-list",
+   "title": "Narrow window (900x700), List view",
+   "size": [
+    900,
+    700
+   ],
+   "path": ".",
+   "notes": "Overflow and clipping at a small window."
+  },
+  {
+   "name": "main-tiles",
+   "title": "Main window, Tiles view",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": ".",
+   "notes": "Sidebar, address bar, tab strip (as the user's settings show it), status bar, the fixture root."
+  },
+  {
+   "name": "narrow-tiles",
+   "title": "Narrow window (900x700), Tiles view",
+   "size": [
+    900,
+    700
+   ],
+   "path": ".",
+   "notes": "Overflow and clipping at a small window."
+  },
+  {
+   "name": "images-tiles",
+   "title": "Tiles over an images folder",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": "Photography Archive 2026",
+   "notes": "Real thumbnails of varied aspect ratios; the grid must fit inside its pane."
+  },
+  {
+   "name": "images-tiles-narrow",
+   "title": "Tiles over an images folder, narrow",
+   "size": [
+    900,
+    700
+   ],
+   "path": "Photography Archive 2026"
+  },
+  {
+   "name": "images-list",
+   "title": "List over an images folder",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": "Photography Archive 2026"
+  },
+  {
+   "name": "miller",
+   "title": "Miller columns (2 layers)",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": "explorer-demo-repo/src",
+   "notes": "Ancestor columns left of the list, the path's entries highlighted."
+  },
+  {
+   "name": "peek-details",
+   "title": "Folder Peek, Details view",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": ".",
+   "notes": "explorer-demo-repo peeked open in place."
+  },
+  {
+   "name": "peek-list",
+   "title": "Folder Peek, List view",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": ".",
+   "notes": "explorer-demo-repo peeked open in place."
+  },
+  {
+   "name": "peek-tiles",
+   "title": "Folder Peek, Tiles view",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": ".",
+   "notes": "explorer-demo-repo peeked open in place."
+  },
+  {
+   "name": "tabs-3",
+   "title": "Tab strip with three tabs",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": ".",
+   "notes": "Three tabs, the last active, and the New-tab button."
+  },
+  {
+   "name": "preview-image",
+   "title": "Preview pane: image",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": "."
+  },
+  {
+   "name": "preview-markdown",
+   "title": "Preview pane: Markdown",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": "."
+  },
+  {
+   "name": "preview-code",
+   "title": "Preview pane: code",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": "."
+  },
+  {
+   "name": "preview-csv",
+   "title": "Preview pane: CSV",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": "."
+  },
+  {
+   "name": "image-fullscreen",
+   "title": "Image preview, fullscreen",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": ".",
+   "notes": "Clicking the preview image opens it fullscreen."
+  },
+  {
+   "name": "context-menu",
+   "title": "File context menu",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": ".",
+   "notes": "Right-click on notes.md in Details."
+  },
+  {
+   "name": "palette",
+   "title": "Command palette",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": "."
+  },
+  {
+   "name": "quick-open",
+   "title": "Quick Open",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": "."
+  },
+  {
+   "name": "settings",
+   "title": "Settings dialog",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": "."
+  },
+  {
+   "name": "cheatsheet",
+   "title": "Shortcut cheatsheet",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": "."
+  },
+  {
+   "name": "scm",
+   "title": "Source Control panel",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": "explorer-demo-repo"
+  },
+  {
+   "name": "git-graph",
+   "title": "Git graph",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": "explorer-demo-repo"
+  },
+  {
+   "name": "terminal",
+   "title": "Terminal panel",
+   "size": [
+    1600,
+    1000
+   ],
+   "path": "."
+  }
+ ],
+ "results": [
+  {
+   "scene": "main-details",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "main-details--webview.png",
+   "seconds": 9.7
+  },
+  {
+   "scene": "main-details",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "main-details--gpui.png",
+   "seconds": 9.7
+  },
+  {
+   "scene": "narrow-details",
+   "app": "webview",
+   "size": [
+    900,
+    700
+   ],
+   "capture": "narrow-details--webview.png",
+   "seconds": 9.5
+  },
+  {
+   "scene": "narrow-details",
+   "app": "gpui",
+   "size": [
+    900,
+    700
+   ],
+   "capture": "narrow-details--gpui.png",
+   "seconds": 9.5
+  },
+  {
+   "scene": "main-list",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "main-list--webview.png",
+   "seconds": 9.6
+  },
+  {
+   "scene": "main-list",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "main-list--gpui.png",
+   "seconds": 9.6
+  },
+  {
+   "scene": "narrow-list",
+   "app": "webview",
+   "size": [
+    900,
+    700
+   ],
+   "capture": "narrow-list--webview.png",
+   "seconds": 9.5
+  },
+  {
+   "scene": "narrow-list",
+   "app": "gpui",
+   "size": [
+    900,
+    700
+   ],
+   "capture": "narrow-list--gpui.png",
+   "seconds": 9.5
+  },
+  {
+   "scene": "main-tiles",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "main-tiles--webview.png",
+   "seconds": 9.6
+  },
+  {
+   "scene": "main-tiles",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "main-tiles--gpui.png",
+   "seconds": 9.6
+  },
+  {
+   "scene": "narrow-tiles",
+   "app": "webview",
+   "size": [
+    900,
+    700
+   ],
+   "capture": "narrow-tiles--webview.png",
+   "seconds": 9.4
+  },
+  {
+   "scene": "narrow-tiles",
+   "app": "gpui",
+   "size": [
+    900,
+    700
+   ],
+   "capture": "narrow-tiles--gpui.png",
+   "seconds": 9.7
+  },
+  {
+   "scene": "images-tiles",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "images-tiles--webview.png",
+   "seconds": 12.1
+  },
+  {
+   "scene": "images-tiles",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "images-tiles--gpui.png",
+   "seconds": 12.0
+  },
+  {
+   "scene": "images-tiles-narrow",
+   "app": "webview",
+   "size": [
+    900,
+    700
+   ],
+   "capture": "images-tiles-narrow--webview.png",
+   "seconds": 12.7
+  },
+  {
+   "scene": "images-tiles-narrow",
+   "app": "gpui",
+   "size": [
+    900,
+    700
+   ],
+   "capture": "images-tiles-narrow--gpui.png",
+   "seconds": 11.8
+  },
+  {
+   "scene": "images-list",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "images-list--webview.png",
+   "seconds": 9.8
+  },
+  {
+   "scene": "images-list",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "images-list--gpui.png",
+   "seconds": 9.7
+  },
+  {
+   "scene": "miller",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "miller--webview.png",
+   "seconds": 5.7
+  },
+  {
+   "scene": "miller",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "miller--gpui.png",
+   "seconds": 5.7
+  },
+  {
+   "scene": "peek-details",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "peek-details--webview.png",
+   "seconds": 16.7
+  },
+  {
+   "scene": "peek-details",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "peek-details--gpui.png",
+   "seconds": 16.1
+  },
+  {
+   "scene": "peek-list",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "peek-list--webview.png",
+   "seconds": 18.5
+  },
+  {
+   "scene": "peek-list",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "peek-list--gpui.png",
+   "seconds": 16.1
+  },
+  {
+   "scene": "peek-tiles",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "peek-tiles--webview.png",
+   "seconds": 16.9
+  },
+  {
+   "scene": "peek-tiles",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "peek-tiles--gpui.png",
+   "seconds": 16.5
+  },
+  {
+   "scene": "tabs-3",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "tabs-3--webview.png",
+   "seconds": 12.7
+  },
+  {
+   "scene": "tabs-3",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "tabs-3--gpui.png",
+   "seconds": 8.6
+  },
+  {
+   "scene": "preview-image",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "preview-image--webview.png",
+   "seconds": 8.1
+  },
+  {
+   "scene": "preview-image",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "preview-image--gpui.png",
+   "seconds": 8.3
+  },
+  {
+   "scene": "preview-markdown",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "preview-markdown--webview.png",
+   "seconds": 8.5
+  },
+  {
+   "scene": "preview-markdown",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "preview-markdown--gpui.png",
+   "seconds": 8.3
+  },
+  {
+   "scene": "preview-code",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "preview-code--webview.png",
+   "seconds": 8.4
+  },
+  {
+   "scene": "preview-code",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "preview-code--gpui.png",
+   "seconds": 8.6
+  },
+  {
+   "scene": "preview-csv",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "preview-csv--webview.png",
+   "seconds": 8.2
+  },
+  {
+   "scene": "preview-csv",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "preview-csv--gpui.png",
+   "seconds": 8.3
+  },
+  {
+   "scene": "image-fullscreen",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "image-fullscreen--webview.png",
+   "seconds": 11.8
+  },
+  {
+   "scene": "image-fullscreen",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "image-fullscreen--gpui.png",
+   "seconds": 11.6
+  },
+  {
+   "scene": "context-menu",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "context-menu--webview.png",
+   "seconds": 8.5
+  },
+  {
+   "scene": "context-menu",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "context-menu--gpui.png",
+   "seconds": 8.5
+  },
+  {
+   "scene": "palette",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "palette--webview.png",
+   "seconds": 11.2
+  },
+  {
+   "scene": "palette",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "palette--gpui.png",
+   "seconds": 7.9
+  },
+  {
+   "scene": "quick-open",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "quick-open--webview.png",
+   "seconds": 13.4
+  },
+  {
+   "scene": "quick-open",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "quick-open--gpui.png",
+   "seconds": 9.9
+  },
+  {
+   "scene": "settings",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "settings--webview.png",
+   "seconds": 18.4
+  },
+  {
+   "scene": "settings",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "settings--gpui.png",
+   "seconds": 8.3
+  },
+  {
+   "scene": "cheatsheet",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "cheatsheet--webview.png",
+   "seconds": 7.1
+  },
+  {
+   "scene": "cheatsheet",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "cheatsheet--gpui.png",
+   "seconds": 7.1
+  },
+  {
+   "scene": "scm",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "scm--webview.png",
+   "seconds": 12.0
+  },
+  {
+   "scene": "scm",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "scm--gpui.png",
+   "seconds": 12.0
+  },
+  {
+   "scene": "git-graph",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "git-graph--webview.png",
+   "seconds": 12.5
+  },
+  {
+   "scene": "git-graph",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "git-graph--gpui.png",
+   "seconds": 12.4
+  },
+  {
+   "scene": "terminal",
+   "app": "webview",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "terminal--webview.png",
+   "seconds": 13.6
+  },
+  {
+   "scene": "terminal",
+   "app": "gpui",
+   "size": [
+    1600,
+    1000
+   ],
+   "capture": "terminal--gpui.png",
+   "seconds": 12.3
+  }
+ ]
+}

@@ -1,0 +1,726 @@
+light dark=false
+  shadow-dialog [Some(ShadowLayer { x: 0, y: 32, blur: 64, spread: 0, color: Rgba(0, 0, 0, 46), inset: false }), Some(ShadowLayer { x: 0, y: 4, blur: 24, spread: 0, color: Rgba(0, 0, 0, 26), inset: false })]
+  icons IconColors { file_tint: None, categories: [None, None, None, None, None, None], link_arrow: None, suggestion: Material }
+  accent #0066ccff
+  accent-light #60cdffff
+  text-primary #1d1d1fff
+  text-secondary #5d5d5dff
+  text-tertiary #6b6b6fff
+  text-on-accent #ffffffff
+  background-solid #f5f5f7ff
+  background-card #ffffffb8
+  background-card-secondary #f9f9fb8c
+  background-acrylic #ffffffb8
+  subtle-fill-secondary #00000009
+    premium: subtle-fill-secondary #0066cc12
+  subtle-fill-tertiary #00000006
+    premium: subtle-fill-tertiary #0066cc0a
+  divider #0000000f
+    premium: divider #0066cc0d
+  control-stroke #0000000d
+    premium: control-stroke #0066cc1a
+  control-stroke-secondary #00000024
+    premium: control-stroke-secondary #0066cc14
+  control-fill #ffffffb3
+  control-fill-secondary #f9f9f980
+  surface-stroke #0000000d
+    premium: surface-stroke #0066cc1a
+  surface-stroke-flyout #00000008
+    premium: surface-stroke-flyout #0066cc1f
+  control-fill-tertiary #f9f9f94d
+  accent-dark #004a94ff
+  system-critical #c42b1cff
+  system-success #0f7b0fff
+  system-caution #9d5d00ff
+  icon-folder #e8a800ff
+  icon-git-badge #0066ccff
+  icon-git-badge-glyph #f5f5f7ff
+  address-bar-bg #0000000a
+  address-bar-stroke #0000001f
+  address-bar-bg-hover #0000000f
+  address-bar-stroke-hover #0000002e
+  focus-stroke-outer #000000ff
+    premium: focus-stroke-outer #0066ccff
+  system-critical-text #c42b1cff
+  system-success-text #0f7b0fff
+  system-caution-text #9d5d00ff
+  accent-text #0066ccff
+  git-modified #985405ff
+  git-added #010101ff
+  git-untracked #13773aff
+  git-deleted #b91c1cff
+  git-conflicted #b91c1cff
+  git-renamed #1d4ed8ff
+  git-typechange #7e22ceff
+dark dark=true
+  shadow-dialog [Some(ShadowLayer { x: 0, y: 32, blur: 64, spread: 0, color: Rgba(0, 0, 0, 153), inset: false }), Some(ShadowLayer { x: 0, y: 4, blur: 24, spread: 0, color: Rgba(0, 0, 0, 89), inset: false })]
+  icons IconColors { file_tint: None, categories: [None, None, None, None, None, None], link_arrow: None, suggestion: Material }
+  accent #4cc2f4ff
+  accent-light #98ecffff
+  text-primary #e8e8edff
+  text-secondary #afafb4ff
+  text-tertiary #9f9fa2ff
+  text-on-accent #000000ff
+  background-solid #1c1c1eff
+  background-card #2c2c2e99
+  background-card-secondary #26262880
+  background-acrylic #262628eb
+  subtle-fill-secondary #ffffff12
+    premium: subtle-fill-secondary #4cc2f412
+  subtle-fill-tertiary #ffffff0a
+    premium: subtle-fill-tertiary #4cc2f40a
+  divider #ffffff0f
+    premium: divider #4cc2f40f
+  control-stroke #ffffff1a
+    premium: control-stroke #4cc2f41f
+  control-stroke-secondary #ffffff14
+    premium: control-stroke-secondary #4cc2f414
+  control-fill #ffffff12
+    premium: control-fill #4cc2f40f
+  control-fill-secondary #ffffff17
+    premium: control-fill-secondary #4cc2f417
+  surface-stroke #ffffff14
+    premium: surface-stroke #4cc2f41f
+  surface-stroke-flyout #ffffff1a
+    premium: surface-stroke-flyout #4cc2f426
+  control-fill-tertiary #ffffff0a
+  accent-dark #0078d4ff
+  system-critical #ff6b6bff
+  system-success #69db7cff
+  system-caution #ffd43bff
+  icon-folder #ffc83dff
+  icon-git-badge #4cc2f4ff
+  icon-git-badge-glyph #1c1c1eff
+  address-bar-bg #ffffff1f
+  address-bar-stroke #ffffff2e
+  address-bar-bg-hover #ffffff29
+  address-bar-stroke-hover #ffffff3d
+  focus-stroke-outer #ffffffff
+    premium: focus-stroke-outer #4cc2f4ff
+  system-critical-text #ff6b6bff
+  system-success-text #69db7cff
+  system-caution-text #ffd43bff
+  accent-text #4cc2f4ff
+  git-modified #e5b54aff
+  git-added #020202ff
+  git-untracked #4ade80ff
+  git-deleted #f87171ff
+  git-conflicted #f87171ff
+  git-renamed #60a5faff
+  git-typechange #c084fcff
+tahoe dark=false
+  shadow-dialog [Some(ShadowLayer { x: 0, y: 32, blur: 64, spread: 0, color: Rgba(60, 60, 120, 41), inset: false }), Some(ShadowLayer { x: 0, y: 4, blur: 24, spread: 0, color: Rgba(60, 60, 120, 20), inset: false })]
+  icons IconColors { file_tint: None, categories: [None, None, None, None, None, None], link_arrow: None, suggestion: Material }
+  accent #4a7cffff
+  accent-light #7da8ffff
+  text-primary #1a1a2eff
+  text-secondary #4a4a6aff
+  text-tertiary #63637cff
+  text-on-accent #ffffffff
+  background-solid #e8ecf8ff
+  background-card #f0f4ffcc
+  background-card-secondary #e1e8fc99
+  background-acrylic #e1e8fcc7
+  subtle-fill-secondary #5064b40d
+    premium: subtle-fill-secondary #4a7cff12
+  subtle-fill-tertiary #5064b408
+    premium: subtle-fill-tertiary #4a7cff0a
+  divider #5064b414
+    premium: divider #4a7cff0d
+  control-stroke #5064b41a
+    premium: control-stroke #4a7cff1a
+  control-stroke-secondary #5064b429
+    premium: control-stroke-secondary #4a7cff14
+  control-fill #ffffffb3
+  control-fill-secondary #eef2ff99
+  surface-stroke #5064b41a
+    premium: surface-stroke #4a7cff1a
+  surface-stroke-flyout #5064b40f
+    premium: surface-stroke-flyout #4a7cff1f
+  control-fill-tertiary #e6ecfc66
+  accent-dark #2e5cd9ff
+  system-critical #ff3b30ff
+  system-success #34c759ff
+  system-caution #ff9500ff
+  icon-folder #5ab4f5ff
+  icon-git-badge #4a7cffff
+  icon-git-badge-glyph #e8ecf8ff
+  address-bar-bg #5064b40d
+  address-bar-stroke #5064b41f
+  address-bar-bg-hover #5064b414
+  address-bar-stroke-hover #5064b433
+  focus-stroke-outer #4071f3ff
+  system-critical-text #cf0000ff
+  system-success-text #1b7431ff
+  system-caution-text #ab4700ff
+  accent-text #2e5bdbff
+  git-modified #985405ff
+  git-added #010101ff
+  git-untracked #13773aff
+  git-deleted #b91c1cff
+  git-conflicted #b91c1cff
+  git-renamed #1d4ed8ff
+  git-typechange #7e22ceff
+solarized-light dark=false
+  shadow-dialog [Some(ShadowLayer { x: 0, y: 32, blur: 64, spread: 0, color: Rgba(0, 43, 54, 51), inset: false }), Some(ShadowLayer { x: 0, y: 2, blur: 21, spread: 0, color: Rgba(0, 43, 54, 36), inset: false })]
+  icons IconColors { file_tint: None, categories: [None, None, None, None, None, None], link_arrow: None, suggestion: Material }
+  accent #268bd2ff
+  accent-light #2aa198ff
+  text-primary #002b36ff
+  text-secondary #073642ff
+  text-tertiary #52686fff
+  text-on-accent #fdf6e3ff
+  background-solid #fdf6e3ff
+  background-card #eee8d599
+  background-card-secondary #eee8d566
+  background-acrylic #eee8d5d9
+  subtle-fill-secondary #657b8314
+    premium: subtle-fill-secondary #268bd212
+  subtle-fill-tertiary #657b830d
+    premium: subtle-fill-tertiary #268bd20a
+  divider #657b831f
+    premium: divider #268bd20d
+  control-stroke #657b8333
+    premium: control-stroke #268bd21a
+  control-stroke-secondary #657b834d
+    premium: control-stroke-secondary #268bd214
+  control-fill #eee8d5b3
+  control-fill-secondary #eee8d580
+  surface-stroke #657b831a
+    premium: surface-stroke #268bd21a
+  surface-stroke-flyout #657b8314
+    premium: surface-stroke-flyout #268bd21f
+  control-fill-tertiary #eee8d54d
+  accent-dark #073642ff
+  system-critical #dc322fff
+  system-success #859900ff
+  system-caution #b58900ff
+  icon-folder #b58900ff
+  icon-git-badge #268bd2ff
+  icon-git-badge-glyph #fdf6e3ff
+  address-bar-bg #0000000a
+  address-bar-stroke #0000001f
+  address-bar-bg-hover #0000000f
+  address-bar-stroke-hover #0000002e
+  focus-stroke-outer #1480c6ff
+  system-critical-text #d12425ff
+  system-success-text #617200ff
+  system-caution-text #8f6400ff
+  accent-text #0070b5ff
+  git-modified #985405ff
+  git-added #010101ff
+  git-untracked #13773aff
+  git-deleted #b91c1cff
+  git-conflicted #b91c1cff
+  git-renamed #1d4ed8ff
+  git-typechange #7e22ceff
+ocean-blue dark=true
+  shadow-dialog [Some(ShadowLayer { x: 0, y: 32, blur: 64, spread: 0, color: Rgba(0, 15, 30, 153), inset: false }), Some(ShadowLayer { x: 0, y: 4, blur: 24, spread: 0, color: Rgba(0, 15, 30, 102), inset: false })]
+  icons IconColors { file_tint: None, categories: [None, None, None, None, None, None], link_arrow: None, suggestion: Material }
+  accent #5eb7e0ff
+  accent-light #8fd4f0ff
+  text-primary #e8f0f5ff
+  text-secondary #a8c4d4ff
+  text-tertiary #87aac2ff
+  text-on-accent #0a1929ff
+  background-solid #0a1a2eff
+  background-card #1e3c5580
+  background-card-secondary #19324873
+  background-acrylic #142d41eb
+  subtle-fill-secondary #5eb7e01a
+  subtle-fill-tertiary #5eb7e00f
+  divider #5eb7e014
+  control-stroke #5eb7e02e
+  control-stroke-secondary #5eb7e01f
+  control-fill #5eb7e01a
+  control-fill-secondary #5eb7e026
+  surface-stroke #5eb7e026
+  surface-stroke-flyout #5eb7e033
+  control-fill-tertiary #5eb7e012
+  accent-dark #3498c8ff
+  system-critical #ff7b7bff
+  system-success #7be0a0ff
+  system-caution #f0d060ff
+  icon-folder #f0d060ff
+  icon-git-badge #5eb7e0ff
+  icon-git-badge-glyph #0a1a2eff
+  address-bar-bg #ffffff1f
+  address-bar-stroke #ffffff2e
+  address-bar-bg-hover #ffffff29
+  address-bar-stroke-hover #ffffff3d
+  focus-stroke-outer #5eb7e0ff
+  system-critical-text #ff7b7bff
+  system-success-text #7be0a0ff
+  system-caution-text #f0d060ff
+  accent-text #5eb7e0ff
+  git-modified #e5b54aff
+  git-added #020202ff
+  git-untracked #4ade80ff
+  git-deleted #f87171ff
+  git-conflicted #f87171ff
+  git-renamed #60a5faff
+  git-typechange #c084fcff
+hacker dark=true
+  shadow-dialog [Some(ShadowLayer { x: 0, y: 32, blur: 64, spread: 0, color: Rgba(0, 0, 0, 179), inset: false }), Some(ShadowLayer { x: 0, y: 0, blur: 16, spread: 0, color: Rgba(0, 255, 65, 20), inset: false })]
+  icons IconColors { file_tint: Some(Rgba(0, 204, 51, 255)), categories: [None, None, None, None, None, None], link_arrow: None, suggestion: Minimal }
+  accent #00ff41ff
+  accent-light #66ff8eff
+  text-primary #00ff41ff
+  text-secondary #00cc33ff
+  text-tertiary #2a9d39ff
+  text-on-accent #0a0a0aff
+  background-solid #0a0a0aff
+  background-card #00ff410a
+  background-card-secondary #00ff4105
+  background-acrylic #0f0f0ff2
+  subtle-fill-secondary #00ff4114
+  subtle-fill-tertiary #00ff410d
+  divider #00ff410f
+  control-stroke #00ff4126
+  control-stroke-secondary #00ff411a
+  control-fill #00ff410f
+  control-fill-secondary #00ff411a
+  surface-stroke #00ff411f
+  surface-stroke-flyout #00ff412e
+  control-fill-tertiary #00ff410a
+  accent-dark #00aa2aff
+  system-critical #ff3333ff
+  system-success #00ff41ff
+  system-caution #ffcc00ff
+  icon-folder #00ff41ff
+  icon-git-badge #00cc33ff
+  icon-git-badge-glyph #0a0a0aff
+  address-bar-bg #ffffff1f
+  address-bar-stroke #ffffff2e
+  address-bar-bg-hover #ffffff29
+  address-bar-stroke-hover #ffffff3d
+  focus-stroke-outer #00ff41ff
+  system-critical-text #ff3333ff
+  system-success-text #00ff41ff
+  system-caution-text #ffcc00ff
+  accent-text #00ff41ff
+  git-modified #e5b54aff
+  git-added #020202ff
+  git-untracked #4ade80ff
+  git-deleted #f87171ff
+  git-conflicted #f87171ff
+  git-renamed #60a5faff
+  git-typechange #c084fcff
+desert dark=true
+  shadow-dialog [Some(ShadowLayer { x: 0, y: 32, blur: 64, spread: 0, color: Rgba(0, 0, 0, 153), inset: false }), Some(ShadowLayer { x: 0, y: 4, blur: 24, spread: 0, color: Rgba(0, 0, 0, 89), inset: false })]
+  icons IconColors { file_tint: None, categories: [None, None, None, None, None, None], link_arrow: None, suggestion: Material }
+  accent #87ceffff
+  accent-light #b5d5ffff
+  text-primary #ffffffff
+  text-secondary #f5deb3ff
+  text-tertiary #c1c1c1ff
+  text-on-accent #000000ff
+  background-solid #333333ff
+  background-card #4d4d4d8c
+  background-card-secondary #42424280
+  background-acrylic #373737eb
+  subtle-fill-secondary #ffffff12
+    premium: subtle-fill-secondary #87ceff12
+  subtle-fill-tertiary #ffffff0a
+    premium: subtle-fill-tertiary #87ceff0a
+  divider #ffffff0f
+    premium: divider #87ceff0f
+  control-stroke #ffffff1a
+    premium: control-stroke #87ceff1f
+  control-stroke-secondary #ffffff14
+    premium: control-stroke-secondary #87ceff14
+  control-fill #ffffff12
+    premium: control-fill #87ceff0f
+  control-fill-secondary #ffffff17
+    premium: control-fill-secondary #87ceff17
+  surface-stroke #ffffff14
+    premium: surface-stroke #87ceff1f
+  surface-stroke-flyout #ffffff1a
+    premium: surface-stroke-flyout #87ceff26
+  control-fill-tertiary #ffffff0a
+  accent-dark #cd853fff
+  system-critical #ff5555ff
+  system-success #98fb98ff
+  system-caution #f0e68cff
+  icon-folder #cc7832ff
+  icon-git-badge #87ceffff
+  icon-git-badge-glyph #333333ff
+  address-bar-bg #ffffff1f
+  address-bar-stroke #ffffff2e
+  address-bar-bg-hover #ffffff29
+  address-bar-stroke-hover #ffffff3d
+  focus-stroke-outer #ffffffff
+    premium: focus-stroke-outer #87ceffff
+  system-critical-text #ff807bff
+  system-success-text #98fb98ff
+  system-caution-text #f0e68cff
+  accent-text #87ceffff
+  git-modified #e5b54aff
+  git-added #020202ff
+  git-untracked #4ade80ff
+  git-deleted #f87171ff
+  git-conflicted #f87171ff
+  git-renamed #60a5faff
+  git-typechange #c084fcff
+aurora dark=true
+  shadow-dialog [Some(ShadowLayer { x: 0, y: 32, blur: 64, spread: 0, color: Rgba(0, 0, 0, 179), inset: false }), Some(ShadowLayer { x: 0, y: 4, blur: 24, spread: 0, color: Rgba(0, 0, 0, 102), inset: false })]
+  icons IconColors { file_tint: None, categories: [None, None, None, None, None, None], link_arrow: None, suggestion: Material }
+  accent #5de5d5ff
+  accent-light #7eeee0ff
+  text-primary #e2e8f0ff
+  text-secondary #94a3b8ff
+  text-tertiary #8693a8ff
+  text-on-accent #0d1117ff
+  background-solid #0d1117ff
+  background-card #1e252e73
+  background-card-secondary #161b2266
+  background-acrylic #161b22cc
+  subtle-fill-secondary #5de5d512
+  subtle-fill-tertiary #5de5d50a
+  divider #5de5d50f
+  control-stroke #5de5d51f
+  control-stroke-secondary #5de5d514
+  control-fill #5de5d50f
+  control-fill-secondary #5de5d517
+  surface-stroke #5de5d51f
+  surface-stroke-flyout #5de5d526
+  control-fill-tertiary #5de5d508
+  accent-dark #3bb8a8ff
+  system-critical #f87171ff
+  system-success #5de5d5ff
+  system-caution #fbbf24ff
+  icon-folder #5de5d5ff
+  icon-git-badge #fbbf24ff
+  icon-git-badge-glyph #0d1117ff
+  address-bar-bg #5de5d50f
+  address-bar-stroke #5de5d526
+  address-bar-bg-hover #5de5d51a
+  address-bar-stroke-hover #5de5d538
+  focus-stroke-outer #5de5d5ff
+  system-critical-text #f87171ff
+  system-success-text #5de5d5ff
+  system-caution-text #fbbf24ff
+  accent-text #5de5d5ff
+  git-modified #e5b54aff
+  git-added #020202ff
+  git-untracked #4ade80ff
+  git-deleted #f87171ff
+  git-conflicted #f87171ff
+  git-renamed #60a5faff
+  git-typechange #c084fcff
+horizon dark=true
+  shadow-dialog [Some(ShadowLayer { x: 0, y: 32, blur: 64, spread: 0, color: Rgba(10, 10, 18, 153), inset: false }), Some(ShadowLayer { x: 0, y: 4, blur: 24, spread: 0, color: Rgba(10, 10, 18, 102), inset: false })]
+  icons IconColors { file_tint: None, categories: [None, None, None, None, None, None], link_arrow: None, suggestion: Material }
+  accent #e95678ff
+  accent-light #ee64acff
+  text-primary #d5d8daff
+  text-secondary #b0b4b8ff
+  text-tertiary #9b9fc5ff
+  text-on-accent #1c1e26ff
+  background-solid #141620ff
+  background-card #6c6f931f
+  background-card-secondary #6c6f9314
+  background-acrylic #101217fa
+  subtle-fill-secondary #6c6f934d
+  subtle-fill-tertiary #6c6f932e
+  divider #d5d8da0f
+    premium: divider #e956780f
+  control-stroke #d5d8da26
+    premium: control-stroke #e956781f
+  control-stroke-secondary #d5d8da1a
+    premium: control-stroke-secondary #e9567814
+  control-fill #d5d8da14
+    premium: control-fill #e956780f
+  control-fill-secondary #d5d8da1f
+    premium: control-fill-secondary #e9567817
+  surface-stroke #d5d8da1f
+    premium: surface-stroke #e956781f
+  surface-stroke-flyout #d5d8da2e
+    premium: surface-stroke-flyout #e9567826
+  control-fill-tertiary #d5d8da0d
+  accent-dark #c4405fff
+  system-critical #e95678ff
+  system-success #29d398ff
+  system-caution #fab795ff
+  icon-folder #fab795ff
+  icon-git-badge #b877dbff
+  icon-git-badge-glyph #141620ff
+  address-bar-bg #ffffff1f
+  address-bar-stroke #ffffff2e
+  address-bar-bg-hover #ffffff29
+  address-bar-stroke-hover #ffffff3d
+  focus-stroke-outer #e95678ff
+  system-critical-text #e95678ff
+  system-success-text #29d398ff
+  system-caution-text #fab795ff
+  accent-text #e95678ff
+  git-modified #e5b54aff
+  git-added #020202ff
+  git-untracked #4ade80ff
+  git-deleted #f87171ff
+  git-conflicted #f87171ff
+  git-renamed #60a5faff
+  git-typechange #c084fcff
+catppuccin dark=true
+  shadow-dialog [Some(ShadowLayer { x: 0, y: 32, blur: 64, spread: 0, color: Rgba(17, 17, 27, 153), inset: false }), Some(ShadowLayer { x: 0, y: 4, blur: 24, spread: 0, color: Rgba(17, 17, 27, 89), inset: false })]
+  icons IconColors { file_tint: None, categories: [Some(Rgba(245, 194, 231, 255)), Some(Rgba(250, 179, 135, 255)), Some(Rgba(137, 180, 250, 255)), Some(Rgba(235, 160, 172, 255)), Some(Rgba(166, 227, 161, 255)), Some(Rgba(166, 173, 200, 255))], link_arrow: None, suggestion: Material }
+  accent #cba6f7ff
+  accent-light #b4befeff
+  text-primary #cdd6f4ff
+  text-secondary #bac2deff
+  text-tertiary #9ba1b9ff
+  text-on-accent #11111bff
+  background-solid #1e1e2eff
+  background-card #31324499
+  background-card-secondary #2a2b3c80
+  background-acrylic #242436eb
+  subtle-fill-secondary #cdd6f412
+    premium: subtle-fill-secondary #cba6f712
+  subtle-fill-tertiary #cdd6f40a
+    premium: subtle-fill-tertiary #cba6f70a
+  divider #cdd6f40f
+    premium: divider #cba6f70f
+  control-stroke #cdd6f41a
+    premium: control-stroke #cba6f71f
+  control-stroke-secondary #cdd6f414
+    premium: control-stroke-secondary #cba6f714
+  control-fill #cdd6f412
+    premium: control-fill #cba6f70f
+  control-fill-secondary #cdd6f417
+    premium: control-fill-secondary #cba6f717
+  surface-stroke #cdd6f417
+    premium: surface-stroke #cba6f71f
+  surface-stroke-flyout #cdd6f41c
+    premium: surface-stroke-flyout #cba6f726
+  control-fill-tertiary #cdd6f40a
+  accent-dark #89b4faff
+  system-critical #f38ba8ff
+  system-success #a6e3a1ff
+  system-caution #f9e2afff
+  icon-folder #f9e2afff
+  icon-git-badge #cba6f7ff
+  icon-git-badge-glyph #1e1e2eff
+  address-bar-bg #cdd6f41a
+  address-bar-stroke #cdd6f429
+  address-bar-bg-hover #cdd6f424
+  address-bar-stroke-hover #cdd6f438
+  focus-stroke-outer #cdd6f4ff
+    premium: focus-stroke-outer #cba6f7ff
+  system-critical-text #f38ba8ff
+  system-success-text #a6e3a1ff
+  system-caution-text #f9e2afff
+  accent-text #cba6f7ff
+  git-modified #e5b54aff
+  git-added #020202ff
+  git-untracked #4ade80ff
+  git-deleted #f87171ff
+  git-conflicted #f87171ff
+  git-renamed #60a5faff
+  git-typechange #c084fcff
+nord dark=true
+  shadow-dialog [Some(ShadowLayer { x: 0, y: 32, blur: 64, spread: 0, color: Rgba(36, 41, 51, 153), inset: false }), Some(ShadowLayer { x: 0, y: 4, blur: 24, spread: 0, color: Rgba(36, 41, 51, 89), inset: false })]
+  icons IconColors { file_tint: None, categories: [Some(Rgba(180, 142, 173, 255)), Some(Rgba(208, 135, 112, 255)), Some(Rgba(129, 161, 193, 255)), Some(Rgba(191, 97, 106, 255)), Some(Rgba(163, 190, 140, 255)), Some(Rgba(216, 222, 233, 255))], link_arrow: None, suggestion: Material }
+  accent #88c0d0ff
+  accent-light #8fbcbbff
+  text-primary #eceff4ff
+  text-secondary #d8dee9ff
+  text-tertiary #b4c2dcff
+  text-on-accent #2e3440ff
+  background-solid #2e3440ff
+  background-card #434c5e99
+  background-card-secondary #3b425280
+  background-acrylic #3b4252eb
+  subtle-fill-secondary #eceff412
+    premium: subtle-fill-secondary #88c0d012
+  subtle-fill-tertiary #eceff40a
+    premium: subtle-fill-tertiary #88c0d00a
+  divider #eceff40f
+    premium: divider #88c0d00f
+  control-stroke #eceff41a
+    premium: control-stroke #88c0d01f
+  control-stroke-secondary #eceff414
+    premium: control-stroke-secondary #88c0d014
+  control-fill #eceff412
+    premium: control-fill #88c0d00f
+  control-fill-secondary #eceff417
+    premium: control-fill-secondary #88c0d017
+  surface-stroke #eceff417
+    premium: surface-stroke #88c0d01f
+  surface-stroke-flyout #eceff41c
+    premium: surface-stroke-flyout #88c0d026
+  control-fill-tertiary #eceff40a
+  accent-dark #5e81acff
+  system-critical #bf616aff
+  system-success #a3be8cff
+  system-caution #ebcb8bff
+  icon-folder #ebcb8bff
+  icon-git-badge #88c0d0ff
+  icon-git-badge-glyph #2e3440ff
+  address-bar-bg #eceff41a
+  address-bar-stroke #eceff429
+  address-bar-bg-hover #eceff424
+  address-bar-stroke-hover #eceff438
+  focus-stroke-outer #eceff4ff
+    premium: focus-stroke-outer #88c0d0ff
+  system-critical-text #ed8a92ff
+  system-success-text #a3be8cff
+  system-caution-text #ebcb8bff
+  accent-text #88c0d0ff
+  git-modified #e5b54aff
+  git-added #020202ff
+  git-untracked #4ade80ff
+  git-deleted #f87171ff
+  git-conflicted #f87171ff
+  git-renamed #60a5faff
+  git-typechange #c084fcff
+gruvbox dark=true
+  shadow-dialog [Some(ShadowLayer { x: 0, y: 32, blur: 64, spread: 0, color: Rgba(29, 32, 33, 153), inset: false }), Some(ShadowLayer { x: 0, y: 4, blur: 24, spread: 0, color: Rgba(29, 32, 33, 89), inset: false })]
+  icons IconColors { file_tint: None, categories: [Some(Rgba(211, 134, 155, 255)), Some(Rgba(214, 93, 14, 255)), Some(Rgba(131, 165, 152, 255)), Some(Rgba(251, 73, 52, 255)), Some(Rgba(184, 187, 38, 255)), Some(Rgba(189, 174, 147, 255))], link_arrow: None, suggestion: Material }
+  accent #fe8019ff
+  accent-light #fabd2fff
+  text-primary #ebdbb2ff
+  text-secondary #c8b99dff
+  text-tertiary #b7a797ff
+  text-on-accent #1d2021ff
+  background-solid #282828ff
+  background-card #3c383699
+  background-card-secondary #32302f80
+  background-acrylic #32302feb
+  subtle-fill-secondary #ebdbb212
+    premium: subtle-fill-secondary #fe801912
+  subtle-fill-tertiary #ebdbb20a
+    premium: subtle-fill-tertiary #fe80190a
+  divider #ebdbb20f
+    premium: divider #fe80190f
+  control-stroke #ebdbb21a
+    premium: control-stroke #fe80191f
+  control-stroke-secondary #ebdbb214
+    premium: control-stroke-secondary #fe801914
+  control-fill #ebdbb212
+    premium: control-fill #fe80190f
+  control-fill-secondary #ebdbb217
+    premium: control-fill-secondary #fe801917
+  surface-stroke #ebdbb217
+    premium: surface-stroke #fe80191f
+  surface-stroke-flyout #ebdbb21c
+    premium: surface-stroke-flyout #fe801926
+  control-fill-tertiary #ebdbb20a
+  accent-dark #d65d0eff
+  system-critical #fb4934ff
+  system-success #b8bb26ff
+  system-caution #fabd2fff
+  icon-folder #fabd2fff
+  icon-git-badge #fe8019ff
+  icon-git-badge-glyph #282828ff
+  address-bar-bg #ebdbb21a
+  address-bar-stroke #ebdbb229
+  address-bar-bg-hover #ebdbb224
+  address-bar-stroke-hover #ebdbb238
+  focus-stroke-outer #ebdbb2ff
+    premium: focus-stroke-outer #fe8019ff
+  system-critical-text #ff5e47ff
+  system-success-text #b8bb26ff
+  system-caution-text #fabd2fff
+  accent-text #fe8019ff
+  git-modified #e5b54aff
+  git-added #020202ff
+  git-untracked #4ade80ff
+  git-deleted #f87171ff
+  git-conflicted #f87171ff
+  git-renamed #60a5faff
+  git-typechange #c084fcff
+spellings dark=true
+  shadow-dialog [Some(ShadowLayer { x: 0, y: 1, blur: 2, spread: 3, color: Rgba(1, 2, 3, 102), inset: true }), Some(ShadowLayer { x: 0, y: 0, blur: 10, spread: 0, color: Rgba(255, 255, 255, 136), inset: false })]
+  icons IconColors { file_tint: Some(Rgba(171, 205, 239, 255)), categories: [None, None, None, None, None, None], link_arrow: None, suggestion: Catppuccin }
+  accent #ffff00ff
+    premium: accent #0a0b0cff
+  accent-light #98ecffff
+  text-primary #eeeeeeff
+  text-secondary #afafb4ff
+  text-tertiary #9f9fa2ff
+  text-on-accent #000000ff
+  background-solid #141e28ff
+  background-card #141e2873
+  background-card-secondary #ffffff4d
+  background-acrylic #262628eb
+  subtle-fill-secondary #ffffff12
+  subtle-fill-tertiary #ffffff0a
+  divider #ffff0020
+    premium: divider #0a0b0c20
+  control-stroke #ffffff1a
+  control-stroke-secondary #ffffff14
+  control-fill #ff800040
+  control-fill-secondary #ffffff17
+  surface-stroke #ffffff14
+  surface-stroke-flyout #ffffff1a
+  control-fill-tertiary #ffffff0a
+  accent-dark #0078d4ff
+  system-critical #ff6b6bff
+  system-success #69db7cff
+  system-caution #ffd43bff
+  icon-folder #ffc83dff
+  icon-git-badge #f05033ff
+  icon-git-badge-glyph #141e28ff
+  address-bar-bg #ffffff1f
+  address-bar-stroke #ffffff2e
+  address-bar-bg-hover #ffffff29
+  address-bar-stroke-hover #ffffff3d
+  focus-stroke-outer #ffffffff
+  system-critical-text #ff6b6bff
+  system-success-text #69db7cff
+  system-caution-text #ffd43bff
+  accent-text #ffff00ff
+    premium: accent-text #0a0b0cff
+  git-modified #e5b54aff
+  git-added #020202ff
+  git-untracked #4ade80ff
+  git-deleted #f87171ff
+  git-conflicted #f87171ff
+  git-renamed #60a5faff
+  git-typechange #c084fcff
+twin dark=true
+  shadow-dialog [Some(ShadowLayer { x: 0, y: 1, blur: 2, spread: 3, color: Rgba(1, 2, 3, 102), inset: true }), Some(ShadowLayer { x: 0, y: 0, blur: 10, spread: 0, color: Rgba(255, 255, 255, 136), inset: false })]
+  icons IconColors { file_tint: Some(Rgba(171, 205, 239, 255)), categories: [None, None, None, None, None, None], link_arrow: None, suggestion: Catppuccin }
+  accent #0a0b0cff
+  accent-light #98ecffff
+  text-primary #eeeeeeff
+  text-secondary #afafb4ff
+  text-tertiary #9f9fa2ff
+  text-on-accent #000000ff
+  background-solid #141e28ff
+  background-card #141e2873
+  background-card-secondary #ffffff4d
+  background-acrylic #262628eb
+  subtle-fill-secondary #ffffff12
+  subtle-fill-tertiary #ffffff0a
+  divider #0a0b0c20
+  control-stroke #ffffff1a
+  control-stroke-secondary #ffffff14
+  control-fill #ff800040
+  control-fill-secondary #ffffff17
+  surface-stroke #ffffff14
+  surface-stroke-flyout #ffffff1a
+  control-fill-tertiary #ffffff0a
+  accent-dark #0078d4ff
+  system-critical #ff6b6bff
+  system-success #69db7cff
+  system-caution #ffd43bff
+  icon-folder #ffc83dff
+  icon-git-badge #f05033ff
+  icon-git-badge-glyph #141e28ff
+  address-bar-bg #ffffff1f
+  address-bar-stroke #ffffff2e
+  address-bar-bg-hover #ffffff29
+  address-bar-stroke-hover #ffffff3d
+  focus-stroke-outer #ffffffff
+  system-critical-text #ff6b6bff
+  system-success-text #69db7cff
+  system-caution-text #ffd43bff
+  accent-text #0a0b0cff
+  git-modified #e5b54aff
+  git-added #020202ff
+  git-untracked #4ade80ff
+  git-deleted #f87171ff
+  git-conflicted #f87171ff
+  git-renamed #60a5faff
+  git-typechange #c084fcff

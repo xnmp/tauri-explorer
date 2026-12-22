@@ -127,6 +127,7 @@ pub(super) fn control_method(method: &str) -> bool {
             | "control.discardOperation"
             | "settings.cancelTest"
             | "settings.test.discard"
+            | "ui.close"
     ) || method.ends_with(".status")
         || method.ends_with(".cancel")
         || method.ends_with(".acknowledge")

@@ -163,6 +163,14 @@ mod save {
         path::{Path, PathBuf},
     };
 
+    pub struct CapturedBytes {
+        pub path: PathBuf,
+        pub revision: SourceRevision,
+        pub format: &'static str,
+        pub mime: &'static str,
+        pub preview: Vec<u8>,
+    }
+
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
     pub struct Capture {
@@ -172,14 +180,14 @@ mod save {
         pub format: &'static str,
     }
 
-    pub fn capture(path: PathBuf) -> Result<Capture, AppError> {
-        capture_with_preview_limit(path, MAX_CAPTURE_BYTES)
+    pub fn capture_bytes(path: PathBuf) -> Result<CapturedBytes, AppError> {
+        capture_bytes_with_limit(path, MAX_CAPTURE_BYTES)
     }
 
-    pub(super) fn capture_with_preview_limit(
+    pub fn capture_bytes_with_limit(
         path: PathBuf,
         preview_limit: u64,
-    ) -> Result<Capture, AppError> {
+    ) -> Result<CapturedBytes, AppError> {
         let parent = fs::canonicalize(
             path.parent()
                 .ok_or_else(|| AppError::InvalidPath("Image has no parent directory".into()))?,
@@ -222,11 +230,33 @@ mod save {
                 "Normalized image preview exceeds the crop capture size limit".into(),
             ));
         }
-        Ok(Capture {
-            path: path.to_string_lossy().into_owned(),
+        Ok(CapturedBytes {
+            path,
             revision,
             format,
-            data_url: format!("data:{mime};base64,{}", STANDARD.encode(preview)),
+            mime,
+            preview,
+        })
+    }
+
+    pub fn capture(path: PathBuf) -> Result<Capture, AppError> {
+        capture_with_preview_limit(path, MAX_CAPTURE_BYTES)
+    }
+
+    pub(super) fn capture_with_preview_limit(
+        path: PathBuf,
+        preview_limit: u64,
+    ) -> Result<Capture, AppError> {
+        let captured = capture_bytes_with_limit(path, preview_limit)?;
+        Ok(Capture {
+            path: captured.path.to_string_lossy().into_owned(),
+            revision: captured.revision,
+            format: captured.format,
+            data_url: format!(
+                "data:{};base64,{}",
+                captured.mime,
+                STANDARD.encode(captured.preview)
+            ),
         })
     }
 
@@ -566,7 +596,10 @@ mod save {
 }
 
 #[cfg(feature = "native-codecs")]
-pub use save::{capture, execute, Capture, Destination, Outcome, SavePlan, SaveRequest};
+pub use save::{
+    capture, capture_bytes, capture_bytes_with_limit, execute, Capture, CapturedBytes, Destination,
+    Outcome, SavePlan, SaveRequest,
+};
 
 #[cfg(all(test, feature = "native-codecs"))]
 #[path = "../../test_support/image_crop_capture.rs"]

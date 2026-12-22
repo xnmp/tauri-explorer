@@ -1,0 +1,227 @@
+[package]
+name = "explorer-gpui"
+version = "0.1.0"
+description = "Native GPUI shell for tauri-explorer, reading explorer-core in-process"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Standalone workspace: GPUI's dependency graph and upstream rev churn must not
+# perturb the shipping Tauri workspace's lockfile or its --workspace CI jobs.
+[workspace]
+exclude = ["vendor"]
+
+# gpui-pre 0.3.15 (gpui-kit's default GPUI) with these patches: FileDrop
+# events set mouse input modality, tests can read the painted shadows and
+# images, views can read the active drag's payload, and a uniform list can
+# place its items on an unrounded pitch (README § Third-party code). A box's
+# edges snap to device pixels with ties up, as WebKit's `LayoutUnit::round`
+# does (upstream ties toward zero, a pixel above the WebView at x.5; PX-H11);
+# lengths and stroke widths keep upstream's ties.
+# Its CursorStyle gains zoom-in, zoom-out and move, so the platform crates
+# that map it (gpui-pre-linux, -macos, -windows 0.3.15) are vendored with
+# those arms. An outbound file drag carries a drag image and an encoded
+# uri-list, which gpui-pre-linux shows and serves on Wayland (AUD-5).
+# A drop shadow is drawn only outside its element (CSS `box-shadow`), so a
+# translucent fill does not show it through (LB:floating-islands):
+# `Window::paint_drop_shadows` hands the element's box in the shadow's
+# `bounds` and `corner_radii`, and each renderer's shadow shader extends the
+# quad by the blur's tail itself and knocks the element out. The shaders
+# live in gpui-pre-wgpu (Linux, WGSL), gpui-pre-apple (macOS, Metal; the
+# `gpui-pre-macos` platform crate links it) and gpui-pre-windows (HLSL), so
+# the first two are vendored as well (gpui-pre-wgpu and gpui-pre-apple
+# 0.3.15, Apache-2.0, unchanged but for the shadow shaders marked
+# `explorer-gpui patch`).
+# gpui-base 0.12.0 (gpui-kit's input element) with these patches: a text area's
+# rows can be centred and take a set pitch, and its placeholder can take its
+# own colour; a resizable group's first layout shares its container in
+# proportion (README § Third-party code).
+[patch.crates-io]
+gpui-pre = { path = "vendor/gpui-pre" }
+gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
+gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
+gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
+gpui-base = { path = "vendor/gpui-base" }
+
+[[bin]]
+name = "explorer-gpui"
+path = "src/main.rs"
+
+[lib]
+name = "explorer_gpui"
+path = "src/lib.rs"
+doctest = false
+
+[features]
+# Creates durable copy and move recovery records (Linux), as the Tauri app's
+# feature of the same name does; opt-in there too (ADR 0020). Without it,
+# interrupted replacements are still listed and restorable.
+durable-recovery = ["explorer-platform/durable-recovery"]
+# Parity harness only (`model::parity_hold`): holds clipboard image pastes and
+# image jobs in flight when EXPLORER_GPUI_PARITY_HOLD=1. Never a default.
+parity-hold = []
+# Test doubles, fault injection and introspection probes used by integration
+# tests (`tests/`). Enabled automatically by `[dev-dependencies]` for `cargo test`,
+# never compiled into production binaries.
+test-support = []
+
+[dependencies]
+explorer-core = { path = "../explorer-core" }
+# Git, trash, removal, the Recycle Bin, drives and launching (shared with
+# the Tauri shell, #2022, #2024, #2028).
+explorer-platform = { path = "../explorer-platform" }
+git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
+gpui-kit = "=0.12.0"
+anyhow = "1"
+# The runtime for explorer-platform's async services and blocking pool
+# (model::platform).
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+serde = { version = "1", features = ["derive"] }
+# `preserve_order`: JSON objects keep their key order, which AI Columns'
+# shared answer cache uses for oldest-first eviction (`domain::ai_column`);
+# declared here rather than inherited from the vendored GPUI's features.
+serde_json = { version = "1", features = ["preserve_order"] }
+# Insertion-ordered maps (already in the graph through gpui-pre-collections).
+indexmap = "2"
+# NFC/NFKD for AI Columns' name matching and column keys, as the WebView's
+# `String.normalize` (already in the graph through katex-rs; Unicode-3.0
+# approved with it).
+unicode-normalization = "0.1"
+# Letter/number/mark classes for the rename field's word motion
+# (`domain::word_boundary`, the WebView's `\p{L}\p{N}\p{M}`); already in
+# the graph through the vendored GPUI.
+unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
+dirs = "7"
+notify = "8"
+futures = "0.3"
+same-file = "1"
+# Preview pane: image headers (dimensions) and SVG size. Both are already
+# in GPUI's dependency graph. ZIP listings come from explorer-platform.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "ico"] }
+usvg = { version = "0.49", default-features = false }
+# Preview pictures are decoded by the shell within the decode budget
+# (`model::picture`, #208): SVGs rasterized as GPUI's renderer would (the
+# same features GPUI enables), SVGZ inflated within the file bound. Both
+# are already in GPUI's dependency graph.
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+flate2 = "1"
+# Fenced code blocks: Sublime syntaxes with the pure-Rust regex engine,
+# coloured with the WebView's highlight.js GitHub palettes (`syntax.css`).
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
+# The grammars syntect's defaults lack (Kotlin, Swift, SCSS, INI/TOML:
+# highlight.js registers them), bat's set, loaded on first use only
+# (`domain::syntax::extra_syntaxes`). No second regex engine.
+two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
+# Tile thumbnails arrive from explorer-platform as JPEG data URIs.
+base64 = "0.23"
+# The terminal panel's grid and escape-sequence parser (the emulator Zed
+# uses); the PTY itself is explorer-platform's `terminal`.
+alacritty_terminal = "0.26"
+# The conflict prompt reads the platform's ISO 8601 modified times.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+# Warnings and errors go to the platform's recent-errors ring, which Report
+# Issue offers (`recent_errors::RingLog`).
+log = "0.4"
+# PDF pages, drawn only in the out-of-process helper (`model::svg_raster`):
+# a pure-Rust renderer (no C toolchain, no shipped library), Apache-2.0 OR
+# MIT. Its default features embed substitutes for the 14 standard fonts and
+# the predefined CMaps, as PDF.js ships them for the WebView.
+hayro = "=0.10.0"
+# Markdown math, also only in the helper: KaTeX's own layout (katex-rs, the
+# Rust port of KaTeX) with KaTeX's CSS and fonts applied, drawn as SVG and
+# rasterised by resvg; the WebView typesets with KaTeX. MIT, the embedded
+# KaTeX fonts OFL-1.1 (the WebView already ships them). OFL-1.1 and
+# Unicode-3.0 (unicode-normalization's tables, through katex-rs) are outside
+# the crate's default licence list; the maintainer approved both 2026-12-10.
+katex-native = "=0.1.1"
+# The Markdown preview's math delimiters are found on the mdast the
+# TextView parses with (already in the graph through gpui-component).
+markdown = "1"
+# Video previews' sound (`model::video::speaker`): the default output
+# device, one stream per playing video. Apache-2.0. On Linux it links ALSA,
+# so building needs its headers (`alsa-lib`; `libasound2-dev` on Debian and
+# Ubuntu).
+cpal = "=0.18.2"
+# HTML previews, only in the helper (`model::html_raster`): Blitz lays the
+# document out (stylo for CSS, taffy for block, flex and grid, parley for
+# text) and vello's CPU renderer draws it; no script engine, no network
+# code (the child answers `data:` pictures and fonts only). MIT OR
+# Apache-2.0, except stylo (the `style*`/`selectors` crates, Servo's CSS
+# engine), which is MPL-2.0: file-level copyleft, its source unmodified on
+# crates.io. Default features off: no accessibility tree, forms or widgets.
+blitz-dom = { version = "=0.3.0-beta.7", default-features = false, features = ["svg", "woff", "system-fonts"] }
+blitz-html = { version = "=0.3.0-beta.7", default-features = false }
+blitz-paint = { version = "=0.3.0-beta.7", default-features = false, features = ["svg"] }
+blitz-traits = "=0.3.0-beta.7"
+anyrender = "=0.16.0"
+anyrender_vello_cpu = { version = "=0.20.0", default-features = false }
+kurbo = "0.13.1"
+
+# The video copy's save dialog reads the portal's `file://` answer
+# (`model::save_dialog`); already in GPUI's graph.
+url = "2"
+
+# The tooltip's GTK font (`ui::tooltip::resolve_gtk_family`): the desktop
+# portal's settings, as GPUI's Linux platform reads them; same version and
+# features, already in the graph.
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# The SVG rasteriser's Job object (`model::svg_raster`): a memory and CPU
+# limit, and death with the shell. Already in the graph (0.61).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp"] }
+
+# The Windows icon and version details (already in the graph through GPUI).
+[build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+explorer-gpui = { path = ".", features = ["test-support"] }
+# The FileChooser portal suite's client side on a private bus
+# (tests/portal.rs); both already in the graph through explorer-platform.
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "process"] }
+# The streaming search's walk gate and phase trace (model::quick_open tests),
+# and the interrupted-replacement seed File recovery's tests restore
+# (`files::recovery::native_probe`, tests/ui_recovery.rs).
+# `e2e-hooks` lets tests/platform_image_jobs.rs shorten the plugin job
+# timeout (`TAURI_EXPLORER_E2E_PLUGIN_JOB_TIMEOUT_MS`); test builds only.
+explorer-platform = { path = "../explorer-platform", features = ["test-support", "e2e-renderer-recovery", "e2e-hooks"] }
+gpui-kit = { version = "=0.12.0", features = ["test-support"] }
+tempfile = "3"
+# `tests/common/sandbox.rs` points the XDG homes at private directories
+# before `main`, while the test binary has one thread.
+ctor = "1"
+# Parses fixtures into the mdast gpui-component's TextView hands the
+# Markdown preview's block hooks (ui::markdown tests).
+markdown = "1"
+# Writes ZIP fixtures for the preview tests.
+zip = { version = "2", default-features = false }
+# Encodes the progressive JPEG fixture of the preview's large-picture test
+# (USER-4); already in the graph through explorer-platform.
+turbojpeg = "1"
+
+# The real (cosmic-text) shaper with no system fonts, so the letter-spacing
+# tests shape the embedded Inter exactly as the Linux app does
+# (tests/text_tracking.rs); already in the tree through gpui-pre-linux.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui-pre-wgpu = "=0.3.15"
+
+# As the WebView app's (`src-tauri/Cargo.toml`): `debuginfo` keeps the symbol
+# table, so release panic backtraces name their functions.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1

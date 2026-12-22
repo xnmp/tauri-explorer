@@ -96,12 +96,12 @@ impl TerminalSlot {
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalSpawnInfo {
-    id: u64,
+    pub id: u64,
     /// "posix" | "cmd" | "powershell"
-    shell_kind: String,
+    pub shell_kind: String,
     /// Set when the shell is `wsl.exe` into this distro (#378): the shell
     /// speaks Linux paths that map to `\\wsl.localhost\<distro>\…`.
-    wsl_distro: Option<String>,
+    pub wsl_distro: Option<String>,
 }
 
 /// Classify a shell executable path into the dialect family the frontend
@@ -128,9 +128,9 @@ fn classify_shell(shell: &str) -> &'static str {
 pub struct TerminalStatus {
     /// True when a foreground command is running (so injecting `cd` would
     /// clobber it). Always false on Windows (optimistic — see `is_busy`).
-    busy: bool,
+    pub busy: bool,
     /// Last cwd the shell reported via OSC 7, if any.
-    cwd: Option<String>,
+    pub cwd: Option<String>,
 }
 
 // ─── OSC 7 cwd parsing ───────────────────────────────────────────────────────

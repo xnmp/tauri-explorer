@@ -28,6 +28,22 @@ pub fn detect(facts: &InstallFacts) -> Option<SystemUpdater> {
     detect_with(facts, |path| std::fs::read_to_string(path).ok())
 }
 
+/// The same for an executable without Tauri's bundle metadata (the native
+/// shell): a copy under `/usr` came from a system package.
+pub fn detect_for_executable(exe: &std::path::Path) -> Option<SystemUpdater> {
+    if Os::current() != Os::Linux || !exe.starts_with("/usr") {
+        return None;
+    }
+    [Bundle::Deb, Bundle::Rpm].into_iter().find_map(|bundle| {
+        detect(&InstallFacts {
+            os: Os::Linux,
+            bundle: Some(bundle),
+            replaceable_appimage: false,
+            macos_app: false,
+        })
+    })
+}
+
 fn detect_with(
     facts: &InstallFacts,
     read: impl Fn(&str) -> Option<String>,

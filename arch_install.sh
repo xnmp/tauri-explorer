@@ -3,8 +3,6 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
 
-export _arch_reuse_frontend=1
-export _arch_rebuild_frontend=0
 PLUGIN_LOCATION=${TRACE_EXPLORER_PLUGIN_PATH:-"$HOME/Repos/TraceExplorer/package"}
 MODE=full
 FROM_SOURCE=0
@@ -18,7 +16,6 @@ while (($#)); do
   case "$arg" in
     --source) FROM_SOURCE=1 ;;
     --yes) ACCEPT_BUILD=1 ;;
-    --rebuild) FROM_SOURCE=1; export _arch_rebuild_frontend=1 ;;
     --build-only) set_mode build ;;
     --install-only) set_mode install ;;
     --plugin-path)
@@ -26,11 +23,10 @@ while (($#)); do
       PLUGIN_LOCATION=$2
       shift ;;
     -h|--help)
-      echo "Usage: $0 [--source | --yes] [--rebuild] [--build-only | --install-only] [--plugin-path FILE_OR_DIRECTORY]"
+      echo "Usage: $0 [--source | --yes] [--build-only | --install-only] [--plugin-path FILE_OR_DIRECTORY]"
       echo "By default, install the latest GitHub release through pacman, without compiling."
       echo "If no prebuilt package can be used, notify and ask before building from source; --yes accepts that build."
-      echo "--source builds this checkout instead. --rebuild, --build-only and --install-only also use the source build."
-      echo "Source builds reuse unchanged frontend assets; --rebuild forces their rebuild."
+      echo "--source builds this checkout instead. --build-only and --install-only also use the source build."
       echo "--build-only builds the package without sudo; a later --install-only installs it without rebuilding."
       echo "Queue TraceExplorer for installation on the next app launch when its package exists."
       echo "Plugin location: TRACE_EXPLORER_PLUGIN_PATH (default: \$HOME/Repos/TraceExplorer/package)."
@@ -44,7 +40,7 @@ if [[ $MODE == full && $FROM_SOURCE == 0 ]]; then MODE=release; fi
 PLUGIN_LOCATION=$(realpath -m -- "$PLUGIN_LOCATION")
 
 # makepkg otherwise exports a new SOURCE_DATE_EPOCH on every invocation, which
-# changes the frontend build environment even when the source is identical.
+# changes the build environment even when the source is identical.
 # Follow reproducible-build practice; preserve an explicitly supplied epoch.
 if [[ -z ${SOURCE_DATE_EPOCH:-} ]]; then
   SOURCE_DATE_EPOCH=$(
@@ -58,7 +54,7 @@ if [[ -z ${SOURCE_DATE_EPOCH:-} ]]; then
   export SOURCE_DATE_EPOCH
 fi
 
-# Own staging, frontend assets and the native package until installation ends.
+# Own staging and the native package until installation ends.
 # Advisory locks disappear on process exit, including cancellation.
 mkdir -p "$SCRIPT_DIR/.arch-build"
 exec {INSTALL_LOCK_FD}>"$SCRIPT_DIR/.arch-build/install.lock"
@@ -261,11 +257,7 @@ if [[ $MODE == full || $MODE == build ]]; then
   echo "Building package..."
   BUILT_FROM=$(source_identity)
   export _srcdir="$SCRIPT_DIR"
-  # A new frontend timestamp otherwise forces an expensive Rust release relink
-  # on every invocation. Reuse verified assets; retain the release profile and
-  # always let Cargo check native sources and makepkg refresh package metadata.
-  # Keep staging separate from the application source, and run prepare()
-  # to install locked JavaScript dependencies before building.
+  # Cargo reuses the checkout's own target directories; makepkg only stages.
   BUILDDIR="$SCRIPT_DIR/.arch-build" makepkg -f --cleanbuild
 
   # Extract version from PKGBUILD

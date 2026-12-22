@@ -38,7 +38,7 @@ jobs:
 
   # PRs into main do not run CI (#1367); the code's dev push did. Before
   # anything is built or tagged, require a dev commit with this exact tree to
-  # have a successful dev push CI run and native smoke (waiting for a dev run
+  # have a successful dev push CI run, native smoke and GPUI platforms run (waiting for a dev run
   # still in progress). Runs only when a release would happen: a push to main
   # whose version is already tagged builds nothing. A tree that never reached
   # dev (a direct main commit) cannot be released. release-gate.yml runs the
@@ -47,7 +47,7 @@ jobs:
     needs: version-check
     if: needs.version-check.outputs.tag_exists == 'false'
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 195
     permissions:
       contents: read
       actions: read
@@ -61,7 +61,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev
-          node scripts/release-ci-gate.mjs --wait-minutes 60
+          node scripts/release-ci-gate.mjs --wait-minutes 180
 
   build:
     needs: [version-check, dev-ci-gate]
@@ -82,7 +82,6 @@ jobs:
           - os: macos-latest
             artifact-name: macos-arm64-bundles
             rust-target: aarch64-apple-darwin
-            tauri-args: --target aarch64-apple-darwin
             artifact-paths: |
               src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
               src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz
@@ -98,10 +97,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
+      # For tauri-cli; the app's crate pins its own toolchain.
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust-target }}
@@ -128,16 +124,8 @@ jobs:
         uses: ./.github/actions/tauri-linux-deps
         with:
           packages: >-
-            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev
-            patchelf libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev
-            nasm
-
-      # bun.lock records optional packages for every supported platform and
-      # selects the matching binaries on each runner. Keep it so the Tauri API
-      # minor version stays aligned with the Rust crate during release builds.
-      - name: Install frontend dependencies
-        shell: bash
-        run: bun install --frozen-lockfile
+            libasound2-dev libdbus-1-dev libglib2.0-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
+            libwayland-dev libfontconfig-dev libvulkan-dev cmake nasm patchelf file
 
       # Self-update signatures (#1679, docs/auto-update.md). Installed apps
       # trust only this key's public half (tauri.conf.json plugins.updater),
@@ -182,33 +170,35 @@ jobs:
           LINUX_REPO_PRIVATE_KEY: ${{ secrets.LINUX_REPO_PRIVATE_KEY }}
         run: scripts/linux-repos.sh prepare >> "$GITHUB_OUTPUT"
 
-      - name: Build Tauri app
+      # The released app is the GPUI shell (ADR 0032).
+      - name: Build the app
         if: runner.os != 'macOS'
         shell: bash
-        # linuxdeploy (AppImage) runs `strip` on the binary unless NO_STRIP is
-        # set, which would discard the symbol table Cargo's
-        # `strip = "debuginfo"` keeps for readable panic backtraces (#1682).
-        # Only linuxdeploy reads it; the Windows build ignores it.
+        run: scripts/build-app.sh
+
+      - name: Pack the Linux bundles
+        if: runner.os == 'Linux'
+        shell: bash
         env:
-          NO_STRIP: "true"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           LINUX_REPOS: ${{ steps.linuxrepos.outputs.mode }}
           LINUX_REPO_PRIVATE_KEY: ${{ secrets.LINUX_REPO_PRIVATE_KEY }}
-        run: |
-          configs=(--config src-tauri/tauri.updater.conf.json)
-          if [[ $LINUX_REPOS == publish ]]; then
-            configs+=(--config src-tauri/tauri.linux-repos.conf.json)
-            # The bundler signs the .rpm with it; it rejects an empty value.
-            export TAURI_SIGNING_RPM_KEY=$LINUX_REPO_PRIVATE_KEY
-          fi
-          cargo tauri build ${{ matrix.tauri-args }} "${configs[@]}"
+        run: scripts/linux-packages.sh
+
+      - name: Pack the Windows installers
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: cargo tauri bundle --config src-tauri/tauri.updater.conf.json
 
       # Developer ID signing + notarization of the .app and DMG (#1671). The
       # script fails closed once credentials exist; with none it builds an
       # unsigned DMG and warns, unless the repository variable
       # MACOS_REQUIRE_SIGNING is 1. Setup and renewal: docs/macos-signing.md.
-      - name: Build, sign and notarize Tauri app (macOS)
+      - name: Build, sign and notarize the app (macOS)
         if: runner.os == 'macOS'
         shell: bash
         timeout-minutes: 120

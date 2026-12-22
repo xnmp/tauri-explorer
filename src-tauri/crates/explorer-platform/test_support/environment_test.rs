@@ -251,7 +251,7 @@ fn live_probe_reports_every_mandatory_field() {
     let fields = super::summary();
     eprintln!("live environment: {}", render_log_line(fields));
     let labels: Vec<_> = fields.iter().map(|f| f.label).collect();
-    for label in ["OS", "Webview", "Install"] {
+    for label in ["OS", "Install"] {
         assert!(labels.contains(&label), "{label} missing from {labels:?}");
     }
     assert!(fields

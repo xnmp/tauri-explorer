@@ -896,11 +896,12 @@ fn enter_or_space_on_a_focused_column_folder_navigates_without_previewing(cx: &m
                     .is_some_and(|h| h.is_focused(w))
             })
         };
+        // Every sorting column header is a stop on the way.
         let mut steps = 0;
         while !focused(cx) {
             steps += 1;
             assert!(
-                steps <= 12,
+                steps <= 20,
                 "{key}: Shift+Tab never reached the column folder"
             );
             cx.simulate_keystrokes(fx.handle, "shift-tab");

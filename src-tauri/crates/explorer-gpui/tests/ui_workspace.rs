@@ -1224,9 +1224,9 @@ fn shift_f10_opens_the_menu_under_the_cursor_row_and_the_keyboard_drives_it(
         "opens under the selected row, not the pane corner: {menu:?} vs {row:?}"
     );
     // The first item is lit: Down passes Open with… and skips the
-    // separator, so four steps reach Copy Path. Open with… is disabled off
-    // Linux, which Down skips too: three steps there.
-    for _ in 0..if cfg!(target_os = "linux") { 4 } else { 3 } {
+    // separator, so four steps reach Copy Path. Open with… is disabled on
+    // macOS, which Down skips too: three steps there.
+    for _ in 0..if cfg!(target_os = "macos") { 3 } else { 4 } {
         keys(cx, &fx, "down");
     }
     press(cx, &fx, "enter");
@@ -1388,7 +1388,7 @@ fn the_menu_focuses_open_and_rings_it_as_the_webview_does(cx: &mut TestAppContex
     press(cx, &fx, "escape");
 
     // After a click, a right-click focuses Open without the ring; Down
-    // shows it on the next item (Open with…; off Linux that is disabled
+    // shows it on the next item (Open with…; on macOS that is disabled
     // and Down skips it and the separator after it, to item 3).
     with_window(cx, &fx, |w, cx| w.click(id.clone(), cx));
     settle(cx, &fx);
@@ -1397,7 +1397,7 @@ fn the_menu_focuses_open_and_rings_it_as_the_webview_does(cx: &mut TestAppContex
     assert!(ring_on(cx).is_none(), "no visible focus after a click");
     keys(cx, &fx, "down");
     assert_eq!(selected(cx, &fx), ["notes.txt"], "the menu has the keys");
-    let next = if cfg!(target_os = "linux") { 1usize } else { 3 };
+    let next = if cfg!(target_os = "macos") { 3usize } else { 1 };
     let second = with_window(cx, &fx, |w, _| w.within("popup-menu").find(next).bounds());
     assert_eq!(ring_on(cx), Some(second), "Down moves from Open");
 }

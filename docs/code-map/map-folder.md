@@ -154,7 +154,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `HtmlPreview.svelte` — sandboxed no-script `srcdoc` HTML preview with browser-style page zoom: Fit (default) / stops / 100% controls and fullscreen toggle (#1332, #1352).
 - `PdfPreview.svelte` — lazy canvas PDF surface with centered fit/zoom, pointer-captured pan, annotation links, compact page controls and fullscreen keyboard ownership (#728–#730).
 - `TerminalPanel.svelte` — embedded xterm.js terminal panel (#139).
-- `StatusBar.svelte` — bottom status bar (selection count, size, path).
+- `StatusBar.svelte` — bottom status bar (selection count, size, path); a “?” at the far left says tile names are hidden and offers to show them (#2262).
 - `TitleBar.svelte` — window title bar + tab strip host + window controls.
 - `WindowTabBar.svelte` — compressed window tab strip, active-tab reveal and edge scrolling; executes the domain tab-drag reducer effects.
 - `TabIcon.svelte` — a window tab's leading icon: git branch, split-tab layout miniature with the focused pane filled (#1935), or (special) folder.
@@ -664,7 +664,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `drop-feedback.ts` — pure decision for whether a DOM dragend may retire drop-hover feedback (stale echo vs cancelled drag).
 - `virtual-layout.ts` — variable-height virtual list layout math (VirtualList), including the scroll offset a shrunk list can still hold (`reachableScrollTop`, #2005).
 - `row-thumbnails.ts` — Details/List row thumbnails (#1465): 48px thumbnail size, setting-dependent `detailsRowHeight`/`listRowHeight` (compact density's 26px List slot, #1878; published by `state/layout.svelte.ts`) and `rowThumbnailKind` (image, video/cover art, or icon).
-- `tile-layout.ts` — tile sizes (`THUMBNAIL_SIZE_CONFIG`, re-exported by settings), spacing/row-height `tileLayout()` (three quarters of the spacing at compact density, #1878; icon-only rows and narrower columns with names hidden, #2226), `canRenameInline()` and grid arrow-key `gridFocusStep()` shared by every tile grid; the SDK's `PaneTileSize`/`TileSizePreset` and `paneTileSize()`; `tileGridMetrics()` exposes minimum width, allocated cell height, gap and grid padding through `ui/file-tile`.
+- `tile-layout.ts` — tile sizes (`THUMBNAIL_SIZE_CONFIG`, re-exported by settings), spacing/row-height `tileLayout()` (three quarters of the spacing at compact density, #1878; icon-only rows and narrower columns with names hidden, #2226; `showsTileNames()` hides names only in a folder with an image or video, #2262), `canRenameInline()` and grid arrow-key `gridFocusStep()` shared by every tile grid; the SDK's `PaneTileSize`/`TileSizePreset` and `paneTileSize()`; `tileGridMetrics()` exposes minimum width, allocated cell height, gap and grid padding through `ui/file-tile`.
 - `tile-panels.ts` — Tiles panels (#1241, spec §9): band feasibility/splits, below→above→stacked placement with kept sides, panel tile tracks (grid cell + gap) and height clamps, row/tab/segment x geometry, ribbon channels, `buildTilePanelModel` (groups, boxes, entry locations), fades and "+N more".
 - `tile-panel-outline.ts` — Tiles tab-and-page outline paths (flush snap, fillets), ribbon routing geometry and accent gradients per row group.
 - `tile-panel-navigation.ts` — Tiles spatial arrow navigation over grid tiles and visible panel items (enter/leave panels, in-panel grid steps, reading-order wrap) and panel reveal offsets.

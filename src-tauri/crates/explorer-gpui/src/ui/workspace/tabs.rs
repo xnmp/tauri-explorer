@@ -23,7 +23,6 @@ use gpui_kit::*;
 use super::{FocusReturn, TabAction, WorkspaceView};
 use crate::domain::commands::{display_shortcut, CommandId};
 use crate::domain::tab_reorder;
-use crate::domain::tab_slide;
 use crate::domain::tab_strip::{self, SearchableTab, StripLayout, TAB_ACTIVE_MIN_WIDTH, TAB_BLEED};
 use crate::domain::{paths, titlebar, wire};
 use crate::ui::actions;
@@ -55,7 +54,7 @@ const SCROLL_BUTTON_WIDTH: f32 = 24.;
 const PICKER_CHEVRON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 4.5L6 7.5L9 4.5" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
 /// Room an overflowing strip keeps beside a revealed tab for the arrow and
 /// the edge fade.
-const EDGE_FADE: f32 = crate::domain::tab_slide::EDGE_FADE;
+const EDGE_FADE: f32 = tab_strip::EDGE_FADE;
 /// Narrowest icon-only tab that keeps the usual padding before its icon.
 const ICON_ONLY_PADDED: f32 = 40.;
 /// `.tab-title`: its widest, and its fade at rest and under the close button.
@@ -99,33 +98,6 @@ pub(super) struct TabStrip {
     rename: Option<TabRename>,
     /// A tab's open context menu (`WindowTabMenu.svelte`).
     menu: Option<TabMenu>,
-    /// Tabs sliding in (`domain::tab_slide`), by id, from when they
-    /// appeared; a tab leaves when its slide ends or it closes.
-    slides: Vec<(u64, std::time::Instant)>,
-    /// The tab ids the strip last drew; `None` before its first frame, so
-    /// the tabs a window opens with do not slide in.
-    drawn: Option<Vec<u64>>,
-    /// Redraws every frame while a tab slides.
-    slide_ticker: Option<Task<()>>,
-    /// Each tab as the strip last drew it (label, width): a closed one
-    /// shrinks out from that.
-    shown: Vec<(u64, TabLabel, f32)>,
-    /// Closed tabs shrinking out (`domain::tab_slide::shrink`).
-    closing: Vec<Closing>,
-    /// Each tab's width easing to the layout's (`--tab-px`'s transition),
-    /// and the duration of the last change in count (a close eases over
-    /// the shrink's, an open over the slide-in's).
-    width_ease: std::collections::HashMap<u64, tab_slide::WidthEase>,
-    width_over: std::time::Duration,
-    /// Each tab's shift easing aside while a tab would land among them
-    /// (`.tab-list.reordering > .tab`'s 160ms transform), by id.
-    shift_ease: std::collections::HashMap<u64, tab_slide::WidthEase>,
-    /// The tabs, in order, the shifts were last eased for.
-    shift_order: Vec<u64>,
-    /// A tab from another window that would land here: its stand-in's
-    /// left edge on the strip (design pixels, easing as the place moves)
-    /// and how far it has faded in.
-    arriving: Option<(tab_slide::WidthEase, tab_slide::WidthEase)>,
     /// Each tab's box as last painted, unlifted: the tab a file drag is
     /// over lifts, which moves its box, so `drag_over` cannot draw it, and
     /// its hitbox no longer covers its bottom edge, so the strip takes the
@@ -165,10 +137,6 @@ struct RevealKey {
     count: usize,
     layout: (i32, i32, i32),
     view: i32,
-    /// Every tab has finished sliding in: `onintroend` reveals the active
-    /// tab again once it has grown, as a reveal made at its 34px seed
-    /// scrolled only to the painted end (PIX-1213 f).
-    grown: bool,
 }
 
 /// The strip's geometry this frame (CSS pixels, before zoom).
@@ -214,16 +182,6 @@ impl Geometry {
             TAB_BLEED
         }
     }
-}
-
-/// A closed tab shrinking out of the strip, at its place among the tabs
-/// left (`index`), from when it closed.
-struct Closing {
-    id: u64,
-    index: usize,
-    label: TabLabel,
-    width: f32,
-    at: std::time::Instant,
 }
 
 /// A tab's label: inside a repository, its root and the folder; otherwise
@@ -296,124 +254,6 @@ impl WorkspaceView {
         seam_in(t, zoom, device, bar, active, view)
     }
 
-    /// Each tab's eased slide-in progress this frame (1 when settled):
-    /// tabs that appeared since the last frame start sliding and tabs that
-    /// left start shrinking out, unless the user reduces motion, and a
-    /// ticker redraws until every slide ends.
-    fn step_slides(&mut self, cx: &mut Context<Self>) -> Vec<f32> {
-        let now = cx.background_executor().now();
-        let ids: Vec<u64> = self.model.tabs().iter().map(|t| t.id).collect();
-        let animate = !cx.reduce_motion();
-        let strip = &mut self.tabs;
-        if let Some(drawn) = strip.drawn.as_ref().filter(|_| animate) {
-            let new = ids.iter().filter(|id| !drawn.contains(id));
-            strip.slides.extend(new.map(|id| (*id, now)));
-            for (pos, gone) in drawn.iter().enumerate() {
-                if ids.contains(gone) {
-                    continue;
-                }
-                if let Some((_, label, width)) = strip.shown.iter().find(|(s, ..)| s == gone) {
-                    strip.closing.push(Closing {
-                        id: *gone,
-                        index: drawn[..pos].iter().filter(|d| ids.contains(d)).count(),
-                        label: label.clone(),
-                        width: *width,
-                        at: now,
-                    });
-                }
-            }
-        }
-        if let Some(drawn) = strip.drawn.as_ref() {
-            strip.width_over = match ids.len().cmp(&drawn.len()) {
-                std::cmp::Ordering::Less => tab_slide::SLIDE_OUT,
-                std::cmp::Ordering::Greater => tab_slide::SLIDE_IN,
-                std::cmp::Ordering::Equal => strip.width_over,
-            };
-        }
-        strip.drawn = Some(ids.clone());
-        let running = |at: &std::time::Instant| {
-            animate && now.saturating_duration_since(*at) < tab_slide::SLIDE_IN
-        };
-        strip
-            .slides
-            .retain(|(id, at)| ids.contains(id) && running(at));
-        strip
-            .closing
-            .retain(|c| animate && now.saturating_duration_since(c.at) < tab_slide::SLIDE_OUT);
-        if strip.slides.is_empty() && strip.closing.is_empty() {
-            strip.slide_ticker = None;
-        } else if strip.slide_ticker.is_none() {
-            strip.slide_ticker = Some(cx.spawn(async move |this, cx| loop {
-                cx.background_executor().timer(EDGE_FRAME).await;
-                let more = this
-                    .update(cx, |this, cx| {
-                        cx.notify();
-                        let now = cx.background_executor().now();
-                        let since = |at: &std::time::Instant| now.saturating_duration_since(*at);
-                        this.tabs
-                            .slides
-                            .iter()
-                            .any(|(_, at)| since(at) < tab_slide::SLIDE_IN)
-                            || this
-                                .tabs
-                                .closing
-                                .iter()
-                                .any(|c| since(&c.at) < tab_slide::SLIDE_OUT)
-                    })
-                    .unwrap_or(false);
-                if !more {
-                    break;
-                }
-            }));
-        }
-        let slides = &self.tabs.slides;
-        ids.iter()
-            .map(|id| match slides.iter().find(|(s, _)| s == id) {
-                Some((_, at)) => {
-                    tab_slide::cubic_out(tab_slide::progress(now.saturating_duration_since(*at)))
-                }
-                None => 1.0,
-            })
-            .collect()
-    }
-
-    /// Each tab's width this frame: the layout's, eased from where it was
-    /// while the tabs fit (an overflowing strip, a tab sliding in and
-    /// reduced motion take it whole). Redraws until the eases end.
-    fn eased_widths(
-        &mut self,
-        fulls: &[f32],
-        ease: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<f32> {
-        let now = cx.background_executor().now();
-        let strip = &mut self.tabs;
-        let ids: Vec<u64> = self.model.tabs().iter().map(|t| t.id).collect();
-        strip.width_ease.retain(|id, _| ids.contains(id));
-        let over = strip.width_over;
-        let widths = ids
-            .iter()
-            .zip(fulls)
-            .map(|(id, full)| {
-                let e = strip
-                    .width_ease
-                    .entry(*id)
-                    .or_insert_with(|| tab_slide::WidthEase::at_rest(*full, now));
-                if ease {
-                    e.retarget(*full, over, now);
-                } else {
-                    *e = tab_slide::WidthEase::at_rest(*full, now);
-                }
-                e.width(now)
-            })
-            .collect();
-        if strip.width_ease.values().any(|e| e.running(now)) {
-            window.request_animation_frame();
-        }
-        widths
-    }
-
     fn strip_geometry(&self, scale: f32) -> Geometry {
         let count = self.model.tabs().len();
         let reserve = if self.tabs.narrow.get() {
@@ -481,7 +321,7 @@ impl WorkspaceView {
     }
 
     /// Reveals the active tab when what decides its place changed.
-    fn reveal_active_tab(&self, geometry: &Geometry, grown: bool, scale: f32) {
+    fn reveal_active_tab(&self, geometry: &Geometry, scale: f32) {
         let active = self.model.active_index();
         let key = RevealKey {
             active,
@@ -492,7 +332,6 @@ impl WorkspaceView {
                 geometry.layout.total_width.round() as i32,
             ),
             view: geometry.view().round() as i32,
-            grown,
         };
         if self.tabs.revealed.replace(Some(key)) == Some(key) {
             return;
@@ -847,79 +686,22 @@ impl WorkspaceView {
         }
     }
 
-    /// The landing's shifts as the tabs draw them this frame: easing to
-    /// them, and back as the landing goes away, but at rest at once when
-    /// the tabs change (a drop laid the strip out anew) or under reduced
-    /// motion.
-    fn eased_shifts(&mut self, targets: &[f32], window: &mut Window, cx: &App) -> Vec<f32> {
-        let now = cx.background_executor().now();
-        let ids: Vec<u64> = self.model.tabs().iter().map(|t| t.id).collect();
-        let strip = &mut self.tabs;
-        let ease = strip.shift_order == ids && !cx.reduce_motion();
-        strip.shift_order.clone_from(&ids);
-        strip.shift_ease.retain(|id, _| ids.contains(id));
-        let shifts = ids
-            .iter()
-            .zip(targets)
-            .map(|(id, to)| {
-                let e = strip
-                    .shift_ease
-                    .entry(*id)
-                    .or_insert_with(|| tab_slide::WidthEase::at_rest(0.0, now));
-                if ease {
-                    e.retarget(*to, REORDER_EASE, now);
-                } else {
-                    *e = tab_slide::WidthEase::at_rest(*to, now);
-                }
-                e.width(now)
-            })
-            .collect();
-        if strip.shift_ease.values().any(|e| e.running(now)) {
-            window.request_animation_frame();
-        }
-        shifts
-    }
-
     /// The stand-in for a tab arriving from another window: dimmed and
     /// outlined in the gap the strip opens for it, as its own strip shows
-    /// it (`.tab.dragging`), fading in and following the gap as it moves.
+    /// it (`.tab.dragging`).
     fn arriving_tab(
-        &mut self,
+        &self,
         arriving: Option<(f32, f32, TabLabel)>,
         tab_box: Option<Bounds<Pixels>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &App,
     ) -> Option<AnyElement> {
-        let now = cx.background_executor().now();
-        let Some((left, width, label)) = arriving else {
-            self.tabs.arriving = None;
-            return None;
-        };
-        let over = if cx.reduce_motion() {
-            std::time::Duration::ZERO
-        } else {
-            REORDER_EASE
-        };
-        let (x, shown) = self.tabs.arriving.get_or_insert_with(|| {
-            let mut shown = tab_slide::WidthEase::at_rest(0.0, now);
-            shown.retarget(1.0, over, now);
-            (tab_slide::WidthEase::at_rest(left, now), shown)
-        });
-        x.retarget(left, over, now);
-        let (x, shown) = (x.width(now), shown.width(now));
-        if self
-            .tabs
-            .arriving
-            .is_some_and(|(x, s)| x.running(now) || s.running(now))
-        {
-            window.request_animation_frame();
-        }
+        let (left, width, label) = arriving?;
         let tab_box = tab_box?;
         let tk = Tokens::get(cx);
         let scale = tk.scale;
         let view = self.tabs.scroll.bounds();
         let at = point(
-            view.left() + px((x - self.strip_scroll(scale)) * scale),
+            view.left() + px((left - self.strip_scroll(scale)) * scale),
             tab_box.top(),
         );
         let icon = tab_icon(&label, false, &tk, cx);
@@ -939,7 +721,7 @@ impl WorkspaceView {
                         .pr(tk.px(8.))
                         .overflow_hidden()
                         .rounded(tk.px(6.))
-                        .opacity(0.5 * shown)
+                        .opacity(0.5)
                         .bg(tk.c(|t| t.control_fill_secondary.over(t.tab_strip_shade())))
                         .text_size(tk.text_px(13.))
                         .text_color(tk.c(|t| t.text_primary))
@@ -1387,14 +1169,8 @@ impl WorkspaceView {
         if !shown {
             self.tabs.press = None;
             self.tabs.search = None;
-            // A strip that appears again mounts with its tabs in place.
-            self.tabs.drawn = None;
-            self.tabs.width_ease.clear();
-            self.tabs.slides.clear();
-            self.tabs.closing.clear();
             return None;
         }
-        let slides = self.step_slides(cx);
         let scale = tk.scale;
         // The layout's seam (`domain::layout::TabSeam`): its lead, the row
         // under the strip, and whether quads draw it (a flat seam) or the
@@ -1439,14 +1215,13 @@ impl WorkspaceView {
             .narrow
             .set(f32::from(window.viewport_size().width) <= NARROW_WINDOW);
         let g = self.strip_geometry(scale);
-        self.reveal_active_tab(&g, slides.iter().all(|p| *p >= 1.0), scale);
+        self.reveal_active_tab(&g, scale);
         let labels = self.tab_labels(cx);
         let active = self.model.active_index();
         let landing = self.tab_landing(&g, window, cx);
-        let shifts = self.eased_shifts(&landing.shifts, window, cx);
-        let dragged = landing.dragged;
+        let (shifts, dragged) = (landing.shifts, landing.dragged);
         let tab_box = self.tabs.drop_boxes.borrow().first().map(|(_, b)| *b);
-        let arriving = self.arriving_tab(landing.arriving, tab_box, window, cx);
+        let arriving = self.arriving_tab(landing.arriving, tab_box, cx);
         // The surface the active tab shows: the pane's (a flat seam or
         // standalone card paints it), or the window body / titlebar surface
         // through the raster's hole.
@@ -1494,41 +1269,18 @@ impl WorkspaceView {
         let pill = tk.c(|t| t.control_fill_secondary.over(t.tab_strip_shade()));
         let divider = tk.c(|t| t.divider.over(t.tab_strip_shade()));
         let primary = tk.c(|t| t.text_primary);
-        // How much narrower the sliding tabs draw than the layout: the
-        // controls after the strip ride behind them (`tab-overflow.spec.ts`).
-        let fulls: Vec<f32> = (0..count).map(|i| g.layout.width_of(i, active)).collect();
-        let eased = self.eased_widths(
-            &fulls,
-            !g.layout.overflowing && !cx.reduce_motion(),
-            window,
-            cx,
-        );
-        // A sliding tab grows to its final width; the others ease to theirs.
-        let widths: Vec<f32> = (0..count)
-            .map(|i| {
-                if slides[i] < 1.0 {
-                    tab_slide::grown_width(fulls[i], i == active, slides[i])
-                } else {
-                    eased[i]
-                }
-            })
-            .collect();
-        let deficit: f32 = (0..count).map(|i| fulls[i] - widths[i]).sum();
         let file_drop = self.file_drop_tab(window, cx);
         self.tabs.drop_boxes.borrow_mut().clear();
         let lift = crate::ui::layout::len(tk, 1.);
         let ids: Vec<u64> = self.model.tabs().iter().map(|t| t.id).collect();
-        let mut shown = Vec::with_capacity(count);
-        let mut tabs: Vec<AnyElement> = labels
+        let tabs: Vec<AnyElement> = labels
             .into_iter()
             .enumerate()
             .map(|(i, (label, path))| {
                 let selected = i == active;
                 let icon_only = !selected && g.layout.icon_only;
                 let is_dragged = dragged == Some(i);
-                let slide = slides[i];
-                let width = widths[i];
-                shown.push((ids[i], label.clone(), width));
+                let width = g.layout.width_of(i, active);
                 // A separator sits on a tab's right edge, hidden beside the
                 // active tab and while tabs move (`default.css`).
                 let separator = show_separator
@@ -1547,7 +1299,20 @@ impl WorkspaceView {
                     .filter(|r| r.tab == tab_id)
                     .map(|r| r.input.clone());
                 let renaming = rename_field.is_some();
-                let tab = tab_face(("tab", i), tab_h, tab_mb, mono_font.clone(), tk)
+                // `.window-tab { font-size: 12px; letter-spacing: -0.01em }`
+                // (`window-tab-bar.css`): -0.12px, not the body's -0.14.
+                let tab = div()
+                    .id(("tab", i))
+                    .test_support()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(tk.px(8.))
+                    .h(tk.px(tab_h))
+                    .mb(tk.px(tab_mb))
+                    .when_some(mono_font.clone(), |d, f| d.font_family(f))
+                    .text_size(tk.text_px(12.))
+                    .letter_spacing(tk.tracking(-0.01, 12.))
                     .group("tab")
                     .relative()
                     .left(tk.px(shifts.get(i).copied().unwrap_or(0.)))
@@ -1704,7 +1469,12 @@ impl WorkspaceView {
                         MouseButton::Middle,
                         cx.listener(move |this, _, w, cx| this.run_tab(TabAction::Close(i), w, cx)),
                     )
-                    .child(tab_icon_slot(&label, selected, tk, cx))
+                    .child(
+                        div()
+                            .flex_none()
+                            .opacity(if selected { 1.0 } else { 0.85 })
+                            .child(tab_icon(&label, selected, tk, cx)),
+                    )
                     .when(!icon_only, |d| {
                         let close = div()
                             .id(("tab-close", i))
@@ -1728,11 +1498,6 @@ impl WorkspaceView {
                                     .top(tk.px(5.))
                                     .invisible()
                                     .group_hover("tab", |s| s.visible())
-                            })
-                            // A seeded tab's button fades in over the last
-                            // third of its slide (`.tab.active .tab-close`).
-                            .when(selected && slide < 1.0, |d| {
-                                d.opacity(tab_slide::close_alpha(slide))
                             })
                             .hover(move |s| s.bg(pill).text_color(primary))
                             .gtk_tooltip("Close")
@@ -1840,32 +1605,6 @@ impl WorkspaceView {
                 keyed::control(tab, stop, activate, tk, window, cx).into_any_element()
             })
             .collect();
-        self.tabs.shown = shown;
-        // Closed tabs shrink out where they stood; the controls after the
-        // strip ride in behind them.
-        let now = cx.background_executor().now();
-        let mut excess = 0.;
-        // Inserted last first, so ghosts sharing a place (Close Others)
-        // keep their order.
-        for c in self.tabs.closing.iter().rev() {
-            let t = tab_slide::shrink(now.saturating_duration_since(c.at));
-            // Its width and the strip's gap before it (held until it
-            // leaves, as the WebView's outro element keeps it), in design
-            // pixels.
-            excess += c.width * t + g.layout.gap;
-            let ghost = closing_tab(
-                c,
-                t,
-                [tab_h, tab_mb],
-                inactive_pad,
-                inactive_text,
-                mono_font.clone(),
-                tk,
-                cx,
-            );
-            tabs.insert(c.index.min(tabs.len()), ghost);
-        }
-        let deficit = deficit - excess;
 
         let scroll = self.strip_scroll(scale);
         // `.new-tab-btn` is 30px; the compact sheet's control height stands
@@ -1918,7 +1657,7 @@ impl WorkspaceView {
         // so it also hides what lies outside the group: the lead at the
         // start, the bleed at the end.
         let (fade_start, fade_end) =
-            tab_slide::edge_fade(g.layout.overflowing, scroll, g.max_scroll());
+            tab_strip::edge_fade(g.layout.overflowing, scroll, g.max_scroll());
         let solid = if g.arrows { SCROLL_BUTTON_WIDTH } else { 0. };
         let edge_fade = |id: &'static str, start: bool| {
             let solid = solid + if start { g.lead } else { TAB_BLEED };
@@ -1985,18 +1724,13 @@ impl WorkspaceView {
                         .size_full(),
                 )
             })
-            // A strip that fits is exactly its tabs: sliding ones narrow it
-            // and closing ones widen it past its settled width, never past
-            // its room (a closing tab that made it overflow still clips).
+            // A strip that fits is exactly its tabs.
             // The scroller overhangs New tab by the bleed, unseen by the
             // layout: the active tab's right foot and ring hang there while
             // the strip fits, the scroll extent's `trail` once it overflows.
             // On the device grid, not whole CSS pixels, as the tabs it
-            // holds (a sliding tab's width is fractional and New tab rides
-            // behind it).
-            .w(px(
-                ((g.content() - deficit).min(g.room) + TAB_BLEED) * tk.scale
-            ))
+            // holds.
+            .w(px((g.content().min(g.room) + TAB_BLEED) * tk.scale))
             .mr(-px(TAB_BLEED * tk.scale))
             .h_full()
             .children(start_stop)
@@ -2029,7 +1763,7 @@ impl WorkspaceView {
                         .flex_none()
                         .items_end()
                         .h_full()
-                        .w(px((g.layout.total_width - deficit) * tk.scale))
+                        .w(px(g.layout.total_width * tk.scale))
                         .gap(px(g.layout.gap * tk.scale))
                         .children(track.map(|t| tab_track(&t, tk)))
                         .children(tabs),
@@ -2287,9 +2021,6 @@ struct Landing {
     arriving: Option<(f32, f32, TabLabel)>,
 }
 
-/// `.tab-list.reordering > .tab`'s transition.
-const REORDER_EASE: std::time::Duration = std::time::Duration::from_millis(160);
-
 /// A tab being dragged, shown under the pointer as a ghost: on a strip it
 /// goes there (`WorkspaceView::drop_tab`), anywhere else `released` decides.
 #[derive(Clone)]
@@ -2462,39 +2193,6 @@ fn file_drop_target<E: Styled>(s: E, tk: &Tokens) -> E {
         .top(-crate::ui::layout::len(tk, 1.))
 }
 
-/// A closed tab shrinking out (`tabSlide`'s outro, `sized`): drawn
-/// unselected (`showUnselected`), `t` of its width and padding, its content
-/// fading first; it takes no input.
-#[allow(clippy::too_many_arguments)]
-fn closing_tab(
-    c: &Closing,
-    t: f32,
-    [tab_h, tab_mb]: [f32; 2],
-    pad: [f32; 2],
-    text: Hsla,
-    mono: Option<SharedString>,
-    tk: &Tokens,
-    cx: &App,
-) -> AnyElement {
-    tab_face(("tab-closing", c.id as usize), tab_h, tab_mb, mono, tk)
-        .map(|d| strip_share(d, c.width * t, tk.scale))
-        .pl(tk.px(pad[0] * t))
-        .pr(tk.px(pad[1] * t))
-        .overflow_hidden()
-        .opacity(tab_slide::content_alpha(t))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(text)
-        .child(tab_icon_slot(&c.label, false, tk, cx))
-        .child(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(c.label.text()),
-        )
-        .into_any_element()
-}
-
 /// A tab in the strip's list: `width` design pixels at `scale`, with its
 /// edges where the WebView's fractional `--tab-px` puts them. An authored
 /// width is snapped to the device grid, so forty 44.8px tabs drew 46.5px
@@ -2509,7 +2207,7 @@ fn strip_share<S: Styled>(d: S, width: f32, scale: f32) -> S {
 
 /// The tab list's `::before` (Soft Cards' segmented-control track, #2137):
 /// behind the tabs, on the list's bottom, past its ends by the overhang, so
-/// it follows every slide, drag and scroll the list makes.
+/// it follows every drag and scroll the list makes.
 fn tab_track(t: &crate::domain::layout::TabTrack, tk: &Tokens) -> AnyElement {
     div()
         .id("tab-track")
@@ -2526,37 +2224,6 @@ fn tab_track(t: &crate::domain::layout::TabTrack, tk: &Tokens) -> AnyElement {
                 .border_color(crate::ui::theme::hsla(b.color))
         })
         .into_any_element()
-}
-
-/// A tab's box and type, shared by the tabs and the closing ghosts:
-/// `.window-tab { font-size: 12px; letter-spacing: -0.01em }`
-/// (`window-tab-bar.css`): -0.12px, not the body's -0.14.
-fn tab_face(
-    id: impl Into<ElementId>,
-    tab_h: f32,
-    margin_bottom: f32,
-    mono: Option<SharedString>,
-    tk: &Tokens,
-) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
-    div()
-        .id(id)
-        .test_support()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(tk.px(8.))
-        .h(tk.px(tab_h))
-        .mb(tk.px(margin_bottom))
-        .when_some(mono, |d, f| d.font_family(f))
-        .text_size(tk.text_px(12.))
-        .letter_spacing(tk.tracking(-0.01, 12.))
-}
-
-fn tab_icon_slot(label: &TabLabel, selected: bool, tk: &Tokens, cx: &App) -> Div {
-    div()
-        .flex_none()
-        .opacity(if selected { 1.0 } else { 0.85 })
-        .child(tab_icon(label, selected, tk, cx))
 }
 
 fn tab_icon(label: &TabLabel, selected: bool, tk: &Tokens, cx: &App) -> AnyElement {

@@ -89,7 +89,6 @@ pub mod status;
 pub mod symlink;
 pub mod syntax;
 pub mod tab_reorder;
-pub mod tab_slide;
 pub mod tab_strip;
 pub mod tab_transfer;
 pub mod terminal_keys;

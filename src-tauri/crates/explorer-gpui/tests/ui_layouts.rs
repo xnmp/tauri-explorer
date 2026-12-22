@@ -2176,55 +2176,23 @@ fn the_tab_outline_holds_at_rest_and_on_hover(cx: &mut TestAppContext) {
 }
 
 /// `openingAndClosing` and `zoomed` for the flat cells (RN-15, RN-14):
-/// a tab opening, held at 15%, 50% and 85% of its slide in, and the
-/// selected tab closing, held at those points of its shrink, at 100% and
-/// 125%: every held frame keeps the outline, foot and shade.
+/// the first frame after a tab opens or the selected tab closes, with
+/// motion on, keeps the outline, foot and shade, at 100% and 125%.
 #[gpui_kit::test]
 fn the_tab_outline_holds_while_a_tab_opens_and_closes(cx: &mut TestAppContext) {
-    use explorer_gpui::domain::tab_slide::{SLIDE_IN, SLIDE_OUT};
-    use std::time::Duration;
-    let held = |cx: &mut TestAppContext, fx: &Fixture, ms: u64| {
-        cx.executor().advance_clock(Duration::from_millis(ms));
-        cx.run_until_parked();
-        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
-            .unwrap();
-    };
     for cell in OUTLINE_CELLS {
         for zoom in [100, 125] {
-            for (what, id, slide) in [
-                ("opening", CommandId::NewTab, SLIDE_IN),
-                ("closing", CommandId::CloseTab, SLIDE_OUT),
-            ] {
-                // At 125% the spec holds the slide halfway only.
-                let fractions: &[f64] = if zoom == 100 {
-                    &[0.15, 0.5, 0.85]
-                } else {
-                    &[0.5]
-                };
-                for &fraction in fractions {
-                    let fx = outline_fixture(cx, cell, zoom, 3, 1);
-                    let closed = fx.ws.read_with(cx, |ws, _| ws.workspace().tabs()[1].id);
-                    cx.update(|cx| cx.set_reduce_motion(false));
-                    cx.dispatch_action(fx.handle, Run::keys(id));
-                    held(cx, &fx, (slide.as_millis() as f64 * fraction) as u64);
-                    let active = fx.ws.read_with(cx, |ws, _| ws.workspace().active_index());
-                    let case = format!("{cell:?} at {zoom}%, {what} at {fraction}");
-                    expect_outline(cx, &fx, active, &case);
-                    // The frame was held mid-slide.
-                    if id == CommandId::NewTab {
-                        let w = get_tab(cx, &fx, active).size.width;
-                        held(cx, &fx, 1000);
-                        let full = get_tab(cx, &fx, active).size.width;
-                        assert!(w < full, "{case}: {w:?} was still growing to {full:?}");
-                    } else {
-                        let ghost = ("tab-closing", closed as usize);
-                        assert!(
-                            find(cx, &fx, ghost).is_some(),
-                            "{case}: the closed tab still shrinks"
-                        );
-                    }
-                    cx.update(|cx| cx.set_reduce_motion(true));
-                }
+            for id in [CommandId::NewTab, CommandId::CloseTab] {
+                let fx = outline_fixture(cx, cell, zoom, 3, 1);
+                cx.update(|cx| cx.set_reduce_motion(false));
+                cx.update_window(fx.handle, |_, w, cx| {
+                    fx.ws.update(cx, |ws, cx| ws.run(id, w, cx));
+                    w.render_frame(cx);
+                })
+                .unwrap();
+                let active = fx.ws.read_with(cx, |ws, _| ws.workspace().active_index());
+                expect_outline(cx, &fx, active, &format!("{cell:?} at {zoom}%, {id:?}"));
+                cx.update(|cx| cx.set_reduce_motion(true));
             }
         }
     }

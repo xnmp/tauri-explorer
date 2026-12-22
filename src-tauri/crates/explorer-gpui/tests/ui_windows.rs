@@ -3920,9 +3920,9 @@ fn another_buttons_release_does_not_drop_a_floating_tab(cx: &mut TestAppContext)
 /// move the tab into another window, then an accent bar did, "too crude".
 /// As the WebView's reorder shows a landing (`.tab-list.reordering`), the
 /// tabs make way: over another window's strip the tabs from the pointer on
-/// ease right, opening a gap where a dimmed, outlined stand-in of the tab
+/// move right, opening a gap where a dimmed, outlined stand-in of the tab
 /// sits; over its content the gap opens after the last tab. Back over its
-/// own strip the tabs it passes ease aside. The window it left shows no
+/// own strip the tabs it passes move aside. Each is there on the next frame. The window it left shows no
 /// stand-in, and once released nothing stays shifted.
 #[cfg(target_os = "linux")]
 #[gpui_kit::test]
@@ -3965,17 +3965,11 @@ fn a_carried_tab_shows_where_it_would_land(cx: &mut TestAppContext) {
     vcx.simulate_event(FileDropEvent::Pending {
         position: over_strip,
     });
-    let (_, start, _) = frame(cx, child, 0);
-    let (_, mid, _) = frame(cx, child, 60);
-    let (stand_in, moved, moved_last) = frame(cx, child, 200);
+    let (stand_in, moved, moved_last) = frame(cx, child, 0);
     let room = moved.left() - first.left();
     assert!(
         room > first.size.width * 0.5,
         "the tabs make way: {moved:?} from {first:?}"
-    );
-    assert!(
-        start.left() - first.left() < room * 0.5 && mid.left() > start.left(),
-        "they ease aside: {start:?}, {mid:?}, {moved:?}"
     );
     assert!(
         (moved_last.left() - last.left() - room).abs() <= px(1.),
@@ -3993,8 +3987,7 @@ fn a_carried_tab_shows_where_it_would_land(cx: &mut TestAppContext) {
     vcx.simulate_event(FileDropEvent::Pending {
         position: over_content,
     });
-    frame(cx, child, 0);
-    let (stand_in, back, _) = frame(cx, child, 200);
+    let (stand_in, back, _) = frame(cx, child, 0);
     assert!(
         (back.left() - first.left()).abs() <= px(1.),
         "over the content the tabs stay: {back:?} vs {first:?}"
@@ -4010,7 +4003,7 @@ fn a_carried_tab_shows_where_it_would_land(cx: &mut TestAppContext) {
         "no stand-in in the window it left"
     );
 
-    // Back over its own strip, the tab it passes eases aside.
+    // Back over its own strip, the tab it passes moves aside.
     let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
     let home = point(own_first.left() + px(10.), own_first.center().y);
     vcx.simulate_event(FileDropEvent::Entered {
@@ -4018,8 +4011,7 @@ fn a_carried_tab_shows_where_it_would_land(cx: &mut TestAppContext) {
         paths: ExternalPaths(Default::default()),
     });
     vcx.simulate_event(FileDropEvent::Pending { position: home });
-    frame(cx, fx.handle, 0);
-    let (stand_in, passed, _) = frame(cx, fx.handle, 200);
+    let (stand_in, passed, _) = frame(cx, fx.handle, 0);
     assert!(
         passed.left() > own_first.left() + own_first.size.width * 0.5,
         "the tab it passes moves aside: {passed:?} from {own_first:?}"

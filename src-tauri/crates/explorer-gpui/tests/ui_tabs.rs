@@ -855,152 +855,15 @@ fn frame(cx: &mut TestAppContext, fx: &Fixture, ms: u64) {
         .unwrap();
 }
 
-/// `tab-overflow.spec.ts` "a new tab opens from a small seed to its full
-/// width with no jump" and "the new-tab button rides behind a tab sliding
-/// in": the new active tab draws from its 34px seed on the first frame,
-/// grows every frame without a jump, and New tab keeps its gap to it.
-#[gpui_kit::test]
-fn a_new_tab_grows_from_its_seed_with_the_new_tab_button_behind_it(cx: &mut TestAppContext) {
-    let fx = fixture(cx, 1200.);
-    open_tabs(cx, &fx, 2);
-    let gap = |cx: &mut TestAppContext, last: usize| {
-        f32::from(find(cx, &fx, "new-tab").expect("new tab").left() - tab(cx, &fx, last).right())
-    };
-    let settled = gap(cx, 1);
-    cx.update(|cx| cx.set_reduce_motion(false));
-    run(cx, &fx, CommandId::NewTab);
-    assert_eq!(active_index(cx, &fx), 2);
-    let mut widths = vec![f32::from(tab(cx, &fx, 2).size.width)];
-    assert!(
-        (widths[0] - 34.).abs() < 0.5,
-        "the first frame shows the seed: {widths:?}"
-    );
-    for _ in 0..14 {
-        let g = gap(cx, 2);
-        assert!(
-            (g - settled).abs() < 0.5,
-            "New tab rides behind: {g} vs {settled}"
-        );
-        frame(cx, &fx, 16);
-        widths.push(f32::from(tab(cx, &fx, 2).size.width));
-    }
-    frame(cx, &fx, 200);
-    let full = f32::from(tab(cx, &fx, 2).size.width);
-    widths.push(full);
-    assert!(full > 100., "grown to a full tab: {widths:?}");
-    assert!(
-        widths.windows(2).all(|w| w[1] >= w[0] - 0.01),
-        "never shrinks: {widths:?}"
-    );
-    let biggest = widths.windows(2).map(|w| w[1] - w[0]).fold(0., f32::max);
-    assert!(biggest < (full - 34.) * 0.5, "no jump: {widths:?}");
-    assert!(
-        widths
-            .iter()
-            .filter(|w| **w > 34.5 && **w < full - 0.5)
-            .count()
-            >= 3
-    );
-    assert!((gap(cx, 2) - settled).abs() < 0.5);
-    // Reduced motion opens the next tab at its full width.
-    cx.update(|cx| cx.set_reduce_motion(true));
-    run(cx, &fx, CommandId::NewTab);
-    assert!(f32::from(tab(cx, &fx, 3).size.width) > 100.);
-}
-
-/// AUD-7b (`WindowTabBar.svelte:660`, `tabSlide` out, `b8157490a`): a
-/// closed tab shrinks out over 120ms, drawn unselected where it stood, its
-/// content fading first, with New tab riding in behind it; it then leaves
-/// the strip. Under reduced motion it goes at once.
-#[gpui_kit::test]
-fn a_closed_tab_shrinks_out_with_the_new_tab_button_behind_it(cx: &mut TestAppContext) {
-    let fx = fixture(cx, 1200.);
-    open_tabs(cx, &fx, 3);
-    let gap = |cx: &mut TestAppContext, last: Bounds<Pixels>| {
-        f32::from(find(cx, &fx, "new-tab").expect("new tab").left() - last.right())
-    };
-    let last = tab(cx, &fx, 2);
-    let settled = gap(cx, last);
-    let full = f32::from(tab(cx, &fx, 2).size.width);
-    let closed = *tab_ids(cx, &fx).last().unwrap();
-    let ghost = ("tab-closing", closed as usize);
-    cx.update(|cx| cx.set_reduce_motion(false));
-    run(cx, &fx, CommandId::CloseTab);
-    assert_eq!(tab_ids(cx, &fx).len(), 2);
-    let first = find(cx, &fx, ghost).expect("the closed tab, shrinking out");
-    assert!(
-        (f32::from(first.size.width) - full).abs() < 0.5,
-        "{first:?}"
-    );
-    assert!(first.left() >= tab(cx, &fx, 1).right(), "where it stood");
-    let mut widths = vec![f32::from(first.size.width)];
-    for _ in 0..6 {
-        frame(cx, &fx, 16);
-        let Some(b) = find(cx, &fx, ghost) else { break };
-        strip_holds_its_invariants(cx, &fx, &format!("closing at {b:?}"));
-        let g = gap(cx, b);
-        assert!(
-            (g - settled).abs() < 0.5,
-            "New tab rides behind: {g} vs {settled} at {b:?}"
-        );
-        widths.push(f32::from(b.size.width));
-    }
-    assert!(
-        widths.windows(2).all(|w| w[1] < w[0]),
-        "shrinking: {widths:?}"
-    );
-    assert!(
-        widths.iter().any(|w| *w > 5. && *w < full - 5.),
-        "{widths:?}"
-    );
-    frame(cx, &fx, 200);
-    assert!(find(cx, &fx, ghost).is_none(), "gone once it has shrunk");
-    let last = tab(cx, &fx, 1);
-    assert!((gap(cx, last) - settled).abs() < 0.5);
-    cx.update(|cx| cx.set_reduce_motion(true));
-    run(cx, &fx, CommandId::NewTab);
-    let closed = *tab_ids(cx, &fx).last().unwrap();
-    run(cx, &fx, CommandId::CloseTab);
-    assert!(find(cx, &fx, ("tab-closing", closed as usize)).is_none());
-}
-
-/// AUD-7c (#1734 `--tab-width-ease`, `window-tab-bar.css`): while the tabs
-/// fit but are compressed, closing one eases the others' widths to their
-/// new share over the 120ms close instead of snapping; reduced motion
-/// snaps.
-#[gpui_kit::test]
-fn a_compressed_strips_other_tabs_ease_their_widths_when_one_closes(cx: &mut TestAppContext) {
-    let fx = fixture(cx, 1000.);
-    open_tabs(cx, &fx, 8);
-    cx.update(|cx| cx.set_reduce_motion(false));
-    frame(cx, &fx, 400);
-    let before = f32::from(tab(cx, &fx, 0).size.width);
-    run(cx, &fx, CommandId::CloseTab);
-    let first = f32::from(tab(cx, &fx, 0).size.width);
-    frame(cx, &fx, 40);
-    let mid = f32::from(tab(cx, &fx, 0).size.width);
-    frame(cx, &fx, 400);
-    let after = f32::from(tab(cx, &fx, 0).size.width);
-    assert!(
-        after > before + 2.,
-        "fewer tabs, wider ones: {before} -> {after}"
-    );
-    assert!((first - before).abs() < 0.5, "starts where it was: {first}");
-    assert!(
-        mid > first + 0.5 && mid < after - 0.5,
-        "{first} < {mid} < {after}"
-    );
-    cx.update(|cx| cx.set_reduce_motion(true));
-    run(cx, &fx, CommandId::CloseTab);
-    let snapped = f32::from(tab(cx, &fx, 0).size.width);
-    frame(cx, &fx, 400);
-    assert_eq!(snapped, f32::from(tab(cx, &fx, 0).size.width));
-}
-
-/// The strip mid-animation: its tabs and a shrinking ghost lie in the
-/// viewport, side by side, never overlapping.
-fn strip_holds_its_invariants(cx: &mut TestAppContext, fx: &Fixture, context: &str) {
-    let surface = cx
+/// The strip as drawn: every tab, New tab and the search button, checked
+/// to lie side by side in the viewport.
+fn strip_places(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    context: &str,
+) -> (Vec<Bounds<Pixels>>, Option<Bounds<Pixels>>) {
+    let count = fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len());
+    let mut surface = cx
         .update_window(fx.handle, |_, w, _| {
             let view = w.find("tab-viewport").bounds();
             common::layout::collect(
@@ -1010,9 +873,7 @@ fn strip_holds_its_invariants(cx: &mut TestAppContext, fx: &Fixture, context: &s
                 common::layout::Rect::of(view),
                 common::layout::Axis::X,
                 |id| {
-                    let n = id
-                        .strip_prefix("tab-closing-")
-                        .or_else(|| id.strip_prefix("tab-"))?;
+                    let n = id.strip_prefix("tab-")?;
                     n.parse::<u64>()
                         .is_ok()
                         .then_some(common::layout::Role::Item)
@@ -1020,11 +881,49 @@ fn strip_holds_its_invariants(cx: &mut TestAppContext, fx: &Fixture, context: &s
             )
         })
         .unwrap();
-    assert!(
-        surface.nodes.len() >= 3,
-        "{context}: two tabs and the ghost"
-    );
+    assert_eq!(surface.nodes.len(), count, "{context}: the tabs drawn");
+    let mut places: Vec<_> = (0..count).map(|i| tab(cx, fx, i)).collect();
+    // A compressed tab clips its title (`tab_title`'s fade).
+    if places.iter().any(|b| b.size.width < px(200.)) {
+        surface.texts.clear();
+    }
     common::layout::assert_clean(&surface, context);
+    places.push(find(cx, fx, "new-tab").expect("new tab"));
+    (places, find(cx, fx, "tab-search-button"))
+}
+
+/// Tabs take their sizes and places at once, with motion on: the first
+/// frame drawn after a tab opens or closes is the settled one, New tab
+/// behind the last tab, in a strip at full widths, a compressed one and
+/// one that starts and stops showing the search button.
+#[gpui_kit::test]
+fn a_tab_opening_or_closing_is_in_place_on_the_first_frame(cx: &mut TestAppContext) {
+    for (width, count) in [(1200., 3), (1000., 8), (680., 6)] {
+        let fx = fixture(cx, width);
+        open_tabs(cx, &fx, count);
+        cx.update(|cx| cx.set_reduce_motion(false));
+        let gap = |places: &[Bounds<Pixels>]| {
+            f32::from(places[places.len() - 1].left() - places[places.len() - 2].right())
+        };
+        let (before, _) = strip_places(cx, &fx, "at rest");
+        for id in [CommandId::NewTab, CommandId::CloseTab, CommandId::CloseTab] {
+            let context = format!("{id:?} from {count} tabs at {width}px");
+            // Drawn before anything the command schedules runs.
+            cx.update_window(fx.handle, |_, w, cx| {
+                fx.ws.update(cx, |ws, cx| ws.run(id, w, cx));
+                w.render_frame(cx);
+            })
+            .unwrap();
+            let first = strip_places(cx, &fx, &context);
+            assert!(
+                (gap(&first.0) - gap(&before)).abs() < 0.5,
+                "{context}: New tab follows the last tab: {first:?}"
+            );
+            frame(cx, &fx, 1000);
+            assert_eq!(first, strip_places(cx, &fx, &context), "{context}");
+        }
+        cx.update(|cx| cx.set_reduce_motion(true));
+    }
 }
 
 /// `window-tab-bar.css` `.fade-start`/`.fade-end`: an overflowing strip
@@ -1126,22 +1025,16 @@ fn the_scroll_arrows_and_picker_sit_where_the_webviews_do(cx: &mut TestAppContex
 }
 
 /// PIX-1213 (f), `tabs-overflow-fade-start` of parity run 2026-12-13: with
-/// motion on, each new tab slides in from its 34px seed, so a reveal made
-/// at the first frame scrolled only to the strip's painted end and left the
-/// grown newest tab clipped under the right arrow. `WindowTabBar.svelte`'s
-/// `onintroend` reveals the active tab again once its slide ends
-/// (`revealActiveTab`): the newest tab sits fully in view at the end, with
-/// no right arrow.
+/// motion on, each new tab in an overflowing strip is revealed whole as it
+/// opens: it sits fully in view at the end, with no right arrow.
 #[gpui_kit::test]
-fn the_newest_tab_is_revealed_again_once_its_slide_in_ends(cx: &mut TestAppContext) {
+fn the_newest_tab_is_revealed_whole_as_it_opens(cx: &mut TestAppContext) {
     let fx = fixture(cx, 680.);
     cx.update(|cx| cx.set_reduce_motion(false));
     for _ in 0..30 {
         run(cx, &fx, CommandId::NewTab);
-        // Real-time pacing: past the slide, as the harness's 0.4s waits are.
-        frame(cx, &fx, 400);
     }
-    assert!(active_visible(cx, &fx), "the newest tab, grown, in view");
+    assert!(active_visible(cx, &fx), "the newest tab in view");
     assert!(
         find(cx, &fx, "tab-scroll-right").is_none(),
         "at the end of the strip: no right arrow"
@@ -2489,9 +2382,8 @@ fn the_tab_menu_survives_the_window_taking_focus(cx: &mut TestAppContext) {
 }
 
 /// `WindowTabBar.svelte`: closing the tab that made the strip overflow
-/// keeps the strip clipped while it shrinks out (the outro tab still
-/// overflows), so New tab and tab search only ride in from where they
-/// stood; they never jump right first.
+/// brings New tab and tab search in from where they stood; they never
+/// jump right.
 #[gpui_kit::test]
 fn closing_the_overflowing_tab_keeps_the_controls_in_place(cx: &mut TestAppContext) {
     let fx = fixture(cx, 680.);

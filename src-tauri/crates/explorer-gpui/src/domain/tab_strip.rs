@@ -311,6 +311,19 @@ pub fn tab_menu_step(items: &[TabMenuItem], from: Option<usize>, step: isize) ->
     Some(enabled[next as usize])
 }
 
+/// How far the edge fade ramps past the overlaid scroll button
+/// (`--tab-fade-out: calc(var(--tab-fade-in) + 24px)`).
+pub const EDGE_FADE: f32 = 24.0;
+
+/// Which ends of the strip fade (`fade-start`, `fade-end`): an
+/// overflowing strip fades the side that has more to scroll to.
+pub fn edge_fade(overflowing: bool, scroll: f32, max_scroll: f32) -> (bool, bool) {
+    (
+        overflowing && scroll >= 1.0,
+        overflowing && scroll < max_scroll - 1.0,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -595,5 +608,13 @@ mod tests {
         let fits = layout(3, 900.0, 120.0, TAB_GAP);
         assert_eq!(reveal_scroll(&fits, 2, 50.0, 900.0, 15.0, 12.0, 15.0), 0.0);
         assert_eq!(reveal_scroll(&l, 3, f32::NAN, view, 15.0, 12.0, 15.0), 0.0);
+    }
+
+    #[test]
+    fn only_an_overflowing_strip_fades_and_only_toward_hidden_tabs() {
+        assert_eq!(edge_fade(false, 50.0, 100.0), (false, false));
+        assert_eq!(edge_fade(true, 0.0, 100.0), (false, true));
+        assert_eq!(edge_fade(true, 50.0, 100.0), (true, true));
+        assert_eq!(edge_fade(true, 100.0, 100.0), (true, false));
     }
 }

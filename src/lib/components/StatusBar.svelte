@@ -6,6 +6,7 @@
   Toggleable with Alt+M U.
 -->
 <script lang="ts">
+  import { tileNamesShown } from "$lib/state/tile-names";
   import type { Snippet } from "svelte";
   let { children }: { children?: Snippet } = $props();
 
@@ -39,7 +40,7 @@
 
   const currentPath = $derived(explorer?.currentPath ?? "");
   // The active pane's Tiles show no names (#2226): say so, and offer them back.
-  const tileNamesHidden = $derived(explorer?.viewMode === "tiles" && !explorer.showsPluginView && !explorer.tileNamesShown);
+  const tileNamesHidden = $derived(explorer?.viewMode === "tiles" && !explorer.showsPluginView && !tileNamesShown(explorer.ownEntries));
 </script>
 
 <div class="status-bar" data-region="status-bar">

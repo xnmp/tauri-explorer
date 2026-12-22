@@ -9,6 +9,7 @@
   scroll, preview, hover and motion state live in useTilePanels.
 -->
 <script lang="ts">
+  import { tileNamesShown } from "$lib/state/tile-names";
   import { onDestroy } from "svelte";
   import type { ExplorerInstance } from "$lib/state/explorer.svelte";
   import type { FileEntry } from "$lib/domain/file";
@@ -63,7 +64,7 @@
   const pointerDrag = usesPointerDrag ? usePointerDrag({ getExplorer: () => explorer, refreshPanes }) : null;
 
   const effectiveThumbnailSize = $derived(folderTileSize(explorer.currentPath));
-  const layout = $derived(tileLayout(effectiveThumbnailSize, layoutStore.compact, explorer.tileNamesShown));
+  const layout = $derived(tileLayout(effectiveThumbnailSize, layoutStore.compact, tileNamesShown(explorer.ownEntries)));
   // The classic view's column count (the pane's content width, not the
   // scrollport's), so turning Folder Peek on or opening a panel never reflows.
   const columns = $derived(autoFillColumns(contentWidth - TILE_GRID_PAD_X, layout.gridMinWidth, layout.gap));

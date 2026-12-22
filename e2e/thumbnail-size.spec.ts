@@ -12,6 +12,7 @@ import {
   seedSettings,
   waitForEntries,
   pressShortcut,
+  openSettingsSection,
 } from "./helpers";
 import type { MockControl } from "../src/lib/api/mock-control";
 
@@ -24,6 +25,7 @@ async function openSettings(page: import("@playwright/test").Page) {
   await page.keyboard.press("Control+,");
   const dialog = page.locator(".settings-dialog");
   await expect(dialog).toBeVisible({ timeout: 2000 });
+  await openSettingsSection(page, "Appearance");
   return dialog;
 }
 

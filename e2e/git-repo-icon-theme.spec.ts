@@ -5,12 +5,13 @@
  * user sees after changing themes (tinted with `--icon-git-badge`, #1490).
  */
 import { test, expect } from "./fixtures";
-import { VIEW_MODES, waitForEntries, HOME_URL, switchViewMode } from "./helpers";
+import { VIEW_MODES, waitForEntries, HOME_URL, switchViewMode, openSettingsSection } from "./helpers";
 
 async function setTheme(page: import("@playwright/test").Page, theme: string) {
   await page.keyboard.press("Control+,");
   const dialog = page.locator(".settings-dialog");
   await expect(dialog).toBeVisible();
+  await openSettingsSection(page, "Appearance");
   await dialog.locator(".color-theme-select").selectOption(theme);
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
   await dialog.locator(".close-btn").click();

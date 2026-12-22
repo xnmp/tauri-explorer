@@ -1,7 +1,7 @@
 /**
  * Settings search terms (label + description, plus extra keywords) per
- * setting row, and the rows each Settings section shows on a platform.
- * These drive both row visibility (`matchesSettingsQuery`) and section
+ * setting row, and the cards of rows each Settings section shows on a
+ * platform. These drive row (`matchesSettingsQuery`), card and section
  * visibility. Extracted from SettingsDialog.svelte (#1372).
  */
 
@@ -49,6 +49,7 @@ export const SETTINGS_ROWS = {
   wallpaperBlur: ["Wallpaper Blur", "Blur the background image"],
   terminalApp: ["Terminal Application", "Command to open terminal (empty = auto-detect)"],
   terminalFollowsExplorer: ["Terminal Follows Explorer", "Auto-cd the embedded terminal when the active pane navigates (queued if a command is running)", "terminal", "cwd", "sync"],
+  terminalShortcuts: ["Line-Editing Shortcuts", "Terminal Shortcuts", "line editing", "readline", "home", "end", "delete word"],
   enableTerminal: ["Integrated Terminal", "Feature flag: the embedded terminal panel and its toggle shortcut", "experimental", "feature flag"],
   enableGitGraph: ["Git Commit Graph", "Feature flag: the git graph tab and its palette command", "experimental", "feature flag", "git graph"],
   f5SyncsLocalBranches: ["F5 Syncs Local Branches", "In the git graph, F5 also fetches and fast-forwards any local branch that is strictly behind its upstream. Diverged branches are never touched — they're reported in a toast.", "git graph", "fetch", "fast-forward", "sync"],
@@ -60,13 +61,6 @@ export const SETTINGS_ROWS = {
   keyboardShortcuts: ["Keyboard Shortcuts", "keybindings", "hotkeys", "Click on a shortcut to change it"],
 } satisfies Record<string, SettingsSearchTerms>;
 
-export interface SettingsSectionRows {
-  appearance: SettingsSearchTerms[];
-  navBar: SettingsSearchTerms[];
-  behavior: SettingsSearchTerms[];
-  terminal: SettingsSearchTerms[];
-}
-
 /** Where the Settings dialog runs: the platform, and whether it offers a window
  *  material (#1757) and the user has turned it on. */
 export interface SettingsPlatform {
@@ -76,25 +70,61 @@ export interface SettingsPlatform {
   readonly translucencyOn?: boolean;
 }
 
-/** Rows per section; platform-only rows appear only on their platform. */
-export function settingsSectionRows(platform: SettingsPlatform): SettingsSectionRows {
+/** The dialog's row cards, per section, as titled groups of row search terms. */
+export type SettingsGroups = ReturnType<typeof settingsGroups>;
+
+/** Rows per card; platform-only rows appear only on their platform. */
+export function settingsGroups(platform: SettingsPlatform) {
   const r = SETTINGS_ROWS;
-  const appearance = [
-    r.theme, r.layoutTheme, r.compact, r.iconTheme, r.thumbnailSize, r.tileNames, r.rowThumbnails, r.showSidebar,
-    ...(platform.isMac ? [] : [r.windowControls]),
-    ...(platform.isMac ? [r.integratedTitleBar] : []),
-    ...(platform.translucencyAvailable ? [r.translucency] : []),
-    ...(platform.translucencyAvailable && platform.translucencyOn ? [r.translucencyOpacity] : []),
-    r.premiumTheme,
-    r.addressBar, r.statusBar,
-  ];
-  const navBar = [r.navBack, r.navForward, r.navUp, r.navRefresh];
-  const behavior = [
-    r.showHidden, r.millerHideEmpty, r.yaziNavigation, r.folderPeek, r.folderPeekCarets, r.osRecentSources, r.autoEnterSingleSubdir, r.tabTitleGitRoot, r.autoUpdate, r.defaultPaneLayout, r.showManuallyHidden,
-    r.gitStatus, r.f5SyncsLocalBranches, r.recentItems, r.recycleBin, r.quickOpenDebug, r.warmWindow, r.confirmDelete,
-    r.backgroundOpacity, r.backgroundImage, r.wallpaperBlur, r.terminalApp,
-    r.previewFontSize, r.showPreviewInfo, r.ffmpegPath,
-  ];
-  const terminal = [r.terminalFollowsExplorer, r.explorerFollowsTerminal];
-  return { appearance, navBar, behavior, terminal };
+  return {
+    appearance: {
+      theme: [
+        r.theme, r.iconTheme, r.layoutTheme, r.compact, r.premiumTheme,
+        ...(platform.translucencyAvailable ? [r.translucency] : []),
+        ...(platform.translucencyAvailable && platform.translucencyOn ? [r.translucencyOpacity] : []),
+      ],
+      background: [r.backgroundOpacity, r.backgroundImage, r.wallpaperBlur],
+      thumbnails: [r.thumbnailSize, r.tileNames, r.rowThumbnails],
+      window: [
+        r.showSidebar, r.addressBar, r.statusBar,
+        ...(platform.isMac ? [r.integratedTitleBar] : [r.windowControls]),
+      ],
+    },
+    navBar: { buttons: [r.navBack, r.navForward, r.navUp, r.navRefresh] },
+    behavior: {
+      files: [r.showHidden, r.showManuallyHidden, r.confirmDelete, r.osRecentSources],
+      navigation: [r.folderPeek, r.folderPeekCarets, r.yaziNavigation, r.autoEnterSingleSubdir, r.millerHideEmpty],
+      sidebar: [r.recentItems, r.recycleBin],
+      windows: [r.defaultPaneLayout, r.warmWindow],
+      git: [r.gitStatus, r.tabTitleGitRoot, r.f5SyncsLocalBranches],
+      preview: [r.previewFontSize, r.showPreviewInfo, r.ffmpegPath],
+      app: [r.autoUpdate, r.terminalApp, r.quickOpenDebug],
+    },
+    terminal: { follow: [r.terminalFollowsExplorer, r.explorerFollowsTerminal], shortcuts: [r.terminalShortcuts] },
+    experimental: { features: [r.enableTerminal, r.enableGitGraph] },
+    issueReports: { token: [r.githubReportToken] },
+  } satisfies Record<string, Record<string, SettingsSearchTerms[]>>;
+}
+
+/** Sections the dialog shows itself, in sidebar order. */
+export const SETTINGS_SECTIONS = [
+  { id: "ai", label: "AI" },
+  { id: "appearance", label: "Appearance" },
+  { id: "navBar", label: "Navigation Bar" },
+  { id: "behavior", label: "Behavior" },
+  { id: "terminal", label: "Terminal" },
+  { id: "experimental", label: "Experimental" },
+  { id: "issueReports", label: "Issue Reports" },
+] as const;
+
+export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"];
+
+/** Sections with a row that `matches`; every section when nothing is filtered. */
+export function matchingSettingsSections(
+  groups: SettingsGroups,
+  aiTerms: SettingsSearchTerms,
+  matches: (...terms: string[]) => boolean,
+): SettingsSectionId[] {
+  return SETTINGS_SECTIONS.map((section) => section.id).filter((id) =>
+    id === "ai" ? matches(...aiTerms) : Object.values(groups[id]).flat().some((terms) => matches(...terms)));
 }

@@ -53,6 +53,18 @@ export const BUILT_IN_THEMES = [
   "horizon", "light", "nord", "ocean-blue", "solarized-light", "tahoe",
 ] as const;
 
+/** Show one section of the open Settings dialog, which lists them in its sidebar. */
+export async function openSettingsSection(
+  page: Page,
+  name: "AI" | "Appearance" | "Navigation Bar" | "Behavior" | "Terminal" | "Experimental" | "Issue Reports",
+): Promise<void> {
+  const section = page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name, exact: true });
+  // The dialog reopens on its last section. A click over its blurred backdrop
+  // costs WebKit CI ~2 s, so specs that reopen Settings in a loop skip it.
+  if ((await section.getAttribute("aria-current")) === "true") return;
+  await section.click();
+}
+
 /** Wait for the file list to be populated with entry items */
 export async function waitForEntries(page: Page) {
   await page.waitForSelector(".file-list");

@@ -6,7 +6,7 @@
  * its Git styling (#1490).
  */
 import { test, expect } from './fixtures';
-import { waitForEntries } from './helpers';
+import { waitForEntries, openSettingsSection } from './helpers';
 
 const root = '/special-folder-proof';
 const folders = ['src', 'tests', 'docs', 'node_modules', 'Folder', 'Repository'];
@@ -57,6 +57,7 @@ async function usePack(page: Page, pack: string) {
   await page.keyboard.press('Control+,');
   const settings = page.locator('.settings-dialog');
   await expect(settings).toBeVisible();
+  await openSettingsSection(page, 'Appearance');
   await settings.locator('.icon-theme-select').selectOption(pack);
   await page.keyboard.press('Escape');
   await expect(settings).toBeHidden();

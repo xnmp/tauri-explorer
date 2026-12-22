@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { test, expect } from "./fixtures";
 import type { Page } from "@playwright/test";
-import { ALL_VIEW_MODES, seedSettings, switchViewMode, waitForEntries, pressShortcut } from "./helpers";
+import { ALL_VIEW_MODES, openSettingsSection, seedSettings, switchViewMode, waitForEntries, pressShortcut } from "./helpers";
 import type { MockControl } from "../src/lib/api/mock-control";
 
 const root = "/video-marker-proof";
@@ -99,6 +99,7 @@ for (const theme of ["light", "dark"] as const) {
         await page.keyboard.press("Control+,");
         const settings = page.locator(".settings-dialog");
         await expect(settings).toBeVisible();
+        await openSettingsSection(page, "Appearance");
         const sizeSetting = settings.locator(".setting-row").filter({ has: page.locator(".setting-label", { hasText: /^Thumbnail Size$/ }) });
         await sizeSetting.locator("select").selectOption("xlarge");
         await page.keyboard.press("Escape");

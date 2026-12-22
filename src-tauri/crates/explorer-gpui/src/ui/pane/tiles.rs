@@ -322,43 +322,22 @@ impl PaneView {
         tile_grid::track(row, self.tile_columns(), self.state.tile_layout.gap)
     }
 
-    /// Whether tiles draw the selection underline (`.tile-item`), which
-    /// takes its height on every tile, selected or not.
-    pub(super) fn tile_bar(&self) -> bool {
-        self.layout
-            .as_ref()
-            .is_none_or(|lt| lt.row_style.other_selected.bar)
-    }
-
     /// A `.tile-item`'s box, shared by the real tiles and the create tile:
-    /// a centred column, the size's paddings and side inset, the
-    /// icon-to-name gap and the underline's room.
+    /// a centred column, the size's paddings and side inset, and the
+    /// icon-to-name gap (#2261: uniform 1px border).
     fn tile_frame<E: Styled>(&self, el: E, tk: &Tokens) -> E {
         let layout = self.state.tile_layout;
-        // The 1px transparent top edge (`.tile-item { border: 1px solid
-        // transparent }`) is padding here: GPUI's one border colour would
-        // draw a selected tile's accent along its top too (PX-T1).
         el.flex()
             .flex_none()
-            // Its share of the row the tile sits in (`row_edges`: the
-            // row's own snapped edges, `rowHeight` apart), so a box never
-            // runs past its row: a Small box is as tall as its row, as
-            // WebKit snaps both to the same edges. Its parts, rounded one
-            // by one, summed past the row (54 for 52.5 at 50%).
             .h(relative(
-                layout.box_height(self.tile_bar()) / layout.row_pitch().max(1.0),
+                layout.box_height() / layout.row_pitch().max(1.0),
             ))
             .flex_col()
             .items_center()
-            .pt(tk.px(layout.pad_top + thumbnails::TILE_TOP_EDGE))
+            .pt(tk.px(layout.pad_top))
             .pb(tk.px(layout.pad_bottom))
-            .px(px(layout.inset_x_device(tk.scale)))
+            .px(px((layout.inset_x - 1.0) * tk.scale))
             .gap(tk.px(thumbnails::TILE_ICON_GAP))
-            .border_b(if self.tile_bar() {
-                tk.px(thumbnails::TILE_SELECTION_BAR)
-            } else {
-                px(0.)
-            })
     }
 
     /// `InlineNewFolder variant="tiles"`: the create tile in the first cell,
@@ -383,6 +362,7 @@ impl PaneView {
         let (spacer_icon, _) = self.create_parts(icon_size, tk, cx);
         let spacer = self
             .tile_frame(div(), tk)
+            .border_1()
             .border_color(transparent_black())
             .invisible()
             .child(spacer_icon)
@@ -397,7 +377,7 @@ impl PaneView {
             .top_0()
             .left_0()
             .right_0()
-            .border_b(tk.px(thumbnails::TILE_SELECTION_BAR))
+            .border_1()
             .border_color(transparent_black())
             .rounded(tk.px(12.))
             .cursor_pointer()
@@ -469,7 +449,7 @@ impl PaneView {
                     .items_center()
                     .text_size(tk.text_px(13.))
                     .line_height(relative(1.4))
-                    .text_color(name_color(&texts, tk))
+                    .text_color(name_color(&texts, selected, None, tk))
                     .when(open, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .children(lines.into_iter().map(|l| {
                         div()
@@ -484,24 +464,15 @@ impl PaneView {
             }
         });
         let row_radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
-        let draw_bar = self.tile_bar();
-        let tile_radius = if draw_bar { 12.0 } else { row_radius };
+        let tile_radius = if row_radius == 8.0 { 12.0 } else { row_radius };
         Some(
-            // `.tile-item`: the selected edge is an underline, with the
-            // bottom corners nearly square; a tab is square and open on
-            // its panel's side, with no underline there. Soft Cards and
-            // Hairline Ledger clear the bar and use their own ring/radius.
+            // `.tile-item` (#2261): uniform 1px border, soft fill when
+            // selected; an open folder's tab is square on its panel's side.
             self.tile_frame(self.row_shell(pos, &texts, selected, tk, cx), tk)
-                .border_l(px(0.))
                 .rounded(tk.px(tile_radius))
-                .when(selected && draw_bar, |d| d.rounded_b(tk.px(2.)))
-                // `TileSurface.svelte`: `.tile-item.selected:has(.tile-rename)`
-                // sets `border-bottom-color: transparent`, so no stray accent
-                // line shows beneath the floating rename box (RN-R2).
-                .when(selected && editing, |d| d.border_color(transparent_black()))
                 .map(|d| match tab {
                     Some(BandSide::Above) => d.rounded_t(px(0.)),
-                    Some(_) => d.rounded_b(px(0.)).border_color(transparent_black()),
+                    Some(_) => d.rounded_b(px(0.)),
                     None => d,
                 })
                 .relative()
@@ -549,11 +520,10 @@ impl PaneView {
                 )
                 .children(label)
                 // `.tile-item .git-indicator { position: absolute; top: 4px;
-                // right: 6px }` is measured from the padding box, inside the
-                // tile's 1px border (GPUI draws none there): 5px and 7px.
+                // right: 6px }` inside the tile's 1px border.
                 .children(
-                    git_chip(&texts, tk)
-                        .map(|chip| div().absolute().top(tk.px(5.)).right(tk.px(7.)).child(chip)),
+                    git_chip(&texts, selected, None, tk)
+                        .map(|chip| div().absolute().top(tk.px(4.)).right(tk.px(6.)).child(chip)),
                 )
                 // `.tile-item .symlink-badge`: top-left, 14px box (the git
                 // indicator owns top-right); hidden while renaming.
@@ -561,8 +531,8 @@ impl PaneView {
                     d.child(
                         div()
                             .absolute()
-                            .top(tk.px(5.))
-                            .left(tk.px(7.))
+                            .top(tk.px(4.))
+                            .left(tk.px(6.))
                             .size(tk.px(14.))
                             .flex()
                             .items_center()
@@ -662,7 +632,7 @@ impl PaneView {
     }
 
     /// The sides of the open panels as last laid out.
-    fn tile_model_sides(&self) -> Option<&HashMap<String, BandSide>> {
+    pub(super) fn tile_model_sides(&self) -> Option<&HashMap<String, BandSide>> {
         (self.state.view == ViewMode::Tiles && !self.state.peek.tile_sides.is_empty())
             .then_some(&self.state.peek.tile_sides)
     }

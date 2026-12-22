@@ -7,6 +7,7 @@
 
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -71,6 +72,8 @@ pub struct LanguageModelsView {
     saved: Option<Draft>,
     draft: Option<Draft>,
     selected: Option<String>,
+    /// Whether the selected profile's editor is expanded (`LanguageModelsSettings.svelte`, #2271).
+    expanded: bool,
     status: Option<String>,
     error: Option<String>,
     conflict: bool,
@@ -148,6 +151,7 @@ impl LanguageModelsView {
             saved: None,
             draft: None,
             selected: None,
+            expanded: true,
             status: None,
             error: None,
             conflict: false,
@@ -190,8 +194,21 @@ impl LanguageModelsView {
         self.selected.as_deref()
     }
 
-    fn dirty(&self) -> bool {
+    pub fn dirty(&self) -> bool {
         self.draft != self.saved
+    }
+
+    pub fn is_saving(&self) -> bool {
+        self.pending == Some("Saving…")
+    }
+
+    pub fn has_conflict(&self) -> bool {
+        self.conflict
+    }
+
+    pub fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.key.update(cx, |st, cx| st.set_value("", window, cx));
+        self.reload(window, cx);
     }
 
     fn input(&self, field: Field) -> &Entity<InputState> {
@@ -297,8 +314,19 @@ impl LanguageModelsView {
 
     pub fn select(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.selected = Some(id.to_string());
+        self.expanded = true;
+        self.key.update(cx, |st, cx| st.set_value("", window, cx));
         self.sync_inputs(window, cx);
         cx.notify();
+    }
+
+    pub fn toggle_profile(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.as_deref() == Some(id) {
+            self.expanded = !self.expanded;
+            cx.notify();
+        } else {
+            self.select(id, window, cx);
+        }
     }
 
     pub fn add_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -312,6 +340,7 @@ impl LanguageModelsView {
         let (Some(id), Some(d)) = (self.selected.clone(), self.draft.as_mut()) else {
             return;
         };
+        self.key.update(cx, |st, cx| st.set_value("", window, cx));
         match d.delete_profile(&id) {
             Ok(()) => {
                 self.selected = d.profiles().first().map(|p| p.id.clone());
@@ -584,112 +613,32 @@ fn caption(text: &str, tk: &Tokens) -> Div {
         .child(text.to_string().test_text(text.to_string()))
 }
 
-/// `.settings-field`: a 12px medium label in the secondary colour, 6px
-/// over its control (`settings-form.css`).
-fn labelled(label: &'static str, control: impl IntoElement, tk: &Tokens) -> Div {
+/// `.settings-fields > .settings-field` (#2271): a 132px label beside its
+/// control in wide dialogs, stacked in narrow ones.
+fn labelled(label: &'static str, control: impl IntoElement, narrow: bool, tk: &Tokens) -> Div {
     div()
         .w_full()
         .flex()
-        .flex_col()
-        .gap(tk.px(6.))
+        .when(narrow, |d| d.flex_col().gap(tk.px(6.)))
+        .when(!narrow, |d| d.items_center().gap(tk.px(12.)))
         .child(
             div()
+                .when(!narrow, |d| d.w(tk.px(132.)).flex_none())
                 .text_size(tk.text_px(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(tk.c(|t| t.text_secondary))
                 .child(label.test_text(label)),
         )
-        .child(control)
-}
-
-/// `.settings-group > legend`: 11px semibold uppercase at 0.04em.
-const LEGEND_SIZE: f32 = 11.0;
-
-/// `.settings-group`, a `fieldset` (`settings-form.css`): a 1px divider
-/// card on the tertiary control fill, `--radius-md`, `14px 16px 16px`
-/// padding and 14px between fields, its `legend` notched into the top
-/// border 10px in (`padding: 0 6px; margin-left: -6px` after the 16px
-/// padding). The border runs through the legend's middle; the legend's
-/// backing is what each half sits on (the dialog above the border, the
-/// card below), so the notch hides the line and nothing else.
-fn fieldset(
-    id: &'static str,
-    legend: &'static str,
-    fields: Vec<AnyElement>,
-    tk: &Tokens,
-) -> impl IntoElement {
-    // The legend's line box is the page's 1.5 line; the content starts
-    // under it plus the 14px padding, the 1px border inside that.
-    let half = tk.px(LEGEND_SIZE * 1.5 / 2.0);
-    let card = tk.c(|t| t.control_fill_tertiary.over(t.background));
-    let text = legend.to_uppercase();
-    div()
-        .id(id)
-        .test_support()
-        .relative()
-        .w_full()
-        .pt(half)
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(tk.px(14.))
-                .px(tk.px(16.))
-                .pb(tk.px(16.))
-                .pt(half + tk.px(13.))
-                .bg(card)
-                .border_1()
-                .border_color(tk.c(|t| t.divider))
-                // `--radius-md` (`+page.svelte`).
-                .rounded(tk.px(12.))
-                .children(fields),
-        )
-        .child(
-            div()
-                .id(SharedString::from(format!("{id}-legend")))
-                .test_support()
-                .absolute()
-                .top_0()
-                .left(tk.px(10.))
-                .h(half * 2.)
-                .px(tk.px(6.))
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h(half)
-                        .bg(tk.c(|t| t.background)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .left_0()
-                        .right_0()
-                        .h(half)
-                        .bg(card),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .text_size(tk.text_px(LEGEND_SIZE))
-                        .line_height(half * 2.)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(tk.c(|t| t.text_secondary))
-                        .letter_spacing(tk.tracking(0.04, LEGEND_SIZE))
-                        .child(text.clone().test_text(text)),
-                ),
-        )
+        .child(div().flex_1().min_w_0().child(control))
 }
 
 impl Render for LanguageModelsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
+        let vp = window.viewport_size();
+        let narrow = (f32::from(vp.width) * 0.90 / tk.scale).min(900.0) <= 640.0;
+        let card_bg = tk.c(|t| t.control_fill_tertiary.over(t.background));
+        let divider = tk.c(|t| t.divider.over(t.background));
         let mut body: Vec<AnyElement> = Vec::new();
         let Some(draft) = self.draft.clone() else {
             return div()
@@ -717,19 +666,42 @@ impl Render for LanguageModelsView {
         let enabled = draft.enabled();
         let profiles = draft.profiles();
         let default = draft.default_profile();
-        let selected = self.selected.clone().and_then(|id| draft.profile(&id));
         let dirty = self.dirty();
+        let saving = self.pending == Some("Saving…");
+        let testable = !dirty && !saving && !self.conflict && self.pending.is_none();
+
+        // Top enable card (`LanguageModelsSettings.svelte`, #2271).
         body.push(
             div()
+                .w_full()
                 .flex()
                 .items_center()
                 .justify_between()
+                .gap(tk.px(16.))
+                .px(tk.px(16.))
+                .py(tk.px(11.))
+                .border_1()
+                .border_color(divider)
+                .rounded(tk.px(12.))
+                .bg(card_bg)
                 .child(
                     div()
-                        .text_size(tk.text_px(14.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(tk.c(|t| t.text_primary))
-                        .child("Enable language models".test_text("Enable language models")),
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(tk.px(2.))
+                        .child(
+                            div()
+                                .text_size(tk.text_px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(tk.c(|t| t.text_primary))
+                                .child("Enable language models".test_text("Enable language models")),
+                        )
+                        .child(caption(
+                            "Lets plugins use one shared text connection. Image connections are separate",
+                            &tk,
+                        )),
                 )
                 .child(
                     form_switch("lm-enabled".into(), enabled, &tk)
@@ -740,302 +712,437 @@ impl Render for LanguageModelsView {
                 )
                 .into_any_element(),
         );
-        if profiles.is_empty() {
-            body.push(caption(tc::NO_PROFILES, &tk).into_any_element());
-        } else {
-            let default_ids: Vec<String> = profiles.iter().map(|p| p.id.clone()).collect();
-            body.push(
-                labelled(
-                    "Default profile",
-                    choices(
-                        "lm-default",
-                        profiles
-                            .iter()
-                            .map(|p| (p.name.clone(), default.as_deref() == Some(p.id.as_str())))
-                            .collect(),
-                        self.open_choice == Some("lm-default"),
-                        &tk,
-                        window,
-                        cx,
-                        move |this, ix, _, cx| {
-                            let id = default_ids[ix].clone();
-                            this.edit(|d| d.set_default(Some(&id)), cx)
-                        },
-                    ),
-                    &tk,
-                )
-                .into_any_element(),
-            );
-        }
-        // `.profile-toolbar`: Edit profile, then Add and Delete profile on
-        // its row, bottom-aligned; Delete is disabled on the enabled
-        // default (`LanguageModelsSettings.svelte:30-37`).
-        let edit = (!profiles.is_empty()).then(|| {
-            let select_ids: Vec<String> = profiles.iter().map(|p| p.id.clone()).collect();
-            labelled(
-                "Edit profile",
-                choices(
-                    "lm-profiles",
-                    profiles
-                        .iter()
-                        .map(|p| {
-                            (
-                                p.name.clone(),
-                                self.selected.as_deref() == Some(p.id.as_str()),
-                            )
-                        })
-                        .collect(),
-                    self.open_choice == Some("lm-profiles"),
-                    &tk,
-                    window,
-                    cx,
-                    move |this, ix, w, cx| this.select(&select_ids[ix].clone(), w, cx),
-                ),
-                &tk,
-            )
-            .flex_1()
-            .min_w(tk.px(180.))
-        });
-        let deletable = selected
-            .as_ref()
-            .is_some_and(|p| !(enabled && default.as_deref() == Some(p.id.as_str())));
-        let button = |id: &'static str, label: &'static str| {
-            text_button(id, label, &tk).test_support().min_h(tk.px(32.))
-        };
+
+        // Profiles list header + Add profile button.
+        let can_add = !saving && profiles.len() < tc::MAX_PROFILES;
         body.push(
             div()
+                .w_full()
+                .mt(tk.px(18.))
+                .mb(tk.px(8.))
                 .flex()
-                .flex_wrap()
-                .items_end()
-                .gap(tk.px(8.))
-                .children(edit)
+                .items_center()
+                .justify_between()
                 .child(
-                    button("lm-add", "Add profile")
-                        .on_click(cx.listener(|this, _, w, cx| this.add_profile(w, cx))),
+                    div()
+                        .text_size(tk.text_px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tk.c(|t| t.text_secondary))
+                        .child("Profiles".test_text("Profiles")),
                 )
                 .child(
-                    button("lm-delete", "Delete profile")
-                        .text_color(tk.c(|t| t.critical))
-                        .when(!deletable, |d| d.opacity(0.5))
-                        .when(deletable, |d| {
-                            d.on_click(cx.listener(|this, _, w, cx| this.delete_profile(w, cx)))
+                    text_button("lm-add", "Add profile", &tk)
+                        .test_support()
+                        .min_h(tk.px(32.))
+                        .unavailable(!can_add, 0.5)
+                        .when(can_add, |d| {
+                            d.on_click(cx.listener(|this, _, w, cx| this.add_profile(w, cx)))
                         }),
                 )
                 .into_any_element(),
         );
-        if let Some(p) = &selected {
-            let id = p.id.clone();
-            let transport_id = id.clone();
-            // `TextProfileEditor.svelte`'s "Connection details" fieldset:
-            // Name, Protocol, Model ID, the transport's own fields, Timeout.
-            let field = |f: Field, this: &Self| {
-                labelled(
-                    f.label(),
-                    div().id(f.id()).test_support().w_full().child(
-                        TextField::new(
-                            SharedString::from(format!("{}-input", f.id())),
-                            FieldClass::Settings,
-                            this.input(f),
-                        )
-                        .w_full()
-                        .h(tk.px(CONTROL_HEIGHT)),
-                    ),
-                    &tk,
-                )
-                .into_any_element()
-            };
-            let mut fields: Vec<AnyElement> = vec![field(Field::Name, self)];
-            let protocol = labelled(
-                "Protocol",
-                choices(
-                    "lm-protocol",
-                    Transport::ALL
-                        .into_iter()
-                        .map(|t| (t.label().to_string(), t == p.transport))
-                        .collect(),
-                    self.open_choice == Some("lm-protocol"),
-                    &tk,
-                    window,
-                    cx,
-                    move |this, ix, w, cx| {
-                        let id = transport_id.clone();
-                        this.edit(|d| d.edit(&id, Edit::Transport(Transport::ALL[ix])), cx);
-                        this.sync_inputs(w, cx);
-                    },
-                ),
-                &tk,
-            )
-            .into_any_element();
-            fields.push(protocol);
-            fields.push(field(Field::Model, self));
-            if p.transport.is_http() {
-                fields.push(field(Field::Root, self));
-                fields.push(caption(&tc::root_help(p.transport), &tk).into_any_element());
-                let allow = p.allow_http;
-                let allow_id = id.clone();
-                fields.push(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        // `.settings-switch-row`, 13px in the editor
-                        // (`TextProfileEditor.svelte:45`).
-                        .child(
-                            div()
-                                .text_size(tk.text_px(13.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(tk.c(|t| t.text_primary))
-                                .child("Allow HTTP for this endpoint"),
-                        )
-                        .child(
-                            form_switch("lm-allow-http".into(), allow, &tk)
-                                .test_support()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let id = allow_id.clone();
-                                    this.edit(|d| d.edit(&id, Edit::AllowHttp(!allow)), cx)
-                                })),
-                        )
-                        .into_any_element(),
-                );
-                let mut sources = vec![Source::None, Source::Environment];
-                if p.source == Source::Saved {
-                    sources.push(Source::Saved);
-                }
-                let source_id = id.clone();
-                let picks = sources.clone();
-                fields.push(
-                    labelled(
-                        "Credential source",
-                        choices(
-                            "lm-source",
-                            sources
-                                .iter()
-                                .map(|s| (s.label().to_string(), *s == p.source))
-                                .collect(),
-                            self.open_choice == Some("lm-source"),
-                            &tk,
-                            window,
-                            cx,
-                            move |this, ix, w, cx| {
-                                let id = source_id.clone();
-                                this.edit(|d| d.edit(&id, Edit::Source(picks[ix])), cx);
-                                this.sync_inputs(w, cx);
-                            },
-                        ),
-                        &tk,
-                    )
+
+        // Expandable profiles card.
+        let mut profile_els: Vec<AnyElement> = Vec::new();
+        if profiles.is_empty() {
+            profile_els.push(
+                div()
+                    .px(tk.px(16.))
+                    .py(tk.px(14.))
+                    .child(caption(tc::NO_PROFILES, &tk))
                     .into_any_element(),
-                );
-                if p.source == Source::Environment {
-                    fields.push(field(Field::Env, self));
-                }
-            } else {
-                fields.push(field(Field::Path, self));
-                fields.push(caption(tc::CLI_HELP, &tk).into_any_element());
-            }
-            fields.push(field(Field::Timeout, self));
-            body.push(
-                fieldset("lm-connection", "Connection details", fields, &tk).into_any_element(),
             );
-            if p.transport.is_http() {
-                // `LanguageModelsSettings.svelte`'s "API key" fieldset.
-                let key = vec![
-                    caption(&tc::credential_status(p), &tk).into_any_element(),
-                    labelled(
-                        "Replacement API key",
-                        div().w_full().child(
-                            TextField::new("lm-key-input", FieldClass::Settings, &self.key)
+        } else {
+            let testing = self.test_request.is_some();
+            for (ix, p) in profiles.iter().enumerate() {
+                let id = p.id.clone();
+                let open = self.expanded && self.selected.as_deref() == Some(id.as_str());
+                let is_default = default.as_deref() == Some(id.as_str());
+                let header_name = if p.name.is_empty() {
+                    "Unnamed profile".to_string()
+                } else {
+                    p.name.clone()
+                };
+                let hover_bg = tk.c(|t| t.hover.over(t.background));
+                let click_id = id.clone();
+                let header = div()
+                    .id(SharedString::from(format!("lm-profile-{id}")))
+                    .test_support()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(tk.px(12.))
+                    .px(tk.px(16.))
+                    .py(tk.px(10.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.toggle_profile(&click_id, w, cx)
+                    }))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(tk.c(|t| t.text_secondary))
+                            .child(
+                                gpui_kit::component::Icon::new(if open {
+                                    gpui_kit::assets::IconName::ChevronDown
+                                } else {
+                                    gpui_kit::assets::IconName::ChevronRight
+                                })
+                                .with_size(tk.px(12.)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(tk.px(2.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(tk.px(8.))
+                                    .text_size(tk.text_px(13.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(tk.c(|t| t.text_primary))
+                                    .child(header_name.clone().test_text(header_name))
+                                    .when(is_default, |d| {
+                                        d.child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "lm-default-badge-{id}"
+                                                )))
+                                                .test_support()
+                                                .px(tk.px(6.))
+                                                .py(tk.px(1.))
+                                                .rounded(tk.px(4.))
+                                                .bg(tk.c(|t| t.accent.mix_transparent(18.0)))
+                                                .text_size(tk.text_px(11.))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(tk.c(|t| t.text_primary))
+                                                .child("Default".test_text("Default")),
+                                        )
+                                    }),
+                            )
+                            .child(caption(p.transport.label(), &tk)),
+                    );
+
+                let body_el = open.then(|| {
+                    let transport_id = id.clone();
+                    let field = |f: Field, this: &Self| {
+                        labelled(
+                            f.label(),
+                            div().id(f.id()).test_support().w_full().child(
+                                TextField::new(
+                                    SharedString::from(format!("{}-input", f.id())),
+                                    FieldClass::Settings,
+                                    this.input(f),
+                                )
                                 .w_full()
                                 .h(tk.px(CONTROL_HEIGHT)),
-                        ),
-                        &tk,
-                    )
-                    .into_any_element(),
-                    div()
-                        .flex()
-                        .gap(tk.px(8.))
-                        .child(
-                            text_button("lm-replace-key", "Replace API key", &tk)
-                                .test_support()
-                                .on_click(cx.listener(|this, _, w, cx| this.replace_key(w, cx))),
+                            ),
+                            narrow,
+                            &tk,
                         )
-                        .child(
-                            text_button("lm-clear-key", "Clear credential", &tk)
-                                .test_support()
-                                .text_color(tk.c(|t| t.critical))
-                                .on_click(cx.listener(|this, _, w, cx| this.clear_key(w, cx))),
+                        .into_any_element()
+                    };
+                    let help_inset = |el: Div| {
+                        el.when(!narrow, |d| d.pl(tk.px(144.)))
+                    };
+                    let mut fields: Vec<AnyElement> = vec![field(Field::Name, self)];
+                    fields.push(
+                        labelled(
+                            "Protocol",
+                            choices(
+                                "lm-protocol",
+                                Transport::ALL
+                                    .into_iter()
+                                    .map(|t| (t.label().to_string(), t == p.transport))
+                                    .collect(),
+                                self.open_choice == Some("lm-protocol"),
+                                &tk,
+                                window,
+                                cx,
+                                move |this, ix, w, cx| {
+                                    let id = transport_id.clone();
+                                    this.edit(
+                                        |d| d.edit(&id, Edit::Transport(Transport::ALL[ix])),
+                                        cx,
+                                    );
+                                    this.sync_inputs(w, cx);
+                                },
+                            ),
+                            narrow,
+                            &tk,
                         )
                         .into_any_element(),
-                ];
-                body.push(fieldset("lm-key", "API key", key, &tk).into_any_element());
+                    );
+                    fields.push(field(Field::Model, self));
+                    if p.transport.is_http() {
+                        fields.push(field(Field::Root, self));
+                        fields.push(
+                            help_inset(caption(&tc::root_help(p.transport), &tk)).into_any_element(),
+                        );
+                        let allow = p.allow_http;
+                        let allow_id = id.clone();
+                        fields.push(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(tk.text_px(12.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(tk.c(|t| t.text_secondary))
+                                        .child("Allow HTTP for this endpoint"),
+                                )
+                                .child(
+                                    form_switch("lm-allow-http".into(), allow, &tk)
+                                        .test_support()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            let id = allow_id.clone();
+                                            this.edit(
+                                                |d| d.edit(&id, Edit::AllowHttp(!allow)),
+                                                cx,
+                                            )
+                                        })),
+                                )
+                                .into_any_element(),
+                        );
+                        let mut sources = vec![Source::None, Source::Environment];
+                        if p.source == Source::Saved {
+                            sources.push(Source::Saved);
+                        }
+                        let source_id = id.clone();
+                        let picks = sources.clone();
+                        fields.push(
+                            labelled(
+                                "Credential source",
+                                choices(
+                                    "lm-source",
+                                    sources
+                                        .iter()
+                                        .map(|s| (s.label().to_string(), *s == p.source))
+                                        .collect(),
+                                    self.open_choice == Some("lm-source"),
+                                    &tk,
+                                    window,
+                                    cx,
+                                    move |this, ix, w, cx| {
+                                        let id = source_id.clone();
+                                        this.edit(|d| d.edit(&id, Edit::Source(picks[ix])), cx);
+                                        this.sync_inputs(w, cx);
+                                    },
+                                ),
+                                narrow,
+                                &tk,
+                            )
+                            .into_any_element(),
+                        );
+                        if p.source == Source::Environment {
+                            fields.push(field(Field::Env, self));
+                        }
+                    } else {
+                        fields.push(field(Field::Path, self));
+                        fields.push(
+                            help_inset(caption("Uses the CLI's saved login.", &tk))
+                                .into_any_element(),
+                        );
+                    }
+                    fields.push(field(Field::Timeout, self));
+
+                    let key_section = p.transport.is_http().then(|| {
+                        let key_disabled = saving || dirty || self.conflict;
+                        div()
+                            .w_full()
+                            .pt(tk.px(14.))
+                            .border_t_1()
+                            .border_color(divider)
+                            .flex()
+                            .flex_col()
+                            .gap(tk.px(10.))
+                            .child(labelled(
+                                "Replacement API key",
+                                div().w_full().child(
+                                    TextField::new("lm-key-input", FieldClass::Settings, &self.key)
+                                        .w_full()
+                                        .h(tk.px(CONTROL_HEIGHT)),
+                                ),
+                                narrow,
+                                &tk,
+                            ))
+                            .child(help_inset(caption(&tc::credential_status(p), &tk)))
+                            .child(
+                                help_inset(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap(tk.px(8.))
+                                        .child(
+                                            text_button("lm-replace-key", "Replace API key", &tk)
+                                                .test_support()
+                                                .unavailable(key_disabled, 0.5)
+                                                .on_click(cx.listener(|this, _, w, cx| {
+                                                    this.replace_key(w, cx)
+                                                })),
+                                        )
+                                        .child(
+                                            text_button("lm-clear-key", "Clear credential", &tk)
+                                                .test_support()
+                                                .text_color(tk.c(|t| t.critical))
+                                                .unavailable(key_disabled, 0.5)
+                                                .on_click(cx.listener(|this, _, w, cx| {
+                                                    this.clear_key(w, cx)
+                                                })),
+                                        ),
+                                ),
+                            )
+                    });
+
+                    let deletable = !saving && !(enabled && is_default);
+                    let make_def_id = id.clone();
+                    let status_help = if let Some(pending) = self.pending {
+                        pending
+                    } else if dirty {
+                        "Save to check or test this profile."
+                    } else {
+                        "Check runs locally. Test sends a minimal request, which may incur a charge."
+                    };
+                    div()
+                        .id("lm-connection")
+                        .test_support()
+                        .w_full()
+                        .pt(tk.px(4.))
+                        .pr(tk.px(16.))
+                        .pb(tk.px(16.))
+                        .pl(tk.px(if narrow { 16. } else { 41. }))
+                        .flex()
+                        .flex_col()
+                        .gap(tk.px(14.))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .gap(tk.px(10.))
+                                .children(fields),
+                        )
+                        .children(key_section)
+                        .child(
+                            div()
+                                .w_full()
+                                .pt(tk.px(2.))
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(tk.px(8.))
+                                .child(
+                                    text_button("lm-check", "Check connection", &tk)
+                                        .test_support()
+                                        .unavailable(!testable, 0.5)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            if !this.dirty() {
+                                                this.check(cx)
+                                            }
+                                        })),
+                                )
+                                .child(
+                                    text_button("lm-test", "Test generation", &tk)
+                                        .test_support()
+                                        .unavailable(!testable, 0.5)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            if !this.dirty() {
+                                                this.test(cx)
+                                            }
+                                        })),
+                                )
+                                .when(testing, |d| {
+                                    d.child(
+                                        text_button("lm-cancel-test", "Cancel test", &tk)
+                                            .test_support()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.cancel_test(cx)
+                                            })),
+                                    )
+                                })
+                                .child(div().flex_1())
+                                .when(!is_default, |d| {
+                                    d.child(
+                                        text_button("lm-make-default", "Make default", &tk)
+                                            .test_support()
+                                            .unavailable(saving, 0.5)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let id = make_def_id.clone();
+                                                this.edit(|d| d.set_default(Some(&id)), cx)
+                                            })),
+                                    )
+                                })
+                                .child(
+                                    text_button("lm-delete", "Delete profile", &tk)
+                                        .test_support()
+                                        .text_color(tk.c(|t| t.critical))
+                                        .unavailable(!deletable, 0.5)
+                                        .when(deletable, |d| {
+                                            d.on_click(cx.listener(|this, _, w, cx| {
+                                                this.delete_profile(w, cx)
+                                            }))
+                                        }),
+                                ),
+                        )
+                        .child(caption(status_help, &tk))
+                });
+
+                profile_els.push(
+                    div()
+                        .w_full()
+                        .when(ix > 0, |d| d.border_t_1().border_color(divider))
+                        .flex()
+                        .flex_col()
+                        .child(header)
+                        .children(body_el)
+                        .into_any_element(),
+                );
             }
         }
-        body.push(caption(tc::CHECK_HELP, &tk).into_any_element());
-        let testing = self.test_request.is_some();
         body.push(
             div()
+                .id("lm-profiles")
+                .test_support()
+                .w_full()
+                .border_1()
+                .border_color(divider)
+                .rounded(tk.px(12.))
+                .bg(card_bg)
                 .flex()
-                .flex_wrap()
-                .gap(tk.px(8.))
-                .child(
-                    text_button("lm-save", "Save language models", &tk)
-                        .test_support()
-                        .unavailable(!dirty, 0.5)
-                        .on_click(cx.listener(|this, _, w, cx| this.save(w, cx))),
-                )
-                .child(
-                    text_button("lm-reload", "Reload saved settings", &tk)
-                        .test_support()
-                        .on_click(cx.listener(|this, _, w, cx| this.reload(w, cx))),
-                )
-                .child(
-                    text_button("lm-check", "Check connection", &tk)
-                        .test_support()
-                        .unavailable(dirty, 0.5)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if !this.dirty() {
-                                this.check(cx)
-                            }
-                        })),
-                )
-                .child(if testing {
-                    text_button("lm-cancel-test", "Cancel test", &tk)
-                        .test_support()
-                        .on_click(cx.listener(|this, _, _, cx| this.cancel_test(cx)))
-                } else {
-                    text_button("lm-test", "Test generation", &tk)
-                        .test_support()
-                        .unavailable(dirty, 0.5)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if !this.dirty() {
-                                this.test(cx)
-                            }
-                        }))
-                })
+                .flex_col()
+                .children(profile_els)
                 .into_any_element(),
         );
-        if let Some(p) = self.pending {
-            body.push(caption(p, &tk).into_any_element());
+
+        if let Some(e) = self.error.clone() {
+            body.push(
+                div()
+                    .id("lm-error")
+                    .test_support()
+                    .mt(tk.px(12.))
+                    .text_size(tk.text_px(13.))
+                    .text_color(tk.c(|t| t.critical))
+                    .child(e.clone().test_text(e))
+                    .into_any_element(),
+            );
         }
         if let Some(s) = self.status.clone() {
             body.push(
                 div()
                     .id("lm-status")
                     .test_support()
+                    .mt(tk.px(12.))
                     .text_size(tk.text_px(13.))
-                    .text_color(tk.c(|t| t.text_secondary))
+                    .text_color(tk.c(|t| t.text_primary))
                     .child(s.clone().test_text(s))
-                    .into_any_element(),
-            );
-        }
-        if let Some(e) = self.error.clone() {
-            body.push(
-                div()
-                    .id("lm-error")
-                    .test_support()
-                    .text_size(tk.text_px(13.))
-                    .text_color(tk.c(|t| t.critical))
-                    .child(e.clone().test_text(e))
                     .into_any_element(),
             );
         }
@@ -1043,11 +1150,9 @@ impl Render for LanguageModelsView {
             .id("language-models")
             .test_support()
             .w_full()
-            // `.settings-form { gap: 14px }`, the intro its first item.
-            .pt(tk.px(14.))
+            .pb(tk.px(24.))
             .flex()
             .flex_col()
-            .gap(tk.px(14.))
             .children(body)
     }
 }

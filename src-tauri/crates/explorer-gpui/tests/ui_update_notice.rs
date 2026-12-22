@@ -20,7 +20,7 @@ use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
 use explorer_gpui::ui::app_state::{AppState, BlockingPool};
 use explorer_gpui::ui::workspace::WorkspaceView;
-use explorer_platform::update_check::UpdateOffer;
+use explorer_platform::update_check::{system_updater::SystemUpdater, UpdateOffer};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, Point, TestAppContext,
@@ -43,6 +43,7 @@ enum CheckReply {
         version: String,
         url: String,
         self_updatable: bool,
+        system_updater: Option<SystemUpdater>,
     },
     UpToDate,
     Fail(String),
@@ -66,6 +67,7 @@ impl Default for Options {
                 version: "9.9.9".into(),
                 url: "https://github.com/xnmp/tauri-explorer/releases/tag/v9.9.9".into(),
                 self_updatable: false,
+                system_updater: None,
             },
             install_error: None,
         }
@@ -113,10 +115,12 @@ fn fixture(cx: &mut TestAppContext, opts: Options) -> Fixture {
                         version,
                         url,
                         self_updatable,
+                        system_updater,
                     } => Ok(Some(UpdateOffer {
                         version,
                         url,
                         ready: auto_install && self_updatable,
+                        system_updater,
                     })),
                     CheckReply::UpToDate => Ok(None),
                     CheckReply::Fail(msg) => Err(msg),
@@ -323,6 +327,7 @@ fn view_release_opens_github_url_and_dismisses_in_dark_and_light_themes(cx: &mut
                     version: "1.8.0".into(),
                     url: release_url.into(),
                     self_updatable: false,
+                    system_updater: None,
                 },
                 ..Default::default()
             },
@@ -362,6 +367,7 @@ fn auto_update_offers_restart_installs_and_handles_later_and_failure(cx: &mut Te
                 version: "9.9.9".into(),
                 url: "https://github.com/xnmp/tauri-explorer/releases/tag/v9.9.9".into(),
                 self_updatable: true,
+                system_updater: None,
             },
             ..Default::default()
         },
@@ -389,6 +395,7 @@ fn auto_update_offers_restart_installs_and_handles_later_and_failure(cx: &mut Te
                 version: "9.9.9".into(),
                 url: "https://github.com/xnmp/tauri-explorer/releases/tag/v9.9.9".into(),
                 self_updatable: true,
+                system_updater: None,
             },
             ..Default::default()
         },
@@ -407,6 +414,7 @@ fn auto_update_offers_restart_installs_and_handles_later_and_failure(cx: &mut Te
                 version: "9.9.9".into(),
                 url: "https://github.com/xnmp/tauri-explorer/releases/tag/v9.9.9".into(),
                 self_updatable: true,
+                system_updater: None,
             },
             install_error: Some("authentication was cancelled".into()),
             ..Default::default()
@@ -435,6 +443,7 @@ fn turning_auto_update_off_keeps_updates_notify_only(cx: &mut TestAppContext) {
                 version: "9.9.9".into(),
                 url: "https://github.com/xnmp/tauri-explorer/releases/tag/v9.9.9".into(),
                 self_updatable: true,
+                system_updater: None,
             },
             ..Default::default()
         },
@@ -454,4 +463,44 @@ fn turning_auto_update_off_keeps_updates_notify_only(cx: &mut TestAppContext) {
         .any(|t| t.contains("9.9.9 is available")));
     assert!(shown(cx, &fx, "update-notice-view"));
     assert!(!shown(cx, &fx, "update-notice-restart"));
+}
+
+/// `e2e/update-notice.spec.ts` (#2001): when a system package manager owns
+/// the install, the notify-only notice names apt, dnf or arch_install.sh.
+#[gpui_kit::test]
+fn package_managed_update_notice_names_system_updater(cx: &mut TestAppContext) {
+    for (updater, expected) in [
+        (
+            SystemUpdater::Apt,
+            "Tauri Explorer 9.9.9 is available. It installs with your system updates (apt).",
+        ),
+        (
+            SystemUpdater::Dnf,
+            "Tauri Explorer 9.9.9 is available. It installs with your system updates (dnf).",
+        ),
+        (
+            SystemUpdater::Arch,
+            "Tauri Explorer 9.9.9 is available. Run arch_install.sh again to update.",
+        ),
+    ] {
+        let fx = fixture(
+            cx,
+            Options {
+                reply: CheckReply::Offer {
+                    version: "9.9.9".into(),
+                    url: "https://github.com/xnmp/tauri-explorer/releases/tag/v9.9.9".into(),
+                    self_updatable: false,
+                    system_updater: Some(updater),
+                },
+                ..Default::default()
+            },
+        );
+        cx.executor().advance_clock(PAST_STARTUP_DELAY);
+        settle(cx, &fx);
+        let shown_texts = texts(cx, &fx);
+        assert!(
+            shown_texts.iter().any(|t| t == expected),
+            "{updater:?}: expected {expected:?}, got {shown_texts:?}"
+        );
+    }
 }

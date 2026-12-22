@@ -178,6 +178,8 @@ pub struct SettingsView {
     scroll: ScrollHandle,
     search: Entity<InputState>,
     query: String,
+    /// The section on show when the search query is empty (`SettingsDialog.svelte`, #2271).
+    active_section: Section,
     _sub: Subscription,
     /// Settings → AI → Language models.
     language_models: Entity<crate::ui::ai::language_models::LanguageModelsView>,
@@ -199,6 +201,9 @@ pub struct SettingsView {
     /// interceptor that takes the next press before any binding.
     line_recording: Option<&'static str>,
     line_intercept: Option<Subscription>,
+    /// Set while the line-shortcut recorder handles a keystroke so GPUI's
+    /// synchronous key-down pass does not also run Escape on the filter.
+    line_consumed: bool,
     /// Settings → Issue Reports → GitHub Token for Reports (`ST-R1`, #1455).
     report_token_input: Entity<InputState>,
     report_token_state: ReportTokenState,
@@ -222,7 +227,7 @@ impl SettingsView {
     }
 
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter settings..."));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
         // Focus the filter on open so typing narrows the rows at once.
         search.update(cx, |st, cx| st.focus(window, cx));
         let sub = cx.subscribe_in(&search, window, |this, input, ev: &InputEvent, _, cx| {
@@ -340,6 +345,7 @@ impl SettingsView {
             scroll: ScrollHandle::new(),
             search,
             query: String::new(),
+            active_section: Section::Ai,
             _sub: sub,
             language_models,
             open_select: None,
@@ -349,6 +355,7 @@ impl SettingsView {
             shown: current,
             line_recording: None,
             line_intercept: None,
+            line_consumed: false,
             report_token_input,
             report_token_state: ReportTokenState::Absent,
             report_token_busy: false,
@@ -566,26 +573,31 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Switches to `section`, clearing any search query and scrolling back to
+    /// the top (`showSection`, #2271).
+    pub fn select_section(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.query.is_empty() {
+            self.search
+                .update(cx, |st, cx| st.set_value(String::new(), window, cx));
+            self.query.clear();
+        }
+        self.active_section = section;
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    }
+
+    pub fn active_section(&self) -> Section {
+        self.active_section
+    }
+
     fn set(
         &mut self,
         key: SettingKey,
         value: SettingValue,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let was_translucency = AppState::get(cx).settings.translucency;
         AppState::update_settings(cx, |s| *s = s.with(key, value));
-        if key == SettingKey::Translucency
-            && AppState::get(cx).settings.translucency != was_translucency
-        {
-            window.dispatch_action(
-                Box::new(crate::ui::workspace::ShowToast(
-                    crate::domain::toast::ToastKind::Info,
-                    "Translucency changes apply to new windows.".into(),
-                )),
-                cx,
-            );
-        }
         cx.notify();
     }
 
@@ -638,7 +650,14 @@ impl SettingsView {
                 // not Settings).
                 cx.stop_propagation();
                 let keystroke = ev.keystroke.clone();
-                this.update(cx, |v, cx| v.record_line_key(&keystroke, cx));
+                this.update(cx, |v, cx| {
+                    v.line_consumed = true;
+                    v.record_line_key(&keystroke, cx);
+                });
+                let this = this.downgrade();
+                cx.defer(move |cx| {
+                    this.update(cx, |v, _| v.line_consumed = false).ok();
+                });
             }));
         }
         cx.notify();
@@ -940,6 +959,10 @@ impl SettingsView {
 
     /// Escape clears the filter first, then closes (`SettingsDialog.svelte`).
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.line_consumed) {
+            cx.stop_propagation();
+            return;
+        }
         if e.keystroke.key != "escape" {
             return;
         }
@@ -1072,6 +1095,12 @@ impl SettingsView {
             SettingKey::BackgroundOpacity => format!("{}%", s.background_opacity),
             SettingKey::WallpaperBlur => format!("{}px", s.background_blur),
             SettingKey::PreviewFontSize => format!("{}px", s.preview_font_size),
+            SettingKey::Translucency => {
+                if AppState::get(cx).window_os.is_mac() {
+                    return format!("{text} (applies to new windows)");
+                }
+                return text;
+            }
             SettingKey::TranslucencyOpacity => {
                 let pct = s.translucency_opacity;
                 return text.replace("(lower", &format!("({pct}%, lower"));
@@ -1170,33 +1199,22 @@ impl SettingsView {
         &self,
         section: Section,
         rows: &[&'static SettingRow],
+        show_heading: bool,
         tk: &Tokens,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let title = section.label();
+        let heading = show_heading.then(|| {
+            div()
+                .w_full()
+                .mb(tk.px(10.))
+                .text_size(tk.text_px(15.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(tk.c(|t| t.text_primary))
+                .child(section.label().test_text(section.label()))
+        });
         let body: Vec<AnyElement> = match section {
-            Section::Ai => {
-                // `LanguageModelsSettings.svelte`: the heading (`h4`: 14px at
-                // 600), its help, then the editor over the host text service,
-                // in the section's column with no inset (TEXT-O5).
-                let help = crate::domain::text_connections::HELP;
-                vec![
-                    div()
-                        .text_size(tk.text_px(14.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(tk.c(|t| t.text_primary))
-                        .child("Language models".test_text("Language models"))
-                        .into_any_element(),
-                    div()
-                        .pt(tk.px(4.))
-                        .text_size(tk.text_px(12.))
-                        .text_color(tk.c(|t| t.text_tertiary))
-                        .child(help.test_text(help))
-                        .into_any_element(),
-                    self.language_models.clone().into_any_element(),
-                ]
-            }
+            Section::Ai => vec![self.language_models.clone().into_any_element()],
             Section::Shortcuts => {
                 let id = "settings-open-keybindings";
                 vec![link_button(id, "Open Keyboard Shortcuts", tk)
@@ -1207,10 +1225,54 @@ impl SettingsView {
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenPlugins)))
                 .into_any_element()],
             _ => {
-                let n = rows.len();
-                rows.iter()
+                // Partition rows into consecutive `SettingsGroup` cards (#2271).
+                let mut groups: Vec<(Option<&'static str>, Vec<&'static SettingRow>)> = Vec::new();
+                for &r in rows {
+                    if let Some((last_group, list)) = groups.last_mut() {
+                        if *last_group == r.group {
+                            list.push(r);
+                            continue;
+                        }
+                    }
+                    groups.push((r.group, vec![r]));
+                }
+                groups
+                    .into_iter()
                     .enumerate()
-                    .map(|(i, r)| self.render_row(r, i + 1 == n, tk, window, cx))
+                    .map(|(gi, (title, group_rows))| {
+                        let count = group_rows.len();
+                        let card_rows: Vec<AnyElement> = group_rows
+                            .into_iter()
+                            .enumerate()
+                            .map(|(ri, r)| self.render_row(r, ri + 1 == count, tk, window, cx))
+                            .collect();
+                        let title_el = title.filter(|t| !t.is_empty()).map(|t| {
+                            div()
+                                .mb(tk.px(8.))
+                                .text_size(tk.text_px(13.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tk.c(|t| t.text_secondary))
+                                .child(t.test_text(t))
+                        });
+                        div()
+                            .w_full()
+                            .when(gi > 0, |d| d.mt(tk.px(18.)))
+                            .flex()
+                            .flex_col()
+                            .children(title_el)
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .border_1()
+                                    .border_color(tk.c(|t| t.divider.over(t.background)))
+                                    .rounded(tk.px(12.))
+                                    .bg(tk.c(|t| t.control_fill_tertiary.over(t.background)))
+                                    .children(card_rows),
+                            )
+                            .into_any_element()
+                    })
                     .collect()
             }
         };
@@ -1221,13 +1283,54 @@ impl SettingsView {
             )))
             .test_support()
             .w_full()
+            .when(section == Section::Ai, |d| d.flex_1())
             .flex()
             .flex_col()
             .items_start()
-            .child(section_title(title, tk))
+            .children(heading)
             .children(body)
             .into_any_element()
     }
+}
+
+/// The colored 16px sidebar icon for each Settings section (`SettingsSidebar.svelte`, #2271).
+fn section_sidebar_icon(section: Section, tk: &Tokens) -> AnyElement {
+    let (color, path) = match section {
+        Section::Ai => (
+            "#c678b8",
+            "M8 2l1.3 3.7L13 7 9.3 8.3 8 12 6.7 8.3 3 7l3.7-1.3zM12.5 11v3M11 12.5h3",
+        ),
+        Section::Appearance => (
+            "#e08345",
+            "M2.5 13.5c2.2 0 3.7-.6 3.7-2.6a1.85 1.85 0 0 0-3.7 0c0 1.5-.8 2.1-.8 2.1zM6 9.5l6.8-7.3 1 .9L7 10.2",
+        ),
+        Section::NavBar => ("#3b9fc4", "M2 3.5h12v9H2zM10.5 8h-5M7.5 6l-2 2 2 2"),
+        Section::Behavior => (
+            "#5fa855",
+            "M2 5h6M11 5h3M2 11h3M8 11h6M9.5 3.5v3M6.5 9.5v3",
+        ),
+        Section::Terminal => ("#2aa58c", "M2 3h12v10H2zM4.5 6l2 2-2 2M8.5 10H11"),
+        Section::Experimental => (
+            "#c9a227",
+            "M6 2h4M6.7 2v4.3L3.2 13.5h9.6L9.3 6.3V2M5 10.5h6",
+        ),
+        Section::IssueReports => ("#dc6464", "M3.5 14V2.5h8L10.2 5.5l1.3 3h-8"),
+        Section::Plugins => (
+            "#8f7fd6",
+            "M6 2v3.5M10 2v3.5M4 5.5h8v2a4 4 0 0 1-8 0zM8 11.5V14",
+        ),
+        Section::Shortcuts => (
+            "#7d8ba0",
+            "M2 4.5h12v7H2zM4.5 7h.01M7 7h.01M9.5 7h.01M11.7 7h.01M5.5 9.3h5",
+        ),
+    };
+    let art = crate::ui::icons::Artwork::Markup {
+        key: format!("settings-nav-icon:{}", section.id()),
+        svg: format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="{path}" stroke="{color}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+        ),
+    };
+    crate::ui::icons::artwork_image(art, f32::from(tk.px(16.))).into_any_element()
 }
 
 /// `.section-title`: 14px semibold over a divider.
@@ -1273,9 +1376,10 @@ pub(crate) fn setting_row_with(
         .w_full()
         .flex()
         .items_center()
-        // No gap: the description runs up to the control.
+        .gap(tk.px(20.))
         .justify_between()
-        .py(tk.px(12.))
+        .px(tk.px(16.))
+        .py(tk.px(11.))
         .when(!last, |d| {
             d.border_b_1()
                 .border_color(tk.c(|t| t.divider.over(t.background)))
@@ -1291,7 +1395,7 @@ pub(crate) fn setting_row_with(
                 .gap(tk.px(2.))
                 .child(
                     div()
-                        .text_size(tk.text_px(14.))
+                        .text_size(tk.text_px(13.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(tk.c(|t| t.text_primary))
                         .child(label.test_text(label)),
@@ -1567,34 +1671,59 @@ impl Render for SettingsView {
         self.sync_controls(window, cx);
         let tk = Tokens::get(cx);
         let state = AppState::get(cx);
-        let sections = visible_sections_for(
-            &self.query,
-            RowContext {
-                is_mac: state.window_os.is_mac(),
-                translucency_available: state.platform_material.is_some(),
-                translucency_on: state.settings.translucency,
-                has_wallpaper: !state.settings.background_image.is_empty(),
-                plugin_terms: crate::ui::plugins::settings_terms(),
-            },
-        );
+        let row_ctx = RowContext {
+            is_mac: state.window_os.is_mac(),
+            translucency_available: state.platform_material.is_some(),
+            translucency_on: state.settings.translucency,
+            has_wallpaper: !state.settings.background_image.is_empty(),
+            plugin_terms: crate::ui::plugins::settings_terms(),
+        };
+        let matched = visible_sections_for(&self.query, row_ctx);
+        let searching = !self.query.trim().is_empty();
+        let main_matched: Vec<(Section, Vec<&'static SettingRow>)> = matched
+            .iter()
+            .filter(|(s, _)| Section::SIDEBAR.contains(s))
+            .cloned()
+            .collect();
+        let plugins_match = matched.iter().any(|(s, _)| *s == Section::Plugins);
+        let shortcuts_match = matched.iter().any(|(s, _)| *s == Section::Shortcuts);
         let error = state.settings_error.clone();
-        let n = sections.len();
-        let empty = n == 0;
-        let reset_all = self.query.trim().is_empty();
-        // `.dialog-content { overflow: auto; padding: 20px }`: an overflowing
-        // body keeps its 8px scrollbar gutter inside the padding, so the
-        // rows end 28px short of the card's edge (PIX-1213 i).
+
+        // `.settings-dialog`: 900x710px capped at 90vw x 85vh; narrow below 640px (#2271).
+        let vp = window.viewport_size();
+        let card_w = (f32::from(vp.width) * 0.90 / tk.scale).min(900.0);
+        let card_h = (f32::from(vp.height) * 0.85 / tk.scale).min(710.0);
+        let narrow = card_w <= 640.0;
+
+        let shown_sections: Vec<(Section, Vec<&'static SettingRow>)> = if searching {
+            main_matched.clone()
+        } else {
+            main_matched
+                .iter()
+                .filter(|(s, _)| *s == self.active_section)
+                .cloned()
+                .collect()
+        };
+        let n = shown_sections.len();
+        let empty = searching && n == 0;
+        let reset_all = !searching && self.active_section == Section::Appearance;
+        let pad_x = if narrow { 16.0 } else { 24.0 };
         let gutter = crate::ui::scrollbar::shows(&self.scroll, true);
-        let sections_body: Vec<Div> = sections
+        let sections_body: Vec<Div> = shown_sections
             .iter()
             .enumerate()
             .map(|(i, (section, rows))| {
                 div()
                     .w_full()
-                    .when(i + 1 < n, |d| d.mb(tk.px(24.)))
-                    .child(self.render_section(*section, rows, &tk, window, cx))
+                    .when(*section == Section::Ai && !searching, |d| {
+                        d.flex_1().flex().flex_col()
+                    })
+                    .when(*section != Section::Ai || searching, |d| d.pb(tk.px(24.)))
+                    .when(i + 1 < n, |d| d.mb(tk.px(8.)))
+                    .child(self.render_section(*section, rows, searching, &tk, window, cx))
             })
             .collect();
+
         let body = div()
             .id("settings-body")
             .test_support()
@@ -1604,94 +1733,289 @@ impl Render for SettingsView {
             .track_scroll(&self.scroll)
             .flex()
             .flex_col()
-            .p(tk.px(20.))
-            .when(gutter, |d| d.pr(tk.px(20. + tk.t.scrollbar().gutter)))
+            .pt(tk.px(4.))
+            .pl(tk.px(pad_x))
+            .pr(tk.px(if gutter {
+                pad_x + tk.t.scrollbar().gutter
+            } else {
+                pad_x
+            }))
             .children(sections_body)
-            // Reset All Settings (`RM-27`, the shell's own: the WebView
-            // has none), after the last section as one more (`.settings-
-            // section` 24px apart), scrolling with the rows: the
-            // WebView's card has no footer.
             .when(reset_all, |d| {
-                d.child(div().mt(tk.px(24.)).flex().child(
+                d.child(div().pb(tk.px(24.)).flex().child(
                     link_button("settings-reset-all", "Reset All Settings", &tk).on_click(
                         cx.listener(|this, _, window, cx| this.confirm_reset_all(window, cx)),
                     ),
                 ))
             })
             .when(empty, |d| {
+                let msg = if plugins_match || shortcuts_match {
+                    "No settings match here. The sidebar lists where else to look."
+                } else {
+                    "No settings match"
+                };
                 d.child(
                     div()
+                        .my(tk.px(24.))
+                        .text_center()
                         .text_size(tk.text_px(13.))
                         .text_color(tk.c(|t| t.text_secondary))
-                        .child("No settings match".test_text("No settings match")),
+                        .child(msg.test_text(msg)),
                 )
             });
+
+        let nav_hover = tk.c(|t| t.hover.over(t.background));
+        let nav_active = tk.c(|t| t.control_fill_secondary.over(t.background));
+        let nav_link = |id: SharedString,
+                        section: Section,
+                        active: bool,
+                        opens_dialog: bool| {
+            let label = section.label();
+            div()
+                .id(id)
+                .test_support()
+                .flex()
+                .items_center()
+                .gap(tk.px(if narrow { 6. } else { 10. }))
+                .h(tk.px(if narrow { 28. } else { 34. }))
+                .px(tk.px(if narrow { 8. } else { 10. }))
+                .rounded(tk.px(RADIUS_SM))
+                .text_size(tk.text_px(13.))
+                .text_color(tk.c(|t| t.text_primary))
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .when(active, |d| d.bg(nav_active).font_weight(FontWeight::SEMIBOLD))
+                .when(!active, |d| d.hover(move |s| s.bg(nav_hover)))
+                .when(!narrow, |d| d.child(section_sidebar_icon(section, &tk)))
+                .child(label.test_text(label))
+                .when(opens_dialog, |d| {
+                    d.child(
+                        div()
+                            .ml(tk.px(if narrow { -5. } else { -8. }))
+                            .text_color(tk.c(|t| t.text_tertiary))
+                            .child("\u{2026}"),
+                    )
+                })
+        };
+
+        let sidebar = div()
+            .id("settings-sidebar")
+            .test_support()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(tk.px(10.))
+            .bg(tk.c(|t| t.pressed.over(t.background)))
+            .when(!narrow, |d| {
+                d.w(tk.px(212.))
+                    .px(tk.px(10.))
+                    .py(tk.px(14.))
+                    .border_r_1()
+                    .border_color(tk.c(|t| t.divider.over(t.background)))
+            })
+            .when(narrow, |d| {
+                d.w_full()
+                    .px(tk.px(12.))
+                    .py(tk.px(10.))
+                    .border_b_1()
+                    .border_color(tk.c(|t| t.divider.over(t.background)))
+            })
+            .child(
+                TextField::new("settings-filter", Field::SettingsSearch, &self.search).w_full(),
+            )
+            .child(
+                div()
+                    .id("settings-nav")
+                    .test_support()
+                    .flex()
+                    .when(!narrow, |d| d.flex_col().gap(tk.px(2.)))
+                    .when(narrow, |d| d.flex_row().flex_wrap().gap(tk.px(2.)))
+                    .children(main_matched.iter().map(|(section, _)| {
+                        let section = *section;
+                        let active = !searching && self.active_section == section;
+                        nav_link(
+                            SharedString::from(format!("settings-nav-{}", section.id())),
+                            section,
+                            active,
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.select_section(section, window, cx)
+                        }))
+                    }))
+                    .when(plugins_match, |d| {
+                        d.child(
+                            nav_link(
+                                "settings-open-plugins".into(),
+                                Section::Plugins,
+                                false,
+                                true,
+                            )
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenPlugins))),
+                        )
+                    })
+                    .when(shortcuts_match, |d| {
+                        d.child(
+                            nav_link(
+                                "settings-open-keybindings".into(),
+                                Section::Shortcuts,
+                                false,
+                                true,
+                            )
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenKeybindings)),
+                            ),
+                        )
+                    }),
+            );
+
+        let header_title = if searching {
+            "Search results"
+        } else {
+            self.active_section.label()
+        };
+        let ai_shown = shown_sections.iter().any(|(s, _)| *s == Section::Ai);
+        let lm = self.language_models.read(cx);
+        let save_bar = (ai_shown && lm.dirty()).then(|| {
+            let saving = lm.is_saving();
+            let conflict = lm.has_conflict();
+            let can_save = !saving && !conflict;
+            let save_label = if saving { "Saving\u{2026}" } else { "Save" };
+            let divider = tk.c(|t| t.divider.over(t.background));
+            let bar_bg = tk.c(|t| t.text_primary.mix(t.background, 8.0));
+            let lm_entity = self.language_models.clone();
+            let lm_save = lm_entity.clone();
+            div()
+                .id("lm-save-bar")
+                .test_support()
+                .flex_none()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(tk.px(8.))
+                .pl(tk.px(pad_x))
+                .pr(tk.px(16.))
+                .py(tk.px(10.))
+                .border_t_1()
+                .border_color(divider)
+                .bg(bar_bg)
+                .child(
+                    div()
+                        .flex_none()
+                        .size(tk.px(7.))
+                        .rounded_full()
+                        .bg(tk.c(|t| t.accent)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(tk.text_px(13.))
+                        .text_color(tk.c(|t| t.text_primary))
+                        .child("Unsaved changes".test_text("Unsaved changes")),
+                )
+                .child(
+                    text_button("lm-reload", "Discard", &tk)
+                        .test_support()
+                        .when(saving, |d| d.opacity(0.5))
+                        .when(!saving, |d| {
+                            d.on_click(move |_, w, cx| {
+                                lm_entity.update(cx, |v, cx| v.discard(w, cx));
+                            })
+                        }),
+                )
+                .child(
+                    text_button("lm-save", save_label, &tk)
+                        .test_support()
+                        .bg(tk.c(|t| t.accent))
+                        .border_color(tk.c(|t| t.accent))
+                        .text_color(tk.c(|t| t.text_on_accent))
+                        .when(!can_save, |d| d.opacity(0.5))
+                        .when(can_save, |d| {
+                            d.on_click(move |_, w, cx| {
+                                lm_save.update(cx, |v, cx| v.save(w, cx));
+                            })
+                        }),
+                )
+        });
+
+        let main = div()
+            .id("settings-main")
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("settings-header")
+                    .test_support()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .when(!narrow, |d| {
+                        d.pt(tk.px(14.))
+                            .pr(tk.px(14.))
+                            .pb(tk.px(8.))
+                            .pl(tk.px(24.))
+                    })
+                    .when(narrow, |d| {
+                        d.pt(tk.px(10.))
+                            .pr(tk.px(10.))
+                            .pb(tk.px(6.))
+                            .pl(tk.px(16.))
+                    })
+                    .child(dialog_title(header_title, &tk).font_weight(FontWeight::SEMIBOLD))
+                    .child(
+                        close_button(
+                            "settings-close",
+                            &tk,
+                            cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close)),
+                        )
+                        .test_support(),
+                    ),
+            )
+            .children(error.map(|e| {
+                error_banner(
+                    "settings-error",
+                    format!("Settings could not be saved: {e}"),
+                    &tk,
+                )
+            }))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(body)
+                    .child(crate::ui::scrollbar::vertical(
+                        "settings-vbar",
+                        &self.scroll,
+                        &tk,
+                    )),
+            )
+            .children(save_bar);
+
         backdrop("settings-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
             crate::ui::motion::reveal(
-                card("settings", 600., crate::ui::modal::Card::Settings, &tk)
+                card("settings", card_w, crate::ui::modal::Card::Settings, &tk)
+                    .h(tk.px(card_h))
+                    .max_h(tk.px(card_h))
+                    .overflow_hidden()
                     .test_support()
                     .track_focus(&self.focus)
                     .capture_key_down(cx.listener(Self::key))
                     .on_action(cx.listener(Self::on_run))
-                    // `.dialog-header` (`SettingsDialog.svelte:593-628`): the
-                    // title, the filter (`flex: 1; max-width: 200px; margin: 0
-                    // 12px`) and the close button, the space left over split
-                    // between them (`justify-content: space-between`), so the
-                    // filter sits between the two, not against the button.
                     .child(
                         div()
-                            .id("settings-header")
-                            .test_support()
+                            .size_full()
                             .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_between()
-                            .px(tk.px(20.))
-                            .py(tk.px(16.))
-                            .border_b_1()
-                            .border_color(tk.c(|t| t.divider.over(t.background)))
-                            // `.dialog-header h2 { font-weight: 600 }`.
-                            .child(dialog_title("Settings", &tk).font_weight(FontWeight::SEMIBOLD))
-                            .child(
-                                TextField::new(
-                                    "settings-filter",
-                                    Field::SettingsSearch,
-                                    &self.search,
-                                )
-                                .flex_1()
-                                .max_w(tk.px(200.))
-                                .mx(tk.px(12.)),
-                            )
-                            .child(
-                                close_button(
-                                    "settings-close",
-                                    &tk,
-                                    cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close)),
-                                )
-                                .test_support(),
-                            ),
-                    )
-                    .children(error.map(|e| {
-                        error_banner(
-                            "settings-error",
-                            format!("Settings could not be saved: {e}"),
-                            &tk,
-                        )
-                    }))
-                    // `.dialog-content`
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            .child(body)
-                            .child(crate::ui::scrollbar::vertical(
-                                "settings-vbar",
-                                &self.scroll,
-                                &tk,
-                            )),
+                            .when(narrow, |d| d.flex_col())
+                            .child(sidebar)
+                            .child(main),
                     ),
                 "settings-reveal",
                 tk.px(1.),

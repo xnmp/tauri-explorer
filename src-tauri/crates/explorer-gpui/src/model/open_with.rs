@@ -19,10 +19,15 @@ pub type Catalogue = Arc<dyn Fn(String) -> Reply<Vec<Application>> + Send + Sync
 /// The ID is passed through as data; nothing builds a command line from it.
 pub type OpenWithLauncher = Arc<dyn Fn(String, String) -> Reply<()> + Send + Sync>;
 
+/// Shows the OS's own Open with chooser for a file (`show_open_with_dialog`,
+/// Windows #2199), modal to `owner` (HWND as `isize`, or 0).
+pub type SystemChooser = Arc<dyn Fn(String, isize) -> Reply<()> + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Apps {
     pub list: Catalogue,
     pub launch: OpenWithLauncher,
+    pub show_system_dialog: SystemChooser,
 }
 
 impl Apps {
@@ -40,8 +45,22 @@ impl Apps {
                     .map_err(|e| e.to_string())
                 })
             }),
+            show_system_dialog: system_dialog(),
         }
     }
+}
+
+/// The platform's own Open with chooser (Windows #2199).
+pub fn system_dialog() -> SystemChooser {
+    Arc::new(|path, owner| {
+        Box::pin(async move {
+            crate::model::platform::spawn(
+                explorer_platform::files::open_with::show_open_with_dialog(path, owner),
+            )
+            .await
+            .map_err(|e| e.to_string())
+        })
+    })
 }
 
 /// The platform's catalogue: GIO's installed applications for the file's

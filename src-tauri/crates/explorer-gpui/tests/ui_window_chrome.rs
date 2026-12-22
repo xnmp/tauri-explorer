@@ -139,10 +139,20 @@ fn settings_offer_the_integrated_title_bar_on_macos_and_the_controls_elsewhere(
 ) {
     let mac = fixture(cx, |s| s.window_os = WindowOs::Mac);
     run(cx, &mac, CommandId::OpenSettings);
+    cx.update_window(mac.handle, |_, w, cx| {
+        w.click("settings-nav-appearance", cx)
+    })
+    .unwrap();
+    settle(cx, &mac);
     assert!(find(cx, &mac, "setting-integrated-title-bar").is_some());
     assert!(find(cx, &mac, "setting-show-window-controls").is_none());
     let linux = fixture(cx, |s| s.window_os = WindowOs::Linux);
     run(cx, &linux, CommandId::OpenSettings);
+    cx.update_window(linux.handle, |_, w, cx| {
+        w.click("settings-nav-appearance", cx)
+    })
+    .unwrap();
+    settle(cx, &linux);
     assert!(find(cx, &linux, "setting-show-window-controls").is_some());
     assert!(find(cx, &linux, "setting-integrated-title-bar").is_none());
 }

@@ -546,7 +546,9 @@ fn a_changed_connection_asks_failed_folders_again(cx: &mut TestAppContext) {
     let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
     vcx.simulate_resize(gpui_kit::size(px(1400.), px(3000.)));
     fx.keys(cx, "ctrl-,");
-    cx.simulate_input(fx.handle, "LLM");
+    fx.settle(cx);
+    // #2271: Save appears once the AI draft has a change to save.
+    fx.with_window(cx, |w, cx| w.click("lm-allow-http", cx));
     fx.settle(cx);
     fx.with_window(cx, |w, cx| w.click("lm-save", cx));
     fx.settle(cx);

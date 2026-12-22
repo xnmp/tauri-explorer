@@ -4886,16 +4886,15 @@ fn the_status_path_reads_right_to_left(cx: &mut TestAppContext) {
     );
 }
 
-/// `.settings-search`: 200px wide, 5px/10px padding around a 13px input
-/// at CSS `normal` line height, inside a 1px border (about 27.75px), not
-/// gpui-component's taller ringed field.
+/// `.settings-search` (#2271): fills the 212px sidebar minus its 10px
+/// horizontal padding and 1px right border (191px wide), compact height.
 #[gpui_kit::test]
 fn the_settings_filter_field_has_the_webview_box(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
     let field = find_bounds(cx, &fx, "settings-filter");
-    assert!(near(field.size.width, px(200.), 0.5), "{field:?}");
-    assert!(near(field.size.height, px(27.75), 0.5), "{field:?}");
+    assert!(near(field.size.width, px(191.), 1.0), "{field:?}");
+    assert!(near(field.size.height, px(28.), 0.5), "{field:?}");
 }
 
 /// `docs/lessons/678`: an empty folder's ghost clears when this app moves

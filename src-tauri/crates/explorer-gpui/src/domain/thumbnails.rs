@@ -94,13 +94,9 @@ impl ThumbnailSize {
 pub const TILE_NAME_BLOCK: f32 = 37.0;
 /// The gap between a tile's icon and its name.
 pub const TILE_ICON_GAP: f32 = 4.0;
-/// The tile's bottom border, its selection underline (`SELECTION_BAR`).
-/// Part of the tile's height: the WebView's `rowHeight` counts it too.
-pub const TILE_SELECTION_BAR: f32 = 3.0;
-/// The tile's transparent top edge (`.tile-item { border: 1px solid
-/// transparent }`, `TileSurface.svelte:63`): the icon and name sit this
-/// much below the top padding (PX-T1).
-pub const TILE_TOP_EDGE: f32 = 1.0;
+/// The tile's uniform border width (`.tile-item { border: 1px solid
+/// transparent }`, `TileSurface.svelte`, #2261).
+pub const TILE_BORDER: f32 = 1.0;
 /// The name's own top padding inside its block (`.name-tiles {
 /// padding-top: 1px }`, `EntryNameLabel.svelte:89`).
 pub const TILE_NAME_PAD_TOP: f32 = 1.0;
@@ -154,14 +150,10 @@ impl TileLayout {
         }
     }
 
-    /// The tile's own box (PX-T1): its 1px top edge, paddings, icon, gap,
-    /// name block and 3px underline. `rowHeight` reserves only 2px of
-    /// border, so the box is 2px taller than [`TileLayout::height`] and
-    /// runs that far into the row gap (Small's 2px gap leaves rows
-    /// touching). A layout that clears the bar has a shorter box.
-    pub fn box_height(&self, bar: bool) -> f32 {
-        let bar = if bar { TILE_SELECTION_BAR } else { 0.0 };
-        self.pad_top + self.icon() + self.name_row() + self.pad_bottom + TILE_TOP_EDGE + bar
+    /// The tile's own box (#2261): its 1px top and bottom borders, paddings,
+    /// icon, gap and name block, matching [`TileLayout::height`].
+    pub fn box_height(&self) -> f32 {
+        self.pad_top + self.icon() + self.name_row() + self.pad_bottom + 2.0 * TILE_BORDER
     }
 
     /// The side inset in device px at `scale`, as WebKit lays it out: the
@@ -188,6 +180,13 @@ pub fn tile_layout(size: ThumbnailSize) -> TileLayout {
 /// whole px; the icon, name and column widths keep their size.
 pub fn tile_layout_with_density(size: ThumbnailSize, compact: bool) -> TileLayout {
     tile_layout_with(size, compact, true)
+}
+
+/// Whether a folder's tiles show their names (`showsTileNames`, #2226, #2262).
+/// Hiding names is for browsing pictures: a folder without any image or video
+/// keeps its names, since icons alone tell nothing apart.
+pub fn shows_tile_names(tile_names: bool, has_media: bool) -> bool {
+    tile_names || !has_media
 }
 
 /// [`tile_layout_with_density`] with the names option (#2226): without
@@ -644,12 +643,15 @@ mod tests {
                 (hidden.tile, hidden.gap, hidden.pad_top, hidden.inset_x),
                 (shown.tile, shown.gap, shown.pad_top, shown.inset_x)
             );
-            // The box clears its row as the shown one does.
-            assert_eq!(
-                hidden.box_height(false) - hidden.height,
-                shown.box_height(false) - shown.height
-            );
+            // The box matches the reserved height (`border: 1px solid transparent`).
+            assert_eq!(hidden.box_height(), hidden.height);
+            assert_eq!(shown.box_height(), shown.height);
         }
+        // #2262: names hide only when the setting is off and the folder has media.
+        assert!(shows_tile_names(true, true));
+        assert!(shows_tile_names(true, false));
+        assert!(shows_tile_names(false, false));
+        assert!(!shows_tile_names(false, true));
     }
 
     /// PIX-2(s), PIX-3(s): WebKit lays a tile's side inset out as its
@@ -673,24 +675,20 @@ mod tests {
         }
     }
 
-    /// PX-T1: a tile's box is `border-top 1px + padding + icon + 4 + 37 +
-    /// padding + border-bottom 3px` (`TileSurface.svelte:58-65`), 105px
-    /// for Small (as tall as its row: rows touch) and 131px for Medium
-    /// (4px between rows), while the pitch stays `rowHeight`.
+    /// #2261: a tile's box is `border 1px + padding + icon + 4 + 37 +
+    /// padding + border 1px` (`TileSurface.svelte`), matching `height`.
     #[test]
-    fn a_tiles_box_counts_its_top_edge_and_underline() {
+    fn a_tiles_box_counts_its_top_and_bottom_border() {
         let small = tile_layout(ThumbnailSize::Small);
         assert_eq!(
-            small.box_height(true),
-            1.0 + 6.0 + 48.0 + 4.0 + 37.0 + 6.0 + 3.0
+            small.box_height(),
+            1.0 + 6.0 + 48.0 + 4.0 + 37.0 + 6.0 + 1.0
         );
-        assert_eq!(small.box_height(true), 105.0);
+        assert_eq!(small.box_height(), 103.0);
         assert_eq!(small.row_pitch(), 105.0);
         let medium = tile_layout(ThumbnailSize::Medium);
-        assert_eq!(medium.box_height(true), 131.0);
+        assert_eq!(medium.box_height(), 129.0);
         assert_eq!(medium.row_pitch(), 135.0);
-        // Without the bar (Soft Cards, Hairline Ledger) only the edge stays.
-        assert_eq!(medium.box_height(false), 128.0);
     }
 
     #[test]

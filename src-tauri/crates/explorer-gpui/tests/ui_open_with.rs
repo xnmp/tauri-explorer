@@ -104,6 +104,7 @@ fn fixture(
                 let answer = launch.clone();
                 Box::pin(async move { answer })
             }),
+            show_system_dialog: explorer_gpui::model::open_with::system_dialog(),
         };
         configure(&mut state);
         ui::init(state, cx);
@@ -575,4 +576,32 @@ fn a_failed_date_opened_save_keeps_its_opens_for_the_next(cx: &mut TestAppContex
     for path in ["/w/first", "/w/second", "/w/theirs"] {
         assert!(saved["entries"][path].is_i64(), "{path}: {saved}");
     }
+}
+
+/// `tests/state/open-with-windows.test.ts` (#2199): on Windows, Open with…
+/// calls Windows' own chooser without opening the Linux dialog or recording
+/// open history, and toasts an error if it fails.
+#[gpui_kit::test]
+fn windows_open_with_calls_system_chooser_without_recording_history(cx: &mut TestAppContext) {
+    let shown: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = shown.clone();
+    let fx = fixture(cx, Ok(()), |state| {
+        state.window_os = explorer_gpui::domain::titlebar::WindowOs::Windows;
+        state.open_with.show_system_dialog = Arc::new(move |path, _owner| {
+            log.lock().unwrap().push(path);
+            Box::pin(async { Ok(()) })
+        });
+    });
+    let file = s(&fx.root.join("notes.txt"));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_action(Box::new(explorer_gpui::ui::menus::OpenWith(file.clone())), cx);
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(!chooser_open(cx, &fx), "no Linux chooser on Windows");
+    assert_eq!(*shown.lock().unwrap(), vec![file.clone()]);
+    assert!(
+        cx.read(|cx| AppState::get(cx).open_history.last_opened(&file).is_none()),
+        "Windows does not report cancellation, so nothing is recorded"
+    );
 }

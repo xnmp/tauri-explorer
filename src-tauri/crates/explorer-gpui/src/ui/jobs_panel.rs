@@ -370,6 +370,19 @@ fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, client: u64) -> AnyElement
                             false,
                             tk,
                         ))
+                        .children(r.progress_detail.as_ref().map(|(items, left)| {
+                            div()
+                                .id(("job-row-progress-detail", ix))
+                                .test_support()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(tk.px(8.))
+                                .text_size(tk.text_px(11.))
+                                .text_color(quiet)
+                                .child(items.clone().test_text(items.clone()))
+                                .child(left.clone().test_text(left.clone()))
+                        }))
                 }))
                 .when(!r.status.is_empty(), |d| {
                     d.child(small(

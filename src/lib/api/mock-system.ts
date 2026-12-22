@@ -371,6 +371,7 @@ export const systemCommands: Record<string, CommandHandler> = {
   // ----- Window theming (no-op in mock) -----
 
   set_window_theme: () => {},
+  set_window_translucent: () => {},
 
   // ----- Commands that launch external processes (no-op in mock) -----
 

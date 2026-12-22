@@ -20,9 +20,10 @@ alpha on Windows. Now there is one `translucency` setting and the one
   - The browser build has no published value, so `platformMaterial` falls
     back by platform. That keeps simulated macOS and Windows specs meaningful.
 - **A window's material is fixed at creation, and its creator says which.**
-  - Transparency cannot be toggled on a live window. The old code restyled
-    the page whenever the setting changed, which put a transparent page on an
-    opaque window (or the reverse) until a restart.
+  - The old code restyled the page whenever the setting changed, which put a
+    transparent page on an opaque window (or the reverse) until a restart.
+    Since #1923 an open Windows window changes natively first and then
+    restyles; a macOS window still keeps what it was built with.
   - Inferring the material from settings is not enough either: a reload or a
     renderer recovery re-reads settings that changed since, a corrupt
     settings.json builds an opaque window while the localStorage cache says

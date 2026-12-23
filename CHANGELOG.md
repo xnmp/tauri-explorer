@@ -17,6 +17,8 @@ Drive on Linux.
 - Terminal replaces the Hairline Ledger layout. If you used Hairline Ledger, or a
   layout of your own based on it, the app opens with Terminal (#2362).
 - Showing or hiding the sidebar changes only the window you do it in (#2372).
+- A drive that is not mounted shows a small plug icon in the sidebar, so its name
+  has room (#2379).
 - A window made by dragging out a tab starts without sidebar, preview pane or
   Miller columns. Their usual toggles bring them back (#2371).
 

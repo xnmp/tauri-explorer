@@ -501,7 +501,7 @@ fn cleanup_panics_remain_visible_after_successful_items_and_release_the_lease() 
         assert!(outcome.failed.is_empty() && outcome.uncertain.is_empty());
         assert!(
             outcome
-                .error()
+                .failure_message()
                 .is_some_and(|error| error.contains("injected cleanup panic")),
             "cleanup panic vanished from the batch result ({worker})"
         );

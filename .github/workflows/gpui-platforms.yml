@@ -55,10 +55,18 @@ jobs:
         if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && runner.os == 'Windows' }}
         run: cargo test -p gpui-pre-windows --lib
 
+  # Three machines each on Linux and Windows, one on macOS, where GitHub has
+  # few (#2324). Each builds the test programs and runs its share.
   rust:
+    # scripts/release-ci-gate.mjs recognises a macOS job by "(macos-".
+    name: rust (${{ matrix.os }}, ${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
+        shard: [1, 2, 3]
+        exclude:
+          - { os: macos-latest, shard: 2 }
+          - { os: macos-latest, shard: 3 }
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
@@ -78,7 +86,7 @@ jobs:
       # A process per test, all cores busy (#2306).
       - name: Tests
         id: tests
-        run: cargo nextest run --no-fail-fast
+        run: cargo nextest run --no-fail-fast --partition hash:${{ matrix.shard }}/${{ runner.os == 'macOS' && 1 || 3 }}
 
       - name: Clippy (macOS)
         if: ${{ !cancelled() && steps.tests.outcome != 'skipped' && runner.os == 'macOS' }}
@@ -94,6 +102,10 @@ jobs:
         os: [ubuntu-22.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
+    env:
+      # These packages are never shipped: skip release.yml's slow optimisation.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@v7
 

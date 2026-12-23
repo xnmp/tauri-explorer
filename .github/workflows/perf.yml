@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 env:
-  # Bun for the Playwright container job; must equal ci.yml's pin
+  # Bun for the Playwright container job
   # (tests/ci-playwright-container.test.ts).
   CONTAINER_BUN_VERSION: "1.4.3"
 
@@ -49,7 +49,7 @@ jobs:
     runs-on: ubuntu-latest
     # Playwright refuses ubuntu-latest's Ubuntu 26.04 host ("does not support
     # chromium on ubuntu26.04-x64"). The pinned Playwright image carries the
-    # browser and its libraries, like ci.yml's browser jobs; its tag must equal
+    # browser and its libraries; its tag must equal
     # bun.lock's @playwright/test version (tests/ci-playwright-container.test.ts).
     container:
       image: mcr.microsoft.com/playwright:v1.60.0-noble@sha256:9bd26ad900bb5e0f4dee75839e957a89ae89c2b7ab1e76050e559790e946b948

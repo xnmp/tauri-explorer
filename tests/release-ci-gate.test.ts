@@ -58,6 +58,31 @@ describe("judgeCommit", () => {
   });
 });
 
+describe("macOS jobs GitHub had no machine for (#2304)", () => {
+  const mac = (over = {}) => ({ name: "rust (macos-latest)", status: "completed", conclusion: "cancelled", runner_id: 0, ...over });
+  const judge = (...appJobs: Record<string, unknown>[]) => judgeCommit(
+    [ci(), native(), app({ conclusion: "failure" })],
+    (r) => (r.id === 4 ? appJobs : jobs("success")()) as ReturnType<Parameters<typeof judgeCommit>[1]>, REPO);
+  const linux = { name: "rust (ubuntu-latest)", status: "completed", conclusion: "success", runner_id: 7 };
+  const windows = { ...linux, name: "rust (windows-latest)" };
+
+  it("passes and names what was not run", () => {
+    const result = judge(linux, windows, mac());
+    expect(result.verdict).toBe("pass");
+    expect(result.reason).toContain("rust (macos-latest)");
+  });
+
+  it.each([
+    ["a macOS job that ran and failed", [linux, windows, mac({ conclusion: "failure", runner_id: 7 })]],
+    ["a macOS job cancelled while running", [linux, windows, mac({ runner_id: 7 })]],
+    ["a Windows failure beside it", [linux, { ...windows, conclusion: "failure" }, mac()]],
+    ["a Windows job that never started", [linux, { ...windows, conclusion: "cancelled", runner_id: 0 }, mac()]],
+    ["nothing that ran", [mac()]],
+  ])("refuses %s", (_label, appJobs) => {
+    expect(judge(...appJobs).verdict).toBe("fail");
+  });
+});
+
 describe("superseded dev pushes (#1798)", () => {
   it("passes on a newer commit carrying the released tree even though an older one was cancelled", () => {
     const older = judgeCommit([ci({ conclusion: "cancelled" }), native({ conclusion: "cancelled" }), app()], jobs("cancelled"), REPO);

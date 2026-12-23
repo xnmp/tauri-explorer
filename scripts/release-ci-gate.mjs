@@ -11,7 +11,9 @@
 //     - an e2e-tauri.yml push run on dev whose `smoke (ubuntu-latest)` job
 //       succeeded (the required native context; Windows remains advisory), and
 //     - a gpui-platforms.yml push run on dev that concluded success: the
-//       released app's suites on Linux, macOS and Windows (ADR 0032).
+//       released app's suites on Linux, macOS and Windows (ADR 0032). A macOS
+//       job GitHub never gave a machine does not refuse the release (#2304);
+//       rerun it when machines are free.
 //   While a matching run is still queued or in progress it waits, polling
 //   every minute, for up to --wait-minutes (default 180). Anything else fails.
 //   A newer dev push cancels an older commit's runs (#1798), so a tree that
@@ -32,7 +34,7 @@ export const APP_WORKFLOW = ".github/workflows/gpui-platforms.yml";
 export const NATIVE_REQUIRED_JOB = "smoke (ubuntu-latest)";
 
 /** @typedef {{ id: number, path: string, event: string, head_branch: string, head_sha: string, status: string, conclusion: string | null, run_attempt?: number, html_url?: string }} Run */
-/** @typedef {{ name: string, status: string, conclusion: string | null }} Job */
+/** @typedef {{ name: string, status: string, conclusion: string | null, runner_id?: number | null }} Job */
 /** @typedef {{ verdict: "pass" | "pending" | "fail", reason: string }} GateResult */
 
 /**
@@ -42,6 +44,13 @@ export const NATIVE_REQUIRED_JOB = "smoke (ubuntu-latest)";
  */
 export const candidateCommits = (releaseTree, devCommits) =>
   devCommits.filter((c) => c.tree === releaseTree).map((c) => c.sha);
+
+/**
+ * A macOS job GitHub cancelled for want of a machine: it tested nothing, so
+ * it is no evidence against the tree.
+ * @param {Job} j
+ */
+const neverGotAMac = (j) => j.name.includes("(macos-") && j.conclusion === "cancelled" && !j.runner_id;
 
 /**
  * Judge one candidate commit from its dev push runs.
@@ -55,6 +64,11 @@ export function judgeCommit(runs, jobsOf, repository) {
     (/** @type {any} */ (r).head_repository?.full_name ?? repository) === repository;
   const ofWorkflow = (/** @type {string} */ path) => runs.filter((r) => devPush(r) && r.path === path);
   const succeeded = (/** @type {Run} */ r) => r.status === "completed" && r.conclusion === "success";
+  const allButMacs = (/** @type {Run} */ r) => {
+    const jobs = r.status === "completed" ? jobsOf(r) : [];
+    const ran = jobs.filter((j) => !neverGotAMac(j));
+    return ran.length > 0 && ran.every((j) => j.conclusion === "success");
+  };
   const checks = [
     { name: "CI", runs: ofWorkflow(CI_WORKFLOW), passes: succeeded },
     {
@@ -63,13 +77,18 @@ export function judgeCommit(runs, jobsOf, repository) {
       passes: (/** @type {Run} */ r) => r.status === "completed" &&
         jobsOf(r).some((j) => j.name === NATIVE_REQUIRED_JOB && j.status === "completed" && j.conclusion === "success"),
     },
-    { name: "GPUI platforms", runs: ofWorkflow(APP_WORKFLOW), passes: succeeded },
+    { name: "GPUI platforms", runs: ofWorkflow(APP_WORKFLOW), passes: (/** @type {Run} */ r) => succeeded(r) || allButMacs(r) },
   ];
   const absent = checks.find((c) => c.runs.length === 0);
   if (absent) return { verdict: "fail", reason: `no dev push run for ${absent.name}` };
 
   const open = checks.filter((c) => !c.runs.some(c.passes));
-  if (open.length === 0) return { verdict: "pass", reason: "dev push CI, native smoke and GPUI platforms passed" };
+  if (open.length === 0) {
+    const app = checks[2].runs;
+    const untested = app.some(succeeded) ? [] : app.filter(allButMacs).slice(0, 1).flatMap(jobsOf).filter(neverGotAMac);
+    const note = untested.length ? ` (not run, no macOS machine: ${untested.map((j) => j.name).join(", ")})` : "";
+    return { verdict: "pass", reason: `dev push CI, native smoke and GPUI platforms passed${note}` };
+  }
   const running = open.filter((c) => c.runs.some((r) => r.status !== "completed"));
   if (running.length > 0) {
     return { verdict: "pending", reason: `still running: ${running.map((c) => c.name).join(", ")}` };
@@ -153,7 +172,7 @@ async function evaluate(/** @type {string} */ releaseSha) {
     /** @type {Map<number, Job[]>} */
     const jobs = new Map();
     for (const run of runs) {
-      if (run.path === NATIVE_WORKFLOW && run.status === "completed") {
+      if ([NATIVE_WORKFLOW, APP_WORKFLOW].includes(run.path) && run.status === "completed") {
         jobs.set(run.id, (await github(`/actions/runs/${run.id}/jobs?per_page=100`)).jobs);
       }
     }

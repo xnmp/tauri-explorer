@@ -172,17 +172,17 @@ fn nul_path_is_rejected_without_mutating_source() {
     assert_eq!(fs::read_to_string(&source).unwrap(), "keep");
 }
 
-/// #2108: `rename_reserved` stands in where the filesystem has no exclusive
-/// rename. It publishes every kind of entry and replaces none.
+/// #2108: `rename_checked` stands in where the filesystem has no exclusive
+/// rename. It publishes every kind of entry and refuses a taken name.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_claimed_rename_publishes_and_never_replaces() {
+fn a_checked_rename_publishes_and_refuses_a_taken_name() {
     use crate::files::native_directory::Directory;
     let base = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(base.path()).unwrap();
     let directory = Directory::open(&root).unwrap();
     let rename =
-        |from: &str, to: &str| directory.rename_reserved(from.as_ref(), &directory, to.as_ref());
+        |from: &str, to: &str| directory.rename_checked(from.as_ref(), &directory, to.as_ref());
     let make = |name: &str| {
         let path = root.join(name);
         match name {
@@ -225,16 +225,6 @@ fn a_claimed_rename_publishes_and_never_replaces() {
         fs::read_link(root.join("taken-link")).unwrap(),
         Path::new("missing")
     );
-
-    // A rename that fails leaves no empty claim behind.
-    make("file");
-    let elsewhere = tempfile::tempdir_in("/dev/shm").unwrap();
-    let other = Directory::open(&fs::canonicalize(elsewhere.path()).unwrap()).unwrap();
-    let error = directory
-        .rename_reserved("file".as_ref(), &other, "file".as_ref())
-        .unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::CrossesDevices);
-    assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
 }
 
 /// Copies, text writes and renames on a real filesystem without exclusive
@@ -268,8 +258,17 @@ fn copies_and_renames_work_without_exclusive_rename() {
         let source = local.path().join(source);
         file_ops::ordinary_copy_for_test(text(&source), text(base.path()), None).unwrap();
     }
-    assert_eq!(read("folder/b.txt"), "inside");
     assert_eq!(read("b.txt"), "inside");
+    // rclone cannot read the files of a renamed folder until it has uploaded
+    // them, some seconds later.
+    let uploaded = (0..20).any(|_| {
+        let content = fs::read_to_string(base.path().join("folder/b.txt"));
+        content.is_ok_and(|content| content == "inside") || {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            false
+        }
+    });
+    assert!(uploaded, "the copied folder's file is readable");
 
     rename_noreplace(&base.path().join("b.txt"), &base.path().join("c.txt")).unwrap();
     assert_eq!(read("c.txt"), "inside");

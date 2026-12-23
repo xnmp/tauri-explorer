@@ -246,10 +246,9 @@ fn movable_directory(path: &Path) -> io::Result<Option<(std::fs::File, std::fs::
 }
 
 /// A same-filesystem rename that atomically refuses an occupied destination.
-/// A preflight check plus rename is not an equivalent fallback: on Linux a
-/// filesystem without this rename has the name claimed exclusively first
-/// (`Directory::rename_new`), elsewhere it fails closed. Keep EXDEV intact for
-/// cross-volume policy.
+/// Elsewhere than Linux an unsupported filesystem fails closed; on Linux the
+/// name is checked right before a plain rename (`Directory::rename_new`).
+/// Keep EXDEV intact for cross-volume policy.
 pub fn rename_noreplace(source: &Path, target: &Path) -> io::Result<()> {
     let result = native_rename_noreplace(source, target);
     #[cfg(target_os = "linux")]

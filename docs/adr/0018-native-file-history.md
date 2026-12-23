@@ -120,14 +120,14 @@ contract with a check followed by a replacing rename. Linux trash restore reuses
 the same primitive. Recursive copy creates each destination entry exclusively.
 
 Amendment (#2108): on Linux, where the filesystem answers that rename as
-unsupported (an rclone mount), ordinary copies, text writes and renames claim
-the name first and then rename. A file or symlink claims it with an exclusive
-create and replaces only its own empty claim. A folder needs no claim, because a
-plain rename refuses a file or a folder with contents. An entry that was there
-first is still never replaced. What is lost is atomicity: another process that
-writes into the empty claim in the moment before the rename loses that write.
-Journaled moves and replacements still probe and refuse on such a filesystem
-(ADR 0020), as does trash restore.
+unsupported (an rclone mount), ordinary copies, text writes and renames check
+that the name is free and then rename. A file that another program makes under
+that name between the two is replaced. This is accepted there: such a mount is
+usually remote, where other clients can take the name at any time and even an
+exclusive local rename would not see it. Claiming the name first with an empty
+file was tried and rejected, because rclone then lost 1 to 4% of the renamed
+files. Journaled moves and replacements still probe and refuse on such a
+filesystem (ADR 0020), as does trash restore.
 
 These are OS namespace guarantees, not durable transaction recovery. See the
 [Linux rename contract](https://man7.org/linux/man-pages/man2/renameat2.2.html),

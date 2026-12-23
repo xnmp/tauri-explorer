@@ -3034,6 +3034,54 @@ mod tests {
         assert!((flat.sidebar.fill.3 as f64 / 255.0 - 0.82).abs() <= 0.02);
     }
 
+    /// #2321: 99% looked half see-through on light Floating Islands while
+    /// 100% was solid. Near the solid end every step stays small, and 99% is
+    /// opaque to the eye.
+    #[test]
+    fn the_top_of_the_translucency_slider_fades_into_solid_without_a_jump() {
+        let shares = |theme: &str, material: Material, pct: u32| {
+            let ctx = Context {
+                material: Some(material),
+                translucency_opacity: pct,
+                ..CTX
+            };
+            let t = tokens(FLOATING_ISLANDS_ID, theme, ctx);
+            let over_body = |fill: Rgba| {
+                let clear = |c: Rgba| 1.0 - c.3 as f64 / 255.0;
+                1.0 - clear(t.app.color) * clear(fill)
+            };
+            [
+                ("body", over_body(CLEAR)),
+                ("island", over_body(t.panes.fill)),
+                ("sidebar", over_body(t.sidebar.fill)),
+            ]
+        };
+        for theme in ["light", "tahoe", "solarized-light", "dark"] {
+            for material in [Material::Vibrancy, Material::Acrylic, Material::Mica] {
+                for (name, share) in shares(theme, material, 99) {
+                    assert!(
+                        share >= 0.98,
+                        "{theme} {material:?} {name} at 99%: {share:.3}"
+                    );
+                }
+                for pct in 80..100 {
+                    let steps = shares(theme, material, pct).into_iter().zip(shares(
+                        theme,
+                        material,
+                        pct + 1,
+                    ));
+                    for ((name, below), (_, above)) in steps {
+                        assert!(
+                            (-0.005..0.1).contains(&(above - below)),
+                            "{theme} {material:?} {name} {pct}% to {}%: {below:.3} to {above:.3}",
+                            pct + 1
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     fn tokens_premium(layout: &str, theme: &str, premium: bool) -> LayoutTokens {
         let themes = ThemeCatalog::default();
         let def = themes.resolve(theme, false);

@@ -3776,6 +3776,11 @@ pub struct AnyDrag {
     /// window and no position; it may have been dropped on another app, or
     /// cancelled).
     pub on_unclaimed: Option<UnclaimedDrop>,
+
+    /// explorer-gpui patch: the drag's image outside its window, once it has
+    /// left it, where the app keeps the drag
+    /// ([`crate::PlatformWindow::create_drag_image`]). It goes with the drag.
+    pub outside_image: Option<Box<dyn crate::PlatformDragImage>>,
 }
 
 /// See [`AnyDrag::on_unclaimed`].

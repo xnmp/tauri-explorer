@@ -893,7 +893,9 @@ fn settings_open_at_the_ai_section_first(cx: &mut TestAppContext) {
         !exists(cx, &fx, "settings-section-appearance"),
         "one section at a time"
     );
-    assert!(texts_in(cx, &fx, "settings-header").contains(&"AI".to_string()));
+    // #2335: the sidebar names the section, so the header does not repeat it.
+    assert!(texts_in(cx, &fx, "settings-nav").contains(&"AI".to_string()));
+    assert!(!texts_in(cx, &fx, "settings-header").contains(&"AI".to_string()));
     let texts = texts_in(cx, &fx, "settings-section-ai");
     for t in [
         "Language models are not available in this build",
@@ -904,7 +906,10 @@ fn settings_open_at_the_ai_section_first(cx: &mut TestAppContext) {
     click(cx, &fx, "settings-nav-appearance");
     assert!(exists(cx, &fx, "settings-section-appearance"));
     assert!(!exists(cx, &fx, "settings-section-ai"));
-    assert!(texts_in(cx, &fx, "settings-header").contains(&"Appearance".to_string()));
+    assert!(!texts_in(cx, &fx, "settings-header").contains(&"Appearance".to_string()));
+    keys(cx, &fx, "ctrl-f");
+    type_text(cx, &fx, "zzz");
+    assert!(texts_in(cx, &fx, "settings-header").contains(&"Search results".to_string()));
 }
 
 #[gpui_kit::test]
@@ -3265,19 +3270,6 @@ fn reset_all_settings_scrolls_with_the_rows_and_no_footer_is_pinned(cx: &mut Tes
 
 // ── Dialog chrome (batch DLGPOS) ──────────────────────────────────────────
 
-/// The painted text `text` inside the element `scope`.
-fn text_bounds(cx: &mut TestAppContext, fx: &Fixture, scope: &str, text: &str) -> Bounds<Pixels> {
-    let want = ElementId::from(SharedString::from(scope.to_string()));
-    cx.update_window(fx.handle, |_, w, _| {
-        gpui_kit::base::test_support::texts(w)
-            .into_iter()
-            .find(|t| t.path().contains(&want) && t.text() == text)
-            .map(|t| t.bounds())
-    })
-    .unwrap()
-    .unwrap_or_else(|| panic!("{text:?} painted in {scope}"))
-}
-
 fn resize(cx: &mut TestAppContext, fx: &Fixture, w: f32, h: f32) {
     VisualTestContext::from_window(fx.handle, cx).simulate_resize(size(px(w), px(h)));
     settle(cx, fx);
@@ -3299,9 +3291,9 @@ fn top_colour(cx: &mut TestAppContext, fx: &Fixture, p: (f32, f32)) -> Option<gp
 
 /// #2271: Settings puts its search field and section list in a 212px sidebar
 /// on the left (switching to a strip above the settings when narrow <= 640px),
-/// and shows the active section's title and close button in the header.
+/// and the close button in the header's right corner.
 #[gpui_kit::test]
-fn the_settings_filter_sits_between_the_title_and_close_on_the_card(cx: &mut TestAppContext) {
+fn the_settings_filter_sits_in_the_sidebar_and_close_in_the_corner(cx: &mut TestAppContext) {
     use common::layout::{self, Axis, Rect, Role};
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
@@ -3315,7 +3307,6 @@ fn the_settings_filter_sits_between_the_title_and_close_on_the_card(cx: &mut Tes
             let main = Rect::of(bounds(cx, &fx, "settings-main").unwrap());
             let filter = Rect::of(bounds(cx, &fx, "settings-filter").unwrap());
             let close = Rect::of(bounds(cx, &fx, "settings-close").unwrap());
-            let title = Rect::of(text_bounds(cx, &fx, "settings-header", "AI"));
             let card_w = (w * 0.90 / scale).min(900.0);
             if card_w <= 640.0 {
                 assert!(
@@ -3336,11 +3327,12 @@ fn the_settings_filter_sits_between_the_title_and_close_on_the_card(cx: &mut Tes
                 filter.x0 >= sidebar.x0 && filter.x1 <= sidebar.x1 + 1.0,
                 "{context}: filter lives in sidebar: {filter:?} in {sidebar:?}"
             );
-            assert!(
-                title.x1 < close.x0,
-                "{context}: title left of close button: {title:?} / {close:?}"
-            );
             let header = Rect::of(bounds(cx, &fx, "settings-header").unwrap());
+            assert!(
+                (header.x1 - close.x1 - if card_w <= 640. { 10. } else { 14. } * scale).abs()
+                    <= 1.5,
+                "{context}: close in the right corner: {close:?} in {header:?}"
+            );
             let surface = cx
                 .update_window(fx.handle, |_, win, _| {
                     layout::collect(
@@ -3372,8 +3364,7 @@ fn the_settings_filter_sits_between_the_title_and_close_on_the_card(cx: &mut Tes
 
 /// TEXT-O4: `PluginsDialog.svelte:48`, `UserReportDialog.svelte:522` and
 /// `KeybindingsDialog.svelte:46` set only their `<h2>`'s size, so the UA's
-/// `h2 { font-weight: bold }` holds; Settings' `.dialog-header h2` sets 600
-/// (`SettingsDialog.svelte:599-601`). Run 2026-12-12-212333 at 140%:
+/// `h2 { font-weight: bold }` holds. Run 2026-12-12-212333 at 140%:
 /// "Keyboard Shortcuts" 240px in the WebView, 236 in the shell's semibold,
 /// "Report Issue" 154 against 149. All four are 18px.
 #[gpui_kit::test]
@@ -3399,12 +3390,6 @@ fn dialog_titles_take_their_headings_weight(cx: &mut TestAppContext) {
             "keybindings",
             "Keyboard Shortcuts",
             FontWeight::BOLD,
-        ),
-        (
-            CommandId::OpenSettings,
-            "settings-header",
-            "AI",
-            FontWeight::SEMIBOLD,
         ),
     ] {
         run(cx, &fx, command);

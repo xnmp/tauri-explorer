@@ -3830,6 +3830,47 @@ fn a_carried_tab_over_another_window_shows_only_the_platforms_ghost(cx: &mut Tes
     );
 }
 
+/// #2280: where the app keeps the drag (Windows), a tab dragged out of its
+/// window goes on showing its ghost, drawn by the platform over every
+/// window. Back inside, the window draws it again; it goes with the drag,
+/// released or cancelled.
+#[gpui_kit::test]
+fn a_tab_dragged_outside_its_window_keeps_its_ghost(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent as _, Modifiers, MouseMoveEvent};
+    let fx = fixture(cx);
+    run(cx, fx.handle, CommandId::NewTab);
+    let inside = tab_centre(cx, fx.handle, 1);
+    let outside = point(px(1400.), inside.y);
+    let ghost = |cx: &mut TestAppContext| {
+        let drawn = cx
+            .update_window(fx.handle, |_, w, cx| {
+                w.render_frame(cx);
+                w.try_find("tab-drag-ghost").is_some()
+            })
+            .unwrap();
+        (drawn, cx.drag_image_shown(fx.handle))
+    };
+    let move_to = |cx: &mut TestAppContext, position| {
+        let ev = MouseMoveEvent {
+            position,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        };
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.dispatch_event(ev.to_platform_input(), cx)
+        })
+        .unwrap();
+    };
+    drag_tab(cx, fx.handle, 1, outside);
+    assert_eq!(ghost(cx), (false, Some(true)), "outside: the platform's");
+    move_to(cx, inside);
+    assert_eq!(ghost(cx), (true, Some(false)), "inside: the window's");
+    move_to(cx, outside);
+    assert_eq!(ghost(cx), (false, Some(true)), "outside again");
+    keys(cx, fx.handle, "escape");
+    assert_eq!(ghost(cx), (false, None), "cancelled");
+}
+
 /// A tab still in its strip is a reorder of its own window: another window
 /// that redraws meanwhile, the pointer last seen over it, shows neither a
 /// ghost nor a landing.

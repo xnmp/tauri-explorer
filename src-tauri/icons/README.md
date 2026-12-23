@@ -22,7 +22,10 @@ the scripts below. `classic/material-style.png` is historical artwork.
 
 How a choice reaches the running app is in
 `crates/explorer-gpui/src/ui/app_icon.rs`. Whatever is chosen, the packaged
-icon (shortcuts, Finder, the Start menu) stays Glint.
+icon stays Glint. On Windows the user's Start Menu and taskbar shortcuts take the
+chosen one from the executable's resources 2 (Glint) and 3 (Classic). Explorer
+caches a picture by path and id even across an update, so changed artwork needs
+new ids (`crates/explorer-gpui/build.rs`, `ui/app_icon.rs`).
 
 ## `classic/fill_tau.py`: `icon-aperture.png` → `icon.png`
 

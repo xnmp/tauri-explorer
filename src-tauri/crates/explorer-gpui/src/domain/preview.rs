@@ -575,6 +575,10 @@ pub const ARCHIVE_ROOT_NOTE: &str = "single top-level folder";
 /// cycles included).
 pub const MAX_FOLDER_DESCENT: usize = 40;
 
+/// How long a burst of changes in a previewed folder settles before the
+/// preview lists it again.
+pub const FOLDER_RELOAD_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(200);
+
 // ── Info rows ─────────────────────────────────────────────────────────────
 
 /// Pixel dimensions as the info row shows them ("1920 × 1080"); empty for

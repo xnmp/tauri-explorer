@@ -1443,6 +1443,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 ### src-tauri/crates/explorer-platform/src/ — AI text service and installed-plugin runtime (#2036; the app keeps their Tauri commands).
 
 - `src-tauri/crates/explorer-platform/src/ai_rename.rs` — AI rename suggestions via the Gemini CLI (#145); the public `build_prompt` and its text-service split `text_prompt` (#2076).
+- `src-tauri/crates/explorer-platform/src/app_shortcuts.rs` — Windows only: points the user's own Start Menu and taskbar shortcuts to the app at the chosen icon resource, which the taskbar draws (#2335); called by the GPUI shell's `ui/app_icon.rs`.
 - `src-tauri/crates/explorer-platform/src/ai_organize.rs` — AI destination suggestions via the Gemini CLI (#158); the public `build_prompt` and its text-service split `text_prompt` (#2076).
 - `src-tauri/crates/explorer-platform/src/gemini.rs` — shared Gemini API-key resolution for shelling out to the `gemini` CLI.
 - `src-tauri/crates/explorer-platform/src/config_paths.rs` — `config_root`, `config_dir` and symlink-following `resolve_write_target`, re-exported by the app's `config.rs`; `ConfigRootOverride` gives real-platform tests a private root (`cfg(test)`/`test-support`, #2076).

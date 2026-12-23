@@ -14,15 +14,22 @@ fn main() {
     }
 }
 
-/// The executable's icon (id 1, which gpui-pre-windows loads for its windows)
-/// and version details. GPUI embeds the application manifest itself.
+/// The executable's icon (id 1, which gpui-pre-windows loads for its windows),
+/// the icons its shortcuts choose from (`ui::app_icon`) and version details.
+/// Explorer keeps a picture it has read from an executable by path and id, even
+/// after an update: changed artwork needs new ids for the shortcuts to show it.
+/// GPUI embeds the application manifest itself.
 fn embed_windows_resources(version: &str) {
     let icon = concat!(env!("CARGO_MANIFEST_DIR"), "/../../icons/icon.ico");
+    let classic = concat!(env!("CARGO_MANIFEST_DIR"), "/../../icons/classic/icon.ico");
     println!("cargo:rerun-if-changed={icon}");
+    println!("cargo:rerun-if-changed={classic}");
     let numeric = version.split(['-', '+']).next().unwrap_or(version);
     let commas = numeric.replace('.', ",");
     let rc = format!(
         r#"1 ICON "{icon}"
+2 ICON "{icon}"
+3 ICON "{classic}"
 1 VERSIONINFO
 FILEVERSION {commas},0
 PRODUCTVERSION {commas},0
@@ -44,6 +51,7 @@ BEGIN
 END
 "#,
         icon = icon.replace('\\', "/"),
+        classic = classic.replace('\\', "/"),
     );
     let out = std::path::Path::new(&std::env::var_os("OUT_DIR").expect("OUT_DIR")).join("app.rc");
     std::fs::write(&out, rc).expect("write app.rc");

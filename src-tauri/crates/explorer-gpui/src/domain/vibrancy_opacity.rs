@@ -27,6 +27,10 @@ const DARK_ISLAND: Anchors = [0.2, 0.545, 1.0];
 const DARK_STRUCTURAL_RATIO: f64 = 0.48 / 0.545;
 const DARK_BODY_RATIO: f64 = 0.3 / 0.545;
 
+/// Where the window starts turning solid (#2321). Up to here the shipped
+/// curve is unchanged, the migrated 81% included.
+const SOLID_FROM: f64 = 85.0;
+
 const STRIP_TRANSLUCENT: (f64, f64) = (0.35, 0.5);
 const STRIP_OPAQUE: (f64, f64) = (0.62, 0.9);
 
@@ -82,18 +86,23 @@ pub fn dark_coverage(percent: f64) -> VibrancyCoverage {
     }
 }
 
-/// `1` at the slider's solid end (100%), `0` below it.
-pub fn material_opaque(percent: f64) -> u8 {
-    (clamp_translucency_opacity(percent) >= TRANSLUCENCY_OPACITY_MAX as f64).into()
+/// How far the window has turned solid: `0` up to [`SOLID_FROM`], easing
+/// (smoothstep) to `1` at 100%, so 99% is all but opaque (#2321).
+pub fn material_opaque(percent: f64) -> f64 {
+    let max = TRANSLUCENCY_OPACITY_MAX as f64;
+    let t = (clamp_translucency_opacity(percent) - SOLID_FROM) / (max - SOLID_FROM);
+    let t = t.max(0.0);
+    tidy(t * t * (3.0 - 2.0 * t))
 }
 
 /// Share of the strip shade colour Floating Islands paints, `(light, dark)`.
 pub fn strip_shade_share(percent: f64) -> (f64, f64) {
-    if material_opaque(percent) != 0 {
-        STRIP_OPAQUE
-    } else {
-        STRIP_TRANSLUCENT
-    }
+    let solid = material_opaque(percent);
+    let mix = |from: f64, to: f64| tidy(from + (to - from) * solid);
+    (
+        mix(STRIP_TRANSLUCENT.0, STRIP_OPAQUE.0),
+        mix(STRIP_TRANSLUCENT.1, STRIP_OPAQUE.1),
+    )
 }
 
 /// Coverage of the window tint for layouts without islands, `(light, dark)`.
@@ -147,7 +156,7 @@ pub fn vibrancy_coverage_variables(percent: f64) -> HashMap<String, String> {
         ("material-surface-coverage", surface_coverage(percent)),
         ("island-strip-shade", strip_light),
         ("island-strip-shade-dark", strip_dark),
-        ("material-opaque", material_opaque(percent).into()),
+        ("material-opaque", material_opaque(percent)),
     ]
     .map(|(name, value)| (name.to_string(), value.to_string()))
     .into()
@@ -172,12 +181,12 @@ mod tests {
         assert_eq!(window_coverage(55.0), (0.15, 0.55));
         assert_eq!(surface_coverage(55.0), 0.82);
         assert_eq!(strip_shade_share(55.0), (0.35, 0.5));
-        assert_eq!(material_opaque(55.0), 0);
+        assert_eq!(material_opaque(55.0), 0.0);
     }
 
     #[test]
     fn solid_end_sets_material_opaque_and_full_coverage() {
-        assert_eq!(material_opaque(100.0), 1);
+        assert_eq!(material_opaque(100.0), 1.0);
         assert_eq!(dark_coverage(100.0).island, 1.0);
         assert_eq!(light_coverage(100.0).island, 1.0);
         assert_eq!(surface_coverage(100.0), 1.0);

@@ -1,6 +1,6 @@
 //! Applies the app icon setting to the running app (#2316): each window's
-//! icon on Windows, the Dock's on macOS, the user's icon theme on Linux. The
-//! packaged icon (shortcuts, Finder, the Start menu) stays Glint.
+//! icon and the user's shortcuts on Windows, the Dock's on macOS, the user's
+//! icon theme on Linux. The packaged icon stays Glint.
 
 use gpui_kit::*;
 
@@ -84,6 +84,27 @@ impl Host for Desktop {
 
 #[cfg(windows)]
 impl Host for Desktop {
+    /// The shortcuts, which an installed app's taskbar button is drawn from
+    /// the next time the app opens (#2335). One thread changes them, in the
+    /// order the choices were made.
+    fn app(&self, icon: AppIcon) {
+        use std::sync::{mpsc, LazyLock};
+        static CHOICES: LazyLock<mpsc::Sender<u16>> = LazyLock::new(|| {
+            let (choices, chosen) = mpsc::channel();
+            std::thread::spawn(move || {
+                chosen
+                    .iter()
+                    .for_each(explorer_platform::app_shortcuts::show_icon)
+            });
+            choices
+        });
+        // The resource ids `build.rs` embeds.
+        let resource = match icon {
+            AppIcon::Glint => 2,
+            AppIcon::Classic => 3,
+        };
+        CHOICES.send(resource).ok();
+    }
     fn window(&self, icon: AppIcon, window: &Window) {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         // `Window::window_handle` is GPUI's own handle, so name the trait's.
@@ -136,7 +157,8 @@ mod win32 {
         })
     }
 
-    /// The taskbar and Alt+Tab draw the big icon, the title bar the small.
+    /// Alt+Tab, and the taskbar for an app with no shortcut, draw the big icon,
+    /// the title bar the small.
     /// Posted, not sent: GPUI may be inside this window's update.
     pub fn set_window_icon(hwnd: HWND, icon: AppIcon) {
         // SAFETY: plain calls on a window of this thread.

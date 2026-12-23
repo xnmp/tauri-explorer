@@ -15,7 +15,7 @@ use windows::Win32::{
         },
         Dxgi::{
             CreateDXGIFactory2, DXGI_CREATE_FACTORY_DEBUG, DXGI_CREATE_FACTORY_FLAGS,
-            IDXGIAdapter1, IDXGIFactory6,
+            IDXGIAdapter1, IDXGIFactory4, IDXGIFactory6,
         },
     },
 };
@@ -44,6 +44,30 @@ pub(crate) struct DirectXDevices {
 }
 
 impl DirectXDevices {
+    /// The software renderer, which opens in a fraction of a card's time; a card if there is none
+    /// (explorer-gpui patch, see `gpu_startup`).
+    pub(crate) fn software() -> Result<Self> {
+        Self::warp()
+            .context("Creating the software device")
+            .log_err()
+            .map_or_else(Self::new, Ok)
+    }
+
+    fn warp() -> Result<Self> {
+        let debug_layer_available = check_debug_layer_available();
+        let dxgi_factory = get_dxgi_factory(debug_layer_available)?;
+        let adapter: IDXGIAdapter1 =
+            unsafe { dxgi_factory.cast::<IDXGIFactory4>()?.EnumWarpAdapter()? };
+        let mut context = None;
+        let device = get_device(&adapter, Some(&mut context), None, debug_layer_available)?;
+        Ok(Self {
+            adapter,
+            dxgi_factory,
+            device,
+            device_context: context.context("missing device context")?,
+        })
+    }
+
     pub(crate) fn new() -> Result<Self> {
         let debug_layer_available = check_debug_layer_available();
         let dxgi_factory =

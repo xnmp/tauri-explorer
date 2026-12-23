@@ -872,6 +872,22 @@ pub fn reopen(cx: &mut App) -> Vec<(AnyWindowHandle, Entity<WorkspaceView>)> {
     opened
 }
 
+/// Logs the launch's times once `window` has shown a frame: the callbacks of
+/// one frame run before it is presented, so the next frame's say it was.
+fn log_first_frame(ready: std::time::Duration, window: AnyWindowHandle, cx: &mut App) {
+    use crate::model::startup::{elapsed, report};
+    let Some(opened) = elapsed() else { return };
+    let _ = window.update(cx, |_, window, _| {
+        window.on_next_frame(move |window, _| {
+            window.on_next_frame(move |_, _| {
+                if let Some(frame) = elapsed() {
+                    log::info!("{}", report(ready, opened, frame));
+                }
+            });
+        });
+    });
+}
+
 /// Entry point for the binary.
 pub fn run(launch: Launch) {
     let start = launch.start;
@@ -888,6 +904,7 @@ pub fn run(launch: Launch) {
         });
     }
     app.run(move |cx| {
+        let ready = crate::model::startup::elapsed();
         let store = crate::model::store::Store::default_path();
         let mut state = match portal {
             Some(_) => AppState::reading(store),
@@ -985,7 +1002,10 @@ pub fn run(launch: Launch) {
         if let Some(owner) = owner {
             serve_launches(owner, cx);
         }
-        open_session_windows(start, cx);
+        let opened = open_session_windows(start, cx);
+        if let (Some(ready), Some((window, _))) = (ready, opened.first()) {
+            log_first_frame(ready, *window, cx);
+        }
         cx.activate(true);
     });
 }

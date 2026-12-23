@@ -206,10 +206,11 @@ Set these on `:root` in a colour theme; unset, the defaults apply.
 The "Translucency Opacity" setting (Appearance, shown while Translucency is
 on, default 55%) overrides all six values inline on the root, so it beats a
 theme's own; `domain/vibrancy-opacity.ts` maps the slider and its default
-reproduces the table above. Lower is more see-through. Below 100% the mapping
-is the one v0.28/v0.29 shipped, so a saved value keeps its look; at 100%
-`--material-opaque` is `1` and the window is solid, as without the material
-(the window body opaque, a theme's `--vibrancy-tint` included). It also sets
+reproduces the table above. Lower is more see-through. Up to 85% the mapping
+is the one v0.28/v0.29 shipped, so a saved value keeps its look. From there
+`--material-opaque` eases from `0` to `1` at 100% (#2321), where the window is
+solid, as without the material (the window body opaque, a theme's
+`--vibrancy-tint` included). It also sets
 `--island-strip-shade` / `-dark` (`0.35` / `0.5`, the opaque strip's `0.62` /
 `0.9` at 100%), `--material-surface-coverage` (default `0.82`, see Flat
 layouts) and `--material-window-coverage` / `-dark` (default `0.15` / `0.55`),

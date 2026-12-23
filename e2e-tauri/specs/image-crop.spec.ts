@@ -70,7 +70,7 @@ function independentlyDecoded(data: Buffer, extension: string): { data: Buffer; 
 async function compare(original: Buffer, output: Buffer, extension: string, padded = false, rectangle: number[] = [32, 24, 448, 336], referenceExtension = extension) {
   const source = independentlyDecoded(original, referenceExtension);
   const saved = independentlyDecoded(output, extension);
-  return browser.executeAsync(compareCropPixels, dataUrl(source.data, source.extension), dataUrl(saved.data, saved.extension), padded, extension === "jpg", rectangle) as Promise<{
+  return browser.execute(compareCropPixels, dataUrl(source.data, source.extension), dataUrl(saved.data, saved.extension), padded, extension === "jpg", rectangle) as Promise<{
     size: number[]; maximumError: number; interiorError: number; edgeDisplacement: number; cornerAlpha: number; centerAlpha: number; error?: string;
   }>;
 }
@@ -136,7 +136,7 @@ nativeDescribe("native image cropping", () => {
         if (["png", "webp", "bmp", "avif"].includes(extension)) expect(observed.centerAlpha).toBe(0);
       }
       const row = $(entryPathSelector(target)); await row.waitForDisplayed(); await row.click();
-      await browser.waitUntil(async () => browser.executeAsync(observeCropPreview, extension === "icns" ? [256, 256] : [448, 336]), { timeoutMsg: "native output dimensions did not reach the preview" });
+      await browser.waitUntil(async () => browser.execute(observeCropPreview, extension === "icns" ? [256, 256] : [448, 336]), { timeoutMsg: "native output dimensions did not reach the preview" });
       await screenshot(`${extension}-saved-copy`);
     });
   }
@@ -168,12 +168,12 @@ nativeDescribe("native image cropping", () => {
   it("maps WebP EXIF coordinates to the full-resolution saved region", async () => {
     const source = path.join(scratch, "oriented.webp");
     const original = fs.readFileSync(path.join(fixtures, "oriented.webp")); fs.writeFileSync(source, original);
-    const referenceUrl = await browser.executeAsync(async (url: string, done: (url: string) => void) => {
+    const referenceUrl = await browser.execute(async (url: string) => {
       const image = new Image(); image.src = url; await image.decode();
       const canvas = document.createElement("canvas"); canvas.width = image.naturalHeight; canvas.height = image.naturalWidth;
       const context = canvas.getContext("2d")!;
       context.translate(canvas.width, 0); context.rotate(Math.PI / 2); context.drawImage(image, 0, 0);
-      done(canvas.toDataURL("image/png"));
+      return canvas.toDataURL("image/png");
     }, dataUrl(fs.readFileSync(path.join(fixtures, "quadrants.webp")), "webp"));
     const reference = Buffer.from(referenceUrl.split(",")[1], "base64");
     await open(source);

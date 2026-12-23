@@ -1,5 +1,5 @@
 /** Serializable renderer oracle used by the real native crop suite. */
-export async function compareCropPixels(original: string, saved: string, padded: boolean, measureEdges: boolean, rectangle: number[], done: (result: unknown) => void) {
+export async function compareCropPixels(original: string, saved: string, padded: boolean, measureEdges: boolean, rectangle: number[]) {
     const cleanups: Array<() => void> = [];
     try {
       // Crop verification uses the loaded first frame, including animated GIFs.
@@ -59,18 +59,19 @@ export async function compareCropPixels(original: string, saved: string, padded:
           edgeDisplacement = Math.max(edgeDisplacement, Math.abs(transition(actual, horizontal, fixed, positive, negative) - transition(expected, horizontal, fixed, positive, negative)));
         }
       }
-      done({ size: [result.naturalWidth, result.naturalHeight], maximumError, interiorError,
+      return { size: [result.naturalWidth, result.naturalHeight], maximumError, interiorError,
         edgeDisplacement,
-        cornerAlpha: actual[3], centerAlpha: actual[(Math.floor(canvas.height / 2) * canvas.width + Math.floor(canvas.width / 2)) * 4 + 3] });
-    } catch (error) { done({ error: String(error) }); }
+        cornerAlpha: actual[3], centerAlpha: actual[(Math.floor(canvas.height / 2) * canvas.width + Math.floor(canvas.width / 2)) * 4 + 3] };
+    } catch (error) { return { error: String(error) }; }
     finally { cleanups.forEach(cleanup => cleanup()); }
   }
 
-export async function observeCropPreview(expected: number[], done: (ready: boolean) => void) {
+export async function observeCropPreview(expected: number[]) {
         const image = document.querySelector<HTMLImageElement>(".preview-image");
-        if (!image?.complete || !image.naturalWidth) { done(false); return; }
+        if (!image?.complete || !image.naturalWidth) return false;
         // SVG naturalWidth is CSS-layout-dependent in WebKit. Inspect the
         // actual displayed URL through an unstyled image instead.
+        return new Promise<boolean>((done) => {
         const intrinsic = new Image();
         let settled = false;
         const finish = (ready: boolean) => {
@@ -82,4 +83,5 @@ export async function observeCropPreview(expected: number[], done: (ready: boole
         intrinsic.onload = () => finish(intrinsic.naturalWidth === expected[0] && intrinsic.naturalHeight === expected[1]);
         intrinsic.onerror = () => finish(false);
         intrinsic.src = image.src;
+        });
       }

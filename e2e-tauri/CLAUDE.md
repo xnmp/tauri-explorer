@@ -43,7 +43,7 @@ CLI's test-only timeout must include cold interpreter startup before reaping;
 a deadline that kills it before its PID is written cannot prove child cleanup.
 
 For Windows native transfer waits, use one renderer-side observer through
-`executeAsync` to correlate the requested operation token or listing mutation.
+an async `execute` function to correlate the requested operation token or listing mutation.
 Retain failure JSON and screenshots under `e2e-tauri/logs/`, capturing the
 failing window before inspecting unrelated windows.
 

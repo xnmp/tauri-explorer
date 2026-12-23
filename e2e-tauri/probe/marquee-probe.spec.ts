@@ -45,7 +45,7 @@ async function command(label: string) {
   await browser.keys("Enter");
   await $(".command-palette-dialog").waitForExist({ reverse: true });
 }
-const settle = () => browser.executeAsync((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => done())), 1500));
+const settle = () => browser.execute(async () => { await new Promise<void>((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => done())), 1500)); });
 
 describe("marquee probe", () => {
   for (const preview of previews) {
@@ -59,7 +59,7 @@ describe("marquee probe", () => {
         await settle();
         await browser.pause(4000);
         await settle();
-        const idle = await browser.executeAsync((done) => { const f: number[] = []; const t = (x: number) => { f.push(x); if (f.length < 40) requestAnimationFrame(t); else { const g = f.slice(1).map((v, i) => v - f[i]).sort((a, b) => a - b); done(g[Math.floor(g.length / 2)]); } }; requestAnimationFrame(t); });
+        const idle = await browser.execute(async () => new Promise<number>((done) => { const f: number[] = []; const t = (x: number) => { f.push(x); if (f.length < 40) requestAnimationFrame(t); else { const g = f.slice(1).map((v, i) => v - f[i]).sort((a, b) => a - b); done(g[Math.floor(g.length / 2)]); } }; requestAnimationFrame(t); }));
         if (process.env.PROBE_SHOT) {
           const shotGeo = await browser.execute((itemSel: string) => {
             const content = document.querySelector(".file-list .content")!.getBoundingClientRect();
@@ -73,7 +73,7 @@ describe("marquee probe", () => {
               }
             return { start, end: { x: Math.round(content.left + content.width * 0.72), y: Math.round(content.top + content.height * 0.68) } };
           }, view === "list" ? ".list-item" : ".tile-item");
-          await browser.executeAsync((g: any, done: () => void) => {
+          await browser.execute(async (g: any) => new Promise<void>((done) => {
             const opts = (x: number, y: number, buttons: number) => ({ bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, buttons, view: window });
             document.elementFromPoint(g.start.x, g.start.y)!.dispatchEvent(new MouseEvent("mousedown", opts(g.start.x, g.start.y, 1)));
             let i = 0;
@@ -84,7 +84,7 @@ describe("marquee probe", () => {
               if (i < 12) requestAnimationFrame(step); else requestAnimationFrame(() => requestAnimationFrame(() => done()));
             };
             requestAnimationFrame(step);
-          }, shotGeo);
+          }), shotGeo);
           await browser.pause(300);
           const name = `${process.env.PROBE_SHOT}-${dir.split("/").at(-1)}-${view}${preview ? "-preview" : ""}.png`;
           await browser.saveScreenshot(name);
@@ -119,7 +119,7 @@ describe("marquee probe", () => {
               return { start, right: Math.round(content.right - 40), bottom: Math.round(content.bottom - 40), tiles: tiles.length };
             }, view === "list" ? ".list-item" : ".tile-item");
             if (!geo.start) throw new Error("no background point");
-            const raw = await browser.executeAsync((g: any, legacy: boolean, done: (r: unknown) => void) => {
+            const raw = await browser.execute(async (g: any, legacy: boolean) => new Promise<unknown>((done) => {
               const frames: number[] = []; const js: number[] = []; const sel: number[] = [];
               const w = window as any;
               const origRaf = w.requestAnimationFrame.bind(window);
@@ -175,7 +175,7 @@ describe("marquee probe", () => {
                 w.requestAnimationFrame(tick);
               };
               w.requestAnimationFrame(tick);
-            }, geo, variant === "legacyresize") as any;
+            }), geo, variant === "legacyresize") as any;
             await settle();
             const afterUp = await browser.execute(() => document.querySelectorAll(".entry-item.selected").length);
             const frames: number[] = raw.frames;

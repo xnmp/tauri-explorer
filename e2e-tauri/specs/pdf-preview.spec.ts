@@ -226,9 +226,9 @@ async function drag(
 }
 async function capture(name: string) {
   fs.mkdirSync(screenshots, { recursive: true });
-  await browser.executeAsync((done) =>
-    requestAnimationFrame(() => requestAnimationFrame(() => done())),
-  );
+  await browser.execute(async () => {
+    await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+  });
   if (isLinux) execFileSync("grim", ["-o", "HEADLESS-2", path.join(screenshots, name)]);
   else await browser.saveScreenshot(path.join(screenshots, name.replace("native-125-output", "native-windows")));
 }

@@ -3708,6 +3708,11 @@ impl PaneView {
             }
             return;
         }
+        // Opens or closes a file view's tile, as a second click on it does.
+        if ks.key == "enter" && mods.ctrl && self.state.shows_file_view() {
+            self.flip_file_tile(cx);
+            return cx.stop_propagation();
+        }
         if mods.ctrl || mods.alt {
             return;
         }

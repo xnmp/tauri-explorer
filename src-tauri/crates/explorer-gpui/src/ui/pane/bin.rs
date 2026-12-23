@@ -149,6 +149,7 @@ impl PaneView {
         if !self.loaded {
             return;
         }
+        self.follow_plugins(cx);
         // Row thumbnails change every row's height (#1465): keep the
         // cursor on screen at the new pitch.
         // (The layout's row height as last rendered; `render` applies a

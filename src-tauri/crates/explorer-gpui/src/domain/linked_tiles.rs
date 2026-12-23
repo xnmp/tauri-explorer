@@ -9,7 +9,8 @@
 //!
 //! - tiles never overlap;
 //! - a connector never crosses a tile;
-//! - connectors of different sources cross, but never run along each other.
+//! - connectors of different sources cross, but never run along each other,
+//!   except that the inputs of one junction join on the way into its dot.
 //!
 //! [`Memory`] keeps the slot of every item placed so far, hidden ones
 //! included. Placement is therefore stable: showing more items fills free

@@ -14,6 +14,7 @@ use crate::domain::linked_tiles::Memory;
 #[derive(Debug, Clone)]
 pub struct FileView {
     pub package_id: String,
+    pub package_version: String,
     /// The view's id in the plugin's manifest.
     pub view_id: String,
     pub title: String,
@@ -46,6 +47,7 @@ impl FileView {
     pub fn new(
         session: String,
         package_id: String,
+        package_version: String,
         view_id: String,
         title: String,
         directory: String,
@@ -53,6 +55,7 @@ impl FileView {
         Self {
             session,
             package_id,
+            package_version,
             view_id,
             title,
             directory,

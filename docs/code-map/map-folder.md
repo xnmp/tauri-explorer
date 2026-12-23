@@ -1169,6 +1169,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src-tauri/src/installed_plugins/mod.rs` — package Tauri commands over `src-tauri/crates/explorer-platform/src/installed_plugins/mod.rs`; implements `PluginHost` over the `AppHandle` and emits `plugins:changed` (#2036).
 - `src-tauri/crates/explorer-platform/src/installed_plugins/mod.rs` — lifecycle admission barrier shared by every window, profile ownership bootstrap, startup install queue and notices, the `PluginHost` event-sink trait and the async package entry points the shell wraps (#2036).
 - `src-tauri/crates/explorer-platform/src/installed_plugins/package.rs` — bounded archive/manifest validation, immutable payloads/index and declared frontend assets.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/file_view.rs` — plugin file views (`uiProtocol` 3, ADR 0035): groups of linked items as data, the `fileView.*` calls and the framed `plugin:file-view-update` push, with validation.
 - `src-tauri/crates/explorer-platform/src/installed_plugins/ui_protocol.rs` — SDK v4 dependency-inverted declarative UI, contribution declarations, session RPC and effect types with validation.
 - `src-tauri/crates/explorer-platform/src/installed_plugins/backend.rs` — shared native RPC broker, durable job recovery, controlled CLI service and owned spools.
 - `src-tauri/crates/explorer-platform/src/installed_plugins/lifecycle.rs` — declared state snapshots, preflight/commit/rollback journal and interrupted upgrade recovery.

@@ -2357,7 +2357,7 @@ impl PluginSurfaceView {
 
     /// One image: its picture, or its name until (or unless) there is one.
     /// With `movable` (every image of the zone) it can be dragged onto another
-    /// to take its place, or moved with Alt and an arrow key, and says which
+    /// to take its place, or moved with Left and Right, and says which
     /// it is.
     #[allow(clippy::too_many_arguments)]
     fn render_tile(

@@ -101,6 +101,24 @@ impl Groups {
         })
     }
 
+    /// The tile showing `path`: the group and item named by `item`, or else
+    /// the grid's own, where a cover comes before an item with its path (an
+    /// image later saved over it).
+    pub fn tile(
+        &self,
+        path: &str,
+        item: Option<&(String, String)>,
+    ) -> Option<(&FileGroup, Option<&FileItem>)> {
+        if let Some((group, item)) = item {
+            let group = self.get(group)?;
+            let item = group.items.iter().find(|i| i.id == *item)?;
+            return Some((group, Some(item)));
+        }
+        let mut groups = self.by_id.values();
+        let cover = groups.find(|g| g.path.as_deref() == Some(path));
+        cover.map(|g| (g, None)).or_else(|| self.find(path))
+    }
+
     /// The reference to `path` on one of the shown tiles.
     pub fn reference(&self, path: &str) -> Option<&FileReference> {
         self.open()
@@ -373,7 +391,6 @@ pub struct Layout {
     pub cells: Vec<Cell>,
     pub rows: Vec<Row>,
     pub height: f32,
-    pub width: f32,
     spots: Spots,
 }
 
@@ -495,7 +512,6 @@ impl Layout {
         let mut spots = Spots::default();
         let mut rows = Vec::with_capacity(cells.len().div_ceil(columns));
         let mut top = sizes.pad_y;
-        let mut width = sizes.width;
         for (r, row) in cells.chunks(columns).enumerate() {
             let mut open: Vec<&FileGroup> = Vec::new();
             let mut problem: Vec<Group> = Vec::new();
@@ -528,7 +544,6 @@ impl Layout {
                 .then(|| linked_tiles::lay_out(&problem, &metrics, memory))
                 .filter(|band| !band.tiles.is_empty());
             if let Some(band) = &band {
-                width = width.max(band.width);
                 let mut tiles: Vec<_> = band.tiles.iter().collect();
                 tiles.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
                 for t in tiles {
@@ -561,7 +576,6 @@ impl Layout {
             cells,
             rows,
             height: top + sizes.pad_y,
-            width,
             spots,
         }
     }

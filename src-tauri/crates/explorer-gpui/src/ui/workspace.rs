@@ -2315,6 +2315,13 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<V> {
+        // A dialog beside the active pane is not in the way of what the user
+        // is doing: it waits under this one instead of being thrown away.
+        let mut covered = Vec::new();
+        if self.overlay.is_some() && !self.dialog_blocks(cx) && self.covered.len() < 4 {
+            covered = std::mem::take(&mut self.covered);
+            covered.extend(self.overlay.take());
+        }
         let view = cx.new(|cx| new(window, cx));
         let events = cx.subscribe_in(&view, window, |this, from, ev: &DialogEvent, window, cx| {
             // A dialog another one covers has no say in what is on screen.
@@ -2354,8 +2361,8 @@ impl WorkspaceView {
         if let Some(Overlay::PluginSurface(v)) = self.overlay().cloned() {
             v.update(cx, |v, cx| v.notify_closed(cx));
         }
-        for covered in self.covered.drain(..) {
-            covered.release(window, cx);
+        for dropped in std::mem::replace(&mut self.covered, covered) {
+            dropped.release(window, cx);
         }
         self.picker = None;
         self.overlay = Some(OpenOverlay {
@@ -5036,7 +5043,10 @@ impl WorkspaceView {
             window,
             cx,
         );
-        self.covered = covered;
+        // None when nothing was stacked here: what `open_dialog` kept stays.
+        if !covered.is_empty() {
+            self.covered = covered;
+        }
         if let Some(open) = &mut self.overlay {
             open.pane = pane;
         }

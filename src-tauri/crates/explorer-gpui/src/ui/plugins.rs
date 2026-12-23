@@ -431,11 +431,11 @@ fn declared_file_views(cx: &App) -> impl Iterator<Item = (&Package, &FileViewDec
         })
 }
 
-/// The package and declaration of file view `id`.
-pub fn find_file_view(id: &str, cx: &App) -> Option<(String, FileViewDecl)> {
+/// The package, its version and the declaration of file view `id`.
+pub fn find_file_view(id: &str, cx: &App) -> Option<(String, String, FileViewDecl)> {
     declared_file_views(cx)
         .find(|(_, decl)| decl.id == id)
-        .map(|(pkg, decl)| (pkg.id.clone(), decl.clone()))
+        .map(|(pkg, decl)| (pkg.id.clone(), pkg.version.clone(), decl.clone()))
 }
 
 /// Routes a `plugin:file-view-update` to the pane that shows the view.

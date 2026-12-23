@@ -28,7 +28,8 @@ connectors. The package says what the groups are; the host lays them out.**
 2. **The layout is safe by construction** (`domain::linked_tiles`). Items sit in
    rows and columns. Connectors run only in the channels between rows and the
    gutters between columns, each source on a track of its own. So tiles cannot
-   overlap, a connector cannot cross a tile, and two sources cannot share a line.
+   overlap, a connector cannot cross a tile, and two sources cannot share a line
+   (the inputs of one junction join just above its dot).
    An item already shown keeps its slot when others appear. The WebView engine
    reaches the same guarantees by searching free positions and certifying the
    result, so the two shells place tiles differently.
@@ -37,13 +38,15 @@ connectors. The package says what the groups are; the host lays them out.**
    view. A file shown from elsewhere can be selected, previewed, opened and
    passed to plugins, but no file operation touches it.
 4. **The backend owns what is open.** A click selects and sends `expand`; a click
-   on the only selected item, or its caret, sends `toggle`. Files selected some
-   other way send `reveal`, so a selection is never hidden.
+   on the only selected item, its caret, or Ctrl+Enter on the tile at the cursor
+   sends `toggle` (`openGroup` on a cover). Files selected some other way send
+   `reveal`, so a selection is never hidden.
 5. **Content is only pushed.** `fileView.open` and `fileView.event` answer with
    effects at most; groups arrive as `plugin:file-view-update`. Replies and
    pushes therefore cannot overtake each other. A change larger than a message
    comes in several frames, applied together. Each group is sent whole, and only
-   when it changed.
+   when it changed. A session is closed only once its open has been answered, and
+   is opened again when its package is updated.
 6. **A view never leaves a pane empty.** Until the first content, for at most
    400 ms, the pane stays blank; without groups, or after an invalid update or a
    dead backend, it shows its ordinary view.

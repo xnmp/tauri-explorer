@@ -70,6 +70,9 @@ pub struct OpenLoose(pub String);
 #[action(namespace = explorer, no_json)]
 pub struct ShowLoose(pub String);
 
+/// A group's id and the id of an item in it.
+type ItemKey = (String, String);
+
 #[derive(Default)]
 pub(super) struct PaneFileView {
     scroll: ScrollHandle,
@@ -79,8 +82,16 @@ pub(super) struct PaneFileView {
     /// them in order.
     outbox: VecDeque<FileViewEvent>,
     sending: bool,
+    /// The backend has not answered `open` yet. A view left before it has is
+    /// closed when it does, so the close never overtakes the open.
+    opening: bool,
+    /// The plugin registry last looked at (`Host::revision`).
+    plugins_seen: u64,
+    /// The group and item whose tile the press under way is on, when that is
+    /// not a grid cell: two tiles can show one path.
+    pressed_item: Option<ItemKey>,
     /// The tile last pressed, and whether it alone was selected before.
-    pressed: Option<(String, bool)>,
+    pressed: Option<(String, Option<ItemKey>, bool)>,
     /// The items the last change added, which fade in.
     arrived: Option<(Rc<HashSet<String>>, Instant)>,
     /// Items whose references are all shown.
@@ -89,6 +100,21 @@ pub(super) struct PaneFileView {
     revealed: Option<String>,
     /// The user just asked for the view here, so say when there is none.
     asked: bool,
+}
+
+/// Tells the backend that `session` is over.
+fn close_session(client: String, package: String, session: String, cx: &mut App) {
+    let call = AppState::get(cx).packages.invoke(
+        client,
+        package,
+        protocol::CLOSE.into(),
+        serde_json::json!({ "sessionId": session }),
+    );
+    cx.background_executor()
+        .spawn(async move {
+            let _ = call.await;
+        })
+        .detach();
 }
 
 impl PaneView {
@@ -130,18 +156,22 @@ impl PaneView {
             .filter(|_| self.can_have_file_view())
             .and_then(|id| crate::ui::plugins::find_file_view(id, cx));
         let current = self.state.file_view.as_ref();
-        if let (Some((package, decl)), Some(view)) = (&wanted, current) {
-            if view.package_id == *package && view.view_id == decl.id && view.directory == path {
+        if let (Some((package, version, decl)), Some(view)) = (&wanted, current) {
+            if (&view.package_id, &view.package_version) == (package, version)
+                && view.view_id == decl.id
+                && view.directory == path
+            {
                 return;
             }
         }
         self.end_file_view(cx);
-        let Some((package, decl)) = wanted else {
+        let Some((package, version, decl)) = wanted else {
             return;
         };
         let view = FileView::new(
             crate::ui::plugin_surface::next_session_id(),
             package,
+            version,
             decl.id,
             decl.title,
             path.clone(),
@@ -166,7 +196,23 @@ impl PaneView {
                 cx.notify();
             });
         }));
+        self.files.opening = true;
         self.call_file_view(protocol::OPEN, open, cx);
+    }
+
+    /// Follows the plugins: a view starts when its package arrives (a window
+    /// restored before the packages are listed), starts again when that is
+    /// updated, and ends when it is disabled.
+    pub(super) fn follow_plugins(&mut self, cx: &mut Context<Self>) {
+        let revision = AppState::get(cx).plugins.revision();
+        if std::mem::replace(&mut self.files.plugins_seen, revision) != revision {
+            let before = self.file_session().map(str::to_string);
+            self.sync_file_view(cx);
+            if self.file_session() != before.as_deref() {
+                self.sync_peek(cx);
+                cx.notify();
+            }
+        }
     }
 
     /// Forgets the view and tells its backend.
@@ -174,10 +220,11 @@ impl PaneView {
         let Some(view) = self.state.file_view.take() else {
             return;
         };
-        let scroll = self.files.scroll.clone();
+        let opening = self.files.opening;
         self.files = PaneFileView {
-            scroll,
+            scroll: self.files.scroll.clone(),
             asked: self.files.asked,
+            plugins_seen: self.files.plugins_seen,
             ..Default::default()
         };
         self.state.set_file_view(None);
@@ -188,17 +235,9 @@ impl PaneView {
             .plugins
             .file_views
             .remove(&view.session);
-        let call = AppState::get(cx).packages.invoke(
-            self.client.to_string(),
-            view.package_id,
-            protocol::CLOSE.into(),
-            serde_json::json!({ "sessionId": view.session }),
-        );
-        cx.background_executor()
-            .spawn(async move {
-                let _ = call.await;
-            })
-            .detach();
+        if !opening {
+            close_session(self.client.to_string(), view.package_id, view.session, cx);
+        }
     }
 
     pub(crate) fn send_file_event(&mut self, event: FileViewEvent, cx: &mut Context<Self>) {
@@ -243,6 +282,7 @@ impl PaneView {
             params,
         );
         let opening = method == protocol::OPEN;
+        let client = self.client.to_string();
         cx.spawn(async move |this, cx| {
             let reply = call.await.and_then(|raw| {
                 let reply: FileViewReply = serde_json::from_value(raw)
@@ -250,11 +290,17 @@ impl PaneView {
                 reply.validate().map_err(|e| e.to_string())?;
                 Ok(reply)
             });
-            let _ = this.update(cx, |this, cx| {
-                if this.file_session() != Some(session.as_str()) {
-                    return;
+            let current =
+                this.read_with(cx, |this, _| this.file_session() == Some(session.as_str()));
+            if !current.unwrap_or(false) {
+                if opening {
+                    cx.update(|cx| close_session(client, package, session, cx));
                 }
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
                 this.files.sending = false;
+                this.files.opening = false;
                 match reply {
                     Ok(reply) => this.file_view_effects(package, reply.effects, cx),
                     Err(error) => {
@@ -302,6 +348,7 @@ impl PaneView {
                 let Ok((picked, _)) = crate::ui::open_file_picker(request, None, cx) else {
                     continue;
                 };
+                let session = self.file_session().map(str::to_string);
                 cx.spawn(async move |this, cx| {
                     let Ok(Some(paths)) = picked.await else {
                         return;
@@ -310,6 +357,10 @@ impl PaneView {
                         return;
                     };
                     let _ = this.update(cx, |this, cx| {
+                        if this.file_session() != session.as_deref() {
+                            let gone = "Nothing was saved: the view it was in has closed.";
+                            return cx.emit(PaneEvent::Toast(ToastKind::Error, gone.into()));
+                        }
                         let event = FileViewEvent::Act {
                             group,
                             item,
@@ -543,6 +594,7 @@ impl PaneView {
         let Some(at) = spots.index_of(path) else {
             return;
         };
+        let item = self.files.pressed_item.take();
         let selection = &mut self.state.selection;
         let selected = selection.is_selected(path);
         self.files.revealed = Some(path.to_string());
@@ -559,9 +611,10 @@ impl PaneView {
         let plain = !mods.toggle && !mods.range;
         if plain && e.click_count >= 2 {
             self.files.pressed = None;
-            return self.open_file_tile(path, cx);
+            return self.open_file_tile(path, item, cx);
         }
-        self.files.pressed = plain.then(|| (path.to_string(), selected && selection.count() == 1));
+        self.files.pressed =
+            plain.then(|| (path.to_string(), item, selected && selection.count() == 1));
         if !(plain && selected && selection.count() > 1) {
             selection.click(spots, at, mods);
         }
@@ -571,7 +624,7 @@ impl PaneView {
     /// A completed plain click: a tile just selected shows what was made
     /// from it; one that was the selection already is flipped.
     pub(super) fn file_tile_click(&mut self, path: &str, cx: &mut Context<Self>) {
-        let Some((_, again)) = self.files.pressed.take().filter(|(p, _)| p == path) else {
+        let Some((_, item, again)) = self.files.pressed.take().filter(|(p, ..)| p == path) else {
             return;
         };
         if self.state.selection.count() > 1 {
@@ -579,12 +632,25 @@ impl PaneView {
             self.state.selection.select_only(path.to_string());
             return cx.notify();
         }
-        let Some((group, item)) = self
-            .state
-            .file_view
-            .as_ref()
-            .and_then(|v| v.groups.find(path))
-        else {
+        self.press_file_tile(path, item, again, cx);
+    }
+
+    /// Flips the tile under the cursor, as a second click on it does.
+    pub(super) fn flip_file_tile(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = self.state.selection.cursor().map(str::to_string) {
+            self.press_file_tile(&path, None, true, cx);
+        }
+    }
+
+    fn press_file_tile(
+        &mut self,
+        path: &str,
+        item: Option<ItemKey>,
+        again: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self.state.file_view.as_ref();
+        let Some((group, item)) = view.and_then(|v| v.groups.tile(path, item.as_ref())) else {
             return;
         };
         let event = match item.filter(|i| i.id != group.id) {
@@ -608,12 +674,17 @@ impl PaneView {
 
     /// Enter or a double-click. A tile that opens and closes keeps its double
     /// clicks for that, as two clicks are.
-    fn open_file_tile(&mut self, path: &str, cx: &mut Context<Self>) {
+    fn open_file_tile(
+        &mut self,
+        path: &str,
+        item: Option<ItemKey>,
+        cx: &mut Context<Self>,
+    ) {
         let toggles = self
             .state
             .file_view
             .as_ref()
-            .and_then(|v| v.groups.find(path).map(|found| (v, found)))
+            .and_then(|v| v.groups.tile(path, item.as_ref()).map(|found| (v, found)))
             .filter(|(_, (_, item))| item.is_none_or(|i| i.expanded.is_some()))
             .map(|(v, _)| v.title.clone());
         match toggles {
@@ -621,7 +692,10 @@ impl PaneView {
                 ToastKind::Info,
                 format!("Double-click isn't available in {title} view. Press Enter to open."),
             )),
-            None => self.open_file(path.to_string(), cx),
+            None => match self.state.position_of(path) {
+                Some(pos) => self.open_position(pos, cx),
+                None => self.open_file(path.to_string(), cx),
+            },
         }
     }
 
@@ -832,6 +906,10 @@ impl PaneView {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.files.scroll)
+            // Before any tile says it is the one pressed.
+            .capture_any_mouse_down(
+                cx.listener(|this, _: &MouseDownEvent, _, _| this.files.pressed_item = None),
+            )
             .child(
                 div()
                     .relative()
@@ -1403,6 +1481,12 @@ impl PaneView {
             .test_support()
             .relative()
             .size_full()
+            .capture_any_mouse_down({
+                let tile = (group.to_string(), item.id.clone());
+                cx.listener(move |this, _: &MouseDownEvent, _, _| {
+                    this.files.pressed_item = Some(tile.clone())
+                })
+            })
             .group("file-item")
             .when(dim, |d| d.opacity(0.78))
             .child(card)

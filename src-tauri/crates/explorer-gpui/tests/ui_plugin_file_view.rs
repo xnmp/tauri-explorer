@@ -18,7 +18,9 @@ use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::plugins;
 use explorer_platform::installed_plugins::file_view::{FileViewUpdate, UPDATE};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{point, px, InputEvent as _, Modifiers, MouseButton, TestAppContext};
+use gpui_kit::{
+    point, px, AppContext as _, InputEvent as _, Modifiers, MouseButton, TestAppContext,
+};
 use serde_json::{json, Value};
 
 const VIEW: &str = "graph";
@@ -97,7 +99,7 @@ impl View {
         let fx = fixture(cx, Scripted::available(), files, dirs, move |s| {
             s.packages = Arc::new(packages)
         });
-        cx.update(|cx| plugins::refresh_installed_packages(cx));
+        cx.update(plugins::refresh_installed_packages);
         fx.settle(cx);
         let view = View {
             fx,
@@ -934,4 +936,201 @@ fn preview_info_follows_the_record_and_shows_the_files_it_names(cx: &mut TestApp
     assert!(shows(cx, "Second") && !shows(cx, "First"));
     v.click(cx, "preview-section-test.graph:graph.info-file-0".into());
     assert_eq!(v.selected(cx), ["zeta.md"]);
+}
+
+// --- What the independent review of #2307 found ---
+
+fn double_click(cx: &mut TestAppContext, v: &View, id: String) {
+    v.fx.with_window(cx, |w, cx| {
+        w.double_click(gpui_kit::SharedString::from(id), cx)
+    });
+    v.fx.settle(cx);
+}
+
+#[gpui_kit::test]
+fn double_clicking_a_folder_goes_into_it(cx: &mut TestAppContext) {
+    let v = opened(cx);
+    double_click(cx, &v, v.entry("folder"));
+    let at = v.pane(cx, |p, _| p.state.path().to_string());
+    assert!(at.ends_with("folder"), "{at}");
+}
+
+/// Lists `packages` again, as an install, update or switch in the Plugins
+/// dialog does.
+fn list_packages(cx: &mut TestAppContext, v: &View, packages: Vec<Package>) {
+    cx.update(|cx| plugins::sync_installed_packages(packages, cx));
+    v.fx.settle(cx);
+}
+
+fn count(v: &View, method: &str) -> usize {
+    let calls = v.calls.lock().unwrap();
+    calls.iter().filter(|(m, _)| m == method).count()
+}
+
+#[gpui_kit::test]
+fn a_chosen_view_follows_its_package(cx: &mut TestAppContext) {
+    let v = opened(cx);
+    let off = Package {
+        enabled: false,
+        ..package()
+    };
+    list_packages(cx, &v, vec![off]);
+    assert_eq!(v.view(cx), ViewMode::Details, "disabled");
+    assert_eq!(count(&v, "fileView.close"), 1);
+    // Listed late, as when a window is restored before the packages are.
+    list_packages(cx, &v, vec![package()]);
+    assert_eq!(count(&v, "fileView.open"), 2);
+    v.push(cx, json!({"reset": true, "groups": [v.family(false)]}));
+    assert_eq!(v.view(cx), ViewMode::Tiles);
+    list_packages(cx, &v, vec![package()]);
+    assert_eq!(count(&v, "fileView.open"), 2, "nothing changed");
+    let updated = Package {
+        version: "1.0.1".into(),
+        ..package()
+    };
+    list_packages(cx, &v, vec![updated]);
+    assert_eq!(count(&v, "fileView.open"), 3, "its backend is a new one");
+}
+
+#[gpui_kit::test]
+fn a_view_left_while_it_opens_is_closed_after_it_opened(cx: &mut TestAppContext) {
+    let v = View::open(cx, &FILES, &[]);
+    v.pane(cx, |p, cx| p.choose_file_view(None, cx));
+    v.fx.settle(cx);
+    let before = count(&v, "fileView.close");
+    let early = v.pane(cx, |p, cx| {
+        p.choose_file_view(Some(VIEW.into()), cx);
+        p.choose_file_view(None, cx);
+        count(&v, "fileView.close")
+    });
+    assert_eq!(early, before, "the open is not answered yet");
+    v.fx.settle(cx);
+    assert_eq!(count(&v, "fileView.close"), before + 1);
+    assert_eq!(
+        v.last("fileView.close").unwrap()["sessionId"],
+        json!(v.session())
+    );
+}
+
+/// Asks to save the loose image and answers the file picker with its folder
+/// after `meanwhile`.
+fn save_as(cx: &mut TestAppContext, v: &View, meanwhile: impl FnOnce(&mut TestAppContext)) {
+    *v.answer.lock().unwrap() = Some(Ok(json!({"effects": [{
+        "kind": "pickSaveFile", "group": "g", "item": "t", "action": "save",
+        "directory": v.fx.path("").trim_end_matches(['/', '\\']), "filename": "kept.png"
+    }]})));
+    v.fx.with_window(cx, |w, cx| w.right_click("item-t", cx));
+    v.fx.settle(cx);
+    v.fx.menu_click(cx, "Save");
+    v.events();
+    let window = cx.windows().into_iter().find(|w| *w != v.fx.handle);
+    let picker = window.expect("a file picker");
+    meanwhile(cx);
+    for _ in 0..3 {
+        cx.update_window(picker, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+        cx.run_until_parked();
+    }
+    cx.update_window(picker, |_, w, cx| w.click("picker-confirm", cx))
+        .unwrap();
+    v.fx.settle(cx);
+}
+
+#[gpui_kit::test]
+fn a_chosen_place_goes_to_the_view_that_asked_or_says_it_did_not(cx: &mut TestAppContext) {
+    let v = opened(cx);
+    save_as(cx, &v, |_| {});
+    let events = v.events();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert!(events[0]["target"].as_str().unwrap().ends_with("kept.png"));
+    save_as(cx, &v, |cx| {
+        v.pane(cx, |p, cx| p.choose_file_view(None, cx))
+    });
+    assert_eq!(v.events(), [] as [Value; 0]);
+    let toasts = v.fx.toasts(cx);
+    assert!(
+        toasts.iter().any(|(_, t)| t.contains("Nothing was saved")),
+        "{toasts:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_dialog_opened_from_the_other_pane_brings_the_first_back(cx: &mut TestAppContext) {
+    let v = View::open(cx, &FILES, &[]);
+    v.pane(cx, |p, cx| p.choose_file_view(None, cx));
+    image_form(&v, &["a.png"]);
+    run(cx, &v, CommandId::SplitRight);
+    v.fx.keys(cx, "ctrl-alt-e");
+    let first = v.last("ui.open").unwrap()["sessionId"].clone();
+    let (dialog, window) = v.fx.with_window(cx, |w, _| {
+        (w.find("pane-dialog").bounds(), w.viewport_size())
+    });
+    let other = entry_in(cx, &v, "b.png", dialog.left() < window.width * 0.3);
+    press(cx, &v, other);
+    v.fx.keys(cx, "ctrl-alt-e");
+    assert_ne!(v.last("ui.open").unwrap()["sessionId"], first);
+    assert!(v.last("ui.close").is_none(), "the first one waits");
+    let close = json!({"effects": [{"kind": "close"}]});
+    *v.answer.lock().unwrap() = Some(Ok(close));
+    v.fx.keys(cx, "escape");
+    v.fx.settle(cx);
+    let closed = v.last("ui.close").unwrap()["sessionId"].clone();
+    assert_ne!(closed, first);
+    assert!(v.drawn(cx, "pane-dialog".into()), "the first one is back");
+}
+
+#[gpui_kit::test]
+fn ctrl_enter_opens_and_closes_as_a_second_click_does(cx: &mut TestAppContext) {
+    let v = opened(cx);
+    v.click(cx, v.entry("folder"));
+    v.fx.keys(cx, "ctrl-enter");
+    assert_eq!(
+        v.events(),
+        [] as [Value; 0],
+        "a folder is no tile of the view"
+    );
+    v.click(cx, v.entry("b.png"));
+    v.events();
+    v.fx.keys(cx, "left");
+    assert_eq!(v.selected(cx), ["a.png"]);
+    v.fx.keys(cx, "ctrl-enter");
+    assert_eq!(
+        v.events(),
+        [json!({"kind": "toggle", "group": "g", "item": "a"})]
+    );
+    v.click(cx, v.entry("root.png"));
+    v.events();
+    v.fx.keys(cx, "ctrl-enter");
+    assert_eq!(
+        v.events(),
+        [json!({"kind": "openGroup", "group": "g", "open": false})]
+    );
+}
+
+#[gpui_kit::test]
+fn a_cover_with_a_later_image_at_its_path_still_closes_its_group(cx: &mut TestAppContext) {
+    let v = View::open(cx, &FILES, &[]);
+    let mut family = v.family(true);
+    family["items"][3]["path"] = json!(v.fx.path("root.png"));
+    v.push(cx, json!({"reset": true, "groups": [family]}));
+    v.events();
+    v.click(cx, "item-caret-a".into());
+    v.events();
+    let at = v.fx.with_window(cx, |w, _| {
+        let tiles = w.find_all(gpui_kit::SharedString::from(v.entry("root.png")));
+        let mut at: Vec<_> = tiles.into_iter().map(|t| t.bounds().center()).collect();
+        at.sort_by(|a, b| a.y.partial_cmp(&b.y).unwrap());
+        at
+    });
+    assert_eq!(at.len(), 2);
+    press(cx, &v, at[0]);
+    press(cx, &v, at[0]);
+    let close = json!({"kind": "openGroup", "group": "g", "open": false});
+    assert_eq!(v.events().last(), Some(&close), "the cover");
+    press(cx, &v, at[1]);
+    let events = v.events();
+    assert!(
+        events.iter().all(|e| *e != close),
+        "the later image: {events:?}"
+    );
 }

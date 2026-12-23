@@ -8,8 +8,15 @@ pub fn is_portal_mode() -> bool {
     std::env::args_os().any(|a| a == "--file-chooser-portal")
 }
 
+/// Windows starts this process once for each Open dialog it shows (#2357),
+/// beside the app's own in the same way.
+#[cfg(target_os = "windows")]
+pub fn is_portal_mode() -> bool {
+    std::env::args_os().any(|a| a == "--file-dialog")
+}
+
 /// The portal backend exists only on Linux.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub fn is_portal_mode() -> bool {
     false
 }

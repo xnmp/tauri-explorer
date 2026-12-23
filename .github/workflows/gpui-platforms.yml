@@ -55,6 +55,16 @@ jobs:
         if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && runner.os == 'Windows' }}
         run: cargo test -p gpui-pre-windows --lib
 
+      # The Open dialog other programs load (#2357). Its test loads the DLL.
+      - name: Windows Open dialog component
+        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && runner.os == 'Windows' }}
+        shell: bash
+        working-directory: src-tauri/crates/explorer-file-dialog
+        run: |
+          cargo clippy --release --locked --all-targets -- -D warnings
+          cargo build --release --locked
+          cargo test --release --locked
+
   # Three machines each on Linux and Windows, one on macOS, where GitHub has
   # few (#2324). Each builds the test programs and runs its share.
   rust:
@@ -206,6 +216,45 @@ jobs:
           if ($app.HasExited) { throw "the app exited with $($app.ExitCode)" }
           Stop-Process $app
 
+      # A real registration (#2357) goes with an uninstall and not with an
+      # update. Left behind, it could cost programs their Open dialog.
+      - name: Uninstalling gives Windows its Open dialog back
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $class = 'HKCU:\Software\Classes\CLSID\{DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7}'
+          $settings = "$env:APPDATA\tauri-explorer\settings.json"
+          New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
+          Set-Content $settings '{"openDialog": true}'
+          function Run($program, $options) {
+            $run = Start-Process $program -ArgumentList $options -Wait -PassThru
+            if ($run.ExitCode -ne 0) { throw "$program $options exited $($run.ExitCode)" }
+          }
+          function Start-Registering($exe) {
+            $app = Start-Process $exe -PassThru
+            foreach ($i in 1..30) { if (Test-Path "$class\InprocServer32") { break }; Start-Sleep 1 }
+            Stop-Process $app
+            if (-not (Test-Path "$class\InprocServer32")) { throw "$exe did not register the Open dialog" }
+          }
+          function Assert-Unregistered($by) {
+            if (Test-Path $class) { throw "$by left the Open dialog registered" }
+          }
+          $msi = (Get-Item src-tauri/target/release/bundle/msi/*.msi).FullName
+          Start-Registering "$env:ProgramFiles\tauri-explorer\tauri-explorer.exe"
+          Run msiexec @('/x', "`"$msi`"", '/qn', '/norestart')
+          Assert-Unregistered 'the MSI'
+
+          $setup = (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe).FullName
+          Run $setup '/S'
+          $folder = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\tauri-explorer').InstallLocation.Trim('"')
+          Start-Registering "$folder\tauri-explorer.exe"
+          Run $setup @('/S', '/UPDATE')
+          if (-not (Test-Path $class)) { throw 'an update took the Open dialog away' }
+          # _?= keeps the uninstaller in this process, so that -Wait waits.
+          Run "$folder\uninstall.exe" @('/S', "_?=$folder")
+          Assert-Unregistered 'setup.exe'
+          Remove-Item $settings
+
       # The setup.exe pair, with the updater's /UPDATE.
       - name: Upgrade a copy installed by setup.exe
         if: runner.os == 'Windows'
@@ -217,8 +266,6 @@ jobs:
             $setup = Start-Process $path -ArgumentList $options -Wait -PassThru
             if ($setup.ExitCode -ne 0) { throw "$path exited $($setup.ExitCode)" }
           }
-          $msi = (Get-Item src-tauri/target/release/bundle/msi/*.msi).FullName
-          Start-Process msiexec -ArgumentList '/x', "`"$msi`"", '/qn', '/norestart' -Wait
           gh release download --repo $env:GITHUB_REPOSITORY --pattern '*_x64-setup.exe' --dir released
           Install-Setup (Get-Item released/*-setup.exe).FullName '/S'
           Install-Setup (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe).FullName '/S', '/UPDATE'

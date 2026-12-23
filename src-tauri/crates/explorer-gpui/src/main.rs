@@ -23,6 +23,11 @@ fn main() {
     if let Some(code) = explorer_platform::process_supervisor::early_mode() {
         std::process::exit(code);
     }
+    // The uninstallers' (`src-tauri/windows`).
+    #[cfg(windows)]
+    if let Some(code) = explorer_platform::open_dialog::unregister_if_requested() {
+        std::process::exit(code);
+    }
     if let Some(code) = explorer_platform::installed_plugins::cli::run_if_requested() {
         std::process::exit(code);
     }
@@ -72,6 +77,16 @@ fn main() {
             portal: Some(claimed),
         });
     }
+    // Another program's Open dialog (`ui::file_dialog`).
+    #[cfg(windows)]
+    let dialog = match explorer_gpui::ui::file_dialog::requested() {
+        Some(Ok(request)) => Some(request),
+        Some(Err(error)) => {
+            log::warn!("no file dialog request: {error}");
+            std::process::exit(1)
+        }
+        None => None,
+    };
     // Read before anything can change the working directory.
     let process = explorer_gpui::model::launch::Process::current();
     // Wire text (ADR 0031): a non-UTF-8 path argument names its folder.
@@ -83,6 +98,8 @@ fn main() {
         owner: claim_profile(&args, &process),
         #[cfg(target_os = "linux")]
         portal: None,
+        #[cfg(windows)]
+        dialog,
     });
 }
 

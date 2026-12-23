@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::layout::{self, Axis, Rect, Role};
+use explorer_gpui::domain::file_dialog::Filter;
 use explorer_gpui::domain::file_picker::{PickerMode, PickerPrefs, PickerRequest};
 use explorer_gpui::domain::navigation::ViewMode;
 use explorer_gpui::domain::{paths, wire};
@@ -306,6 +307,32 @@ fn directory_mode_lists_folders_and_answers_with_the_current_one(cx: &mut TestAp
     assert_eq!(texts_in(cx, &p, "picker-hint"), [home.path("Documents")]);
     click(cx, &p, "picker-confirm");
     assert_eq!(answered(&mut p), Some(Some(vec![home.path("Documents")])));
+}
+
+/// Another program's file types (#2357): the footer names the chosen one,
+/// and another choice changes which files are listed.
+#[gpui_kit::test]
+fn the_requesters_file_types_can_be_changed_between(cx: &mut TestAppContext) {
+    let home = app(cx);
+    let filter = |name: &str, extensions: &[&str]| Filter {
+        name: name.into(),
+        extensions: extensions.iter().map(|e| e.to_string()).collect(),
+    };
+    let mut p = open(
+        cx,
+        PickerRequest {
+            filters: vec![filter("Notes", &["md"]), filter("All files", &[])],
+            ..request_in(&home.root)
+        }
+        .with_filter(0),
+    );
+    assert_eq!(texts_in(cx, &p, "picker-filter"), ["Notes"]);
+    assert!(!listed(cx, &p).contains(&home.path("readme.txt")));
+    click(cx, &p, "picker-filter");
+    keys(cx, &p, "down enter");
+    assert_eq!(texts_in(cx, &p, "picker-filter"), ["All files"]);
+    double_click(cx, &p, &home.path("readme.txt"));
+    assert_eq!(answered(&mut p), Some(Some(vec![home.path("readme.txt")])));
 }
 
 /// `save mode joins the typed name with the current directory`, and a

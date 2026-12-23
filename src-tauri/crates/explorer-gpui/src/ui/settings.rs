@@ -1897,6 +1897,7 @@ impl Render for SettingsView {
         let state = AppState::get(cx);
         let row_ctx = RowContext {
             is_mac: state.window_os.is_mac(),
+            is_windows: state.window_os == crate::domain::titlebar::WindowOs::Windows,
             translucency_available: state.platform_material.is_some(),
             translucency_on: state.settings.translucency,
             has_wallpaper: !state.settings.background_image.is_empty(),

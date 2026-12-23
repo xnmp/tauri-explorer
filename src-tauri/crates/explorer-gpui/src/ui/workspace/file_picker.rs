@@ -19,10 +19,11 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::WorkspaceView;
+use super::{OptionPurpose, WorkspaceView};
 use crate::domain::commands::CommandId;
 use crate::domain::file_picker::{PickerMode, PickerPrefs, PickerRequest};
 use crate::domain::navigation::ViewMode;
+use crate::domain::option_picker::PickerOption;
 use crate::domain::paths;
 use crate::domain::toast::ToastKind;
 use crate::model::history;
@@ -378,6 +379,64 @@ impl WorkspaceView {
         }
     }
 
+    /// Lists the request's files of the type at `index`.
+    pub(super) fn picker_filter(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.picker_intent();
+        let Some(picker) = self.file_picker.as_mut() else {
+            return;
+        };
+        picker.request = picker.request.clone().with_filter(index);
+        let request = picker.request.clone();
+        self.active_pane().update(cx, |pane, cx| {
+            pane.state.set_picking(request);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    /// The file type list, when the requester offers more than one.
+    fn render_picker_filter(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let request = self.picking()?;
+        let filter = request.filters.get(request.filter)?;
+        if request.filters.len() < 2 || request.directory {
+            return None;
+        }
+        let name = filter.name.clone();
+        Some(
+            dialog_button("picker-filter", Kind::Secondary, ButtonSize::Regular, tk)
+                .test_support()
+                .max_w(tk.px(260.))
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .gtk_tooltip("File type")
+                .child(name.clone().test_text(name))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let Some(request) = this.picking() else {
+                        return;
+                    };
+                    let options = request
+                        .filters
+                        .iter()
+                        .enumerate()
+                        .map(|(i, f)| PickerOption {
+                            id: i.to_string(),
+                            label: f.name.clone(),
+                            current: i == request.filter,
+                        })
+                        .collect();
+                    this.open_option_picker(
+                        OptionPurpose::PickerFilter,
+                        "Select file type",
+                        options,
+                        window,
+                        cx,
+                    )
+                }))
+                .into_any_element(),
+        )
+    }
+
     fn picker_view(&mut self, id: CommandId, window: &mut Window, cx: &mut Context<Self>) {
         self.active_pane().update(cx, |p, cx| p.run(id, window, cx));
         cx.notify();
@@ -669,6 +728,7 @@ impl WorkspaceView {
             .border_t_1()
             .border_color(tk.c(|t| t.divider))
             .child(lead)
+            .children(self.render_picker_filter(tk, cx))
             .child(
                 div()
                     .flex()

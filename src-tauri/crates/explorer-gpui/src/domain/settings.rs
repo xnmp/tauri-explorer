@@ -191,6 +191,9 @@ pub struct Settings {
     /// Download updates in the background (`autoUpdate`, #1679); off, a new
     /// release is only announced.
     pub auto_update: bool,
+    /// This shell only, on Windows: other programs' Open dialogs are this
+    /// app's file picker (`ui::file_dialog`, #2357).
+    pub open_dialog: bool,
     /// How "New Pane" places a pane: `dwindle`, `right` or `down`
     /// (`defaultPaneLayout`, #228).
     pub default_pane_layout: String,
@@ -285,6 +288,7 @@ impl Default for Settings {
             app_icon: crate::domain::app_icon::AppIcon::default().id().into(),
             auto_enter_single_subdir: false,
             auto_update: true,
+            open_dialog: false,
             default_pane_layout: "dwindle".into(),
             warm_window: true,
             background_opacity: 100.0,
@@ -324,7 +328,13 @@ pub fn webview_defaults() -> serde_json::Map<String, serde_json::Value> {
         Ok(serde_json::Value::Object(m)) => m,
         _ => serde_json::Map::new(),
     };
-    for gpui_only in ["sidebarWidth", "millerWidth", "scmPanelWidth", "appIcon"] {
+    for gpui_only in [
+        "sidebarWidth",
+        "millerWidth",
+        "scmPanelWidth",
+        "appIcon",
+        "openDialog",
+    ] {
         map.remove(gpui_only);
     }
     map.insert(
@@ -335,11 +345,12 @@ pub fn webview_defaults() -> serde_json::Map<String, serde_json::Value> {
 }
 
 /// What this shell's Reset All writes: the WebView's defaults and the
-/// default app icon, a preference only this shell has. Panel sizes, which it
+/// app icon and Open dialog, preferences only this shell has. Panel sizes, which it
 /// also keeps to itself, survive a reset as the WebView's do.
 pub fn reset_defaults() -> serde_json::Map<String, serde_json::Value> {
     let mut map = webview_defaults();
     map.insert("appIcon".into(), Settings::default().app_icon.into());
+    map.insert("openDialog".into(), Settings::default().open_dialog.into());
     map
 }
 
@@ -782,6 +793,7 @@ define_setting_keys! {
         ExplorerFollowsTerminal("explorer-follows-terminal") => explorer_follows_terminal,
         AutoEnterSingleSubdir("auto-enter-single-subdir") => auto_enter_single_subdir,
         AutoUpdate("auto-update") => auto_update,
+        OpenDialog("open-dialog") => open_dialog,
         ShowManuallyHidden("show-manually-hidden") => show_manually_hidden,
         QuickOpenDebug("quick-open-debug") => quick_open_debug,
         WarmWindow("warm-window") => warm_window,
@@ -1610,6 +1622,15 @@ pub const ROWS: &[SettingRow] = &[
         ["experimental", "feature flag", "git graph"],
         TOGGLE
     ),
+    row!(
+        OpenDialog,
+        Experimental,
+        None,
+        "Use as the Open Dialog",
+        "Other apps open files with Tauri Explorer. Dialogs it cannot show stay Windows' own",
+        ["file picker chooser select default"],
+        TOGGLE
+    ),
     // ── Issue Reports ────────────────────────────────────────────────────
     row!(
         GitHubReportToken,
@@ -1688,10 +1709,11 @@ pub fn matches_query(query: &str, terms: &[&str]) -> bool {
 /// Whether a row applies on this platform (`settingsSectionRows`): macOS
 /// keeps its traffic lights, so it has no window-controls row, and only
 /// macOS has the integrated title bar.
-fn on_platform(row: &SettingRow, is_mac: bool) -> bool {
+fn on_platform(row: &SettingRow, is_mac: bool, is_windows: bool) -> bool {
     match row.key {
         SettingKey::ShowWindowControls => !is_mac,
         SettingKey::IntegratedTitleBar => is_mac,
+        SettingKey::OpenDialog => is_windows,
         _ => true,
     }
 }
@@ -1710,6 +1732,7 @@ pub fn visible_sections(query: &str) -> Vec<(Section, Vec<&'static SettingRow>)>
         query,
         RowContext {
             is_mac: cfg!(target_os = "macos"),
+            is_windows: cfg!(windows),
             translucency_available: explorer_platform::translucency::platform_material().is_some(),
             translucency_on: false,
             has_wallpaper: false,
@@ -1723,6 +1746,7 @@ pub fn visible_sections(query: &str) -> Vec<(Section, Vec<&'static SettingRow>)>
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RowContext {
     pub is_mac: bool,
+    pub is_windows: bool,
     /// The platform offers a window material (#1757).
     pub translucency_available: bool,
     pub translucency_on: bool,
@@ -1748,7 +1772,7 @@ pub fn visible_sections_for(
                 .iter()
                 .filter(|r| {
                     r.section == section
-                        && on_platform(r, ctx.is_mac)
+                        && on_platform(r, ctx.is_mac, ctx.is_windows)
                         && match r.key {
                             SettingKey::Translucency => ctx.translucency_available,
                             SettingKey::TranslucencyOpacity => {
@@ -1785,6 +1809,7 @@ mod tests {
     fn rows_follow_the_webview_dialog_order() {
         let ctx = RowContext {
             is_mac: false,
+            is_windows: false,
             translucency_available: true,
             translucency_on: true,
             has_wallpaper: true,
@@ -2210,6 +2235,25 @@ mod tests {
             ),
             ("dwindle", 100., 20.)
         );
+    }
+
+    #[test]
+    fn being_the_open_dialog_is_offered_on_windows_only_and_starts_off() {
+        let offered = |is_windows| {
+            let ctx = RowContext {
+                is_windows,
+                ..Default::default()
+            };
+            visible_sections_for("open dialog", ctx)
+                .iter()
+                .any(|(section, rows)| {
+                    *section == Section::Experimental
+                        && rows.iter().any(|r| r.key == SettingKey::OpenDialog)
+                })
+        };
+        assert!(offered(true));
+        assert!(!offered(false));
+        assert!(!Settings::default().open_dialog);
     }
 
     /// Wallpaper Blur shows only with a background image (the dialog's

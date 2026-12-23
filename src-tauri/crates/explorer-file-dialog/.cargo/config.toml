@@ -1,0 +1,5 @@
+# Links the VC++ runtime into the executable: the Windows installers do not
+# ship it, and without it the app fails to start (docs/adr/0032). Read by every
+# build that starts in this folder.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

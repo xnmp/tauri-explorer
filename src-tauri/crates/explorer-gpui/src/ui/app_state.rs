@@ -294,6 +294,9 @@ pub struct AppState {
     /// Where the app icon setting is shown; nowhere until `ui::run` names
     /// the desktop.
     pub app_icon: std::rc::Rc<dyn crate::ui::app_icon::Host>,
+    /// Makes this app Windows' Open dialog, or stops (`ui::file_dialog`);
+    /// tests register nothing.
+    pub open_dialog: fn(bool),
     /// Checks for a newer release (`prepare_update`, #185, #1679).
     pub update_checker: UpdateChecker,
     /// Installs a downloaded update and relaunches (`install_update`, #1679).
@@ -789,6 +792,7 @@ impl AppState {
             report_sender: crate::ui::report::refusing_sender(),
             url_opener: crate::ui::report::refusing_opener(),
             app_icon: std::rc::Rc::new(crate::ui::app_icon::Nowhere),
+            open_dialog: |_| {},
             update_checker: no_update_checker(),
             update_installer: refusing_update_installer(),
             recent_errors: crate::ui::report::no_errors(),

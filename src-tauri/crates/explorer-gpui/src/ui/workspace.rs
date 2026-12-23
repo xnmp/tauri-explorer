@@ -2136,6 +2136,11 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         match purpose {
+            OptionPurpose::PickerFilter => {
+                if let Ok(index) = id.parse() {
+                    self.picker_filter(index, cx);
+                }
+            }
             OptionPurpose::ListColumns => {
                 if let Ok(n) = id.parse::<usize>() {
                     AppState::update_settings(cx, |s| s.list_view_columns = n);
@@ -4883,6 +4888,7 @@ enum OptionPurpose {
     ListColumns,
     TileSize,
     Workspace,
+    PickerFilter,
 }
 
 impl WorkspaceView {

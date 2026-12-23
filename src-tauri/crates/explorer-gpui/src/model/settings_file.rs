@@ -1310,8 +1310,9 @@ mod tests {
         // The WebView's result, from its DEFAULT_SETTINGS.
         let mut expected = before.as_object().unwrap().clone();
         expected.extend(crate::domain::settings::webview_defaults());
-        // This shell's own preference is reset with them.
+        // This shell's own preferences are reset with them.
         expected.insert("appIcon".into(), json!("sunset"));
+        expected.insert("openDialog".into(), json!(false));
         assert_eq!(after, Value::Object(expected));
         for (key, want) in [
             ("zoomLevel", json!(100)),

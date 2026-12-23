@@ -11,6 +11,7 @@ fn main() {
     println!("cargo:rustc-env=EXPLORER_APP_VERSION={version}");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         embed_windows_resources(version);
+        build_file_dialog();
     }
 }
 
@@ -58,6 +59,35 @@ END
     embed_resource::compile(&out, embed_resource::NONE)
         .manifest_optional()
         .expect("embed the icon and version");
+}
+
+/// Builds the Open dialog component (`crates/explorer-file-dialog`), which the
+/// app embeds: one executable is all that installers and updates carry. A
+/// check from another system has no linker for it and embeds nothing.
+fn build_file_dialog() {
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/../explorer-file-dialog");
+    for input in ["src", "Cargo.toml", "Cargo.lock"] {
+        println!("cargo:rerun-if-changed={source}/{input}");
+    }
+    println!("cargo:rerun-if-changed=src/domain/file_dialog.rs");
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let embedded = out.join("explorer_file_dialog.dll");
+    if !cfg!(windows) {
+        std::fs::write(embedded, []).expect("write the empty component");
+        return;
+    }
+    let target = out.join("file-dialog");
+    let built = std::process::Command::new(std::env::var_os("CARGO").expect("CARGO"))
+        .current_dir(source)
+        .args(["build", "--release", "--locked", "--target-dir"])
+        .arg(&target)
+        // Clippy's, when it runs this script.
+        .env_remove("RUSTC_WORKSPACE_WRAPPER")
+        .status()
+        .expect("run cargo");
+    assert!(built.success(), "building explorer-file-dialog failed");
+    std::fs::copy(target.join("release/explorer_file_dialog.dll"), embedded)
+        .expect("copy the component");
 }
 
 /// The `[package]` section's `version = "…"`.

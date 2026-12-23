@@ -23,6 +23,7 @@ pub mod dock_resize;
 pub mod drag_ghost;
 pub mod easing;
 pub mod entry_lineage;
+pub mod file_dialog;
 pub mod file_icons;
 pub mod file_picker;
 pub mod file_types;

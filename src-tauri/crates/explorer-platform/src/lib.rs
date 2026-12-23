@@ -72,6 +72,8 @@ pub mod media_magic;
 pub mod memory_release;
 pub mod nano_banana;
 pub mod native_deadline;
+#[cfg(windows)]
+pub mod open_dialog;
 pub mod open_history;
 pub mod os_recent;
 // Palette extraction decodes through the thumbnail module's image limits, so

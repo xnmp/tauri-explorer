@@ -1444,6 +1444,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 
 - `src-tauri/crates/explorer-platform/src/ai_rename.rs` — AI rename suggestions via the Gemini CLI (#145); the public `build_prompt` and its text-service split `text_prompt` (#2076).
 - `src-tauri/crates/explorer-platform/src/app_shortcuts.rs` — Windows only: points the user's own Start Menu and taskbar shortcuts to the app at the chosen icon resource, which the taskbar draws (#2335); called by the GPUI shell's `ui/app_icon.rs`.
+- `src-tauri/crates/explorer-platform/src/open_dialog.rs` — Windows only: registers the Open dialog component for the user in place of Windows' `FileOpenDialog` class, or gives it back (#2357); called by the GPUI shell's `ui/file_dialog.rs`.
 - `src-tauri/crates/explorer-platform/src/ai_organize.rs` — AI destination suggestions via the Gemini CLI (#158); the public `build_prompt` and its text-service split `text_prompt` (#2076).
 - `src-tauri/crates/explorer-platform/src/gemini.rs` — shared Gemini API-key resolution for shelling out to the `gemini` CLI.
 - `src-tauri/crates/explorer-platform/src/config_paths.rs` — `config_root`, `config_dir` and symlink-following `resolve_write_target`, re-exported by the app's `config.rs`; `ConfigRootOverride` gives real-platform tests a private root (`cfg(test)`/`test-support`, #2076).
@@ -1564,6 +1565,13 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/test_support/github_pr_actions.rs` — `git_pr_action` subprocess contracts through the checked-in `test_support/fixtures/github-gh.sh` launcher: argv/cwd, explicit repo, branch and remote rechecks, CLI errors and badge-cache invalidation (moved from `src-tauri/test_support/`, #2089).
 - `src-tauri/crates/explorer-platform/test_support/service_endpoints_stub.rs` — offline contracts for `git_open_prs`, `git_failed_ci_checks` and `git_author_avatar` against the loopback stub, a fake `gh` and a private avatar cache root (#2097).
 - `src-tauri/crates/explorer-platform/test_support/github_pr_mutation_repair.rs` — PR mutation repair contracts: explicit host, cross-window admission until reap, lost acknowledgement stays uncertain and is never replayed (ADR 0006, #1626; moved #2089).
+
+## src-tauri/crates/explorer-file-dialog/ — the DLL other Windows programs load as their Open dialog (#2357), its own workspace, embedded in the app by `explorer-gpui/build.rs`
+
+- `src/lib.rs` — COM entry points and class factory; wraps Windows' own dialog from `comdlg32.dll`.
+- `src/dialog.rs` — the dialog object: passes every call to Windows' dialog, shows the picker instead and serves its results; when it falls back.
+- `src/picker.rs` — starts `tauri-explorer --file-dialog`, keeps the program's messages moving and its window disabled meanwhile.
+- `tests/dialog.rs` — a program using the built DLL with a stand-in picker (Windows only).
 
 ## src-tauri/crates/explorer-gpui/ — Native GPUI shell, the released app
 

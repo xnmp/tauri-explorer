@@ -58,6 +58,8 @@ jobs:
   # Three machines each on Linux and Windows, one on macOS, where GitHub has
   # few (#2324). Each builds the test programs and runs its share.
   rust:
+    # scripts/release-ci-gate.mjs recognises a macOS job by "(macos-".
+    name: rust (${{ matrix.os }}, ${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:

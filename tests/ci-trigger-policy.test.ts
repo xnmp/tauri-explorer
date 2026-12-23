@@ -81,6 +81,7 @@ describe("CI admission policy (#1133)", () => {
     expect(jobs.package.if).toBe("github.event_name != 'pull_request'");
     // Every shard of the split suite runs, macOS' single one included (#2324).
     expect(jobs.rust.strategy.matrix.shard).toEqual([1, 2, 3]);
+    expect(jobs.rust.name).toBe("rust (${{ matrix.os }}, ${{ matrix.shard }})");
     expect(jobs.rust.strategy.matrix.exclude).toEqual([
       { os: "macos-latest", shard: 2 }, { os: "macos-latest", shard: 3 },
     ]);

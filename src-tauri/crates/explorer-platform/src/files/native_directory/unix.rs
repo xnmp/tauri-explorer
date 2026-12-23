@@ -329,6 +329,78 @@ impl Directory {
         }
     }
 
+    /// [`Self::rename_to`], also where the filesystem has no exclusive rename
+    /// (an rclone mount, #2108). For entries that no recovery journal tracks:
+    /// a journaled move probes for the exclusive rename and refuses without it.
+    #[cfg(target_os = "linux")]
+    pub fn rename_new(
+        &self,
+        source: &OsStr,
+        target_directory: &Self,
+        target: &OsStr,
+    ) -> io::Result<()> {
+        match self.rename_to(source, target_directory, target) {
+            Err(error)
+                if error.raw_os_error().is_some_and(
+                    crate::files::recovery::move_capability_model::unsupported_exclusive_rename,
+                ) =>
+            {
+                self.rename_reserved(source, target_directory, target)
+            }
+            result => result,
+        }
+    }
+
+    /// Claims `target` with an exclusive create, then renames over that empty
+    /// claim, so an entry that was there first is never replaced. A folder
+    /// needs no claim: a plain rename refuses a file or a folder with contents.
+    #[cfg(target_os = "linux")]
+    pub(in crate::files) fn rename_reserved(
+        &self,
+        source: &OsStr,
+        target_directory: &Self,
+        target: &OsStr,
+    ) -> io::Result<()> {
+        let rename = || {
+            let source = native_name(source)?;
+            let target = native_name(target)?;
+            // SAFETY: owned descriptors and terminated names remain valid for the syscall.
+            let result = unsafe {
+                libc::renameat(
+                    self.file.as_raw_fd(),
+                    source.as_ptr(),
+                    target_directory.file.as_raw_fd(),
+                    target.as_ptr(),
+                )
+            };
+            if result == 0 {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            }
+        };
+        if self.stat(source)?.st_mode & libc::S_IFMT == libc::S_IFDIR {
+            if target_directory.entry_exists(target)? {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            return rename();
+        }
+        drop(target_directory.create_file(target)?);
+        rename().inspect_err(|_| {
+            let empty = target_directory
+                .stat(target)
+                .is_ok_and(|s| s.st_mode & libc::S_IFMT == libc::S_IFREG && s.st_size == 0);
+            if empty {
+                if let Err(error) = target_directory.unlink(target, false) {
+                    log::warn!(
+                        "Could not remove the claim on {}: {error}",
+                        target.display()
+                    );
+                }
+            }
+        })
+    }
+
     /// Whether the effective identity may unlink entries here: write and search
     /// on this retained descriptor, including ACLs and read-only mounts. Advisory
     /// preflight only; the later unlink still makes the authoritative decision.

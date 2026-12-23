@@ -3123,6 +3123,7 @@ impl Interactivity {
                                 cursor_style: drag_cursor_style,
                                 external_payload_source,
                                 on_unclaimed: None,
+                                outside_image: None,
                             });
                             pending_mouse_down.take();
                             window.refresh();

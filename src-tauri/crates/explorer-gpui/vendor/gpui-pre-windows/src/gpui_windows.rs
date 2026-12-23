@@ -14,6 +14,7 @@ mod display;
 mod events;
 mod gpu_startup;
 mod keyboard;
+mod drag_image;
 mod outbound_drag;
 mod platform;
 mod system_notifications;

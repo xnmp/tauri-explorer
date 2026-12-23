@@ -68,6 +68,27 @@ pub(crate) struct TestWindowState {
     external_drags: Vec<crate::ExternalDragPayload>,
     start_external_drag_result: bool,
     shows_external_drag_image: bool,
+    /// Whether the drag image made last is shown; `None` once dropped.
+    drag_image: Rc<Cell<Option<bool>>>,
+}
+
+/// explorer-gpui patch: a drag image the test window records.
+struct TestDragImage(Rc<Cell<Option<bool>>>);
+
+impl crate::PlatformDragImage for TestDragImage {
+    fn follow_pointer(&self, shown: bool) {
+        self.0.set(Some(shown));
+    }
+
+    fn is_shown(&self) -> bool {
+        self.0.get() == Some(true)
+    }
+}
+
+impl Drop for TestDragImage {
+    fn drop(&mut self) {
+        self.0.set(None);
+    }
 }
 
 #[derive(Clone)]
@@ -152,6 +173,7 @@ impl TestWindow {
             external_drags: Vec::new(),
             start_external_drag_result: false,
             shows_external_drag_image: true,
+            drag_image: Rc::default(),
         })))
     }
     pub fn simulate_close(&self) {
@@ -386,6 +408,12 @@ impl TestWindow {
     /// Wayland does; the default).
     pub fn set_shows_external_drag_image(&self, shows: bool) {
         self.0.lock().shows_external_drag_image = shows;
+    }
+
+    /// explorer-gpui patch: whether the drag image over every window is
+    /// shown (`None`: there is none).
+    pub fn drag_image_shown(&self) -> Option<bool> {
+        self.0.lock().drag_image.get()
     }
 
     /// explorer-gpui patch: every outbound drag payload offered, oldest first.
@@ -750,6 +778,15 @@ impl PlatformWindow for TestWindow {
         }
         state.external_drags.push(payload.clone());
         state.start_external_drag_result
+    }
+
+    fn create_drag_image(
+        &self,
+        image: &crate::DragImage,
+    ) -> Option<Box<dyn crate::PlatformDragImage>> {
+        image
+            .is_valid()
+            .then(|| Box::new(TestDragImage(self.0.lock().drag_image.clone())) as _)
     }
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>) {}

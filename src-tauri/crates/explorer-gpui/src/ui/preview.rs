@@ -37,6 +37,8 @@ use crate::ui::keyed;
 use crate::ui::markdown;
 use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
+use crate::ui::watch_slot::{self, Landing, WatchSlot};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -228,6 +230,10 @@ pub struct PreviewView {
     plugin_info_task: Option<Task<()>>,
     /// [`AppState::provenance_revision`] as the plugin sections have it.
     provenance_seen: u64,
+    /// Watches on the shown folder and the lone subfolders its preview
+    /// skipped, by wire path: a change below the folder leaves the folder's
+    /// own row, and so the subject, as it was (#2311).
+    folder_watches: HashMap<String, WatchSlot>,
     _app_state: Subscription,
 }
 
@@ -319,6 +325,7 @@ impl PreviewView {
             plugin_info_gen: 0,
             plugin_info_task: None,
             provenance_seen: AppState::get(cx).provenance_revision,
+            folder_watches: HashMap::new(),
             _app_state: cx.observe_global::<AppState>(|this, cx| {
                 let revision = AppState::get(cx).provenance_revision;
                 if std::mem::replace(&mut this.provenance_seen, revision) != revision {
@@ -516,6 +523,7 @@ impl PreviewView {
             // As the HTML page's tiles go (a rewrite of the same file keeps
             // them under the new page until it lands).
             self.release_html_page(cx);
+            self.folder_watches.clear();
         }
         if changed {
             // Each picture opens at fit.
@@ -806,6 +814,7 @@ impl PreviewView {
                     this.generation += 1;
                     this.remember(Some(max_edge), cx);
                     this.track_drawn(cx);
+                    this.watch_folder(cx);
                     this.sync_spinner(cx);
                     if fullscreen {
                         this.fetch_missing_rendition(cx);
@@ -815,6 +824,29 @@ impl PreviewView {
             })
             .ok();
         }));
+    }
+
+    /// Watches every folder the shown listing was read through. A listing
+    /// that failed keeps the last ones, so it is read again once they change.
+    fn watch_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(levels) = self.state.folder_levels() else {
+            return;
+        };
+        watch_slot::reconcile(&mut self.folder_watches, levels, |path| {
+            let pending = AppState::get(cx).watcher.registration(&wire::native(path));
+            let registration = AppState::spawn_registration(cx, pending);
+            WatchSlot::listen(
+                registration,
+                preview::FOLDER_RELOAD_DEBOUNCE,
+                Landing::Quiet,
+                cx,
+                |this, cx| {
+                    if let Some(load) = this.state.reload() {
+                        this.start_load(load, cx);
+                    }
+                },
+            )
+        });
     }
 
     pub fn set_fullscreen(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1748,7 +1780,6 @@ impl PreviewView {
         &self,
         path: &str,
         pixels: Option<(u32, u32)>,
-        busy: bool,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1966,21 +1997,6 @@ impl PreviewView {
                     .child(picture),
             )
             .when(fullscreen, |d| d.child(zoom_pill(view.zoom)))
-            // A slow next image: the previous one stays, with the spinner
-            // over it (`.preview-loading-over-image`).
-            .when(busy, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(spinner(tk)),
-                )
-            })
             .into_any_element()
     }
 
@@ -2269,10 +2285,11 @@ impl PreviewView {
             PreviewContent::Empty => self.render_empty("Select a file to preview", tk),
             PreviewContent::Loading {
                 held: Some((path, pixels)),
-            } => self.render_image(path, *pixels, self.spinner, tk, cx),
+            } if !self.spinner => self.render_image(path, *pixels, tk, cx),
             // `.preview-loading`: the spinner centred with 24px padding,
-            // once the load is slow enough to read.
-            PreviewContent::Loading { held: None } => div()
+            // once the load is slow enough to read. It stands alone: over
+            // the previous image it read as that image loading (#2308).
+            PreviewContent::Loading { .. } => div()
                 .flex_1()
                 .flex()
                 .items_center()
@@ -2296,7 +2313,7 @@ impl PreviewView {
                 .into_any_element(),
             PreviewContent::Image { pixels, .. } => {
                 let source = self.image_source().unwrap_or_default().to_string();
-                self.render_image(&source, *pixels, false, tk, cx)
+                self.render_image(&source, *pixels, tk, cx)
             }
             PreviewContent::Folder {
                 children,
@@ -2544,7 +2561,7 @@ impl PreviewView {
             .filter(|sections| !sections.is_empty() || !self.plugin_info.is_empty())
             .map(|sections| self.render_sections(sections, &self.plugin_info, vertical, &tk, cx));
         let body = match self.target().and_then(|t| t.image_path.clone()) {
-            Some(path) => self.render_image(&path, None, false, &tk, cx),
+            Some(path) => self.render_image(&path, None, &tk, cx),
             None if self.target().is_some() => self.render_empty("No preview available", &tk),
             None => self.render_body(&settings, &tk, window, cx),
         };

@@ -119,6 +119,16 @@ cross-volume-copy flags. Unsupported filesystems fail rather than emulate the
 contract with a check followed by a replacing rename. Linux trash restore reuses
 the same primitive. Recursive copy creates each destination entry exclusively.
 
+Amendment (#2108): on Linux, where the filesystem answers that rename as
+unsupported (an rclone mount), ordinary copies, text writes and renames check
+that the name is free and then rename. A file that another program makes under
+that name between the two is replaced. This is accepted there: such a mount is
+usually remote, where other clients can take the name at any time and even an
+exclusive local rename would not see it. Claiming the name first with an empty
+file was tried and rejected, because rclone then lost 1 to 4% of the renamed
+files. Journaled moves and replacements still probe and refuse on such a
+filesystem (ADR 0020), as does trash restore.
+
 These are OS namespace guarantees, not durable transaction recovery. See the
 [Linux rename contract](https://man7.org/linux/man-pages/man2/renameat2.2.html),
 [Apple's rename contract](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/rename.2),

@@ -171,3 +171,135 @@ fn nul_path_is_rejected_without_mutating_source() {
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     assert_eq!(fs::read_to_string(&source).unwrap(), "keep");
 }
+
+/// #2108: `rename_checked` stands in where the filesystem has no exclusive
+/// rename. It publishes every kind of entry and refuses a taken name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_checked_rename_publishes_and_refuses_a_taken_name() {
+    use crate::files::native_directory::Directory;
+    let base = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(base.path()).unwrap();
+    let directory = Directory::open(&root).unwrap();
+    let rename =
+        |from: &str, to: &str| directory.rename_checked(from.as_ref(), &directory, to.as_ref());
+    let make = |name: &str| {
+        let path = root.join(name);
+        match name {
+            "file" => fs::write(path, "ours").unwrap(),
+            "link" => std::os::unix::fs::symlink("ours", path).unwrap(),
+            _ => {
+                fs::create_dir(&path).unwrap();
+                fs::write(path.join("child"), "ours").unwrap();
+            }
+        }
+    };
+    fs::write(root.join("taken-file"), "theirs").unwrap();
+    fs::create_dir(root.join("taken-folder")).unwrap();
+    fs::write(root.join("taken-folder/child"), "theirs").unwrap();
+    fs::create_dir(root.join("taken-empty")).unwrap();
+    std::os::unix::fs::symlink("missing", root.join("taken-link")).unwrap();
+    for name in ["file", "link", "folder"] {
+        make(name);
+        for taken in ["taken-file", "taken-folder", "taken-empty", "taken-link"] {
+            let error = rename(name, taken).unwrap_err();
+            assert_eq!(
+                error.kind(),
+                io::ErrorKind::AlreadyExists,
+                "{name} over {taken}"
+            );
+        }
+        rename(name, &format!("new-{name}")).unwrap();
+        assert!(fs::symlink_metadata(root.join(name)).is_err());
+    }
+    let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
+    assert_eq!(read("new-file"), "ours");
+    assert_eq!(read("new-folder/child"), "ours");
+    assert_eq!(
+        fs::read_link(root.join("new-link")).unwrap(),
+        Path::new("ours")
+    );
+    assert_eq!(read("taken-file"), "theirs");
+    assert_eq!(read("taken-folder/child"), "theirs");
+    assert_eq!(
+        fs::read_link(root.join("taken-link")).unwrap(),
+        Path::new("missing")
+    );
+}
+
+/// Copies, text writes and renames on a real filesystem without exclusive
+/// rename. Run it on an rclone mount, which needs no account:
+/// `rclone mount /some/folder /mnt --daemon --vfs-cache-mode writes`, then
+/// `NO_EXCLUSIVE_RENAME=/mnt cargo test -p explorer-platform -- --ignored exclusive_rename`.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs a mount without exclusive rename in NO_EXCLUSIVE_RENAME"]
+fn copies_and_renames_work_without_exclusive_rename() {
+    use crate::files::file_ops;
+    let mount =
+        PathBuf::from(std::env::var_os("NO_EXCLUSIVE_RENAME").expect("NO_EXCLUSIVE_RENAME"));
+    let base = tempfile::tempdir_in(&mount).unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    let read = |name: &str| fs::read_to_string(base.path().join(name)).unwrap();
+
+    let staged =
+        StagedEntry::prepare(base.path(), |payload| Ok(fs::write(payload, "first")?)).unwrap();
+    staged.publish_observed(&base.path().join("a.txt")).unwrap();
+    assert_eq!(read("a.txt"), "first");
+    let staged =
+        StagedEntry::prepare(base.path(), |payload| Ok(fs::write(payload, "second")?)).unwrap();
+    assert!(staged.publish_observed(&base.path().join("a.txt")).is_err());
+    assert_eq!(read("a.txt"), "first");
+
+    fs::create_dir(local.path().join("folder")).unwrap();
+    fs::write(local.path().join("folder/b.txt"), "inside").unwrap();
+    for source in ["folder", "folder/b.txt"] {
+        let source = local.path().join(source);
+        file_ops::ordinary_copy_for_test(text(&source), text(base.path()), None).unwrap();
+    }
+    assert_eq!(read("b.txt"), "inside");
+    // rclone cannot read the files of a renamed folder until it has uploaded
+    // them, some seconds later.
+    let uploaded = (0..20).any(|_| {
+        let content = fs::read_to_string(base.path().join("folder/b.txt"));
+        content.is_ok_and(|content| content == "inside") || {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            false
+        }
+    });
+    assert!(uploaded, "the copied folder's file is readable");
+
+    rename_noreplace(&base.path().join("b.txt"), &base.path().join("c.txt")).unwrap();
+    assert_eq!(read("c.txt"), "inside");
+    assert!(rename_noreplace(&base.path().join("c.txt"), &base.path().join("a.txt")).is_err());
+    assert_eq!(read("a.txt"), "first");
+}
+
+/// #2370: Google Drive on Windows answers a hard link with "Incorrect
+/// function". The crop goes on with the payload itself as the evidence.
+#[test]
+fn a_drive_without_hard_links_anchors_the_payload_itself() {
+    let parent = tempfile::tempdir().unwrap();
+    let staged =
+        StagedEntry::prepare(parent.path(), |payload| Ok(fs::write(payload, "crop")?)).unwrap();
+    #[cfg(unix)]
+    let (unsupported, refused) = ([libc::EPERM, libc::ENOTSUP], libc::EACCES);
+    #[cfg(windows)]
+    let (unsupported, refused) = ([1, 50], 5);
+    for code in unsupported {
+        let anchor = staged
+            .trace_anchor_with(|_, _| Err(io::Error::from_raw_os_error(code)))
+            .unwrap();
+        assert_eq!(anchor, staged.payload, "error {code}");
+        assert_eq!(anchor.file_name().unwrap(), "payload");
+    }
+    let error = staged
+        .trace_anchor_with(|_, _| Err(io::Error::from_raw_os_error(refused)))
+        .unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(refused));
+
+    let anchor = staged.trace_anchor().unwrap();
+    assert_eq!(anchor.file_name().unwrap(), "trace-anchor");
+    assert_eq!(fs::read_to_string(anchor).unwrap(), "crop");
+}

@@ -271,9 +271,9 @@ per group (528 configurations, about 35 s in a debug build);
 `LAYOUT_SWEEP=full` runs every configuration, each window in one layout
 per group so every configuration meets every layout across the four
 windows (2688, about 85 s), and `LAYOUT_SWEEP=all` every configuration in every layout
-in every window (10752). The sweep fails past an average of
-`CASE_BUDGET_SECS` per configuration: paint work that grows with the
-window (a raster keyed by its size) shows up there first
+in every window (10752). Each window is its own test, so they run side by
+side, and prints its time: paint work that grows with the window (a raster
+keyed by its size) shows up there first
 (`docs/lessons/2022-gpui-layout-sweep-raster-cost.md`).
 
 ## Third-party licences

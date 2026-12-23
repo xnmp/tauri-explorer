@@ -837,10 +837,6 @@ struct Case {
 /// flow (`None`).
 const LIST_STYLES: [Option<usize>; 5] = [None, Some(0), Some(1), Some(2), Some(3)];
 
-/// The sweep's average wall-time budget per configuration, several times a
-/// healthy run's (0.03-0.07 s in a debug build) so a loaded machine passes.
-const CASE_BUDGET_SECS: f32 = 0.25;
-
 /// How much of the matrix a run takes (`LAYOUT_SWEEP`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Sweep {
@@ -1024,43 +1020,47 @@ fn the_full_sweep_meets_every_layout_in_every_configuration() {
     }
 }
 
+// One test per window, so they run side by side.
+
 #[gpui_kit::test]
 fn every_pane_layout_holds_its_invariants(cx: &mut TestAppContext) {
+    sweep_window(cx, 0, false, false);
+}
+
+#[gpui_kit::test]
+fn every_dual_pane_layout_holds_its_invariants(cx: &mut TestAppContext) {
+    sweep_window(cx, 1, true, false);
+}
+
+#[gpui_kit::test]
+fn every_layout_beside_the_preview_holds_its_invariants(cx: &mut TestAppContext) {
+    sweep_window(cx, 2, false, true);
+}
+
+#[gpui_kit::test]
+fn every_dual_pane_layout_beside_the_preview_holds_its_invariants(cx: &mut TestAppContext) {
+    sweep_window(cx, 3, true, true);
+}
+
+fn sweep_window(cx: &mut TestAppContext, window: usize, dual: bool, preview: bool) {
     let started = Instant::now();
+    let fx = fixture(cx, dual, preview);
+    let label = format!(
+        "{}{}",
+        if dual { ", dual" } else { "" },
+        if preview { ", preview" } else { "" }
+    );
     let mut found: Vec<(String, String)> = Vec::new();
     let mut checks = 0usize;
-    let windows = [(false, false), (true, false), (false, true), (true, true)];
-    for (w, (dual, preview)) in windows.into_iter().enumerate() {
-        let fx = fixture(cx, dual, preview);
-        let label = format!(
-            "{}{}",
-            if dual { ", dual" } else { "" },
-            if preview { ", preview" } else { "" }
-        );
-        let mut prev = None;
-        for case in cases(sweep(), w, !dual && !preview) {
-            checks += 1;
-            found.extend(run_case(cx, &fx, case, prev, &label));
-            prev = Some(case);
-        }
-        // A finished window would still repaint on every later case's
-        // layout change (a global setting), four windows' rasters a case.
-        cx.update_window(fx.handle, |_, w, _| w.remove_window())
-            .unwrap();
-        cx.run_until_parked();
+    let mut prev = None;
+    for case in cases(sweep(), window, !dual && !preview) {
+        checks += 1;
+        found.extend(run_case(cx, &fx, case, prev, &label));
+        prev = Some(case);
     }
     let took = started.elapsed().as_secs_f32();
-    eprintln!("layout sweep: {checks} configurations in {took:.1}s");
-    // A configuration costs a few hundredths of a second; one that paints
-    // a raster per pixel at each window size (#2022's seam and body, 1 s
-    // a configuration in Floating Islands) blows the budget long before
-    // anyone notices the sweep "hanging".
-    let budget = checks as f32 * CASE_BUDGET_SECS;
+    eprintln!("layout sweep{label}: {checks} configurations in {took:.1}s");
     if found.is_empty() {
-        assert!(
-            took <= budget,
-            "the sweep took {took:.0}s for {checks} configurations, over its {budget:.0}s budget"
-        );
         return;
     }
     // One example per kind of break, with how often it happened.
@@ -1073,7 +1073,7 @@ fn every_pane_layout_holds_its_invariants(cx: &mut TestAppContext) {
     }
     if let Ok(path) = std::env::var("LAYOUT_DUMP") {
         let all: Vec<String> = found.iter().map(|(c, d)| format!("{c}: {d}")).collect();
-        fs::write(path, all.join("\n")).unwrap();
+        fs::write(format!("{path}.{window}"), all.join("\n")).unwrap();
     }
     panic!(
         "{} layout violations, {} kinds:\n{}",

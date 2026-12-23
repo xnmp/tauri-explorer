@@ -244,7 +244,10 @@ fn a_filesystems_worker_ends_once_it_watches_nothing() {
     });
     let dir = tempfile::tempdir().unwrap();
     let view = NotifyWatcher.watch(dir.path()).expect("watch");
-    assert_eq!(threads("dir-watch"), 1, "one worker for the filesystem");
+    // A thread names itself once it runs, which may be after `watch` returns.
+    eventually("one worker for the filesystem", || {
+        threads("dir-watch") == 1
+    });
     drop(view);
     eventually("the worker ending with the last view", || {
         threads("dir-watch") == 0

@@ -12,11 +12,11 @@
  * sidebar and window body follow at their dark-default ratios to the island
  * (0.48/0.545 and 0.3/0.545).
  *
- * Below 100% the islands' curve is the one v0.28/v0.29 shipped, so a value a
- * user saved keeps its look (#1789). 100% is the opaque window, as with
- * Translucency off: `--material-opaque` is 1 there and 0 below, and the
- * stylesheets make every surface solid on it (a theme's own fixed tint
- * included, which no coverage reaches).
+ * Up to 85% the look is the one v0.28/v0.29 shipped, so a value a user saved
+ * keeps it (#1789). 100% is the opaque window, as with Translucency off:
+ * `--material-opaque` is 1 there, and the stylesheets mix the window body
+ * toward solid by it (a theme's own fixed tint included, which no coverage
+ * reaches). It eases from 0 at 85%, so 99% is all but opaque (#2321).
  *
  * Light themes: scaling light transparency (1 - coverage) would barely move
  * the 98.3% light island (0.017 transparency), so the slider would look dead.
@@ -72,8 +72,11 @@ const DARK_ISLAND: Anchors = [0.2, 0.545, 1];
 const DARK_STRUCTURAL_RATIO = 0.48 / 0.545;
 const DARK_BODY_RATIO = 0.3 / 0.545;
 
+// Where the window starts turning solid (#2321).
+const SOLID_FROM = 85;
+
 // Share of the strip shade colour Floating Islands paints over the window
-// body: the translucent strip's below 100%, the opaque strip's at 100%.
+// body: the translucent strip's, easing to the opaque strip's with the window.
 const STRIP_TRANSLUCENT = { light: 0.35, dark: 0.5 } as const;
 const STRIP_OPAQUE = { light: 0.62, dark: 0.9 } as const;
 
@@ -129,14 +132,20 @@ export function darkCoverage(percent: unknown): VibrancyCoverage {
   };
 }
 
-/** 1 at the slider's solid end (the opaque window), 0 below it. */
-export function materialOpaque(percent: unknown): 0 | 1 {
-  return clampTranslucencyOpacity(percent) >= TRANSLUCENCY_OPACITY_MAX ? 1 : 0;
+/** How far the window has turned solid: 0 up to 85%, easing (smoothstep) to 1 at 100%. */
+export function materialOpaque(percent: unknown): number {
+  const t = Math.max(0, (clampTranslucencyOpacity(percent) - SOLID_FROM) / (TRANSLUCENCY_OPACITY_MAX - SOLID_FROM));
+  return tidy(t * t * (3 - 2 * t));
 }
 
 /** Share of the strip shade colour Floating Islands' strip paints, light and dark. */
 export function stripShadeShare(percent: unknown): { readonly light: number; readonly dark: number } {
-  return materialOpaque(percent) ? STRIP_OPAQUE : STRIP_TRANSLUCENT;
+  const solid = materialOpaque(percent);
+  const mix = (from: number, to: number) => tidy(from + (to - from) * solid);
+  return {
+    light: mix(STRIP_TRANSLUCENT.light, STRIP_OPAQUE.light),
+    dark: mix(STRIP_TRANSLUCENT.dark, STRIP_OPAQUE.dark),
+  };
 }
 
 /** Coverage of the window tint for layouts without islands, light and dark. */

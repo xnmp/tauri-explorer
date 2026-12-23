@@ -1286,6 +1286,14 @@ pub enum TextInputStateChange {
     ContentChanged,
 }
 
+/// explorer-gpui patch: see [`PlatformWindow::create_drag_image`].
+pub trait PlatformDragImage {
+    /// Shows the image at the pointer, or hides it.
+    fn follow_pointer(&self, shown: bool);
+    /// Whether the image is on screen.
+    fn is_shown(&self) -> bool;
+}
+
 #[expect(missing_docs)]
 pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn bounds(&self) -> Bounds<Pixels>;
@@ -1476,6 +1484,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     }
     fn start_external_drag(&self, _payload: &ExternalDragPayload) -> bool {
         false
+    }
+    /// explorer-gpui patch: an image the platform draws under the pointer,
+    /// over every window, for an in-app drag it does not carry itself
+    /// ([`Self::start_external_drag`] refused it): a window clips what it
+    /// draws at its own edge. Hidden until shown; dropping it removes it.
+    fn create_drag_image(&self, _image: &crate::DragImage) -> Option<Box<dyn PlatformDragImage>> {
+        None
     }
     fn start_window_resize(&self, _edge: ResizeEdge) {}
     fn set_exclusive_zone(&self, _zone: Pixels) {}

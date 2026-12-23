@@ -5685,6 +5685,43 @@ fn opening_a_lone_subfolder_chain_lands_at_its_end(cx: &mut TestAppContext) {
     assert_eq!(toasts.borrow().len(), 1, "only the descent toasted");
 }
 
+/// #2311: the skipped-to folder deleted or renamed under the pane leaves it
+/// in the parent, and opening the chain again goes only as far as it now
+/// reaches.
+#[gpui_kit::test]
+fn a_lone_subfolder_deleted_or_renamed_is_not_entered_again(cx: &mut TestAppContext) {
+    let fx = auto_enter_fixture(cx);
+    let (a, b) = (fx.root.join("chain/a"), fx.root.join("chain/a/b"));
+    let renamed = a.join("renamed");
+    select(cx, &fx, "c");
+    keys(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&b));
+    fs::rename(&b, &renamed).unwrap();
+    fx.watcher.changed(&b);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&a), "its folder went: the parent");
+    assert_eq!(names(cx, &fx), ["renamed"]);
+    keys(cx, &fx, "ctrl-alt-left");
+    assert_eq!(path(cx, &fx), s(&fx.root), "Back undoes the jump");
+    select(cx, &fx, "c");
+    keys(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&renamed), "the new name is entered");
+    keys(cx, &fx, "ctrl-alt-up");
+    fs::remove_dir_all(&renamed).unwrap();
+    fx.watcher.changed(&a);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    settle(cx, &fx);
+    assert_eq!(names(cx, &fx), Vec::<String>::new());
+    keys(cx, &fx, "ctrl-alt-left");
+    assert_eq!(path(cx, &fx), s(&a), "the deleted folder gives its parent");
+    keys(cx, &fx, "ctrl-alt-left");
+    assert_eq!(path(cx, &fx), s(&fx.root));
+    select(cx, &fx, "c");
+    keys(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&a), "only as far as the chain reaches");
+}
+
 /// A breadcrumb jumps to exactly the folder it names (C:3527762c7).
 #[gpui_kit::test]
 fn a_breadcrumb_shows_its_folder_without_descending(cx: &mut TestAppContext) {

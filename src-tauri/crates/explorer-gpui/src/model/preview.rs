@@ -222,6 +222,34 @@ impl PreviewState {
         })
     }
 
+    /// Loads the shown subject again, its content staying until the new one
+    /// lands: a folder that changed on disk. A load still running is
+    /// superseded, as it may have read the folder before the change.
+    pub fn reload(&mut self) -> Option<PreviewLoad> {
+        let subject = self.shown.clone()?;
+        let ticket = self.next_ticket;
+        self.next_ticket += 1;
+        self.pending = Some(ticket);
+        Some(PreviewLoad { ticket, subject })
+    }
+
+    /// The folders the shown listing was read through (wire paths): the
+    /// subject and each lone subfolder skipped below it. `None` unless a
+    /// folder's listing is shown.
+    pub fn folder_levels(&self) -> Option<Vec<String>> {
+        let subject = self.shown.as_ref().filter(|s| s.is_dir)?;
+        let PreviewContent::Folder { collapsed_root, .. } = &self.content else {
+            return None;
+        };
+        let mut dir = wire::native(&subject.path);
+        let mut levels = vec![subject.path.clone()];
+        for name in collapsed_root.iter().flat_map(|chain| chain.split('/')) {
+            dir.push(wire::native_name(name));
+            levels.push(wire::to_wire(&dir));
+        }
+        Some(levels)
+    }
+
     /// Shows `next` with content already at hand (a remembered image,
     /// `domain::preview_image_cache`): no load, and any pending load is
     /// superseded.

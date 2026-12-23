@@ -60,6 +60,8 @@ pub struct WindowsPlatform {
     initial_windowing: RefCell<Option<WindowingRequest>>,
     /// Set to stop the current `VSyncProvider` thread, which runs while windowed.
     vsync_stop: RefCell<Option<Arc<AtomicBool>>>,
+    /// The DirectX devices being created at start-up, until the first window takes them.
+    gpu_startup: RefCell<Option<GpuStartup>>,
     // The below members will never change throughout the entire lifecycle of the app.
     /// Created with `headless()`: never windowed, and without a real text system.
     headless: bool,
@@ -100,7 +102,8 @@ pub(crate) struct WindowsPlatformState {
     /// Shared with each window to coordinate draws across windows on the UI
     /// thread; see [`DrawCoordinator`].
     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
-    directx_devices: RefCell<Option<DirectXDevices>>,
+    /// Shared with each window.
+    gpu: Rc<RefCell<Option<Gpu>>>,
     low_power_mode_enabled: Cell<bool>,
 }
 
@@ -120,7 +123,7 @@ struct PlatformCallbacks {
 }
 
 impl WindowsPlatformState {
-    fn new(directx_devices: Option<DirectXDevices>) -> Self {
+    fn new() -> Self {
         let callbacks = PlatformCallbacks::default();
         let jump_list = JumpList::new();
         let current_cursor = load_cursor(CursorStyle::Arrow);
@@ -131,7 +134,7 @@ impl WindowsPlatformState {
             current_cursor: Cell::new(current_cursor),
             cursor_visible: Arc::new(AtomicBool::new(true)),
             draw_coordinator: Rc::new(DrawCoordinator::new()),
-            directx_devices: RefCell::new(directx_devices),
+            gpu: Rc::default(),
             low_power_mode_enabled: Cell::new(false),
             menus: RefCell::new(Vec::new()),
         }
@@ -185,6 +188,15 @@ impl Drop for PowerRequest {
 
 impl WindowsPlatform {
     pub fn new(headless: bool) -> Result<Self> {
+        let disable_direct_composition = std::env::var(DISABLE_DIRECT_COMPOSITION)
+            .is_ok_and(|value| value == "true" || value == "1");
+        let gpu_startup = if headless {
+            None
+        } else if disable_direct_composition {
+            GpuStartup::start(DirectXDevices::new)
+        } else {
+            GpuStartup::start(DirectXDevices::software)
+        };
         unsafe {
             OleInitialize(None).context("unable to initialize Windows OLE")?;
         }
@@ -211,7 +223,6 @@ impl WindowsPlatform {
             validation_number,
             main_sender: Some(main_sender),
             main_receiver: Some(main_receiver),
-            directx_devices: None,
             dispatcher: None,
         };
         // A hidden top-level window rather than a message-only one, since only
@@ -251,8 +262,6 @@ impl WindowsPlatform {
             .context("CreateWindowExW did not run correctly")?;
         let handle = result?;
 
-        let disable_direct_composition = std::env::var(DISABLE_DIRECT_COMPOSITION)
-            .is_ok_and(|value| value == "true" || value == "1");
         let background_executor = BackgroundExecutor::new(dispatcher.clone());
         let foreground_executor = ForegroundExecutor::new(dispatcher);
 
@@ -276,6 +285,7 @@ impl WindowsPlatform {
             raw_window_handles,
             initial_windowing: RefCell::new(None),
             vsync_stop: RefCell::new(None),
+            gpu_startup: RefCell::new(gpu_startup),
             headless,
             icon,
             background_executor,
@@ -317,7 +327,7 @@ impl WindowsPlatform {
             main_receiver: self.inner.main_receiver.clone(),
             platform_window_handle: self.handle,
             disable_direct_composition: self.disable_direct_composition,
-            directx_devices: self.inner.state.directx_devices.borrow().clone().unwrap(),
+            gpu: self.inner.state.gpu.clone(),
             invalidate_devices: self.invalidate_devices.clone(),
             draw_coordinator: self.inner.state.draw_coordinator.clone(),
         }
@@ -385,10 +395,12 @@ impl WindowsPlatform {
     }
 
     fn is_windowed(&self) -> bool {
-        self.inner.state.directx_devices.borrow().is_some()
+        self.gpu_startup.borrow().is_some() || self.inner.state.gpu.borrow().is_some()
     }
 
     /// Connects in the initial windowing mode, before the app finishes launching.
+    ///
+    /// The devices started in [`Self::new`] are left to the first window (`finish_gpu_startup`).
     ///
     /// # Panics
     ///
@@ -401,41 +413,77 @@ impl WindowsPlatform {
             .take()
             .unwrap_or_else(|| WindowingRequest::Windowed(GraphicalEnvironment::detect()));
         let WindowingRequest::Windowed(environment) = request else {
+            self.gpu_startup.borrow_mut().take();
             return;
         };
         if let Err(error) = check_can_show_windows(&environment) {
             log::info!("starting headless: {error:#}");
+            self.gpu_startup.borrow_mut().take();
             return;
         }
-        self.attach_gpu()
+        if self.gpu_startup.borrow().is_none() {
+            self.attach_gpu()
+                .unwrap_or_else(|error| panic!("failed to initialize DirectX: {error:#}"));
+        }
+    }
+
+    /// Waits for the devices started in [`Self::new`], if no window has yet.
+    ///
+    /// # Panics
+    ///
+    /// Panics if DirectX can't be initialized, as `connect_initially` does.
+    fn finish_gpu_startup(&self) {
+        let Some(startup) = self.gpu_startup.borrow_mut().take() else {
+            return;
+        };
+        let (devices, pipelines) = startup
+            .finish()
             .unwrap_or_else(|error| panic!("failed to initialize DirectX: {error:#}"));
+        self.use_devices(devices, Some(pipelines), !self.disable_direct_composition);
     }
 
     /// Creates the DirectX devices that windows draw with, and starts vsync.
     fn attach_gpu(&self) -> Result<()> {
         let devices = DirectXDevices::new().context("Creating DirectX devices")?;
-        *self.inner.state.directx_devices.borrow_mut() = Some(devices);
-        self.begin_vsync_thread();
+        self.use_devices(devices, None, false);
         Ok(())
+    }
+
+    /// `software`: the devices are to be replaced by a graphics card's (`gpu_startup`).
+    fn use_devices(
+        &self,
+        devices: DirectXDevices,
+        pipelines: Option<DirectXRenderPipelines>,
+        software: bool,
+    ) {
+        let frame_shown = Arc::new(AtomicBool::new(false));
+        let upgrade = if software {
+            GpuUpgrade::AwaitingFrame(frame_shown.clone())
+        } else {
+            GpuUpgrade::Done
+        };
+        *self.inner.state.gpu.borrow_mut() = Some(Gpu {
+            devices: devices.clone(),
+            pipelines,
+            frame_shown,
+        });
+        self.begin_vsync_thread(devices, upgrade);
     }
 
     /// Stops vsync and releases the DirectX devices. No window may be open.
     fn detach_gpu(&self) {
+        self.gpu_startup.borrow_mut().take();
         if let Some(stop) = self.vsync_stop.borrow_mut().take() {
             // Not joined: the thread can be sending this thread a message. It exits after its
             // next vsync, and drops its reference to the devices then.
             stop.store(true, Ordering::Release);
         }
-        self.inner.state.directx_devices.borrow_mut().take();
+        self.inner.state.gpu.borrow_mut().take();
     }
 
-    fn begin_vsync_thread(&self) {
-        let Some(directx_devices) = self.inner.state.directx_devices.borrow().clone() else {
-            return;
-        };
+    fn begin_vsync_thread(&self, mut directx_device: DirectXDevices, mut upgrade: GpuUpgrade) {
         let stop = Arc::new(AtomicBool::new(false));
         *self.vsync_stop.borrow_mut() = Some(stop.clone());
-        let mut directx_device = directx_devices;
         let platform_window: SafeHwnd = self.handle.into();
         let validation_number = self.inner.validation_number;
         let all_windows = Arc::downgrade(&self.raw_window_handles);
@@ -450,6 +498,18 @@ impl WindowsPlatform {
                     let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
                     if stop.load(Ordering::Acquire) {
                         break;
+                    }
+                    if let Some((devices, pipelines)) = upgrade.poll() {
+                        directx_device = devices.clone();
+                        let mut opened = Some((devices, pipelines));
+                        unsafe {
+                            SendMessageW(
+                                platform_window.as_raw(),
+                                WM_GPUI_GPU_OPENED,
+                                Some(WPARAM(validation_number)),
+                                Some(LPARAM(&raw mut opened as _)),
+                            );
+                        }
                     }
                     if check_device_lost(&directx_device.device)
                         || invalidate_devices.fetch_and(false, Ordering::Acquire)
@@ -761,6 +821,7 @@ impl Platform for WindowsPlatform {
         if !self.is_windowed() {
             return Err(anyhow!("cannot open windows while headless"));
         }
+        self.finish_gpu_startup();
         let window = WindowsWindow::new(handle, options, self.generate_creation_info())?;
         let handle = window.get_raw_handle();
         self.raw_window_handles.write().push(TrackedWindow {
@@ -1170,7 +1231,7 @@ impl Platform for WindowsPlatform {
 
 impl WindowsPlatformInner {
     fn new(context: &mut PlatformWindowCreateContext) -> Result<Rc<Self>> {
-        let state = WindowsPlatformState::new(context.directx_devices.take());
+        let state = WindowsPlatformState::new();
         Ok(Rc::new(Self {
             state,
             raw_window_handles: context.raw_window_handles.clone(),
@@ -1231,6 +1292,7 @@ impl WindowsPlatformInner {
             | WM_GPUI_DOCK_MENU_ACTION
             | WM_GPUI_KEYBOARD_LAYOUT_CHANGED
             | WM_GPUI_DISPLAYS_CHANGED
+            | WM_GPUI_GPU_OPENED
             | WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(msg, wparam, lparam),
             WM_POWERBROADCAST => self.handle_power_broadcast(wparam, lparam),
             WM_DISPLAYCHANGE => self.handle_display_change(handle),
@@ -1259,6 +1321,7 @@ impl WindowsPlatformInner {
             WM_GPUI_DOCK_MENU_ACTION => self.handle_dock_action_event(lparam.0 as _),
             WM_GPUI_KEYBOARD_LAYOUT_CHANGED => self.handle_keyboard_layout_change(),
             WM_GPUI_DISPLAYS_CHANGED => self.handle_displays_changed(),
+            WM_GPUI_GPU_OPENED => self.handle_gpu_opened(lparam),
             WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
             _ => unreachable!(),
         }
@@ -1440,12 +1503,27 @@ impl WindowsPlatformInner {
     fn handle_device_lost(&self, lparam: LPARAM) -> Option<isize> {
         let directx_devices = lparam.0 as *const DirectXDevices;
         let directx_devices = unsafe { &*directx_devices };
-        let mut current = self.state.directx_devices.borrow_mut();
         // The platform may have switched to headless while the device was being recovered.
-        if current.is_some() {
-            *current = Some(directx_devices.clone());
+        if let Some(gpu) = self.state.gpu.borrow_mut().as_mut() {
+            gpu.devices = directx_devices.clone();
+            gpu.pipelines = None;
         }
 
+        Some(0)
+    }
+
+    /// Hands the graphics card to the windows: each moves to it with its next frame.
+    fn handle_gpu_opened(&self, lparam: LPARAM) -> Option<isize> {
+        // SAFETY: the vsync thread's own, which waits for this message to return.
+        let opened = unsafe {
+            (lparam.0 as *mut Option<(DirectXDevices, DirectXRenderPipelines)>).as_mut()
+        }?;
+        let (devices, pipelines) = opened.take()?;
+        // The platform may have switched to headless while the card was being opened.
+        if let Some(gpu) = self.state.gpu.borrow_mut().as_mut() {
+            gpu.devices = devices;
+            gpu.pipelines = Some(pipelines);
+        }
         Some(0)
     }
 }
@@ -1498,7 +1576,7 @@ pub(crate) struct WindowCreationInfo {
     pub(crate) main_receiver: PriorityQueueReceiver<RunnableVariant>,
     pub(crate) platform_window_handle: HWND,
     pub(crate) disable_direct_composition: bool,
-    pub(crate) directx_devices: DirectXDevices,
+    pub(crate) gpu: Rc<RefCell<Option<Gpu>>>,
     /// Flag to instruct the `VSyncProvider` thread to invalidate the directx devices
     /// as resizing them has failed, causing us to have lost at least the render target.
     pub(crate) invalidate_devices: Arc<AtomicBool>,
@@ -1512,7 +1590,6 @@ struct PlatformWindowCreateContext {
     validation_number: usize,
     main_sender: Option<PriorityQueueSender<RunnableVariant>>,
     main_receiver: Option<PriorityQueueReceiver<RunnableVariant>>,
-    directx_devices: Option<DirectXDevices>,
     dispatcher: Option<Arc<WindowsDispatcher>>,
 }
 

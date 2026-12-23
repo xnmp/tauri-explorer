@@ -871,6 +871,7 @@ fn restored_inactive_tab_loads_on_first_activation_across_views(cx: &mut TestApp
                     SavedTab::single(s(&docs), None),
                 ],
                 active_tab: 0,
+                frame: None,
             }];
             ui::init(state, cx);
             cx.set_reduce_motion(true);
@@ -979,6 +980,7 @@ fn restored_split_tab_loads_both_panes_and_survives_tab_switch(cx: &mut TestAppC
                     },
                 ],
                 active_tab: 0,
+                frame: None,
             }];
             ui::init(state, cx);
             cx.set_reduce_motion(true);
@@ -2189,6 +2191,7 @@ fn a_graph_hidden_while_its_flag_is_off_is_kept_and_comes_back(cx: &mut TestAppC
                 name: None,
             }],
             active_tab: 0,
+            frame: None,
         }];
         ui::init(state, cx);
         cx.set_reduce_motion(true);
@@ -3827,6 +3830,47 @@ fn a_carried_tab_over_another_window_shows_only_the_platforms_ghost(cx: &mut Tes
     );
 }
 
+/// #2280: where the app keeps the drag (Windows), a tab dragged out of its
+/// window goes on showing its ghost, drawn by the platform over every
+/// window. Back inside, the window draws it again; it goes with the drag,
+/// released or cancelled.
+#[gpui_kit::test]
+fn a_tab_dragged_outside_its_window_keeps_its_ghost(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent as _, Modifiers, MouseMoveEvent};
+    let fx = fixture(cx);
+    run(cx, fx.handle, CommandId::NewTab);
+    let inside = tab_centre(cx, fx.handle, 1);
+    let outside = point(px(1400.), inside.y);
+    let ghost = |cx: &mut TestAppContext| {
+        let drawn = cx
+            .update_window(fx.handle, |_, w, cx| {
+                w.render_frame(cx);
+                w.try_find("tab-drag-ghost").is_some()
+            })
+            .unwrap();
+        (drawn, cx.drag_image_shown(fx.handle))
+    };
+    let move_to = |cx: &mut TestAppContext, position| {
+        let ev = MouseMoveEvent {
+            position,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        };
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.dispatch_event(ev.to_platform_input(), cx)
+        })
+        .unwrap();
+    };
+    drag_tab(cx, fx.handle, 1, outside);
+    assert_eq!(ghost(cx), (false, Some(true)), "outside: the platform's");
+    move_to(cx, inside);
+    assert_eq!(ghost(cx), (true, Some(false)), "inside: the window's");
+    move_to(cx, outside);
+    assert_eq!(ghost(cx), (false, Some(true)), "outside again");
+    keys(cx, fx.handle, "escape");
+    assert_eq!(ghost(cx), (false, None), "cancelled");
+}
+
 /// A tab still in its strip is a reorder of its own window: another window
 /// that redraws meanwhile, the pointer last seen over it, shows neither a
 /// ghost nor a landing.
@@ -4089,4 +4133,77 @@ fn the_preview_pane_toggles_in_one_window_only(cx: &mut TestAppContext) {
         "a new window starts from the file's value"
     );
     assert!(!shown(cx, child), "and the old ones keep theirs");
+}
+
+/// #2296: the app reopens where it was closed. A window restored from the
+/// session opens at its saved frame, moving and sizing it updates that frame,
+/// and the next launch opens it there again, not centred at the default size.
+#[gpui_kit::test]
+fn a_window_reopens_where_it_was_closed(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::window_session::{SavedFrame, SavedTab, SavedWindow};
+    let dir = tempfile::tempdir().unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
+    cx.executor().allow_parking();
+    let launch = |cx: &mut TestAppContext| {
+        let opened = cx.update(|cx| ui::open_session_windows(None, cx));
+        let handle = opened[0].0;
+        settle(cx, handle);
+        handle
+    };
+    let bounds = |cx: &mut TestAppContext, handle: AnyWindowHandle| {
+        cx.update_window(handle, |_, w, _| w.bounds()).unwrap()
+    };
+    let saved = |cx: &mut TestAppContext| {
+        cx.read(|cx| AppState::get(cx).store.session[0].frame.clone())
+            .expect("the session keeps the window's frame")
+    };
+    cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = BlockingPool::Executor;
+        state.home = s(&root);
+        state.watcher = Rc::new(ManualWatcher::default());
+        let display = cx.primary_display().unwrap().uuid().unwrap().to_string();
+        let mut win = SavedWindow::single(SavedTab::single(s(&root), None));
+        win.frame = Some(SavedFrame {
+            x: 100.,
+            y: 120.,
+            width: 900.,
+            height: 600.,
+            maximized: false,
+            display: Some(display),
+        });
+        state.store.session = vec![win];
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+    });
+    let at = |w: f32, h: f32| Bounds {
+        origin: point(px(100.), px(120.)),
+        size: size(px(w), px(h)),
+    };
+    let first = launch(cx);
+    assert_eq!(bounds(cx, first), at(900., 600.));
+
+    cx.simulate_window_resize(first, size(px(1000.), px(700.)));
+    settle(cx, first);
+    assert_eq!((saved(cx).width, saved(cx).height), (1000., 700.));
+
+    cx.update_window(first, |_, w, _| w.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    let second = launch(cx);
+    assert_eq!(bounds(cx, second), at(1000., 700.), "the next launch");
+    cx.update_window(second, |_, w, _| w.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+
+    // Its display was unplugged: the same size, in the middle of the main one.
+    cx.update(|cx| {
+        let session = &mut cx.global_mut::<AppState>().store.session;
+        session[0].frame.as_mut().unwrap().display = Some("gone".into());
+    });
+    let third = launch(cx);
+    let third = bounds(cx, third);
+    assert_eq!(third.size, size(px(1000.), px(700.)));
+    let screen = cx.read(|cx| cx.primary_display().unwrap().bounds());
+    assert_eq!(third.center(), screen.center());
 }

@@ -697,6 +697,12 @@ impl TestAppContext {
         self.test_window(window).external_drags()
     }
 
+    /// explorer-gpui patch: whether `window`'s drag image over every window
+    /// is shown (`None`: there is none).
+    pub fn drag_image_shown(&self, window: AnyWindowHandle) -> Option<bool> {
+        self.test_window(window).drag_image_shown()
+    }
+
     /// explorer-gpui patch: whether the test platform shows `window`'s
     /// outbound drag images (it does by default, as Wayland).
     pub fn set_shows_external_drag_image(&self, window: AnyWindowHandle, shows: bool) {

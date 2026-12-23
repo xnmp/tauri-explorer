@@ -26,8 +26,8 @@ use crate::domain::settings::Settings;
 use crate::domain::status::{listing_summary, selection_summary, StatusItem};
 use crate::domain::toast::Toasts;
 use crate::domain::window_session::{
-    prefers_pane_restore, push_closed_pane, ClosedPaneRecord, ClosedTabRecord, SavedLeaf, SavedTab,
-    SavedWindow,
+    prefers_pane_restore, push_closed_pane, ClosedPaneRecord, ClosedTabRecord, SavedFrame,
+    SavedLeaf, SavedTab, SavedWindow,
 };
 use crate::domain::{paths, wire};
 use crate::model::pane::PaneState;
@@ -284,7 +284,7 @@ pub struct WorkspaceView {
     covered: Vec<OpenOverlay>,
     /// The settings this window last applied (theme, panes, git, graph).
     applied: Settings,
-    _settings_subs: [Subscription; 5],
+    _settings_subs: [Subscription; 6],
     /// Sidebar sections the user folded (by title), for this window.
     pub(crate) sidebar_collapsed: std::collections::HashSet<&'static str>,
     /// The sidebar's resize handle: its drag, hover delay and focus.
@@ -298,6 +298,8 @@ pub struct WorkspaceView {
     /// The window's content size when its bounds observer last ran: the
     /// menus close when it changes, not on every bounds notification.
     viewport: Size<Pixels>,
+    /// Where the window is, for the next launch (#2296).
+    frame: Option<SavedFrame>,
     /// The toasts on screen (`ToastOverlay.svelte`).
     toasts: Toasts,
     /// The crash report the notice banner offers.
@@ -472,7 +474,10 @@ impl WorkspaceView {
                 this.preview
                     .update(cx, |p, cx| p.viewport_changed(viewport, cx));
                 this.terminal_viewport_changed(viewport, cx);
+                this.frame_changed(window, cx);
             }),
+            // GPUI learns of a jump to another display after its bounds.
+            cx.observe_window_display(window, Self::frame_changed),
         ];
         AppState::request_prune(cx);
         AppState::refresh_command_history(cx);
@@ -522,6 +527,11 @@ impl WorkspaceView {
             history_menu: None,
             caret: caret_picker::CaretPicker::new(cx),
             viewport: window.viewport_size(),
+            frame: crate::ui::window_frame(
+                window,
+                restore_window.as_ref().and_then(|w| w.frame.as_ref()),
+                cx,
+            ),
             notice: None,
             update_offer: None,
             update_checking: false,
@@ -840,6 +850,16 @@ impl WorkspaceView {
         SavedWindow {
             tabs,
             active_tab: self.model.active_index(),
+            frame: self.frame.clone(),
+        }
+    }
+
+    /// Keeps the session's record of where the window is (#2296).
+    fn frame_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let frame = crate::ui::window_frame(window, self.frame.as_ref(), cx);
+        if frame != self.frame {
+            self.frame = frame;
+            self.persist_session(cx);
         }
     }
 

@@ -2087,7 +2087,7 @@ impl Window {
                     || scene_animation_interval.get().is_some()
                     || high_rate_input;
                 if should_draw {
-                    measure("frame duration", || {
+                    let drawn = measure("frame duration", || {
                         handle
                             .update(&mut cx, |_, window, cx| {
                                 #[cfg(feature = "profiler")]
@@ -2110,8 +2110,10 @@ impl Window {
                                     handle.window_id()
                                 )
                             })
-                            .log_err();
-                    })
+                            .log_err()
+                    });
+                    // The app was busy: the next frame must still not replay stale tiles.
+                    deferred_force_render |= force_render && drawn.is_none();
                 } else if needs_present {
                     handle
                         .update(&mut cx, |_, window, cx| {
@@ -4215,8 +4217,10 @@ impl Window {
             self.prompt = Some(prompt);
         } else if let Some(active_drag) = cx.active_drag.take() {
             // explorer-gpui patch: an OS drag back over its source window
-            // shows the platform's drag image alone (AUD-5).
-            if !cx.platform_draws_drag(self.handle.window_id()) {
+            // shows the platform's drag image alone (AUD-5), as does a drag the
+            // app keeps outside its window (#2280).
+            let outside = active_drag.outside_image.as_ref().is_some_and(|image| image.is_shown());
+            if !outside && !cx.platform_draws_drag(self.handle.window_id()) {
                 let mut element = active_drag.view.clone().into_any_element();
                 let offset = self.mouse_position() - active_drag.cursor_offset;
                 element.prepaint_as_root(offset, AvailableSpace::min_size(), self, cx);
@@ -6407,6 +6411,7 @@ impl Window {
                             cursor_style: None,
                             external_payload_source: None,
                             on_unclaimed: None,
+                            outside_image: None,
                         });
                     }
                     PlatformInput::MouseMove(MouseMoveEvent {
@@ -6516,7 +6521,13 @@ impl Window {
         if mouse_move.pressed_button != Some(MouseButton::Left) {
             return;
         }
-        if Bounds::new(Point::default(), self.viewport_size).contains(&mouse_move.position) {
+        let inside =
+            Bounds::new(Point::default(), self.viewport_size).contains(&mouse_move.position);
+        if let Some(image) = cx.active_drag.as_ref().and_then(|drag| drag.outside_image.as_ref()) {
+            image.follow_pointer(!inside);
+            return;
+        }
+        if inside {
             return;
         }
         if !self.platform_window.can_start_external_drag() {
@@ -6539,6 +6550,15 @@ impl Window {
         if self.platform_window.start_external_drag(&payload)
             && cx.hand_active_drag_to_platform(self.handle.window_id(), image_shown, in_app)
         {
+            self.refresh();
+        } else if in_app
+            && let Some(drag) = cx.active_drag.as_mut()
+            && let Some(image) = payload
+                .image()
+                .and_then(|image| self.platform_window.create_drag_image(image))
+        {
+            image.follow_pointer(true);
+            drag.outside_image = Some(image);
             self.refresh();
         }
     }

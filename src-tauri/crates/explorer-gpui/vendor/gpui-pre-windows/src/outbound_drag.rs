@@ -299,8 +299,9 @@ fn data_object(paths: &[PathBuf]) -> Option<IDataObject> {
     )
 }
 
-/// An HBITMAP of the ghost for the shell's drag-image helper.
-fn drag_bitmap(image: &DragImage) -> Option<HBITMAP> {
+/// An HBITMAP of the ghost, for the shell's drag-image helper or a layered
+/// window.
+pub(crate) fn drag_bitmap(image: &DragImage) -> Option<HBITMAP> {
     if !image.is_valid() {
         return None;
     }

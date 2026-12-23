@@ -1975,11 +1975,6 @@ impl Render for SettingsView {
                     }),
             );
 
-        let header_title = if searching {
-            "Search results"
-        } else {
-            self.active_section.label()
-        };
         let ai_shown = shown_sections.iter().any(|(s, _)| *s == Section::Ai);
         let lm = self.language_models.read(cx);
         let save_bar = (ai_shown && lm.dirty()).then(|| {
@@ -2061,14 +2056,19 @@ impl Render for SettingsView {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .justify_between()
+                    .justify_end()
                     .when(!narrow, |d| {
                         d.pt(tk.px(14.)).pr(tk.px(14.)).pb(tk.px(8.)).pl(tk.px(24.))
                     })
                     .when(narrow, |d| {
                         d.pt(tk.px(10.)).pr(tk.px(10.)).pb(tk.px(6.)).pl(tk.px(16.))
                     })
-                    .child(dialog_title(header_title, &tk).font_weight(FontWeight::SEMIBOLD))
+                    // The sidebar names the open section; only a search needs a title.
+                    .when(searching, |d| {
+                        d.justify_between().child(
+                            dialog_title("Search results", &tk).font_weight(FontWeight::SEMIBOLD),
+                        )
+                    })
                     .child(
                         close_button(
                             "settings-close",

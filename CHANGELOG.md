@@ -2,6 +2,35 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.51.2 — 2026-12-23
+
+The app opens about twice as fast on Windows, and its windows come back where
+you left them.
+
+### Added
+
+- Each window reopens with its last position, size, maximized state and
+  display. On Wayland only the size is kept (#2296).
+- The README and install guide explain how to install with Scoop (#2332).
+
+### Changed
+
+- On Windows the first frame appears in about half the time: 125 ms instead of
+  272 ms on the machine we measured (#2313).
+
+### Fixed
+
+- On Windows, a tab dragged outside the window keeps its picture under the
+  pointer (#2280).
+- On Windows, the taskbar button follows Settings › Appearance › App Icon the
+  next time the app is opened (#2335).
+- Settings no longer repeats a section's name above it (#2335).
+- Translucency Opacity eases into solid instead of jumping at 100% (#2321).
+- While a preview loads, the spinner shows on its own instead of over the
+  previous image (#2308).
+- A folder's preview updates when a file changes inside the single subfolders
+  it skipped past (#2311).
+
 ## v0.51.1 — 2026-12-23
 
 A memory bug on Windows is fixed, plugins can show their own file views, and

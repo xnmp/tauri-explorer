@@ -1,6 +1,6 @@
 //! The Settings dialog (`SettingsDialog.svelte`): a filter field, sections
-//! of rows whose controls write straight to the shared settings, and a link
-//! to the Keyboard Shortcuts editor. Rows and search are
+//! of rows whose controls write straight to the shared settings, the
+//! plugins, and the Keyboard Shortcuts editor. Rows and search are
 //! `domain/settings.rs`; the window applies each change
 //! (`WorkspaceView::settings_changed`).
 
@@ -22,20 +22,26 @@ use crate::domain::settings::{
 use crate::ui::actions::Run;
 use crate::ui::app_state::AppState;
 use crate::ui::field::{Field, TextField};
+use crate::ui::keybindings::KeybindingsView;
+use crate::ui::plugins_dialog::PluginsView;
 use crate::ui::slider::{Range, SliderEvent, SliderState};
 use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
+
+/// The dialog's height where the window has room, in design px.
+pub(crate) const HEIGHT: f32 = 710.;
+
+/// Less room than this and Settings scrolls the shortcuts, search and all.
+const SHORTCUTS_MIN: f32 = 280.;
 
 /// What a dialog asks of the window.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DialogEvent {
     Close,
-    /// Open the Keyboard Shortcuts editor in its place.
+    /// Open Settings at its Keyboard Shortcuts in its place.
     OpenKeybindings,
     /// Open Settings in its place (a feature that needs a language model).
     OpenSettings,
-    /// Open the Plugins dialog in its place.
-    OpenPlugins,
     /// Close, and go to the layouts folder (made if missing).
     OpenLayoutsFolder,
     /// Run a declarative SDK v4 action emitted from a plugin settings row.
@@ -267,6 +273,8 @@ pub struct SettingsView {
     _sub: Subscription,
     /// Settings → AI → Language models.
     language_models: Entity<crate::ui::ai::language_models::LanguageModelsView>,
+    plugins: Entity<PluginsView>,
+    shortcuts: Entity<KeybindingsView>,
     /// The dropdown whose list is open (`.settings-select`).
     open_select: Option<SettingKey>,
     /// One slider per range row (`.range-input`).
@@ -305,6 +313,36 @@ impl Focusable for SettingsView {
 }
 
 impl SettingsView {
+    /// Every plugin, under the Plugins entry of the sidebar.
+    fn render_plugin_links(
+        &self,
+        page: Option<&str>,
+        narrow: bool,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let muted = tk.c(|t| t.text_tertiary);
+        let entries = self.plugins.read(cx).entries(cx);
+        div()
+            .id("plugins-nav")
+            .test_support()
+            .flex_none()
+            .flex()
+            .gap(tk.px(2.))
+            .when(!narrow, |d| d.flex_col().pl(tk.px(26.)))
+            .when(narrow, |d| d.w_full().flex_wrap())
+            .children(entries.into_iter().map(|(id, name, on)| {
+                let link = SharedString::from(format!("plugins-nav-{id}"));
+                sidebar_link(link, name, None, page == Some(id.as_str()), narrow, tk)
+                    .test_support()
+                    .when(!on, |d| d.text_color(muted))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.select_plugin(id.clone(), window, cx)
+                    }))
+            }))
+            .into_any_element()
+    }
+
     /// The field the user types the query in (tests read its placeholder).
     pub fn prompt_input(&self) -> &Entity<InputState> {
         &self.search
@@ -316,8 +354,7 @@ impl SettingsView {
         search.update(cx, |st, cx| st.focus(window, cx));
         let sub = cx.subscribe_in(&search, window, |this, input, ev: &InputEvent, _, cx| {
             if let InputEvent::Change = ev {
-                this.query = input.read(cx).value().to_string();
-                cx.notify();
+                this.query_changed(input.read(cx).value().to_string(), cx);
             }
         });
         let client = crate::ui::mutations::session(window, cx).client;
@@ -325,7 +362,14 @@ impl SettingsView {
         let language_models = cx
             .new(|cx| crate::ui::ai::language_models::LanguageModelsView::new(caller, window, cx));
         let current = AppState::get(cx).settings.clone();
-        let mut controls = Vec::new();
+        let plugins = cx.new(|cx| PluginsView::new(window, cx));
+        let shortcuts = cx.new(|cx| KeybindingsView::new(window, cx));
+        let mut controls = vec![
+            // A plugin's button: the window runs its action.
+            cx.subscribe(&plugins, |_, _, ev: &DialogEvent, cx| cx.emit(ev.clone())),
+            // Its packages are in the sidebar.
+            cx.observe(&plugins, |_, _, cx| cx.notify()),
+        ];
         let mut sliders = Vec::new();
         let mut texts = Vec::new();
         for row in ROWS {
@@ -432,6 +476,8 @@ impl SettingsView {
             active_section: Section::Ai,
             _sub: sub,
             language_models,
+            plugins,
+            shortcuts,
             open_select: None,
             sliders,
             texts,
@@ -654,12 +700,19 @@ impl SettingsView {
     pub fn set_query(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.search
             .update(cx, |st, cx| st.set_value(query.to_string(), window, cx));
-        self.query = query.to_string();
+        self.query_changed(query.to_string(), cx);
+    }
+
+    fn query_changed(&mut self, query: String, cx: &mut Context<Self>) {
+        self.plugins
+            .update(cx, |plugins, cx| plugins.set_query(query.clone(), cx));
+        self.query = query;
         cx.notify();
     }
 
     /// Switches to `section`, clearing any search query and scrolling back to
-    /// the top (`showSection`, #2271).
+    /// the top (`showSection`, #2271). Plugins opens at all of them, and the
+    /// keyboard goes to the section's search: what held it may be gone.
     pub fn select_section(
         &mut self,
         section: Section,
@@ -667,13 +720,43 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         if !self.query.is_empty() {
-            self.search
-                .update(cx, |st, cx| st.set_value(String::new(), window, cx));
-            self.query.clear();
+            self.set_query("", window, cx);
         }
         self.active_section = section;
+        self.plugins.update(cx, |v, cx| v.select_page(None, cx));
+        self.shortcuts.update(cx, |v, cx| v.cancel(cx));
+        self.section_search(cx)
+            .update(cx, |st, cx| st.focus(window, cx));
         self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
+    }
+
+    /// Shows one plugin's page.
+    pub fn select_plugin(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_section(Section::Plugins, window, cx);
+        self.plugins
+            .update(cx, |plugins, cx| plugins.select_page(Some(id), cx));
+    }
+
+    pub fn plugins(&self) -> &Entity<PluginsView> {
+        &self.plugins
+    }
+
+    pub fn shortcuts(&self) -> &Entity<KeybindingsView> {
+        &self.shortcuts
+    }
+
+    fn shows_shortcuts(&self) -> bool {
+        self.active_section == Section::Shortcuts && self.query.trim().is_empty()
+    }
+
+    /// The field that searches what is on show: the shortcuts have their own.
+    fn section_search(&self, cx: &App) -> Entity<InputState> {
+        if self.shows_shortcuts() {
+            self.shortcuts.read(cx).prompt_input().clone()
+        } else {
+            self.search.clone()
+        }
     }
 
     pub fn active_section(&self) -> Section {
@@ -694,8 +777,9 @@ impl SettingsView {
     /// Focuses the filter with its text selected, as the WebView's Ctrl+F
     /// does inside the dialog (`1e4fe6791`).
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let len = self.search.read(cx).value().len();
-        self.search.update(cx, |st, cx| {
+        let search = self.section_search(cx);
+        let len = search.read(cx).value().len();
+        search.update(cx, |st, cx| {
             st.focus(window, cx);
             st.set_selected_range(0..len, cx);
         });
@@ -1053,6 +1137,10 @@ impl SettingsView {
             cx.stop_propagation();
             return;
         }
+        if self.shows_shortcuts() && self.shortcuts.update(cx, |v, cx| v.take_key(e, window, cx)) {
+            cx.stop_propagation();
+            return;
+        }
         if e.keystroke.key != "escape" {
             return;
         }
@@ -1309,15 +1397,8 @@ impl SettingsView {
         });
         let body: Vec<AnyElement> = match section {
             Section::Ai => vec![self.language_models.clone().into_any_element()],
-            Section::Shortcuts => {
-                let id = "settings-open-keybindings";
-                vec![link_button(id, "Open Keyboard Shortcuts", tk)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenKeybindings)))
-                    .into_any_element()]
-            }
-            Section::Plugins => vec![link_button("settings-open-plugins", "Open Plugins", tk)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenPlugins)))
-                .into_any_element()],
+            Section::Shortcuts => vec![self.shortcuts.clone().into_any_element()],
+            Section::Plugins => vec![self.plugins.clone().into_any_element()],
             _ => {
                 // Partition rows into consecutive `SettingsGroup` cards (#2271).
                 let mut groups: Vec<(Option<&'static str>, Vec<&'static SettingRow>)> = Vec::new();
@@ -1377,7 +1458,8 @@ impl SettingsView {
             )))
             .test_support()
             .w_full()
-            .when(section == Section::Ai, |d| d.flex_1())
+            .when(section.fills(), |d| d.flex_1())
+            .when(section == Section::Shortcuts, |d| d.min_h_0())
             .flex()
             .flex_col()
             .items_start()
@@ -1826,27 +1908,38 @@ impl Render for SettingsView {
             has_wallpaper: !state.settings.background_image.is_empty(),
             plugin_terms: crate::ui::plugins::settings_terms(),
         };
-        let matched = visible_sections_for(&self.query, row_ctx);
+        let mut matched = visible_sections_for(&self.query, row_ctx);
         let searching = !self.query.trim().is_empty();
-        let main_matched: Vec<(Section, Vec<&'static SettingRow>)> = matched
-            .iter()
-            .filter(|(s, _)| Section::SIDEBAR.contains(s))
-            .cloned()
-            .collect();
-        let plugins_match = matched.iter().any(|(s, _)| *s == Section::Plugins);
-        let shortcuts_match = matched.iter().any(|(s, _)| *s == Section::Shortcuts);
+        // An installed plugin's words are not among the sections' own.
+        let in_plugins = searching && self.plugins.read(cx).has_results(cx);
+        if in_plugins && !matched.iter().any(|(s, _)| *s == Section::Plugins) {
+            let last = matched.iter().position(|(s, _)| *s == Section::Shortcuts);
+            matched.insert(
+                last.unwrap_or(matched.len()),
+                (Section::Plugins, Vec::new()),
+            );
+        }
         let error = state.settings_error.clone();
 
         // `.settings-dialog`: 900x710px capped at 90vw x 85vh; narrow below 640px (#2271).
         let vp = window.viewport_size();
         let card_w = (f32::from(vp.width) * 0.90 / tk.scale).min(900.0);
-        let card_h = (f32::from(vp.height) * 0.85 / tk.scale).min(710.0);
+        let card_h = (f32::from(vp.height) * 0.85 / tk.scale).min(HEIGHT);
         let narrow = card_w <= 640.0;
 
         let shown_sections: Vec<(Section, Vec<&'static SettingRow>)> = if searching {
-            main_matched.clone()
+            // The shortcuts have a search of their own; the sidebar leads there.
+            matched
+                .iter()
+                .filter(|(s, _)| match s {
+                    Section::Shortcuts => false,
+                    Section::Plugins => in_plugins,
+                    _ => true,
+                })
+                .cloned()
+                .collect()
         } else {
-            main_matched
+            matched
                 .iter()
                 .filter(|(s, _)| *s == self.active_section)
                 .cloned()
@@ -1856,16 +1949,22 @@ impl Render for SettingsView {
         let empty = searching && n == 0;
         let reset_all = !searching && self.active_section == Section::Appearance;
         let pad_x = if narrow { 16.0 } else { 24.0 };
-        let gutter = crate::ui::scrollbar::shows(&self.scroll, true);
+        // The shortcut list scrolls itself.
+        let shortcuts = self.shows_shortcuts();
+        // Reserved for the plugins before their packages are listed.
+        let gutter = !shortcuts
+            && (shown_sections.iter().any(|(s, _)| *s == Section::Plugins)
+                || crate::ui::scrollbar::shows(&self.scroll, true));
         let sections_body: Vec<Div> = shown_sections
             .iter()
             .enumerate()
             .map(|(i, (section, rows))| {
                 div()
                     .w_full()
-                    .when(*section == Section::Ai && !searching, |d| {
+                    .when(section.fills() && !searching, |d| {
                         d.flex_1().flex().flex_col()
                     })
+                    .when(shortcuts, |d| d.min_h(tk.px(SHORTCUTS_MIN)))
                     .when(*section != Section::Ai || searching, |d| d.pb(tk.px(24.)))
                     .when(i + 1 < n, |d| d.mb(tk.px(8.)))
                     .child(self.render_section(*section, rows, searching, &tk, window, cx))
@@ -1897,7 +1996,7 @@ impl Render for SettingsView {
                 ))
             })
             .when(empty, |d| {
-                let msg = if plugins_match || shortcuts_match {
+                let msg = if !matched.is_empty() {
                     "No settings match here. The sidebar lists where else to look."
                 } else {
                     "No settings match"
@@ -1912,19 +2011,26 @@ impl Render for SettingsView {
                 )
             });
 
-        let nav_link = |id: SharedString, section: Section, active: bool, opens_dialog: bool| {
+        let page = self.plugins.read(cx).shown_page().map(str::to_string);
+        let mut links: Vec<AnyElement> = Vec::new();
+        for (section, _) in &matched {
+            let section = *section;
+            let open = !searching && self.active_section == section;
+            let on_plugin = section == Section::Plugins && page.is_some();
+            let id = SharedString::from(format!("settings-nav-{}", section.id()));
             let icon = (!narrow).then(|| section_sidebar_icon(section, &tk));
-            sidebar_link(id, section.label(), icon, active, narrow, &tk)
-                .test_support()
-                .when(opens_dialog, |d| {
-                    d.child(
-                        div()
-                            .ml(tk.px(if narrow { -5. } else { -8. }))
-                            .text_color(tk.c(|t| t.text_tertiary))
-                            .child("\u{2026}"),
-                    )
-                })
-        };
+            links.push(
+                sidebar_link(id, section.label(), icon, open && !on_plugin, narrow, &tk)
+                    .test_support()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.select_section(section, window, cx)
+                    }))
+                    .into_any_element(),
+            );
+            if open && section == Section::Plugins {
+                links.push(self.render_plugin_links(page.as_deref(), narrow, &tk, cx));
+            }
+        }
 
         let sidebar = dialog_sidebar("settings-sidebar", narrow, &tk)
             .test_support()
@@ -1934,45 +2040,11 @@ impl Render for SettingsView {
                     .id("settings-nav")
                     .test_support()
                     .flex()
-                    .when(!narrow, |d| d.flex_col().gap(tk.px(2.)))
-                    .when(narrow, |d| d.flex_row().flex_wrap().gap(tk.px(2.)))
-                    .children(main_matched.iter().map(|(section, _)| {
-                        let section = *section;
-                        let active = !searching && self.active_section == section;
-                        nav_link(
-                            SharedString::from(format!("settings-nav-{}", section.id())),
-                            section,
-                            active,
-                            false,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| this.select_section(section, window, cx),
-                        ))
-                    }))
-                    .when(plugins_match, |d| {
-                        d.child(
-                            nav_link(
-                                "settings-open-plugins".into(),
-                                Section::Plugins,
-                                false,
-                                true,
-                            )
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenPlugins))),
-                        )
-                    })
-                    .when(shortcuts_match, |d| {
-                        d.child(
-                            nav_link(
-                                "settings-open-keybindings".into(),
-                                Section::Shortcuts,
-                                false,
-                                true,
-                            )
-                            .on_click(
-                                cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenKeybindings)),
-                            ),
-                        )
-                    }),
+                    .gap(tk.px(2.))
+                    .overflow_y_scroll()
+                    .when(!narrow, |d| d.flex_1().min_h_0().flex_col())
+                    .when(narrow, |d| d.flex_wrap().max_h(tk.px(62.)))
+                    .children(links),
             );
 
         let ai_shown = shown_sections.iter().any(|(s, _)| *s == Section::Ai);

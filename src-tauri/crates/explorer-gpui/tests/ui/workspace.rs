@@ -7551,22 +7551,19 @@ fn each_bare_inputs_placeholder_takes_its_theme_colour(cx: &mut TestAppContext) 
         check("content filter", colour(cx, filter), tertiary);
         keys(cx, &fx, "escape");
 
-        for id in [
-            CommandId::OpenSettings,
-            CommandId::OpenKeybindings,
-            CommandId::OpenPlugins,
-        ] {
+        for id in [CommandId::OpenSettings, CommandId::OpenKeybindings] {
             run(cx, &fx, id);
             let input = fx.ws.read_with(cx, |ws, cx| match ws.overlay() {
+                Some(Overlay::Settings(v)) if id == CommandId::OpenKeybindings => {
+                    v.read(cx).shortcuts().read(cx).prompt_input().clone()
+                }
                 Some(Overlay::Settings(v)) => v.read(cx).prompt_input().clone(),
-                Some(Overlay::Keybindings(v)) => v.read(cx).prompt_input().clone(),
-                Some(Overlay::Plugins(v)) => v.read(cx).prompt_input().clone(),
                 _ => panic!("{id:?} opened no dialog"),
             });
             check(&format!("{id:?}"), colour(cx, input), tertiary);
             keys(cx, &fx, "escape");
         }
-        assert_eq!(seen.len(), 9, "{theme}: {seen:?}");
+        assert_eq!(seen.len(), 8, "{theme}: {seen:?}");
     }
 }
 

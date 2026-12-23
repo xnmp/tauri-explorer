@@ -243,10 +243,14 @@ fn names(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
 }
 
 fn overlay(cx: &mut TestAppContext, fx: &Fixture) -> Option<&'static str> {
-    fx.ws.read_with(cx, |ws, _| {
+    use explorer_gpui::domain::settings::Section;
+    fx.ws.read_with(cx, |ws, cx| {
         ws.overlay().map(|o| match o {
-            Overlay::Settings(_) => "settings",
-            Overlay::Keybindings(_) => "keybindings",
+            Overlay::Settings(v) => match v.read(cx).active_section() {
+                Section::Shortcuts => "keybindings",
+                Section::Plugins => "plugins",
+                _ => "settings",
+            },
             Overlay::Cheatsheet(_) => "cheatsheet",
             Overlay::ContentSearch(_) => "content-search",
             Overlay::Recovery(_) => "recovery",
@@ -254,7 +258,6 @@ fn overlay(cx: &mut TestAppContext, fx: &Fixture) -> Option<&'static str> {
             Overlay::About(_) => "about",
             Overlay::Report(_) => "report",
             Overlay::AiSuggest(_) => "ai-suggest",
-            Overlay::Plugins(_) => "plugins",
             Overlay::Jobs(_) => "jobs",
             Overlay::ImageEditor(_) => "image-editor",
             Overlay::AiColumn(_) => "ai-column",
@@ -1601,7 +1604,7 @@ fn record(cx: &mut TestAppContext, fx: &Fixture, command: &str, chord: bool) {
 
 fn editor_query(cx: &mut TestAppContext, fx: &Fixture) -> String {
     fx.ws.read_with(cx, |ws, cx| match ws.overlay() {
-        Some(Overlay::Keybindings(v)) => v.read(cx).query().to_string(),
+        Some(Overlay::Settings(v)) => v.read(cx).shortcuts().read(cx).query().to_string(),
         _ => panic!("the keybinding editor is not open"),
     })
 }
@@ -1920,8 +1923,9 @@ fn settings_links_to_the_editor_and_editor_rows_align(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
     type_text(cx, &fx, "keyboard");
-    click(cx, &fx, "settings-open-keybindings");
+    click(cx, &fx, "settings-nav-shortcuts");
     assert_eq!(overlay(cx, &fx), Some("keybindings"));
+    assert!(exists(cx, &fx, "settings-sidebar"), "in the same menu");
     let rows: Vec<(String, String)> = [
         "navigation.focusAddressBar",
         "navigation.goBack",
@@ -1932,6 +1936,39 @@ fn settings_links_to_the_editor_and_editor_rows_align(cx: &mut TestAppContext) {
     .map(|k| (format!("kb-row-{k}"), format!("kb-controls-{k}")))
     .collect();
     assert_rows_span_and_align(cx, &fx, "kb-list", &rows, true);
+}
+
+/// #2323: Keyboard Shortcuts is a section of Settings like any other. The
+/// keyboard follows the section: its search takes typing, the filter does
+/// again on another section, and leaving ends a recording.
+#[gpui_kit::test]
+fn the_keyboard_follows_the_section_into_the_shortcuts_and_out(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let filter = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, cx| match ws.overlay() {
+            Some(Overlay::Settings(v)) => v.read(cx).query().to_string(),
+            _ => panic!("Settings is not open"),
+        })
+    };
+    run(cx, &fx, CommandId::OpenSettings);
+    click(cx, &fx, "settings-nav-shortcuts");
+    type_text(cx, &fx, "copy");
+    assert_eq!(editor_query(cx, &fx), "copy");
+    assert_eq!(filter(cx), "");
+
+    record(cx, &fx, "edit.copy", false);
+    assert!(exists(cx, &fx, "kb-status-edit.copy"), "recording");
+    click(cx, &fx, "settings-nav-appearance");
+    assert!(!exists(cx, &fx, "keybindings"));
+    type_text(cx, &fx, "zoom");
+    assert_eq!(filter(cx), "zoom", "typing filters, and is not recorded");
+    assert_eq!(kb_file(&fx), serde_json::json!({}));
+
+    // One Escape clears the filter, the next closes Settings.
+    keys(cx, &fx, "escape");
+    assert_eq!(overlay(cx, &fx), Some("settings"));
+    keys(cx, &fx, "escape");
+    assert_eq!(overlay(cx, &fx), None);
 }
 
 // ── Cheatsheet ────────────────────────────────────────────────────────────
@@ -2625,13 +2662,27 @@ fn the_editor_and_settings_fit_a_small_zoomed_window(cx: &mut TestAppContext) {
     };
 
     run(cx, &fx, CommandId::OpenKeybindings);
-    let card = bounds(cx, &fx, "keybindings").unwrap();
+    let card = bounds(cx, &fx, "settings").unwrap();
     assert!(inside(card), "{card:?}");
-    assert!(inside(bounds(cx, &fx, "kb-reset-all").unwrap()));
-    assert!(inside(bounds(cx, &fx, "keybindings-close").unwrap()));
-    assert!(inside(bounds(cx, &fx, "kb-export").unwrap()));
+    assert!(inside(bounds(cx, &fx, "settings-close").unwrap()));
     type_text(cx, &fx, "Go Up");
     assert_eq!(editor_query(cx, &fx), "Go Up", "the search has the keys");
+    // Too short for the editor: Settings scrolls to its buttons and rows.
+    for id in ["kb-reset-all", "kb-export", "kb-shortcut-navigation.goUp"] {
+        let body = bounds(cx, &fx, "settings-body").unwrap();
+        let by = body.top() - bounds(cx, &fx, id).unwrap().top();
+        cx.update_window(fx.handle, |_, w, cx| {
+            let by = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), by));
+            w.scroll("settings-body", by, cx)
+        })
+        .unwrap();
+        settle(cx, &fx);
+        let b = bounds(cx, &fx, id).unwrap();
+        assert!(
+            b.top() >= body.top() - px(1.) && b.bottom() <= body.bottom() + px(1.),
+            "{id} can be reached: {b:?} in {body:?}"
+        );
+    }
     keys(cx, &fx, "escape");
     keys(cx, &fx, "escape");
     assert_eq!(overlay(cx, &fx), None);
@@ -2651,7 +2702,7 @@ fn the_editor_and_settings_fit_a_small_zoomed_window(cx: &mut TestAppContext) {
     })
     .unwrap();
     settle(cx, &fx);
-    click(cx, &fx, "settings-open-keybindings");
+    click(cx, &fx, "settings-nav-shortcuts");
     assert_eq!(overlay(cx, &fx), Some("keybindings"));
     keys(cx, &fx, "escape");
     assert_eq!(overlay(cx, &fx), None);
@@ -3362,68 +3413,38 @@ fn the_settings_filter_sits_in_the_sidebar_and_close_in_the_corner(cx: &mut Test
     );
 }
 
-/// TEXT-O4: `PluginsDialog.svelte:48`, `UserReportDialog.svelte:522` and
-/// `KeybindingsDialog.svelte:46` set only their `<h2>`'s size, so the UA's
-/// `h2 { font-weight: bold }` holds. Run 2026-12-12-212333 at 140%:
-/// "Keyboard Shortcuts" 240px in the WebView, 236 in the shell's semibold,
-/// "Report Issue" 154 against 149. All four are 18px.
+/// TEXT-O4: `UserReportDialog.svelte:522` sets only its `<h2>`'s size (18px),
+/// so the UA's `h2 { font-weight: bold }` holds. Run 2026-12-12-212333 at
+/// 140%: "Report Issue" 154px in the WebView, 149 in the shell's semibold.
 #[gpui_kit::test]
 fn dialog_titles_take_their_headings_weight(cx: &mut TestAppContext) {
-    use gpui_kit::FontWeight;
     let fx = fixture(cx);
     zoom(cx, &fx, 140.);
-    for (command, scope, title, weight) in [
-        (
-            CommandId::OpenPlugins,
-            "plugins-header",
-            "Plugins",
-            FontWeight::SEMIBOLD,
-        ),
-        (
-            CommandId::ReportIssue,
-            "report-header",
-            "Report Issue",
-            FontWeight::BOLD,
-        ),
-        (
-            CommandId::OpenKeybindings,
-            "keybindings",
-            "Keyboard Shortcuts",
-            FontWeight::BOLD,
-        ),
-    ] {
-        run(cx, &fx, command);
-        let want = ElementId::from(SharedString::from(scope));
-        let (size, got) = cx
-            .update_window(fx.handle, |_, w, _| {
-                gpui_kit::base::test_support::texts(w)
-                    .into_iter()
-                    .find(|t| t.path().contains(&want) && t.text() == title)
-                    .map(|t| (t.font_size(), t.font_weight()))
-            })
-            .unwrap()
-            .unwrap_or_else(|| panic!("{title:?} painted in {scope}"));
-        assert_eq!(got, weight, "{title}");
-        assert!(
-            (f32::from(size) - 18. * 1.4).abs() <= 0.01,
-            "{title}: {size:?}"
-        );
-        keys(cx, &fx, "escape");
-        keys(cx, &fx, "escape");
-    }
+    run(cx, &fx, CommandId::ReportIssue);
+    let header = ElementId::from("report-header");
+    let (size, weight) = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.path().contains(&header) && t.text() == "Report Issue")
+                .map(|t| (t.font_size(), t.font_weight()))
+        })
+        .unwrap()
+        .expect("the title is painted in the header");
+    assert_eq!(weight, gpui_kit::FontWeight::BOLD);
+    assert!((f32::from(size) - 18. * 1.4).abs() <= 0.01, "{size:?}");
 }
 
-/// `PX2-N15`: the Keyboard Shortcuts dialog lists the commands that have
+/// `PX2-N15`: Keyboard Shortcuts lists the commands that have
 /// a default chord (`getAllCommands().filter(cmd => cmd.shortcut)`), keys
 /// as the WebView shows them ("←", not "Left"); its search field is 8px
 /// 12px padding round a 13px `normal` line (33.7px, the shell's was
 /// 27.7); each row is 6px padding round the Chord `.header-btn` (8+8
 /// padding, a 12px `normal` line: 32.5px), 4px apart (48.5px pitch, the
-/// WebView's ~67px at 140%); the list stops at 400px and the card is as
-/// tall as its content (the WebView's y95-904 at 140%), capped 16px inside
-/// the window (`calc((100vh - 32px) / zoom)`), never 85%.
+/// WebView's ~67px at 140%). In Settings the list fills the height left
+/// (#2323).
 #[gpui_kit::test]
-fn the_shortcut_editor_sizes_to_its_400px_list_with_webview_rows(cx: &mut TestAppContext) {
+fn the_shortcut_editor_fills_settings_with_webview_rows(cx: &mut TestAppContext) {
     use common::layout::{self, Axis, Rect, Role};
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenKeybindings);
@@ -3458,7 +3479,7 @@ fn the_shortcut_editor_sizes_to_its_400px_list_with_webview_rows(cx: &mut TestAp
         for (w, h) in [(1600f32, 1000f32), (1600., 900.), (1000., 560.)] {
             resize(cx, &fx, w, h);
             let context = format!("{w}x{h} at {z}%");
-            let card = Rect::of(bounds(cx, &fx, "keybindings").unwrap());
+            let main = Rect::of(bounds(cx, &fx, "settings-main").unwrap());
             let search = Rect::of(bounds(cx, &fx, "kb-search").unwrap());
             let list = Rect::of(bounds(cx, &fx, "kb-list").unwrap());
             let line = |size: f32| size * 1.2109375;
@@ -3467,27 +3488,11 @@ fn the_shortcut_editor_sizes_to_its_400px_list_with_webview_rows(cx: &mut TestAp
                 "{context}: the search field is {} tall",
                 search.height()
             );
+            // The list takes the height left in Settings and scrolls itself.
             assert!(
-                list.height() <= 400. * scale + 1.,
-                "{context}: the list stops at 400px: {list:?}"
+                (main.y1 - (list.y1 + 24. * scale)).abs() <= 2.,
+                "{context}: the list ends 24px above the card's edge: {list:?} in {main:?}"
             );
-            assert!(
-                card.height() <= h - 32. + 1. && card.y0 >= 16. - 1.,
-                "{context}: the card stays 16px inside the window: {card:?}"
-            );
-            if h >= 900. {
-                // Room for all of it (a 900px window at 140% holds the
-                // content, 85% of it would not): the whole 400px list, and
-                // the card ends 20px under it.
-                assert!(
-                    (list.height() - 400. * scale).abs() <= 1.,
-                    "{context}: the list shows its full 400px: {list:?}"
-                );
-                assert!(
-                    (card.y1 - (list.y1 + 20. * scale)).abs() <= 2.,
-                    "{context}: the card is as tall as its content: {card:?} {list:?}"
-                );
-            }
             // The first group's first two rows (in view: the list opens at
             // its top).
             let groups = explorer_gpui::domain::keybindings::editor_groups(&Default::default(), "");
@@ -3613,7 +3618,7 @@ fn the_first_frame_after_the_window_grows_fills_the_shortcut_list(cx: &mut TestA
     );
 }
 
-/// `PX2-N15` windowing: the shortcut list builds only the rows its 400px
+/// `PX2-N15` windowing: the shortcut list builds only the rows its
 /// view shows and the overscan, opened and wheeled to the end, and the
 /// rows it builds cover the view.
 #[gpui_kit::test]
@@ -3647,8 +3652,8 @@ fn the_shortcut_list_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
                     (view, built)
                 })
                 .unwrap();
-            // 400px over 49px rows: at most 9 meet it, plus 3 a side.
-            let bound = 400 / 45 + 2 + 2 * 3;
+            // At most the card's 710px over 49px rows, plus 3 a side.
+            let bound = 710 / 45 + 2 + 2 * 3;
             assert!(
                 !built.is_empty() && built.len() <= bound,
                 "{z}%, {what}: {} rows built of {n}",

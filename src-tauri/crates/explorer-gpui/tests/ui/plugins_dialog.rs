@@ -1,4 +1,4 @@
-//! The Plugins dialog (`e2e/plugins-installed-packages.spec.ts`,
+//! Settings' Plugins (`e2e/plugins-installed-packages.spec.ts`,
 //! `plugins-settings-menu.spec.ts`, `plugin-system.spec.ts`): built-in
 //! plugins switch on and off, AI Rename's settings persist, and installed
 //! packages list, install, enable, disable and remove through the
@@ -9,6 +9,7 @@ use crate::common;
 
 use common::ai::{fixture, Fixture, Scripted};
 use common::layout::{self, Axis, Role};
+use explorer_gpui::domain::settings::Section;
 use explorer_gpui::model::plugins::{Memory, Package};
 use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::plugins_dialog::{PluginsView, EMPTY, WEB_ONLY};
@@ -45,8 +46,10 @@ fn catalogue() -> Memory {
 }
 
 fn dialog(cx: &mut TestAppContext, fx: &Fixture) -> Option<Entity<PluginsView>> {
-    fx.ws.read_with(cx, |ws, _| match ws.overlay() {
-        Some(Overlay::Plugins(v)) => Some(v.clone()),
+    fx.ws.read_with(cx, |ws, cx| match ws.overlay() {
+        Some(Overlay::Settings(v)) if v.read(cx).active_section() == Section::Plugins => {
+            Some(v.read(cx).plugins().clone())
+        }
         _ => None,
     })
 }
@@ -56,7 +59,7 @@ fn click(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<gpui_kit::ElementI
     // Scroll the control into view: a package row or a plugin section's
     // row below the fold, or a built-in above it.
     let past = fx.with_window(cx, |w, _| {
-        let body = w.find_all("plugins-body").first().map(|b| b.bounds())?;
+        let body = w.find_all("settings-body").first().map(|b| b.bounds())?;
         let b = w.find(id.clone()).bounds();
         if b.bottom() > body.bottom() {
             Some(-(b.bottom() - body.bottom() + gpui_kit::px(16.)))
@@ -69,7 +72,7 @@ fn click(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<gpui_kit::ElementI
     if let Some(by) = past {
         fx.with_window(cx, |w, cx| {
             w.scroll(
-                "plugins-body",
+                "settings-body",
                 gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), by)),
                 cx,
             )
@@ -86,8 +89,11 @@ fn open(cx: &mut TestAppContext, fx: &Fixture) {
     assert!(dialog(cx, fx).is_some(), "the palette's Plugins opens it");
 }
 
-/// Shows one plugin's page from the sidebar (`all`: every plugin).
+/// Shows one plugin's page from the sidebar, ending any search.
 fn page(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
+    if !shows(cx, fx, "plugins-nav") {
+        click(cx, fx, "settings-nav-plugins");
+    }
     let link = format!("plugins-nav-{id}");
     fx.with_window(cx, |w, cx| w.click(link, cx));
     fx.settle(cx);
@@ -106,24 +112,17 @@ fn the_sidebar_shows_one_plugin_at_a_time(cx: &mut TestAppContext) {
     let fx = with_packages(cx, packages.clone());
     open(cx, &fx);
     let listed = fx.texts_in(cx, "plugins-nav");
-    for want in [
-        "All plugins",
-        "Trace Explorer",
-        "Markdown Tools",
-        "AI Rename",
-    ] {
+    for want in ["Trace Explorer", "Markdown Tools", "AI Rename"] {
         assert!(listed.contains(&want.to_string()), "{want} in {listed:?}");
     }
     assert!(
         !shows(cx, &fx, "plugin-key-ai-rename"),
         "settings wait on their plugin's page"
     );
-    let size =
-        |cx: &mut TestAppContext| fx.with_window(cx, |w, _| w.find("plugins-dialog").bounds());
+    let size = |cx: &mut TestAppContext| fx.with_window(cx, |w, _| w.find("settings").bounds());
     let before = size(cx);
 
     page(cx, &fx, "ai-rename");
-    assert_eq!(fx.texts_in(cx, "plugins-header"), ["AI Rename"]);
     assert!(shows(cx, &fx, "plugin-toggle-ai-rename"));
     assert!(shows(cx, &fx, "plugin-key-ai-rename"));
     assert!(!shows(cx, &fx, "plugin-toggle-ai-organize"));
@@ -132,7 +131,7 @@ fn the_sidebar_shows_one_plugin_at_a_time(cx: &mut TestAppContext) {
     assert_eq!(size(cx), before, "the dialog keeps its size");
 
     // A search looks through every plugin; picking one ends it.
-    click(cx, &fx, "plugins-search");
+    click(cx, &fx, "settings-filter");
     cx.simulate_input(fx.handle, "destination suggestions");
     fx.settle(cx);
     assert!(shows(cx, &fx, "plugin-key-ai-organize"));
@@ -149,36 +148,40 @@ fn the_sidebar_shows_one_plugin_at_a_time(cx: &mut TestAppContext) {
         ["enable md.tools true", "uninstall md.tools"]
     );
     assert!(shows(cx, &fx, "install-plugin"), "back to all plugins");
+
+    // The Plugins entry goes back to all of them; another section closes them.
+    page(cx, &fx, "ai-rename");
+    click(cx, &fx, "settings-nav-plugins");
+    assert!(shows(cx, &fx, "install-plugin"));
+    click(cx, &fx, "settings-nav-appearance");
+    assert!(!shows(cx, &fx, "plugins-nav"));
+    assert!(!shows(cx, &fx, "plugins-body"));
 }
 
-/// The cards clip to rectangles, so each sidebar's fill has to follow the
+/// The card clips to a rectangle, so the sidebar's fill has to follow the
 /// card's rounded corners: nothing of it shows in them.
 #[gpui_kit::test]
-fn the_sidebars_keep_the_dialogs_left_corners_round(cx: &mut TestAppContext) {
+fn the_sidebar_keeps_the_dialogs_left_corners_round(cx: &mut TestAppContext) {
     let fx = with_packages(cx, catalogue());
     let fill = cx.read(|cx| {
         let t = explorer_gpui::ui::theme::Tokens::get(cx).t;
         explorer_gpui::ui::theme::hsla(t.pressed.over(t.background))
     });
-    for (keys, sidebar) in [(true, "settings-sidebar"), (false, "plugins-sidebar")] {
-        if keys {
-            fx.keys(cx, "ctrl-,");
-        } else {
-            fx.keys(cx, "escape");
-            open(cx, &fx);
-        }
-        // Past the opening animation.
-        fx.settle(cx);
-        let b = layout::Rect::of(fx.with_window(cx, |w, _| w.find(sidebar).bounds()));
-        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
-        let filled = |x: f32, y: f32| {
-            matches!(common::paint::top_paint(&quads, scale, gpui_kit::point(x, y)),
-                Some(common::paint::Paint::Solid(c)) if common::paint::same(c, fill))
-        };
-        assert!(filled(b.x0 + 3., (b.y0 + b.y1) / 2.), "{sidebar} is filled");
-        assert!(!filled(b.x0 + 1., b.y0 + 1.), "{sidebar}: top left");
-        assert!(!filled(b.x0 + 1., b.y1 - 1.), "{sidebar}: bottom left");
-    }
+    fx.keys(cx, "ctrl-,");
+    // Past the opening animation.
+    fx.settle(cx);
+    let b = layout::Rect::of(fx.with_window(cx, |w, _| w.find("settings-sidebar").bounds()));
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    let filled = |x: f32, y: f32| {
+        matches!(common::paint::top_paint(&quads, scale, gpui_kit::point(x, y)),
+            Some(common::paint::Paint::Solid(c)) if common::paint::same(c, fill))
+    };
+    assert!(
+        filled(b.x0 + 3., (b.y0 + b.y1) / 2.),
+        "the sidebar is filled"
+    );
+    assert!(!filled(b.x0 + 1., b.y0 + 1.), "top left");
+    assert!(!filled(b.x0 + 1., b.y1 - 1.), "bottom left");
 }
 
 #[gpui_kit::test]
@@ -191,14 +194,11 @@ fn settings_opens_plugins_and_escape_closes_it(cx: &mut TestAppContext) {
     // section's own terms narrow it to the link.
     cx.simulate_input(fx.handle, "extensions packages");
     fx.settle(cx);
-    click(cx, &fx, "settings-open-plugins");
+    click(cx, &fx, "settings-nav-plugins");
     assert!(dialog(cx, &fx).is_some());
-    let texts = fx.texts_in(cx, "plugins-dialog");
-    for want in [
-        "All plugins",
-        "Installed packages",
-        "Install plugin\u{2026}",
-    ] {
+    assert!(shows(cx, &fx, "settings-sidebar"), "in the same menu");
+    let texts = fx.texts_in(cx, "settings");
+    for want in ["Installed packages", "Install plugin\u{2026}"] {
         assert!(texts.contains(&want.to_string()), "{want} in {texts:?}");
     }
     fx.keys(cx, "escape");
@@ -209,7 +209,7 @@ fn settings_opens_plugins_and_escape_closes_it(cx: &mut TestAppContext) {
 fn packages_list_with_their_version_and_where_their_interface_runs(cx: &mut TestAppContext) {
     let fx = with_packages(cx, catalogue());
     open(cx, &fx);
-    let texts = fx.texts_in(cx, "plugins-dialog");
+    let texts = fx.texts_in(cx, "settings");
     for want in [
         "Trace Explorer",
         "Version 1.4.2",
@@ -227,6 +227,19 @@ fn packages_list_with_their_version_and_where_their_interface_runs(cx: &mut Test
     assert!(!texts.contains(&"Trace Explorer".to_string()));
 }
 
+/// #2323: Settings' filter, from any section, finds an installed plugin.
+#[gpui_kit::test]
+fn the_settings_filter_finds_an_installed_plugin(cx: &mut TestAppContext) {
+    let fx = with_packages(cx, catalogue());
+    fx.keys(cx, "ctrl-,");
+    cx.simulate_input(fx.handle, "trace explorer");
+    fx.settle(cx);
+    let found = fx.texts_in(cx, "plugins-body");
+    assert!(found.contains(&"Version 1.4.2".to_string()), "{found:?}");
+    assert!(!found.contains(&"Markdown Tools".to_string()), "{found:?}");
+    assert!(shows(cx, &fx, "settings-nav-plugins"));
+}
+
 #[gpui_kit::test]
 fn enable_disable_and_remove_reach_the_lifecycle(cx: &mut TestAppContext) {
     let packages = catalogue();
@@ -239,9 +252,7 @@ fn enable_disable_and_remove_reach_the_lifecycle(cx: &mut TestAppContext) {
     click(cx, &fx, ("package-remove", 0usize));
     click(cx, &fx, ("package-remove", 0usize));
     assert!(packages.0.lock().unwrap().packages.is_empty());
-    assert!(fx
-        .texts_in(cx, "plugins-dialog")
-        .contains(&EMPTY.to_string()));
+    assert!(fx.texts_in(cx, "settings").contains(&EMPTY.to_string()));
     assert_eq!(
         packages.0.lock().unwrap().calls,
         [
@@ -271,15 +282,11 @@ fn a_start_failure_shows_on_its_row_until_the_package_is_disabled(cx: &mut TestA
         .contains(&failure.to_string()));
     // Disabling it clears the failure (#1597): it described that install.
     click(cx, &fx, "package-toggle-0");
-    assert!(!fx
-        .texts_in(cx, "plugins-dialog")
-        .contains(&failure.to_string()));
+    assert!(!fx.texts_in(cx, "settings").contains(&failure.to_string()));
     // Re-enabled cleanly, nothing stale comes back.
     packages.0.lock().unwrap().start_errors.clear();
     click(cx, &fx, "package-toggle-0");
-    assert!(!fx
-        .texts_in(cx, "plugins-dialog")
-        .contains(&failure.to_string()));
+    assert!(!fx.texts_in(cx, "settings").contains(&failure.to_string()));
 }
 
 /// A catalogue whose enable and disable wait until the test releases them,
@@ -409,7 +416,7 @@ fn install_plugin_picks_a_package_file_and_lists_it(cx: &mut TestAppContext) {
         .unwrap();
     fx.settle(cx);
     assert!(fx
-        .texts_in(cx, "plugins-dialog")
+        .texts_in(cx, "settings")
         .contains(&"Demo Package".to_string()));
     // A file that is not a package reports why.
     let other = fx.root.join("notes.md");
@@ -511,11 +518,15 @@ fn the_ai_plugins_gemini_keys_save_to_their_plugin_storage(cx: &mut TestAppConte
     });
     fx.settle(cx);
     assert!(
-        !fx.with_window(cx, |w, _| w.try_find("settings-open-keybindings").is_some()),
-        "the Keyboard Shortcuts link is its own section and does not match"
+        !fx.with_window(cx, |w, _| w.try_find("settings-nav-shortcuts").is_some()),
+        "Keyboard Shortcuts is its own section and does not match"
     );
-    click(cx, &fx, "settings-open-plugins");
-    assert!(dialog(cx, &fx).is_some(), "Settings hands off to Plugins");
+    assert!(
+        shows(cx, &fx, "plugin-key-ai-organize"),
+        "the search shows the row itself"
+    );
+    click(cx, &fx, "settings-nav-plugins");
+    assert!(dialog(cx, &fx).is_some());
     page(cx, &fx, "ai-organize");
     assert!(fx
         .texts_in(cx, "plugin-keys")
@@ -587,66 +598,12 @@ fn ai_organize_takes_ai_renames_key_when_it_activates(cx: &mut TestAppContext) {
     );
 }
 
-/// All plugins starts with the installed packages and Install, the built-ins
-/// under them. The card is capped 16px inside the window at any zoom
-/// (`PX2-N16`), and the filter is a compact field in the sidebar.
+/// Plugins starts with the installed packages and Install, the built-ins
+/// under them.
 #[gpui_kit::test]
-fn the_plugins_dialog_lists_packages_before_built_ins(cx: &mut TestAppContext) {
+fn packages_are_listed_before_built_ins(cx: &mut TestAppContext) {
     let fx = with_packages(cx, Memory::default());
     open(cx, &fx);
-    for zoom in [100f32, 140.] {
-        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
-        fx.settle(cx);
-        let scale = zoom / 100.;
-        for (w, h) in [(1600f32, 1000f32), (1000., 600.)] {
-            let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
-            vcx.simulate_resize(gpui_kit::size(gpui_kit::px(w), gpui_kit::px(h)));
-            fx.settle(cx);
-            let context = format!("{w}x{h} at {zoom}%");
-            let (card, search, header) = fx.with_window(cx, |win, _| {
-                (
-                    layout::Rect::of(win.find("plugins-dialog").bounds()),
-                    layout::Rect::of(win.find("plugins-search").bounds()),
-                    layout::Rect::of(win.find("plugins-header").bounds()),
-                )
-            });
-            assert!(
-                search.width() <= 220. * scale + 1.,
-                "{context}: the filter stops at 220px: {search:?}"
-            );
-            // A compact field: 5 + 15.7 + 5 and 1px edges. Each padding and
-            // the line round to the device grid on their own.
-            let slack = if zoom == 100. { 1. } else { 2. };
-            let want_h = 27.7;
-            assert!(
-                (search.height() - want_h * scale).abs() <= slack,
-                "{context}: the filter is {want_h}px tall: {search:?}"
-            );
-            assert!(
-                card.height() <= h - 32. + 1. && card.y0 >= 16. - 1.,
-                "{context}: the card stays 16px inside the window: {card:?}"
-            );
-            // Its content outgrows a 600px window at 140%: the card stops
-            // at the window less 32px, past the 85% it stopped at before.
-            if zoom == 140. && h == 600. {
-                assert!(
-                    (card.height() - (h - 32.)).abs() <= 2.,
-                    "{context}: a tall card reaches the cap: {card:?}"
-                );
-            }
-            let surface = fx.with_window(cx, |win, _| {
-                layout::collect(
-                    win,
-                    "plugins header",
-                    &["plugins-header"],
-                    header,
-                    Axis::Y,
-                    |id| matches!(id, "plugins-search" | "plugins-close").then_some(Role::Item),
-                )
-            });
-            layout::assert_clean(&surface, &context);
-        }
-    }
     let texts = fx.texts_in(cx, "plugins-body");
     let at = |want: &str| {
         texts
@@ -824,16 +781,16 @@ fn the_plugin_list_scrolls_with_the_themed_thumb_in_its_gutter(cx: &mut TestAppC
         let scale = zoom / 100.;
         let (body, row, bar) = fx.with_window(cx, |w, _| {
             (
-                layout::Rect::of(w.find("plugins-body").bounds()),
+                layout::Rect::of(w.find("settings-body").bounds()),
                 layout::Rect::of(w.find("plugin-toggle-ai-rename").bounds()),
-                w.find_all("plugins-vbar").first().map(|b| b.bounds()),
+                w.find_all("settings-vbar").first().map(|b| b.bounds()),
             )
         });
         assert!(bar.is_some(), "{zoom}%: the list draws its scrollbar");
-        let want = (20. + 8.) * scale;
+        let want = (24. + 8.) * scale;
         assert!(
             ((body.x1 - row.x1) - want).abs() <= 1.5,
-            "{zoom}%: the rows stop 20px + the 8px gutter inside: {row:?} in {body:?}"
+            "{zoom}%: the rows stop 24px + the 8px gutter inside: {row:?} in {body:?}"
         );
     }
 }
@@ -922,7 +879,7 @@ fn an_overflowing_plugin_list_reserves_its_gutter_in_its_first_frame(cx: &mut Te
         cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
         fx.settle(cx);
         let inset = |w: &gpui_kit::Window| {
-            let body = layout::Rect::of(w.find("plugins-body").bounds());
+            let body = layout::Rect::of(w.find("settings-body").bounds());
             let row = layout::Rect::of(w.find("plugin-toggle-ai-rename").bounds());
             body.x1 - row.x1
         };
@@ -942,7 +899,7 @@ fn an_overflowing_plugin_list_reserves_its_gutter_in_its_first_frame(cx: &mut Te
         });
         fx.settle(cx);
         let settled = fx.with_window(cx, |w, _| inset(w));
-        let want = (20. + 8.) * zoom / 100.;
+        let want = (24. + 8.) * zoom / 100.;
         assert!(
             (settled - want).abs() <= 1.5,
             "{zoom}%: settled with the gutter: {settled}"
@@ -1300,10 +1257,10 @@ fn sdk_v4_package_registers_contributions_renders_surface_and_runs_effects(
     let fx = with_packages(cx, packages.clone());
     open(cx, &fx);
     // Row displays Native interface notice and renders the declared settings section.
-    let texts = fx.texts_in(cx, "plugins-dialog");
+    let texts = fx.texts_in(cx, "settings");
     assert!(texts.iter().any(|t| t == NATIVE_UI), "{texts:?}");
     page(cx, &fx, "acme.demo-v4");
-    let texts = fx.texts_in(cx, "plugins-dialog");
+    let texts = fx.texts_in(cx, "settings");
     assert!(texts.iter().any(|t| t == "AI / Acme"), "{texts:?}");
 
     // Registered palette command and context menu action respect SelectionPredicate.

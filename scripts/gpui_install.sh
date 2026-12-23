@@ -20,8 +20,7 @@
 #
 # Needs git and rustup (the crate pins its toolchain); Linux also needs the
 # ALSA, xkbcommon-x11 and Vulkan libraries (Ubuntu: libasound2-dev
-# libxkbcommon-x11-dev libvulkan1; Arch: alsa-lib libxkbcommon-x11 vulkan-icd-loader),
-# and macOS needs Xcode (its Metal compiler; the Command Line Tools have none).
+# libxkbcommon-x11-dev libvulkan1; Arch: alsa-lib libxkbcommon-x11 vulkan-icd-loader).
 set -euo pipefail
 
 BRANCH=dev
@@ -36,7 +35,7 @@ while [[ $# -gt 0 ]]; do
     --source) source_dir="$(cd "$2" && pwd)"; shift ;;
     --replace) replace=1 ;;
     --restore) restore=1 ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     *) echo "gpui_install: unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -107,9 +106,6 @@ fi
 crate="$source_dir/src-tauri/crates/explorer-gpui"
 [[ -f "$crate/Cargo.toml" ]] || { echo "gpui_install: $source_dir has no GPUI crate (is it on $BRANCH?)" >&2; exit 1; }
 echo "Building the GPUI shell at $(git -C "$source_dir" rev-parse --short HEAD 2>/dev/null || echo '?')..."
-if [[ $os == Darwin && -x "$source_dir/scripts/ensure-metal.sh" ]]; then
-  "$source_dir/scripts/ensure-metal.sh"
-fi
 (cd "$crate" && CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$CACHE/target}" cargo build --release)
 built="${CARGO_TARGET_DIR:-$CACHE/target}/release/explorer-gpui"
 [[ -x "$built" ]] || { echo "gpui_install: the build produced no $built" >&2; exit 1; }

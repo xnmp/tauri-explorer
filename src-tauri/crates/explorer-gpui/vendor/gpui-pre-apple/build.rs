@@ -140,10 +140,7 @@ mod apple_build {
         let target_env = env::var("CARGO_CFG_TARGET_ENV")
             .expect("Cargo sets CARGO_CFG_TARGET_ENV for build scripts");
         let (sdk, minimum_version_argument) = match (target_os.as_str(), target_env.as_str()) {
-            ("macos", _) => {
-                // explorer-gpui patch (#2313): 11.0, the oldest macOS the app's Rust target runs on.
-                ("macosx", "-mmacosx-version-min=11.0")
-            },
+            ("macos", _) => ("macosx", "-mmacosx-version-min=12.0"),
             ("ios", "sim") => ("iphonesimulator", "-mios-simulator-version-min=15.0"),
             ("ios", "") => ("iphoneos", "-mios-version-min=15.0"),
             _ => {

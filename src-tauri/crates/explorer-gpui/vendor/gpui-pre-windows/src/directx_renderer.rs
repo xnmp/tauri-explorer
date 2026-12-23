@@ -287,8 +287,9 @@ impl DirectXRenderer {
         Ok(())
     }
 
-    /// Replaces the swap chain on screen, once the GPU has finished the frame presented to the new
-    /// one: it could show black for a moment otherwise.
+    /// Replaces the swap chain on screen, once the GPU has finished drawing the new one's frame: it
+    /// could show black for a moment otherwise. (That DWM has latched the frame by then is not
+    /// documented; Chromium relies on it too.)
     fn show_swap_chain(&self) -> Result<()> {
         let devices = self.devices.as_ref().context("devices missing")?;
         let resources = self.resources.as_ref().context("resources missing")?;

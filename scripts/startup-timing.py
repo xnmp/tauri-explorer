@@ -71,9 +71,7 @@ def main(args):
         for run in range(runs + 1):
             for name, binary in builds:
                 home = Path(root, name)
-                # Windows expects these to exist: a launch without them never shows a frame.
-                for part in ("roaming", "local"):
-                    Path(home, part).mkdir(parents=True, exist_ok=True)
+                home.mkdir(exist_ok=True)
                 times[name].append(launch(str(Path(binary).resolve()), str(home), str(folder),
                                           TIMEOUT if run else COLD_TIMEOUT))
     print(f"{'build':<12}{'cold frame':>12}{'ready':>10}{'window':>10}{'frame':>10}{'min':>10}{'max':>10}")

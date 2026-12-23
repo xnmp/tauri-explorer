@@ -14,9 +14,6 @@ on:
         required: true
       after:
         required: true
-  # Development only: the branch that added it, whose "before" is built already.
-  push:
-    branches: [fix/native-startup-gpu]
 
 concurrency:
   group: startup-timing-${{ github.ref }}

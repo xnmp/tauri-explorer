@@ -629,11 +629,8 @@ layout_scene("softcards-split", "Soft Cards, split panes", {"layoutTheme": "soft
              expect={"regions": ["sidebar", "pane 1", "pane 2"]},
              steps=palette("Split Pane Right"),
              notes="Each pane its own card with its own navigation bar.")
-# Hairline Ledger and Compact are flush: the checks are the rules.
+# Compact is flush: the checks are the rules.
 FLUSH_RULES = {"rules": ["sidebar|pane", "status bar top"]}
-layout_scene("ledger-main", "Hairline Ledger, the user's theme", {"layoutTheme": "hairline-ledger"},
-             expect=FLUSH_RULES,
-             notes="Square ruled chrome, monospaced metadata, 28px rows, a 24px status bar.")
 layout_scene("compact-main", "Default layout, Compact density", {"layoutTheme": "default"},
              settings={"compact": True}, expect=FLUSH_RULES,
              notes="30px title bar, 32px toolbar, 22px rows, a 20px status bar.")
@@ -947,9 +944,6 @@ layout_scene("default-tabs-3", "Default layout, three tabs", {"layoutTheme": "de
 layout_scene("compact-tabs-3", "Default layout, Compact density, three tabs", {"layoutTheme": "default"},
              settings={"compact": True}, expect=FLUSH_RULES, steps=_TABS_3,
              notes="RN-14: the Compact tab outline at rest with three tabs.")
-layout_scene("ledger-tabs-3", "Hairline Ledger, three tabs", {"layoutTheme": "hairline-ledger"},
-             expect=FLUSH_RULES, steps=_TABS_3,
-             notes="RN-16: the Hairline Ledger tab outline at rest with three tabs.")
 layout_scene("softcards-tabs-3", "Soft Cards, three tabs", {"layoutTheme": "soft-cards"},
              steps=_TABS_3,
              notes="DEVSYNC-7 (#2137): the segmented-control track 6px from the top and left, "

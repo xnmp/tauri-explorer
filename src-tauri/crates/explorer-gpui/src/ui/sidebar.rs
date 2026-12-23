@@ -15,6 +15,7 @@ use crate::domain::{paths, wire};
 use crate::ui::app_state::AppState;
 use crate::ui::icons::{artwork_image, glyph};
 use crate::ui::keyed;
+use crate::ui::layout::FrameText;
 use crate::ui::menus::{Dispatch, MenuCommand, MenuHost, MenuStyle};
 use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
@@ -362,7 +363,6 @@ pub fn render(
     let sections = sections(state, AppState::now_ms());
     let hover = tk.c(|t| t.hover.over(t.card.over(t.background)));
     let pressed = tk.c(|t| t.pressed.over(t.card.over(t.background)));
-    let tertiary = tk.c(|t| t.text_tertiary);
     let count = sections.len();
     let any_hidden = !state.store.hidden_system_folders.is_empty();
     let recent_count = state.settings.recent_items_count;
@@ -370,6 +370,22 @@ pub fn render(
     // box: Default's pane surface, Floating Islands' structural island),
     // so a rounded island's corners are not squared by this scroller.
     let style = &lt.sidebar_style;
+    let heading = style
+        .section_color
+        .map_or_else(|| tk.c(|t| t.text_tertiary), crate::ui::theme::hsla);
+    // The first row of the folder shown, where the layout marks it: a folder
+    // both bookmarked and recent is marked once.
+    let shown = ws.active_pane().read(cx).state.path().to_string();
+    let marked = style.current.and_then(|_| {
+        sections.iter().enumerate().find_map(|(s, section)| {
+            let open = !ws.sidebar_collapsed.contains(section.title);
+            let row = section
+                .rows
+                .iter()
+                .position(|r| r.mount.is_none() && r.path == shown);
+            row.filter(|_| open).map(|r| (s, r))
+        })
+    });
     let mono = style.mono.then(|| crate::ui::layout::mono_font(&lt, cx));
     let seen = window
         .use_keyed_state("sidebar-drop-seen", cx, |_, _| drop::Seen::default())
@@ -403,7 +419,7 @@ pub fn render(
             div()
                 .flex()
                 .flex_col()
-                .when(si > 0, |d| {
+                .when(si > 0 && style.dividers, |d| {
                     d.child(
                         div()
                             .h(px(1.))
@@ -460,7 +476,7 @@ pub fn render(
                                 .when_some(mono.clone(), |d, f| d.font_family(f))
                                 // A `<button>`: UA `line-height: normal`
                                 // (PIX-3(k); Inter's, also under the
-                                // ledger's mono).
+                                // layout's mono).
                                 .line_height(px(webkit_normal_line(
                                     style.section_font_size,
                                     tk.scale,
@@ -470,7 +486,7 @@ pub fn render(
                                 } else {
                                     FontWeight::NORMAL
                                 })
-                                .text_color(tertiary)
+                                .text_color(heading)
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(hover))
                                 .child(crate::ui::motion::chevron(
@@ -478,11 +494,15 @@ pub fn render(
                                     expanded,
                                     tk.px(12.),
                                     1.25,
-                                    tertiary,
+                                    heading,
                                 ))
                                 .child({
-                                    let upper = title.to_uppercase();
-                                    upper.clone().test_text(upper)
+                                    let name = if style.section_caps {
+                                        title.to_uppercase()
+                                    } else {
+                                        title.to_string()
+                                    };
+                                    name.clone().test_text(name)
                                 })
                                 .children(hint.map(|hint| drop_hint(hint, tk)));
                             let ws = cx.entity().downgrade();
@@ -558,6 +578,7 @@ pub fn render(
                                                 title,
                                                 i,
                                                 row,
+                                                marked == Some((si, i)),
                                                 tk,
                                                 style,
                                                 mono.clone(),
@@ -602,7 +623,7 @@ pub fn render(
         .flex_none()
         .w(tk.px(width))
         .h_full();
-    crate::ui::layout::panel(container, &lt.sidebar, lt.app.color, tk)
+    let container = crate::ui::layout::panel(container, &lt.sidebar, lt.app.color, tk)
         .child(body)
         // The rule beside the file pane (`.sidebar`'s box shadow): Default's
         // lies inside the edge, as the sidebar and the pane are one surface
@@ -628,8 +649,19 @@ pub fn render(
                 // alone (AUD-1b (12)).
                 .bg(crate::ui::theme::hsla(rule.color))
         }))
-        .children(ws.sidebar_resize.handle(tk, window, cx))
-        .into_any_element()
+        .children(ws.sidebar_resize.handle(tk, window, cx));
+    match &lt.frame {
+        Some(frame) => {
+            let text = FrameText {
+                title: "Places".into(),
+                ..Default::default()
+            };
+            crate::ui::layout::framed(container, frame, text, tk, cx)
+                .flex_none()
+                .into_any_element()
+        }
+        None => container.into_any_element(),
+    }
 }
 
 /// The sidebar's edge rule: `default.css`'s inset hairline (the ink at 18%
@@ -641,12 +673,13 @@ pub fn sidebar_edge(t: &crate::domain::theme::ThemeTokens) -> Rgba {
 }
 
 /// `.nav-item`: 34px, 7px/12px padding, 10px gap, 8px radius, 13px text
-/// (overridden by `LayoutTokens::sidebar_style` for Compact / Ledger / Soft Cards).
+/// (overridden by `LayoutTokens::sidebar_style` for Compact / Terminal / Soft Cards).
 #[allow(clippy::too_many_arguments)]
 fn render_row(
     section: &'static str,
     i: usize,
     row: Row,
+    current: bool,
     tk: &Tokens,
     style: &crate::domain::layout::SidebarStyle,
     mono: Option<SharedString>,
@@ -658,13 +691,19 @@ fn render_row(
     window: &mut Window,
     cx: &mut Context<WorkspaceView>,
 ) -> AnyElement {
+    // The current folder's row is a solid bar where the layout marks it.
+    let bar = style.current.filter(|_| current);
+    let inked = bar.map(|(_, ink)| tk.on_accent(ink));
+    let tk = inked.as_ref().unwrap_or(tk);
     let target = row.path.clone();
     let target_path = row.path.clone();
     let mount = row.mount.clone();
     let mounting = mount
         .as_ref()
         .is_some_and(|device| AppState::get(cx).mounting.contains(device));
-    let color = row.color.unwrap_or(tk.t.folder);
+    // One ink for every icon where the layout tints them.
+    let color = tk.t.icons.file_tint.filter(|_| style.current.is_some());
+    let color = color.or(row.color).unwrap_or(tk.t.folder);
     let id = SharedString::from(format!("side-{section}-{i}"));
     let row_group = SharedString::from(format!("side-row-{section}-{i}"));
     let tip: SharedString = match &row.mount {
@@ -720,8 +759,10 @@ fn render_row(
         .line_height(relative(1.5))
         .text_color(tk.c(|t| t.text_primary))
         .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .active(move |s| s.bg(pressed))
+        .map(|d| match bar {
+            Some((fill, _)) => d.bg(crate::ui::theme::hsla(fill)).aria_selected(true),
+            None => d.hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed)),
+        })
         .gtk_tooltip(tip.clone())
         .child(icon_el)
         .child(

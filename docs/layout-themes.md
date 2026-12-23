@@ -6,13 +6,14 @@ row height. It is independent of the **colour theme** (Settings → Appearance �
 Color Theme), which supplies the palette. Any layout can be combined with any
 colour theme.
 
-Four layouts are built in:
+These layouts are built in:
 
 | Layout | Id | What it does |
 | --- | --- | --- |
 | Default | `default` | The flat, edge-to-edge layout. The active tab owns the window: tab, sidebar, toolbar, list and status bar are one surface, only the strip round the tabs is shaded, and one outline runs round the tab and along the strip's base (#1856). A rule a step darker than that outline separates the sidebar from the file pane (#1879). Ships in the startup CSS. |
 | Floating Islands | `floating-islands` | Rounded panels floating over the window backdrop (#277, #434). Ships in the startup CSS. |
 | Hairline Ledger | `hairline-ledger` | Square, dense panels ruled by 1px hairlines, all chrome in its monospace (file names and previewed documents keep the theme's face, #1879) and an inverted Details row selection (List entries, peek cards included, and tiles are ruled instead: inverted, separate List cells read as black blocks). The active tab owns the window as in Default, square and without feet: tab, sidebar, toolbar and list share the content surface, the tab strip is paper, and one hairline runs round the tab and along the strip's base (#1871). Loaded on demand. |
+| Terminal | `terminal` | The native app only, where it replaces Hairline Ledger (a saved `hairline-ledger` loads as Terminal; the browser demo keeps the old layout, #2362). Panels are 1px frames with their titles set in the border, the focused pane's in the accent; everything is in the system's monospace, icons are outlines, a selection is a solid accent bar, and the status bar shows key hints. A Background Image shows behind every panel. |
 | Soft Cards | `soft-cards` | 8px-rounded cards (opaque, or translucent under a window material, #2225) with 1px borders and no shadows on a slightly darker backdrop (a cool light grey on light themes). Every gap is 6px, the tab included; split panes, the preview, terminal and source-control panel become separate cards, and selected rows sit inset inside them (#1548, #1854). Loaded on demand. |
 
 Choose one in **Settings → Appearance → Layout**, with **Switch Layout...** in the
@@ -63,7 +64,7 @@ An optional leading comment names the layout:
 | --- | --- |
 | `@name` | Name shown in the selector. Defaults to the file name in title case (`dense-grid.css` → "Dense Grid"). |
 | `@description` | Shown in the layout picker. |
-| `@extends` | Built-in base: `default` (the default), `floating-islands`, `hairline-ledger` or `soft-cards`. The base's stylesheet and structural arrangement apply first and your file cascades on top. An unknown value means `default`, and so does `compact`, the former Compact layout (#1878): its surfaces were Default's, and its sizes are now the Compact setting. |
+| `@extends` | Built-in base: `default` (the default), `floating-islands`, `hairline-ledger` (Terminal in the native app), `terminal` (native app only) or `soft-cards`. The base's stylesheet and structural arrangement apply first and your file cascades on top. An unknown value means `default`, and so does `compact`, the former Compact layout (#1878): its surfaces were Default's, and its sizes are now the Compact setting. |
 
 `@extends floating-islands` also takes the Floating Islands *arrangement*:
 with the sidebar hidden, Miller columns move into their own island, and split
@@ -98,6 +99,10 @@ variables keep the Default value shown.
 | --- | --- | --- |
 | `--layout-gap` | `0px` | Gap between sidebar, panes, preview and Miller island. |
 | `--layout-inset` | `0px` | Padding around the panel area (any `padding` value). |
+| `--layout-frame`, `--layout-frame-active` | none | Native app only: a `1px solid <colour>` frame round each panel with its title in the top edge, and the focused pane's. They replace the panels' own borders. |
+| `--layout-frame-title` | the frame's colour | Native app only: the titles' colour. |
+| `--layout-status-hints` | `off` | Native app only: `on` puts key hints in the status bar. |
+| `--layout-sidebar-dividers` | drawn | Native app only: `none` drops the rules between sidebar sections. |
 | `--layout-radius` | `0px` | Corner radius of the sidebar, pane area, preview island. |
 | `--layout-border` | `none` | Border of those panels (any `border` value). |
 | `--layout-shadow` | `none` | Shadow of those panels (any `box-shadow` value). |

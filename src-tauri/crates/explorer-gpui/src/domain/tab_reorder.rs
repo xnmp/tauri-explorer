@@ -221,7 +221,7 @@ mod tests {
         );
     }
 
-    /// Without a gap (Hairline Ledger) the slots abut, and a dragged tab's
+    /// Without a gap the slots abut, and a dragged tab's
     /// neighbours close up by its width alone.
     #[test]
     fn a_strip_without_gaps_abuts_its_slots_and_shifts_by_widths() {

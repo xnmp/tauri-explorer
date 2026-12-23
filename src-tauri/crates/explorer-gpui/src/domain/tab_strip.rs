@@ -57,7 +57,7 @@ impl StripLayout {
 /// `tabStripLayout`: `count` tabs in `available` pixels, the active one at
 /// least `active_minimum` wide, `gap` apart. As `tabStripLayout` does
 /// whatever gap the stylesheet draws, the widths and the overflow are
-/// judged on 1px gaps (`TAB_GAP`): Hairline Ledger's tabs abut, and keep
+/// judged on at least 1px gaps (`TAB_GAP`): without gaps the tabs abut, and keep
 /// Default's widths. An unmeasured or invalid width still gives usable tabs
 /// (which then overflow).
 pub fn layout(count: usize, available: f32, active_minimum: f32, gap: f32) -> StripLayout {
@@ -78,7 +78,8 @@ pub fn layout(count: usize, available: f32, active_minimum: f32, gap: f32) -> St
         TAB_ACTIVE_MIN_WIDTH
     };
     let n = count as f32;
-    let space = (available - (n - 1.0) * TAB_GAP).max(0.0);
+    let reserved = gap.max(TAB_GAP);
+    let space = (available - (n - 1.0) * reserved).max(0.0);
     let active_width = (space / n).clamp(minimum, TAB_MAX_WIDTH);
     let inactive_width = if count == 1 {
         0.0
@@ -90,7 +91,7 @@ pub fn layout(count: usize, available: f32, active_minimum: f32, gap: f32) -> St
         active_width,
         inactive_width,
         icon_only: inactive_width < TAB_ICON_ONLY_BELOW,
-        overflowing: total_width(TAB_GAP) > available + 0.5,
+        overflowing: total_width(reserved) > available + 0.5,
         total_width: total_width(gap),
         gap,
     }
@@ -457,7 +458,7 @@ mod tests {
         assert!(!crowded.overflowing);
     }
 
-    /// Hairline Ledger draws no gap: its tabs keep Default's widths and
+    /// A layout may draw no gap: its tabs keep Default's widths and
     /// overflow (`tabStripLayout` reserves 1px gaps whatever is drawn) and
     /// abut, so the strip is that much narrower.
     #[test]
@@ -478,6 +479,18 @@ mod tests {
         let l = layout(30, 400.0, 120.0, 0.0);
         let at = |i: usize| reveal_scroll(&l, i, 0.0, 400.0, 0.0, 0.0, 0.0);
         assert!(close(at(29) - at(28), l.inactive_width), "reveals abut too");
+    }
+
+    /// Wider gaps (Terminal's framed tabs) come out of the tabs' room: a
+    /// strip said to fit does.
+    #[test]
+    fn wide_gaps_are_reserved_so_a_fitting_strip_fits() {
+        for count in 1..60 {
+            let l = layout(count, 900.0, TAB_ACTIVE_MIN_WIDTH, 6.0);
+            assert_eq!(l.overflowing, l.total_width > 900.5, "{count}: {l:?}");
+        }
+        let l = layout(8, 900.0, TAB_ACTIVE_MIN_WIDTH, 6.0);
+        assert!(close(l.total_width, 900.0), "narrowed to fit: {l:?}");
     }
 
     #[test]

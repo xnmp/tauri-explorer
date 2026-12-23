@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::base::{HandleEdge, ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -18,7 +19,7 @@ use gpui_kit::*;
 use crate::domain::backdrop;
 use crate::domain::island_seam::{self, Seam};
 use crate::domain::layout::{
-    over_any, BackdropInputs, Background, Context as LayoutContext, LayoutTokens, Panel,
+    over_any, BackdropInputs, Background, Context as LayoutContext, Frame, LayoutTokens, Panel,
     ResizeHandle, Shadow, SplitDivider, ThemeVars,
 };
 use crate::domain::theme::Rgba;
@@ -98,8 +99,8 @@ pub fn preview(id: Option<String>, cx: &mut App) {
 }
 
 /// The chrome's monospace family: the first installed family of the
-/// layout's stack (Hairline Ledger's `--ledger-mono`), as WebKit walks a
-/// `font-family` list, else the theme's mono. GPUI's own mono stood in
+/// layout's stack, as WebKit walks a `font-family` list, else the system's
+/// (Terminal names none). GPUI's own mono stood in
 /// before, so a semibold title drew in Liberation Mono's Bold (PIX-3(l)).
 pub fn mono_font(lt: &LayoutTokens, cx: &App) -> SharedString {
     static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
@@ -109,6 +110,15 @@ pub fn mono_font(lt: &LayoutTokens, cx: &App) -> SharedString {
         .find(|f| names.contains(f))
         .map(|f| SharedString::from(f.clone()))
         .unwrap_or_else(|| crate::ui::theme::mono_font(cx))
+}
+
+/// The family all the window's text takes where the layout sets it in
+/// monospace (Terminal), read from the tokens last resolved: every window
+/// draws the same layout.
+pub fn text_font(cx: &App) -> Option<SharedString> {
+    let cached = cx.try_global::<ActiveLayout>()?.cached.borrow();
+    let (_, lt) = cached.as_ref()?;
+    lt.text_mono.then(|| mono_font(lt, cx))
 }
 
 /// The resolved tokens for `window`.
@@ -255,6 +265,95 @@ pub fn panel<E: Styled + ParentElement>(el: E, p: &Panel, under: Rgba, tk: &Toke
         );
     }
     el
+}
+
+/// How far a frame's title reaches above its top edge, and a foot below its
+/// bottom one (design pixels).
+pub const FRAME_REACH: f32 = 8.0;
+
+/// How far the content keeps from a frame's top and bottom edges, clear of
+/// the half of the text that hangs inside them (design pixels).
+pub const FRAME_INSET: f32 = 5.0;
+
+/// What sits in a frame's edges: the panel's `title` in the top one and a
+/// `foot` in the bottom one. A frame without a bottom reach (`flush`) ends at
+/// its own bottom edge, as the panel under it brings its own top reach.
+#[derive(Default)]
+pub struct FrameText {
+    pub title: SharedString,
+    pub foot: Option<SharedString>,
+    pub active: bool,
+    pub flush: bool,
+}
+
+/// `el` inside the layout's frame ([`Frame`]). The edges are lines broken
+/// round their text, not a border with a patch over it, so whatever is behind
+/// the window shows through the titles too. The reach is part of the box, so
+/// a parent that clips its children cannot cut a title.
+pub fn framed(el: impl IntoElement, f: &Frame, text: FrameText, tk: &Tokens, cx: &App) -> Div {
+    let line = hsla(if text.active { f.active } else { f.line });
+    let ink = hsla(if text.active { f.active } else { f.title });
+    let reach = tk.px(FRAME_REACH);
+    let below = if text.flush { px(0.) } else { reach };
+    let rule = || div().h(px(1.)).bg(line);
+    let label = |s: SharedString| {
+        div()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .px(tk.px(6.))
+            .text_size(tk.text_px(12.))
+            .line_height(reach * 2.)
+            .text_color(ink)
+            .when(text.active, |d| d.font_weight(FontWeight::SEMIBOLD))
+            .child(s.clone().test_text(s))
+    };
+    let edge = || div().absolute().left_0().right_0().h(reach * 2.).flex();
+    let side = || div().absolute().top(reach).bottom(below).w(px(1.)).bg(line);
+    let stub = || rule().flex_none().w(tk.px(8.)).mt(reach);
+    let run = || rule().flex_1().mt(reach);
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .min_h_0()
+        .pt(reach)
+        .pb(below)
+        .when_some(text_font(cx), |d, f| d.font_family(f))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .p(px(1.))
+                // A bar of one line (`flush`) centres its content clear of
+                // the title.
+                .when(!text.flush, |d| {
+                    let inset = px(1.) + tk.px(FRAME_INSET);
+                    d.pt(inset).pb(inset)
+                })
+                .child(el),
+        )
+        .child(side().left_0())
+        .child(side().right_0())
+        .child(
+            edge()
+                .top_0()
+                .child(stub())
+                .child(label(text.title))
+                .child(run()),
+        )
+        // The bottom edge's line is its box's lowest pixel inside the frame.
+        .child(match text.foot {
+            Some(foot) if !text.flush => edge()
+                .bottom(px(1.))
+                .child(run())
+                .child(label(foot))
+                .child(stub()),
+            _ => rule().absolute().left_0().right_0().bottom(below),
+        })
 }
 
 /// A mark on a resize handle's 1px line (the handle's content box):
@@ -670,7 +769,7 @@ pub fn seam(
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum StripLead {
     /// The layout's explicit `[data-region="tab-strip"]` `padding-left`
-    /// (Soft Cards: 6px, Hairline Ledger: 0px), or the stylesheet's 12px
+    /// (Soft Cards: 6px, Terminal: 0px), or the stylesheet's 12px
     /// where the tab does not own the window.
     Fixed(f32),
     /// `tabStripPadding`: past the surface's top-left corner, so the first
@@ -700,10 +799,9 @@ pub fn strip_lead(t: &LayoutTokens, area_left: f32) -> StripLead {
 }
 
 /// Whether the seam uses the raster: every layout where the active tab owns
-/// the window (Default, Floating Islands, Hairline Ledger, and user layouts
-/// extending them) draws its strip shade, hole, feet and outline as one
+/// the window (Default, Floating Islands, and user layouts extending them) draws its strip shade, hole, feet and outline as one
 /// continuous path (`default.css` / `floating-islands.css`, `tab-seam-marks.ts`).
-/// Standalone card tabs (Soft Cards) draw none.
+/// Standalone tabs (Soft Cards, Terminal) draw none.
 pub fn raster_seam(t: &LayoutTokens) -> bool {
     t.tab.owns_window
 }

@@ -45,7 +45,7 @@ use crate::ui::field;
 use crate::ui::image_editor::ImageEditorView;
 use crate::ui::jobs_panel::JobsView;
 use crate::ui::keyed;
-use crate::ui::layout;
+use crate::ui::layout::{self, FrameText};
 use crate::ui::open_with::OpenWithView;
 use crate::ui::pane::{EntryDrag, PaneEvent, PaneView};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind};
@@ -209,6 +209,8 @@ struct SplitOwner {
     this: WeakEntity<WorkspaceView>,
     tab: u64,
     epoch: u64,
+    /// Each pane's frame title and foot, where the layout frames its files.
+    captions: HashMap<PaneId, (SharedString, Option<SharedString>)>,
 }
 
 pub use file_picker::Answer as PickerAnswer;
@@ -2904,11 +2906,28 @@ impl WorkspaceView {
         lt: &LayoutTokens,
         split: bool,
         heads: &mut HashMap<PaneId, PaneHead>,
+        cx: &App,
     ) -> AnyElement {
         match node {
             Node::Leaf(id) => {
                 let active = *id == self.model.active_pane();
-                let pane = self.panes[id].clone();
+                let pane = self.panes[id].clone().into_any_element();
+                // Terminal frames the files, under the folder's name and
+                // over the cursor's place among them.
+                let pane = match (&lt.frame, owner.captions.get(id)) {
+                    (Some(frame), Some((title, foot))) => {
+                        let text = FrameText {
+                            title: title.clone(),
+                            foot: foot.clone(),
+                            active,
+                            flush: false,
+                        };
+                        layout::framed(pane, frame, text, tk, cx)
+                            .size_full()
+                            .into_any_element()
+                    }
+                    _ => pane,
+                };
                 // A split pane's section stop and navigation bar head its
                 // box (`ExplorerPane.svelte`); a lone pane's head the pane
                 // column (see `render`).
@@ -2925,7 +2944,7 @@ impl WorkspaceView {
                             .child(pane)
                             .into_any_element(),
                     ]),
-                    None => kids.push(pane.into_any_element()),
+                    None => kids.push(pane),
                 }
                 kids.extend(head.dialog);
                 let frame = div()
@@ -3077,9 +3096,9 @@ impl WorkspaceView {
                     .into_any_element()
                 };
                 let first_node =
-                    self.render_node(first, format!("{key}a"), owner, tk, lt, true, heads);
+                    self.render_node(first, format!("{key}a"), owner, tk, lt, true, heads, cx);
                 let second_node =
-                    self.render_node(second, format!("{key}b"), owner, tk, lt, true, heads);
+                    self.render_node(second, format!("{key}b"), owner, tk, lt, true, heads, cx);
                 // A pane closing (USER-7): the survivor spans the split at
                 // once, its entries in their places, and the
                 // closing pane, still in its old box over it, is covered
@@ -3662,7 +3681,7 @@ impl WorkspaceView {
             );
             // `.crumb`: 13px medium, 3px/8px, `--breadcrumb-radius` (8px,
             // 12px pills with Premium Theme Effects, 4px Soft Cards, 0px
-            // Hairline Ledger); the current folder semibold in the accent.
+            // Terminal); the current folder semibold in the accent.
             // A crumb's, the anchor's or a caret's Tab stop: each is a
             // `<button>` (`NavigationBar.svelte`), keyed by its pane.
             let crumb_stop = |id: &str, radius: f32| keyed::Stop {
@@ -3746,8 +3765,8 @@ impl WorkspaceView {
             };
             let anchor_target = anchor_path.clone();
             let last = crumbs.len().saturating_sub(1);
-            // `.breadcrumbs-container`: a 30px pill (24px Compact / Ledger,
-            // 5px radius Soft Cards, 0px Hairline Ledger).
+            // `.breadcrumbs-container`: a 30px pill (24px Compact / Terminal,
+            // 5px radius Soft Cards, 0px Terminal).
             let pill_hover = tk.c(|t| t.address_bar_hover);
             let stroke_hover = tk.c(|t| t.address_bar_stroke_hover);
             let bar_bg = ab
@@ -3969,7 +3988,7 @@ impl WorkspaceView {
                 .gap(tk.px(2.))
                 .children(btns)
         });
-        div()
+        let bar = div()
             .id("nav-bar")
             .test_support()
             .relative()
@@ -3992,7 +4011,7 @@ impl WorkspaceView {
             .flex()
             .flex_none()
             .items_center()
-            // `.navigation-bar`: 40px (Hairline Ledger 36px, Compact 32px).
+            // `.navigation-bar`: 40px (Terminal 34px, Compact 32px).
             .gap(tk.px(6.))
             .h(tk.px(lt.toolbar.height))
             .px(tk.px(lt.toolbar.pad_x))
@@ -4003,8 +4022,20 @@ impl WorkspaceView {
             })
             .children(nav_controls)
             .child(center)
-            .children(filter_pill)
-            .into_any_element()
+            .children(filter_pill);
+        match &lt.frame {
+            Some(frame) => {
+                let text = FrameText {
+                    title: "Path".into(),
+                    flush: true,
+                    ..Default::default()
+                };
+                layout::framed(bar, frame, text, tk, cx)
+                    .flex_none()
+                    .into_any_element()
+            }
+            None => bar.into_any_element(),
+        }
     }
 
     /// `FileRecoveryNotice.svelte`: a `<button>` that opens File recovery,
@@ -4086,6 +4117,36 @@ impl WorkspaceView {
             .status_bar
             .mono
             .then(|| crate::ui::layout::mono_font(lt, cx));
+        let counts = div()
+            .flex()
+            .items_center()
+            .gap(tk.px(8.))
+            .flex_none()
+            .whitespace_nowrap()
+            .child(status_item(listing, tk.c(|t| t.text_tertiary)))
+            .children(selected.map(|sel| {
+                div()
+                    .flex()
+                    .gap(tk.px(8.))
+                    .child(
+                        div()
+                            .text_color(tk.c(|t| t.text_tertiary))
+                            .opacity(0.5)
+                            .child("|"),
+                    )
+                    .child(
+                        // `.selected-info`: accent; its details stay
+                        // `.status-detail` tertiary.
+                        status_item(sel, tk.c(|t| t.text_tertiary)).text_color(tk.c(|t| t.accent)),
+                    )
+            }));
+        // The path gives way to the hints only where the path bar shows it.
+        let hints = lt.status_bar.hints && self.effective_settings(cx).show_address_bar;
+        let (counts, trailing) = if hints {
+            (self.key_hints(tk, cx), counts.into_any_element())
+        } else {
+            (counts.into_any_element(), status_path(&path, tk))
+        };
         div()
             .id("status-bar")
             .test_support()
@@ -4093,7 +4154,7 @@ impl WorkspaceView {
             .flex_none()
             .items_center()
             .justify_between()
-            // `.status-bar`: 28px (Floating Islands 18px, Ledger 24px, Compact 20px/16px).
+            // `.status-bar`: 28px (Floating Islands 18px, Terminal 24px, Compact 20px/16px).
             .h(tk.px(lt.status_bar.height))
             .px(tk.px(lt.status_bar.pad_x))
             .gap(tk.px(16.))
@@ -4124,64 +4185,56 @@ impl WorkspaceView {
                     .items_center()
                     .gap(tk.px(8.))
                     .children(names_hidden.then(|| self.names_hidden_hint(tk, window, cx)))
-                    .child(status_item(listing, tk.c(|t| t.text_tertiary)))
-                    .flex_none()
+                    .child(counts)
+                    .when(!hints, |d| d.flex_none())
+                    .when(hints, |d| d.min_w_0().overflow_hidden())
                     .whitespace_nowrap()
-                    .children(selected.map(|sel| {
-                        div()
-                            .flex()
-                            .gap(tk.px(8.))
-                            .child(
-                                div()
-                                    .text_color(tk.c(|t| t.text_tertiary))
-                                    .opacity(0.5)
-                                    .child("|"),
-                            )
-                            .child(
-                                // `.selected-info`: accent; its details stay
-                                // `.status-detail` tertiary.
-                                status_item(sel, tk.c(|t| t.text_tertiary))
-                                    .text_color(tk.c(|t| t.accent)),
-                            )
-                    }))
                     // `FileRecoveryNotice.svelte`: a `<button>` that opens
                     // File recovery.
                     .children(recovery.map(|notice| self.recovery_notice(notice, tk, window, cx))),
             )
-            .child(
+            .child(trailing)
+            .into_any_element()
+    }
+
+    /// The status bar's key hints (Terminal): a few everyday commands and the
+    /// keys they have now; an unbound one is left out.
+    fn key_hints(&self, tk: &Tokens, cx: &App) -> AnyElement {
+        const HINTS: [(CommandId, &str); 4] = [
+            (CommandId::QuickOpen, "open"),
+            (CommandId::CommandPalette, "commands"),
+            (CommandId::Rename, "rename"),
+            (CommandId::TogglePreviewPane, "preview"),
+        ];
+        let hints = HINTS.iter().filter_map(|(id, what)| {
+            let keys = crate::domain::commands::shortcut_label(&actions::shortcut(cx, *id)?);
+            Some(
                 div()
-                    .flex_1()
-                    .min_w_0()
                     .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(tk.px(12.))
-                    // The path keeps its tail: it truncates at the start
-                    // (`direction: rtl` in the WebView).
+                    .flex_none()
+                    .gap(tk.px(6.))
+                    .pr(tk.px(16.))
                     .child(
                         div()
-                            .id("status-path")
-                            .gtk_tooltip(wire::display(&path))
-                            .test_support()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .justify_end()
-                            .text_color(tk.c(|t| t.text_tertiary))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis_start()
-                                    .child({
-                                        let shown =
-                                            crate::domain::status::rtl_path(&wire::display(&path));
-                                        shown.clone().test_text(shown)
-                                    }),
-                            ),
-                    ),
+                            .text_color(tk.c(|t| t.accent))
+                            .child(keys.clone().test_text(keys)),
+                    )
+                    .child((*what).test_text(*what)),
             )
+        });
+        div()
+            .id("status-hints")
+            .test_support()
+            .flex()
+            // One line high: a hint without room wraps out of sight whole,
+            // the first one too, after an empty item.
+            .flex_wrap()
+            .h(tk.text_px(18.))
+            .line_height(tk.text_px(18.))
+            .min_w_0()
+            .overflow_hidden()
+            .child(div().h_full())
+            .children(hints)
             .into_any_element()
     }
 
@@ -4311,6 +4364,38 @@ impl WorkspaceView {
     }
 }
 
+/// The folder's path at the status bar's right. It keeps its tail: it
+/// truncates at the start (`direction: rtl` in the WebView).
+fn status_path(path: &str, tk: &Tokens) -> AnyElement {
+    let path = wire::display(path);
+    let shown = crate::domain::status::rtl_path(&path);
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .id("status-path")
+                .gtk_tooltip(path)
+                .test_support()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .justify_end()
+                .text_color(tk.c(|t| t.text_tertiary))
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis_start()
+                        .child(shown.clone().test_text(shown)),
+                ),
+        )
+        .into_any_element()
+}
+
 /// A status-bar item: its head in the inherited colour, its details in
 /// `.status-detail`'s `detail` colour, on one line as the inline spans run.
 fn status_item(item: StatusItem, detail: Hsla) -> Div {
@@ -4358,23 +4443,46 @@ impl WorkspaceView {
         // `.preview-island` is sized by the dock inside it, so the layout's
         // border adds to the dock's size (Floating Islands: 2px).
         let size = size + layout::len(tk, lt.preview.border.map_or(0.0, |b| b.width)) * 2.;
+        // A frame adds its own edges, and above and below its titles' room.
+        let size = match (&lt.frame, position.is_vertical()) {
+            (Some(_), true) => {
+                size + px(2.) + tk.px(layout::FRAME_REACH + layout::FRAME_INSET) * 2.
+            }
+            (Some(_), false) => size + px(2.),
+            (None, _) => size,
+        };
         // A top or bottom dock keeps its preferred height but yields to the
         // file list's 120px floor in a short window (`min(preferred,
         // max(4px, 100% - 120px))`, #699): it shrinks in the flex layout, so
         // nothing feeds back into the saved height.
-        let slot = div()
+        let place = |d: Div| {
+            if position.is_vertical() {
+                d.h(size).w_full().flex_shrink(1.).min_h(tk.px(4.))
+            } else {
+                d.flex_none().w(size).h_full()
+            }
+        };
+        let slot = if lt.frame.is_some() {
+            div().size_full()
+        } else {
+            place(div())
+        };
+        let slot = slot
             .id("preview-dock")
             .test_support()
-            .map(|d| {
-                if position.is_vertical() {
-                    d.h(size).w_full().flex_shrink(1.).min_h(tk.px(4.))
-                } else {
-                    d.flex_none().w(size).h_full()
-                }
-            })
             .when(!fullscreen, |d| d.child(self.preview.clone()));
         // `.preview-island`: the layout's preview box.
         let slot = layout::panel(slot, &lt.preview, lt.app.color, tk);
+        let slot = match &lt.frame {
+            Some(frame) => {
+                let text = FrameText {
+                    title: "Preview".into(),
+                    ..Default::default()
+                };
+                place(layout::framed(slot, frame, text, tk, cx)).into_any_element()
+            }
+            None => slot.into_any_element(),
+        };
         let files = if position.is_vertical() {
             div()
                 .flex()
@@ -4386,7 +4494,10 @@ impl WorkspaceView {
         } else {
             files
         };
-        let row = div().flex().flex_1().min_h_0().min_w_0().gap(tk.px(lt.gap));
+        // Stacked frames stand apart by their titles' reach.
+        let stacked = lt.frame.is_some() && position.is_vertical();
+        let gap = if stacked { 0.0 } else { lt.gap };
+        let row = div().flex().flex_1().min_h_0().min_w_0().gap(tk.px(gap));
         let body = match position {
             DockPosition::Right => row.child(files).child(slot),
             DockPosition::Bottom => row.flex_col().child(files).child(slot),
@@ -4530,6 +4641,11 @@ impl Render for WorkspaceView {
             this: cx.entity().downgrade(),
             tab: tab.id,
             epoch: self.split_epoch,
+            captions: pane_ids
+                .iter()
+                .filter(|_| lt.frame.is_some())
+                .map(|id| (*id, self.panes[id].read(cx).caption()))
+                .collect(),
         };
         let now = cx.background_executor().now();
         let reveal = match self.reveal.as_mut() {
@@ -4546,7 +4662,16 @@ impl Render for WorkspaceView {
         }
         self.reveal_frame.set(reveal);
         self.reveal_facing.set(None);
-        let tree = self.render_node(&tab.root, "r".into(), &owner, &tk, &lt, split, &mut heads);
+        let tree = self.render_node(
+            &tab.root,
+            "r".into(),
+            &owner,
+            &tk,
+            &lt,
+            split,
+            &mut heads,
+            cx,
+        );
         let sidebar_el = settings
             .show_sidebar
             .then(|| sidebar::render(self, &tk, window, cx));
@@ -4620,8 +4745,9 @@ impl Render for WorkspaceView {
             // A lone pane's box is square inside its 1px border; the pane
             // container's rounded clip (its padding box) cuts its corners.
             let clip = lt.panes.radius - lt.panes.border.map_or(0.0, |b| b.width);
+            let edge = if lt.frame.is_some() { 0.0 } else { 1.0 };
             let (stop, ring) =
-                self.pane_section_stop(active_id, (clip.max(0.0), 1.0), &tk, window, cx);
+                self.pane_section_stop(active_id, (clip.max(0.0), edge), &tk, window, cx);
             (Some(stop), ring)
         };
         let pane = div()
@@ -4634,7 +4760,10 @@ impl Render for WorkspaceView {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .when(!split, |d| d.border_1().border_color(transparent_black()))
+            // Framed panels line up with the sidebar's instead.
+            .when(!split && lt.frame.is_none(), |d| {
+                d.border_1().border_color(transparent_black())
+            })
             .children(section)
             .children(nav)
             .child(div().flex_1().min_h_0().min_w_0().child(tree))
@@ -4648,7 +4777,7 @@ impl Render for WorkspaceView {
         .child(pane)
         .into_any_element();
         let (body, fullscreen) = self.render_preview_dock(files, &settings, &tk, &lt, window, cx);
-        let terminal = self.render_terminal(&tk, &lt);
+        let terminal = self.render_terminal(&tk, &lt, cx);
         // GPUI clips to rectangles, so the root and the layers in it round
         // themselves to the client-side frame's corners (zero when tiled or
         // server-decorated).

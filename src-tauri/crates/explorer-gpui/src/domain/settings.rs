@@ -1069,12 +1069,8 @@ pub const ROWS: &[SettingRow] = &[
         Appearance,
         None,
         "App Icon",
-        if cfg!(windows) {
-            "The app's picture. The taskbar shows it after you reopen the app"
-        } else {
-            "The app's picture in the taskbar or dock"
-        },
-        ["logo", "taskbar", "dock", "glint", "classic", "tau"],
+        "The app's picture in the taskbar or dock",
+        ["logo", "taskbar", "dock", "sunset", "classic", "tau"],
         Control::AppIcon
     ),
     row!(

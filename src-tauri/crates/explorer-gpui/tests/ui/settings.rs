@@ -1379,7 +1379,7 @@ fn the_webview_only_rows_appear_and_store_their_settings(cx: &mut TestAppContext
 
 /// The App Icon row (#2316): a click shows the icon on the app and on every
 /// window, open or opened later, and it outlives a restart; Reset All brings
-/// Glint back.
+/// Sunset back.
 #[gpui_kit::test]
 fn the_app_icon_row_changes_the_icon_of_every_window(cx: &mut TestAppContext) {
     use explorer_gpui::domain::app_icon::AppIcon;
@@ -1407,13 +1407,13 @@ fn the_app_icon_row_changes_the_icon_of_every_window(cx: &mut TestAppContext) {
         app_icon::follow_setting(cx);
     });
     let first = fx.handle.window_id().as_u64();
-    assert_eq!(*shown.app.borrow(), [AppIcon::Glint], "applied at launch");
-    assert_eq!(shown.windows.borrow()[&first], AppIcon::Glint);
+    assert_eq!(*shown.app.borrow(), [AppIcon::Sunset], "applied at launch");
+    assert_eq!(shown.windows.borrow()[&first], AppIcon::Sunset);
 
     run(cx, &fx, CommandId::OpenSettings);
     click(cx, &fx, "settings-nav-appearance");
     click(cx, &fx, "setting-app-icon-classic");
-    assert_eq!(*shown.app.borrow(), [AppIcon::Glint, AppIcon::Classic]);
+    assert_eq!(*shown.app.borrow(), [AppIcon::Sunset, AppIcon::Classic]);
     assert_eq!(shown.windows.borrow()[&first], AppIcon::Classic);
     assert_eq!(settings_file(&fx)["appIcon"], Value::from("classic"));
     assert_eq!(reloaded(&fx).settings.app_icon, "classic");
@@ -1434,13 +1434,38 @@ fn the_app_icon_row_changes_the_icon_of_every_window(cx: &mut TestAppContext) {
 
     cx.update(AppState::reset_settings);
     cx.run_until_parked();
-    assert_eq!(shown.app.borrow().last(), Some(&AppIcon::Glint));
+    assert_eq!(shown.app.borrow().last(), Some(&AppIcon::Sunset));
     assert!(shown
         .windows
         .borrow()
         .values()
-        .all(|i| *i == AppIcon::Glint));
-    assert_eq!(settings_file(&fx)["appIcon"], Value::from("glint"));
+        .all(|i| *i == AppIcon::Sunset));
+    assert_eq!(settings_file(&fx)["appIcon"], Value::from("sunset"));
+}
+
+/// #2353: Sunset was saved as "glint" before its name changed. Such a file
+/// still shows it, chosen in its row too.
+#[gpui_kit::test]
+fn an_app_icon_saved_under_its_old_name_is_still_chosen(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, Some(r#"{"appIcon": "glint"}"#));
+    let chosen = cx.read(explorer_gpui::ui::app_icon::chosen);
+    assert_eq!(chosen, explorer_gpui::domain::app_icon::AppIcon::Sunset);
+    run(cx, &fx, CommandId::OpenSettings);
+    click(cx, &fx, "settings-nav-appearance");
+    // The chosen icon's name is in the stronger text colour.
+    let colour = |cx: &mut TestAppContext, name: &str| {
+        cx.update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.text() == name)
+                .map(|t| t.color())
+        })
+        .unwrap()
+        .unwrap_or_else(|| panic!("{name} is shown"))
+    };
+    let primary = cx.read(|cx| explorer_gpui::ui::theme::hsla(Tokens::get(cx).t.text_primary));
+    assert!(common::paint::same(colour(cx, "Sunset"), primary));
+    assert!(!common::paint::same(colour(cx, "Classic"), primary));
 }
 
 /// The New Pane Layout row decides where New Pane puts the pane (#228):

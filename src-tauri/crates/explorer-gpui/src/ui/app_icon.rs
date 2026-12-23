@@ -1,6 +1,6 @@
 //! Applies the app icon setting to the running app (#2316): each window's
 //! icon and the user's shortcuts on Windows, the Dock's on macOS, the user's
-//! icon theme on Linux. The packaged icon stays Glint.
+//! icon theme on Linux. The packaged icon stays Sunset.
 
 use gpui_kit::*;
 
@@ -21,7 +21,7 @@ pub struct Nowhere;
 impl Host for Nowhere {}
 
 /// The icon the settings choose.
-fn chosen(cx: &App) -> AppIcon {
+pub fn chosen(cx: &App) -> AppIcon {
     AppIcon::from_id(&AppState::get(cx).settings.app_icon).unwrap_or_default()
 }
 
@@ -71,7 +71,7 @@ impl Host for Desktop {
         };
         let image = match icon {
             // No image of our own: AppKit goes back to the bundle's icon.
-            AppIcon::Glint => None,
+            AppIcon::Sunset => None,
             AppIcon::Classic => NSImage::initWithData(
                 NSImage::alloc(),
                 &NSData::with_bytes(include_bytes!("../../../../icons/classic/macos.png")),
@@ -100,7 +100,7 @@ impl Host for Desktop {
         });
         // The resource ids `build.rs` embeds.
         let resource = match icon {
-            AppIcon::Glint => 2,
+            AppIcon::Sunset => 2,
             AppIcon::Classic => 3,
         };
         CHOICES.send(resource).ok();
@@ -218,11 +218,11 @@ mod win32 {
                         .map(|kind| SendMessageW(hwnd, WM_GETICON, kind as usize, 0))
                 }
             };
-            let glint = shown(AppIcon::Glint);
+            let sunset = shown(AppIcon::Sunset);
             let classic = shown(AppIcon::Classic);
-            assert!(glint.iter().chain(&classic).all(|icon| *icon != 0));
-            assert!(glint[0] != classic[0] && glint[1] != classic[1]);
-            assert_eq!(shown(AppIcon::Glint), glint, "back to the same icons");
+            assert!(sunset.iter().chain(&classic).all(|icon| *icon != 0));
+            assert!(sunset[0] != classic[0] && sunset[1] != classic[1]);
+            assert_eq!(shown(AppIcon::Sunset), sunset, "back to the same icons");
             unsafe { DestroyWindow(hwnd) };
         }
     }

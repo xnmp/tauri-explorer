@@ -14,8 +14,8 @@ use explorer_platform::installed_plugins::file_view::{
 };
 use explorer_platform::installed_plugins::ui_protocol::UiEffect;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::base::{ElementExt as _, TestTextExt as _};
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde::Serialize;
@@ -116,8 +116,7 @@ impl PaneView {
     /// Whether the folder shown can have a file view: one on this computer.
     pub fn can_have_file_view(&self) -> bool {
         self.state.picking().is_none()
-            && (self.state.drawn_folder())
-                .is_some_and(|p| !p.is_empty() && !p.contains("://"))
+            && (self.state.drawn_folder()).is_some_and(|p| !p.is_empty() && !p.contains("://"))
     }
 
     /// Starts, keeps or ends the backend session, so there is one exactly
@@ -137,7 +136,9 @@ impl PaneView {
             }
         }
         self.end_file_view(cx);
-        let Some((package, decl)) = wanted else { return };
+        let Some((package, decl)) = wanted else {
+            return;
+        };
         let view = FileView::new(
             crate::ui::plugin_surface::next_session_id(),
             package,
@@ -210,7 +211,12 @@ impl PaneView {
     }
 
     fn send_next_file_event(&mut self, cx: &mut Context<Self>) {
-        let Some(view) = self.state.file_view.as_ref().filter(|_| !self.files.sending) else {
+        let Some(view) = self
+            .state
+            .file_view
+            .as_ref()
+            .filter(|_| !self.files.sending)
+        else {
             return;
         };
         let Some(event) = self.files.outbox.pop_front() else {
@@ -297,7 +303,9 @@ impl PaneView {
                     continue;
                 };
                 cx.spawn(async move |this, cx| {
-                    let Ok(Some(paths)) = picked.await else { return };
+                    let Ok(Some(paths)) = picked.await else {
+                        return;
+                    };
                     let Some(target) = paths.into_iter().next() else {
                         return;
                     };
@@ -320,7 +328,11 @@ impl PaneView {
     }
 
     /// Takes a `plugin:file-view-update` for this pane's session.
-    pub(crate) fn apply_file_view_update(&mut self, update: FileViewUpdate, cx: &mut Context<Self>) {
+    pub(crate) fn apply_file_view_update(
+        &mut self,
+        update: FileViewUpdate,
+        cx: &mut Context<Self>,
+    ) {
         if self.file_session() != Some(update.session_id.as_str()) {
             return;
         }
@@ -336,6 +348,7 @@ impl PaneView {
         };
         let was_shown = view.loaded;
         let before: HashSet<String> = view.groups.item_ids().map(str::to_string).collect();
+        let places = view.groups.paths();
         match view.receive(update) {
             Ok(true) => {}
             Ok(false) => return,
@@ -343,6 +356,12 @@ impl PaneView {
                 cx.emit(PaneEvent::Toast(ToastKind::Error, error));
                 self.end_file_view(cx);
                 return cx.notify();
+            }
+        }
+        // An image saved or renamed stays selected where it went.
+        for (id, path) in view.groups.paths() {
+            if let Some(old) = places.get(&id).filter(|old| **old != path) {
+                self.state.selection.follow(old, &path);
             }
         }
         let added: HashSet<String> = view
@@ -730,11 +749,7 @@ impl PaneView {
 
     // ── Drawing ───────────────────────────────────────────────────────────
 
-    pub(super) fn render_file_view(
-        &mut self,
-        tk: &Tokens,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn render_file_view(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         self.reveal_selected_member(cx);
         let anchor = self.file_view_anchor();
         let Some((layout, sizes)) = self.file_layout() else {
@@ -949,17 +964,13 @@ impl PaneView {
             })
         };
         let spinner = group.busy.then(|| {
-            square(div()).child(
-                div()
-                    .absolute()
-                    .top(tk.px(3.))
-                    .right(tk.px(3.))
-                    .child(crate::ui::spinner::spinner(
-                        SharedString::from(format!("group-busy-{id}")),
-                        crate::ui::spinner::Size::ProgressRow,
-                        tk,
-                    )),
-            )
+            square(div()).child(div().absolute().top(tk.px(3.)).right(tk.px(3.)).child(
+                crate::ui::spinner::spinner(
+                    SharedString::from(format!("group-busy-{id}")),
+                    crate::ui::spinner::Size::ProgressRow,
+                    tk,
+                ),
+            ))
         });
         let unsaved = group.unsaved.then(|| {
             square(div()).child(
@@ -1010,7 +1021,14 @@ impl PaneView {
         let picture = path
             .as_deref()
             .and_then(|p| {
-                self.loose_thumbnail(p, group.version, layout.tile, (layout.icon(), layout.icon()), tk, cx)
+                self.loose_thumbnail(
+                    p,
+                    group.version,
+                    layout.tile,
+                    (layout.icon(), layout.icon()),
+                    tk,
+                    cx,
+                )
             })
             .unwrap_or_else(|| self.blank_picture(group.busy, layout.icon(), tk));
         let label = layout.show_names.then(|| {
@@ -1130,11 +1148,11 @@ impl PaneView {
                     this.row_mouse_down(&right, e, w, cx)
                 }),
             )
-            .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
-                this.row_click(&clicked, e, cx)
-            }));
-        let cursor = (self.state.selection.cursor() == Some(path.as_str()))
-            .then(|| self.cursor_row.clone());
+            .on_click(
+                cx.listener(move |this, e: &ClickEvent, _, cx| this.row_click(&clicked, e, cx)),
+            );
+        let cursor =
+            (self.state.selection.cursor() == Some(path.as_str())).then(|| self.cursor_row.clone());
         let hits = self.marquee.hits.clone();
         el.on_prepaint(move |bounds, window, _| {
             Self::record_hit(&hits, path, bounds, window);
@@ -1179,8 +1197,12 @@ impl PaneView {
             .items_center()
             .justify_center()
             .child(if busy {
-                crate::ui::spinner::spinner("file-view-busy", crate::ui::spinner::Size::ProgressRow, tk)
-                    .into_any_element()
+                crate::ui::spinner::spinner(
+                    "file-view-busy",
+                    crate::ui::spinner::Size::ProgressRow,
+                    tk,
+                )
+                .into_any_element()
             } else {
                 Icon::new(IconName::GalleryVerticalEnd)
                     .with_size(tk.px((glyph / 3.0).clamp(16.0, 40.0)))
@@ -1389,7 +1411,10 @@ impl PaneView {
             .children(self.item_actions(group, item, tk, cx));
         match &self.files.arrived {
             Some((added, at)) if added.contains(&item.id) => {
-                let since = cx.background_executor().now().saturating_duration_since(*at);
+                let since = cx
+                    .background_executor()
+                    .now()
+                    .saturating_duration_since(*at);
                 crate::ui::motion::fade_in_after(
                     tile,
                     ElementId::from(SharedString::from(format!("fade-{id}"))),
@@ -1414,7 +1439,10 @@ impl PaneView {
         if item.actions.is_empty() {
             return None;
         }
-        let shown = item.actions.iter().filter(|a| !a.label.ends_with('\u{2026}'));
+        let shown = item
+            .actions
+            .iter()
+            .filter(|a| !a.label.ends_with('\u{2026}'));
         let buttons: Vec<AnyElement> = shown
             .take(2)
             .map(|action| {
@@ -1626,7 +1654,8 @@ impl PaneView {
         };
         let lit = |group: usize, at: usize| {
             related.is_some_and(|r| {
-                item(group, at).is_some_and(|i| r.contains(&(row.open[group].clone(), i.id.clone())))
+                item(group, at)
+                    .is_some_and(|i| r.contains(&(row.open[group].clone(), i.id.clone())))
             })
         };
         let place = |group: usize, at: usize| item(group, at).and_then(|i| i.place.as_ref());
@@ -1637,23 +1666,23 @@ impl PaneView {
             if bottom < from || top > to {
                 continue;
             }
-            let tone = net
-                .from
-                .iter()
-                .find_map(|&i| place(net.group, i))
-                .map_or(Tone::Plain, |p| match p.kind {
-                    PlaceKind::Outside => Tone::Outside,
-                    PlaceKind::Subfolder => Tone::Subfolder,
-                });
+            let tone =
+                net.from
+                    .iter()
+                    .find_map(|&i| place(net.group, i))
+                    .map_or(Tone::Plain, |p| match p.kind {
+                        PlaceKind::Outside => Tone::Outside,
+                        PlaceKind::Subfolder => Tone::Subfolder,
+                    });
             let source_lit = net.from.iter().any(|&i| lit(net.group, i));
             let end_lit = |to: EndAt| {
                 source_lit
                     && match to {
                         EndAt::Item(i) => lit(net.group, i),
                         EndAt::Junction(j) => band.nets.get(j).is_some_and(|j| {
-                            j.ends.iter().any(
-                                |e| matches!(e.to, EndAt::Item(i) if lit(net.group, i)),
-                            )
+                            j.ends
+                                .iter()
+                                .any(|e| matches!(e.to, EndAt::Item(i) if lit(net.group, i)))
                         }),
                     }
             };
@@ -1702,13 +1731,7 @@ impl Drawing {
     /// Adds the parts of `net` that show between `from` and `to`. A net's
     /// ends are in order from top to bottom, so the last one drawn covers
     /// the shared part of all others.
-    fn net(
-        &mut self,
-        net: &Net,
-        (from, to): (f32, f32),
-        tone: Tone,
-        lit: impl Fn(EndAt) -> bool,
-    ) {
+    fn net(&mut self, net: &Net, (from, to): (f32, f32), tone: Tone, lit: impl Fn(EndAt) -> bool) {
         let on: Vec<bool> = net.ends.iter().map(|e| lit(e.to)).collect();
         let last = net.ends.len().saturating_sub(1);
         let last_on = on.iter().rposition(|&l| l);
@@ -1760,11 +1783,7 @@ impl Drawing {
                 Tone::Outside => outside,
             }
         };
-        let hang = -band
-            .nets
-            .iter()
-            .map(|n| n.start.1)
-            .fold(0.0f32, f32::min);
+        let hang = -band.nets.iter().map(|n| n.start.1).fold(0.0f32, f32::min);
         div()
             .id("file-view-lines")
             .test_support()
@@ -1819,9 +1838,7 @@ impl Drawing {
                         for &(tone, (x, y)) in &self.dots {
                             let r = 2.5;
                             let dot = Bounds::from_corners(at((x - r, y - r)), at((x + r, y + r)));
-                            window.paint_quad(
-                                fill(dot, color(tone)).corner_radii(px(r * scale)),
-                            );
+                            window.paint_quad(fill(dot, color(tone)).corner_radii(px(r * scale)));
                         }
                     },
                 )

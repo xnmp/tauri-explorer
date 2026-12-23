@@ -47,7 +47,9 @@ fn names(cells: &[Cell], listing: &[(usize, String)]) -> Vec<String> {
         .map(|c| match c {
             Cell::Create => "+".into(),
             Cell::Entry(pos) => listing[*pos].1.clone(),
-            Cell::Group { id, cover } => format!("[{id}{}]", if cover.is_some() { "" } else { "?" }),
+            Cell::Group { id, cover } => {
+                format!("[{id}{}]", if cover.is_some() { "" } else { "?" })
+            }
         })
         .collect()
 }
@@ -82,7 +84,8 @@ fn layout(names: &[&str], groups: &Groups, columns: usize) -> Layout {
 fn a_group_takes_its_covers_place_and_its_files_leave_the_listing() {
     let list = listing(&["a", "b", "c", "d"]);
     let g = groups(vec![group("G", Some("c"), &["a"], vec![])]);
-    let shown = |creating, filtered| names(&cells(list.iter().cloned(), &g, creating, filtered), &list);
+    let shown =
+        |creating, filtered| names(&cells(list.iter().cloned(), &g, creating, filtered), &list);
     assert_eq!(shown(false, false), ["b", "[G]", "d"]);
     assert_eq!(shown(true, false), ["+", "b", "[G]", "d"]);
 }
@@ -121,7 +124,10 @@ fn an_open_group_pushes_the_rows_under_its_own_down() {
     assert!(tile.y >= y(&after, "a") + 150.0);
     assert!(y(&after, "d") >= tile.y + tile.height);
     assert!(y(&after, "d") > y(&before, "d"));
-    assert_eq!(after.height - before.height, y(&after, "d") - y(&before, "d"));
+    assert_eq!(
+        after.height - before.height,
+        y(&after, "d") - y(&before, "d")
+    );
     assert!(before.spots().rect("b").is_none(), "closed, it has none");
 }
 
@@ -137,12 +143,20 @@ fn reading_order_is_the_row_then_what_is_open_under_it() {
     let spots = l.spots();
     let order: Vec<String> = (0..spots.len()).map(|i| spots.path(i)).collect();
     assert_eq!(order, ["a", "c", "b", "d"]);
-    let go = |key, from: &str| spots.step(key, spots.index_of(from), 400.0).map(|i| spots.path(i));
+    let go = |key, from: &str| {
+        spots
+            .step(key, spots.index_of(from), 400.0)
+            .map(|i| spots.path(i))
+    };
     assert_eq!(go(Move::Down, "a").as_deref(), Some("b"));
     assert_eq!(go(Move::Down, "b").as_deref(), Some("d"));
     assert_eq!(go(Move::Up, "d").as_deref(), Some("b"));
     assert_eq!(go(Move::Right, "c").as_deref(), Some("b"));
-    assert_eq!(go(Move::Down, "d").as_deref(), Some("d"), "the last row stays");
+    assert_eq!(
+        go(Move::Down, "d").as_deref(),
+        Some("d"),
+        "the last row stays"
+    );
     assert_eq!(go(Move::End, "a").as_deref(), Some("d"));
     assert_eq!(spots.step(Move::Down, None, 400.0), Some(0));
     assert_eq!(Spots::default().step(Move::Down, None, 400.0), None);
@@ -199,7 +213,12 @@ fn frames_of_one_change_apply_together() {
 #[test]
 fn a_group_too_big_for_a_frame_arrives_in_parts() {
     let mut g = Groups::default();
-    let open = group("a", Some("a"), &["m1"], vec![item("a", Some("a"), &[]), item("b", Some("b"), &["c"])]);
+    let open = group(
+        "a",
+        Some("a"),
+        &["m1"],
+        vec![item("a", Some("a"), &[]), item("b", Some("b"), &["c"])],
+    );
     let part = |id: &str, items| FileGroupPart {
         id: id.into(),
         members: vec!["m2".into()],
@@ -215,15 +234,24 @@ fn a_group_too_big_for_a_frame_arrives_in_parts() {
         ..FileViewUpdate::default()
     };
     assert_eq!(g.receive(first), Ok(false));
-    assert_eq!(g.receive(rest("a", vec![item("c", Some("c"), &["a"])])), Ok(true));
+    assert_eq!(
+        g.receive(rest("a", vec![item("c", Some("c"), &["a"])])),
+        Ok(true)
+    );
     let whole = g.get("a").unwrap();
     assert_eq!((whole.items.len(), whole.members.len()), (3, 2));
-    assert!(g.receive(rest("a", vec![])).is_err(), "nothing of this change to continue");
+    assert!(
+        g.receive(rest("a", vec![])).is_err(),
+        "nothing of this change to continue"
+    );
     let broken = FileViewUpdate {
         groups: vec![open],
         ..FileViewUpdate::default()
     };
-    assert!(Groups::default().receive(broken).is_err(), "made from an item never sent");
+    assert!(
+        Groups::default().receive(broken).is_err(),
+        "made from an item never sent"
+    );
 }
 
 #[test]
@@ -234,11 +262,19 @@ fn unavailable_files_are_not_selectable() {
         "a",
         Some("a"),
         &[],
-        vec![item("a", Some("a"), &[]), gone, item("pending", None, &["a"])],
+        vec![
+            item("a", Some("a"), &[]),
+            gone,
+            item("pending", None, &["a"]),
+        ],
     )]);
     let l = layout(&["a"], &g, 3);
     assert_eq!(l.spots().len(), 1);
-    assert_eq!(l.rows[0].band.as_ref().unwrap().tiles.len(), 2, "drawn all the same");
+    assert_eq!(
+        l.rows[0].band.as_ref().unwrap().tiles.len(),
+        2,
+        "drawn all the same"
+    );
     assert!(g.find("g").is_none());
 }
 
@@ -247,7 +283,12 @@ fn nothing_and_nonsense_lay_out() {
     let empty = layout(&[], &Groups::default(), 0);
     assert_eq!((empty.rows.len(), empty.spots().len()), (0, 0));
     assert!(empty.rows_between(-10.0, 1e9).is_empty());
-    let g = groups(vec![group("G", Some("a"), &["a", "zz"], vec![item("G", Some("a"), &["G"])])]);
+    let g = groups(vec![group(
+        "G",
+        Some("a"),
+        &["a", "zz"],
+        vec![item("G", Some("a"), &["G"])],
+    )]);
     let mut odd = sizes(1);
     odd.width = 0.0;
     odd.cell_width = 0.0;
@@ -269,7 +310,14 @@ fn nothing_and_nonsense_lay_out() {
 fn a_large_folder_lays_out_quickly_and_draws_only_what_is_near() {
     let files: Vec<String> = (0..10_000).map(|i| format!("f{i:05}")).collect();
     let mut list: Vec<FileGroup> = (0..2_000)
-        .map(|i| group(&format!("g{i}"), Some(&files[i * 4]), &[&files[i * 4 + 1]], vec![]))
+        .map(|i| {
+            group(
+                &format!("g{i}"),
+                Some(&files[i * 4]),
+                &[&files[i * 4 + 1]],
+                vec![],
+            )
+        })
         .collect();
     let items = (0..1_000)
         .map(|i| {

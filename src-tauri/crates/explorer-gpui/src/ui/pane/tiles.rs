@@ -1357,7 +1357,13 @@ thread_local! {
 /// A tile name's lines in a label `width` device px wide, shaped as the
 /// label paints them: the UI font at 13px (semibold for an open folder) in
 /// the body's letter spacing.
-pub(super) fn label_lines(name: &str, width: f32, tk: &Tokens, bold: bool, cx: &App) -> Vec<String> {
+pub(super) fn label_lines(
+    name: &str,
+    width: f32,
+    tk: &Tokens,
+    bold: bool,
+    cx: &App,
+) -> Vec<String> {
     let size = tk.text_px(13.);
     let spacing = tk.body_tracking();
     let key = (

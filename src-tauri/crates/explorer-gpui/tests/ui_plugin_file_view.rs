@@ -18,20 +18,21 @@ use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::plugins;
 use explorer_platform::installed_plugins::file_view::{FileViewUpdate, UPDATE};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{
-    point, px, InputEvent as _, Modifiers, MouseButton, TestAppContext,
-};
+use gpui_kit::{point, px, InputEvent as _, Modifiers, MouseButton, TestAppContext};
 use serde_json::{json, Value};
 
 const VIEW: &str = "graph";
 type Calls = Arc<Mutex<Vec<(String, Value)>>>;
 type Answer = Arc<Mutex<Option<Result<Value, String>>>>;
+/// What a method answers while `Answer` is unset, by its name.
+type Replies = Arc<Mutex<std::collections::HashMap<String, Value>>>;
 
 struct View {
     fx: Fixture,
     calls: Calls,
     /// The next event's answer; `{}` when unset.
     answer: Answer,
+    replies: Replies,
 }
 
 fn package() -> Package {
@@ -49,6 +50,25 @@ fn package() -> Package {
                 "commands": [{
                     "id": "graph.toggle", "label": "Toggle Graph View",
                     "action": {"kind": "toggleFileView", "viewId": VIEW}
+                }, {
+                    "id": "graph.edit", "label": "Edit in Graph", "shortcut": "Ctrl+Alt+E",
+                    "action": {"kind": "openDialog", "dialogId": "graph.edit"}
+                }, {
+                    "id": "graph.taken", "label": "Taken in Graph", "shortcut": "Ctrl+C",
+                    "action": {"kind": "toggleFileView", "viewId": VIEW}
+                }],
+                "contextMenu": [{
+                    "id": "graph.edit", "label": "Edit\u{2026}", "command": "graph.edit",
+                    "when": {"minCount": 1, "kinds": ["file"]},
+                    "action": {"kind": "openDialog", "dialogId": "graph.edit"}
+                }],
+                "dialogs": [{
+                    "id": "graph.edit", "title": "Edit", "surfaceId": "edit",
+                    "width": 480.0, "scope": "pane"
+                }],
+                "previewInfo": [{
+                    "id": "graph.info", "when": {"kinds": ["file"], "extensions": ["png"]},
+                    "method": "info"
                 }]
             }))
             .unwrap(),
@@ -60,13 +80,18 @@ impl View {
     /// A folder of `files` whose pane shows the view, answered with nothing.
     fn open(cx: &mut TestAppContext, files: &[&str], dirs: &[&str]) -> View {
         let (calls, answer) = (Calls::default(), Answer::default());
+        let replies = Replies::default();
         let packages = Memory::default();
         let mut inner = packages.0.lock().unwrap();
         inner.packages = vec![package()];
-        let (c, a) = (calls.clone(), answer.clone());
+        let (c, a, r) = (calls.clone(), answer.clone(), replies.clone());
         inner.invoker = Some(Arc::new(move |_, method, params| {
             c.lock().unwrap().push((method.to_string(), params));
-            a.lock().unwrap().take().unwrap_or(Ok(json!({})))
+            let once = a.lock().unwrap().take();
+            once.unwrap_or_else(|| {
+                let known = r.lock().unwrap().get(method).cloned();
+                Ok(known.unwrap_or_else(|| json!({})))
+            })
         }));
         drop(inner);
         let fx = fixture(cx, Scripted::available(), files, dirs, move |s| {
@@ -74,7 +99,12 @@ impl View {
         });
         cx.update(|cx| plugins::refresh_installed_packages(cx));
         fx.settle(cx);
-        let view = View { fx, calls, answer };
+        let view = View {
+            fx,
+            calls,
+            answer,
+            replies,
+        };
         view.choose(cx);
         view
     }
@@ -118,7 +148,10 @@ impl View {
             .partition(|(m, _)| m == "fileView.event");
         *calls = rest;
         let events: Vec<(String, Value)> = events;
-        events.into_iter().map(|(_, p)| p["event"].clone()).collect()
+        events
+            .into_iter()
+            .map(|(_, p)| p["event"].clone())
+            .collect()
     }
 
     fn push(&self, cx: &mut TestAppContext, mut update: Value) {
@@ -129,7 +162,8 @@ impl View {
     }
 
     fn click(&self, cx: &mut TestAppContext, id: String) {
-        self.fx.with_window(cx, |w, cx| w.click(gpui_kit::SharedString::from(id), cx));
+        self.fx
+            .with_window(cx, |w, cx| w.click(gpui_kit::SharedString::from(id), cx));
         self.fx.settle(cx);
     }
 
@@ -241,11 +275,22 @@ fn a_group_stands_for_its_files_and_opens_into_tiles(cx: &mut TestAppContext) {
     let v = View::open(cx, &FILES, &["folder"]);
     let open = v.last("fileView.open").unwrap();
     assert_eq!(open["surfaceId"], "graph");
-    assert_eq!(open["directory"], json!(v.fx.path("")).as_str().unwrap().trim_end_matches(['/', '\\']));
+    assert_eq!(
+        open["directory"],
+        json!(v.fx.path(""))
+            .as_str()
+            .unwrap()
+            .trim_end_matches(['/', '\\'])
+    );
     assert_eq!(v.view(cx), ViewMode::Details, "nothing answered yet");
     v.push(cx, json!({"reset": true, "groups": [v.family(false)]}));
     assert_eq!(v.view(cx), ViewMode::Tiles);
-    for (name, shown) in [("root.png", true), ("notes.md", true), ("a.png", false), ("b.png", false)] {
+    for (name, shown) in [
+        ("root.png", true),
+        ("notes.md", true),
+        ("a.png", false),
+        ("b.png", false),
+    ] {
         assert_eq!(v.drawn(cx, v.entry(name)), shown, "{name} while closed");
     }
     v.push(cx, json!({"groups": [v.family(true)]}));
@@ -278,9 +323,15 @@ fn the_first_click_selects_and_shows_more_and_the_next_one_flips(cx: &mut TestAp
     let v = opened(cx);
     v.click(cx, v.entry("a.png"));
     assert_eq!(v.selected(cx), ["a.png"]);
-    assert_eq!(v.events(), [json!({"kind": "expand", "group": "g", "item": "a"})]);
+    assert_eq!(
+        v.events(),
+        [json!({"kind": "expand", "group": "g", "item": "a"})]
+    );
     v.click(cx, v.entry("a.png"));
-    assert_eq!(v.events(), [json!({"kind": "toggle", "group": "g", "item": "a"})]);
+    assert_eq!(
+        v.events(),
+        [json!({"kind": "toggle", "group": "g", "item": "a"})]
+    );
     // A leaf has nothing to flip.
     v.click(cx, v.entry("b.png"));
     v.events();
@@ -289,10 +340,16 @@ fn the_first_click_selects_and_shows_more_and_the_next_one_flips(cx: &mut TestAp
     // The caret flips without selecting.
     v.click(cx, "item-caret-a".into());
     assert_eq!(v.selected(cx), ["b.png"]);
-    assert_eq!(v.events(), [json!({"kind": "toggle", "group": "g", "item": "a"})]);
+    assert_eq!(
+        v.events(),
+        [json!({"kind": "toggle", "group": "g", "item": "a"})]
+    );
     // The cover's own button closes the group.
     v.click(cx, "group-caret-g".into());
-    assert_eq!(v.events(), [json!({"kind": "openGroup", "group": "g", "open": false})]);
+    assert_eq!(
+        v.events(),
+        [json!({"kind": "openGroup", "group": "g", "open": false})]
+    );
 }
 
 #[gpui_kit::test]
@@ -318,7 +375,10 @@ fn a_file_from_elsewhere_is_selected_but_file_commands_leave_it_alone(cx: &mut T
     let (roots, picked) = v.pane(cx, |p, _| {
         (p.state.operation_roots(), p.state.picked_entries())
     });
-    assert!(roots.is_empty(), "nothing to cut, delete or move: {roots:?}");
+    assert!(
+        roots.is_empty(),
+        "nothing to cut, delete or move: {roots:?}"
+    );
     assert_eq!(picked.len(), 1, "plugins act on it");
     // It leaves the selection with its tile.
     v.push(cx, json!({"groups": [v.family(false)]}));
@@ -334,7 +394,10 @@ fn the_menu_of_a_file_from_elsewhere_has_the_views_actions(cx: &mut TestAppConte
     for want in ["Open", "Save", "Delete"] {
         assert!(texts.iter().any(|t| t == want), "{want} in {texts:?}");
     }
-    assert!(!texts.iter().any(|t| t == "Cut" || t == "Rename"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| t == "Cut" || t == "Rename"),
+        "{texts:?}"
+    );
     *v.answer.lock().unwrap() = Some(Ok(json!({"effects": [
         {"kind": "toast", "tone": "critical", "message": "The disk is full"}
     ]})));
@@ -345,7 +408,11 @@ fn the_menu_of_a_file_from_elsewhere_has_the_views_actions(cx: &mut TestAppConte
         [json!({"kind": "act", "group": "g", "item": "t", "action": "save"})]
     );
     assert!(v.fx.toasts(cx).iter().any(|(_, t)| t == "The disk is full"));
-    assert_eq!(v.view(cx), ViewMode::Tiles, "a refused action keeps the view");
+    assert_eq!(
+        v.view(cx),
+        ViewMode::Tiles,
+        "a refused action keeps the view"
+    );
 }
 
 #[gpui_kit::test]
@@ -360,7 +427,11 @@ fn arrow_keys_walk_the_tiles_in_reading_order(cx: &mut TestAppContext) {
     seen.dedup();
     let mut all = seen.clone();
     all.sort();
-    assert_eq!(all, ["a.png", "b.png", "notes.md", "root.png", "t.png", "zeta.md"], "{seen:?}");
+    assert_eq!(
+        all,
+        ["a.png", "b.png", "notes.md", "root.png", "t.png", "zeta.md"],
+        "{seen:?}"
+    );
     v.fx.keys(cx, "home");
     assert_eq!(v.selected(cx), ["folder"]);
     v.fx.keys(cx, "shift-end");
@@ -384,24 +455,70 @@ fn a_marquee_selects_the_tiles_it_covers(cx: &mut TestAppContext) {
     v.fx.settle(cx);
     cx.simulate_mouse_up_in(v.fx.handle, to, mods);
     v.fx.settle(cx);
-    assert!(v.selected(cx).contains(&"t.png".to_string()), "{:?}", v.selected(cx));
+    assert!(
+        v.selected(cx).contains(&"t.png".to_string()),
+        "{:?}",
+        v.selected(cx)
+    );
 }
 
 trait Mouse {
-    fn simulate_mouse_down_in(&mut self, w: gpui_kit::AnyWindowHandle, at: gpui_kit::Point<gpui_kit::Pixels>, m: Modifiers);
-    fn simulate_mouse_move_in(&mut self, w: gpui_kit::AnyWindowHandle, at: gpui_kit::Point<gpui_kit::Pixels>, m: Modifiers);
-    fn simulate_mouse_up_in(&mut self, w: gpui_kit::AnyWindowHandle, at: gpui_kit::Point<gpui_kit::Pixels>, m: Modifiers);
+    fn simulate_mouse_down_in(
+        &mut self,
+        w: gpui_kit::AnyWindowHandle,
+        at: gpui_kit::Point<gpui_kit::Pixels>,
+        m: Modifiers,
+    );
+    fn simulate_mouse_move_in(
+        &mut self,
+        w: gpui_kit::AnyWindowHandle,
+        at: gpui_kit::Point<gpui_kit::Pixels>,
+        m: Modifiers,
+    );
+    fn simulate_mouse_up_in(
+        &mut self,
+        w: gpui_kit::AnyWindowHandle,
+        at: gpui_kit::Point<gpui_kit::Pixels>,
+        m: Modifiers,
+    );
 }
 
 impl Mouse for TestAppContext {
-    fn simulate_mouse_down_in(&mut self, w: gpui_kit::AnyWindowHandle, at: gpui_kit::Point<gpui_kit::Pixels>, m: Modifiers) {
-        gpui_kit::VisualTestContext::from_window(w, self).simulate_mouse_down(at, MouseButton::Left, m)
+    fn simulate_mouse_down_in(
+        &mut self,
+        w: gpui_kit::AnyWindowHandle,
+        at: gpui_kit::Point<gpui_kit::Pixels>,
+        m: Modifiers,
+    ) {
+        gpui_kit::VisualTestContext::from_window(w, self).simulate_mouse_down(
+            at,
+            MouseButton::Left,
+            m,
+        )
     }
-    fn simulate_mouse_move_in(&mut self, w: gpui_kit::AnyWindowHandle, at: gpui_kit::Point<gpui_kit::Pixels>, m: Modifiers) {
-        gpui_kit::VisualTestContext::from_window(w, self).simulate_mouse_move(at, MouseButton::Left, m)
+    fn simulate_mouse_move_in(
+        &mut self,
+        w: gpui_kit::AnyWindowHandle,
+        at: gpui_kit::Point<gpui_kit::Pixels>,
+        m: Modifiers,
+    ) {
+        gpui_kit::VisualTestContext::from_window(w, self).simulate_mouse_move(
+            at,
+            MouseButton::Left,
+            m,
+        )
     }
-    fn simulate_mouse_up_in(&mut self, w: gpui_kit::AnyWindowHandle, at: gpui_kit::Point<gpui_kit::Pixels>, m: Modifiers) {
-        gpui_kit::VisualTestContext::from_window(w, self).simulate_mouse_up(at, MouseButton::Left, m)
+    fn simulate_mouse_up_in(
+        &mut self,
+        w: gpui_kit::AnyWindowHandle,
+        at: gpui_kit::Point<gpui_kit::Pixels>,
+        m: Modifiers,
+    ) {
+        gpui_kit::VisualTestContext::from_window(w, self).simulate_mouse_up(
+            at,
+            MouseButton::Left,
+            m,
+        )
     }
 }
 
@@ -412,7 +529,9 @@ fn a_view_with_nothing_leaves_the_pane_its_own(cx: &mut TestAppContext) {
     assert_eq!(v.view(cx), ViewMode::Details);
     assert!(v.drawn(cx, v.entry("a.png")));
     assert!(
-        v.fx.toasts(cx).iter().any(|(_, t)| t.contains("nothing to show")),
+        v.fx.toasts(cx)
+            .iter()
+            .any(|(_, t)| t.contains("nothing to show")),
         "asked for by hand, it says why nothing happened"
     );
     // Groups found later show; choosing a view of the pane's own leaves.
@@ -424,14 +543,20 @@ fn a_view_with_nothing_leaves_the_pane_its_own(cx: &mut TestAppContext) {
     });
     v.fx.settle(cx);
     assert_eq!(v.view(cx), ViewMode::List);
-    assert_eq!(v.last("fileView.close").unwrap()["sessionId"], json!(session));
+    assert_eq!(
+        v.last("fileView.close").unwrap()["sessionId"],
+        json!(session)
+    );
 }
 
 #[gpui_kit::test]
 fn the_palette_command_turns_the_view_on_and_off(cx: &mut TestAppContext) {
     let v = opened(cx);
     for want in [ViewMode::Details, ViewMode::Tiles] {
-        assert_eq!(v.fx.palette(cx, "Toggle Graph View")[0], "Toggle Graph View");
+        assert_eq!(
+            v.fx.palette(cx, "Toggle Graph View")[0],
+            "Toggle Graph View"
+        );
         v.fx.keys(cx, "enter");
         if want == ViewMode::Tiles {
             v.push(cx, json!({"reset": true, "groups": [v.family(false)]}));
@@ -450,13 +575,14 @@ fn the_view_follows_the_pane_into_other_folders(cx: &mut TestAppContext) {
     });
     v.fx.settle(cx);
     assert_ne!(v.session(), first);
-    assert!(v.last("fileView.open").unwrap()["directory"].as_str().unwrap().ends_with("folder"));
+    assert!(v.last("fileView.open").unwrap()["directory"]
+        .as_str()
+        .unwrap()
+        .ends_with("folder"));
     assert_eq!(v.last("fileView.close").unwrap()["sessionId"], json!(first));
     // The old session's late update changes nothing.
     let late = json!({"sessionId": first, "groups": [v.family(false)]});
-    cx.update(|cx| {
-        plugins::deliver_file_view_update(serde_json::from_value(late).unwrap(), cx)
-    });
+    cx.update(|cx| plugins::deliver_file_view_update(serde_json::from_value(late).unwrap(), cx));
     v.fx.settle(cx);
     assert_eq!(v.view(cx), ViewMode::Details);
 }
@@ -468,7 +594,13 @@ fn a_backend_that_lost_the_session_gets_a_new_one(cx: &mut TestAppContext) {
     *v.answer.lock().unwrap() = Some(Err("Unknown session".into()));
     v.click(cx, v.entry("a.png"));
     assert_ne!(v.session(), first, "opened again");
-    let opens = v.calls.lock().unwrap().iter().filter(|(m, _)| m == "fileView.open").count();
+    let opens = v
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| m == "fileView.open")
+        .count();
     assert_eq!(opens, 2, "once");
 }
 
@@ -521,8 +653,10 @@ fn a_large_folder_draws_only_the_tiles_near_the_viewport(cx: &mut TestAppContext
                 "parents": [if i < 4 { "g0".to_string() } else { format!("i{}", i / 3) }]}),
         })
         .collect();
-    let mut groups = vec![json!({"id": "g0", "title": "cover", "path": v.fx.path(&names[0]),
-        "available": true, "count": 1000, "open": true, "items": items})];
+    let mut groups = vec![
+        json!({"id": "g0", "title": "cover", "path": v.fx.path(&names[0]),
+        "available": true, "count": 1000, "open": true, "items": items}),
+    ];
     groups.extend((1..2_000).map(|i| {
         json!({"id": format!("g{i}"), "title": names[i * 4], "path": v.fx.path(&names[i * 4]),
             "available": true, "count": 2, "members": [v.fx.path(&names[i * 4 + 1])]})
@@ -543,7 +677,11 @@ fn a_large_folder_draws_only_the_tiles_near_the_viewport(cx: &mut TestAppContext
     const FRAMES: u32 = 40;
     for _ in 0..FRAMES {
         v.fx.with_window(cx, |w, cx| {
-            w.scroll("file-view", gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-300.))), cx)
+            w.scroll(
+                "file-view",
+                gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-300.))),
+                cx,
+            )
         });
         let took = v.fx.with_window(cx, |w, cx| {
             let start = std::time::Instant::now();
@@ -553,5 +691,247 @@ fn a_large_folder_draws_only_the_tiles_near_the_viewport(cx: &mut TestAppContext
         worst = worst.max(took);
         total += took;
     }
-    println!("scrolling 10,000 files, 1,000 open: mean {:?}, worst {worst:?}", total / FRAMES);
+    println!(
+        "scrolling 10,000 files, 1,000 open: mean {:?}, worst {worst:?}",
+        total / FRAMES
+    );
+}
+
+// --- Dialogs beside the panes, and what else the package adds ---
+
+/// An image form with two images, in a dialog over its pane.
+fn image_form(v: &View, paths: &[&str]) {
+    let paths: Vec<String> = paths.iter().map(|n| v.fx.path(n)).collect();
+    let view = json!({"title": "Edit image", "width": 480.0, "body": {
+        "kind": "fileDropZone", "id": "inputs", "label": "Add images", "paths": paths,
+        "acceptExtensions": ["png"], "maxFiles": 8, "thumbnails": true, "reorderable": true
+    }});
+    let mut replies = v.replies.lock().unwrap();
+    replies.insert("ui.open".into(), json!({ "view": view }));
+}
+
+fn run(cx: &mut TestAppContext, v: &View, id: CommandId) {
+    let ws = v.fx.ws.clone();
+    v.fx.with_window(cx, |w, cx| {
+        ws.update(cx, |ws, cx| ws.run(id, w, cx));
+    });
+    v.fx.settle(cx);
+}
+
+/// The events the dialog's backend got since the last look.
+fn dialog_events(v: &View) -> Vec<Value> {
+    let mut calls = v.calls.lock().unwrap();
+    let found = calls.iter().filter(|(m, _)| m == "ui.event");
+    let events = found.map(|(_, p)| p["event"].clone()).collect();
+    calls.retain(|(m, _)| m != "ui.event");
+    events
+}
+
+fn names(paths: &Value, field: Option<&str>) -> Vec<String> {
+    let name = |p: &Value| {
+        let path = field.map_or(p, |f| &p[f]).as_str().unwrap();
+        path.rsplit(['/', '\\']).next().unwrap().to_string()
+    };
+    paths.as_array().unwrap().iter().map(name).collect()
+}
+
+/// Where the entry `name` is drawn in the pane at `side` of a split tab.
+fn entry_in(
+    cx: &mut TestAppContext,
+    v: &View,
+    name: &str,
+    right: bool,
+) -> gpui_kit::Point<gpui_kit::Pixels> {
+    let id = gpui_kit::SharedString::from(v.entry(name));
+    v.fx.with_window(cx, |w, _| {
+        let entries = w.find_all(id).into_iter().map(|e| e.bounds());
+        let mut at: Vec<_> = entries
+            .map(|b| point(b.left() + px(24.), b.center().y))
+            .collect();
+        assert_eq!(at.len(), 2, "one in each pane");
+        at.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap());
+        if right {
+            *at.last().unwrap()
+        } else {
+            at[0]
+        }
+    })
+}
+
+fn press(cx: &mut TestAppContext, v: &View, at: gpui_kit::Point<gpui_kit::Pixels>) {
+    let none = Modifiers::none();
+    cx.simulate_mouse_down_in(v.fx.handle, at, none);
+    cx.simulate_mouse_up_in(v.fx.handle, at, none);
+    v.fx.settle(cx);
+}
+
+#[gpui_kit::test]
+fn a_dialog_gets_every_panes_picks_in_the_order_they_were_clicked(cx: &mut TestAppContext) {
+    let v = View::open(cx, &FILES, &[]);
+    v.pane(cx, |p, cx| p.choose_file_view(None, cx));
+    image_form(&v, &[]);
+    run(cx, &v, CommandId::SplitRight);
+    let at = entry_in(cx, &v, "root.png", true);
+    press(cx, &v, at);
+    let at = entry_in(cx, &v, "a.png", false);
+    press(cx, &v, at);
+    v.fx.keys(cx, "ctrl-alt-e");
+    v.fx.settle(cx);
+    let context = v.last("ui.open").expect("the dialog opened")["context"].clone();
+    assert_eq!(names(&context["selection"], Some("path")), ["a.png"]);
+    assert_eq!(
+        names(&context["picks"], Some("path")),
+        ["root.png", "a.png"]
+    );
+}
+
+#[gpui_kit::test]
+fn a_file_dragged_from_the_other_pane_drops_on_a_dialogs_image_area(cx: &mut TestAppContext) {
+    let v = View::open(cx, &FILES, &[]);
+    v.pane(cx, |p, cx| p.choose_file_view(None, cx));
+    image_form(&v, &["a.png"]);
+    run(cx, &v, CommandId::SplitRight);
+    v.fx.keys(cx, "ctrl-alt-e");
+    v.fx.settle(cx);
+    let window = v.fx.with_window(cx, |w, _| w.viewport_size());
+    let (dialog, zone) = v.fx.with_window(cx, |w, _| {
+        (
+            w.find("pane-dialog").bounds(),
+            w.find("ps-drop-inputs").bounds().center(),
+        )
+    });
+    assert!(
+        dialog.size.width < window.width * 0.7,
+        "over its own pane: {dialog:?}"
+    );
+    let from = entry_in(cx, &v, "b.png", dialog.left() < window.width * 0.3);
+    common::drag(cx, v.fx.handle, from, zone);
+    v.fx.settle(cx);
+    let events = dialog_events(&v);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["kind"], "dropFiles");
+    assert_eq!(names(&events[0]["paths"], None), ["b.png"]);
+    // The other pane still takes clicks, and the dialog stays.
+    press(cx, &v, from);
+    assert!(v.drawn(cx, "pane-dialog".into()));
+}
+
+#[gpui_kit::test]
+fn an_only_pane_is_covered_whole(cx: &mut TestAppContext) {
+    let v = View::open(cx, &FILES, &[]);
+    image_form(&v, &[]);
+    v.fx.keys(cx, "ctrl-alt-e");
+    v.fx.settle(cx);
+    assert!(!v.drawn(cx, "pane-dialog".into()));
+    assert!(v.drawn(cx, "plugin-surface".into()));
+}
+
+#[gpui_kit::test]
+fn image_tiles_move_by_mouse_and_by_keyboard(cx: &mut TestAppContext) {
+    let v = View::open(cx, &FILES, &[]);
+    image_form(&v, &["a.png", "b.png", "root.png"]);
+    v.fx.keys(cx, "ctrl-alt-e");
+    v.fx.settle(cx);
+    let tile = |cx: &mut TestAppContext, name: &str| {
+        let id = gpui_kit::SharedString::from(format!("ps-tile-inputs-{}", v.fx.path(name)));
+        v.fx.with_window(cx, |w, _| w.find(id).bounds().center())
+    };
+    let (from, to) = (tile(cx, "root.png"), tile(cx, "a.png"));
+    common::drag(cx, v.fx.handle, from, to);
+    v.fx.settle(cx);
+    let events = dialog_events(&v);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["kind"], "reorderFiles");
+    assert_eq!(
+        names(&events[0]["paths"], None),
+        ["root.png", "a.png", "b.png"]
+    );
+    let at = tile(cx, "a.png");
+    press(cx, &v, at);
+    v.fx.keys(cx, "right");
+    v.fx.settle(cx);
+    let events = dialog_events(&v);
+    assert_eq!(
+        names(&events[0]["paths"], None),
+        ["b.png", "a.png", "root.png"]
+    );
+    // The first cannot go further left.
+    v.fx.keys(cx, "left");
+    v.fx.settle(cx);
+    assert_eq!(dialog_events(&v), [] as [Value; 0]);
+}
+
+#[gpui_kit::test]
+fn closing_the_window_ends_what_it_had_open(cx: &mut TestAppContext) {
+    let v = View::open(cx, &FILES, &[]);
+    image_form(&v, &[]);
+    v.fx.keys(cx, "ctrl-alt-e");
+    v.fx.settle(cx);
+    let ids = ["ui.open", "fileView.open"].map(|m| v.last(m).unwrap()["sessionId"].clone());
+    assert!(v.last("ui.close").is_none());
+    let View { fx, calls, .. } = v;
+    fx.with_window(cx, |w, _| w.remove_window());
+    drop(fx);
+    cx.update(|_| {});
+    cx.run_until_parked();
+    let calls = calls.lock().unwrap();
+    for (method, id) in ["ui.close", "fileView.close"].into_iter().zip(ids) {
+        let closed = calls
+            .iter()
+            .filter(|(m, p)| m == method && p["sessionId"] == id);
+        assert_eq!(closed.count(), 1, "{method}");
+    }
+}
+
+#[gpui_kit::test]
+fn plugin_items_show_the_shortcut_that_runs_them(cx: &mut TestAppContext) {
+    let v = View::open(cx, &FILES, &[]);
+    v.pane(cx, |p, cx| p.choose_file_view(None, cx));
+    let hint = |cx: &mut TestAppContext, command: &str| {
+        cx.update(|cx| plugins::command_shortcut(command, cx))
+    };
+    assert_eq!(hint(cx, "graph.edit").as_deref(), Some("Ctrl+Alt+E"));
+    assert_eq!(hint(cx, "graph.taken"), None, "Ctrl+C copies");
+    assert_eq!(hint(cx, "graph.toggle"), None);
+    v.fx.right_click(cx, "a.png");
+    v.fx.settle(cx);
+    let texts = v.fx.with_window(cx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .map(|t| t.text().to_string())
+            .collect::<Vec<_>>()
+    });
+    assert!(texts.iter().any(|t| t == "Ctrl+Alt+E"), "{texts:?}");
+}
+
+fn info(heading: &str, path: &str) -> Value {
+    json!({"heading": heading, "paragraphs": ["a cat"], "filesLabel": "Inputs",
+           "files": [{"label": "zeta.md", "detail": "This folder", "path": path}, {"label": "gone.png"}]})
+}
+
+#[gpui_kit::test]
+fn preview_info_follows_the_record_and_shows_the_files_it_names(cx: &mut TestAppContext) {
+    let v = View::open(cx, &FILES, &[]);
+    v.pane(cx, |p, cx| p.choose_file_view(None, cx));
+    let zeta = v.fx.path("zeta.md");
+    let reply = |heading| {
+        let mut replies = v.replies.lock().unwrap();
+        replies.insert("info".into(), info(heading, &zeta));
+    };
+    reply("First");
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_preview_pane = true));
+    v.click(cx, v.entry("a.png"));
+    let shows = |cx: &mut TestAppContext, text: &str| {
+        v.fx.texts_in(cx, "preview-sections")
+            .iter()
+            .any(|t| t == text)
+    };
+    assert!(shows(cx, "First") && shows(cx, "gone.png"));
+    // Recorded provenance changed: asked again without a new selection.
+    reply("Second");
+    cx.update(|cx| cx.global_mut::<AppState>().provenance_revision += 1);
+    v.fx.settle(cx);
+    assert!(shows(cx, "Second") && !shows(cx, "First"));
+    v.click(cx, "preview-section-test.graph:graph.info-file-0".into());
+    assert_eq!(v.selected(cx), ["zeta.md"]);
 }

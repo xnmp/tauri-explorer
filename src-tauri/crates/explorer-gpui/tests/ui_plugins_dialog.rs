@@ -1387,6 +1387,7 @@ fn sdk_v4_stage2_surfaces_cover_multiline_stacked_dialogs_preview_info_and_edito
                                 params: json!({ "reopen": true }),
                             },
                         }],
+                        ..Default::default()
                     })
                     .unwrap())
                 }

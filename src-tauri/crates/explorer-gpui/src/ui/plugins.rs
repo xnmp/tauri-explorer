@@ -12,11 +12,11 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use explorer_platform::installed_plugins::ui_protocol::{
-    CommandAction, DialogDecl, EntryKind, FileViewDecl, ImageEditorToolDecl, MenuGroupDecl, PreviewInfoDecl,
-    SelectedEntry, SettingsSectionDecl, UiContext, UiPushUpdate,
-};
 use explorer_platform::installed_plugins::file_view::FileViewUpdate;
+use explorer_platform::installed_plugins::ui_protocol::{
+    CommandAction, DialogDecl, EntryKind, FileViewDecl, ImageEditorToolDecl, MenuGroupDecl,
+    PreviewInfoDecl, SelectedEntry, SettingsSectionDecl, UiContext, UiPushUpdate,
+};
 use gpui_kit::{App, WeakEntity, Window};
 
 use crate::domain::contributions::{
@@ -37,6 +37,9 @@ pub struct Invocation {
     pub folder: String,
     /// `(wire path, is_dir)`, in selection order.
     pub selection: Vec<(String, bool)>,
+    /// The files picked in every pane of the tab, in the order they were
+    /// picked: the selection too.
+    pub picks: Vec<(String, bool)>,
     pub workspace: WeakEntity<WorkspaceView>,
 }
 
@@ -209,7 +212,7 @@ pub fn sync_installed_packages(packages: Vec<Package>, cx: &mut App) {
             };
             let handler = make_action_handler(pkg.id.clone(), item.action.clone(), None);
             let _ = host.registry.register(Contribution {
-                key: format!("pkg:{}:menu:{}", pkg.id, item.id),
+                key: menu_key(&pkg.id, &item.id),
                 owner: owner_id.clone(),
                 label: item.label.clone(),
                 kind: Kind::MenuAction {
@@ -256,10 +259,8 @@ fn make_action_handler(
 }
 
 pub fn invocation_ui_context(inv: &Invocation) -> UiContext {
-    UiContext {
-        directory: (!inv.folder.is_empty()).then(|| inv.folder.clone()),
-        selection: inv
-            .selection
+    let entries = |entries: &[(String, bool)]| {
+        entries
             .iter()
             .map(|(path, is_dir)| SelectedEntry {
                 name: path.rsplit(['/', '\\']).next().unwrap_or(path).to_string(),
@@ -270,7 +271,12 @@ pub fn invocation_ui_context(inv: &Invocation) -> UiContext {
                     EntryKind::File
                 },
             })
-            .collect(),
+            .collect()
+    };
+    UiContext {
+        directory: (!inv.folder.is_empty()).then(|| inv.folder.clone()),
+        selection: entries(&inv.selection),
+        picks: entries(&inv.picks),
         image_editor: None,
         params: serde_json::Value::Null,
     }
@@ -369,6 +375,41 @@ pub fn find_image_editor_tool(
         }
     }
     None
+}
+
+/// The shortcuts shown on installed packages' menu items, by the item's key.
+pub fn menu_hints(cx: &App) -> HashMap<String, String> {
+    let packages = AppState::get(cx).plugins.installed_packages.iter();
+    let on = packages.filter(|pkg| pkg.enabled && pkg.has_native_ui());
+    on.flat_map(|pkg| {
+        let items = pkg.contributes.iter().flat_map(|c| &c.context_menu);
+        items.filter_map(move |item| {
+            let keys = command_shortcut(item.command.as_deref()?, cx)?;
+            Some((menu_key(&pkg.id, &item.id), keys))
+        })
+    })
+    .collect()
+}
+
+fn menu_key(package: &str, item: &str) -> String {
+    format!("pkg:{package}:menu:{item}")
+}
+
+/// The shortcut that runs an installed package's command, as shown to the
+/// user: none when a command of the app has those keys.
+pub fn command_shortcut(command: &str, cx: &App) -> Option<String> {
+    use crate::domain::keybindings;
+    let state = AppState::get(cx);
+    let packages = state.plugins.installed_packages.iter();
+    let mut on = packages.filter(|pkg| pkg.enabled && pkg.has_native_ui());
+    let keys = on.find_map(|pkg| {
+        let commands = &pkg.contributes.as_ref()?.commands;
+        let found = commands.iter().find(|c| c.id == command)?;
+        keybindings::from_webview(found.shortcut.as_deref()?)
+    })?;
+    let ours = keybindings::bindings(&state.store.keybindings);
+    (!ours.iter().any(|(_, k)| keybindings::overlaps(k, &keys)))
+        .then(|| crate::domain::commands::shortcut_label(&keys))
 }
 
 /// The plugin file views on offer: `(id, title)`.

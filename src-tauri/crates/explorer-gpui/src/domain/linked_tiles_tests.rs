@@ -35,10 +35,7 @@ fn tile<'a>(band: &'a Band, groups: &[Group], key: &str) -> &'a Placed {
 
 /// What the module promises about any drawing.
 fn check(band: &Band, groups: &[Group], m: &Metrics) {
-    let shown: usize = groups
-        .iter()
-        .map(|g| g.items.len().saturating_sub(1))
-        .sum();
+    let shown: usize = groups.iter().map(|g| g.items.len().saturating_sub(1)).sum();
     assert_eq!(band.tiles.len(), shown, "every item is drawn once");
     let mut tiles: Vec<&Placed> = band.tiles.iter().collect();
     tiles.sort_by(|a, b| a.y.total_cmp(&b.y));
@@ -154,7 +151,11 @@ fn an_only_edit_sits_right_below_its_cover() {
     let g = [group(3, &m, &[("a", &[]), ("b", &["a"])])];
     let band = draw(&g, &m);
     assert_eq!(tile(&band, &g, "b").x, m.column_x(3));
-    assert_eq!(band.nets[0].path(&band.nets[0].ends[0]).len(), 2, "straight");
+    assert_eq!(
+        band.nets[0].path(&band.nets[0].ends[0]).len(),
+        2,
+        "straight"
+    );
 }
 
 #[test]

@@ -909,6 +909,10 @@ impl Picker {
                 .child(category("Plugins"))
                 .child(label(self.plugin_label(key)))
                 .children(debug)
+                .children(
+                    crate::ui::plugins::command_shortcut(key, cx)
+                        .map(|keys| shortcut_chips(&keys, selected, tk)),
+                )
                 .into_any_element(),
             Item::Path(hit) => {
                 let path = wire::display(&ranking::display_path(&hit.path, &self.cwd));

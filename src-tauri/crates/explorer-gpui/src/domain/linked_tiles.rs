@@ -476,11 +476,7 @@ fn place(
                 .order
                 .iter()
                 .copied()
-                .filter(|&s| {
-                    s != 0
-                        && board.slots[s].is_none()
-                        && graph.parents[s].is_empty()
-                })
+                .filter(|&s| s != 0 && board.slots[s].is_none() && graph.parents[s].is_empty())
                 .collect(),
         };
         board.place(graph, i, &siblings, cover_column);
@@ -541,9 +537,7 @@ impl Board {
         parents.iter().filter(|&&p| p != 0).all(|&p| {
             self.slots[p].is_some_and(|at| {
                 at.row < slot.row
-                    || (parents.len() == 1
-                        && at.row == slot.row
-                        && at.column + 1 == slot.column)
+                    || (parents.len() == 1 && at.row == slot.row && at.column + 1 == slot.column)
             })
         })
     }
@@ -578,15 +572,12 @@ impl Board {
     fn place(&mut self, graph: &Graph, first: usize, group: &[usize], cover_column: usize) {
         let parents = &graph.parents[first];
         let count = group.len();
-        let placed: Vec<Slot> = parents
-            .iter()
-            .filter_map(|&p| self.slots[p])
-            .collect();
+        let placed: Vec<Slot> = parents.iter().filter_map(|&p| self.slots[p]).collect();
         // A run of single edits reads left to right in one row.
         if let ([p], 1) = (parents.as_slice(), count) {
-            if let Some(at) = self.slots[*p].filter(|_| {
-                *p != 0 && graph.children[*p].len() == 1 && !graph.has_sibling(*p)
-            }) {
+            if let Some(at) = self.slots[*p]
+                .filter(|_| *p != 0 && graph.children[*p].len() == 1 && !graph.has_sibling(*p))
+            {
                 let next = at.column + 1;
                 if next < self.columns && self.cells[at.row][next].is_none() {
                     return self.put(
@@ -741,12 +732,9 @@ fn shelve(blocks: &[Vec<Slot>], columns: usize) -> (Vec<usize>, usize) {
         let right = items.iter().map(|s| s.column).max().unwrap_or(0);
         // Only the last shelf can still grow without moving another group.
         let last = shelves.len().wrapping_sub(1);
-        let free = shelves
-            .iter()
-            .enumerate()
-            .position(|(at, shelf)| {
-                (rows <= shelf.rows || at == last) && !shelf.used[left..=right].contains(&true)
-            });
+        let free = shelves.iter().enumerate().position(|(at, shelf)| {
+            (rows <= shelf.rows || at == last) && !shelf.used[left..=right].contains(&true)
+        });
         let at = free.unwrap_or_else(|| {
             let top = shelves.last().map_or(0, |s| s.top + s.rows);
             shelves.push(Shelf {
@@ -856,16 +844,13 @@ impl<'a> Router<'a> {
         }
         // Junctions follow the sources' nets, so an end can name one.
         let sources: usize = (0..slots.len())
-            .filter(|&i| {
-                !ends[i].is_empty() || joins.iter().any(|(inputs, _)| inputs.contains(&i))
-            })
+            .filter(|&i| !ends[i].is_empty() || joins.iter().any(|(inputs, _)| inputs.contains(&i)))
             .count();
         let base = self.nets.len() + sources;
         let mut junctions = Vec::with_capacity(joins.len());
         for (at, (inputs, outputs)) in joins.into_iter().enumerate() {
             let channel = outputs.iter().map(|&o| row_of(o) - 1).min().unwrap_or(0);
-            let middle =
-                inputs.iter().map(|&i| x_of(i)).sum::<f32>() / inputs.len().max(1) as f32;
+            let middle = inputs.iter().map(|&i| x_of(i)).sum::<f32>() / inputs.len().max(1) as f32;
             // Above the output nearest its inputs, so it drops straight in.
             let x = outputs
                 .iter()
@@ -929,9 +914,8 @@ impl<'a> Router<'a> {
             tops[row] = bottom + channels[row - 1].height();
             bottom = tops[row] + heights[row];
         }
-        let track_y = |net: usize, channel: usize| {
-            channel_top[channel] + channels[channel].offset(net)
-        };
+        let track_y =
+            |net: usize, channel: usize| channel_top[channel] + channels[channel].offset(net);
         let dot_y = |channel: usize| channel_top[channel] + channels[channel].dot();
         let nets = (0..self.nets.len())
             .map(|n| {
@@ -1091,9 +1075,7 @@ impl<'a> Router<'a> {
                     let from = list.partition_point(|a| a.0 <= x - distance);
                     list[from..].iter().take_while(move |a| a.0 < x + distance)
                 };
-                let clear = |x: f32| {
-                    near(x, VERTICAL).all(|&(at, owner)| owner == n && at == x)
-                };
+                let clear = |x: f32| near(x, VERTICAL).all(|&(at, owner)| owner == n && at == x);
                 // Straight down into an output of its own that is almost below.
                 if let Some(&(x, _)) =
                     near(net.x, 12.0f32.min(reach + 0.1)).find(|&&(x, o)| o == n && clear(x))

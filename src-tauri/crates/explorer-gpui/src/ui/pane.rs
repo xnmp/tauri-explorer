@@ -410,6 +410,8 @@ pub struct PaneView {
     /// again; manual wheel or pointer input, a view change and leaving the
     /// folder release it (`L:trace-virtual-viewport`).
     seen_viewport: Size<Pixels>,
+    /// [`AppState::provenance_revision`] as this pane's lineage has it.
+    provenance_seen: u64,
     /// The window's display scale as of the last frame (device px per
     /// logical px), for bitmaps drawn at the display's density.
     device_scale: f32,
@@ -831,8 +833,10 @@ impl PaneView {
             loaded,
             removable_root: None,
             drive_gone: false,
+            provenance_seen: AppState::get(cx).provenance_revision,
             _app_state: cx.observe_global::<AppState>(Self::on_app_state),
         };
+        cx.on_release(|this, cx| this.end_file_view(cx)).detach();
         view.state.set_capability(view.wanted_capability(cx));
         view.state.row_metrics = AppState::get(cx).settings.row_metrics();
         view.state.tile_layout = view.wanted_tile_layout(cx);
@@ -1613,6 +1617,34 @@ impl PaneView {
             self.refresh_lineage(&dir, cx);
         }
         cx.notify();
+    }
+
+    /// Shows or hides the lineage `id`, offered by a plugin. It groups rows
+    /// of the pane's own views, so a plugin's file view gives way to it.
+    pub fn toggle_plugin_lineage(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.state.lineage.offered().iter().any(|p| p.id == id) {
+            let none = "There is nothing to show in this folder.".into();
+            return cx.emit(PaneEvent::Toast(ToastKind::Info, none));
+        }
+        let shown = self.state.lineage.is_shown(id);
+        let covered = self.state.file_view.is_some();
+        self.choose_file_view(None, cx);
+        if !(covered && shown) {
+            self.toggle_lineage_provider(id, cx);
+        }
+    }
+
+    fn toggle_lineage_provider(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.state.toggle_lineage_provider(id) {
+            let dir = self.state.path().to_string();
+            self.refresh_lineage(&dir, cx);
+        }
+        cx.notify();
+    }
+
+    /// The size this pane was last drawn at.
+    pub(super) fn seen_viewport(&self) -> Size<Pixels> {
+        self.seen_viewport
     }
 
     /// Selects the previous/next file from `path` (fullscreen preview
@@ -2515,7 +2547,9 @@ impl PaneView {
     /// row.
     fn edit_placement(&self) -> Option<EditPlacement> {
         Some(match self.state.edit.as_ref()? {
-            InlineEdit::Rename { .. } if self.state.drawn_view() == ViewMode::Tiles => EditPlacement::Tile,
+            InlineEdit::Rename { .. } if self.state.drawn_view() == ViewMode::Tiles => {
+                EditPlacement::Tile
+            }
             InlineEdit::Rename { .. } => EditPlacement::Row,
             InlineEdit::Create { .. } => EditPlacement::InFlow,
         })
@@ -5700,9 +5734,7 @@ impl PaneView {
         self.drive_gone
             || self.state.error().is_some()
             || self.state.listing().is_none()
-            || (self.state.is_empty()
-                && self.state.edit.is_none()
-                && !self.state.shows_file_view())
+            || (self.state.is_empty() && self.state.edit.is_none() && !self.state.shows_file_view())
     }
 
     fn render_placeholder(
@@ -6696,23 +6728,23 @@ impl Render for PaneView {
                     AppState::set_folder_tile_size(cx, &folder, a.0);
                 }),
             )
-            .on_action(cx.listener(|this, a: &crate::ui::menus::ShowFileView, _, cx| {
-                this.choose_file_view(Some(a.0.clone()), cx)
-            }))
+            .on_action(
+                cx.listener(|this, a: &crate::ui::menus::ShowFileView, _, cx| {
+                    this.choose_file_view(Some(a.0.clone()), cx)
+                }),
+            )
             .on_action(cx.listener(Self::on_file_view_act))
-            .on_action(cx.listener(|this, a: &file_view::OpenLoose, _, cx| {
-                this.open_file(a.0.clone(), cx)
-            }))
+            .on_action(
+                cx.listener(|this, a: &file_view::OpenLoose, _, cx| {
+                    this.open_file(a.0.clone(), cx)
+                }),
+            )
             .on_action(cx.listener(|this, a: &file_view::ShowLoose, _, cx| {
                 this.reveal_entry(a.0.clone(), cx)
             }))
             .on_action(
                 cx.listener(|this, a: &crate::ui::menus::ToggleLineageProvider, _, cx| {
-                    if this.state.toggle_lineage_provider(&a.0) {
-                        let dir = this.state.path().to_string();
-                        this.refresh_lineage(&dir, cx);
-                    }
-                    cx.notify();
+                    this.toggle_lineage_provider(&a.0, cx)
                 }),
             )
             .on_action(

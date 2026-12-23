@@ -161,7 +161,21 @@ struct OpenOverlay {
     /// back there (`FileRecoveryDialog.svelte`), any other dialog to the
     /// active pane.
     opener: Option<gpui_kit::WeakFocusHandle>,
+    /// The pane a plugin dialog belongs to and covers; the others stay in
+    /// use. See [`WorkspaceView::dialog_pane`].
+    pane: Option<PaneId>,
     _events: Subscription,
+}
+
+impl OpenOverlay {
+    /// Ends what the dialog holds open: its plugin session, its image.
+    fn release(&self, window: &mut Window, cx: &mut App) {
+        match &self.dialog {
+            Overlay::PluginSurface(v) => v.update(cx, |v, cx| v.notify_closed(cx)),
+            Overlay::ImageEditor(v) => v.update(cx, |v, cx| v.release(window, cx)),
+            _ => {}
+        }
+    }
 }
 
 /// Navigate the active pane (sidebar rows, breadcrumbs).
@@ -189,6 +203,8 @@ struct PaneHead {
     section: Option<AnyElement>,
     ring: Option<AnyElement>,
     nav: Option<AnyElement>,
+    /// The dialog over this pane alone.
+    dialog: Option<AnyElement>,
 }
 
 /// Whose split dividers a tree draws: the window (to commit a ratio), the
@@ -263,9 +279,9 @@ pub struct WorkspaceView {
     _preview_sub: Subscription,
     /// Settings, keybinding editor or shortcut cheatsheet.
     overlay: Option<OpenOverlay>,
-    /// Parent plugin surfaces paused while a child dialog (e.g. shared
-    /// provider settings) is open on top of them.
-    plugin_surface_stack: Vec<Entity<PluginSurfaceView>>,
+    /// Dialogs waiting under a plugin dialog they opened (e.g. shared
+    /// provider settings).
+    covered: Vec<OpenOverlay>,
     /// The settings this window last applied (theme, panes, git, graph).
     applied: Settings,
     _settings_subs: [Subscription; 5],
@@ -496,7 +512,7 @@ impl WorkspaceView {
             preview,
             _preview_sub: preview_sub,
             overlay: None,
-            plugin_surface_stack: Vec::new(),
+            covered: Vec::new(),
             applied,
             _settings_subs: settings_subs,
             sidebar_collapsed: Default::default(),
@@ -877,10 +893,30 @@ impl WorkspaceView {
     /// palette or the theme picker. Fullscreen preview is not one.
     pub fn modal_open(&self, cx: &App) -> bool {
         crate::ui::modal::is_open_in(self.client, cx)
-            || self.overlay.is_some()
+            || self.dialog_blocks(cx)
             || self.picker.is_some()
             || self.theme_picker.is_some()
             || self.option_picker.is_some()
+    }
+
+    /// The pane the dialog on screen covers by itself: its own, while that is
+    /// beside another and has the room. Otherwise it covers the window.
+    fn dialog_pane(&self, cx: &App) -> Option<PaneId> {
+        /// In design px.
+        const ROOM: f32 = 440.;
+        let pane = self.overlay.as_ref()?.pane?;
+        let beside = self.model.active_tab().panes();
+        let room = f32::from(self.panes.get(&pane)?.read(cx).seen_viewport().width);
+        (beside.len() > 1 && beside.contains(&pane) && room / Tokens::get(cx).scale >= ROOM)
+            .then_some(pane)
+    }
+
+    /// Whether a dialog is between the user and the active pane.
+    fn dialog_blocks(&self, cx: &App) -> bool {
+        self.overlay.is_some()
+            && self
+                .dialog_pane(cx)
+                .is_none_or(|pane| pane == self.model.active_pane())
     }
 
     pub fn picker(&self) -> Option<Entity<Picker>> {
@@ -1068,6 +1104,7 @@ impl WorkspaceView {
             PreviewEvent::Diff(target, request) => {
                 self.on_diff_request(target.clone(), request.clone(), window, cx)
             }
+            PreviewEvent::ShowFile(path) => self.reveal_job_output(path.clone(), window, cx),
             PreviewEvent::RunPluginAction { package_id, action } => {
                 let ctx = self.current_plugin_ui_context(cx);
                 self.run_plugin_action(package_id.clone(), action.clone(), ctx, window, cx);
@@ -1174,6 +1211,14 @@ impl WorkspaceView {
             pane.update(cx, |p, cx| p.focus(window, cx));
             if from_outside && how == FocusReturn::Ordinary {
                 crate::ui::pane::FocusRing::apply(self.ai.client, RowFocusRing::focus_returned, cx);
+            }
+        } else if self.dialog_pane(cx) == Some(self.model.active_pane()) {
+            // Back to a pane its dialog covers.
+            if let Some(Overlay::PluginSurface(v)) = self.overlay() {
+                let focus = v.focus_handle(cx);
+                if !focus.contains_focused(window, cx) {
+                    focus.focus(window, cx);
+                }
             }
         }
         let path = pane.read(cx).state.path().to_string();
@@ -2271,7 +2316,12 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> Entity<V> {
         let view = cx.new(|cx| new(window, cx));
-        let events = cx.subscribe_in(&view, window, |this, _, ev: &DialogEvent, window, cx| {
+        let events = cx.subscribe_in(&view, window, |this, from, ev: &DialogEvent, window, cx| {
+            // A dialog another one covers has no say in what is on screen.
+            let shown = this.overlay.as_ref().map(|o| o.view.entity_id());
+            if shown != Some(from.entity_id()) {
+                return;
+            }
             if let DialogEvent::PluginEffects {
                 package_id,
                 effects,
@@ -2281,24 +2331,14 @@ impl WorkspaceView {
                 cx.notify();
                 return;
             }
-            if let Some(Overlay::ImageEditor(v)) = this.overlay().cloned() {
-                v.update(cx, |v, cx| v.release(window, cx));
+            if let DialogEvent::Close = ev {
+                this.close_overlay(window, cx);
+                return;
             }
-            if let Some(Overlay::PluginSurface(v)) = this.overlay().cloned() {
-                v.update(cx, |v, cx| v.notify_closed(cx));
+            if let Some(open) = this.overlay.take() {
+                open.release(window, cx);
             }
-            let opener = this.overlay.take().and_then(|o| o.opener?.upgrade());
             match ev {
-                DialogEvent::Close => {
-                    if let Some(parent) = this.pop_plugin_surface(cx) {
-                        this.restore_plugin_surface(parent, window, cx);
-                    } else {
-                        match opener {
-                            Some(opener) => opener.focus(window, cx),
-                            None => this.focus_active(window, cx),
-                        }
-                    }
-                }
                 DialogEvent::OpenKeybindings => this.open_keybindings(window, cx),
                 DialogEvent::OpenSettings => this.open_settings(window, cx),
                 DialogEvent::OpenPlugins => this.open_plugins(window, cx),
@@ -2307,21 +2347,22 @@ impl WorkspaceView {
                     let ctx = this.current_plugin_ui_context(cx);
                     this.run_plugin_action(package_id.clone(), action.clone(), ctx, window, cx);
                 }
-                DialogEvent::PluginEffects { .. } => unreachable!(),
+                DialogEvent::Close | DialogEvent::PluginEffects { .. } => unreachable!(),
             }
             cx.notify();
         });
         if let Some(Overlay::PluginSurface(v)) = self.overlay().cloned() {
             v.update(cx, |v, cx| v.notify_closed(cx));
         }
-        for stacked in self.plugin_surface_stack.drain(..) {
-            stacked.update(cx, |v, cx| v.notify_closed(cx));
+        for covered in self.covered.drain(..) {
+            covered.release(window, cx);
         }
         self.picker = None;
         self.overlay = Some(OpenOverlay {
             dialog: overlay(view.clone()),
             view: view.clone().into(),
             opener: None,
+            pane: None,
             _events: events,
         });
         cx.notify();
@@ -2367,13 +2408,7 @@ impl WorkspaceView {
     /// Runs plugin contribution `key` on the active pane's folder and
     /// selection; a failure is reported under its plugin's name.
     pub fn run_plugin(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let pane = self.active_pane();
-        let state = &pane.read(cx).state;
-        let invocation = crate::ui::plugins::Invocation {
-            folder: state.path().to_string(),
-            selection: state.selected_entries(),
-            workspace: cx.entity().downgrade(),
-        };
+        let invocation = self.plugin_invocation(cx);
         let key = key.to_string();
         // Handlers open dialogs on this view: run them once this update
         // has released it.
@@ -2796,7 +2831,9 @@ impl WorkspaceView {
             cx.notify();
         });
         // One modal at a time: the palette replaces an open dialog.
-        self.overlay = None;
+        if self.dialog_blocks(cx) {
+            self.overlay = None;
+        }
         self.picker = Some((picker, sub));
         cx.notify();
     }
@@ -2867,6 +2904,7 @@ impl WorkspaceView {
                     ]),
                     None => kids.push(pane.into_any_element()),
                 }
+                kids.extend(head.dialog);
                 let frame = div()
                     .id(SharedString::from(format!("pane-frame-{id}")))
                     .test_support()
@@ -4435,6 +4473,7 @@ impl Render for WorkspaceView {
         }
         // A lone pane's bar heads the pane column; a split's sit in their panes.
         let nav = if split { None } else { navs.remove(&active_id) };
+        let dialog_pane = self.dialog_pane(cx);
         let mut heads: HashMap<PaneId, PaneHead> = if split {
             pane_ids
                 .iter()
@@ -4452,6 +4491,11 @@ impl Render for WorkspaceView {
                         section: Some(stop),
                         ring,
                         nav: navs.remove(id),
+                        dialog: self
+                            .overlay
+                            .as_ref()
+                            .filter(|_| dialog_pane == Some(*id))
+                            .map(|o| pane_dialog(*id, o.view.clone(), cx)),
                     };
                     (*id, head)
                 })
@@ -4522,7 +4566,8 @@ impl Render for WorkspaceView {
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
         let theme_picker = self.theme_picker.as_ref().map(|(p, _)| p.clone());
         let option_picker = self.option_picker.as_ref().map(|(p, _)| p.clone());
-        let overlay = self.overlay.as_ref().map(|o| o.view.clone());
+        let overlay = self.overlay.as_ref().filter(|_| dialog_pane.is_none());
+        let overlay = overlay.map(|o| o.view.clone());
         let confirm = crate::ui::modal::top(self.client, cx);
         let notice = self.render_notice(&tk, cx);
         let update_notice = self.render_update_notice(&tk, cx);
@@ -4700,7 +4745,7 @@ impl Render for WorkspaceView {
                 }),
             )
             .on_action(cx.listener(|this, a: &crate::ui::menus::RunPlugin, w, cx| {
-                if this.overlay.is_none() {
+                if !this.dialog_blocks(cx) {
                     this.run_plugin(&a.0, w, cx);
                 }
             }))
@@ -4796,6 +4841,19 @@ fn modal_layer(layer: &'static str, view: impl IntoElement, priority: usize) -> 
     deferred(tab_keys::modal(div().absolute().inset_0(), layer).child(view)).with_priority(priority)
 }
 
+/// A dialog over pane `id` alone. A press on it makes the pane active, as a
+/// press on the pane does.
+fn pane_dialog(id: PaneId, view: AnyView, cx: &mut Context<WorkspaceView>) -> AnyElement {
+    tab_keys::modal(div().absolute().inset_0(), "pane-dialog")
+        .id("pane-dialog")
+        .test_support()
+        .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
+            this.activate_pane(id, window, cx);
+        }))
+        .child(view)
+        .into_any_element()
+}
+
 /// What an open option picker's choice sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OptionPurpose {
@@ -4819,14 +4877,26 @@ impl WorkspaceView {
         &self,
         cx: &Context<Self>,
     ) -> explorer_platform::installed_plugins::ui_protocol::UiContext {
-        let pane = self.active_pane();
-        let state = &pane.read(cx).state;
-        let inv = crate::ui::plugins::Invocation {
-            folder: state.path().to_string(),
-            selection: state.selected_entries(),
+        crate::ui::plugins::invocation_ui_context(&self.plugin_invocation(cx))
+    }
+
+    /// What a plugin acts on: the active pane's folder and selection, and
+    /// what was picked in every pane of the tab, in the order it was picked.
+    fn plugin_invocation(&self, cx: &Context<Self>) -> crate::ui::plugins::Invocation {
+        let active = self.model.active_pane();
+        let state = |id: &PaneId| &self.panes[id].read(cx).state;
+        let selection = state(&active).picked_entries();
+        let others = self.model.active_tab().panes().into_iter();
+        let others = others.filter(|id| *id != active);
+        let picks = crate::domain::selection::in_pick_order(
+            std::iter::once(selection.clone()).chain(others.map(|id| state(&id).picked_entries())),
+        );
+        crate::ui::plugins::Invocation {
+            folder: state(&active).path().to_string(),
+            selection: crate::domain::selection::in_pick_order([selection]),
+            picks,
             workspace: cx.entity().downgrade(),
-        };
-        crate::ui::plugins::invocation_ui_context(&inv)
+        }
     }
 
     /// Runs a declarative SDK v4 [`CommandAction`] on behalf of `package_id`.
@@ -4840,6 +4910,10 @@ impl WorkspaceView {
     ) {
         use explorer_platform::installed_plugins::ui_protocol::CommandAction;
         match action {
+            CommandAction::ToggleEntryLineage { lineage_id } => {
+                let pane = self.active_pane();
+                pane.update(cx, |p, cx| p.toggle_plugin_lineage(&lineage_id, cx));
+            }
             CommandAction::OpenDialog { dialog_id, params } => {
                 context.params = params;
                 self.open_plugin_dialog(&dialog_id, context, window, cx);
@@ -4881,63 +4955,41 @@ impl WorkspaceView {
         }
     }
 
-    /// The nearest paused dialog still open. A dialog can close while covered
-    /// (a reply or push that was under way); restored, it would answer nothing.
-    fn pop_plugin_surface(&mut self, cx: &App) -> Option<Entity<PluginSurfaceView>> {
-        std::iter::from_fn(|| self.plugin_surface_stack.pop()).find(|v| !v.read(cx).is_closed())
-    }
-
-    /// Restores a previously paused parent `PluginSurfaceView` when its child
-    /// dialog closes, notifying it via `"__host.resume"` so it can refresh any
-    /// cross-plugin state (such as newly configured connections).
-    fn restore_plugin_surface(
-        &mut self,
-        parent: Entity<PluginSurfaceView>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let events = cx.subscribe_in(&parent, window, |this, _, ev: &DialogEvent, window, cx| {
-            if let DialogEvent::PluginEffects {
-                package_id,
-                effects,
-            } = ev
-            {
-                this.apply_plugin_effects(package_id.clone(), effects.clone(), window, cx);
-                cx.notify();
-                return;
-            }
-            if let Some(Overlay::PluginSurface(v)) = this.overlay().cloned() {
-                v.update(cx, |v, cx| v.notify_closed(cx));
-            }
-            let opener = this.overlay.take().and_then(|o| o.opener?.upgrade());
-            if let DialogEvent::Close = ev {
-                if let Some(next_parent) = this.pop_plugin_surface(cx) {
-                    this.restore_plugin_surface(next_parent, window, cx);
-                } else {
-                    match opener {
-                        Some(opener) => opener.focus(window, cx),
-                        None => this.focus_active(window, cx),
-                    }
-                }
-            }
-            cx.notify();
+    /// Closes the dialog on screen. One it covered comes back, told so with
+    /// `"__host.resume"` as what it shows may have changed (connections just
+    /// configured); else focus returns.
+    fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let opener = self.overlay.take().and_then(|open| {
+            open.release(window, cx);
+            open.opener?.upgrade()
         });
-        parent.update(cx, |v, cx| {
-            v.send_action("__host.resume", serde_json::Value::Null, window, cx);
-        });
-        self.overlay = Some(OpenOverlay {
-            dialog: Overlay::PluginSurface(parent.clone()),
-            view: parent.into(),
-            opener: None,
-            _events: events,
-        });
+        // A dialog can close while covered (a reply or push that was under
+        // way); brought back, it would answer nothing.
+        self.overlay = std::iter::from_fn(|| self.covered.pop()).find(
+            |open| !matches!(&open.dialog, Overlay::PluginSurface(v) if v.read(cx).is_closed()),
+        );
+        let surface = match self.overlay() {
+            Some(Overlay::PluginSurface(v)) => Some(v.clone()),
+            Some(Overlay::ImageEditor(v)) => v.read(cx).tool_surface().cloned(),
+            _ => None,
+        };
+        if let Some(surface) = surface {
+            surface.update(cx, |v, cx| {
+                v.focus_handle(cx).focus(window, cx);
+                v.send_action("__host.resume", serde_json::Value::Null, window, cx);
+            });
+        } else if self.overlay.is_none() {
+            match opener {
+                Some(opener) => opener.focus(window, cx),
+                None => self.focus_active(window, cx),
+            }
+        }
         cx.notify();
     }
 
     /// Opens an SDK v4 plugin dialog resolved by `dialog_id` across enabled
-    /// installed packages. When `stack_parent` is true and a plugin surface is
-    /// currently open, the parent surface is paused on `plugin_surface_stack`
-    /// and restored when the child closes.
+    /// installed packages. With `stack_parent`, the plugin dialog or image
+    /// editor on screen waits under it and comes back when it closes.
     fn open_plugin_dialog_inner(
         &mut self,
         dialog_id: &str,
@@ -4946,6 +4998,7 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use explorer_platform::installed_plugins::ui_protocol::DialogScope;
         let Some((package_id, package_name, decl)) = crate::ui::plugins::find_dialog(dialog_id, cx)
         else {
             self.show_toast(
@@ -4955,27 +5008,24 @@ impl WorkspaceView {
             );
             return;
         };
-        let preserved = if stack_parent && self.plugin_surface_stack.len() < 4 {
-            match self.overlay.take() {
-                Some(OpenOverlay {
-                    dialog: Overlay::PluginSurface(parent),
-                    ..
-                }) => Some(parent),
-                other => {
-                    self.overlay = other;
-                    None
-                }
+        // One opened by another dialog covers as much as that one.
+        let pane = match (&self.overlay, stack_parent, decl.scope) {
+            (Some(parent), true, _) => parent.pane,
+            (_, _, DialogScope::Pane) => Some(self.model.active_pane()),
+            (_, _, DialogScope::Window) => None,
+        };
+        let mut covered = Vec::new();
+        if stack_parent && self.covered.len() < 4 {
+            let waits = |open: &mut OpenOverlay| {
+                matches!(
+                    open.dialog,
+                    Overlay::PluginSurface(_) | Overlay::ImageEditor(_)
+                )
+            };
+            if let Some(parent) = self.overlay.take_if(waits) {
+                covered = std::mem::take(&mut self.covered);
+                covered.push(parent);
             }
-        } else {
-            None
-        };
-        let mut stack = if preserved.is_some() {
-            std::mem::take(&mut self.plugin_surface_stack)
-        } else {
-            Vec::new()
-        };
-        if let Some(parent) = preserved {
-            stack.push(parent);
         }
         let origin = crate::ui::mutations::session(window, cx).client.to_string();
         self.open_dialog(
@@ -4986,7 +5036,10 @@ impl WorkspaceView {
             window,
             cx,
         );
-        self.plugin_surface_stack = stack;
+        self.covered = covered;
+        if let Some(open) = &mut self.overlay {
+            open.pane = pane;
+        }
     }
 
     /// Opens an SDK v4 plugin dialog resolved by `dialog_id` across enabled
@@ -5013,23 +5066,7 @@ impl WorkspaceView {
         use explorer_platform::installed_plugins::ui_protocol::{Tone, UiEffect};
         for effect in effects {
             match effect {
-                UiEffect::Close => {
-                    if let Some(Overlay::PluginSurface(v)) = self.overlay().cloned() {
-                        v.update(cx, |v, cx| v.notify_closed(cx));
-                    }
-                    if let Some(Overlay::ImageEditor(v)) = self.overlay().cloned() {
-                        v.update(cx, |v, cx| v.release(window, cx));
-                    }
-                    let opener = self.overlay.take().and_then(|o| o.opener?.upgrade());
-                    if let Some(parent) = self.pop_plugin_surface(cx) {
-                        self.restore_plugin_surface(parent, window, cx);
-                    } else {
-                        match opener {
-                            Some(opener) => opener.focus(window, cx),
-                            None => self.focus_active(window, cx),
-                        }
-                    }
-                }
+                UiEffect::Close => self.close_overlay(window, cx),
                 UiEffect::Toast { tone, message } => {
                     let kind = match tone {
                         Tone::Critical => crate::domain::toast::ToastKind::Error,
@@ -5045,12 +5082,8 @@ impl WorkspaceView {
                 }
                 UiEffect::OpenSettings { .. } => self.open_settings(window, cx),
                 UiEffect::RevealFile { path } => {
-                    let parent = crate::domain::paths::parent(&path).unwrap_or_default();
-                    if !parent.is_empty() {
-                        let pane = self.active_pane();
-                        pane.update(cx, |p, cx| {
-                            p.navigate_exact(&parent, cx);
-                        });
+                    if crate::domain::paths::parent(&path).is_some_and(|p| !p.is_empty()) {
+                        self.reveal_job_output(path, window, cx);
                     }
                 }
                 UiEffect::OpenImageEditor { path, tool_id } => {

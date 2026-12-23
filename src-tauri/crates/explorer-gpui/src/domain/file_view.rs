@@ -127,6 +127,16 @@ impl Groups {
         self.open().flat_map(|g| &g.items).map(|i| i.id.as_str())
     }
 
+    /// Where the shown items' files are, by item.
+    pub fn paths(&self) -> HashMap<String, String> {
+        let covers = self.by_id.values().filter(|g| g.available);
+        let covers = covers.map(|g| (&g.id, &g.path));
+        let items = self.open().flat_map(|g| &g.items).filter(|i| i.available);
+        let all = covers.chain(items.map(|i| (&i.id, &i.path)));
+        all.filter_map(|(id, path)| Some((id.clone(), path.clone()?)))
+            .collect()
+    }
+
     /// The open group item `id` is in.
     pub fn group_of(&self, id: &str) -> Option<&str> {
         self.open()
@@ -167,7 +177,9 @@ impl Groups {
                 .iter()
                 .enumerate()
                 .filter(|(_, item)| {
-                    item.path.as_deref().is_some_and(|p| item.available && selected(p))
+                    item.path
+                        .as_deref()
+                        .is_some_and(|p| item.available && selected(p))
                 })
                 .map(|(i, _)| i)
                 .collect();
@@ -498,7 +510,9 @@ impl Layout {
                     Cell::Create => {}
                     Cell::Entry(pos) => spots.push(&path_at(*pos), rect),
                     Cell::Group { id, .. } => {
-                        let Some(group) = groups.get(id) else { continue };
+                        let Some(group) = groups.get(id) else {
+                            continue;
+                        };
                         if let Some(path) = group.path.as_deref().filter(|_| group.available) {
                             spots.push(path, rect);
                         }

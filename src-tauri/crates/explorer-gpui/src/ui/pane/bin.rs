@@ -178,6 +178,14 @@ impl PaneView {
         }
         // Settings (layers, hidden files, hide empty) change the columns.
         self.sync_miller(cx);
+        let revision = AppState::get(cx).provenance_revision;
+        if revision != self.provenance_seen {
+            self.provenance_seen = revision;
+            if self.lineage_task.is_some() {
+                let dir = self.state.path().to_string();
+                self.refresh_lineage(&dir, cx);
+            }
+        }
         let revision = AppState::get(cx).trash_revision;
         if revision != self.bin_revision {
             self.bin_revision = revision;

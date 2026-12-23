@@ -374,8 +374,10 @@ mod tests {
 
     #[test]
     fn a_closed_and_an_open_group_are_accepted() {
-        update(json!({ "id": "a", "title": "a.png", "path": "/p/a.png", "count": 2,
-            "members": ["/p/b.png"] }))
+        update(
+            json!({ "id": "a", "title": "a.png", "path": "/p/a.png", "count": 2,
+            "members": ["/p/b.png"] }),
+        )
         .unwrap();
         let open = update(json!({ "id": "a", "title": "a.png", "count": 2, "open": true, "items": [
             { "id": "a", "title": "a.png", "path": "/p/a.png", "available": true, "expanded": true },

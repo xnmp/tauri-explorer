@@ -187,6 +187,8 @@ fn drain_plugin_events(cx: &mut App) {
                 {
                     cx.update(|cx| plugins::deliver_ui_update(update, cx));
                 }
+            } else if event == "trace:changed" {
+                cx.update(|cx| cx.global_mut::<AppState>().provenance_revision += 1);
             } else if event == file_view::UPDATE {
                 match serde_json::from_value(payload) {
                     Ok(update) => cx.update(|cx| plugins::deliver_file_view_update(update, cx)),

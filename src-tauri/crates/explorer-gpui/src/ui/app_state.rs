@@ -424,6 +424,9 @@ pub struct AppState {
     /// Bumped when packages change (here or `plugins:changed` from the
     /// host); open Plugins dialogs list again.
     pub packages_revision: u64,
+    /// Bumped when what files were made from changed (`trace:changed`):
+    /// panes read their lineage again, previews their plugin sections.
+    pub provenance_revision: u64,
     /// Package failures shown on their rows (#1597).
     pub package_failures: crate::model::plugins::Failures,
     /// Events from the plugin host (`model::plugins::HostSink`); `ui::init`
@@ -838,6 +841,7 @@ impl AppState {
             #[cfg(not(any(test, feature = "test-support")))]
             packages: Arc::new(crate::model::plugins::Platform),
             packages_revision: 0,
+            provenance_revision: 0,
             package_failures: Default::default(),
             plugin_events: None,
             ai_owners: Default::default(),

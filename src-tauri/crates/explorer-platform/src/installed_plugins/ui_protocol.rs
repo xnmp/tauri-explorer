@@ -31,12 +31,13 @@ pub const MAX_TREE_NODES: usize = 512;
 pub const MAX_EFFECTS: usize = 16;
 pub const MAX_JOB_STARTS: usize = 10;
 pub const MAX_BANNERS: usize = 8;
-pub const MAX_OPTIONS: usize = 256;
+pub const MAX_OPTIONS: usize = 1_024;
 pub const MAX_LIST_ITEMS: usize = 256;
 pub const MAX_KEY_VALUES: usize = 64;
 pub const MAX_PREVIEW_PARAGRAPHS: usize = 16;
 pub const MAX_PREVIEW_ROWS: usize = 64;
 pub const MAX_PREVIEW_ACTIONS: usize = 8;
+pub const MAX_PREVIEW_FILES: usize = 16;
 pub const MAX_TEXT_BYTES: usize = 16 * 1024;
 pub const MAX_LABEL_BYTES: usize = 256;
 pub const MAX_ID_BYTES: usize = 128;
@@ -177,6 +178,11 @@ pub enum CommandAction {
         #[serde(rename = "viewId")]
         view_id: String,
     },
+    /// Show or hide a contributed lineage in the active pane.
+    ToggleEntryLineage {
+        #[serde(rename = "lineageId")]
+        lineage_id: String,
+    },
     /// Open the host Settings dialog, optionally focusing a section id.
     OpenSettings {
         #[serde(default)]
@@ -222,6 +228,9 @@ pub struct ContextMenuDecl {
     pub icon_svg: Option<String>,
     #[serde(default)]
     pub when: SelectionPredicate,
+    /// The command that does the same: its shortcut shows on the item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
     pub action: CommandAction,
 }
 
@@ -355,8 +364,28 @@ pub struct PreviewInfoReply {
     pub paragraphs: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<PreviewInfoRow>,
+    /// Heading of `files`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<PreviewInfoFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<PreviewInfoAction>,
+}
+
+/// A file the section is about: drawn with its picture, and shown in its
+/// folder when clicked. One without a path is not there any more.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewInfoFile {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Shown while the pointer rests on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 impl PreviewInfoReply {
@@ -374,6 +403,21 @@ impl PreviewInfoReply {
         for row in &self.rows {
             check_label(&row.label, "preview info row label")?;
             check_text(&row.value, "preview info row value")?;
+        }
+        if let Some(label) = &self.files_label {
+            check_label(label, "preview info files label")?;
+        }
+        if self.files.len() > MAX_PREVIEW_FILES {
+            return Err(invalid("Preview info exceeds file limit"));
+        }
+        for file in &self.files {
+            check_label(&file.label, "preview info file label")?;
+            for text in [&file.path, &file.detail, &file.description]
+                .into_iter()
+                .flatten()
+            {
+                check_text(text, "preview info file")?;
+            }
         }
         if self.actions.len() > MAX_PREVIEW_ACTIONS {
             return Err(invalid("Preview info exceeds action limit"));
@@ -425,6 +469,10 @@ pub struct UiContext {
     pub directory: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub selection: Vec<SelectedEntry>,
+    /// The entries picked in every pane of the tab, in the order they were
+    /// picked, the selection's among them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub picks: Vec<SelectedEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_editor: Option<ImageEditorContext>,
     #[serde(default)]
@@ -918,6 +966,7 @@ fn check_action(action: &CommandAction) -> Result<(), AppError> {
             Ok(())
         }
         CommandAction::ToggleFileView { view_id } => check_id(view_id, "file view"),
+        CommandAction::ToggleEntryLineage { lineage_id } => check_id(lineage_id, "lineage"),
         CommandAction::OpenSettings { section } => {
             if let Some(s) = section {
                 check_id(s, "settings section")?;
@@ -949,6 +998,9 @@ impl Contributes {
         for item in &self.context_menu {
             check_id(&item.id, "context menu")?;
             check_label(&item.label, "context menu label")?;
+            if let Some(command) = &item.command {
+                check_id(command, "context menu command")?;
+            }
             check_action(&item.action)?;
         }
         for section in &self.settings_sections {

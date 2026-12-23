@@ -36,10 +36,24 @@ impl StagedEntry {
     /// Keep a second name for the staged inode until Trace commits a terminal
     /// state. After a crash, comparing this retained inode to the target avoids
     /// attributing an unrelated file with identical bytes to our publication.
+    ///
+    /// A drive without hard links (Google Drive on Windows) keeps no second
+    /// name, so the anchor is the payload's own path, which is gone once it is
+    /// published; TraceExplorer knows that evidence by the name `payload`.
     pub fn trace_anchor(&self) -> io::Result<PathBuf> {
+        self.trace_anchor_with(|payload, anchor| std::fs::hard_link(payload, anchor))
+    }
+
+    fn trace_anchor_with(
+        &self,
+        link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    ) -> io::Result<PathBuf> {
         let anchor = self.directory().path().join("trace-anchor");
-        std::fs::hard_link(&self.payload, &anchor)?;
-        Ok(anchor)
+        match link(&self.payload, &anchor) {
+            Ok(()) => Ok(anchor),
+            Err(error) if no_hard_links(&error) => Ok(self.payload.clone()),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn retain_trace_anchor(&mut self) {
@@ -127,7 +141,7 @@ impl StagedEntry {
             version: version_at(&stage, std::ffi::OsStr::new("payload"))?,
         };
         self.publish_with(target, |_, _| {
-            stage.rename_to(std::ffi::OsStr::new("payload"), &parent, name)?;
+            stage.rename_new(std::ffi::OsStr::new("payload"), &parent, name)?;
             Ok(publication)
         })
     }
@@ -203,6 +217,19 @@ impl Drop for StagedEntry {
     }
 }
 
+/// Whether a failed hard link says the filesystem has none.
+fn no_hard_links(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    const CODES: [i32; 2] = [libc::EPERM, libc::ENOTSUP];
+    // ERROR_INVALID_FUNCTION and ERROR_NOT_SUPPORTED.
+    #[cfg(not(unix))]
+    const CODES: [i32; 2] = [1, 50];
+    error.kind() == io::ErrorKind::Unsupported
+        || error
+            .raw_os_error()
+            .is_some_and(|code| CODES.contains(&code))
+}
+
 #[cfg(unix)]
 fn movable_directory(path: &Path) -> io::Result<Option<(std::fs::File, std::fs::Permissions)>> {
     use std::{fs, os::unix::fs::PermissionsExt};
@@ -219,10 +246,30 @@ fn movable_directory(path: &Path) -> io::Result<Option<(std::fs::File, std::fs::
 }
 
 /// A same-filesystem rename that atomically refuses an occupied destination.
-/// Fail closed on unsupported filesystems; a preflight check plus rename is
-/// not an equivalent fallback. Keep EXDEV intact for cross-volume policy.
+/// Elsewhere than Linux an unsupported filesystem fails closed; on Linux the
+/// name is checked right before a plain rename (`Directory::rename_new`).
+/// Keep EXDEV intact for cross-volume policy.
 pub fn rename_noreplace(source: &Path, target: &Path) -> io::Result<()> {
-    native_rename_noreplace(source, target)
+    let result = native_rename_noreplace(source, target);
+    #[cfg(target_os = "linux")]
+    if result.as_ref().is_err_and(|error| {
+        error
+            .raw_os_error()
+            .is_some_and(super::recovery::move_capability_model::unsupported_exclusive_rename)
+    }) {
+        use super::native_directory::Directory;
+        let parent = |path: &Path| {
+            let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+            Directory::open_searchable(&std::fs::canonicalize(parent)?)
+        };
+        let name = |path: &Path| {
+            path.file_name()
+                .map(std::ffi::OsStr::to_owned)
+                .ok_or(io::ErrorKind::InvalidInput)
+        };
+        return parent(source)?.rename_new(&name(source)?, &parent(target)?, &name(target)?);
+    }
+    result
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

@@ -4257,6 +4257,8 @@ fn the_sidebar_toggles_in_one_window_only(cx: &mut TestAppContext) {
         shown(cx, fx.handle) && shown(cx, child),
         "the switch turned on"
     );
+    // The first Escape clears the search.
+    keys(cx, child, "escape");
     keys(cx, child, "escape");
     run(cx, child, CommandId::ToggleSidebar);
     assert!(shown(cx, fx.handle) && !shown(cx, child));

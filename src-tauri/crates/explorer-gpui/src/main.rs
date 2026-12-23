@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    explorer_gpui::model::startup::begin();
     // The Wayland clipboard owner is this binary started with a marker
     // argument (#927): serve it before anything else initializes.
     if let Some(code) = explorer_platform::clipboard::run_owner_mode() {

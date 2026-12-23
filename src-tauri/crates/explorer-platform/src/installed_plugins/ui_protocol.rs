@@ -15,8 +15,8 @@ use serde_json::Value;
 /// fixed view heights, header actions, composer toolbars, compact fields,
 /// grouped and searchable selects, menus and thumbnail drop zones. Version 3
 /// added file views (`file_view`), choosing where to save a file, reorderable
-/// drop zones and an image editor tool's own form. Every addition is
-/// optional, so older packages still run.
+/// drop zones, an image editor tool's own form and right-click menus on
+/// compact selects. Every addition is optional, so older packages still run.
 pub const UI_PROTOCOL_VERSION: u32 = 3;
 
 /// Whether this host renders a package written for UI protocol `version`.
@@ -818,6 +818,10 @@ pub enum UiNode {
         /// A last row that sends an action instead of choosing an option.
         #[serde(default)]
         action: Option<ButtonNode>,
+        /// What a right-click on a compact select offers; choosing sends
+        /// `UiEvent::Action` with this id and the option's value.
+        #[serde(default, rename = "contextMenu")]
+        context_menu: Vec<SelectOption>,
     },
     /// A button that lists options; choosing one sends `UiEvent::Action` with
     /// this id and the option's value.
@@ -1359,11 +1363,13 @@ fn validate_node(node: &UiNode, depth: usize, count: &mut usize) -> Result<(), A
             options,
             help,
             action,
+            context_menu,
             ..
         } => {
             check_id(id, "select")?;
             check_label(label, "select label")?;
             validate_options(options)?;
+            validate_options(context_menu)?;
             if let Some(btn) = action {
                 validate_button(btn)?;
             }

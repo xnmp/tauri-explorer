@@ -28,9 +28,7 @@ use crate::ui::button;
 use crate::ui::field::{Field, TextField};
 use crate::ui::modal::{backdrop, card, Card, RADIUS_SM};
 use crate::ui::pane::EntryDrag;
-use crate::ui::settings::{
-    close_button, dialog_title, dropdown, text_button, toggle, DialogEvent, Dropdown,
-};
+use crate::ui::settings::{close_button, dropdown, text_button, toggle, DialogEvent, Dropdown};
 use crate::ui::theme::Tokens;
 
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
@@ -88,6 +86,8 @@ pub struct PluginSurfaceView {
     error: Option<String>,
     inputs: HashMap<String, InputEntry>,
     open_select: Option<String>,
+    /// The open list is that select's right-click menu, not its options.
+    open_context: bool,
     /// The open searchable select's filter field.
     find: Option<(Entity<InputState>, Subscription)>,
     /// Image tiles by path; `None` while loading or when there is none.
@@ -143,6 +143,7 @@ impl PluginSurfaceView {
             error: None,
             inputs: HashMap::new(),
             open_select: None,
+            open_context: false,
             find: None,
             thumbs: HashMap::new(),
             closed: false,
@@ -190,6 +191,7 @@ impl PluginSurfaceView {
             error: None,
             inputs: HashMap::new(),
             open_select: None,
+            open_context: false,
             find: None,
             thumbs: HashMap::new(),
             closed: false,
@@ -699,7 +701,15 @@ impl PluginSurfaceView {
                 self.focus.focus(window, cx);
             }
         }
+        self.open_context = false;
         self.open_select.take().is_some()
+    }
+
+    fn open_context_menu(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_select(window, cx);
+        self.open_select = Some(id.to_string());
+        self.open_context = true;
+        cx.notify();
     }
 
     fn toggle_select(
@@ -709,7 +719,7 @@ impl PluginSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let opening = self.open_select.as_deref() != Some(id);
+        let opening = self.open_context || self.open_select.as_deref() != Some(id);
         self.close_select(window, cx);
         if opening {
             self.open_select = Some(id.to_string());
@@ -1211,6 +1221,7 @@ impl PluginSurfaceView {
                 compact,
                 searchable,
                 action,
+                context_menu,
                 ..
             } if *compact || *searchable || action.is_some() => {
                 let current = options.iter().find(|o| o.value == *value);
@@ -1227,6 +1238,7 @@ impl PluginSurfaceView {
                     options,
                     *searchable,
                     action.as_ref(),
+                    context_menu,
                     tk,
                     window,
                     cx,
@@ -1245,7 +1257,7 @@ impl PluginSurfaceView {
                     look: Look::Button,
                     disabled: *disabled,
                 };
-                self.render_picker(trigger, None, options, false, None, tk, window, cx)
+                self.render_picker(trigger, None, options, false, None, &[], tk, window, cx)
             }
             UiNode::Select {
                 id,
@@ -1684,6 +1696,7 @@ impl PluginSurfaceView {
         options: &[SelectOption],
         searchable: bool,
         action: Option<&ButtonNode>,
+        context_menu: &[SelectOption],
         tk: &Tokens,
         window: &Window,
         cx: &mut Context<Self>,
@@ -1699,6 +1712,7 @@ impl PluginSurfaceView {
         let is_menu = current.is_none();
         let hover = tk.c(|t| t.control_fill_secondary);
         let toggle_id = id.to_string();
+        let menu_id = id.to_string();
         let text = text.to_string();
         let button = div()
             .id(SharedString::from(format!("ps-select-{id}")))
@@ -1728,6 +1742,14 @@ impl PluginSurfaceView {
                         this.toggle_select(&toggle_id, searchable, window, cx)
                     }))
             })
+            .when(!disabled && !context_menu.is_empty(), |d| {
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _, window, cx| {
+                        this.open_context_menu(&menu_id, window, cx)
+                    }),
+                )
+            })
             .when(is_menu, |d| {
                 d.child(Icon::new(IconName::Plus).with_size(tk.px(14.)))
             })
@@ -1743,7 +1765,13 @@ impl PluginSurfaceView {
             .when(!is_menu, |d| {
                 d.child(Icon::new(IconName::ChevronDown).with_size(tk.px(12.)))
             });
-        let list = open.then(|| self.render_options(id, current, options, action, tk, window, cx));
+        let list = open.then(|| {
+            if self.open_context {
+                self.render_options(id, None, context_menu, None, tk, window, cx)
+            } else {
+                self.render_options(id, current, options, action, tk, window, cx)
+            }
+        });
         div()
             .flex()
             .flex_col()
@@ -1964,8 +1992,7 @@ impl PluginSurfaceView {
                             .flex()
                             .flex_wrap()
                             .gap(tk.px(6.))
-                            .px(tk.px(8.))
-                            .pb(tk.px(8.))
+                            .p(tk.px(8.))
                             .children(toolbar.iter().map(|n| self.render_node(n, tk, window, cx))),
                     )
                 })
@@ -2983,7 +3010,6 @@ impl Render for PluginSurfaceView {
                 .into_any_element()
         };
 
-        let _ = dialog_title;
         if self.embedded {
             return div()
                 .id("plugin-surface-embedded")
@@ -3013,6 +3039,7 @@ impl Render for PluginSurfaceView {
         // Plugin dialogs hold typed work: a click outside only closes a list.
         backdrop("plugin-surface-backdrop", cx, |this, cx| {
             this.find = None;
+            this.open_context = false;
             if this.open_select.take().is_some() {
                 cx.notify();
             }

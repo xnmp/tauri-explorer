@@ -162,13 +162,86 @@ pub(crate) fn close_button(
 /// A dialog's 18px `<h2>`, bold as the UA's `h2` rule leaves it where the
 /// dialog sets only its size (`KeybindingsDialog.svelte:46`,
 /// `PluginsDialog.svelte:48`; TEXT-O4).
-pub(crate) fn dialog_title(title: &'static str, tk: &Tokens) -> Div {
+pub(crate) fn dialog_title(title: impl Into<String>, tk: &Tokens) -> Div {
+    let title = title.into();
     div()
         .flex_none()
         .text_size(tk.text_px(18.))
         .font_weight(FontWeight::BOLD)
         .text_color(tk.c(|t| t.text_primary))
-        .child(title.test_text(title))
+        .child(title.clone().test_text(title))
+}
+
+/// A dialog's 212px sidebar, or a strip above its content when `narrow`. The
+/// card clips to a rectangle, so the fill follows its corners itself.
+pub(crate) fn dialog_sidebar(id: &'static str, narrow: bool, tk: &Tokens) -> Stateful<Div> {
+    let corner = card_corner(tk);
+    div()
+        .id(id)
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(tk.px(10.))
+        .bg(tk.c(|t| t.pressed.over(t.background)))
+        .border_color(tk.c(|t| t.divider.over(t.background)))
+        .when(!narrow, |d| {
+            d.w(tk.px(212.))
+                .px(tk.px(10.))
+                .py(tk.px(14.))
+                .border_r_1()
+                .rounded_l(corner)
+        })
+        .when(narrow, |d| {
+            d.w_full()
+                .px(tk.px(12.))
+                .py(tk.px(10.))
+                .border_b_1()
+                .rounded_t(corner)
+        })
+}
+
+/// The radius inside a dialog card's 1px border.
+fn card_corner(tk: &Tokens) -> Pixels {
+    tk.px(RADIUS_LG) - px(1.)
+}
+
+/// One entry of a dialog's sidebar.
+pub(crate) fn sidebar_link(
+    id: SharedString,
+    label: impl Into<String>,
+    icon: Option<AnyElement>,
+    active: bool,
+    narrow: bool,
+    tk: &Tokens,
+) -> Stateful<Div> {
+    let label = label.into();
+    let hover = tk.c(|t| t.hover.over(t.background));
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(tk.px(if narrow { 6. } else { 10. }))
+        .h(tk.px(if narrow { 28. } else { 34. }))
+        .px(tk.px(if narrow { 8. } else { 10. }))
+        .rounded(tk.px(RADIUS_SM))
+        .text_size(tk.text_px(13.))
+        .text_color(tk.c(|t| t.text_primary))
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .when(active, |d| {
+            d.bg(tk.c(|t| t.control_fill_secondary.over(t.background)))
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+        .when(!active, |d| d.hover(move |s| s.bg(hover)))
+        .children(icon)
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(label.clone().test_text(label)),
+        )
 }
 
 /// A config file the dialog cannot use, under its header.
@@ -1781,29 +1854,10 @@ impl Render for SettingsView {
                 )
             });
 
-        let nav_hover = tk.c(|t| t.hover.over(t.background));
-        let nav_active = tk.c(|t| t.control_fill_secondary.over(t.background));
         let nav_link = |id: SharedString, section: Section, active: bool, opens_dialog: bool| {
-            let label = section.label();
-            div()
-                .id(id)
+            let icon = (!narrow).then(|| section_sidebar_icon(section, &tk));
+            sidebar_link(id, section.label(), icon, active, narrow, &tk)
                 .test_support()
-                .flex()
-                .items_center()
-                .gap(tk.px(if narrow { 6. } else { 10. }))
-                .h(tk.px(if narrow { 28. } else { 34. }))
-                .px(tk.px(if narrow { 8. } else { 10. }))
-                .rounded(tk.px(RADIUS_SM))
-                .text_size(tk.text_px(13.))
-                .text_color(tk.c(|t| t.text_primary))
-                .whitespace_nowrap()
-                .cursor_pointer()
-                .when(active, |d| {
-                    d.bg(nav_active).font_weight(FontWeight::SEMIBOLD)
-                })
-                .when(!active, |d| d.hover(move |s| s.bg(nav_hover)))
-                .when(!narrow, |d| d.child(section_sidebar_icon(section, &tk)))
-                .child(label.test_text(label))
                 .when(opens_dialog, |d| {
                     d.child(
                         div()
@@ -1814,28 +1868,8 @@ impl Render for SettingsView {
                 })
         };
 
-        let sidebar = div()
-            .id("settings-sidebar")
+        let sidebar = dialog_sidebar("settings-sidebar", narrow, &tk)
             .test_support()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(tk.px(10.))
-            .bg(tk.c(|t| t.pressed.over(t.background)))
-            .when(!narrow, |d| {
-                d.w(tk.px(212.))
-                    .px(tk.px(10.))
-                    .py(tk.px(14.))
-                    .border_r_1()
-                    .border_color(tk.c(|t| t.divider.over(t.background)))
-            })
-            .when(narrow, |d| {
-                d.w_full()
-                    .px(tk.px(12.))
-                    .py(tk.px(10.))
-                    .border_b_1()
-                    .border_color(tk.c(|t| t.divider.over(t.background)))
-            })
             .child(TextField::new("settings-filter", Field::SettingsSearch, &self.search).w_full())
             .child(
                 div()
@@ -1913,6 +1947,8 @@ impl Render for SettingsView {
                 .border_t_1()
                 .border_color(divider)
                 .bg(bar_bg)
+                .rounded_br(card_corner(&tk))
+                .when(narrow, |d| d.rounded_bl(card_corner(&tk)))
                 .child(
                     div()
                         .flex_none()

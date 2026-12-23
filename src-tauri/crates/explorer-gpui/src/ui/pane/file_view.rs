@@ -674,12 +674,7 @@ impl PaneView {
 
     /// Enter or a double-click. A tile that opens and closes keeps its double
     /// clicks for that, as two clicks are.
-    fn open_file_tile(
-        &mut self,
-        path: &str,
-        item: Option<ItemKey>,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_file_tile(&mut self, path: &str, item: Option<ItemKey>, cx: &mut Context<Self>) {
         let toggles = self
             .state
             .file_view

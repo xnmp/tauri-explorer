@@ -1,7 +1,8 @@
 //! What Windows' Open dialog component (`crates/explorer-file-dialog`, which
 //! includes this file) and `tauri-explorer --file-dialog` say to each other:
 //! one [`Request`] line on stdin, answered on stdout by a [`READY`] line once
-//! the picker's window is open and one [`Reply`] line when it closes.
+//! the picker's window is open and one [`Reply`] line when it closes. The end of
+//! stdin means the program no longer waits.
 
 use serde::{Deserialize, Serialize};
 

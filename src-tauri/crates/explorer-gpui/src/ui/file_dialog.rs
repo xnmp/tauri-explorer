@@ -28,7 +28,7 @@ pub use win32::{register, requested, serve};
 mod win32 {
     use std::io::Write as _;
 
-    use gpui_kit::{point, px, size, AnyWindowHandle, App, Bounds, Pixels};
+    use gpui_kit::{point, px, size, AnyWindowHandle, App, Bounds, Pixels, QuitMode};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Foundation::{HWND, RECT};
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
@@ -40,6 +40,7 @@ mod win32 {
     use crate::domain::file_dialog::{Reply, Request, FLAG, READY};
     use crate::domain::file_picker::PickerRequest;
     use crate::domain::wire;
+    use crate::ui::app_state::AppState;
 
     /// `AppState::open_dialog` for the running app. One thread registers, in
     /// the order the choices were made.
@@ -82,6 +83,8 @@ mod win32 {
     /// Shows the picker, answers with the choice and quits. Saying nothing
     /// makes the program show Windows' dialog.
     pub fn serve(request: Request, cx: &mut App) {
+        // The answer comes as the last window closes.
+        cx.set_quit_mode(QuitMode::Explicit);
         let owner = owner_of(request.owner);
         let picker = PickerRequest {
             title: request.title,
@@ -104,9 +107,19 @@ mod win32 {
         };
         let view = crate::ui::workspace_of(window, cx);
         attach(window, owner, cx);
+        // Windows does not close the picker with a program that ends.
+        let (gone, program) = futures::channel::oneshot::channel::<()>();
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            drop(gone);
+        });
         say(READY);
         cx.spawn(async move |cx| {
-            let paths = answer.await.ok().flatten().unwrap_or_default();
+            use futures::future::{select, Either};
+            let Either::Left((answer, _)) = select(answer, program).await else {
+                return cx.update(|cx| cx.quit());
+            };
+            let paths = answer.ok().flatten().unwrap_or_default();
             let filter = cx.update(|cx| {
                 view.and_then(|view| Some(view.read(cx).picking()?.filter))
                     .unwrap_or_default()
@@ -123,6 +136,8 @@ mod win32 {
             if let Ok(reply) = serde_json::to_string(&reply) {
                 say(&reply);
             }
+            // After the choice's own entry in the recent files.
+            cx.update(AppState::refresh_history).await;
             cx.update(|cx| cx.quit());
         })
         .detach();

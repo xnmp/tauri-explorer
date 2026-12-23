@@ -58,14 +58,10 @@ fn start(request: &Request) -> Option<Child> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let sent = serde_json::to_string(request).ok().and_then(|line| {
-        // Dropping stdin ends the request.
-        writeln!(child.stdin.take()?, "{line}").ok()
-    });
-    if sent.is_none() {
-        let _ = child.kill();
-        return None;
-    }
+    // Its stdin stays open as long as the `Child`: the picker closes when that
+    // ends, by our return or with this program.
+    let line = serde_json::to_string(request).ok()?;
+    writeln!(child.stdin.as_mut()?, "{line}").ok()?;
     Some(child)
 }
 
@@ -118,18 +114,18 @@ pub fn run(owner: HWND, request: &Request, closed: &dyn Fn() -> bool) -> Option<
             serde_json::from_str::<Reply>(&lines.next()?).ok()
         }
     });
-    let Ok(reader) = reader else {
-        let _ = child.kill();
-        return None;
-    };
+    let reader = reader.ok()?;
     let deadline = Instant::now() + PATIENCE;
-    let cancelled = loop {
+    loop {
         let wait = if ready.load(Ordering::Acquire) {
             INFINITE
         } else {
             match deadline.checked_duration_since(Instant::now()) {
                 Some(left) => left.as_millis() as u32 + 1,
-                None => break false,
+                None => {
+                    let _ = child.kill();
+                    return None;
+                }
             }
         };
         // SAFETY: the thread's handle lives until it is joined below.
@@ -145,14 +141,12 @@ pub fn run(owner: HWND, request: &Request, closed: &dyn Fn() -> bool) -> Option<
             return reader.join().ok().flatten();
         }
         if woken == WAIT_FAILED {
-            break false;
+            return None;
         }
         if !handle_messages() || closed() {
-            break true;
+            return Some(Reply::default());
         }
-    };
-    let _ = child.kill();
-    cancelled.then(Reply::default)
+    }
 }
 
 /// Handles the thread's waiting messages; false once it is asked to quit.

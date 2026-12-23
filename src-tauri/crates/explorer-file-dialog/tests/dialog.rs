@@ -124,9 +124,10 @@ mod windows_test {
             let dir = tempfile::tempdir().unwrap();
             let me = std::env::current_exe().unwrap();
             let built = me
-                .parent()
-                .unwrap()
-                .with_file_name("explorer_file_dialog.dll");
+                .ancestors()
+                .map(|dir| dir.join("explorer_file_dialog.dll"))
+                .find(|dll| dll.is_file())
+                .expect("the DLL is built first");
             let dll = dir.path().join("explorer_file_dialog.dll");
             std::fs::copy(built, &dll).unwrap();
             std::fs::write(dir.path().join("app.txt"), me.to_str().unwrap()).unwrap();

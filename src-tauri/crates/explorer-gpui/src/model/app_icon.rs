@@ -2,6 +2,7 @@
 //! a desktop there draws the icon theme's `tauri-explorer`, not one the
 //! window carries, so a choice is an override in the user's own theme folder.
 
+#[cfg(target_os = "linux")]
 use std::path::Path;
 
 use crate::domain::app_icon::AppIcon;
@@ -33,6 +34,7 @@ pub fn png(icon: AppIcon, size: u32) -> &'static [u8] {
 
 /// The sizes the Linux packages install; an override must cover each, since a
 /// theme lookup takes an exact size anywhere before a near one here.
+#[cfg(target_os = "linux")]
 const THEME_SIZES: [u32; 3] = [32, 128, 256];
 
 /// Makes `data_dir` (`$XDG_DATA_HOME`) show `icon` for the app: Classic is
@@ -40,6 +42,7 @@ const THEME_SIZES: [u32; 3] = [32, 128, 256];
 /// files holding exactly our Classic are ours; an icon the user put there
 /// themselves is left alone. So `classic/icon.ico` must keep its bytes
 /// (`src-tauri/icons/README.md`; `tests/app-icon.test.ts` holds it to them).
+#[cfg(target_os = "linux")]
 pub fn sync_theme(data_dir: &Path, icon: AppIcon) -> std::io::Result<()> {
     let theme = data_dir.join("icons/hicolor");
     let mut changed = false;
@@ -91,6 +94,7 @@ mod tests {
         assert_ne!(png(AppIcon::Glint, 32), png(AppIcon::Classic, 32));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn classic_overrides_the_theme_and_glint_removes_the_override() {
         let data = tempfile::tempdir().unwrap();
@@ -114,6 +118,7 @@ mod tests {
         assert!(THEME_SIZES.iter().all(|size| !file(*size).exists()));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn an_icon_the_user_installed_is_kept() {
         let data = tempfile::tempdir().unwrap();

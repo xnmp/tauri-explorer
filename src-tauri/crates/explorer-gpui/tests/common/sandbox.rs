@@ -16,7 +16,7 @@
 //! would be a subfolder of a repository, and its long paths overflow menus.
 //!
 //! macOS and Windows trash through the OS and ignore these variables: suites
-//! that trash are Linux-only (`tests/ui_trash.rs`).
+//! that trash are Linux-only (`tests/ui/trash.rs`).
 
 use std::fs;
 use std::path::{Path, PathBuf};

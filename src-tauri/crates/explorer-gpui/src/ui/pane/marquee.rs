@@ -70,7 +70,7 @@ impl PaneView {
             return false;
         }
         let container = rect(self.list_bounds.get());
-        let floor = match (self.state.view, self.marquee.header.get()) {
+        let floor = match (self.state.drawn_view(), self.marquee.header.get()) {
             (ViewMode::Details, Some(header)) => f32::from(header.bottom()),
             _ => container.top,
         };

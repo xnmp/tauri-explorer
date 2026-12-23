@@ -1,24 +1,8 @@
 name: Image crop native codecs
 
+# By hand only (#2306): rust-platforms.yml (Windows, macOS) and ci.yml's opt-in
+# Rust suite (Linux, durable-recovery) run the same platform crate tests.
 on:
-  push:
-    branches: [dev]
-    # Its Windows `durable-recovery` crop tests run nowhere else, and the crop
-    # save path runs through much of files/, thumbnails/ and the native
-    # wrappers, so any Rust change re-runs it (#1801 review).
-    paths:
-      - "src-tauri/**"
-      - "package.json"
-      - "static/**"
-      - "tests/contract/fixtures/**"
-      - "tests/fixtures/**"
-      - "e2e-tauri/fixtures/**"
-      - ".github/actions/tauri-linux-deps/**"
-      - ".github/workflows/image-crop.yml"
-  # Not a required check, so it runs after merge (tauri#1133). macOS is
-  # nightly/manual only: dev pushes run Linux and Windows.
-  schedule:
-    - cron: "43 5 * * *"
   workflow_dispatch:
 
 # PRs share a group per PR ref and dev pushes one group per workflow, both

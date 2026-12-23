@@ -2,6 +2,27 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.51.1 — 2026-12-23
+
+A memory bug on Windows is fixed, plugins can show their own file views, and
+plugin settings are easier to find.
+
+### Added
+
+- Plugins can show their own views of a file. The next TraceExplorer update
+  uses this for its Trace view (#2307).
+- Settings › Plugins has a sidebar for choosing a plugin, and plugin dialogs
+  can offer right-click menus on their settings (#2310).
+- Settings › Appearance › App Icon offers Glint, the new default, and the
+  Classic icon (#2316).
+
+### Fixed
+
+- On Windows, previewing a large image overwrote a few bytes of memory each
+  time, which could close the app (#2326).
+- Settings has round corners on its left side too (#2310).
+- A copy shows its full size as soon as it has been counted (#2307).
+
 ## v0.51.0 — 2026-12-23
 
 File names that are not valid text now work across the app, frames stay fast

@@ -1116,7 +1116,7 @@ mod tests {
     /// KEYS-R1: what an existing profile kept before `keybindings.json`,
     /// for its one-time merge (`model::keybindings_file::load`; the ledger
     /// cases are `domain::keybinding_migration::tests::plan` and
-    /// `tests/ui_keybindings_file.rs`).
+    /// `tests/ui/keybindings_file.rs`).
     mod legacy_keybindings {
         use super::*;
 

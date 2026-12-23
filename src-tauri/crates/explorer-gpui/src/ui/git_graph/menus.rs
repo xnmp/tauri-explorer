@@ -571,7 +571,7 @@ impl GitGraphView {
 }
 
 /// Builds the commit action menu items. For [`MenuScope::Row`], preserves the
-/// exact slot ordering (including separators) asserted by `tests/ui_git_graph.rs`.
+/// exact slot ordering (including separators) asserted by `tests/ui/git_graph.rs`.
 /// For chip-scoped menus (`Branch`/`Remote`/`Tag`), scopes Checkout, Rename,
 /// Tracking Checkout, and Delete entries strictly to the clicked ref (#405, #432, #1082).
 fn build_commit_menu_items(

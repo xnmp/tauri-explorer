@@ -1,6 +1,6 @@
 # #2022 — libgit2's index writes can hide a same-second edit from git's CLI
 
-**Symptom.** `tests/ui_git.rs::enter_commits_the_staged_changes_with_the_message`
+**Symptom.** `tests/ui/git.rs::enter_commits_the_staged_changes_with_the_message`
 failed about 1 run in 5: after staging `tracked.txt` and committing, the
 `sub` folder's badge was gone although `sub/inner.txt` was still edited.
 The failing runs were also slower (1.6 s instead of 0.2 s).

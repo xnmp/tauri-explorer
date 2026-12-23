@@ -8,30 +8,8 @@ name: Native recovery (Linux)
 # the app qualifies recovery; the nightly run also catches toolchain and
 # dependency drift (#872, #1801).
 # Not a required check, so it runs after merge rather than on PRs (tauri#1133).
+# The WebView shell is not released (#2281), so this runs by hand only (#2306).
 on:
-  push:
-    branches: [dev]
-    # Path-scoped on dev pushes (#1801); the nightly schedule and dispatch
-    # run regardless, catching anything outside these paths within a day.
-    # The full app build (frontend, Rust, the scripts it runs) plus the
-    # native suite that drives it.
-    paths:
-      - "src/**"
-      - "src-tauri/**"
-      - "static/**"
-      - "tests/contract/fixtures/**"
-      - "tests/fixtures/**"
-      - "package.json"
-      - "bun.lock"
-      - "vite.config.ts"
-      - "svelte.config.js"
-      - "tsconfig.json"
-      - "scripts/**"
-      - "e2e-tauri/**"
-      - ".github/actions/tauri-linux-deps/**"
-      - ".github/workflows/native-recovery.yml"
-  schedule:
-    - cron: "37 3 * * *"
   workflow_dispatch:
 
 # PRs share a group per PR ref and dev pushes one group per workflow, both

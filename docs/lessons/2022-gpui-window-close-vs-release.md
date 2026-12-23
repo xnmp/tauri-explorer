@@ -11,7 +11,7 @@ spawned task that upgraded it, a global that stores one).
 **Fix.** Work that belongs to a window ends on `cx.on_window_closed` for
 that window id as well as on `on_release`, whichever comes first
 (`ui::workspace::ai_filter::WindowAi`, as `ui::terminal` already does for
-its PTY owner). `tests/ui_ai_filter.rs::closing_the_window_cancels_its_requests_and_trips_their_owner_check`
+its PTY owner). `tests/ui/ai_filter.rs::closing_the_window_cancels_its_requests_and_trips_their_owner_check`
 closes the window while the fixture still holds the view.
 
 **Related.** A test that checks a dialog's release (the Language models

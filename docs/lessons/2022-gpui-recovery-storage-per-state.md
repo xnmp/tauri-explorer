@@ -1,7 +1,7 @@
 # GPUI: one recovery storage per app state in tests (#2022)
 
 **Symptom.** After batch E routed deletes through the platform recovery
-runtime, `tests/ui_trash.rs` passed one test at a time and timed out when its
+runtime, `tests/ui/trash.rs` passed one test at a time and timed out when its
 tests ran in parallel: every delete but one reported nothing and the item
 never left its folder.
 

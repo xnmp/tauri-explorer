@@ -47,6 +47,9 @@ pub struct Settings {
     pub confirm_delete: bool,
     /// Default view for new panes: `details`, `list` or `tiles`.
     pub view_mode: String,
+    /// The plugin file view new panes choose, by its id (`defaultFileView`);
+    /// empty for none.
+    pub default_file_view: String,
     pub show_sidebar: bool,
     pub show_address_bar: bool,
     pub show_status_bar: bool,
@@ -179,6 +182,9 @@ pub struct Settings {
     /// The file icon pack (`iconTheme`): a pack id, or `default` to follow
     /// the colour theme's suggestion (`domain::file_icons::pack_for`).
     pub icon_theme: String,
+    /// This shell only: the app's own icon
+    /// ([`AppIcon`](crate::domain::app_icon::AppIcon) id).
+    pub app_icon: String,
     /// Descend into a folder's only subfolder (`autoEnterSingleSubdir`).
     /// Not ported yet: the row stores it for the WebView.
     pub auto_enter_single_subdir: bool,
@@ -224,6 +230,7 @@ impl Default for Settings {
             translucency_opacity: crate::domain::vibrancy_opacity::TRANSLUCENCY_OPACITY_DEFAULT,
             confirm_delete: true,
             view_mode: "details".into(),
+            default_file_view: String::new(),
             show_sidebar: true,
             show_address_bar: true,
             show_status_bar: true,
@@ -275,6 +282,7 @@ impl Default for Settings {
             terminal_app: String::new(),
             terminal_shortcuts: Default::default(),
             icon_theme: "default".into(),
+            app_icon: crate::domain::app_icon::AppIcon::default().id().into(),
             auto_enter_single_subdir: false,
             auto_update: true,
             default_pane_layout: "dwindle".into(),
@@ -316,17 +324,22 @@ pub fn webview_defaults() -> serde_json::Map<String, serde_json::Value> {
         Ok(serde_json::Value::Object(m)) => m,
         _ => serde_json::Map::new(),
     };
-    for gpui_only in ["sidebarWidth", "millerWidth", "scmPanelWidth"] {
+    for gpui_only in ["sidebarWidth", "millerWidth", "scmPanelWidth", "appIcon"] {
         map.remove(gpui_only);
     }
-    map.insert(
-        "defaultFileView".into(),
-        serde_json::Value::String(String::new()),
-    );
     map.insert(
         "settingsVersion".into(),
         serde_json::Value::from(CURRENT_SETTINGS_VERSION),
     );
+    map
+}
+
+/// What this shell's Reset All writes: the WebView's defaults and the
+/// default app icon, a preference only this shell has. Panel sizes, which it
+/// also keeps to itself, survive a reset as the WebView's do.
+pub fn reset_defaults() -> serde_json::Map<String, serde_json::Value> {
+    let mut map = webview_defaults();
+    map.insert("appIcon".into(), Settings::default().app_icon.into());
     map
 }
 
@@ -639,6 +652,11 @@ impl Settings {
             {
                 key.set_str(&mut next, c);
             }
+            (Control::AppIcon, SettingValue::Choice(c))
+                if crate::domain::app_icon::AppIcon::from_id(&c).is_some() =>
+            {
+                next.app_icon = c;
+            }
             (Control::ThemeSelect, SettingValue::Choice(c)) if !c.trim().is_empty() => {
                 next.theme = c;
             }
@@ -775,6 +793,7 @@ define_setting_keys! {
         DefaultView("default-view") => view_mode,
         PreviewPosition("preview-position") => preview_pane_position,
         IconTheme("icon-theme") => icon_theme,
+        AppIcon("app-icon") => app_icon,
         DefaultPaneLayout("default-pane-layout") => default_pane_layout,
         TerminalApp("terminal-app") => terminal_app,
     ],
@@ -826,6 +845,8 @@ pub enum Control {
         max: i64,
         step: i64,
     },
+    /// The app's icons as pictures to click.
+    AppIcon,
     /// A dropdown of every theme the catalog holds (`themeStore.availableThemes`).
     ThemeSelect,
     /// A dropdown of Auto-detect, the installed terminals and the saved
@@ -1042,6 +1063,15 @@ pub const ROWS: &[SettingRow] = &[
         "Choose file icon style",
         ["icons"],
         Control::Select(ICON_THEME_OPTIONS)
+    ),
+    row!(
+        AppIcon,
+        Appearance,
+        None,
+        "App Icon",
+        "The app's picture in the taskbar or dock",
+        ["logo", "taskbar", "dock", "glint", "classic", "tau"],
+        Control::AppIcon
     ),
     row!(
         Layout,
@@ -1777,6 +1807,8 @@ mod tests {
                 vec![
                     "Theme",
                     "Icon Theme",
+                    // This shell's own, beside the other icon choice.
+                    "App Icon",
                     "Layout",
                     "Compact",
                     "Premium Theme Effects",

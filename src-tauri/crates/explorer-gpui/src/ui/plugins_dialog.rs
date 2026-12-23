@@ -1,6 +1,9 @@
 //! The Plugins dialog (`PluginsDialog.svelte`, `PluginSettings.svelte`,
 //! `InstalledPluginSettings.svelte`): the built-in plugins with their
 //! switches and settings, and the installed packages over the shared
+//! lifecycle. A sidebar lists every plugin: "All plugins" shows the switches,
+//! a plugin's page its switch and settings, and the filter looks through all
+//! of it. Packages use the shared
 //! lifecycle (ADR 0033): install from a `.teplugin` file, enable, disable,
 //! remove. Package actions run one at a time; a failure shows on its row
 //! and is cleared once the package is disabled or removed (#1597).
@@ -16,12 +19,16 @@ use crate::ui::button;
 use crate::ui::field::{Field, TextField};
 use crate::ui::modal::{Card, DialogFrame};
 use crate::ui::plugins::{self, built_ins};
-use crate::ui::settings::{close_button, dialog_title, section_title, toggle, DialogEvent};
+use crate::ui::settings::{
+    close_button, dialog_sidebar, dialog_title, sidebar_link, toggle, DialogEvent,
+};
 use crate::ui::theme::Tokens;
 
-const WIDTH: f32 = 680.;
-/// `.plugins-search { max-width: 220px }`.
-const SEARCH_MAX: f32 = 220.;
+/// The size of the Settings dialog it opens from.
+const WIDTH: f32 = 900.;
+const HEIGHT: f32 = 710.;
+/// Below this the sidebar is a strip above the page.
+const NARROW: f32 = 640.;
 /// A package without a native interface (ADR 0033).
 pub const WEB_ONLY: &str =
     "Made for an earlier version: its interface isn't shown; its services and jobs run.";
@@ -32,6 +39,8 @@ pub struct PluginsView {
     focus: FocusHandle,
     search: Entity<InputState>,
     query: String,
+    /// The plugin whose page shows; `None` for all plugins.
+    page: Option<String>,
     /// `None` until the first listing lands.
     packages: Option<Vec<Package>>,
     /// The dialog's error (listing, install, an action).
@@ -74,8 +83,7 @@ impl PluginsView {
         let typed = cx.subscribe_in(&search, window, |this, input, ev: &InputEvent, _, cx| {
             if let InputEvent::Change = ev {
                 this.query = input.read(cx).value().to_string();
-                let query = this.query.clone();
-                this.keys.update(cx, |keys, cx| keys.set_query(query, cx));
+                this.sync_keys(cx);
                 cx.notify();
             }
         });
@@ -90,6 +98,7 @@ impl PluginsView {
             focus: cx.focus_handle(),
             search,
             query: String::new(),
+            page: None,
             packages: None,
             error: None,
             busy: false,
@@ -106,6 +115,47 @@ impl PluginsView {
 
     pub fn packages(&self) -> Option<&[Package]> {
         self.packages.as_deref()
+    }
+
+    fn searching(&self) -> bool {
+        !self.query.trim().is_empty()
+    }
+
+    /// The page shown: none while searching, or once its package is removed.
+    fn shown_page(&self) -> Option<&str> {
+        let page = self.page.as_deref().filter(|_| !self.searching())?;
+        let installed = self.packages.iter().flatten().any(|p| p.id == page);
+        (installed || built_ins().iter().any(|p| p.id == page)).then_some(page)
+    }
+
+    /// Whether the page shown includes this plugin.
+    fn on_page(&self, id: &str) -> bool {
+        self.shown_page().is_none_or(|page| page == id)
+    }
+
+    /// Settings show on a plugin's own page and in what a search finds.
+    fn shows_settings(&self) -> bool {
+        self.searching() || self.shown_page().is_some()
+    }
+
+    /// Shows one plugin's page, or all plugins, ending any search.
+    pub fn select_page(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = id;
+        self.query.clear();
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        self.sync_keys(cx);
+        cx.notify();
+    }
+
+    fn sync_keys(&mut self, cx: &mut Context<Self>) {
+        let only = self.shown_page().map(str::to_string);
+        let query = self.query.clone();
+        self.keys.update(cx, |keys, cx| {
+            keys.set_query(query, cx);
+            keys.set_only(only, cx);
+        });
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -251,7 +301,7 @@ impl PluginsView {
         // `.setting-row:last-child { border-bottom: none }`: the last
         // plugin's row, shown or filtered out.
         let last = built_ins().last().map(|p| p.id);
-        for plugin in built_ins() {
+        for plugin in built_ins().into_iter().filter(|p| self.on_page(p.id)) {
             if !(self.query.is_empty()
                 || [plugin.name, plugin.description]
                     .iter()
@@ -284,9 +334,9 @@ impl PluginsView {
         out
     }
 
-    fn render_packages(&self, tk: &Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_install(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let busy = self.busy;
-        let mut out = vec![row(
+        row(
             "installed-packages".into(),
             "Installed packages".into(),
             "Add a .teplugin package from disk.".into(),
@@ -311,7 +361,15 @@ impl PluginsView {
             }))
             .child("Install plugin\u{2026}".test_text("Install plugin\u{2026}")),
         )
-        .into_any_element()];
+        .into_any_element()
+    }
+
+    fn render_packages(&self, tk: &Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let busy = self.busy;
+        let mut out: Vec<AnyElement> = Vec::new();
+        if self.shown_page().is_none() {
+            out.push(self.render_install(tk, cx));
+        }
         if let Some(e) = &self.error {
             // `.packages > .package-error { margin: 0 0 8px }`, 12px.
             out.push(
@@ -328,7 +386,7 @@ impl PluginsView {
         let Some(packages) = &self.packages else {
             return out;
         };
-        if packages.is_empty() {
+        if packages.is_empty() && self.shown_page().is_none() {
             // `.packages-empty { padding: 12px 0; font-size: 12px }`.
             out.push(
                 div()
@@ -344,7 +402,7 @@ impl PluginsView {
         let failures = AppState::get(cx).package_failures.clone();
         for (ix, p) in packages
             .iter()
-            .filter(|p| p.matches(&self.query))
+            .filter(|p| self.on_page(&p.id) && p.matches(&self.query))
             .enumerate()
         {
             let id = p.id.clone();
@@ -477,29 +535,34 @@ pub(crate) fn row(
 impl Render for PluginsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
+        let avail = (f32::from(window.viewport_size().width) - 32.) / tk.scale;
+        let narrow = avail.min(WIDTH) <= NARROW;
+        let sidebar = self.render_sidebar(narrow, &tk, cx);
         let body = self.render_body(&tk, cx);
-        let divider = tk.c(|t| t.divider.over(t.background));
-        // `header` (`PluginsDialog.svelte:39-50`): the title, the filter
-        // (`flex: 1; max-width: 220px`) and the close button, 12px
-        // apart, the space left over between them, top-aligned, 20px
-        // in, over a divider.
+        let title = if self.searching() {
+            "Search results".to_string()
+        } else {
+            self.page_name().unwrap_or_else(|| "Plugins".into())
+        };
         let header = div()
             .id("plugins-header")
             .test_support()
             .flex()
             .flex_none()
-            .items_start()
+            .items_center()
             .justify_between()
             .gap(tk.px(12.))
-            .p(tk.px(20.))
-            .border_b_1()
-            .border_color(divider)
-            .child(div().child(dialog_title("Plugins", &tk)))
+            .pt(tk.px(14.))
+            .pr(tk.px(14.))
+            .pb(tk.px(8.))
+            .pl(tk.px(20.))
             .child(
-                TextField::new("plugins-search", Field::PluginsSearch, &self.search)
-                    .flex_1()
+                dialog_title(title, &tk)
+                    .flex_initial()
                     .min_w_0()
-                    .max_w(tk.px(SEARCH_MAX)),
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .font_weight(FontWeight::SEMIBOLD),
             )
             .child(
                 close_button("plugins-close", &tk, {
@@ -510,17 +573,11 @@ impl Render for PluginsView {
                 })
                 .test_support(),
             );
-        // `.dialog-content { min-height: 0; overflow: auto; padding:
-        // 20px }` > `PluginSettings.svelte`: one `.settings-section`
-        // titled "Plugins", the installed packages first
-        // (`InstalledPluginSettings.svelte`: `.packages`, 8px under it
-        // and a divider), then each built-in; the plugins' own
-        // sections after it, 24px apart. While it overflows, WebKitGTK
-        // reserves the scrollbar's gutter inside the padding box and
-        // draws the theme's thumb in it (`PX3-N5`).
+        // While it overflows, the scrollbar's gutter is kept inside the body's
+        // padding and the theme's thumb is drawn in it (`PX3-N5`).
         let scroll_body = div()
             .relative()
-            .flex_initial()
+            .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
@@ -540,25 +597,111 @@ impl Render for PluginsView {
                 cx,
                 |this, cx| this.close(cx),
                 |c, cx| {
-                    c.on_action(|_: &crate::ui::actions::Run, _, _| {})
+                    c.h(tk.px(HEIGHT))
+                        .on_action(|_: &crate::ui::actions::Run, _, _| {})
                         .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                             if e.keystroke.key == "escape" {
                                 this.close(cx);
                                 cx.stop_propagation();
                             }
                         }))
-                        .child(header)
-                        .child(scroll_body)
+                        .child(
+                            div()
+                                .size_full()
+                                .flex()
+                                .when(narrow, |d| d.flex_col())
+                                .child(sidebar)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .min_h_0()
+                                        .flex()
+                                        .flex_col()
+                                        .child(header)
+                                        .child(scroll_body),
+                                ),
+                        )
                 },
             )
     }
 }
 
 impl PluginsView {
+    /// Every plugin's id, name and whether it is on: packages, then built-ins.
+    fn entries(&self, cx: &App) -> Vec<(String, String, bool)> {
+        let packages = self.packages.iter().flatten();
+        packages
+            .map(|p| (p.id.clone(), p.name.clone(), p.enabled))
+            .chain(
+                built_ins()
+                    .iter()
+                    .map(|p| (p.id.into(), p.name.into(), plugins::is_enabled(p, cx))),
+            )
+            .collect()
+    }
+
+    fn page_name(&self) -> Option<String> {
+        let page = self.shown_page()?;
+        let installed = self.packages.iter().flatten().find(|p| p.id == page);
+        installed.map(|p| p.name.clone()).or_else(|| {
+            let built_in = built_ins().into_iter().find(|p| p.id == page)?;
+            Some(built_in.name.into())
+        })
+    }
+
+    fn render_sidebar(&self, narrow: bool, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let all = !self.searching() && self.shown_page().is_none();
+        let muted = tk.c(|t| t.text_tertiary);
+        let links = self.entries(cx).into_iter().map(|(id, name, on)| {
+            let active = self.shown_page() == Some(id.as_str());
+            let link = SharedString::from(format!("plugins-nav-{id}"));
+            sidebar_link(link, name, None, active, narrow, tk)
+                .test_support()
+                .when(!on, |d| d.text_color(muted))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.select_page(Some(id.clone()), window, cx)
+                }))
+        });
+        let links: Vec<_> = links.collect();
+        dialog_sidebar("plugins-sidebar", narrow, tk)
+            .test_support()
+            .child(TextField::new("plugins-search", Field::PluginsSearch, &self.search).w_full())
+            .child(
+                div()
+                    .id("plugins-nav")
+                    .test_support()
+                    .flex()
+                    .gap(tk.px(2.))
+                    .overflow_y_scroll()
+                    .when(!narrow, |d| d.flex_1().min_h_0().flex_col())
+                    .when(narrow, |d| d.flex_wrap().max_h(tk.px(120.)))
+                    .child(
+                        sidebar_link(
+                            "plugins-nav-all".into(),
+                            "All plugins",
+                            None,
+                            all,
+                            narrow,
+                            tk,
+                        )
+                        .test_support()
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.select_page(None, window, cx)),
+                        ),
+                    )
+                    .children(links),
+            )
+            .into_any_element()
+    }
+
     fn render_installed_settings(&self, tk: &Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let q = self.query.trim().to_lowercase();
         let mut out = Vec::new();
         for (pkg_id, section) in plugins::installed_settings_sections(cx) {
+            if !self.on_page(&pkg_id) {
+                continue;
+            }
             let matches_q = q.is_empty()
                 || section.title.to_lowercase().contains(&q)
                 || section
@@ -640,34 +783,41 @@ impl PluginsView {
     fn render_body(&self, tk: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
         let builtins = self.render_builtins(tk, cx);
         let packages = self.render_packages(tk, cx);
-        let installed_sections = self.render_installed_settings(tk, cx);
+        let settings = self
+            .shows_settings()
+            .then(|| self.render_installed_settings(tk, cx));
         let divider = tk.c(|t| t.divider.over(t.background));
         div()
             .id("plugins-body")
             .test_support()
-            .flex_initial()
+            .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .p(tk.px(20.))
+            .px(tk.px(20.))
+            .pb(tk.px(20.))
             .pr(tk.px(20. + tk.t.scrollbar().gutter))
             .flex()
             .flex_col()
-            .child(section_title("Plugins", tk))
-            .child(
-                div()
-                    .id("plugins-packages")
-                    .test_support()
-                    .flex()
-                    .flex_col()
-                    .mb(tk.px(8.))
-                    .border_b_1()
-                    .border_color(divider)
-                    .children(packages),
-            )
+            .when(!packages.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id("plugins-packages")
+                        .test_support()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .when(!builtins.is_empty(), |d| {
+                            d.mb(tk.px(8.)).border_b_1().border_color(divider)
+                        })
+                        .children(packages),
+                )
+            })
             .children(builtins)
-            .child(div().flex_none().h(tk.px(24.)))
-            .child(self.keys.clone())
-            .children(installed_sections)
+            .when_some(settings, |d, sections| {
+                d.child(div().flex_none().h(tk.px(24.)))
+                    .child(self.keys.clone())
+                    .children(sections)
+            })
     }
 }

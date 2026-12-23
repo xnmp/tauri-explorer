@@ -31,7 +31,7 @@ above its own navigation bar, so the fix is no top edge, not a colour.
 Rule: before porting a measured value from a zoomed capture, find the CSS
 that produced it and check whether zoom, snapping or layering changed it.
 
-Tests: `tests/ui_chrome.rs` reads painted quads at points
+Tests: `tests/ui/chrome.rs` reads painted quads at points
 (`common/paint.rs`), so a colour assertion covers what is on top, not which
 element exists: `the_palette_and_quick_open_open_where_the_webview_puts_them`,
 `the_file_list_is_flush_with_the_sidebar_and_ruled_like_the_webview`.

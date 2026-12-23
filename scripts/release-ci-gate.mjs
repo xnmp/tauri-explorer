@@ -8,8 +8,6 @@
 //   (normally the merge base, the second parent of the dev->main merge).
 //   It passes only when such a commit has
 //     - a ci.yml push run on dev whose latest attempt concluded success, and
-//     - an e2e-tauri.yml push run on dev whose `smoke (ubuntu-latest)` job
-//       succeeded (the required native context; Windows remains advisory), and
 //     - a gpui-platforms.yml push run on dev that concluded success: the
 //       released app's suites on Linux, macOS and Windows (ADR 0032). A macOS
 //       job GitHub never gave a machine does not refuse the release (#2304);
@@ -29,9 +27,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 export const CI_WORKFLOW = ".github/workflows/ci.yml";
-export const NATIVE_WORKFLOW = ".github/workflows/e2e-tauri.yml";
 export const APP_WORKFLOW = ".github/workflows/gpui-platforms.yml";
-export const NATIVE_REQUIRED_JOB = "smoke (ubuntu-latest)";
 
 /** @typedef {{ id: number, path: string, event: string, head_branch: string, head_sha: string, status: string, conclusion: string | null, run_attempt?: number, html_url?: string }} Run */
 /** @typedef {{ name: string, status: string, conclusion: string | null, runner_id?: number | null }} Job */
@@ -71,12 +67,6 @@ export function judgeCommit(runs, jobsOf, repository) {
   };
   const checks = [
     { name: "CI", runs: ofWorkflow(CI_WORKFLOW), passes: succeeded },
-    {
-      name: NATIVE_REQUIRED_JOB,
-      runs: ofWorkflow(NATIVE_WORKFLOW),
-      passes: (/** @type {Run} */ r) => r.status === "completed" &&
-        jobsOf(r).some((j) => j.name === NATIVE_REQUIRED_JOB && j.status === "completed" && j.conclusion === "success"),
-    },
     { name: "GPUI platforms", runs: ofWorkflow(APP_WORKFLOW), passes: (/** @type {Run} */ r) => succeeded(r) || allButMacs(r) },
   ];
   const absent = checks.find((c) => c.runs.length === 0);
@@ -84,10 +74,10 @@ export function judgeCommit(runs, jobsOf, repository) {
 
   const open = checks.filter((c) => !c.runs.some(c.passes));
   if (open.length === 0) {
-    const app = checks[2].runs;
+    const app = checks[1].runs;
     const untested = app.some(succeeded) ? [] : app.filter(allButMacs).slice(0, 1).flatMap(jobsOf).filter(neverGotAMac);
     const note = untested.length ? ` (not run, no macOS machine: ${untested.map((j) => j.name).join(", ")})` : "";
-    return { verdict: "pass", reason: `dev push CI, native smoke and GPUI platforms passed${note}` };
+    return { verdict: "pass", reason: `dev push CI and GPUI platforms passed${note}` };
   }
   const running = open.filter((c) => c.runs.some((r) => r.status !== "completed"));
   if (running.length > 0) {
@@ -172,7 +162,7 @@ async function evaluate(/** @type {string} */ releaseSha) {
     /** @type {Map<number, Job[]>} */
     const jobs = new Map();
     for (const run of runs) {
-      if ([NATIVE_WORKFLOW, APP_WORKFLOW].includes(run.path) && run.status === "completed") {
+      if (run.path === APP_WORKFLOW && run.status === "completed") {
         jobs.set(run.id, (await github(`/actions/runs/${run.id}/jobs?per_page=100`)).jobs);
       }
     }

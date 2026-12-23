@@ -50,7 +50,7 @@ state, log or render it. Image jobs start through `AppState::image_jobs`,
 their keys come from `AppState::plugin_keys` (also the shared
 `plugin.<id>.json` documents, AI Columns' among them) and package jobs from
 `AppState::package_jobs`; folder-agent jobs (AI Columns) go through
-`TextService::run_agent` with the window's `agent_caller`; tests install fakes (`tests/ui_image_jobs.rs`). Tests use `tests/common/ai.rs`'s scripted service and
+`TextService::run_agent` with the window's `agent_caller`; tests install fakes (`tests/ui/image_jobs.rs`). Tests use `tests/common/ai.rs`'s scripted service and
 `model::plugins::Memory`; nothing may touch the user's plugin profile or
 keyring.
 
@@ -77,7 +77,7 @@ and cannot clip children to rounded corners, so children must not paint
 opaque fills into an island's corners: take the fill from the island or
 round to its inner radius, and draw resize handles with
 `ui::layout::edge_handle`/`split_handle`, never the kit's hairline;
-`tests/ui_layouts.rs` checks all four corners of every island). To add
+`tests/ui/layouts.rs` checks all four corners of every island). To add
 a layout: its stylesheet in `src/lib/layouts/`, a `Base` variant, a golden
 test in `domain::layout`, a geometry scene in `scripts/parity/scenes.py`,
 and a `compare.py --geometry` run. Lesson: `docs/lessons/2022-gpui-layout-tokens.md`.
@@ -89,7 +89,7 @@ layout-invariant check, not just per-item bounds asserts: build its
 `Surface` with `tests/common/layout.rs` (`collect` for any scope,
 `pane_surface` for a file-list pane) and run `assert_clean` across the
 widths, zooms and fixtures it can meet. File-list changes must keep
-`tests/ui_layout_invariants.rs` green; add a sweep axis there when a new
+`tests/ui/layout_invariants.rs` green; add a sweep axis there when a new
 setting changes layout. Lay out in design pixels: divide measured window
 sizes and scroll offsets by the zoom (`PaneView::design_viewport`) before
 comparing them with design constants. README § Layout invariants has the

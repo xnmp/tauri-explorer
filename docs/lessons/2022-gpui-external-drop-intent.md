@@ -19,7 +19,7 @@ removable drive or out of another app's folder. Drops that start in this
 window still follow the modifiers, because GPUI sets `window.modifiers()`
 from the mouse-up that ends the drag.
 
-Test: `tests/ui_workspace.rs::a_drop_from_another_application_copies`
+Test: `tests/ui/workspace.rs::a_drop_from_another_application_copies`
 simulates `FileDropEvent::Entered` and `Submit` and asserts that the
 source stays. It fails if the external drop reads the modifiers again.
 

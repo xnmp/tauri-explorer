@@ -291,6 +291,9 @@ pub struct AppState {
     pub report_sender: crate::ui::report::ReportSender,
     /// Opens the GitHub fallback in a browser.
     pub url_opener: crate::ui::report::UrlOpener,
+    /// Where the app icon setting is shown; nowhere until `ui::run` names
+    /// the desktop.
+    pub app_icon: std::rc::Rc<dyn crate::ui::app_icon::Host>,
     /// Checks for a newer release (`prepare_update`, #185, #1679).
     pub update_checker: UpdateChecker,
     /// Installs a downloaded update and relaunches (`install_update`, #1679).
@@ -424,6 +427,9 @@ pub struct AppState {
     /// Bumped when packages change (here or `plugins:changed` from the
     /// host); open Plugins dialogs list again.
     pub packages_revision: u64,
+    /// Bumped when what files were made from changed (`trace:changed`):
+    /// panes read their lineage again, previews their plugin sections.
+    pub provenance_revision: u64,
     /// Package failures shown on their rows (#1597).
     pub package_failures: crate::model::plugins::Failures,
     /// Events from the plugin host (`model::plugins::HostSink`); `ui::init`
@@ -782,6 +788,7 @@ impl AppState {
             report_writer: Default::default(),
             report_sender: crate::ui::report::refusing_sender(),
             url_opener: crate::ui::report::refusing_opener(),
+            app_icon: std::rc::Rc::new(crate::ui::app_icon::Nowhere),
             update_checker: no_update_checker(),
             update_installer: refusing_update_installer(),
             recent_errors: crate::ui::report::no_errors(),
@@ -838,6 +845,7 @@ impl AppState {
             #[cfg(not(any(test, feature = "test-support")))]
             packages: Arc::new(crate::model::plugins::Platform),
             packages_revision: 0,
+            provenance_revision: 0,
             package_failures: Default::default(),
             plugin_events: None,
             ai_owners: Default::default(),

@@ -4207,3 +4207,110 @@ fn a_window_reopens_where_it_was_closed(cx: &mut TestAppContext) {
     let screen = cx.read(|cx| cx.primary_display().unwrap().bounds());
     assert_eq!(third.center(), screen.center());
 }
+
+/// Whether a window draws its sidebar, its preview pane and any Miller
+/// columns.
+fn panels(cx: &mut TestAppContext, h: AnyWindowHandle) -> [bool; 3] {
+    let ws = cx.read(|cx| ui::workspace_of(h, cx)).expect("a workspace");
+    let miller = ws.read_with(cx, |ws, cx| {
+        let panes = ws.workspace().active_tab().panes();
+        panes
+            .iter()
+            .any(|id| ws.pane(*id).unwrap().read(cx).miller_layers(cx) > 0)
+    });
+    cx.update_window(h, |_, w, _| {
+        [
+            w.try_find("sidebar").is_some(),
+            w.try_find("preview-dock").is_some(),
+            miller,
+        ]
+    })
+    .unwrap()
+}
+
+/// #2372: every way of toggling the sidebar changes the window it is done in
+/// and no other. A window opened later starts from the last choice.
+#[gpui_kit::test]
+fn the_sidebar_toggles_in_one_window_only(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |st| st.settings.show_sidebar = true);
+    keys(cx, fx.handle, "ctrl-n");
+    let (child, _) = new_window(cx, &[fx.handle]);
+    settle(cx, child);
+    let shown = |cx: &mut TestAppContext, h| panels(cx, h)[0];
+    assert!(shown(cx, fx.handle) && shown(cx, child));
+
+    run(cx, fx.handle, CommandId::ToggleSidebar);
+    assert!(!shown(cx, fx.handle) && shown(cx, child), "the command");
+    run(cx, child, CommandId::FocusFilesSidebar);
+    assert!(!shown(cx, fx.handle) && !shown(cx, child), "Files Sidebar");
+    run(cx, fx.handle, CommandId::ToggleSidebar);
+    assert!(shown(cx, fx.handle) && !shown(cx, child));
+
+    // Settings shows and changes its own window's.
+    run(cx, child, CommandId::OpenSettings);
+    cx.simulate_input(child, "show sidebar");
+    settle(cx, child);
+    cx.update_window(child, |_, w, cx| w.click("setting-toggle-show-sidebar", cx))
+        .unwrap();
+    settle(cx, child);
+    assert!(
+        shown(cx, fx.handle) && shown(cx, child),
+        "the switch turned on"
+    );
+    // The first Escape clears the search.
+    keys(cx, child, "escape");
+    keys(cx, child, "escape");
+    run(cx, child, CommandId::ToggleSidebar);
+    assert!(shown(cx, fx.handle) && !shown(cx, child));
+
+    keys(cx, fx.handle, "ctrl-n");
+    let (third, _) = new_window(cx, &[fx.handle, child]);
+    settle(cx, third);
+    assert!(
+        !shown(cx, third),
+        "a new window starts from the last choice"
+    );
+    assert!(shown(cx, fx.handle));
+}
+
+/// #2371: a torn-off window has no sidebar, preview pane or Miller columns.
+/// Its source and the settings keep theirs, and each toggle still works.
+#[gpui_kit::test]
+fn a_torn_off_window_starts_bare(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |st| {
+        st.settings.show_sidebar = true;
+        st.settings.show_preview_pane = true;
+        st.settings.set_miller_layers(1);
+    });
+    run(cx, fx.handle, CommandId::NewTab);
+    run(cx, fx.handle, CommandId::SplitRight);
+    assert_eq!(panels(cx, fx.handle), [true; 3]);
+    let settings = cx.read(|cx| AppState::get(cx).settings.clone());
+
+    let (torn, torn_ws) = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::tear_off_tab(fx.ws.clone(), 1, None, w, cx)
+        })
+        .unwrap()
+        .expect("tear-off opened a new window");
+    settle(cx, fx.handle);
+    settle(cx, torn);
+    assert_eq!(panels(cx, torn), [false; 3]);
+    let panes = torn_ws.read_with(cx, |ws, _| ws.workspace().active_tab().panes().len());
+    assert_eq!(panes, 2, "the split came across");
+    assert_eq!(panels(cx, fx.handle), [true; 3], "the source keeps its own");
+    assert!(cx.read(|cx| AppState::get(cx).settings == settings));
+
+    run(cx, torn, CommandId::ToggleSidebar);
+    assert_eq!(panels(cx, torn), [true, false, false]);
+    run(cx, torn, CommandId::TogglePreviewPane);
+    assert_eq!(panels(cx, torn), [true, true, false]);
+    run(cx, torn, CommandId::ToggleMillerColumns);
+    assert_eq!(panels(cx, torn), [true; 3]);
+
+    // Any other new window opens with the settings' panels.
+    keys(cx, fx.handle, "ctrl-n");
+    let (plain, _) = new_window(cx, &[fx.handle, torn]);
+    settle(cx, plain);
+    assert_eq!(panels(cx, plain), [true; 3]);
+}

@@ -94,7 +94,7 @@ unicode-normalization = "0.1"
 # the graph through the vendored GPUI.
 unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
 dirs = "7"
-notify = "8"
+notify = "9"
 futures = "0.3"
 same-file = "1"
 # Preview pane: image headers (dimensions) and SVG size. Both are already

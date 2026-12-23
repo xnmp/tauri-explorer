@@ -3,7 +3,7 @@
 //
 // Usage:
 //   node scripts/ci-jobs.mjs report <job> [<job> ...]
-//     Run by ci.yml's gate jobs (frontend, webkit, rust). Prints each named
+//     Run by ci.yml's gate jobs (frontend, rust). Prints each named
 //     upstream job's result — every matrix shard of it — and, for a failed or
 //     cancelled one, the step it stopped at, read from the current run attempt
 //     through the Actions API. Diagnostics only: the gate's own checks decide.
@@ -38,10 +38,9 @@ export const SETUP_STEP =
 /**
  * Gate jobs that fail only because an upstream job did. They are re-run with
  * their upstream jobs and never decide whether to re-run. Each also carries
- * its targets' test-result cache report, and `frontend` the dev-push impact
- * map (#1802), all as continue-on-error steps.
+ * its targets' test-result cache report (#1802) as continue-on-error steps.
  */
-export const AGGREGATE_JOBS = new Set(["frontend", "webkit", "rust"]);
+export const AGGREGATE_JOBS = new Set(["frontend", "rust"]);
 
 /**
  * The step a job stopped at: its first unsuccessful step, else the first one

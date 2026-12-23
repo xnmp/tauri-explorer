@@ -597,6 +597,48 @@ async fn caretless_lineage_parents_have_a_pointer_toggle(cx: &mut TestAppContext
     );
 }
 
+/// #2364: Tiles badges a file whose edits are grouped under it as it does a
+/// folder, with folder carets on or off (#1448); a plain file has none.
+#[gpui_kit::test]
+async fn a_tile_with_grouped_edits_has_an_arrow_that_opens_them(cx: &mut TestAppContext) {
+    for carets in [true, false] {
+        let fx = open_fixture(
+            cx,
+            &["a.png", "c.png", "z.png"],
+            |root| EntryLineage {
+                revision: "1".into(),
+                parents: BTreeMap::from([(
+                    s(&root.join("c.png")),
+                    vec![LineageParent::Entry {
+                        path: s(&root.join("a.png")),
+                    }],
+                )]),
+                labels: None,
+            },
+            |s| {
+                s.folder_peek_carets = carets;
+                s.set_view_mode(ViewMode::Tiles);
+            },
+        );
+        let caret =
+            |name: &str| gpui_kit::SharedString::from(format!("caret-{}", s(&fx.root.join(name))));
+        let has = |cx: &mut TestAppContext, id| {
+            cx.update_window(fx.handle, |_, w, _| w.try_find(id).is_some())
+                .unwrap()
+        };
+        let edit_listed =
+            |cx: &mut TestAppContext| fx.texts(cx).iter().any(|t| t.contains("c.png"));
+        assert!(!edit_listed(cx), "carets {carets}: the edit is grouped");
+        assert!(has(cx, caret("a.png")), "carets {carets}: no arrow");
+        assert!(!has(cx, caret("z.png")), "carets {carets}: a plain file");
+        for open in [true, false] {
+            cx.update_window(fx.handle, |_, w, cx| w.click(caret("a.png"), cx))
+                .unwrap();
+            assert_eq!(edit_listed(cx), open, "carets {carets}");
+        }
+    }
+}
+
 /// `L:1431`: the keyboard ring follows the occurrence the cursor reached, so
 /// a merge output listed under two parents draws it on one row only.
 #[gpui_kit::test]

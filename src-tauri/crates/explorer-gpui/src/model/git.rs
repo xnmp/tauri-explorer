@@ -354,6 +354,13 @@ pub struct ScmState {
 }
 
 impl ScmState {
+    /// Shows `snapshot`, a scan already read, until the first load lands
+    /// (#271, #287).
+    pub fn seed(&mut self, dir: &str, snapshot: ScmSnapshot) {
+        self.dir = dir.to_string();
+        self.snapshot = Some(snapshot);
+    }
+
     pub fn request(&mut self, dir: &str) -> u64 {
         if dir != self.dir {
             // Another folder can be another repo: never show the old one's

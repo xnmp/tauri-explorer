@@ -161,7 +161,15 @@ fn shown(cx: &mut TestAppContext) -> (Fixture, Oids) {
     let (fx, oids) = fixture(cx);
     run(cx, &fx, CommandId::GitShowGraph);
     assert!(exists(cx, &fx, "git-graph"), "graph shown");
+    past_read_ahead(cx, &fx);
     (fx, oids)
+}
+
+/// Lets the pane's one read-ahead of its repository (#2291) come and go, so
+/// a test that moves the clock counts only its own reads.
+fn past_read_ahead(cx: &mut TestAppContext, fx: &Fixture) {
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, fx);
 }
 
 fn settle(cx: &mut TestAppContext, fx: &Fixture) {

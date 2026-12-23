@@ -11,7 +11,6 @@
 //! output name there, and only then is the result moved to the user's
 //! requested destination. Tool auto-approval is restricted to `edit_image`
 //! (no `--yolo`).
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 use crate::error::AppError;
 use crate::plugin_job::{self, CommitTraced, PluginJobEvents};
@@ -308,10 +307,9 @@ where
         api_key,
         model,
     } = request;
-    let source_path = crate::wire_path::native_text(&source_path)?.into_owned();
-    let source = PathBuf::from(&source_path);
+    let source = crate::wire_path::decode(&source_path)?.into_owned();
     if !source.exists() {
-        return Err(AppError::NotFound(source_path));
+        return Err(AppError::NotFound(source.display().to_string()));
     }
 
     let final_output_path = plugin_job::validate_output_target(&output_dir, &output_filename)?;
@@ -356,7 +354,7 @@ where
             let result = run_gemini_edit(
                 work_dir.path(),
                 GeminiEdit {
-                    source_path: &captured.snapshot_path().to_string_lossy(),
+                    source_path: crate::wire_path::text_path(captured.snapshot_path())?,
                     prompt: &prompt,
                     final_output_path: &final_output_path,
                     api_key: &api_key,
@@ -412,7 +410,7 @@ async fn run_gemini_edit(
     // (the whole /edit errors out) and always writes to ./nanobanana-output/.
     let edit_command = format!(
         "/edit {} {}",
-        shell_quote(&staged_source.to_string_lossy()),
+        shell_quote(crate::wire_path::text_path(&staged_source)?),
         shell_quote(prompt),
     );
 
@@ -475,7 +473,7 @@ async fn run_gemini_edit(
     let produced = produced.ok_or_else(|| {
         AppError::Other(format!(
             "gemini produced no output file in {}",
-            nb_output_dir.to_string_lossy()
+            nb_output_dir.display()
         ))
     })?;
 

@@ -37,9 +37,11 @@ Caveats: the file:line references drift, because another agent is editing the sh
 |---|---|---|---|---|---|---|---|---|---|---|
 | Lessons (`docs/lessons/`) | 465 | 89 | 96 | 3 | 69 | 203 | 0 | 0 | 1 | 4 |
 | Archive (`lessons_learnt.md`) | 222 | 57 | 19 | 3 | 13 | 129 | 0 | 0 | 0 | 1 |
-| Fix commits on `dev` | 911 | 272 | 150 | 48 | 89 | 348 | 0 | 0 | 0 | 4 |
+| Fix commits on `dev` | 911 | 269 | 150 | 48 | 89 | 351 | 0 | 0 | 0 | 4 |
 | Path-scoped CLAUDE.md rules | 190 | 20 | 113 | 3 | 7 | 46 | 0 | 0 | 1 | 0 |
-| **Total** | 1788 | 438 | 378 | 57 | 178 | 726 | 0 | 0 | 2 | 9 |
+| **Total** | 1788 | 435 | 378 | 57 | 178 | 729 | 0 | 0 | 2 | 9 |
+
+Batch GAPS (#2293): three address-bar icon commits had been written off as WebView styling and are now tested RULE rows. This ledger indexes lessons and `fix` commits only: behaviour that arrived in a `feat` commit was never in it, which is how #2284-#2292 were missed.
 
 Batch DEVSYNC-8 (2026-12-22: dev `fd839918f..5bdac9718`, v0.43.0 plus #1923, #2001, #2009, #2199, #2256, #2260-#2262, #2271, #2273) indexed 8 rows (5 lessons, 3 fix commits): 6 HONOURED-TESTED RULE rows (4 lessons, 2 commits) and 2 SHARED-BACKEND rows (1 lesson, 1 commit). All user-visible changes ported to `explorer-gpui` and verified against the unit and UI test suites. Counts recomputed from the TSV.
 
@@ -1801,7 +1803,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `d0ae8be76` | fix: website file-table column priorities and popup-safe downloads (#254) | N/A-INFRA | - | Website. |
 | `d66fce459` | loaded thumbnails persist across layout changes. | RULE | HONOURED-TESTED | batch SCAR3: `ui_thumbnails::a_cached_thumbnail_paints_whole_on_the_first_frame_back (strengthened: one image over the tile, no micro placeholder under it)`; mutation-checked by clearing the thumbnail cache on a view switch (the test loads synchronously, so before strengthening it still passed on the micro layer). |
 | `fdf7d29b2` | Super+Alt split defaults must fire on Linux. | RULE | HONOURED-TESTED | batch SCAR2 (real bug fixed): Super+Alt+L/'/P/; split left/right/up/down; ui_settings::the_super_alt_split_keys_and_alt_m_chords_work_and_read_as_the_webview, mutation-checked with SplitLeft on ctrl-alt-l. The test failed first: display_shortcut showed "Cmd+Alt+L" off macOS; it now reads Super as the WebView's formatShortcut does. |
-| `01cb5cd86` | fix: drive letter renders as a normal breadcrumb after the usb icon (#252) | N/A-WEBVIEW | - | Visual styling of Windows drive anchor. |
+| `01cb5cd86` | fix: drive letter renders as a normal breadcrumb after the usb icon (#252) | RULE | HONOURED-TESTED | reclassified in #2293 (missed as styling, reported as #2277/#2278): `domain::address_anchor::tests::a_removable_mount_keeps_its_crumb_named_by_its_letter` (the letter is the first crumb, after the icon). |
 | `8b8877fc0` | fix: active tab and fillets composite opaquely over background-solid (#243) | N/A-WEBVIEW | - | CSS compositing. |
 | `c8b067d96` | fix: theme commits apply first try; terminal follows the painted theme (#251, #164) | N/A-WEBVIEW | - | ThemePicker/Svelte state sync; GPUI has light/dark only. |
 | `ade07b3ca` | external URLs host-pinned. | RULE | HONOURED-TESTED | batch NP1: `ui_report::the_apps_url_opener_opens_github_and_nothing_else` (lookalike hosts, http and file URLs refused). Mutation-checked: dropping the `is_github_url` check in `ui/report.rs` `app_opener` fails it. AI job temp dirs are the platform's `nano_banana` (SHARED). |
@@ -1851,7 +1853,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `9d3e44b35` | fix: list-view marquee E2E used the wrong background point (#130) | N/A-INFRA | - | Test only. |
 | `a970be650` | fix: multi-item drag-and-drop is one undoable operation (#163) | RULE | HONOURED-TESTED | batch E (2026-12-07): ui_history::one_undo_reverts_a_multi_item_drop. |
 | `9a92b0bf7` | fix: mock-invoke coverage for 8 unmocked commands (#117) | N/A-WEBVIEW | - | mock-invoke only. |
-| `b67e9f864` | fix: USB drive anchor shows icon then letter, not letter-in-icon (#159) | N/A-WEBVIEW | - | Visual styling. |
+| `b67e9f864` | fix: USB drive anchor shows icon then letter, not letter-in-icon (#159) | RULE | HONOURED-TESTED | reclassified in #2293 (missed as styling, reported as #2277/#2278): `domain::address_anchor::tests::a_removable_mount_keeps_its_crumb_named_by_its_letter` (the anchor is the icon alone; the letter stays a crumb). |
 | `feefb3084` | fix: hide desktop.ini (and Thumbs.db) by default (#160) | SHARED-BACKEND | SHARED | explorer_core dir_arena.rs:819 hidden names; GPUI lists via PaneModel. |
 | `304b53b65` | fix: Windows cd sync sent a corrupting Ctrl+U prefix (#150) | RULE | HONOURED-TESTED | batch TM: Windows shells clear the line with ESC, never Ctrl+U: `domain::terminal_shell::tests::cd_sync_clears_the_line_in_the_shells_dialect`. |
 | `f57df1adb` | fix: plugin enable/disable race leaving a disabled plugin active (#151) | RULE | HONOURED-TESTED | batch SCAR3: `ui_plugins_dialog::a_switch_while_another_applies_starts_no_second_change`; mutation-checked by dropping the dialog's `busy` gate. |
@@ -1875,7 +1877,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `a64a65e19` | fix(linux): drop Windows backslash asset-scope globs that crash the Linux build | N/A-INFRA | - | Tauri config/packaging. |
 | `4bf441b63` | plain navigation must not feed frecency/Recent. | RULE | HONOURED-TESTED | Fixed in `ff0a983d5` (2026-12-06). Guarded by `tests/ui_workspace.rs::recent_follows_file_opens_and_drops_vanished_folders`, `model::store::tests::a_file_action_ranks_its_folder`; each fails with the fix reverted. |
 | `ecf6c33c2` | fix(explorer): up-one-level shouldn't auto-enter single subfolder | RULE | HONOURED-TESTED | batch NV: Auto-Enter Single Subfolder ported (domain::auto_enter, PaneView::navigate reads the descent on the blocking pool before it commits; one history entry, info toast). Up, Back and Forward never descend: ui_workspace::opening_a_lone_subfolder_chain_lands_at_its_end (fails with the manual-hidden filter dropped); ui_workspace::a_move_during_a_descent_supersedes_it (fails when Up keeps the pending descent) |
-| `052f796ce` | fix(icons): move WSL Tux to the address-bar anchor, not the file list | N/A-WEBVIEW | - | Svelte icon placement; WSL paths not in GPUI. |
+| `052f796ce` | fix(icons): move WSL Tux to the address-bar anchor, not the file list | RULE | HONOURED-TESTED | reclassified in #2293 (missed as styling, reported as #2277/#2278): `domain::address_anchor::tests::a_wsl_distribution_and_its_homes_take_the_icon` (the penguin marks the address bar; Google Drive likewise, `google_drive_folds_its_mount_and_my_drive_into_the_icon`). |
 | `6d8ead01f` | fix(windows): allow deleting files on WSL/UNC paths | SHARED-BACKEND | SHARED | batch NP1: explorer-platform `files::trash` (network shares delete permanently, no undo record); the shell's dialog wording is `domain/dialog.rs`. |
 | `3527762c7` | fix(explorer): reword drive-removed message; skip auto-enter from breadcrumbs | RULE | HONOURED-TESTED | batch NV: breadcrumbs and the anchor go through navigate_exact; ui_workspace::a_breadcrumb_shows_its_folder_without_descending fails when they auto-enter. The drive-removed wording half: batch NV2, ui_workspace::ejecting_the_drive_a_pane_sits_on_shows_the_drive_gone_state |
 | `aebf309f7` | one canonical path spelling for keys. | RULE | HONOURED-TESTED | batch WP: Quick Open keys rows by `paths::directory_key`, in `merge`, `match_history` and `display_path`; reverting `key` fails the test. Test: `explorer_gpui::domain::quick_open::tests::one_windows_folder_in_two_spellings_is_listed_once`. |

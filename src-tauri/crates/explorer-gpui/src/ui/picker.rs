@@ -978,6 +978,7 @@ impl Picker {
                         d.child(
                             div()
                                 .id(SharedString::from(format!("quick-open-debug-{ix}")))
+                                .gtk_tooltip(wire::display(&hit.path))
                                 .test_support()
                                 .flex_none()
                                 .flex()

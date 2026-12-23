@@ -25,7 +25,7 @@ pub async fn get_git_status(
     };
     let result = tokio::task::spawn_blocking(move || get_git_status_sync(&path, &cancelled)).await;
     BADGE_STATUS_TASKS.cleanup(id);
-    result.map_err(|e| AppError::Other(format!("git status task join: {e}")))?
+    result?
 }
 
 #[tauri::command]

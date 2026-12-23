@@ -8,7 +8,7 @@
 
 use crate::error::AppError;
 use crate::plugin_job::{self, CommitTraced, PluginJobEvents};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 const POLL_SECS: u64 = 3;
@@ -37,10 +37,9 @@ where
         api_key,
         upscale_factor,
     } = request;
-    let source_path = crate::wire_path::native_text(&source_path)?.into_owned();
-    let source = PathBuf::from(&source_path);
+    let source = crate::wire_path::decode(&source_path)?.into_owned();
     if !source.exists() {
-        return Err(AppError::NotFound(source_path));
+        return Err(AppError::NotFound(source.display().to_string()));
     }
 
     let final_output = plugin_job::validate_output_target(&output_dir, &output_filename)?;

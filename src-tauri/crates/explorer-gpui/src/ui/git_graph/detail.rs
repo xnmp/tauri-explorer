@@ -457,6 +457,7 @@ impl GitGraphView {
                         // 12px, `--radius-sm`; disabled at half opacity.
                         div()
                             .id("graph-commit-btn")
+                            .gtk_tooltip("Commit staged changes (Ctrl+Enter)")
                             .test_support()
                             .role(Role::Button)
                             .aria_label("Commit staged changes (Ctrl+Enter)")
@@ -592,6 +593,11 @@ impl GitGraphView {
                                                 .id(SharedString::from(format!(
                                                     "graph-stage-all-{section_id}"
                                                 )))
+                                                .gtk_tooltip(if is_staged {
+                                                    "Unstage all"
+                                                } else {
+                                                    "Stage all"
+                                                })
                                                 .test_support()
                                                 .letter_spacing(px(0.))
                                                 .ml_auto()
@@ -725,6 +731,11 @@ impl GitGraphView {
                 |w: Pixels, h: Pixels| div().absolute().w(w).h(h).rounded(stroke / 2.).bg(ink);
             div()
                 .id(SharedString::from(btn_id))
+                .gtk_tooltip(format!(
+                    "{} {}",
+                    if is_staged { "Unstage" } else { "Stage" },
+                    file.path
+                ))
                 .test_support()
                 .group("graph-stage-btn")
                 .flex_none()

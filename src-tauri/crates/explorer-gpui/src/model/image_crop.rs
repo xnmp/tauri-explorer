@@ -24,11 +24,9 @@
 //! this shell does not record its Trace provenance (a package SDK surface,
 //! ADR 0033).
 
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
-
 use std::future::Future;
 use std::io::Cursor;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -158,7 +156,7 @@ pub fn capture(wire_path: &str) -> Result<Capture, AppError> {
 }
 
 fn capture_with_limit(wire_path: &str, preview_limit: u64) -> Result<Capture, AppError> {
-    let path = PathBuf::from(explorer_platform::wire_path::native_text(wire_path)?.into_owned());
+    let path = explorer_platform::wire_path::decode(wire_path)?.into_owned();
     let captured = platform::capture_bytes_with_limit(path, preview_limit)?;
     let (preview, preview_format, size) = match captured.format {
         "SVG" => {

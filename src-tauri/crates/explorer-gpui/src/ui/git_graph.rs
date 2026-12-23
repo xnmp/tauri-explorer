@@ -112,6 +112,63 @@ pub async fn change_floor(
     }
 }
 
+/// The filter a new graph of `root` starts with: the repository's saved one.
+fn saved_filter(root: &str, state: &AppState) -> GraphFilter {
+    let saved = state.store.git_graph.repo_filters.get(root).cloned();
+    let saved = saved.unwrap_or_default();
+    GraphFilter {
+        branches: saved.branches,
+        local_only: saved.local_only,
+        hide_remote_only: saved.hide_remote_only,
+        file_path: String::new(),
+    }
+}
+
+/// What a pane read of its repository before either Git view was opened:
+/// shown at once by the view that opens, which still loads.
+#[derive(Default)]
+pub struct Ahead {
+    pub graph: Option<model::Snapshot>,
+    pub status: Option<explorer_platform::git_scm::GitStatusSummary>,
+}
+
+/// Reads what `root`'s commit graph and Source Control panel show first
+/// (#287, `domain/git-warm.ts`), each while its feature is on. A status scan
+/// that started at or after `floor` is shared. Dropping the task cancels the
+/// walk.
+pub fn read_ahead(root: &str, floor: std::time::Instant, cx: &mut App) -> Task<Ahead> {
+    struct CancelOnDrop(Arc<AtomicBool>);
+    impl Drop for CancelOnDrop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    let root = root.to_string();
+    let state = AppState::get(cx);
+    let (pool, scans) = (state.blocking, state.status_scans.clone());
+    let filter = saved_filter(&root, state);
+    let status = state.settings.show_git_status;
+    let graph = state.settings.enable_git_graph;
+    let background = cx.background_executor().clone();
+    cx.spawn(async move |_| {
+        let cancel = CancelOnDrop(Arc::default());
+        let mut ahead = Ahead::default();
+        if graph {
+            let (root, cancelled) = (root.clone(), cancel.0.clone());
+            let history = background.spawn(async move {
+                model::load_history(&root, &filter, model::PAGE_SIZE, &cancelled)
+            });
+            ahead.graph = history.await.ok(); // The graph says why it failed.
+        }
+        if status {
+            let scan = pool.spawn(&background, move || scans.scan(&root, floor));
+            ahead.status = scan.await.as_ref().clone().ok();
+        }
+        ahead
+    })
+}
+
 /// Keeps one repository watch (a lease) per root the snapshot cache holds
 /// or an open graph shows, and lets go of the others (#505,
 /// `git-cache-lifetime`). It is the one watch of a repository's graphs: a
@@ -442,22 +499,11 @@ fn copy(text: &str, cx: &mut App) {
 }
 
 impl GitGraphView {
-    /// A graph of the repository whose work tree is `root` (wire).
-    pub fn new(root: &str, cx: &mut Context<Self>) -> Self {
+    /// A graph of the repository whose work tree is `root` (wire), showing
+    /// `ahead` (read before it opened) until its own load lands.
+    pub fn new(root: &str, ahead: Option<model::Snapshot>, cx: &mut Context<Self>) -> Self {
         let state = AppState::get(cx);
-        let saved_filter = state
-            .store
-            .git_graph
-            .repo_filters
-            .get(root)
-            .cloned()
-            .unwrap_or_default();
-        let initial_filter = GraphFilter {
-            branches: saved_filter.branches,
-            local_only: saved_filter.local_only,
-            hide_remote_only: saved_filter.hide_remote_only,
-            file_path: String::new(),
-        };
+        let initial_filter = saved_filter(root, state);
         let path_debounce_delay = match state.blocking {
             BlockingPool::Platform => PATH_DEBOUNCE,
             BlockingPool::Executor => Duration::ZERO,
@@ -466,7 +512,8 @@ impl GitGraphView {
             .global_mut::<AppState>()
             .git_graph_cache
             .get(root, &initial_filter);
-        let (graph, hydrated) = match cached {
+        let from_cache = cached.is_some();
+        let (graph, hydrated) = match cached.or(ahead) {
             Some(snap) => (
                 GraphState::from_cached(root, initial_filter, snap, AppState::now_ms()),
                 true,
@@ -560,7 +607,7 @@ impl GitGraphView {
             .git_graph_leases
             .get(root)
             .is_some_and(WatchSlot::listening);
-        let current = hydrated && leased;
+        let current = from_cache && leased;
         if current {
             view.reload_pr_badges(cx);
         }
@@ -2037,6 +2084,9 @@ impl GitGraphView {
                             .children(rendered_chips)
                             .child(
                                 div()
+                                    .id(SharedString::from(format!("graph-summary-{}", commit.oid)))
+                                    .test_support()
+                                    .gtk_tooltip(commit.summary.clone())
                                     .min_w_0()
                                     .overflow_hidden()
                                     .whitespace_nowrap()
@@ -2262,7 +2312,11 @@ impl GitGraphView {
                 .map(|remote| {
                     let mut fill: Hsla = rgb(0x3b82f6).into();
                     fill.a = 0.18;
+                    let at = format!("{remote}/{}", head.name);
                     div()
+                        .id(SharedString::from(format!("graph-ref-sub-{at}")))
+                        .test_support()
+                        .gtk_tooltip(format!("{at} is at this commit"))
                         .ml(tk.px(4.))
                         .px(tk.px(4.))
                         .rounded(tk.px(6.))
@@ -2322,6 +2376,10 @@ impl GitGraphView {
                     Vec::new(),
                     tk,
                 )
+                .gtk_tooltip(format!(
+                    "Remote-only branch \u{2014} no local branch tracks {}. Right-click to checkout.",
+                    remote.name
+                ))
                 .test_support()
                 .on_mouse_down(
                     MouseButton::Right,
@@ -2597,6 +2655,7 @@ impl GitGraphView {
         CheckRow {
             id,
             label,
+            title,
             checked,
             disabled,
         }: CheckRow,
@@ -2607,6 +2666,7 @@ impl GitGraphView {
         filter_row(tk)
             .id(SharedString::from(id))
             .test_support()
+            .gtk_tooltip(title)
             .when(disabled, |d| d.opacity(0.5))
             .when(!disabled, |d| {
                 d.cursor_pointer()
@@ -2995,6 +3055,7 @@ impl GitGraphView {
 pub(super) struct CheckRow {
     pub(super) id: String,
     pub(super) label: String,
+    pub(super) title: SharedString,
     pub(super) checked: bool,
     pub(super) disabled: bool,
 }

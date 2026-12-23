@@ -3,6 +3,7 @@
 //! and hands results back through ticketed [`PaneState::apply_load`] calls,
 //! so a slow scan for an old location can never overwrite a newer one.
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -216,6 +217,8 @@ pub struct PaneState {
     /// The folder cache behind this pane's own folder, its peeks and its
     /// Miller columns (`model::folders`, SUB-6).
     pub folders: FolderListings,
+    /// [`Self::has_media_entries`] of the listing's arena, once asked.
+    has_media: OnceCell<bool>,
     /// Visible position by entry name for the current projection.
     positions: HashMap<String, u32>,
     pending: Option<LoadRequest>,
@@ -266,6 +269,8 @@ pub struct PaneState {
     pub peek: PeekSession,
     /// Declarative entry lineage providers, user toggles, and loaded graph (#1431).
     pub lineage: crate::model::entry_lineage::PaneLineage,
+    /// The lineage grouping `tree` was built with, if any.
+    grouped: Option<crate::domain::entry_lineage::GroupedLineage>,
     /// The lineage group row last clicked, which the Preview shows in place
     /// of a file (`previewTarget`): the folder it was clicked in, so a
     /// navigation drops it.
@@ -306,6 +311,7 @@ impl PaneState {
             labels: None,
             from_cache: false,
             folders: FolderListings::default(),
+            has_media: OnceCell::new(),
             positions: HashMap::new(),
             pending: None,
             reselect: None,
@@ -330,6 +336,7 @@ impl PaneState {
             type_ahead_at: None,
             peek: PeekSession::default(),
             lineage: crate::model::entry_lineage::PaneLineage::default(),
+            grouped: None,
             preview_target: None,
             revealed_path: None,
             cursor_pos: None,
@@ -605,6 +612,7 @@ impl PaneState {
                     .is_some_and(|l| l.path_wire() == request.path);
                 if same_dir {
                     let listing = self.listing.as_mut().expect("checked above");
+                    self.has_media.take();
                     if listing.reconcile_arena(arena, usize::MAX) != ReconcileOutcome::Unchanged {
                         self.rebuild_positions();
                     }
@@ -635,6 +643,7 @@ impl PaneState {
     }
 
     fn install(&mut self, model: PaneModel) {
+        self.has_media.take();
         self.listing = Some(model);
         self.rebuild_positions();
     }
@@ -1152,6 +1161,7 @@ impl PaneState {
     /// Re-projects the peek tree and drops selected rows it no longer
     /// shows. Remembered membership survives a capability of "none".
     fn rebuild_tree(&mut self) {
+        self.grouped = None;
         let filtered = !self.effective_filter().trim().is_empty();
         let grouped = match (
             &self.listing,
@@ -1235,6 +1245,7 @@ impl PaneState {
             }
             _ => None,
         };
+        self.grouped = grouped;
         self.change_selection(|sel, rows| {
             sel.retain_listed(rows);
             sel.lift_to_listed(rows);
@@ -1265,6 +1276,40 @@ impl PaneState {
         } else {
             false
         }
+    }
+
+    /// Shows every offered lineage, or hides them when all are shown
+    /// already. Returns whether they are now shown.
+    pub fn toggle_all_lineage(&mut self) -> bool {
+        let shown = self.lineage.toggle_all();
+        self.rebuild_tree();
+        shown
+    }
+
+    /// "Select with Edits" would add something (`canSelectWithEdits`).
+    pub fn selection_has_edits(&self) -> bool {
+        !self.selection.is_empty()
+            && self
+                .grouped
+                .as_ref()
+                .is_some_and(|g| g.has_edits(|p| self.selection.is_selected(p)))
+    }
+
+    /// `selectWithEdits`: adds every lineage descendant of the selected
+    /// files, opening their lineages. One the view cannot show stays
+    /// unselected, so no command acts on a file out of sight.
+    pub fn select_with_edits(&mut self) {
+        let Some(grouped) = &self.grouped else {
+            return;
+        };
+        let selected = self.selection.ordered(&self.rows());
+        let mut edits = grouped.descendants(&selected);
+        for key in grouped.edit_peeks(&selected, &edits, &self.peek.expanded.paths()) {
+            self.peek.expanded.open(&key);
+        }
+        self.rebuild_tree();
+        edits.retain(|p| self.position_of(p).is_some());
+        self.selection.add_paths(edits);
     }
 
     pub fn toggle_lineage_provider(&mut self, id: &str) -> bool {
@@ -1548,16 +1593,18 @@ impl PaneState {
             return false;
         };
         let arena = listing.arena();
-        (0..arena.len()).any(|i| {
-            let Some(row) = arena.row(i as u32) else {
-                return false;
-            };
-            if row.is_dir() {
-                return false;
-            }
-            let name = crate::domain::wire::display(&row.name_wire());
-            crate::domain::file_types::is_image_name(&name)
-                || crate::domain::thumbnails::is_video(&name)
+        *self.has_media.get_or_init(|| {
+            (0..arena.len()).any(|i| {
+                let Some(row) = arena.row(i as u32) else {
+                    return false;
+                };
+                if row.is_dir() {
+                    return false;
+                }
+                let name = crate::domain::wire::display(&row.name_wire());
+                crate::domain::file_types::is_image_name(&name)
+                    || crate::domain::thumbnails::is_video(&name)
+            })
         })
     }
 
@@ -1593,6 +1640,14 @@ impl PaneState {
 
     pub fn path_at(&self, pos: usize) -> String {
         self.row(pos).map(|r| r.path_wire()).unwrap_or_default()
+    }
+
+    /// Whether the folder's listing has `path`, drawn or not.
+    pub fn lists(&self, path: &str) -> bool {
+        self.listing.as_ref().is_some_and(|l| {
+            let arena = l.arena();
+            (0..arena.len()).any(|i| arena.row(i as u32).is_some_and(|r| r.path_wire() == path))
+        })
     }
 
     pub fn position_of(&self, path: &str) -> Option<usize> {
@@ -1647,8 +1702,8 @@ impl PaneState {
 
     pub fn selection_counts(&self) -> KindCounts {
         let mut counts = KindCounts::default();
-        for path in self.selection.ordered(&self.rows()) {
-            if let Some(row) = self.position_of(&path).and_then(|p| self.row(p)) {
+        for path in self.selection.iter() {
+            if let Some(row) = self.position_of(path).and_then(|p| self.row(p)) {
                 if row.is_dir() {
                     counts.folders += 1;
                 } else {
@@ -1955,6 +2010,24 @@ mod tests {
         assert!(matches!(p.preview_selection(), PaneSelection::One(s) if s.name == "a.txt"));
         p.end_selection_gesture();
         assert!(matches!(p.preview_selection(), PaneSelection::One(s) if s.name == "b.txt"));
+    }
+
+    #[test]
+    fn media_entries_follow_the_listing() {
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        assert!(!p.has_media_entries(), "nothing listed yet");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        assert!(!p.has_media_entries());
+        // Hidden, so the shown rows do not change.
+        v.upsert_file("/root", ".photo.png", 1, 1);
+        let req = p.reload();
+        load(&mut p, &v, req);
+        assert!(p.has_media_entries(), "a reload brought a picture");
+        let req = p.navigate("/root/docs");
+        load(&mut p, &v, req);
+        assert!(!p.has_media_entries(), "another folder has none");
     }
 
     #[test]

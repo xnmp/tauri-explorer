@@ -24,6 +24,16 @@ use crate::ui::watch_slot::{Landing, WatchSlot};
 /// status pass.
 const REPO_DEBOUNCE: Duration = Duration::from_millis(300);
 
+/// `git-warm.ts`'s `debounceMs`.
+const WARM_DELAY: Duration = Duration::from_millis(250);
+
+/// The pane's read-ahead of the repository it is in (#2291).
+struct ReadAhead {
+    root: String,
+    read: crate::ui::git_graph::Ahead,
+    task: Task<()>,
+}
+
 #[derive(Default)]
 pub(super) struct PaneGit {
     badges: GitBadges,
@@ -31,6 +41,8 @@ pub(super) struct PaneGit {
     peek: PeekBadges,
     load: Option<Task<()>>,
     cancel: Option<Arc<AtomicBool>>,
+    /// The repository entered last, and what its views show first.
+    ahead: Option<ReadAhead>,
     /// The watched repository root and its watch.
     repo_watch: Option<(String, WatchSlot)>,
     /// Watches on the repositories open peek folders belong to, other than
@@ -95,6 +107,35 @@ impl PaneView {
         } else if !self.scm_wanted(cx) {
             self.git.scm = None;
         }
+    }
+
+    /// Reads the commit graph and Source Control ahead of their first
+    /// opening, once the pane has stayed in a repository for [`WARM_DELAY`]
+    /// (#287); once per repository entered. Leaving it drops the work.
+    pub(super) fn read_git_ahead(&mut self, cx: &mut Context<Self>) {
+        let root = self.repo_scope().map(|s| s.root.clone());
+        if self.git.ahead.as_ref().map(|a| &a.root) == root.as_ref() {
+            return;
+        }
+        self.git.ahead = root.map(|root| {
+            let (entered, repo) = (std::time::Instant::now(), root.clone());
+            let task = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(WARM_DELAY).await;
+                let read = cx.update(|cx| crate::ui::git_graph::read_ahead(&repo, entered, cx));
+                let read = read.await;
+                this.update(cx, |this, _| {
+                    if let Some(ahead) = &mut this.git.ahead {
+                        ahead.read = read;
+                    }
+                })
+                .ok();
+            });
+            ReadAhead {
+                root,
+                read: Default::default(),
+                task,
+            }
+        });
     }
 
     /// Reloads the badges for the pane's folder (and the SCM panel, when
@@ -188,6 +229,11 @@ impl PaneView {
                     if this
                         .update(cx, |this, cx| {
                             this.git.change_seen = Some(seen);
+                            // What was read ahead is out of date.
+                            if let Some(ahead) = &mut this.git.ahead {
+                                ahead.read = Default::default();
+                                ahead.task = Task::ready(());
+                            }
                             this.refresh_git(cx)
                         })
                         .is_err()
@@ -331,7 +377,16 @@ impl PaneView {
 
     fn open_scm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dir = self.state.path().to_string();
-        let panel = cx.new(|cx| ScmPanel::new(&dir, window, cx));
+        let relative_dir = self.repo_scope().map(|s| s.relative_dir.clone());
+        let ahead = self.git.ahead.as_mut().and_then(|a| a.read.status.take());
+        let ahead =
+            ahead
+                .zip(relative_dir)
+                .map(|(summary, relative_dir)| crate::model::git::ScmSnapshot {
+                    summary,
+                    relative_dir,
+                });
+        let panel = cx.new(|cx| ScmPanel::new(&dir, ahead, window, cx));
         let sub = cx.subscribe_in(
             &panel,
             window,
@@ -478,10 +533,20 @@ impl PaneView {
         cx.notify();
     }
 
+    /// Shows the file list in place of a commit graph.
+    pub fn hide_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.git.graph.is_some() || self.git.graph_lookup.is_some() {
+            self.toggle_graph(window, cx);
+        }
+    }
+
     fn show_graph(&mut self, root: &str, cx: &mut Context<Self>) {
         let client = self.client;
         let owner = cx.weak_entity().into();
-        let graph = cx.new(|cx| GitGraphView::new(root, cx).with_toast_client(client, owner));
+        let ahead = self.git.ahead.as_mut().filter(|a| a.root == root);
+        let ahead = ahead.and_then(|a| a.read.graph.take());
+        let graph =
+            cx.new(|cx| GitGraphView::new(root, ahead, cx).with_toast_client(client, owner));
         let sub = cx.subscribe(&graph, |this: &mut Self, _, ev: &GraphEvent, cx| match ev {
             GraphEvent::Toast(kind, msg) => cx.emit(PaneEvent::Toast(*kind, msg.clone())),
             GraphEvent::RepoChanged => this.refresh_git(cx),

@@ -1055,9 +1055,7 @@ pub async fn terminal_resize(
     cols: u16,
     rows: u16,
 ) -> Result<(), AppError> {
-    crate::executor::spawn_blocking(move || resize_terminal(id, &window_label, cols, rows))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {e}")))?
+    crate::executor::spawn_blocking(move || resize_terminal(id, &window_label, cols, rows)).await?
 }
 
 /// Kill the terminal's shell. Registry cleanup and the exit event happen in
@@ -1082,8 +1080,7 @@ pub async fn terminal_kill(window_label: String, id: u64) -> Result<(), AppError
             TerminalPhase::Reserved | TerminalPhase::Starting => Ok(()),
         }
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {e}")))?
+    .await?
 }
 
 /// Report whether a foreground command is running and the shell's last-known
@@ -1100,8 +1097,7 @@ pub async fn terminal_status(window_label: String, id: u64) -> Result<TerminalSt
             cwd,
         })
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {e}")))?
+    .await?
 }
 
 #[cfg(test)]

@@ -33,6 +33,7 @@ use crate::ui::keyed;
 use crate::ui::preview::chrome::{self, ToolButton};
 use crate::ui::preview::{fit, picture};
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 
 /// A drawn page is drawn again once the scale it is shown at differs by
 /// more than this from the scale it was drawn at.
@@ -973,6 +974,7 @@ impl PdfViewer {
                             let focused = handle.as_ref().is_some_and(|h| h.is_focused(window));
                             div()
                                 .id(("pdf-link", i))
+                                .gtk_tooltip(label.clone())
                                 .test_support()
                                 .aria_label(label)
                                 .when_some(handle, |d, h| d.track_focus(&h))

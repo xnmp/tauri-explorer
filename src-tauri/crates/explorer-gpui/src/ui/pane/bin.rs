@@ -10,6 +10,7 @@
 //! watcher: anything that changes it bumps `AppState::trash_revision`, and
 //! a pane showing the bin lists it again.
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use gpui_kit::*;
@@ -65,6 +66,16 @@ impl PaneView {
             .collect()
     }
 
+    /// What a drag of the row for `path` carries: the selected items when
+    /// the row is among them, else its own.
+    pub(super) fn bin_dragged(&self, path: &str) -> Vec<TrashEntry> {
+        if self.state.selection.is_selected(path) {
+            self.bin_selected()
+        } else {
+            self.bin_entry(path).cloned().into_iter().collect()
+        }
+    }
+
     /// Lists the trash for load `ticket` (`listTrashLocation`): the rows
     /// land as the pane's listing, shown by the items' names.
     pub(super) fn load_bin(&mut self, ticket: u64, cx: &mut Context<Self>) {
@@ -76,6 +87,10 @@ impl PaneView {
             let listed = listed.await;
             this.update(cx, |this, cx| {
                 let shown = this.in_bin();
+                let (read, before) = (
+                    listed.is_ok(),
+                    this.state.listing().map(|l| l.arena().clone()),
+                );
                 let landed = match listed {
                     Ok(listing) => {
                         let issues = trash::issues_message(&listing.issues);
@@ -112,7 +127,12 @@ impl PaneView {
                 }
                 this.loading_reveal = (None, false);
                 this.follow_graph(None, cx);
-                this.repo_root = None;
+                this.repo_scope = None;
+                this.read_git_ahead(cx);
+                if let Some((_, landing)) = this.on_landing.take_if(|(t, _)| *t == ticket) {
+                    let after = this.state.listing().map(|l| l.arena().clone());
+                    this.say_landed(landing, read, before == after, cx);
+                }
                 this.sync_peek(cx);
                 if !shown {
                     this.rows_scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -348,8 +368,19 @@ where
 /// Recycle Bin rows being dragged. A drop on a folder restores them into it
 /// by their listed IDs (#1554, L:1554): never a move by path, so the
 /// platform verifies each artifact and refuses an occupied name.
-#[derive(Clone)]
-pub struct TrashDrag(pub Vec<TrashEntry>);
+/// Filled when the drag starts, as [`super::EntryDrag`]'s paths are.
+#[derive(Clone, Default)]
+pub struct TrashDrag(OnceCell<Vec<TrashEntry>>);
+
+impl TrashDrag {
+    pub(super) fn begin(&self, entries: Vec<TrashEntry>) {
+        self.0.get_or_init(|| entries);
+    }
+
+    pub(super) fn entries(&self) -> &[TrashEntry] {
+        self.0.get().map_or(&[], Vec::as_slice)
+    }
+}
 
 impl PaneView {
     /// Restores dragged bin entries into `destination` (a wire folder).
@@ -360,7 +391,7 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let entries = drag.0.clone();
+        let entries = drag.entries().to_vec();
         if entries.is_empty() || trash::is_location(&destination) {
             return;
         }

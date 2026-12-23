@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::model::mutations::{RecoveryChoice, RecoveryItem};
-use crate::model::recovery::confirmation;
+use crate::model::recovery::{confirmation, format_bytes, StorageSummary};
 use crate::ui::app_state::AppState;
 use crate::ui::button;
 use crate::ui::modal::{dialog_pane, Card, DialogFrame};
@@ -170,6 +170,69 @@ impl RecoveryView {
         .into_any_element()
     }
 
+    /// `.storage`: what the retained files use of their budget.
+    fn render_storage(storage: StorageSummary, tk: &Tokens) -> AnyElement {
+        let line = |s: String, size: f32, color: Hsla| {
+            div()
+                .text_size(tk.text_px(size))
+                .text_color(color)
+                .child(s.clone().test_text(s))
+        };
+        let (fill, note) = if storage.at_capacity {
+            (tk.c(|t| t.critical), tk.c(|t| t.critical))
+        } else {
+            (tk.c(|t| t.accent), tk.c(|t| t.text_secondary))
+        };
+        div()
+            .id("recovery-storage")
+            .test_support()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(tk.px(4.))
+            .px(tk.px(12.))
+            .py(tk.px(8.))
+            .rounded(tk.px(4.))
+            .border_1()
+            .border_color(tk.c(|t| t.divider.over(t.background)))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .justify_between()
+                    .gap(tk.px(12.))
+                    .child(
+                        line("Retained files".into(), 14., tk.c(|t| t.text_primary))
+                            .font_weight(FontWeight::BOLD),
+                    )
+                    .child(line(storage.usage, 12., tk.c(|t| t.text_secondary))),
+            )
+            .child(
+                div()
+                    .id("recovery-storage-meter")
+                    .aria_label(format!(
+                        "{}% of the retained file budget is in use",
+                        storage.percent.round()
+                    ))
+                    .test_support()
+                    .w_full()
+                    .h(tk.px(6.))
+                    .rounded(tk.px(3.))
+                    .overflow_hidden()
+                    .bg(tk.c(|t| t.hover))
+                    .child(
+                        div()
+                            .id("recovery-storage-fill")
+                            .test_support()
+                            .h_full()
+                            .w(relative(storage.percent / 100.))
+                            .bg(fill),
+                    ),
+            )
+            .children(storage.notes.into_iter().map(|n| line(n, 12., note)))
+            .into_any_element()
+    }
+
     fn render_item(&self, ix: usize, item: &RecoveryItem, tk: &Tokens, cx: &App) -> AnyElement {
         let state = &AppState::get(cx).recovery;
         let idle = state.busy.is_none();
@@ -206,7 +269,11 @@ impl RecoveryView {
                         tk.c(|t| t.text_secondary),
                     )),
             )
-            .child(text(item.message.clone(), 12., tk.c(|t| t.text_secondary)));
+            .child(text(item.message.clone(), 12., tk.c(|t| t.text_secondary)))
+            .children(item.retained_path.is_some().then(|| {
+                let size = format_bytes(item.retained_bytes);
+                text(format!("Retained: {size}"), 12., tk.c(|t| t.text_secondary))
+            }));
         if let Some(folders) = state.inspection(item) {
             body = body
                 .child(text(
@@ -321,6 +388,7 @@ impl Render for RecoveryView {
             None
         };
         let error = state.error.clone();
+        let storage = state.storage().map(|s| Self::render_storage(s, &tk));
         let rows: Vec<AnyElement> = items
             .iter()
             .enumerate()
@@ -357,6 +425,7 @@ impl Render for RecoveryView {
                         |cx| refresh(false, cx),
                     ))
             }))
+            .body_children(storage)
             .body(
                 div()
                     .flex()

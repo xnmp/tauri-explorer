@@ -1219,6 +1219,9 @@ impl ReportView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
+                            .id(("report-attachment-name", i))
+                            .test_support()
+                            .gtk_tooltip(name.clone())
                             .text_size(tk.text_px(12.))
                             .child(name.clone().test_text(name)),
                     )

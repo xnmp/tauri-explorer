@@ -19,6 +19,7 @@ use crate::ui::app_state::AppState;
 use crate::ui::field::{Field as FieldClass, TextField};
 use crate::ui::settings::{dropdown, form_switch, text_button, Dropdown};
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 
 /// The form's inputs and selects share one height (`settings-form.css`).
 const CONTROL_HEIGHT: f32 = 32.;
@@ -1082,6 +1083,7 @@ impl Render for LanguageModelsView {
                                 })
                                 .child(
                                     text_button("lm-delete", "Delete profile", &tk)
+                                        .when(!deletable, |d| d.gtk_tooltip("Make another profile the default, or turn language models off, to delete this one"))
                                         .test_support()
                                         .text_color(tk.c(|t| t.critical))
                                         .unavailable(!deletable, 0.5)

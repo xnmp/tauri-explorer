@@ -39,3 +39,4 @@ decision during review.
 | [0031](0031-wire-paths-for-non-utf8-names.md) | Wire paths for file names that are not valid UTF-8 | Accepted |
 | [0032](0032-gpui-native-shell.md) | Native GPUI shell, the released app | Accepted |
 | [0033](0033-gpui-plugin-hosting.md) | Plugin and AI hosting in the native GPUI shell | Accepted |
+| [0034](0034-plugin-sdk-v4-toolbox.md) | Plugin SDK v4: a toolbox of host-drawn controls | Accepted |

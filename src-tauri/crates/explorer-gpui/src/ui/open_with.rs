@@ -16,6 +16,7 @@ use crate::ui::button;
 use crate::ui::modal::{Card, DialogFrame, RADIUS_SM};
 use crate::ui::settings::DialogEvent;
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 
 /// `.open-with-dialog { width: min(440px, …) }`.
 const WIDTH: f32 = 440.;
@@ -204,11 +205,13 @@ impl Render for OpenWithView {
             .subtitle("Choose an application for this file. Your default stays the same.")
             .close_button(false)
             .focus(self.focus.clone())
-            .body(div().id("open-with-file").test_support().child(text(
-                name,
-                13.,
-                tk.c(|t| t.text_primary),
-            )))
+            .body(
+                div()
+                    .id("open-with-file")
+                    .gtk_tooltip(crate::domain::wire::display(chooser.path()))
+                    .test_support()
+                    .child(text(name, 13., tk.c(|t| t.text_primary))),
+            )
             .body_children(chooser.error().map(|e| {
                 div()
                     .id("open-with-error")

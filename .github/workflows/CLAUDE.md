@@ -62,6 +62,8 @@ for a run in progress); a commit made directly on main cannot be released.
 Another dev push during that wait cancels the run (#1798), and the gate then
 fails with a "superseded" reason: release dev's newest tree instead. A
 cancelled older commit never blocks a newer commit carrying the same tree.
+A macOS job of `gpui-platforms.yml` that GitHub never gave a machine does not
+refuse the release (#2304); the gate names it, and it must be rerun later.
 The gate runs only when a release would happen (the version is not yet
 tagged), and retries transient API 5xx responses before failing closed.
 `release-gate.yml` runs the same gate on PRs into main as the `release-gate`

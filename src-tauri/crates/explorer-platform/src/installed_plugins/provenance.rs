@@ -197,8 +197,7 @@ pub async fn relocate_after_rename(source: PathBuf, target: PathBuf) -> Result<(
         )
         .map(|_| ())
     })
-    .await
-    .map_err(|cause| AppError::WorkerFailed(cause.to_string()))?
+    .await?
 }
 
 /// Paths cross to the provider in wire form (ADR 0031): `json!` over a native

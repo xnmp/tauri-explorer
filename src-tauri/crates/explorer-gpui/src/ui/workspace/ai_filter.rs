@@ -18,6 +18,7 @@ use crate::model::ai::{self, TextRequest, WindowOwner};
 use crate::ui::app_state::AppState;
 use crate::ui::spinner;
 use crate::ui::theme::{hsla, Tokens};
+use crate::ui::tooltip::TooltipExt as _;
 
 /// The filter bar's `.ai-chip` (`FilterBar.svelte:80-84,172-198`), shown
 /// in place of the search icon while the AI filter is not idle: "AI" on an
@@ -43,11 +44,12 @@ impl Chip {
     /// 20px tall, 0 7px, `--radius-pill`, `--accent` under
     /// `--text-on-accent` 11px semibold at 0.02em, its parts 4px apart; the
     /// count is set off by a 4px inset and a 40% `currentColor` rule.
-    pub(super) fn render(self, tk: &Tokens) -> AnyElement {
+    pub(super) fn render(self, title: String, tk: &Tokens) -> AnyElement {
         let on_accent = tk.t.text_on_accent;
         let label = "AI";
         div()
             .id("filter-ai-chip")
+            .gtk_tooltip(title)
             .test_support()
             .flex_none()
             .flex()

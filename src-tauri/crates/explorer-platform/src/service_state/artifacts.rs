@@ -1,4 +1,3 @@
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 use super::{
     model::*,
     rules::*,
@@ -824,10 +823,10 @@ impl Store {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         ).optional().map_err(sql)?;
         if let Some((descriptor, path, root)) = evidence {
-            let path = PathBuf::from(path);
+            let path = crate::wire_path::decode(&path)?.into_owned();
             if decode::<ArtifactDescriptor>(&descriptor)? != *d
                 || !path.is_absolute()
-                || !path.starts_with(Path::new(&root))
+                || !path.starts_with(&*crate::wire_path::decode(&root)?)
                 || path.starts_with(&self.root)
             {
                 return Err(reject(
@@ -932,8 +931,8 @@ impl Store {
         if !identity(op) || inputs.is_empty() || inputs.len() > 8 {
             return Err(reject("capture requires 1–8 inputs and a valid operation"));
         }
-        // Phase 1 of #1592: plugin services take decoded text and refuse inputs
-        // whose native names are not text, before any operation state is touched.
+        // Plugin services take text and refuse inputs whose native names are
+        // not, before any operation state is touched (ADR 0031).
         let mut inputs = inputs;
         for input in &mut inputs {
             input.path = crate::wire_path::native_text(&input.path)?.into_owned();
@@ -1036,7 +1035,7 @@ impl Store {
                     media_type: media,
                 };
                 captured.push(CapturedArtifact {
-                    source_path: physical.to_string_lossy().into(),
+                    source_path: crate::wire_path::encode_path(&physical).into(),
                     artifact: d,
                     width: w,
                     height: h,
@@ -1173,7 +1172,7 @@ impl Store {
         self.checkpoint("stage-ledger")?;
         Ok(OutputStage {
             handle,
-            path: path.to_string_lossy().into(),
+            path: crate::wire_path::text_path(&path)?.into(),
         })
     }
     pub fn seal(
@@ -1349,7 +1348,7 @@ impl Store {
         drop(conn);
         let path = self.verify_bytes(d)?;
         Ok(ArtifactPath {
-            path: path.to_string_lossy().into(),
+            path: crate::wire_path::text_path(&path)?.into(),
             artifact: d.clone(),
         })
     }
@@ -1381,7 +1380,7 @@ impl Store {
                 |r| r.get(0),
             )
             .map_err(sql)?;
-        let root = PathBuf::from(root);
+        let root = crate::wire_path::decode(&root)?.into_owned();
         let path = PathBuf::from(evidence);
         if !path.is_absolute() || !path.starts_with(&root) || path.starts_with(&self.root) {
             return Err(reject(
@@ -1445,7 +1444,7 @@ impl Store {
             let receipt = opaque_id()?;
             tx.execute(
                 "INSERT INTO evidence(receipt,consumer,operation,descriptor,path)VALUES(?1,?2,?3,?4,?5)",
-                params![receipt, caller.package_id, op, encode(d)?, physical.to_string_lossy()],
+                params![receipt, caller.package_id, op, encode(d)?, crate::wire_path::encode_path(&physical)],
             )
             .map_err(sql)?;
             Ok(TransferReceipt { transfer_receipt: receipt })
@@ -1461,14 +1460,15 @@ impl Store {
     ) -> Result<String> {
         Self::verify_acquisition_at(conn, a, receipt)?;
         let (path, root): (String,String) = conn.query_row("SELECT e.path,r.path FROM evidence e JOIN roots r ON r.package=e.consumer WHERE e.consumer=?1 AND e.operation=?2", params![a.consumer.package_id,a.operation_id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(sql)?;
-        let path = PathBuf::from(path);
+        let path = crate::wire_path::decode(&path)?.into_owned();
+        let root = crate::wire_path::decode(&root)?;
         // This is historical presentation, not a fresh file capability. The
         // acquisition commit already verified and fsynced these exact bytes.
         // Later consumer deletion/editing cannot undo delivery or veto removal.
         if !path.is_absolute() || !path.starts_with(root) || path.starts_with(&self.root) {
             return Err(reject("consumer evidence escaped its storage root"));
         }
-        Ok(path.to_string_lossy().into())
+        Ok(crate::wire_path::encode_path(&path).into())
     }
     pub(super) fn collect_released(&self, consumer: &str, op: &str) -> Result<()> {
         let conn = self.connect()?;

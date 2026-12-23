@@ -27,6 +27,7 @@ use crate::ui::field::{AreaResize, Field, TextField};
 use crate::ui::git_pr;
 use crate::ui::pane::ToastKind;
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 
 use super::{GitGraphView, GraphEvent};
 
@@ -527,6 +528,7 @@ impl GitGraphView {
         let snapshot = pr.clone();
         div()
             .id(SharedString::from(format!("graph-pr-{oid}-{}", pr.number)))
+            .gtk_tooltip(pr.title.clone())
             .test_support()
             .flex_none()
             .flex()
@@ -557,6 +559,8 @@ impl GitGraphView {
             .children(badge.comment_count.map(|n| {
                 let text = format!("\u{1f5e8} {n}");
                 div()
+                    .id("graph-pr-comments")
+                    .gtk_tooltip(format!("{n} comments"))
                     .ml(tk.px(3.))
                     .font_weight(FontWeight::BOLD)
                     .child(text.clone().test_text(text))

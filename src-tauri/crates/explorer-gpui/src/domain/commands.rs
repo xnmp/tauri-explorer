@@ -34,11 +34,13 @@ pub enum CommandId {
     RedoAlt,
     // Selection
     SelectAll,
+    SelectWithEdits,
     ClearSelection,
     // View
     ViewDetails,
     ViewList,
     ViewTiles,
+    SetDefaultViewMode,
     SortByName,
     SortByModified,
     SortBySize,
@@ -58,6 +60,7 @@ pub enum CommandId {
     // Folder Peek
     PeekFolder,
     CollapseAllPeeks,
+    ToggleLineage,
     ToggleFolderPeek,
     ToggleFolderPeekCarets,
     // Miller columns (#229)
@@ -374,6 +377,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         Selection,
         "ctrl-a"
     ),
+    // Lineage: extend the selection to every edit made from it.
+    cmd!(
+        SelectWithEdits,
+        "selection.selectWithEdits",
+        "Select with Edits",
+        Selection
+    ),
     cmd!(
         ClearSelection,
         "selection.clearSelection",
@@ -386,6 +396,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         CollapseAllPeeks,
         "view.collapseAllPeeks",
         "Collapse All Peeks",
+        View
+    ),
+    cmd!(
+        ToggleLineage,
+        "view.toggleLineage",
+        "Toggle Show Lineage (Group Edits Under Their Parents)",
         View
     ),
     cmd!(
@@ -402,6 +418,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Tiles View",
         View,
         ["thumbnails", "icons", "grid"]
+    ),
+    cmd!(
+        SetDefaultViewMode,
+        "view.setDefaultViewMode",
+        "Set Current View Mode as Default",
+        View
     ),
     cmd!(
         ToggleMillerColumns,
@@ -1208,6 +1230,10 @@ pub struct Availability {
     pub peek_enabled: bool,
     /// The active pane's cursor has a folder to peek or a peek to close.
     pub peek_target: bool,
+    /// The active pane's folder has entry lineages to show.
+    pub lineage_offered: bool,
+    /// Edits made from the selection exist (`canSelectWithEdits`).
+    pub selection_has_edits: bool,
     /// Escape would close a peek: the cursor sits inside one
     /// (`canEscapePeek`, `resolvePeekEscape`).
     pub peek_escape: bool,
@@ -1303,6 +1329,8 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         | ClosePane | CopyToOtherPane | MoveToOtherPane => ctx.split,
         PeekFolder => ctx.peek_target,
         CollapseAllPeeks => ctx.peek_enabled,
+        ToggleLineage => ctx.lineage_offered,
+        SelectWithEdits => ctx.selection_has_edits,
         CropImage => ctx.crop_target,
         // `bookmarks.addCurrent`: only a folder that is not one yet.
         BookmarkCurrent => !ctx.bookmarked,
@@ -2063,17 +2091,27 @@ mod tests {
             ranked("zoom"),
             [(ZoomIn, 170), (ZoomOut, 170), (ZoomReset, 120)]
         );
-        // "hidden": a substring of both labels, prefix of neither.
+        // "hidden": a substring of two labels, prefix of neither, and a
+        // subsequence of "Toggle Show Lineage (Group Edits…".
         assert_eq!(
             ranked("hidden"),
-            [(ToggleHidden, 130), (ToggleManuallyHidden, 130)]
+            [
+                (ToggleHidden, 130),
+                (ToggleManuallyHidden, 130),
+                (ToggleLineage, 30)
+            ]
         );
         // "new f": two tokens; "Focus Pane Down" holds both as label
         // subsequences (n-e in "pane", w in "down"; f) but not the whole
         // query: 15 + 5.
         assert_eq!(
             ranked("new f"),
-            [(NewFolder, 170), (NewFile, 170), (FocusPaneDown, 20)]
+            [
+                (NewFolder, 170),
+                (NewFile, 170),
+                (SetDefaultViewMode, 20),
+                (FocusPaneDown, 20)
+            ]
         );
         // "tab": "New Tab" contains it (100 + 15) and so does its keyword
         // "open tab" (+25); the other tab labels only contain it (115);

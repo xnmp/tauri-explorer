@@ -19,6 +19,7 @@ use crate::domain::theme::Rgba;
 use crate::model::git::DiffTarget;
 use crate::ui::keyed;
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 
 impl PreviewView {
     /// Shows `target`'s diff, loading it.
@@ -286,8 +287,11 @@ impl PreviewView {
             window,
             cx,
         ));
-        let name_el = chrome::file_name(tk).child(name.clone().test_text(name));
+        let name_el = chrome::file_name(tk)
+            .gtk_tooltip(path.clone())
+            .child(name.clone().test_text(name));
         let badge_el = chrome::type_badge(badge_id, badge_fg, badge_bg, tk)
+            .when_some(commit, |d, oid| d.gtk_tooltip(oid))
             .whitespace_nowrap()
             .overflow_hidden()
             .text_ellipsis()
@@ -335,6 +339,7 @@ impl PreviewView {
             .child(lines_el);
         let path_el = div()
             .id("preview-diff-path")
+            .gtk_tooltip(path.clone())
             .test_support()
             .min_w_0()
             .overflow_hidden()
@@ -462,6 +467,7 @@ impl PreviewView {
         let critical_line = tk.c(|t| t.critical);
         let button = div()
             .id(id)
+            .when(id == "diff-close", |d| d.gtk_tooltip("Close diff (Esc)"))
             .test_support()
             .relative()
             .px(tk.px(10.))

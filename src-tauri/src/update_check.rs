@@ -42,8 +42,7 @@ pub async fn prepare_update(
             system_updater::detect(&facts),
         )
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?;
+    .await?;
     if auto_install {
         match eligibility {
             eligibility::Eligibility::SelfUpdate => match job.prepare(&app).await {

@@ -144,6 +144,20 @@ fn an_interrupted_replacement_is_listed_inspected_and_restored(cx: &mut TestAppC
         "the record names the target: {listed:?}"
     );
 
+    // #2285: how much of the budget the retained files use, and each one's
+    // size.
+    assert!(shown(cx, &fx, "recovery-storage-meter"));
+    assert!(
+        listed
+            .iter()
+            .any(|t| t.contains(" \u{b7} 1 of ") && t.ends_with(" records")),
+        "{listed:?}"
+    );
+    assert!(
+        listed.iter().any(|t| t.starts_with("Retained: ")),
+        "{listed:?}"
+    );
+
     click(cx, &fx, ("recovery-inspect", 0usize));
     let inspected = texts(cx, &fx);
     assert!(

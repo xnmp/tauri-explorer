@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 use crate::domain::tab_strip::{filter_open_tabs, SearchableTab};
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabSearchEvent {
@@ -200,6 +201,7 @@ impl Render for TabSearch {
                         let current = index == self.current;
                         div()
                             .id(("tab-search-result", index))
+                            .gtk_tooltip(tab.path.clone())
                             .test_support()
                             .flex()
                             .flex_none()

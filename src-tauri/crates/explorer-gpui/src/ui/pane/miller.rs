@@ -578,7 +578,6 @@ impl PaneView {
             )
             .on_drag(
                 EntryDrag::new(
-                    vec![native(&entry.path)],
                     true,
                     self.client,
                     super::DragSource {
@@ -588,12 +587,13 @@ impl PaneView {
                 ),
                 {
                     let (ghost, picture) = (ghost.clone(), picture.clone());
+                    let dragged = native(&entry.path);
                     move |d: &EntryDrag, pointer, _, cx| {
-                        crate::ui::mutations::drag_started(d, cx);
+                        d.begin(vec![dragged.clone()], cx);
                         let picture = Some(picture.clone());
                         cx.new(|_| {
                             super::drag_ghost::DragGhost::new(
-                                d.paths.len(),
+                                d.paths().len(),
                                 &ghost,
                                 picture,
                                 pointer,
@@ -605,7 +605,7 @@ impl PaneView {
             .external_drag_payload::<EntryDrag>(move |d, w, cx| {
                 let viewer = d.source.pane;
                 let payload =
-                    super::drag_ghost::os_payload(&d.paths, &ghost, Some(&picture), viewer, w, cx);
+                    super::drag_ghost::os_payload(d.paths(), &ghost, Some(&picture), viewer, w, cx);
                 Some(payload)
             });
         // Pressed, it goes into its folder. The pane's Enter (Open) and

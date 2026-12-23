@@ -1,6 +1,5 @@
 //! Set desktop wallpaper across macOS, Linux desktop environments, and Windows.
 //! Issue: tauri-explorer-mj32
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 // macOS: every display + every Space (#1441, #1731). Built on other hosts
 // only for tests, so its pure planning and store logic is checked everywhere.
@@ -146,10 +145,7 @@ fn macos_outcome(
 /// not running, or the Tauri process lacks the Hyprland socket env).
 #[cfg(not(windows))]
 fn set_hyprpaper(path: &str) -> Result<(), AppError> {
-    let abs_path = std::fs::canonicalize(path)
-        .map_err(|e| AppError::Other(format!("Failed to resolve path: {}", e)))?
-        .to_string_lossy()
-        .to_string();
+    let abs_path = resolved_text(std::path::Path::new(path))?;
 
     match get_hyprland_monitors()
         .and_then(|monitors| set_hyprpaper_via_ipc(&mut hyprctl_hyprpaper, &abs_path, &monitors))
@@ -481,15 +477,21 @@ pub struct WallpaperOutcome {
     pub notice: Option<String>,
 }
 
+/// The resolved path as the text every wallpaper backend takes.
+#[cfg(not(windows))]
+fn resolved_text(path: &std::path::Path) -> Result<String, AppError> {
+    let resolved = std::fs::canonicalize(path)
+        .map_err(|e| AppError::Other(format!("Failed to resolve path: {}", e)))?;
+    crate::wire_path::text_path(&resolved).map(str::to_owned)
+}
+
 /// Set the given image as desktop wallpaper.
 /// Auto-detects the desktop environment and uses the appropriate tool.
 /// The app's `set_as_wallpaper` command is a thin wrapper over this.
 pub async fn set_as_wallpaper(path: String) -> Result<WallpaperOutcome, AppError> {
-    // Phase 1 of #1592: wallpaper backends take UTF-8 command arguments.
+    // Wallpaper backends take text arguments (ADR 0031).
     let path = crate::wire_path::native_text(&path)?.into_owned();
-    tokio::task::spawn_blocking(move || set_as_wallpaper_sync(path))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    tokio::task::spawn_blocking(move || set_as_wallpaper_sync(path)).await?
 }
 
 fn set_as_wallpaper_sync(path: String) -> Result<WallpaperOutcome, AppError> {
@@ -506,10 +508,7 @@ fn set_as_wallpaper_sync(path: String) -> Result<WallpaperOutcome, AppError> {
     }
 
     #[cfg(not(windows))]
-    let abs_path = std::fs::canonicalize(&file_path)
-        .map_err(|e| AppError::Other(format!("Failed to resolve path: {}", e)))?
-        .to_string_lossy()
-        .to_string();
+    let abs_path = resolved_text(&file_path)?;
 
     let backend = detect_wallpaper_backend();
     log::info!("Setting wallpaper via {:?} backend", backend_name(&backend));

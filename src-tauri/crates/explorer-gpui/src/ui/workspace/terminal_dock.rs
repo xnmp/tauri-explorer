@@ -8,6 +8,7 @@ use gpui_kit::*;
 use super::WorkspaceView;
 use crate::domain::toast::ToastKind;
 use crate::ui::app_state::AppState;
+use crate::ui::layout::FrameText;
 use crate::ui::terminal::{TerminalEvent, TerminalPanel};
 
 #[derive(Default)]
@@ -133,6 +134,7 @@ impl WorkspaceView {
         &self,
         tk: &crate::ui::theme::Tokens,
         lt: &crate::domain::layout::LayoutTokens,
+        cx: &App,
     ) -> Option<AnyElement> {
         if !self.terminal.visible {
             return None;
@@ -145,12 +147,15 @@ impl WorkspaceView {
             .flex_none()
             .flex()
             .flex_col()
-            .mt(tk.px(top))
-            .mr(tk.px(right))
-            .mb(tk.px(bottom))
-            .ml(tk.px(left))
             .overflow_hidden();
-        Some(
+        let place = |d: Div| {
+            d.flex_none()
+                .mt(tk.px(top))
+                .mr(tk.px(right))
+                .mb(tk.px(bottom))
+                .ml(tk.px(left))
+        };
+        let island =
             // The panel counter-zooms itself (#419), so its outline and
             // shadows stay their CSS size (`Panel::counter_zoomed`).
             crate::ui::layout::panel(
@@ -159,9 +164,18 @@ impl WorkspaceView {
                 lt.app.color,
                 tk,
             )
-            .child(panel.clone())
-            .into_any_element(),
-        )
+            .child(panel.clone());
+        let island = match &lt.frame {
+            Some(frame) => {
+                let text = FrameText {
+                    title: "Terminal".into(),
+                    ..Default::default()
+                };
+                place(crate::ui::layout::framed(island, frame, text, tk, cx))
+            }
+            None => place(div()).child(island),
+        };
+        Some(island.into_any_element())
     }
 
     /// Ends the sidebar's drag and every pane's inline-panel drag where

@@ -5,7 +5,7 @@
 //! rounded top corners, the tab's lift and key shadows, and the one outline.
 //!
 //! GPUI has no masks, clip paths or path blur, so every layout where the
-//! active tab owns the window (Default, Floating Islands, Hairline Ledger)
+//! active tab owns the window (Default, Floating Islands)
 //! draws its seam from this raster. Every length is a CSS pixel in the
 //! title bar's space (x right, y down), and `base` is the strip base, where
 //! the tabs end and the surface begins.

@@ -367,6 +367,7 @@ impl PaneView {
         let texts = self.entry_texts(pos, now, cx)?;
         let selected = self.state.selection.is_selected(&texts.path);
         let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
+        let tk = &self.entry_tokens(tk, selected, editing);
         let mut deco = self.peek_deco(
             &texts.path,
             depth,
@@ -430,8 +431,8 @@ impl PaneView {
         let list = uniform_list(
             "list-rows",
             grid.rows,
-            cx.processor(move |this, range: std::ops::Range<usize>, _w, cx| {
-                let tk = Tokens::get(cx);
+            cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                let tk = Tokens::in_window(window, cx);
                 let now = AppState::now_ms();
                 range
                     .map(|r| {

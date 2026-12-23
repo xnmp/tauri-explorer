@@ -1291,6 +1291,7 @@ impl Render for TerminalPanel {
                 .child("Shell exited".test_text("Shell exited"))
                 .child(restart)
         });
+        let own_background = palette.background != tk.t.card.over(tk.t.background);
         let drop_fill = hsla(tk.t.accent.mix_transparent(8.0).over(palette.background));
         let accent = tk.c(|t| t.accent);
         div()
@@ -1302,7 +1303,11 @@ impl Render for TerminalPanel {
             .flex_none()
             .w_full()
             .h((tk.px(height) - outline * 2.0).max(px(0.0)))
-            .bg(hsla(palette.background))
+            // Framed, the terminal sits on the window's one surface, unless
+            // the theme gives its terminal a colour of its own.
+            .when(lt.frame.is_none() || own_background, |d| {
+                d.bg(hsla(palette.background))
+            })
             .rounded(inner)
             .when_some(rule, |d, rule| d.border_t_1().border_color(hsla(rule)))
             // The separator's Tab stop, ahead of the header's as the

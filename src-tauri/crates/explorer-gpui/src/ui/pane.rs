@@ -4425,6 +4425,36 @@ impl PaneView {
             .and_then(|_| self.state.cursor())
     }
 
+    /// The tokens an entry's content draws with: on a selected row that the
+    /// layout fills with the accent (Terminal), the row's own ink. The rename
+    /// box is a field of its own, so an entry being renamed keeps the theme's.
+    fn entry_tokens(&self, tk: &Tokens, selected: bool, editing: bool) -> Tokens {
+        let details = self.state.drawn_view() == ViewMode::Details;
+        let ink = self.layout.as_ref().and_then(|lt| {
+            if details {
+                lt.row_style.details_selected.fg
+            } else {
+                lt.row_style.other_selected.fg
+            }
+        });
+        match ink.filter(|_| selected && !editing) {
+            Some(ink) => tk.on_accent(ink),
+            None => *tk,
+        }
+    }
+
+    /// The pane's frame text, where the layout frames it: the folder's name,
+    /// and the cursor's place in the listing.
+    pub(super) fn caption(&self) -> (SharedString, Option<SharedString>) {
+        let name = crate::domain::paths::tab_title(self.state.path());
+        // The commit graph takes the listing's place in the frame.
+        let place = self
+            .cursor_pos()
+            .filter(|_| self.graph().is_none())
+            .map(|at| format!("{} of {}", at + 1, self.state.len()).into());
+        (wire::display(&name).into(), place)
+    }
+
     fn row_shell(
         &self,
         pos: usize,
@@ -4611,8 +4641,8 @@ impl PaneView {
 
     /// The keyboard focus ring (`.entry-item:focus-visible`, #2261): a 1px
     /// `--entry-focus-edge` outline at `-1px`, covering the entry's uniform
-    /// 1px border and following its corners. Hairline Ledger Details selected
-    /// rows inset it inside the inverted band (`outline-offset: -3px`); open
+    /// 1px border and following its corners. Terminal's selected rows
+    /// inset it inside the accent bar (`outline-offset: -3px`); open
     /// tile tabs leave their panel side open.
     fn focus_ring(&self, path: &str, selected: bool, tk: &Tokens) -> AnyElement {
         let sel_style = self.layout.as_ref().map(|lt| {
@@ -4799,6 +4829,7 @@ impl PaneView {
                 };
                 let selected = self.state.selection.is_selected(&texts.path);
                 let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
+                let tk = self.entry_tokens(&tk, selected, editing);
                 let mut deco = self.peek_deco(
                     &texts.path,
                     depth,
@@ -4836,7 +4867,7 @@ impl PaneView {
                 let row = self
                     .row_shell(pos, &texts, selected, &tk, cx)
                     // `.file-item`: the whole list width, the list's pitched
-                    // `row_h` (32px, 28px Ledger, 22px Compact, 58px with row
+                    // `row_h` (32px, 26px Terminal, 22px Compact, 58px with row
                     // thumbnails).
                     .w_full()
                     .h_full()
@@ -5126,7 +5157,7 @@ impl PaneView {
         let sort = self.state.sort();
         let meta = self.state.meta_sort();
         // `.column-headers`: 6px/(16px + --layout-row-inset) padding on the
-        // layout's header fill over a hairline; overridden for Compact / Ledger.
+        // layout's header fill over a hairline; overridden for Compact / Terminal.
         let header = self.marquee.header.clone();
         let header_h = self.details_header_h.clone();
         let ch = self.layout.as_ref().map(|lt| &lt.column_header);
@@ -5136,6 +5167,7 @@ impl PaneView {
         let btn_pad_y = ch.map_or(4.0, |c| c.button_pad_y);
         let btn_radius = ch.map_or(3.0, |c| c.button_radius);
         let btn_bold = ch.is_none_or(|c| c.bold);
+        let caps = ch.is_none_or(|c| c.caps);
         let hdr_mono = self
             .layout
             .as_ref()
@@ -5187,7 +5219,12 @@ impl PaneView {
                 };
                 let primary = tk.c(|t| t.text_primary);
                 let hover = tk.c(|t| t.hover.over(t.background));
-                let label = self.column_label(col).to_uppercase();
+                let label = self.column_label(col);
+                let label = if caps {
+                    label.to_uppercase()
+                } else {
+                    label.to_string()
+                };
                 let sorts = col.sort_field().is_some() || col.meta_sort().is_some();
                 let button = div()
                     .id(SharedString::from(format!(
@@ -5208,7 +5245,7 @@ impl PaneView {
                     .text_size(tk.text_px(11.))
                     // `.column-header { letter-spacing:
                     // var(--letter-spacing-wide) }` on the `<button>` (the
-                    // Ledger layout's rule is the same 0.04em).
+                    // layouts keep it).
                     .letter_spacing(tk.tracking(crate::ui::theme::WIDE_TRACKING_EM, 11.))
                     .when_some(hdr_mono.clone(), |d, f| d.font_family(f))
                     // A `<button>` keeps the UA's `line-height: normal`, a
@@ -6204,7 +6241,7 @@ struct NameDeco {
     trailing: Option<AnyElement>,
     /// Whether this entry is selected (#2261).
     selected: bool,
-    /// Foreground ink override for inverted selected rows (Hairline Ledger).
+    /// Foreground ink override for filled selected rows (Terminal).
     sel_ink: Option<crate::domain::theme::Rgba>,
     /// Details (`.name-cell`): the chip's 8px margin and the clipboard
     /// badge.
@@ -6836,7 +6873,7 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let tk = Tokens::get(cx);
+        let tk = Tokens::in_window(window, cx);
         let miller_shown = match self.layout.as_ref() {
             Some(_) if !self.miller_hoisted => !self.miller_specs(cx).is_empty(),
             _ => false,

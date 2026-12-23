@@ -81,7 +81,7 @@
   }
 }
 
-/* Tabs: plain words on the body, the active one in the accent. */
+/* Tabs: small frames in line with the panels', the active one in the accent. */
 :root [data-region="titlebar"] {
   background: transparent;
   box-shadow: none;
@@ -95,18 +95,28 @@
 }
 
 :root [data-region="tab-strip"] {
-  padding-left: 0;
+  padding-left: 10px;
+}
+
+:root [data-region="tab-list"] {
+  gap: 6px;
 }
 
 :root [data-region="tab"] {
-  border: none;
+  height: 26px;
+  margin-bottom: 6px;
+  border: var(--layout-frame);
   border-radius: 0;
   background: transparent;
   color: var(--text-secondary);
 }
 
+:root[data-density="compact"] [data-region="tab"] {
+  margin-bottom: 2px;
+}
+
 :root [data-region="tab"][aria-selected="true"] {
-  border-top: none;
+  border: 1px solid var(--accent);
   background: transparent;
   box-shadow: none;
   color: var(--accent);

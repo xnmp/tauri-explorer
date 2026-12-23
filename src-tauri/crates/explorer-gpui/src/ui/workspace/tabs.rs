@@ -1194,6 +1194,7 @@ impl WorkspaceView {
         let fillets_on = lt.tab.fillets;
         let active_accent_bar = lt.tab.active_accent_bar;
         let active_border = lt.tab.active_border;
+        let rest_border = lt.tab.border;
         let active_top_width = lt.tab.active_top_width;
         let active_shadows = lt.tab.active_shadows.clone();
         let right_rule = lt.tab.right_rule;
@@ -1397,6 +1398,10 @@ impl WorkspaceView {
                             let inset =
                                 |beside: bool| tk.px(if beside && fillets_on { 10. } else { 2. });
                             d.when(active_accent_bar, |d| d.border_color(transparent_black()))
+                                .when_some(rest_border, |d, b| {
+                                    d.border(crate::ui::layout::len(tk, b.width))
+                                        .border_color(crate::ui::theme::hsla(b.color))
+                                })
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(inactive_text)
                                 .hover(move |s| {

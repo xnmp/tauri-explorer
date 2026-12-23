@@ -530,13 +530,13 @@ pub struct TabSeam {
     /// the strip and list: 30 / HL 34 / SC 22 / Compact 26 / SC+Compact 18).
     pub tab_height: f32,
     /// A tab's `margin-bottom` above the strip's base (Soft Cards: the 3px
-    /// track padding; 0 elsewhere).
+    /// track padding; Terminal: 6px; 0 elsewhere).
     pub tab_margin_bottom: f32,
     /// The window controls' height (`.control-btn`, 30; compact: the
     /// layout's `--layout-compact-tab-height`, 26 / SC 24).
     pub control_height: f32,
     /// Explicit leading padding on `[data-region="tab-strip"]` when a layout sets it
-    /// (Soft Cards: 9px; Terminal: 0px; None: default lead / surface-radius clearance).
+    /// (Soft Cards: 9px; Terminal: 10px; None: default lead / surface-radius clearance).
     pub strip_padding_left: Option<f32>,
     /// The gaps the strip draws (`window-tab-bar.css`: 1px each): `.tab-area`'s, before New tab and the search button,
     /// and `.tab-list`'s, between tabs.
@@ -577,6 +577,8 @@ pub struct TabSeam {
     pub active_fill: Option<Rgba>,
     /// The active tab's border when it draws as a standalone card (Soft Cards).
     pub active_border: Option<Stroke>,
+    /// The border of a tab at rest, where the layout draws one (Terminal).
+    pub border: Option<Stroke>,
     /// The active card tab's top border width, where `window-tab-bar.css`'s
     /// `.tab-area .tab.active { border-top: 2px … }` (0,3,0) outranks a
     /// layout's `[data-region="tab"] { border }` (0,2,0) and only an
@@ -2172,6 +2174,7 @@ impl LayoutTokens {
                     _ => None,
                 },
                 active_border,
+                border: r.border(TAB).filter(|b| visible(&b.color)),
                 active_shadows: r.shadows(active_sel),
                 // The 2px accent top bar draws unless the layout replaces
                 // `[data-region="tab"]`'s border (Soft Cards) or clears
@@ -3300,7 +3303,10 @@ mod tests {
                     ink: theme.text_primary
                 })
             );
-            // Tabs are words; the active one takes the accent.
+            // Tabs are framed as the panels are, the active one in the accent.
+            let edge = |b: Option<Stroke>| b.map(|b| (b.width, b.color));
+            assert_eq!(edge(t.tab.border), t.frame.map(|f| (1.0, f.line)));
+            assert_eq!(edge(t.tab.active_border), Some((1.0, theme.accent)));
             assert_eq!(
                 (t.tab.active_text, t.tab.active_fill),
                 (Some(theme.accent), None)
@@ -3322,6 +3328,7 @@ mod tests {
         for other in [DEFAULT_ID, FLOATING_ISLANDS_ID, "soft-cards"] {
             let t = tokens(other, "dark", CTX);
             assert_eq!((t.frame, t.icons), (None, None), "{other}");
+            assert_eq!(t.tab.border, None, "{other}");
             assert!(!t.text_mono && !t.status_bar.hints, "{other}");
             assert_eq!(t.sidebar_style.current, None, "{other}");
             assert!(
@@ -3388,9 +3395,11 @@ mod tests {
         assert_eq!(t.tab.control_height, 30.0);
         for other in [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID] {
             let o = tokens(other, "dark", CTX).tab;
+            // Terminal's boxed tabs stand clear of the frames below them.
+            let margin = if other == TERMINAL_ID { 6.0 } else { 0.0 };
             assert_eq!(
                 (o.track, o.hover_fill, o.tab_margin_bottom, o.control_height),
-                (None, None, 0.0, 30.0),
+                (None, None, margin, 30.0),
                 "{other}"
             );
         }

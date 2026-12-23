@@ -10,8 +10,8 @@ platforms, Windows installer, Linux package repositories) run on a dev push only
 when it changes their inputs (push `paths`), plus a nightly `schedule` on dev
 and manual dispatch (#1801). The WebView shell is no longer released (#2281), so
 its suites (`manual`: macOS Smoke, macOS Native UI, Windows soak, native
-recovery, perf, image-crop codecs) run by hand only, and `e2e-tauri.yml` on PRs
-only (#2306). Their build caches also evicted the native app's from the
+recovery, perf, image-crop codecs) run by hand only, and `e2e-tauri.yml` only on
+PRs that change that shell; other PRs report its required context at once (#2306). Their build caches also evicted the native app's from the
 repository's 10 GB, which made every dev push compile it from scratch.
 A filter lists what the suite builds, drives or reads: its own workflow and
 the scripts and actions it runs; the full app build (`src/**`, `src-tauri/**`,

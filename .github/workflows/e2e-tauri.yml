@@ -36,10 +36,10 @@ concurrency:
 # WKWebView support (tauri-apps/tauri#7068). Re-add when a stable driver
 # exists or if macOS regressions justify the CrabNebula subscription.
 jobs:
-  # Docs-only PRs skip the heavy suites. Required status contexts must still
-  # report, and a skipped matrix job never expands its contexts, so required
-  # jobs keep running and gate their steps on this output instead. Anything not
-  # matching the docs patterns, and every non-PR event, counts as code.
+  # Only a PR that changes the WebView shell runs the suite: that shell is not
+  # released (#2281, #2306). Required status contexts must still report, and a
+  # skipped matrix job never expands its contexts, so the required job keeps
+  # running and gates its steps on this output instead.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -53,19 +53,16 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: dorny/paths-filter@v4
         with:
-          # A file is code unless it matches a docs exclusion.
-          predicate-quantifier: every
           filters: |
             code:
-              - '**'
-              - '!docs/**'
-              # Root-level Markdown only: Markdown under e2e/, src/, tests/ and
-              # elsewhere can be a fixture or a text contract, so it stays code.
-              - '!*.md'
-              - '!output/**'
-              # Written by specs as issue/acceptance proof, never read (#1367).
-              - '!screenshots/**'
-              - '!evidence/**'
+              - 'src/**'
+              - 'static/**'
+              - 'e2e-tauri/**'
+              - 'src-tauri/src/**'
+              - 'src-tauri/build.rs'
+              - 'src-tauri/capabilities/**'
+              - 'src-tauri/tauri*.conf.json'
+              - '.github/workflows/e2e-tauri.yml'
 
   smoke:
     needs: changes

@@ -211,7 +211,24 @@ describe("release and nightly coverage (#1367)", () => {
   });
 });
 
-describe.each(["ci.yml", "e2e-tauri.yml"])("%s docs-only filter", (file) => {
+describe("e2e-tauri.yml's WebView shell filter (#2306)", () => {
+  const { changes, smoke } = load("e2e-tauri.yml").jobs;
+  const patterns = parse(changes.steps.find((s: { id?: string }) => s.id === "filter").with.filters).code as string[];
+  const runs = (path: string) => patterns.some((pattern) => picomatch(pattern, { dot: true })(path));
+
+  it.each(["src/routes/+page.svelte", "src-tauri/src/lib.rs", "src-tauri/tauri.conf.json", "e2e-tauri/wdio.conf.ts", "static/favicon.png"])(
+    "runs the suite for a PR changing %s", (path) => { expect(runs(path)).toBe(true); });
+
+  it.each(["src-tauri/crates/explorer-gpui/src/main.rs", "scripts/release-ci-gate.mjs", "tests/a.test.ts", "docs/a.md", "package.json"])(
+    "skips it for a PR changing only %s", (path) => { expect(runs(path)).toBe(false); });
+
+  it("still reports the required context, with every step skipped", () => {
+    expect(smoke).not.toHaveProperty("if");
+    for (const step of smoke.steps) expect(step.if, step.name ?? step.uses).toContain("needs.changes.outputs.code == 'true'");
+  });
+});
+
+describe.each(["ci.yml"])("%s docs-only filter", (file) => {
   const filter = () => {
     const step = load(file).jobs.changes.steps.find((s: { id?: string }) => s.id === "filter");
     return parse(step.with.filters).code as string[];

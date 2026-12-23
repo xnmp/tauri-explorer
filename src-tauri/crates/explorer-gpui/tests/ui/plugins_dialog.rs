@@ -1859,6 +1859,11 @@ fn right_clicking_a_chip_offers_its_menu(cx: &mut TestAppContext) {
     click(cx, &fx, "ps-select-size");
     assert!(surface_shows(cx, &fx, "2K"));
     assert!(!surface_shows(cx, &fx, "Hide size"));
+    let list = bounds(cx, "ps-select-list-size");
+    assert!(
+        list.y0 >= chip.y1,
+        "it opens under its chip: {list:?}, {chip:?}"
+    );
     fx.keys(cx, "escape");
     right_click(cx, "ps-select-size");
     click(cx, &fx, "ps-opt-size-hide");

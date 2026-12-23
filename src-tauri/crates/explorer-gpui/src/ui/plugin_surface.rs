@@ -1787,9 +1787,15 @@ impl PluginSurfaceView {
                         .child(label.to_string().test_text(label.to_string())),
                 )
             })
-            // The list hangs off the trigger alone, so the gap above does
-            // not move with it.
-            .child(div().flex().flex_col().child(button).children(list))
+            // The list floats from where its empty wrapper sits: right under
+            // the trigger.
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(button)
+                    .children(list.map(|list| div().child(list))),
+            )
             .into_any_element()
     }
 

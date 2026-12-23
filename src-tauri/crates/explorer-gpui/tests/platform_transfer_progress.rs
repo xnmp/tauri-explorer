@@ -22,7 +22,9 @@ fn a_folder_copy_advances_the_job_before_it_completes() {
     let destination = root.join("destination");
     fs::create_dir_all(source.join("nested")).unwrap();
     fs::create_dir(&destination).unwrap();
-    fs::write(source.join("a.bin"), vec![1; 3 * 1_024 * 1_024]).unwrap();
+    // Long enough that the size, counted while it copies, lands well before
+    // the end: a 5 MB copy could finish first.
+    fs::write(source.join("a.bin"), vec![1; 128 << 20]).unwrap();
     fs::write(source.join("nested/b.bin"), vec![2; 2 * 1_024 * 1_024]).unwrap();
 
     let runtime = mutations::runtime(root.join(".recovery"), false, Arc::new(|_| {}));
@@ -46,8 +48,10 @@ fn a_folder_copy_advances_the_job_before_it_completes() {
     );
     block_on(work).result.expect("the copy ran");
     assert_eq!(
-        fs::read(destination.join("folder/a.bin")).unwrap().len(),
-        3 << 20
+        fs::metadata(destination.join("folder/a.bin"))
+            .unwrap()
+            .len(),
+        128 << 20
     );
 
     // Replay the session's events into a job as the shell's handler does,

@@ -8,4 +8,4 @@
  * `tests/plugins/svelte-abi-contract.test.ts` fails when they drift (#1597).
  * Its own module so `installed.ts` can read it without loading the runtime SDK.
  */
-export const SVELTE_ABI = "5.61.1";
+export const SVELTE_ABI = "5.56.3";

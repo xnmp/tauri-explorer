@@ -9,7 +9,7 @@ import { fileViewRegistry } from "$lib/plugins/file-view-registry.svelte";
 const registry = { registerInstalled: vi.fn(), removeInstalled: vi.fn() };
 const entry: InstalledPackage = {
   digest: "fixture", enabled: false,
-  manifest: { id: "fixture", name: "Fixture", description: "", version: "1", sdkVersion: 1, svelteVersion: "5.61.1", frontend: "index.js", styles: "style.css", contributions: [] },
+  manifest: { id: "fixture", name: "Fixture", description: "", version: "1", sdkVersion: 1, svelteVersion: "5.56.3", frontend: "index.js", styles: "style.css", contributions: [] },
 };
 describe("package installation", () => {
   it("publishes manifest owners before loading and releases failed/disabled owners during overlapping discovery", async () => {

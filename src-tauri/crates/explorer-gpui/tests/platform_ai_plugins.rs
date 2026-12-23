@@ -152,7 +152,7 @@ fn the_shell_ports_drive_the_real_shared_services_in_a_private_profile() {
             "manifest": {
                 "formatVersion": 1, "id": "xnmp.trace-explorer", "name": "Trace Explorer",
                 "description": "Traces", "version": "1.4.2", "sdkVersion": 2,
-                "svelteVersion": "5.61.1", "target": target, "frontend": "index.js",
+                "svelteVersion": "5.56.3", "target": target, "frontend": "index.js",
                 "styles": "index.css", "backend": "worker", "contributions": ["trace"],
                 "files": {}
             }

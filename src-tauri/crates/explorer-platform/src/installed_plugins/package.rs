@@ -14,7 +14,7 @@ use std::{
 /// operations; SDK 4 adds host-rendered declarative UI (`uiProtocol` +
 /// `contributes`) with optional Svelte frontends for dual-mode packages.
 pub(super) const SDK_VERSIONS: std::ops::RangeInclusive<u32> = 1..=4;
-pub(super) const SVELTE_VERSION: &str = "5.61.1";
+pub(super) const SVELTE_VERSION: &str = "5.56.3";
 pub(super) const MAX_ARCHIVE: u64 = 256 * 1024 * 1024;
 const MAX_PAYLOAD: u64 = 512 * 1024 * 1024;
 

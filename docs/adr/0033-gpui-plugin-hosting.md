@@ -19,7 +19,7 @@ The WebView shell has two kinds of plugin:
   `PluginContext` at startup.
 - **Installed packages** (`explorer-platform::installed_plugins`) carry a
   manifest, a native backend executable and a frontend: an ES module plus
-  CSS compiled against Svelte 5.61.1 and the host's runtime SDK
+  CSS compiled against Svelte 5.56.3 and the host's runtime SDK
   (`src/lib/plugins/runtime-sdk.ts`, `svelte-abi.ts`). The SDK hands the
   frontend host Svelte components (`ui/file-tile`, `ui/file-tiles`), a
   pane-scoped handle, dialogs that capture a pane, Preview targets and file

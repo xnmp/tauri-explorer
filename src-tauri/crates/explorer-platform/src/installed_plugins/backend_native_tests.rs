@@ -66,7 +66,7 @@ pub(in crate::installed_plugins) fn payload(root: &Path, source: &str) -> packag
     let target = format!("{}-unknown-linux-gnu", std::env::consts::ARCH);
     serde_json::from_value(json!({"enabled":true,"digest":digest,"manifest":{
         "formatVersion":1,"id":"fixture.payload","name":"native fixture","description":"private production-broker fixture",
-        "version":"1.0.0","sdkVersion":2,"svelteVersion": package::SVELTE_VERSION,"target":target,"frontend":"index.js",
+        "version":"1.0.0","sdkVersion":2,"svelteVersion":"5.56.3","target":target,"frontend":"index.js",
         "styles":"index.css","backend":"worker","contributions":["fixture.payload"],"stateFiles":["history.sqlite"],"files":declarations
     }})).unwrap()
 }

@@ -9,6 +9,7 @@ describe("domain/platform", () => {
       configurable: true,
       writable: true,
     });
+    vi.unstubAllEnvs();
     vi.resetModules();
   });
 
@@ -44,6 +45,21 @@ describe("domain/platform", () => {
       delete globalThis.navigator;
       const { isMac } = await import("$lib/domain/platform");
       expect(isMac).toBe(false);
+    });
+  });
+
+  describe("isWindows", () => {
+    it("follows the visitor's platform in the app", async () => {
+      stubNavigator("Win32");
+      const { isWindows } = await import("$lib/domain/platform");
+      expect(isWindows).toBe(true);
+    });
+
+    it("is false in the site demo, whose fixture files are POSIX (#2344)", async () => {
+      vi.stubEnv("VITE_SITE_DEMO", "1");
+      stubNavigator("Win32");
+      const { isWindows } = await import("$lib/domain/platform");
+      expect(isWindows).toBe(false);
     });
   });
 

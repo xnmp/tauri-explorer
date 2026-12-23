@@ -38,7 +38,8 @@ const THEME_SIZES: [u32; 3] = [32, 128, 256];
 /// Makes `data_dir` (`$XDG_DATA_HOME`) show `icon` for the app: Classic is
 /// written over the packaged Glint, and Glint takes that override away. Only
 /// files holding exactly our Classic are ours; an icon the user put there
-/// themselves is left alone.
+/// themselves is left alone. So `classic/icon.ico` must keep its bytes
+/// (`src-tauri/icons/README.md`; `tests/app-icon.test.ts` holds it to them).
 pub fn sync_theme(data_dir: &Path, icon: AppIcon) -> std::io::Result<()> {
     let theme = data_dir.join("icons/hicolor");
     let mut changed = false;

@@ -212,8 +212,12 @@ describe("application icon (#1553)", () => {
     expect(enclosedTransparentPixels(decodePngAlpha(readFileSync(CLASSIC_PNG)))).toBe(0);
   });
 
-  it("records the committed classic icon's SHA-256 in the README", () => {
-    const sha = createHash("sha256").update(readFileSync(CLASSIC_PNG)).digest("hex");
+  // The ICO's bytes also identify the Linux override as the app's own (#2316).
+  it.each([
+    ["artwork", CLASSIC_PNG],
+    ["ICO", CLASSIC_ICO],
+  ])("records the committed classic %s's SHA-256 in the README", (_name, url) => {
+    const sha = createHash("sha256").update(readFileSync(url)).digest("hex");
     expect(readFileSync(README, "utf8")).toContain(sha);
   });
 

@@ -19,6 +19,7 @@ mod system_notifications;
 mod system_settings;
 mod util;
 mod vsync;
+mod warm_gpu;
 mod window;
 mod wrapper;
 mod zoom_cursor;
@@ -38,6 +39,7 @@ pub(crate) use system_notifications::*;
 pub(crate) use system_settings::*;
 pub(crate) use util::*;
 pub(crate) use vsync::*;
+pub(crate) use warm_gpu::*;
 pub(crate) use window::*;
 pub(crate) use wrapper::*;
 

@@ -1,0 +1,60 @@
+name: Startup timing
+
+# On-demand launch times of the native app at two commits, on one machine and
+# in turn (#2313). Both commits need the `Startup:` log line. It asserts
+# nothing and must never become a required check.
+#
+#   gh workflow run startup-timing.yml -f before=<sha> -f after=<sha>
+#
+# Hosted Windows runners have no GPU: Direct3D is software there.
+on:
+  workflow_dispatch:
+    inputs:
+      before:
+        required: true
+      after:
+        required: true
+  # Development only: the branch that added it.
+  push:
+    branches: [fix/native-startup-gpu]
+    paths: [.github/workflows/startup-timing.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  time:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      BEFORE: ${{ inputs.before || '1357583ec26151f42ca7f3f208c14cdeb198fc68' }}
+      AFTER: ${{ inputs.after || github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/gpui-setup
+      - name: Build both
+        run: |
+          mkdir -p "$RUNNER_TEMP/builds"
+          cp scripts/startup-timing.py "$RUNNER_TEMP/"
+          suffix=; [[ $RUNNER_OS == Windows ]] && suffix=.exe
+          for name in before after; do
+            [[ $name == before ]] && ref=$BEFORE || ref=$AFTER
+            git checkout -q "$ref"
+            (cd src-tauri/crates/explorer-gpui && cargo build --release --locked --bin explorer-gpui)
+            cp "src-tauri/crates/explorer-gpui/target/release/explorer-gpui$suffix" "$RUNNER_TEMP/builds/$name$suffix"
+          done
+      - name: Time launches
+        run: |
+          suffix=; python=python3
+          if [[ $RUNNER_OS == Windows ]]; then suffix=.exe; python=python; fi
+          "$python" "$RUNNER_TEMP/startup-timing.py" --runs 25 \
+            "before=$RUNNER_TEMP/builds/before$suffix" "after=$RUNNER_TEMP/builds/after$suffix" | tee -a "$GITHUB_STEP_SUMMARY"

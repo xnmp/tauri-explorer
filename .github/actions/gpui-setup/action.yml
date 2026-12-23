@@ -12,6 +12,11 @@ runs:
           libwayland-dev libfontconfig-dev libvulkan-dev cmake nasm ffmpeg
           xclip wl-clipboard
 
+    - name: Install the Metal compiler
+      if: runner.os == 'macOS'
+      shell: bash
+      run: scripts/ensure-metal.sh
+
     # Saved from dev only: the repository's cache is 10 GB in all, and a
     # branch restores dev's (#2306).
     - uses: Swatinem/rust-cache@v2

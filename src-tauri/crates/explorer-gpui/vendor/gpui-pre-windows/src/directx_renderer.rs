@@ -80,7 +80,7 @@ struct DirectXResources {
     viewport: D3D11_VIEWPORT,
 }
 
-struct DirectXRenderPipelines {
+pub(crate) struct DirectXRenderPipelines {
     shadow_pipeline: PipelineState<Shadow>,
     quad_pipeline: PipelineState<Quad>,
     opaque_quad_pipeline: OpaqueQuadPipeline,
@@ -156,6 +156,7 @@ impl DirectXRenderer {
     pub(crate) fn new(
         hwnd: HWND,
         directx_devices: &DirectXDevices,
+        pipelines: Option<DirectXRenderPipelines>,
         disable_direct_composition: bool,
     ) -> Result<Self> {
         if disable_direct_composition {
@@ -170,8 +171,11 @@ impl DirectXRenderer {
             .context("Creating DirectX resources")?;
         let globals = DirectXGlobalElements::new(&devices.device)
             .context("Creating DirectX global elements")?;
-        let pipelines = DirectXRenderPipelines::new(&devices.device)
-            .context("Creating DirectX render pipelines")?;
+        let pipelines = match pipelines {
+            Some(pipelines) => pipelines,
+            None => DirectXRenderPipelines::new(&devices.device)
+                .context("Creating DirectX render pipelines")?,
+        };
 
         let direct_composition = if disable_direct_composition {
             None

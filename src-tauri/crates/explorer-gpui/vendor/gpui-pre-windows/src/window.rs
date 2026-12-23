@@ -121,6 +121,7 @@ impl WindowsWindowState {
     fn new(
         hwnd: HWND,
         directx_devices: &DirectXDevices,
+        pipelines: Option<DirectXRenderPipelines>,
         window_params: &CREATESTRUCTW,
         current_cursor: Option<HCURSOR>,
         cursor_visible: Arc<AtomicBool>,
@@ -149,8 +150,13 @@ impl WindowsWindowState {
         };
         let border_offset = WindowBorderOffset::default();
         let restore_from_minimized = None;
-        let renderer = DirectXRenderer::new(hwnd, directx_devices, disable_direct_composition)
-            .context("Creating DirectX renderer")?;
+        let renderer = DirectXRenderer::new(
+            hwnd,
+            directx_devices,
+            pipelines,
+            disable_direct_composition,
+        )
+        .context("Creating DirectX renderer")?;
         let callbacks = Callbacks::default();
         let input_handler = None;
         let pending_surrogate = None;
@@ -280,6 +286,7 @@ impl WindowsWindowInner {
         let state = WindowsWindowState::new(
             hwnd,
             &context.directx_devices,
+            context.pipelines.take(),
             cs,
             context.current_cursor,
             context.cursor_visible.clone(),
@@ -441,6 +448,7 @@ struct WindowCreateContext {
     appearance: WindowAppearance,
     disable_direct_composition: bool,
     directx_devices: DirectXDevices,
+    pipelines: Option<DirectXRenderPipelines>,
     invalidate_devices: Arc<AtomicBool>,
     draw_coordinator: Rc<DrawCoordinator>,
     parent_hwnd: Option<HWND>,
@@ -469,6 +477,7 @@ impl WindowsWindow {
             platform_window_handle,
             disable_direct_composition,
             directx_devices,
+            pipelines,
             invalidate_devices,
             draw_coordinator,
         } = creation_info;
@@ -554,6 +563,7 @@ impl WindowsWindow {
             appearance,
             disable_direct_composition,
             directx_devices,
+            pipelines,
             invalidate_devices,
             draw_coordinator,
             parent_hwnd,

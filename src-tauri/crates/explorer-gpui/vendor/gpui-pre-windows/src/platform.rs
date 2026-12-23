@@ -60,6 +60,8 @@ pub struct WindowsPlatform {
     initial_windowing: RefCell<Option<WindowingRequest>>,
     /// Set to stop the current `VSyncProvider` thread, which runs while windowed.
     vsync_stop: RefCell<Option<Arc<AtomicBool>>>,
+    /// The DirectX devices being created at start-up, until the first window takes them.
+    warm_gpu: RefCell<Option<WarmGpu>>,
     // The below members will never change throughout the entire lifecycle of the app.
     /// Created with `headless()`: never windowed, and without a real text system.
     headless: bool,
@@ -185,6 +187,7 @@ impl Drop for PowerRequest {
 
 impl WindowsPlatform {
     pub fn new(headless: bool) -> Result<Self> {
+        let warm_gpu = if headless { None } else { WarmGpu::start() };
         unsafe {
             OleInitialize(None).context("unable to initialize Windows OLE")?;
         }
@@ -276,6 +279,7 @@ impl WindowsPlatform {
             raw_window_handles,
             initial_windowing: RefCell::new(None),
             vsync_stop: RefCell::new(None),
+            warm_gpu: RefCell::new(warm_gpu),
             headless,
             icon,
             background_executor,
@@ -306,8 +310,12 @@ impl WindowsPlatform {
             });
     }
 
-    fn generate_creation_info(&self) -> WindowCreationInfo {
+    fn generate_creation_info(
+        &self,
+        pipelines: Option<DirectXRenderPipelines>,
+    ) -> WindowCreationInfo {
         WindowCreationInfo {
+            pipelines,
             icon: self.icon,
             executor: self.foreground_executor.clone(),
             current_cursor: self.inner.state.current_cursor.get(),
@@ -385,10 +393,12 @@ impl WindowsPlatform {
     }
 
     fn is_windowed(&self) -> bool {
-        self.inner.state.directx_devices.borrow().is_some()
+        self.warm_gpu.borrow().is_some() || self.inner.state.directx_devices.borrow().is_some()
     }
 
     /// Connects in the initial windowing mode, before the app finishes launching.
+    ///
+    /// The devices started in [`Self::new`] are left to the first window (`finish_warm_gpu`).
     ///
     /// # Panics
     ///
@@ -401,26 +411,49 @@ impl WindowsPlatform {
             .take()
             .unwrap_or_else(|| WindowingRequest::Windowed(GraphicalEnvironment::detect()));
         let WindowingRequest::Windowed(environment) = request else {
+            self.warm_gpu.borrow_mut().take();
             return;
         };
         if let Err(error) = check_can_show_windows(&environment) {
             log::info!("starting headless: {error:#}");
+            self.warm_gpu.borrow_mut().take();
             return;
         }
-        self.attach_gpu()
+        if self.warm_gpu.borrow().is_none() {
+            self.attach_gpu()
+                .unwrap_or_else(|error| panic!("failed to initialize DirectX: {error:#}"));
+        }
+    }
+
+    /// Waits for the devices started in [`Self::new`], if no window has yet, and returns the
+    /// pipelines made with them.
+    ///
+    /// # Panics
+    ///
+    /// Panics if DirectX can't be initialized, as `connect_initially` does.
+    fn finish_warm_gpu(&self) -> Option<DirectXRenderPipelines> {
+        let warm = self.warm_gpu.borrow_mut().take()?;
+        let (devices, pipelines) = warm
+            .finish()
             .unwrap_or_else(|error| panic!("failed to initialize DirectX: {error:#}"));
+        self.use_devices(devices);
+        Some(pipelines)
     }
 
     /// Creates the DirectX devices that windows draw with, and starts vsync.
     fn attach_gpu(&self) -> Result<()> {
-        let devices = DirectXDevices::new().context("Creating DirectX devices")?;
+        self.use_devices(DirectXDevices::new().context("Creating DirectX devices")?);
+        Ok(())
+    }
+
+    fn use_devices(&self, devices: DirectXDevices) {
         *self.inner.state.directx_devices.borrow_mut() = Some(devices);
         self.begin_vsync_thread();
-        Ok(())
     }
 
     /// Stops vsync and releases the DirectX devices. No window may be open.
     fn detach_gpu(&self) {
+        self.warm_gpu.borrow_mut().take();
         if let Some(stop) = self.vsync_stop.borrow_mut().take() {
             // Not joined: the thread can be sending this thread a message. It exits after its
             // next vsync, and drops its reference to the devices then.
@@ -761,7 +794,8 @@ impl Platform for WindowsPlatform {
         if !self.is_windowed() {
             return Err(anyhow!("cannot open windows while headless"));
         }
-        let window = WindowsWindow::new(handle, options, self.generate_creation_info())?;
+        let pipelines = self.finish_warm_gpu();
+        let window = WindowsWindow::new(handle, options, self.generate_creation_info(pipelines))?;
         let handle = window.get_raw_handle();
         self.raw_window_handles.write().push(TrackedWindow {
             handle: handle.into(),
@@ -1499,6 +1533,8 @@ pub(crate) struct WindowCreationInfo {
     pub(crate) platform_window_handle: HWND,
     pub(crate) disable_direct_composition: bool,
     pub(crate) directx_devices: DirectXDevices,
+    /// The first window's, made ahead of it.
+    pub(crate) pipelines: Option<DirectXRenderPipelines>,
     /// Flag to instruct the `VSyncProvider` thread to invalidate the directx devices
     /// as resizing them has failed, causing us to have lost at least the render target.
     pub(crate) invalidate_devices: Arc<AtomicBool>,

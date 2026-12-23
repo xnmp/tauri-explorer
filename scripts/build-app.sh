@@ -16,6 +16,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 CRATE=$ROOT/src-tauri/crates/explorer-gpui
 triple=${1:-}
 
+[[ $(uname -s) == Darwin ]] && "$ROOT/scripts/ensure-metal.sh"
+
 # One known target folder: the bundler looks beside the staged file.
 unset CARGO_TARGET_DIR
 

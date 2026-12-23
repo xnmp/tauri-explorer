@@ -38,7 +38,9 @@ bench-support = [
 ]
 default = ["gpui/default"]
 font-kit = ["gpui_apple/font-kit"]
-runtime_shaders = ["gpui_apple/runtime_shaders"]
+# explorer-gpui patch (#2313): does nothing. gpui-kit always asks for it, and it would compile
+# the Metal shaders from source at every launch; gpui-pre-apple's build script compiles them.
+runtime_shaders = []
 screen-capture = [
     "gpui/screen-capture",
     "dep:objc2-core-media",

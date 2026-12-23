@@ -42,6 +42,7 @@ mod open_with;
 mod os_drag;
 mod pdf_preview;
 mod peek;
+mod plugin_file_view;
 mod plugins;
 mod plugins_dialog;
 mod popup_layers;

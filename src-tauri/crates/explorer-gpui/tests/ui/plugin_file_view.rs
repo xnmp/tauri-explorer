@@ -4,7 +4,7 @@
 //! do, that clicks and keys send the right events, and that the pane falls
 //! back to its own view.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

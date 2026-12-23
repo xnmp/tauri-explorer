@@ -328,7 +328,13 @@ pub fn webview_defaults() -> serde_json::Map<String, serde_json::Value> {
         Ok(serde_json::Value::Object(m)) => m,
         _ => serde_json::Map::new(),
     };
-    for gpui_only in ["sidebarWidth", "millerWidth", "scmPanelWidth", "appIcon"] {
+    for gpui_only in [
+        "sidebarWidth",
+        "millerWidth",
+        "scmPanelWidth",
+        "appIcon",
+        "openDialog",
+    ] {
         map.remove(gpui_only);
     }
     map.insert(
@@ -339,11 +345,12 @@ pub fn webview_defaults() -> serde_json::Map<String, serde_json::Value> {
 }
 
 /// What this shell's Reset All writes: the WebView's defaults and the
-/// default app icon, a preference only this shell has. Panel sizes, which it
+/// app icon and Open dialog, preferences only this shell has. Panel sizes, which it
 /// also keeps to itself, survive a reset as the WebView's do.
 pub fn reset_defaults() -> serde_json::Map<String, serde_json::Value> {
     let mut map = webview_defaults();
     map.insert("appIcon".into(), Settings::default().app_icon.into());
+    map.insert("openDialog".into(), Settings::default().open_dialog.into());
     map
 }
 

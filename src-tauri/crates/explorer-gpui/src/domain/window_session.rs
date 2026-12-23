@@ -162,13 +162,59 @@ impl SavedTab {
     }
 }
 
-/// One persisted window: its ordered tabs and active tab index.
+/// Where a window was (#2296), in logical pixels as its platform counts
+/// them: from the display's corner on macOS, from the desktop's elsewhere.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedFrame {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    /// Maximized; the rest is then the size it restores to.
+    #[serde(default)]
+    pub maximized: bool,
+    /// The display it was on, by the platform's lasting id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
+}
+
+impl SavedFrame {
+    /// The frame shrunk and moved only as far as it takes to lie wholly in
+    /// `area` (`[x, y, width, height]`), a display without its taskbar.
+    pub fn within(self, area: [f32; 4]) -> Self {
+        let fit = |at: f32, len: f32, start: f32, room: f32| {
+            let len = len.min(room);
+            (at.min(start + room - len).max(start), len)
+        };
+        let (x, width) = fit(self.x, self.width, area[0], area[2]);
+        let (y, height) = fit(self.y, self.height, area[1], area[3]);
+        Self {
+            x,
+            y,
+            width,
+            height,
+            ..self
+        }
+    }
+
+    fn usable(&self) -> bool {
+        [self.x, self.y, self.width, self.height]
+            .iter()
+            .all(|v| v.is_finite())
+            && self.width >= 1.0
+            && self.height >= 1.0
+    }
+}
+
+/// One persisted window: its ordered tabs, active tab index and frame.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedWindow {
     pub tabs: Vec<SavedTab>,
     #[serde(default)]
     pub active_tab: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<SavedFrame>,
 }
 
 impl SavedWindow {
@@ -176,6 +222,7 @@ impl SavedWindow {
         Self {
             tabs: vec![tab],
             active_tab: 0,
+            frame: None,
         }
     }
 
@@ -220,7 +267,11 @@ impl SavedWindow {
         } else {
             0
         };
-        Some(Self { tabs, active_tab })
+        Some(Self {
+            tabs,
+            active_tab,
+            frame: self.frame.filter(SavedFrame::usable),
+        })
     }
 }
 
@@ -688,6 +739,53 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_frame_moves_only_as_far_as_its_display_needs() {
+        let frame = |x, y, width, height| SavedFrame {
+            x,
+            y,
+            width,
+            height,
+            maximized: false,
+            display: None,
+        };
+        // A display left of the main one, under a 40px bar.
+        let area = [-1920.0, 40.0, 1920.0, 1040.0];
+        let kept = frame(-1800.0, 100.0, 900.0, 600.0);
+        assert_eq!(kept.clone().within(area), kept);
+        assert_eq!(
+            frame(-300.0, 0.0, 900.0, 600.0).within(area),
+            frame(-900.0, 40.0, 900.0, 600.0),
+            "off the right and top edges"
+        );
+        assert_eq!(
+            frame(5000.0, 5000.0, 4000.0, 3000.0).within(area),
+            frame(-1920.0, 40.0, 1920.0, 1040.0),
+            "larger than the display"
+        );
+    }
+
+    #[test]
+    fn a_broken_frame_is_dropped_and_its_window_kept() {
+        let mut win = SavedWindow::single(SavedTab::single("/home", None));
+        win.frame = Some(SavedFrame {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 600.0,
+            maximized: false,
+            display: None,
+        });
+        let restored = normalize_session(vec![win]);
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].frame, None);
+        // A session saved before frames were has no such field.
+        let json = serde_json::to_string(&restored[0]).unwrap();
+        assert!(!json.contains("frame"), "{json}");
+        let old: SavedWindow = serde_json::from_str(&json).unwrap();
+        assert_eq!(old.frame, None);
+    }
+
+    #[test]
     fn session_override_and_index_clamping() {
         let win = SavedWindow {
             tabs: vec![
@@ -704,6 +802,7 @@ mod tests {
                 },
             ],
             active_tab: 50,
+            frame: None,
         };
         let normalized = normalize_session(vec![win]);
         assert_eq!(normalized.len(), 1);

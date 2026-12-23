@@ -70,6 +70,8 @@ pub mod workspaces_dialog;
 
 use gpui_kit::*;
 
+use crate::domain::titlebar::WindowOs;
+use crate::domain::window_session::SavedFrame;
 use crate::ui::app_state::AppState;
 use crate::ui::workspace::WorkspaceView;
 
@@ -384,6 +386,8 @@ pub struct WindowRequest {
     pub parent: Option<Bounds<Pixels>>,
     /// Explicit origin (e.g. tab tear-off at cursor); overrides `parent` cascade.
     pub origin: Option<Point<Pixels>>,
+    /// The bounds and display a restored window had; overrides both.
+    pub restored: Option<(WindowBounds, Option<DisplayId>)>,
     /// Focus the address bar with the whole path selected, ready to type
     /// over (`f39b21d6f`, #820). Only windows the user opens ask for it.
     pub focus_address: bool,
@@ -413,6 +417,83 @@ pub fn cascaded(parent: Bounds<Pixels>) -> Bounds<Pixels> {
         origin: point(parent.origin.x + px(30.), parent.origin.y + px(30.)),
         size: parent.size,
     }
+}
+
+/// Where `window` is, to reopen it there (#2296), given the `last` frame it
+/// had. Maximized keeps the last ordinary frame as the one to restore to;
+/// fullscreen and minimized windows reopen as they were before.
+pub fn window_frame(window: &Window, last: Option<&SavedFrame>, cx: &App) -> Option<SavedFrame> {
+    let os = AppState::get(cx).window_os;
+    let bounds = window.bounds();
+    let display = window.display(cx);
+    let state = window.window_bounds();
+    // Windows parks a minimized window far off every display, and reports a
+    // jump to another display before GPUI knows the new one.
+    let parked = os == WindowOs::Windows
+        && display
+            .as_ref()
+            .is_some_and(|d| !d.bounds().contains(&bounds.center()));
+    if parked || matches!(state, WindowBounds::Fullscreen(_)) {
+        return last.cloned();
+    }
+    let display = display.and_then(|d| Some(d.uuid().ok()?.to_string()));
+    let maximized = matches!(state, WindowBounds::Maximized(_));
+    if let Some(last) = last.filter(|_| maximized) {
+        return Some(SavedFrame {
+            maximized,
+            display,
+            ..last.clone()
+        });
+    }
+    // AppKit opens a window by its content's size, which a native title bar
+    // is no part of; the bounds include it.
+    let size = if os.is_mac() {
+        window.viewport_size()
+    } else {
+        bounds.size
+    };
+    Some(SavedFrame {
+        x: bounds.origin.x.into(),
+        y: bounds.origin.y.into(),
+        width: size.width.into(),
+        height: size.height.into(),
+        maximized,
+        display,
+    })
+}
+
+/// How to reopen a window at `frame`: on its display, wholly in view. When
+/// that display is gone, centred on the main one at its size. Wayland places
+/// windows itself and takes only the size.
+fn restored_bounds(frame: SavedFrame, cx: &App) -> (WindowBounds, Option<DisplayId>) {
+    let display = frame.display.as_ref().and_then(|saved| {
+        cx.displays()
+            .into_iter()
+            .find(|d| d.uuid().is_ok_and(|id| id.to_string() == *saved))
+    });
+    let maximized = frame.maximized;
+    let bounds = match &display {
+        Some(display) => {
+            let area = display.visible_bounds();
+            let frame = frame.within([
+                area.origin.x.into(),
+                area.origin.y.into(),
+                area.size.width.into(),
+                area.size.height.into(),
+            ]);
+            Bounds {
+                origin: point(px(frame.x), px(frame.y)),
+                size: size(px(frame.width), px(frame.height)),
+            }
+        }
+        None => Bounds::centered(None, size(px(frame.width), px(frame.height)), cx),
+    };
+    let bounds = if maximized {
+        WindowBounds::Maximized(bounds)
+    } else {
+        WindowBounds::Windowed(bounds)
+    };
+    (bounds, display.map(|d| d.id()))
 }
 
 /// Opens the persisted session's windows on cold start (`RM-30`), or a single
@@ -453,6 +534,7 @@ pub fn open_session_windows(
         let req = WindowRequest {
             path,
             parent: last_bounds,
+            restored: win.frame.clone().map(|frame| restored_bounds(frame, cx)),
             restore_window: Some(win),
             ..Default::default()
         };
@@ -490,7 +572,10 @@ pub fn open_workspace_window(
     cx: &mut App,
 ) -> Option<(AnyWindowHandle, Entity<WorkspaceView>)> {
     let mut opts = window_options(cx);
-    if let Some(parent) = request.parent {
+    if let Some((bounds, display)) = request.restored {
+        opts.window_bounds = Some(bounds);
+        opts.display_id = display;
+    } else if let Some(parent) = request.parent {
         let mut bounds = cascaded(parent);
         if let Some(origin) = request.origin {
             bounds.origin = origin;

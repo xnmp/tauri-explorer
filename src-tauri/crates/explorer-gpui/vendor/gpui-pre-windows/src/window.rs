@@ -1675,7 +1675,16 @@ fn retrieve_window_placement(
     // and would otherwise throw off the physical position (e.g. leaving the window
     // partially off-screen when moved to a monitor with a different scale factor).
     let bounds = bounds.to_device_pixels(display.scale_factor());
-    placement.rcNormalPosition = calculate_window_rect(bounds, border_offset);
+    let mut rect = calculate_window_rect(bounds, border_offset);
+    // explorer-gpui patch (#2296): a placement counts from the display's work
+    // area, `bounds` from the desktop: they differ by a top or left taskbar.
+    let taskbar = (display.visible_bounds().origin - display.bounds().origin)
+        .map(|v| (v.as_f32() * display.scale_factor()).round() as i32);
+    rect.left -= taskbar.x;
+    rect.right -= taskbar.x;
+    rect.top -= taskbar.y;
+    rect.bottom -= taskbar.y;
+    placement.rcNormalPosition = rect;
     Ok(placement)
 }
 

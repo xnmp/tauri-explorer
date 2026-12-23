@@ -871,6 +871,7 @@ fn restored_inactive_tab_loads_on_first_activation_across_views(cx: &mut TestApp
                     SavedTab::single(s(&docs), None),
                 ],
                 active_tab: 0,
+                frame: None,
             }];
             ui::init(state, cx);
             cx.set_reduce_motion(true);
@@ -979,6 +980,7 @@ fn restored_split_tab_loads_both_panes_and_survives_tab_switch(cx: &mut TestAppC
                     },
                 ],
                 active_tab: 0,
+                frame: None,
             }];
             ui::init(state, cx);
             cx.set_reduce_motion(true);
@@ -2189,6 +2191,7 @@ fn a_graph_hidden_while_its_flag_is_off_is_kept_and_comes_back(cx: &mut TestAppC
                 name: None,
             }],
             active_tab: 0,
+            frame: None,
         }];
         ui::init(state, cx);
         cx.set_reduce_motion(true);
@@ -4089,4 +4092,77 @@ fn the_preview_pane_toggles_in_one_window_only(cx: &mut TestAppContext) {
         "a new window starts from the file's value"
     );
     assert!(!shown(cx, child), "and the old ones keep theirs");
+}
+
+/// #2296: the app reopens where it was closed. A window restored from the
+/// session opens at its saved frame, moving and sizing it updates that frame,
+/// and the next launch opens it there again, not centred at the default size.
+#[gpui_kit::test]
+fn a_window_reopens_where_it_was_closed(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::window_session::{SavedFrame, SavedTab, SavedWindow};
+    let dir = tempfile::tempdir().unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
+    cx.executor().allow_parking();
+    let launch = |cx: &mut TestAppContext| {
+        let opened = cx.update(|cx| ui::open_session_windows(None, cx));
+        let handle = opened[0].0;
+        settle(cx, handle);
+        handle
+    };
+    let bounds = |cx: &mut TestAppContext, handle: AnyWindowHandle| {
+        cx.update_window(handle, |_, w, _| w.bounds()).unwrap()
+    };
+    let saved = |cx: &mut TestAppContext| {
+        cx.read(|cx| AppState::get(cx).store.session[0].frame.clone())
+            .expect("the session keeps the window's frame")
+    };
+    cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = BlockingPool::Executor;
+        state.home = s(&root);
+        state.watcher = Rc::new(ManualWatcher::default());
+        let display = cx.primary_display().unwrap().uuid().unwrap().to_string();
+        let mut win = SavedWindow::single(SavedTab::single(s(&root), None));
+        win.frame = Some(SavedFrame {
+            x: 100.,
+            y: 120.,
+            width: 900.,
+            height: 600.,
+            maximized: false,
+            display: Some(display),
+        });
+        state.store.session = vec![win];
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+    });
+    let at = |w: f32, h: f32| Bounds {
+        origin: point(px(100.), px(120.)),
+        size: size(px(w), px(h)),
+    };
+    let first = launch(cx);
+    assert_eq!(bounds(cx, first), at(900., 600.));
+
+    cx.simulate_window_resize(first, size(px(1000.), px(700.)));
+    settle(cx, first);
+    assert_eq!((saved(cx).width, saved(cx).height), (1000., 700.));
+
+    cx.update_window(first, |_, w, _| w.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    let second = launch(cx);
+    assert_eq!(bounds(cx, second), at(1000., 700.), "the next launch");
+    cx.update_window(second, |_, w, _| w.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+
+    // Its display was unplugged: the same size, in the middle of the main one.
+    cx.update(|cx| {
+        let session = &mut cx.global_mut::<AppState>().store.session;
+        session[0].frame.as_mut().unwrap().display = Some("gone".into());
+    });
+    let third = launch(cx);
+    let third = bounds(cx, third);
+    assert_eq!(third.size, size(px(1000.), px(700.)));
+    let screen = cx.read(|cx| cx.primary_display().unwrap().bounds());
+    assert_eq!(third.center(), screen.center());
 }

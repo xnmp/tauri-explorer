@@ -27,8 +27,6 @@
   const tabStripVisible = $derived(
     titlebar.showTabStrip(
       windowTabsManager.tabs.length,
-      windowTabsManager.activeTab?.kind === "explorer" &&
-        windowTabsManager.canRenameTab(windowTabsManager.activeTab.id),
       titlebar.titleRowHeldOpen(settingsStore.integratedTitleBar, settingsStore.showWindowControls, isMac),
     ),
   );

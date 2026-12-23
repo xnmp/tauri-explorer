@@ -633,7 +633,7 @@ async function settingsDialog(ctx: ScenarioContext): Promise<void> {
   await b.execute("macos: keys", { keys: Array.from("Settings"), elementId: palette.elementId });
   await sleep(800);
   await key(b, "XCUIKeyboardKeyReturn");
-  const filter = await b.$("-ios predicate string:placeholderValue == 'Filter settings...'");
+  const filter = await b.$("-ios predicate string:placeholderValue == 'Search settings'");
   await filter.waitForDisplayed({ timeout: 15_000 });
   await sleep(1_200);
   await still(ctx, "02-settings-dialog");

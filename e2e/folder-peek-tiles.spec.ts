@@ -525,6 +525,8 @@ test("panel tiles are the grid's tiles: the same box, icon and name size", async
   expect(inPanel.font).toBe(grid.font);
 });
 
+/** color-mix() serialises as `color(srgb r g b)` with 0-1 channels. */
+const srgb = (css: string): [number, number, number] => rgb(css).map(c => css.startsWith("color(") ? c * 255 : c) as [number, number, number];
 const rgb = (css: string): [number, number, number] => (css.match(/\d+(\.\d+)?/g) ?? []).slice(0, 3).map(Number) as [number, number, number];
 /** CSS px² of `color` inside one edge strip (3px deep) of a tile, clear of its corners. */
 async function edgePaint(page: Page, path: string, edge: "top" | "bottom" | "left", color: [number, number, number]): Promise<number> {
@@ -553,25 +555,15 @@ async function keyboardFocus(page: Page, path: string): Promise<void> {
   await expect(tile(page, path)).toBeFocused();
 }
 
-test("a selected or focused open folder leaves its tab open toward the panel", async ({ page }) => {
+test("a focused open folder leaves its tab open toward the panel", async ({ page }) => {
   await open(page);
   for (const name of ["Career", "Personal", "Inbox"]) await toggle(page, P(name));
   expect([await side(page, P("Career")), await side(page, P("Inbox"))]).toEqual(["below", "above"]);
-  // Control: a selected closed folder (Codex) draws its accent underline...
-  await tile(page, P("Codex")).click();
-  await expect(tile(page, P("Codex"))).toHaveClass(/selected/);
-  const accent = rgb(await tile(page, P("Codex")).evaluate(el => getComputedStyle(el).borderBottomColor));
-  expect(await edgePaint(page, P("Codex"), "bottom", accent)).toBeGreaterThan(40);
-  // ...a selected open folder draws none across the mouth of its tab.
-  await tile(page, P("Career")).click();
-  await expect(tile(page, P("Career"))).toHaveClass(/selected/);
-  expect(await edgePaint(page, P("Career"), "bottom", accent)).toBeLessThan(4);
-
   // Keyboard focus: the control's ring closes its tile on every side...
   await keyboardFocus(page, P("Career"));
   await page.keyboard.press("ArrowRight");
   await expect(tile(page, P("Codex"))).toBeFocused();
-  const ring = rgb(await tile(page, P("Codex")).evaluate(el => getComputedStyle(el).outlineColor));
+  const ring = srgb(await tile(page, P("Codex")).evaluate(el => getComputedStyle(el).outlineColor));
   expect(await edgePaint(page, P("Codex"), "bottom", ring)).toBeGreaterThan(40);
   // ...while an open folder's ring keeps its sides but leaves the panel's side open.
   await page.keyboard.press("ArrowLeft");

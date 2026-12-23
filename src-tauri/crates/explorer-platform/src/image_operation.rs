@@ -3,7 +3,6 @@
 //! Shared by the built-in image producers (`nano_banana`, `upscale`) of every
 //! shell (#2076); a settled attempt reports `trace:changed` through the
 //! shell's [`PluginJobEvents`](plugin_job::PluginJobEvents) sink.
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 use crate::installed_plugins::provenance as trace;
 use crate::{error::AppError, plugin_job};
 use serde_json::Value;
@@ -64,7 +63,7 @@ impl CapturedImage {
         Ok(Self {
             snapshot,
             input: trace::OperationInput {
-                path: physical.to_string_lossy().into_owned(),
+                path: crate::wire_path::encode_path(&physical).into_owned(),
                 digest,
             },
             _owner: owner,
@@ -196,7 +195,7 @@ pub(crate) fn execute_with_completion(
         }
         control.publish(|| stage.publish(target))?;
         published = true;
-        let path = target.to_string_lossy().into_owned();
+        let path = crate::wire_path::encode_path(target).into_owned();
         let warning = match complete(run, &path) {
             Ok(()) => None,
             Err(error) => {

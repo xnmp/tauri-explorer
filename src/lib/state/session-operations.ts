@@ -77,12 +77,13 @@ export async function runSession(
             context.onEntriesAdded([event.entry]);
             deliveredEntries.add(event.entry.path);
           }
-          operationsManager.updateProgress(operation.id, (event.item + 1) / event.total * 100);
+          operationsManager.updateProgress(operation.id, (event.item + 1) / event.total * 100,
+            undefined, undefined, { done: event.item + 1, total: event.total });
         } else if (event.type === "progress") {
           const { bytesDone, bytesTotal } = event.progress;
           const fraction = bytesTotal > 0 ? Math.min(1, bytesDone / bytesTotal) : 0;
           operationsManager.updateProgress(operation.id, (event.item + fraction) / sources.length * 100,
-            bytesDone, bytesTotal > 0 ? bytesTotal : undefined);
+            bytesDone, bytesTotal > 0 ? bytesTotal : undefined, { done: event.item, total: sources.length });
         }
       },
     });

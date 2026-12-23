@@ -52,3 +52,30 @@ it("coalesces repeated clicks while a mount is pending", async () => {
   await Promise.all([first, second]);
   expect(s.navigate).toHaveBeenCalledOnce();
 });
+it("shows the row as mounting and a progress notice until the mount settles (#2232)", async () => {
+  for (const outcome of [{ ok: true, data: "/media/USB Backup" }, { ok: false, error: "Not authorized" }]) {
+    const s = setup();
+    const dismiss = vi.fn();
+    const progress = vi.fn(() => dismiss);
+    const open = createDriveOpener({ ...s, progress });
+    let finish!: (value: unknown) => void;
+    s.mount.mockImplementation(() => new Promise(r => { finish = r; }));
+    expect(open.isMounting(volume)).toBe(false);
+    const opening = open(volume);
+    expect(open.isMounting(volume)).toBe(true);
+    expect(open.isMounting({ ...volume, deviceId: "/other" })).toBe(false);
+    expect(progress).toHaveBeenCalledExactlyOnceWith("Mounting USB Backup…");
+    expect(dismiss).not.toHaveBeenCalled();
+    finish(outcome);
+    await opening;
+    expect(open.isMounting(volume)).toBe(false);
+    expect(dismiss).toHaveBeenCalledOnce();
+  }
+});
+it("shows no mounting state for an already-mounted drive", async () => {
+  const s = setup();
+  const progress = vi.fn(() => () => {});
+  const open = createDriveOpener({ ...s, progress });
+  await open({ ...volume, path: "/media/USB Backup" });
+  expect(progress).not.toHaveBeenCalled();
+});

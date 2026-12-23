@@ -72,6 +72,14 @@ export function installTrashActions(menu: typeof contextMenuItems): void {
     when: (entries) => entries.length > 0 && entries.every((entry) => entry.trash),
     handler: (entries) => { windowTabsManager.getActiveExplorer()?.startPermanentDelete([...entries]); },
   }, 1);
+  menu.register({
+    id: "trash.empty",
+    label: trashText("Empty Trash…"),
+    scope: "trash",
+    icon: "M3 4H13M6 4V2H10V4M4 4L5 14H11L12 4",
+    when: (entries) => entries.length === 0,
+    handler: () => { void emptyTrash(); },
+  }, 1);
   // The external launcher stays reachable, e.g. for Finder's Put Back on macOS.
   menu.register({
     id: "trash.open-system",
@@ -112,6 +120,36 @@ export async function listTrashLocation(path: string, ports: TrashPorts = defaul
     reportedIssues = null;
   }
   return toTrashListing(result.data);
+}
+
+export interface EmptyTrashPorts {
+  list(): Promise<ApiResult<TrashWireListing>>;
+  info(message: string): void;
+  error(message: string): void;
+  /** Ask to delete these permanently: the pane's ordinary delete dialog. */
+  confirm(entries: readonly FileEntry[]): void;
+}
+
+const defaultEmptyPorts: EmptyTrashPorts = {
+  list: listTrash,
+  info: (message) => toastStore.show(message, "info"),
+  error: (message) => toastStore.error(message),
+  confirm: (entries) => windowTabsManager.getActiveExplorer()?.startPermanentDelete(entries),
+};
+
+/** Empty the Trash from anywhere (#2234): list what it holds now, then ask to
+ * delete all of it permanently through the same dialog and batch as
+ * "Permanently Delete…" on a selection. */
+export async function emptyTrash(ports: EmptyTrashPorts = defaultEmptyPorts): Promise<void> {
+  let listing: DirectoryListing;
+  try {
+    listing = await listTrashLocation(TRASH_PATH, { ...defaultPorts, list: ports.list, error: ports.error });
+  } catch (error) {
+    ports.error(error instanceof Error ? error.message : String(error));
+    return;
+  }
+  if (listing.entries.length === 0) ports.info(trashText("The Trash is already empty"));
+  else ports.confirm(listing.entries);
 }
 
 /** Restore trashed entries to their recorded locations and report each outcome. */

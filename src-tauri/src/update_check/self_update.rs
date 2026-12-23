@@ -12,7 +12,7 @@
 //! restart. On Linux and macOS the files are replaced in place and the app
 //! relaunches through the normal exit path (`request_restart`).
 
-use super::eligibility::{self, Bundle, Eligibility, InstallFacts, Os};
+use super::eligibility::{self, Bundle, InstallFacts, Os};
 use crate::error::AppError;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -98,8 +98,7 @@ impl SelfUpdateJob {
             let result = ready.update.install(&ready.bytes);
             (result, ready)
         })
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {e}")))?;
+        .await?;
         if let Err(e) = result {
             *slot = Some(ready);
             return Err(AppError::Other(format!("Update install failed: {e}")));
@@ -171,8 +170,4 @@ fn dir_writable(dir: &Path) -> bool {
 #[cfg(not(unix))]
 fn dir_writable(_dir: &Path) -> bool {
     false
-}
-
-pub fn eligibility() -> Eligibility {
-    eligibility::classify(&gather_install_facts())
 }

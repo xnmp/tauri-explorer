@@ -138,23 +138,15 @@ impl FileBatchOutcome {
             }))
     }
 
-    /// Combined user-facing diagnostic retained for existing mutation callers.
-    pub fn error(&self) -> Option<String> {
-        self.message(true)
-    }
-
-    /// Only failures stop dependent work; completed-item warnings do not.
-    pub fn failure_message(&self) -> Option<String> {
-        self.message(false)
-    }
-
     pub fn warning_messages(&self) -> impl Iterator<Item = String> + '_ {
         self.warnings
             .iter()
             .map(|item| format!("{}: {}", item.path, item.error))
     }
 
-    fn message(&self, include_warnings: bool) -> Option<String> {
+    /// What did not complete. A warning belongs to an item that did, so it is
+    /// never part of this; see [`Self::warning_messages`].
+    pub fn failure_message(&self) -> Option<String> {
         let mut errors: Vec<_> = self
             .failed
             .iter()
@@ -166,9 +158,6 @@ impl FileBatchOutcome {
                 item.path, item.error
             )
         }));
-        if include_warnings {
-            errors.extend(self.warning_messages());
-        }
         if let Some(error) = &self.worker_error {
             errors.push(format!("File worker did not finish cleanly; inspect the affected files before continuing: {error}"));
         }

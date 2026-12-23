@@ -2,8 +2,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { parse } from "yaml";
 import {
   combineRuns,
   compareSelection,
@@ -359,25 +357,5 @@ describe("timingDrift", () => {
     expect(text).toContain("**chromium**: 1.7 → 2.1 recorded minutes, 3 spec timing(s) changed");
     expect(text).toContain("| gone.spec.ts | 12 | — |");
     expect(text).toContain("**webkit**: 2 → 2 recorded minutes, 0 spec timing(s) changed");
-  });
-});
-
-describe("e2e-shard-timings.yml", () => {
-  const text = readFileSync(new URL("../.github/workflows/e2e-shard-timings.yml", import.meta.url), "utf8");
-  const workflow = parse(text);
-
-  it("publishes the refreshed file as an artifact with read-only permissions, never a branch or PR", () => {
-    expect(workflow.permissions).toEqual({ contents: "read", actions: "read" });
-    const steps = workflow.jobs.refresh.steps as { uses?: string; run?: string; with?: Record<string, unknown> }[];
-    const runs = steps.map((s) => s.run ?? "").join("\n");
-    expect(runs).not.toMatch(/git push|gh pr create|git commit/);
-    const upload = steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"));
-    expect(upload?.with).toMatchObject({ name: "e2e-shard-timings", path: "scripts/e2e-shard-timings.json", "if-no-files-found": "error" });
-    expect(runs).toContain("node scripts/e2e-shards.mjs drift");
-  });
-
-  it("fails with an error annotation when no successful dev run exists", () => {
-    expect(text).toContain('if [ ! -s "$RUNNER_TEMP/runs.txt" ]; then');
-    expect(text).toMatch(/::error title=No CI runs to record::[^\n]*\n\s*exit 1/);
   });
 });

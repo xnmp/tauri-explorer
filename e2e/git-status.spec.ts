@@ -5,7 +5,7 @@
  * Issue: feat/git-status-indicators
  */
 import { test, expect } from "./fixtures";
-import { HOME_URL, seedSettings, waitForEntries } from "./helpers";
+import { HOME_URL, seedSettings, waitForEntries, openSettingsSection } from "./helpers";
 
 test.describe("Git status indicators", () => {
   test("settings dialog has git status toggle", async ({ page }) => {
@@ -16,6 +16,7 @@ test.describe("Git status indicators", () => {
     const dialog = page.locator(".settings-dialog, .dialog-overlay");
     await dialog.waitFor({ state: "visible", timeout: 2000 });
 
+    await openSettingsSection(page, "Behavior");
     await expect(page.locator("text=Git Status Indicators")).toBeVisible();
   });
 

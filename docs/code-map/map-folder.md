@@ -8,13 +8,14 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 ## Root installers — platform-specific source install entry points.
 
-- `arch_install.sh`, `PKGBUILD` — Arch source installation: early sudo authentication, checkout installation lock, isolated makepkg staging, locked dependency preparation, verified local frontend reuse and unchanged native release compilation; after installing, per-user copies that shadow `/usr` are moved aside so the package is the only install. `--rebuild` forces frontend regeneration; ordinary makepkg builds remain fresh. `--build-only` / `--install-only` split the build (recorded with its source identity in `.arch-build/package-source`) from the sudo install.
+- `arch_install.sh`, `PKGBUILD` — Arch source installation: early sudo authentication, checkout installation lock, isolated makepkg staging, release compilation through `scripts/build-app.sh`; after installing, per-user copies that shadow `/usr` are moved aside so the package is the only install. `--build-only` / `--install-only` split the build (recorded with its source identity in `.arch-build/package-source`) from the sudo install.
 - `scripts/check-file-size.mjs`, `scripts/file-size-allowlist.json` — frontend file-size ratchet run by `bun run lint:arch` (#1372): `src/` `.ts`/`.js`/`.mjs`/`.svelte` files stay at or below 800 lines; pre-existing larger files are allowlisted at their line count, may shrink but never grow, and an entry fails once its file is at or below the limit or gone.
-- `scripts/build-arch-frontend.mjs` — content- and environment-verified local frontend build receipt; hashes source/config/dependencies/tool versions and output, locks builders through completion, and never publishes interrupted/changed-input builds.
+- `scripts/build-app.sh` — builds the released executable (the GPUI shell) and stages it as `src-tauri/target/[<triple>/]release/tauri-explorer[.exe]` for every packager.
+- `scripts/linux-packages.sh`, `scripts/nfpm-config.mjs`, `packaging/tauri-explorer.desktop` — pack the staged executable as `.deb`, `.rpm` (nfpm) and AppImage (linuxdeploy), with updater signatures when the key is set. Contracts in `tests/nfpm-config.test.ts`.
 - `scripts/demo-serve.ts` — `bun run demo:serve`: serves the website-rehaul mocks at `/` and `build-demo/` (`bun run build:demo`) at `/app/` on port 1455.
 - `scripts/build-demo.mjs` — `bun run build:demo`: builds the site demo into `build-demo.next/` (`SITE_DEMO_OUT`, read by `svelte.config.js`), carries the previous build's `_app/immutable/` files over for 7 days so pages already open keep loading their lazy chunks, then swaps it into `build-demo/` (#1789). Contracts in `tests/build-demo.test.ts`.
 - `scripts/build-site.ts` — `bun scripts/build-site.ts <out-dir>`: assembles the deployable marketing site (the Workshop as `/`, `build-demo/` as `/app/`, the report relay as `/api/`) under `<out-dir>/website` for a Vercel deploy from `<out-dir>` (#1789). Mirrors the URL layout of `demo-serve.ts`.
-- `tests/arch-frontend-build.test.ts`, `tests/arch-install-script.test.ts` — frontend reuse/invalidation/failure/concurrency outcomes and the actual PKGBUILD preparation/native-build contract without package installation.
+- `tests/arch-install-script.test.ts` — the installer's release and source routes, and what `PKGBUILD` builds, without package installation.
 - `windows_install.ps1` — Windows PowerShell source installer: validates Git/Rust/Bun and the VC toolchain, uses an existing checkout or temporary HTTPS clone, builds the MSI, invokes elevated `msiexec`, reports reboot-required success, and cleans temporary clones. Governed by `docs/adr/0003-windows-installer-trust-boundary.md`.
 - `tests/windows-install-script.test.ts` — README and Windows-only invocation seam for `windows_install.ps1`; mocks prerequisite, source-build, clone, and MSI outcomes (including reboot-required `3010`) without installing software.
 
@@ -98,8 +99,10 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `CaretPicker.svelte` — subdirectory dropdown from a breadcrumb separator caret.
 - `Sidebar.svelte` — activity-bar + hosts registered sidebar views.
 - `FilesSidebarView.svelte` — Files sidebar: bookmarks, recent, drives tree.
+- `DriveDetail.svelte` — a sidebar drive row's trailing note, or its "Mounting…" spinner while `state/drive-opening.ts` mounts it (#2232).
 - `RecentCountMenu.svelte` — Recent header context menu choosing the sidebar recent-item count (#1661; choices from `domain/settings-numbers.ts`).
 - `SidebarSectionMenu.svelte` — lazily loaded, shared backdrop/popup shell for sidebar section-header context menus (Bookmarks, Recent).
+- `RecycleBinMenu.svelte` — the sidebar Recycle Bin item's context menu: Empty Recycle Bin… (#2234, `state/trash-location.ts` `emptyTrash`).
 - `ScmSidebarView.svelte` — Source Control sidebar panel (#54).
 - `scm/ScmSection.svelte` — one SCM section (Merge/Staged/Changes/Untracked): collapsible header + flat list or folder tree rows with hover actions (history, stage/unstage, discard/remove, archive, Trash, .gitignore).
 - `scm/ScmCommitPanel.svelte` — branch line + flat/tree toggle, commit message (Enter commits, Ctrl/Cmd+Enter amends), Amend toggle, Commit button.
@@ -126,7 +129,9 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `ContextMenuHint.svelte` — command-owned shortcut hint for a context-menu item (`getCommandShortcut`).
 - `Modal.svelte` + `modal.css` — base modal shell + shared modal styling.
 - `UserReportDialog.svelte` — in-app issue form; closes optimistically, submits through Rust, toasts background failures, and restores saved failed drafts when reopened.
-- `SettingsDialog.svelte` — general settings dialog; links to dedicated Keyboard Shortcuts and Plugins dialogs.
+- `SettingsDialog.svelte` — general settings dialog: shows one section at a time, or every matching section while searching (#2271).
+- `settings/SettingsSidebar.svelte` — the dialog's search field and section list; its Plugins and Keyboard Shortcuts entries open those dialogs (#2271).
+- `settings/SettingsGroup.svelte` — a titled card of Settings rows, hidden while the search excludes all of them (#2271).
 - `settings/SettingRow.svelte` — one Settings row (label, description, optional `info` snippet, control slot); `hidden` while the search filter excludes it.
 - `settings/SettingToggle.svelte` — the Settings switch (restyled checkbox; extra input attributes forwarded).
 - `settings/TranslucencyOpacitySetting.svelte` — "Translucency Opacity" slider row under the Translucency toggle (#1735, #1757).
@@ -136,7 +141,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `settings/LayoutThemeSetting.svelte` — Settings → Appearance → Layout: selector, Open folder (layouts), Reset to Default, fallback reason (#1306).
 - `settings/ThumbnailSettings.svelte` — Settings → Appearance thumbnail rows: Tiles Thumbnail Size and the Details/List row-thumbnails toggle (#1465).
 - `settings/settings-select.css` — shared Settings dropdown styling (`.settings-select`).
-- `settings/settings-form.css` — stacked-field Settings chrome (`.settings-form`, `.settings-field`, `.settings-input`, `.settings-group`, visible-checkbox `.settings-switch`, `.settings-button.primary`) used by the Language models editor (#1658).
+- `settings/settings-form.css` — multi-field Settings chrome (`.settings-form`, `.settings-field`, `.settings-input`, the label-beside-control `.settings-fields`, visible-checkbox `.settings-switch`, `.settings-button.primary`) used by the Language models editor (#1658).
 - `settings/settings-button.css` — shared Settings/Plugins row button chrome (`.settings-button`, destructive `.settings-button.danger`); immediate hover (#1529).
 - `PluginsDialog.svelte`, `PluginSettings.svelte` — lazy Plugins configuration surface; installed packages, contribution toggles and descriptor-driven settings, using shared modal ownership and viewport/zoom bounds.
 - `KeybindingsSettings.svelte` — keybinding customization UI in settings.
@@ -152,7 +157,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `HtmlPreview.svelte` — sandboxed no-script `srcdoc` HTML preview with browser-style page zoom: Fit (default) / stops / 100% controls and fullscreen toggle (#1332, #1352).
 - `PdfPreview.svelte` — lazy canvas PDF surface with centered fit/zoom, pointer-captured pan, annotation links, compact page controls and fullscreen keyboard ownership (#728–#730).
 - `TerminalPanel.svelte` — embedded xterm.js terminal panel (#139).
-- `StatusBar.svelte` — bottom status bar (selection count, size, path).
+- `StatusBar.svelte` — bottom status bar (selection count, size, path); a “?” at the far left says tile names are hidden and offers to show them (#2262).
 - `TitleBar.svelte` — window title bar + tab strip host + window controls.
 - `WindowTabBar.svelte` — compressed window tab strip, active-tab reveal and edge scrolling; executes the domain tab-drag reducer effects.
 - `TabIcon.svelte` — a window tab's leading icon: git branch, split-tab layout miniature with the focused pane filled (#1935), or (special) folder.
@@ -235,7 +240,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src/lib/state/dialog-presentation-context.ts` — private scope/visibility/focus context inherited by the shared SDK Modal.
 - `src/lib/state/tab-visibility-context.ts` — whether the component's window tab is the shown one; set by `PaneLayoutView`, read by `Modal` so a dialog in a retained hidden tab never owns input (#1959).
 - `run-after-close.ts` — runs a command chosen from a modal launcher (the command palette) only after the launcher has released the top modal surface, so the dialog it opens is not closed as the caller.
-- `open-with.svelte.ts` — captured application-choice sessions, late-result rejection and single launch lifecycle.
+- `open-with.svelte.ts` — captured application-choice sessions, late-result rejection and single launch lifecycle; on Windows it opens the system dialog instead (#2199).
 
 - `recycle-bin.ts` — turns the native Recycle Bin IPC result into a user-visible failure toast; called by the Trash view's "Open in System File Manager" action (`trash-location.ts`).
 - `trash-provider.ts` — eager half of the in-app Trash (#863): registers the built-in `trash://` fs provider (installed by `+page.svelte`) and lazily loads `trash-location.ts`, passing it the startup-graph context-menu registry. `dropTrashEntries` is the drop seam for Trash drags (#1554), forwarding to the lazy route.
@@ -354,7 +359,8 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `window-title.svelte.ts` — resolves launch-home context and keeps the native OS title synchronized with the active pane directory.
 - `window-close.ts` — owns synchronous close admission, native close requests, terminal destruction and failure recovery.
 - `window-chrome.ts` — owns native maximize-state observation, resize query coalescing, and late listener/read retirement.
-- `window-translucency.svelte.ts` — the platform's window material (published by `src-tauri/src/translucency.rs`) and this window's own, fixed once its settings load (`followTranslucencySetting` keeps the site demo's frame following the setting instead); drives `data-native-backdrop`/`data-material` and the Settings rows (#1757).
+- `opaque-background.ts` — caches the page's opaque theme colour for windows that have yet to boot, and returns it for a window turning opaque (#1923).
+- `window-translucency.svelte.ts` — the platform's window material (published by `src-tauri/src/translucency.rs`) and this window's own: an open Windows window follows the setting, native side first (`followMaterialSetting`, #1923), and a macOS one keeps what it was built with (`followTranslucencySetting` keeps the site demo's frame following the setting instead); drives `data-native-backdrop`/`data-material` and the Settings rows (#1757).
 - `acrylic-compensation.ts` — resolves the window body and island fills through a probe and sets the compensated `--acrylic-*-fill` colours on an acrylic window (#1966); driven by the material effect in `routes/+page.svelte`.
 - `workspaces.svelte.ts` — save/restore named workspaces.
 - `bookmarks.svelte.ts` — sidebar bookmarks store.
@@ -371,6 +377,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `sidebar-views.svelte.ts` — activity-bar sidebar view registry (#52).
 - `folder-views.svelte.ts` — per-folder view overrides (e.g. thumbnail size, #8762); per-folder merge writes (#2130).
 - `folder-tile-size.ts` — a folder's effective tile size (valid override, else global `thumbnailSize`) for TilesView, the context menu, "Tile View: Set Size" and `FileViewPane.tileSize`.
+- `tile-names.ts` — hidden Tiles names (#2226): `admitInlineRename()`, the gate `explorer.startRename` asks; with `tileNames` off in a Tiles pane it refuses and shows a toast whose "Show names" action turns names back on.
 - `tile-size-context.ts` — Svelte context carrying the pane's tile size from PluginFileView to `ui/file-tiles` without `size`.
 - `empty-folders.svelte.ts` — lazy empty-folder resolver (avoids per-subdir read_dir, #129).
 - `media-durations.svelte.ts` — lazy, batched, revision-cached (size+mtime) video-duration resolver for the Details Length column; rendered rows request, listings never carry durations (#995).
@@ -562,6 +569,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src/lib/domain/job-presentation.ts` — validates optional job cost/reveal metadata and formats exact decimal money.
 - `src/lib/domain/job-reveal.ts` — pure pane choice, present-file selection, reveal routing and latest-click cancellation policy.
 
+- `src/lib/domain/operation-progress.ts` — file-operation progress detail: finished/total item count and an average-rate time-left estimate shown by `ProgressDialog.svelte` (#2256).
 - `src/lib/domain/image-job-progress.ts` — elapsed image-job timing and explicitly estimated progress; median of the latest 20 successful completions with ≥3 samples, keyed cohort → source → 120s, plus overdue estimate wording.
 - `src/lib/domain/folder-peek.ts` — pure preorder expansion, pruning/caps and Details tree row/index geometry.
 - `src/lib/domain/folder-peek-memory.ts` — bounded expansion membership and List stage choices, subtree collapse and deleted-branch pruning shared with the pending restore facade.
@@ -595,7 +603,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `picker-search.ts` — ranks picker recents/frequent folders and backend matches with extension filtering and a 20-row cap.
 - `file-picker.ts` — case-insensitive extension matching for picker listings and quick search, preserving folder navigation.
 - `file-types.ts` — extension→type/category detection + display; `isGitRepoFolder` (git-repo folder icon selection, #463).
-- `open-with.ts` — single-file selection eligibility and explicit Linux-only application-choice availability.
+- `open-with.ts` — single-file selection eligibility and where Open With is available (Linux chooser, Windows system dialog, #2199).
 - `relative-time.ts` — shared compact elapsed-time labels for file metadata, today's git commits, and PR comments.
 - `path.ts` — path normalization/join/parent/relative helpers, including native parent/equality helpers that retain POSIX backslashes.
 - `paste-source.ts` — pure file-list Paste source selection: the app's own Copy/Cut while the system clipboard mirrors it (or, for Copy only, when it cannot be read), otherwise an external file list (#865).
@@ -659,7 +667,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `drop-feedback.ts` — pure decision for whether a DOM dragend may retire drop-hover feedback (stale echo vs cancelled drag).
 - `virtual-layout.ts` — variable-height virtual list layout math (VirtualList), including the scroll offset a shrunk list can still hold (`reachableScrollTop`, #2005).
 - `row-thumbnails.ts` — Details/List row thumbnails (#1465): 48px thumbnail size, setting-dependent `detailsRowHeight`/`listRowHeight` (compact density's 26px List slot, #1878; published by `state/layout.svelte.ts`) and `rowThumbnailKind` (image, video/cover art, or icon).
-- `tile-layout.ts` — tile sizes (`THUMBNAIL_SIZE_CONFIG`, re-exported by settings), spacing/row-height `tileLayout()` (three quarters of the spacing at compact density, #1878) and grid arrow-key `gridFocusStep()` shared by every tile grid; the SDK's `PaneTileSize`/`TileSizePreset` and `paneTileSize()`; `tileGridMetrics()` exposes minimum width, allocated cell height, gap and grid padding through `ui/file-tile`.
+- `tile-layout.ts` — tile sizes (`THUMBNAIL_SIZE_CONFIG`, re-exported by settings), spacing/row-height `tileLayout()` (three quarters of the spacing at compact density, #1878; icon-only rows and narrower columns with names hidden, #2226; `showsTileNames()` hides names only in a folder with an image or video, #2262), `canRenameInline()` and grid arrow-key `gridFocusStep()` shared by every tile grid; the SDK's `PaneTileSize`/`TileSizePreset` and `paneTileSize()`; `tileGridMetrics()` exposes minimum width, allocated cell height, gap and grid padding through `ui/file-tile`.
 - `tile-panels.ts` — Tiles panels (#1241, spec §9): band feasibility/splits, below→above→stacked placement with kept sides, panel tile tracks (grid cell + gap) and height clamps, row/tab/segment x geometry, ribbon channels, `buildTilePanelModel` (groups, boxes, entry locations), fades and "+N more".
 - `tile-panel-outline.ts` — Tiles tab-and-page outline paths (flush snap, fillets), ribbon routing geometry and accent gradients per row group.
 - `tile-panel-navigation.ts` — Tiles spatial arrow navigation over grid tiles and visible panel items (enter/leave panels, in-panel grid steps, reading-order wrap) and panel reveal offsets.
@@ -793,7 +801,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 ## src/lib/themes/ — CSS theme files. Edit for theming/colors.
 
-- `index.css` (aggregator), `syntax.css` (code highlight), `git-status.css` (`--git-*` light/dark defaults for file-list Git tints, #1852), and per-theme: `dark.css`, `light.css`, `aurora.css`, `catppuccin.css`, `desert.css`, `gruvbox.css`, `hacker.css`, `horizon.css`, `nord.css`, `ocean-blue.css`, `solarized-light.css`, `tahoe.css`.
+- `index.css` (aggregator), `syntax.css` (code highlight), `git-status.css` (`--git-*` light/dark defaults for file-list Git tints, #1852), `selection.css` (fill, inks and focus edge of selected entries, #2261), and per-theme: `dark.css`, `light.css`, `aurora.css`, `catppuccin.css`, `desert.css`, `gruvbox.css`, `hacker.css`, `horizon.css`, `nord.css`, `ocean-blue.css`, `solarized-light.css`, `tahoe.css`.
 
 ## src/lib/layouts/ — built-in layout themes (#1306; contract in docs/layout-themes.md).
 
@@ -835,8 +843,9 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `progress.rs` — the Tauri event bus as the platform progress tracker's `ProgressSink` (`AppEvents`).
 - `terminal.rs` — the six `terminal_*` Tauri commands (#139): thin wrappers over `src-tauri/crates/explorer-platform/src/terminal.rs` that pass the window label as owner and emit `terminal-output/exit/cwd-{id}` to that window; re-exports `on_window_destroyed` for the run loop and renderer recovery (#2040).
 - `system.rs` — native launch context, the Recycle Bin command (forwards to the platform's `files/recycle_bin.rs`, #2112), window theme and log-path commands.
-- `translucency.rs` — Tauri side of the Translucency setting (#1757): re-exports the material policy from `explorer_platform::translucency` (#2046) and maps a material onto `WindowEffect`s (`MACOS_VIBRANCY_MATERIAL`, the main window's effects), the `__TRANSLUCENCY_MATERIAL__`/`__WINDOW_MATERIAL__` init scripts every page reads, and `url_material` (a JS-created window's `material=` URL parameter).
+- `translucency.rs` — Tauri side of the Translucency setting (#1757): re-exports the material policy from `explorer_platform::translucency` (#2046) and maps a material onto `WindowEffect`s (`MACOS_VIBRANCY_MATERIAL`, the main window's effects), the `__TRANSLUCENCY_MATERIAL__`/`__WINDOW_MATERIAL__` init scripts every page reads, and `url_material` (a JS-created window's `material=` URL parameter), and the `set_window_translucent` command (#1923).
 - `translucency/inactive_backdrop.rs` — Windows only (#1903): subclasses a translucent window so `WM_NCACTIVATE` deactivation still reaches tao but the frame is re-activated for DWM, keeping Acrylic/Mica drawn while the window is unfocused.
+- `translucency/live.rs` — Windows only (#1923): redoes on an open window what `transparent` does at creation (DWM blur-behind region, zero-alpha WebView2 background, zero-filled client area) with the material, or undoes it.
 - `user_report.rs` — `submit_user_report` command: supplies the report window's scale factor and the app version to `src-tauri/crates/explorer-platform/src/user_report.rs` (#2044).
 - `user_report_github.rs` — the report-token commands over `src-tauri/crates/explorer-platform/src/user_report_github.rs` (#1455, #2044).
 - `portal/parent.rs` — attaches GTK picker surfaces to the native Wayland/X11 parents the platform's `portal/parent_identifier.rs` parses, before mapping.
@@ -1065,7 +1074,6 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `scripts/impact-map-source.mjs` — which `e2e-impact-map` artifact a PR trusts: the newest one produced by a dev push/schedule/dispatch run of ci.yml or e2e-impact-map.yml in this repository (#1386).
 - `scripts/impact-regions.mjs` — static facts about diff lines (trivia / type-only / import / code), every function's start/body/end lines and import statements in order, from the TypeScript parser (Svelte script blocks offset; markup and styles are code).
 - `scripts/impact-select.mjs` — pure coverage selection: per hunk the tests that entered the innermost enclosing function (method-level TIA), else every loader of the file; comment/type-only and new-import-binding proofs, import removal/reorder → file level, zero-coverage fallback, drift union (`withDrift`).
-- `.github/workflows/e2e-impact-map.yml` — nightly backstop to the dev-push impact map ci.yml's `frontend` gate merges (#1386, #1802): full Chromium run with `E2E_COVERAGE=1 ALL_VIEW_MODES=1` that publishes the `e2e-impact-map` artifact PR selection downloads (#1368).
 - `e2e/evidence-shots.ts` — gates `page`/`locator.screenshot({ path })` writes into the tracked `screenshots/` and `evidence/` dirs behind `CAPTURE_EVIDENCE=1` (worker fixture in `e2e/fixtures.ts`, #1123); contracts in `tests/e2e-evidence-shots.test.ts`.
 - `e2e/material-pixels.ts` — solves what a translucent window paints (share of the material hidden, colour) from screenshots over a black and a white backdrop; `emulateReducedTransparency` (Chromium CDP). Used by `e2e/macos-vibrancy.spec.ts`, `e2e/translucency-opacity.spec.ts` (#1789) and `e2e/flat-layout-translucency.spec.ts` (#2224).
 - `e2e/impact-coverage.ts` — opt-in (`E2E_COVERAGE=1`) per-test coverage collector wired as an auto fixture in `e2e/fixtures.ts`; covers every page, context and popup a test opens. `tests/e2e-fixture-imports.test.ts` keeps every spec on the shared fixtures so none escapes it.
@@ -1075,15 +1083,17 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `scripts/update-channel.mjs` — release-side rules for the 1.28 → 0.28 version reset (#1783): `isReleasedAfter` (mirrors `release_order.rs`), `bridgeManifestProblem` (every release is "Latest" and republishes the v1.28.2 bridge's own `latest.json`, which `release.yml` verifies first, #1972) and the no-downgrade check before `release.yml` replaces the `update-channel` release's `latest-alpha.json`. Contracts in `tests/update-channel.test.ts`.
 - `scripts/updater-manifest.mjs` — builds the signed self-update `latest-alpha.json` from the release assets and their `.sig` files (bundle-specific platform keys only; fails closed on any missing asset/signature or a signature that does not verify against `plugins.updater.pubkey`); run by `release.yml`, contracts in `tests/updater-manifest.test.ts` (#1679). `src-tauri/tauri.updater.conf.json` is the `--config` overlay release builds pass to enable `createUpdaterArtifacts`.
 - `scripts/homebrew-cask.mjs` — renders the Homebrew cask (`Casks/tauri-explorer.rb` in `<owner>/homebrew-tap`) for a release from its aarch64 DMG: version, SHA-256, `auto_updates true`, zap paths; rejects malformed versions/digests. Run by `release.yml`'s `homebrew` job, contracts in `tests/homebrew-cask.test.ts` (#1876).
+- `scripts/linux-repos.sh` — signed APT/RPM repositories (#2001, `docs/linux-repos.md`): `prepare` checks the signing key and exports its public half before the release build, `build` writes the GitHub Pages site; fails closed on a missing or wrong key. Tests: `tests/linux-repos.test.ts`.
+- `scripts/test-linux-repos.sh` — install/upgrade/remove through real apt and dnf on clean systems, with stand-in packages carrying `packaging/linux-repos/`; run by `linux-repos.yml`.
+- `scripts/publish-aur.sh` — pushes `packaging/aur/` with a release's version and checksums to the AUR as `tauri-explorer-bin`; run by `release.yml`'s `aur` job.
 - `scripts/windows-signing.mjs` — decides from `WINDOWS_SIGNING` and the SignPath settings whether a release signs its Windows installers (fails closed when switched on but incomplete), and prints SignPath Foundation's release-notes credit. Run by `release.yml` and `windows-signing-check.yml`, contracts in `tests/windows-signing.test.ts` (#1978).
 - `scripts/windows-signed-installers.ps1` — adopts SignPath's signed MSI/NSIS installers into the bundle directory after verifying publisher, timestamp and the app executable inside the MSI, then regenerates their updater `.sig` files (#1978, `docs/windows-signing.md`).
-- `scripts/release-ci-gate.mjs` — run by `.github/workflows/release.yml` before tagging/building: requires a dev commit with the released tree to have a successful dev-push CI run and `smoke (ubuntu-latest)`, waiting for in-progress runs; contracts in `tests/release-ci-gate.test.ts` (#1367).
+- `scripts/release-ci-gate.mjs` — run by `.github/workflows/release.yml` before tagging/building: requires a dev commit with the released tree to have a successful dev-push CI run, `smoke (ubuntu-latest)` and `gpui-platforms.yml` run, waiting for in-progress runs; contracts in `tests/release-ci-gate.test.ts` (#1367).
 - `scripts/perf-fixtures.mjs` — deterministic flat large-folder fixtures (1k/10k/100k/500k sparse files, mixed names/sizes/mtimes, `manifest.json`) in a temp root outside the repo; `create`/`remove` (#983, `docs/performance.md`).
 - `scripts/perf-real-app.mjs` — end-to-end folder-open and navigation timings (n/median/p95) against a real binary through tauri-driver under Xvfb with private XDG dirs; in-page MutationObserver + animation-frame marks, no app instrumentation (#983, `docs/performance.md`); `--scenarios memory` samples per-process RSS/PSS and anonymous memory by allocator, with retained/live-per-entry budget flags (#1416).
 - `scripts/perf-listing-heap.mjs` — live JavaScriptCore heap per entry of the flat listing pipeline (decode, filter, sort, flat peek projection/rows), bundled from `src/lib` and run in WebKitGTK's `jsc` shell; `bun run perf:listing-heap` enforces the budget (#1416).
 - `.github/actions/tauri-linux-deps/action.yml` + `apt.sh` — the one place CI installs Tauri's Linux apt packages: per-attempt timeout with retries and a `.deb` cache keyed by package list and simulated install plan (#1371). Contracts in `tests/ci-apt-install.test.ts`.
 - `.github/workflows/ci-auto-rerun.yml` — `workflow_run` re-run of install/setup-bound CI and native-smoke failures, first attempt only (#1367).
-- `.github/workflows/e2e-shard-timings.yml` — weekly re-record of `scripts/e2e-shard-timings.json` from successful dev push logs, opened as a PR (#1367).
 - `tests/ci-playwright-container.test.ts` — the browser jobs' Playwright container tag equals bun.lock's `@playwright/test`, no per-shard install, and nested step/global timeouts (#1367).
 - `tests/test-cache-version.test.ts` — the browser target hashes package.json with its version replaced by a placeholder, and nothing else (#1367).
 - `scripts/unit-affected.mjs` — maps a PR diff to `vitest related` inputs: changed modules plus tests/helpers whose text names a changed file (or, for directory-scanning tests, its directory); config, lockfile, shared test setup/helpers/fixtures, deleted modules and CI selection changes run the full unit suite; contracts in `tests/unit-affected.test.ts` (#1175).
@@ -1157,6 +1167,8 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src-tauri/src/installed_plugins/mod.rs` — package Tauri commands over `src-tauri/crates/explorer-platform/src/installed_plugins/mod.rs`; implements `PluginHost` over the `AppHandle` and emits `plugins:changed` (#2036).
 - `src-tauri/crates/explorer-platform/src/installed_plugins/mod.rs` — lifecycle admission barrier shared by every window, profile ownership bootstrap, startup install queue and notices, the `PluginHost` event-sink trait and the async package entry points the shell wraps (#2036).
 - `src-tauri/crates/explorer-platform/src/installed_plugins/package.rs` — bounded archive/manifest validation, immutable payloads/index and declared frontend assets.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/file_view.rs` — plugin file views (`uiProtocol` 3, ADR 0035): groups of linked items as data, the `fileView.*` calls and the framed `plugin:file-view-update` push, with validation.
+- `src-tauri/crates/explorer-platform/src/installed_plugins/ui_protocol.rs` — SDK v4 dependency-inverted declarative UI, contribution declarations, session RPC and effect types with validation.
 - `src-tauri/crates/explorer-platform/src/installed_plugins/backend.rs` — shared native RPC broker, durable job recovery, controlled CLI service and owned spools.
 - `src-tauri/crates/explorer-platform/src/installed_plugins/lifecycle.rs` — declared state snapshots, preflight/commit/rollback journal and interrupted upgrade recovery.
 - `src-tauri/crates/explorer-platform/src/installed_plugins/provenance.rs` — optional recording facade and host-retained publisher leases for core edits/rename.
@@ -1171,9 +1183,9 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 TraceExplorer's image UI, provider adapters and SQLite journal are maintained in https://github.com/xnmp/TraceExplorer rather than compiled into this host. Core crop outcomes remain covered in `e2e/image-crop.spec.ts` and `e2e/image-editor.spec.ts`.
 
-- `src/lib/domain/settings-search.ts` — shared multi-token substring/subsequence filtering for general and plugin Settings.
+- `src/lib/domain/settings-search.ts` — shared search filter for general and plugin Settings: each query word must start a word.
 - `src/lib/domain/terminal-shortcut-binding.ts` — displayed binding for a terminal line-editing action (user override vs platform default); Settings-only, kept out of the startup `terminal-keys.ts`.
-- `src/lib/domain/settings-rows.ts` — general Settings search terms per row (`SETTINGS_ROWS`) and per-section row lists with platform-only rows (`settingsSectionRows`).
+- `src/lib/domain/settings-rows.ts` — general Settings search terms per row (`SETTINGS_ROWS`) the cards of rows per section with platform-only rows (`settingsGroups`), and the sections and their search matches (`SETTINGS_SECTIONS`, `matchingSettingsSections`).
 
 ## Shared text services — new files
 
@@ -1281,6 +1293,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `git_index_lock.rs` — `with_locked_index`: every libgit2 index writer (stage, unstage, discard) holds `index.lock` from read to write, editing a private mtime-preserving copy and renaming it over `index.lock` then `index`, so a concurrent git command fails instead of being silently overwritten (#1617); `IndexCase` picks exact-case or the repository's `core.ignorecase` lookups.
 - `process_ext/pipe_capture.rs` — shared Unix/Windows bounded stdout pipe capture with optional streaming and independently truncated prefix/suffix diagnostics; process-exit retirement drains queued bytes without a scheduling deadline.
 - `process_ext/windows_job.rs` — attach suspended launchers to kill-on-close JobObjects before descendants can start.
+- `process_ext/owned_tree.rs` — a long-lived child (plugin backend) and its descendants as one owner: process group or JobObject, killed before the child is reaped.
 - `native_deadline.rs` — scoped monotonic native lock, queue and RPC budgets.
 - `durable_dir.rs` — per-platform directory-entry durability barrier (Unix fsync, Windows writable directory-handle flush).
 - `service_state/artifacts.rs` — captured inputs, reserved output stages, sealing, acquisition proof and retained artifact custody.
@@ -1342,7 +1355,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `linux_mount_watch.rs` — POLLPRI watch on `/proc/self/mountinfo` that pushes `drives-changed` when mount-table-derived drives (rclone FUSE, bind/manual mounts) change. The opt-in real-kernel/namespace test moved to `src-tauri/crates/explorer-platform/test_support/linux_mount_watch.rs` (#926); run via `cargo test --lib files::linux_mount_watch::privileged_tests -- --ignored` under the documented `unshare`.
 - `linux_volume_monitor.rs` — one long-lived UDisks2 subscription (ObjectManager + PropertiesChanged + NameOwnerChanged) feeding a cached snapshot, 30 s backstop resync, reconnect/fallback, and `drives-changed` notifications.
 - `external_apps.rs` — open files / image viewers / terminals externally.
-- `open_with.rs` — Linux suitable GIO application catalogue and revalidated desktop-ID launch for regular files, without association changes.
+- `open_with.rs` — Linux suitable GIO application catalogue and revalidated desktop-ID launch for regular files, without association changes; on Windows, the system Open with dialog on its own STA thread (#2199).
 - `recycle_bin.rs` — opens the OS Recycle Bin view (#2112): Linux FileManager1 `trash:///` with a graphical-file-manager fallback only on definite unavailability, Windows `shell:RecycleBinFolder`, macOS `~/.Trash`. #660/#757 tests in `src-tauri/crates/explorer-platform/test_support/issue_660_*.rs`.
 - `src-tauri/crates/explorer-platform/src/files/recovery/journal.rs` — bounded opaque SQLite records, recognized schema, unique global generations, atomic multi-record admission and transactional compare-and-swap writes.
 - `src-tauri/crates/explorer-platform/src/files/entry_version.rs` — shared bounded object/content/mode/ownership observations that survive link and rename operations; durable shape validation.
@@ -1375,6 +1388,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/src/wallpaper/macos_store.rs` — pure, fail-safe logic for the private `com.apple.wallpaper/Store/Index.plist`: image URLs from `Files` (14/15) or the nested `Configuration` plist (26), detect macOS's fresh entry for the image, rewrite to all-Spaces mode (`AllSpacesAndDisplays` ← that entry, `Spaces`/`Displays` emptied), `coverage` (incl. macOS 26's reloaded per-Space form), `kept_everywhere` (reloaded form must keep every Space/display recorded before the rewrite), rewrite keeps per-Space `Idle`, bounded `describe` for logs (#1441, #1731).
 - `src-tauri/crates/explorer-platform/src/wallpaper/plist_bounds.rs` — pre-parse cost bounds for property lists: binary offset-table walk (expanded value count, depth, cycles) and XML element/depth scan, so shared-reference DAGs and deep nesting are refused before `plist` parses them (#1731).
 - `src-tauri/crates/explorer-platform/src/wallpaper/bounded.rs` — `hand_off` (executor-generic PENDING/RUNNING/ABANDONED handoff: start deadline, then grace for started work, late runs are no-ops) and `run_command` (subprocess killed at its timeout, pipes drained) for the macOS wallpaper flow (#1731).
+- `src-tauri/crates/explorer-platform/src/wallpaper/windows_picture.rs` — the file Windows is handed: WebP and GIF (by content) as a PNG copy in the app's local data folder, anything else as it is (#2129).
 - `src-tauri/crates/explorer-platform/src/archive.rs` — ZIP compress/extract engine (#2068): `run` selects a free output, admits its recovery claims (Linux) through `files::admission::admitted_execute`, streams the zip walk on the executor with `zip-progress`/`unzip-progress` through an optional `ProgressSink`, cancels via `cancel_compress`/`cancel_extract` or when the shell's `lifetime::Owner` retires, enforces the zip-slip and zip-bomb guards, and returns the forward `MutationOutcome`. Admission, cancellation, renderer-detach and cleanup contracts in `src-tauri/crates/explorer-platform/test_support/archive_admission.rs`.
 - `src-tauri/crates/explorer-platform/src/archive/listing.rs` — read-only ZIP listing (`list_archive_contents`, one directory level of entries, core's Name order) for the Preview pane (#2027).
 - `src-tauri/crates/explorer-platform/src/palette.rs` — median-cut dominant-color extraction (`extract_palette`) for theme-from-image, behind `native-codecs` with `thumbnails`' decode limits (#203, #2068).
@@ -1388,6 +1402,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/src/update_check/eligibility.rs` — pure policy: which installs may replace themselves (Windows NSIS/MSI, installed macOS `.app`, an AppImage running from its own writable image); deb/rpm, unbundled, Arch and Nix installs stay notify-only. `Bundle` is the platform's view of Tauri's bundle type.
 - `src-tauri/crates/explorer-platform/src/update_check/release_order.rs` — pure release chronology across the 1.28 → 0.28 version reset (#1783): era first (0.0–0.27, 1.0–1.28, then 0.28+ in version order); the updater's `version_comparator` and the notify-only comparison. Its order vectors (`src-tauri/test_support/release-order-vectors.json`, `[candidate, current, expected]`) are shared with `isReleasedAfter`'s tests in `tests/update-channel.test.ts` (#1803).
 - `src-tauri/crates/explorer-platform/src/update_check/restart_fds.rs` — Linux: marks every descriptor above stderr close-on-exec before the update relaunch, so the new process does not inherit (and pin) the old AppImage's FUSE mount.
+- `src-tauri/crates/explorer-platform/src/update_check/system_updater.rs` — which system updater (apt, dnf, `arch_install.sh`) delivers releases to this install (#2001): the registered repository file must exist and be enabled; fills `UpdateOffer.system_updater` for the notice.
 - `src-tauri/crates/explorer-platform/src/self_update.rs` — Tauri-free signed self-update (#2209) mirroring `tauri-plugin-updater` v2: `Updater::check(current)` → `Update::download_and_install(progress)` → `InstallOutcome`; manifest platform keys, `Env` (OS, exe, `$APPDIR`/`$APPIMAGE`), `Transport` and `Spawner` seams, `install_latest` for the GPUI shell's `update_installer`. Signature verified before any write.
 - `src-tauri/crates/explorer-platform/src/self_update/verify.rs` — minisign verification (base64 pubkey/signature as in tauri.conf.json) and the signed-version check.
 - `src-tauri/crates/explorer-platform/src/self_update/install.rs` — per-OS install: AppImage temp-write + fsync + atomic rename, macOS `.app.tar.gz` extract + bundle swap (APFS exchange, else two renames with restore), Windows NSIS passive spawn.
@@ -1428,6 +1443,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 ### src-tauri/crates/explorer-platform/src/ — AI text service and installed-plugin runtime (#2036; the app keeps their Tauri commands).
 
 - `src-tauri/crates/explorer-platform/src/ai_rename.rs` — AI rename suggestions via the Gemini CLI (#145); the public `build_prompt` and its text-service split `text_prompt` (#2076).
+- `src-tauri/crates/explorer-platform/src/app_shortcuts.rs` — Windows only: points the user's own Start Menu and taskbar shortcuts to the app at the chosen icon resource, which the taskbar draws (#2335); called by the GPUI shell's `ui/app_icon.rs`.
 - `src-tauri/crates/explorer-platform/src/ai_organize.rs` — AI destination suggestions via the Gemini CLI (#158); the public `build_prompt` and its text-service split `text_prompt` (#2076).
 - `src-tauri/crates/explorer-platform/src/gemini.rs` — shared Gemini API-key resolution for shelling out to the `gemini` CLI.
 - `src-tauri/crates/explorer-platform/src/config_paths.rs` — `config_root`, `config_dir` and symlink-following `resolve_write_target`, re-exported by the app's `config.rs`; `ConfigRootOverride` gives real-platform tests a private root (`cfg(test)`/`test-support`, #2076).
@@ -1472,6 +1488,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/src/file_history/model.rs` — pure per-client/shared history admission, reserved forward/opposite ordering, partial settlement, branch/clear retirement and retained-history bounds.
 - `src-tauri/crates/explorer-platform/src/file_history/plan.rs` — owned directional inverse requests and pre-execution refresh projection; preserves invalid leaves in their partial-execution position and derives move parents from recorded effect paths.
 - `src-tauri/crates/explorer-platform/src/file_history/retention.rs` — complete history-entry budget for forward and inverse recovery; preserves unfinished work and a dependency-safe prefix of the opposite execution with explicit warnings.
+- `src-tauri/crates/explorer-platform/src/file_history/service.rs` — shared Tauri-free mutation/history service (`MutationService`, `NativeOperations`, forward/inverse settlement and cross-platform recovery runtime helpers).
 - `src-tauri/crates/explorer-platform/src/shared_history/mod.rs`, `src-tauri/crates/explorer-platform/src/shared_history/model.rs`, `src-tauri/crates/explorer-platform/src/shared_history/store.rs` — pure bounded history policy and cross-process SQLite transactions.
 
 ### src-tauri/crates/explorer-platform/src/ — settings, config watch, reports and load diagnostics (#2044; the app keeps their Tauri commands, the crash/log folders, the panic hook and the emitters).
@@ -1547,3 +1564,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/test_support/github_pr_actions.rs` — `git_pr_action` subprocess contracts through the checked-in `test_support/fixtures/github-gh.sh` launcher: argv/cwd, explicit repo, branch and remote rechecks, CLI errors and badge-cache invalidation (moved from `src-tauri/test_support/`, #2089).
 - `src-tauri/crates/explorer-platform/test_support/service_endpoints_stub.rs` — offline contracts for `git_open_prs`, `git_failed_ci_checks` and `git_author_avatar` against the loopback stub, a fake `gh` and a private avatar cache root (#2097).
 - `src-tauri/crates/explorer-platform/test_support/github_pr_mutation_repair.rs` — PR mutation repair contracts: explicit host, cross-window admission until reap, lost acknowledgement stays uncertain and is never replayed (ADR 0006, #1626; moved #2089).
+
+## src-tauri/crates/explorer-gpui/ — Native GPUI shell, the released app
+
+Not mapped here: the crate's `README.md`, `CLAUDE.md` and `docs/gpui-parity-backlog.md` are its map (`validate.py --coverage` skips it).

@@ -223,8 +223,9 @@ pub fn display(path: &Path) -> String {
     wire_path::lossy(&wire_path::encode_path(path)).into_owned()
 }
 
-/// Where `tauri::PathResolver::app_log_dir` puts the log for this app.
-fn log_dir() -> Option<PathBuf> {
+/// The app's log folder (`tauri::PathResolver::app_log_dir`'s), which holds
+/// `crashes/` and `sessions/` too.
+pub fn log_dir() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         dirs::home_dir().map(|home| home.join("Library/Logs").join(IDENTIFIER))

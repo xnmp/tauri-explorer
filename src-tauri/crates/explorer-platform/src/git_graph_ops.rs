@@ -497,6 +497,14 @@ pub enum ResetMode {
 }
 
 impl ResetMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Soft => "soft",
+            Self::Mixed => "mixed",
+            Self::Hard => "hard",
+        }
+    }
+
     /// Parses the IPC spelling (`soft` | `mixed` | `hard`).
     pub fn parse(mode: &str) -> Result<Self, AppError> {
         match mode {

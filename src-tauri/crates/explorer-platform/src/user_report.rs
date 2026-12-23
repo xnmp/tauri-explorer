@@ -5,12 +5,12 @@ use serde::{Deserialize, Serialize};
 use crate::media_magic::report_image_media_type;
 use crate::media_magic::valid_media_magic;
 const DEFAULT_REPORT_URL: &str = "https://tauri-explorer.vercel.app/api/report";
-const MAX_ATTACHMENTS: usize = 3;
-const MAX_ATTACHMENT_BYTES: usize = 2 * 1024 * 1024;
-const MAX_ATTACHMENTS_BYTES: usize = 3 * 1024 * 1024;
-const MAX_TITLE_UNITS: usize = 120;
+pub const MAX_ATTACHMENTS: usize = 3;
+pub const MAX_ATTACHMENT_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_ATTACHMENTS_BYTES: usize = 3 * 1024 * 1024;
+pub const MAX_TITLE_UNITS: usize = 120;
 const MAX_ATTACHMENT_NAME_UNITS: usize = 120;
-const MAX_CONTACT_UNITS: usize = 100;
+pub const MAX_CONTACT_UNITS: usize = 100;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -158,7 +158,7 @@ pub enum DiagnosticKind {
 }
 
 impl DiagnosticKind {
-    fn summary(self) -> &'static str {
+    pub fn summary(self) -> &'static str {
         match self {
             DiagnosticKind::CrashReport => "Crash report",
             DiagnosticKind::SlowLoads => "Slow folder-load diagnostics",
@@ -180,7 +180,7 @@ pub struct Environment<'a> {
     pub fields: &'a [crate::environment::EnvironmentField],
 }
 
-const MAX_REPORT_DESCRIPTION_UNITS: usize = 8000;
+pub const MAX_REPORT_DESCRIPTION_UNITS: usize = 8000;
 /// The relay's body ceiling (`maxRelayBodyUnits` in the relay contract).
 const MAX_RELAY_BODY_UNITS: usize = 8500;
 /// Cap on the environment block, so the dialog's fixed overhead allowance

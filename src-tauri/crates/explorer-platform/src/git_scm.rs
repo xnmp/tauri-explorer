@@ -546,11 +546,10 @@ pub fn stage_paths_with(
     let workdir = repo
         .workdir()
         .ok_or_else(|| AppError::Other("git: bare repository has no working tree".into()))?;
-    // Index paths are text to git2: decode each, refusing non-UTF-8 before
-    // any effect (#1592).
+    // Decode every path before any effect (#1592).
     let paths = paths
         .iter()
-        .map(|p| crate::wire_path::native_text(p))
+        .map(|p| crate::wire_path::decode(p))
         .collect::<Result<Vec<_>, _>>()?;
     // Read, update and write under one `index.lock` (#1617), with the
     // repository's own case handling as `Repository::index()` gives it.
@@ -559,7 +558,7 @@ pub fn stage_paths_with(
         crate::git_index_lock::IndexCase::Repository,
         |index| {
             for p in &paths {
-                let pp = Path::new(&**p);
+                let pp: &Path = p;
                 // Deleted files: remove from index. Others: add.
                 let abs = workdir.join(pp);
                 // `symlink_metadata`: a dangling symlink is a real entry to stage.

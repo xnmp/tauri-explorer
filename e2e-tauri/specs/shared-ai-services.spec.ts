@@ -326,8 +326,8 @@ async function choose(select: ChainablePromiseElement, value: string): Promise<v
 async function textProfile(name: string, model: string): Promise<string> {
   const root = $(".language-models");
   await root.$("button=Add profile").click();
-  // A new profile starts as Codex CLI; its editor must show that, not the previous profile's protocol.
-  await browser.waitUntil(async () => (await root.$("label*=Edit profile").$("select").getValue()) !== "" , { timeoutMsg: "the new profile was not selected" });
+  // A new profile opens as Codex CLI; its editor must show that, not the previous profile's protocol.
+  await browser.waitUntil(async () => (await root.$("label*=Name").$("input").getValue()) === "New connection", { timeoutMsg: "the new profile was not opened" });
   expect(await root.$("label*=Executable path").isExisting()).toBe(true);
   expect(await root.$("label*=Protocol").$("select").getValue()).toBe("codex-cli");
   await choose(root.$("label*=Protocol").$("select"), "openai-chat-completions");
@@ -341,20 +341,22 @@ async function textProfile(name: string, model: string): Promise<string> {
   await root.$("label*=Model ID").$("input").setValue(model);
   await root.$("label*=API root").$("input").setValue(textRoot);
   expect(await root.$("label*=Credential source").$("select").getValue()).toBe("none");
-  return root.$("label*=Edit profile").$("select").getValue();
+  return (await root.$(".profile:has(.profile-body)").getAttribute("data-profile-id"))!;
 }
 async function saveTextDefault(profileId: string): Promise<void> {
   const root = $(".language-models");
-  await choose(root.$("label*=Default profile").$("select"), profileId);
-  const enabled = root.$("label*=Enable language models").$("input");
+  const profile = root.$(`.profile[data-profile-id="${profileId}"]`);
+  if (!await profile.$(".profile-body").isExisting()) await profile.$(".profile-header").click();
+  await profile.$("button=Make default").click();
+  const enabled = root.$("input[aria-label='Enable language models']");
   if (!await enabled.isSelected()) await enabled.click();
-  const save = root.$("button=Save language models");
+  const save = root.$("button=Save");
   await save.click();
-  await browser.waitUntil(async () => !(await save.isEnabled()) && (await domText(".language-models")).includes("Language model settings saved."),
+  await browser.waitUntil(async () => !(await save.isExisting()) && (await domText(".language-models")).includes("Language model settings saved."),
     { timeout: 10_000 }).catch(async () => {
     throw new Error(`language model settings were not saved: ${JSON.stringify(await browser.execute(() => ({
       messages: [...document.querySelectorAll('.language-models [role="alert"], .language-models [role="status"]')].map(node => node.textContent?.trim()),
-      saveEnabled: [...document.querySelectorAll(".language-models button")].filter(button => button.textContent?.includes("Save language models")).map(button => !(button as HTMLButtonElement).disabled),
+      saveEnabled: [...document.querySelectorAll<HTMLButtonElement>(".language-models .save-bar .primary")].map(button => !button.disabled),
     })))}`);
   });
   const saved = await invoke("ai_connections_read");

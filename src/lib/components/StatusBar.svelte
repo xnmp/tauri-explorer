@@ -6,12 +6,14 @@
   Toggleable with Alt+M U.
 -->
 <script lang="ts">
+  import { tileNamesShown } from "$lib/state/tile-names";
   import type { Snippet } from "svelte";
   let { children }: { children?: Snippet } = $props();
 
   import { windowTabsManager } from "$lib/state/window-tabs.svelte";
   import { formatSize } from "$lib/domain/file";
   import { getSelectedEntries } from "$lib/state/selection";
+  import { settingsStore } from "$lib/state/settings.svelte";
 
   const explorer = $derived(windowTabsManager.getActiveExplorer());
   const entries = $derived(explorer?.ownDisplayEntries ?? []);
@@ -37,10 +39,21 @@
   );
 
   const currentPath = $derived(explorer?.currentPath ?? "");
+  // The active pane's Tiles show no names (#2226): say so, and offer them back.
+  const tileNamesHidden = $derived(explorer?.viewMode === "tiles" && !explorer.showsPluginView && !tileNamesShown(explorer.ownEntries));
 </script>
 
 <div class="status-bar" data-region="status-bar">
   <div class="status-left">
+    {#if tileNamesHidden}
+      <div class="names-hidden">
+        <button type="button" class="names-hint" aria-label="File names are hidden" aria-describedby="names-hidden-card">?</button>
+        <div class="names-card" id="names-hidden-card">
+          <span>File names are hidden</span>
+          <button type="button" class="names-show" onclick={() => settingsStore.update({ tileNames: true })}>Show names</button>
+        </div>
+      </div>
+    {/if}
     <span class="status-item">
       {totalCount} item{totalCount !== 1 ? "s" : ""}
       {#if folderCount > 0 && fileCount > 0}
@@ -115,6 +128,88 @@
 
   .selected-info {
     color: var(--accent-text, var(--accent));
+  }
+
+  .names-hidden {
+    position: relative;
+    display: flex;
+    flex-shrink: 0;
+  }
+
+  .names-hint {
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: 1px solid var(--control-stroke);
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+    cursor: help;
+  }
+
+  .names-hidden:is(:hover, :focus-within) .names-hint {
+    background: var(--subtle-fill-tertiary);
+    color: var(--text-primary);
+  }
+
+  /* Shown while the hint or the card itself is hovered or focused; the clear
+     bottom border bridges the gap, so the pointer can cross to the button. */
+  .names-card {
+    position: absolute;
+    left: -8px;
+    bottom: 100%;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 8px 8px 12px;
+    border-bottom: 8px solid transparent;
+    color: var(--text-primary);
+    white-space: nowrap;
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity var(--transition-fast), visibility var(--transition-fast);
+  }
+
+  .names-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border: 1px solid var(--surface-stroke);
+    border-radius: var(--radius-md);
+    background: var(--background-solid);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+  }
+
+  .names-hidden:is(:hover, :focus-within) .names-card {
+    visibility: visible;
+    opacity: 1;
+  }
+
+  .names-show {
+    height: 24px;
+    padding: 0 10px;
+    border: 1px solid var(--control-stroke);
+    border-radius: var(--radius-sm);
+    background: var(--subtle-fill-secondary);
+    color: var(--text-primary);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .names-show:hover {
+    background: var(--subtle-fill-tertiary);
+  }
+
+  .names-hidden button:focus-visible {
+    outline: 2px solid var(--focus-stroke-outer);
+    outline-offset: 1px;
   }
 
   .status-path {

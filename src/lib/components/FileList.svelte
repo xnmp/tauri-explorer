@@ -519,7 +519,7 @@
     {:else if holdingView && !explorer.error}
       <!-- Neutral background only while eligibility is unresolved. -->
     {:else if pluginView && paneId && !explorer.error}
-      {#key pluginView.id}
+      {#key pluginView}
         <PluginFileView {explorer} {paneId} view={pluginView} onopen={handleDoubleClick} />
       {/key}
     {:else if explorer.loading}
@@ -674,17 +674,11 @@
      when an optional view's stylesheet arrives after this one. */
   .file-list :global(.entry-item:focus-visible),
   .file-list :global(.entry-item.selected:focus-visible) {
-    outline: 2px solid var(--focus-stroke-outer);
-    outline-offset: -2px;
-    /* Selected rows have a 3px accent edge. The inset outline covers only
-       2px, so make the remaining strip contiguous with the focus indicator. */
-    border-left-color: var(--focus-stroke-outer);
-  }
-
-  .file-list :global(.tile-item:focus-visible),
-  .file-list :global(.tile-item.selected:focus-visible) {
-    /* Tiles put the selected indicator on their 3px bottom edge. */
-    border-bottom-color: var(--focus-stroke-outer);
+    /* A selected entry's own rule paints the fill, so drop targets and layout
+       themes still override it. */
+    --selected-fill: var(--selected-focus-fill);
+    outline: 1px solid var(--entry-focus-edge);
+    outline-offset: -1px;
   }
 
   .file-list:focus {

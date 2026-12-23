@@ -22,8 +22,12 @@
     onopen: (entry: FileEntry) => Promise<void>;
   }
 
-  let { explorer, paneId, view, onopen }: Props = $props();
-  const owner = untrack(() => view.pluginId);
+  let { explorer, paneId, view: registered, onopen }: Props = $props();
+  // The host keys this component on the registration, so one instance serves
+  // one view. Reading the prop reactively would hand it null the moment the
+  // registry drops the view, before the host unmounts it.
+  const view = untrack(() => registered);
+  const owner = view.pluginId;
 
   const pane: FileViewPane = {
     get paneId() { return paneId; },

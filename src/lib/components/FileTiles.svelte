@@ -95,13 +95,12 @@
     padding: 8px;
   }
 
-  /* Mirrors the pane's file-list focus ring: tiles put the selected
-     indicator on their bottom edge. The role qualifier outranks
+  /* Mirrors the pane's file-list focus ring: the role qualifier outranks
      TileSurface's `.tile-item:focus { outline: none }` regardless of
      stylesheet order. */
   .file-tiles-grid :global([role="gridcell"].tile-item:focus-visible) {
-    outline: 2px solid var(--focus-stroke-outer);
-    outline-offset: -2px;
-    border-bottom-color: var(--focus-stroke-outer);
+    --selected-fill: var(--selected-focus-fill);
+    outline: 1px solid var(--entry-focus-edge);
+    outline-offset: -1px;
   }
 </style>

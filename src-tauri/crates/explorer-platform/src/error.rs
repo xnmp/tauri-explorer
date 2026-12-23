@@ -127,6 +127,13 @@ impl From<&str> for AppError {
     }
 }
 
+/// A blocking worker that panicked or was cancelled never reported a result.
+impl From<tokio::task::JoinError> for AppError {
+    fn from(error: tokio::task::JoinError) -> Self {
+        AppError::WorkerFailed(error.to_string())
+    }
+}
+
 impl From<explorer_core::CoreError> for AppError {
     fn from(e: explorer_core::CoreError) -> Self {
         match e {

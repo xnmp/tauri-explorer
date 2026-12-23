@@ -59,6 +59,9 @@ fn rejects_metadata_without_a_usable_path() {
 
 #[test]
 fn scan_lists_valid_items_and_reports_malformed_records_separately() {
+    // The orphan (a record whose file is gone, #2233) is skipped, not
+    // reported: it has nothing to restore, and a trash emptied by another
+    // tool can leave hundreds of them.
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path().join("Trash");
     record(
@@ -106,10 +109,47 @@ fn scan_lists_valid_items_and_reports_malformed_records_separately() {
     assert!(
         inventory.issues[0]
             .error
-            .starts_with("3 items could not be read"),
+            .starts_with("2 items could not be read"),
         "{:?}",
         inventory.issues
     );
+}
+
+#[test]
+fn records_whose_files_are_gone_are_skipped_without_an_issue() {
+    // #2233: /tmp/.Trash-1000 held 126 records like this and every listing
+    // reported them as unreadable.
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("Trash");
+    for index in 0..3 {
+        record(
+            &root,
+            &format!("zeta{index}.md.tauri-1b72"),
+            "[Trash Info]\nPath=/tmp/zeta.md\nDeletionDate=2024-01-02T03:04:05\n",
+            None,
+        );
+    }
+    record(
+        &root,
+        "kept.txt",
+        "[Trash Info]\nPath=/data/kept.txt\n",
+        Some(b"kept"),
+    );
+    let mut inventory = Inventory::default();
+    scan(
+        &Source {
+            root: root.clone(),
+            topdir: None,
+        },
+        &mut inventory,
+    );
+    let names: Vec<_> = inventory
+        .items
+        .iter()
+        .map(|item| &item.entry.name)
+        .collect();
+    assert_eq!(names, ["kept.txt"]);
+    assert!(inventory.issues.is_empty(), "{:?}", inventory.issues);
 }
 
 #[test]

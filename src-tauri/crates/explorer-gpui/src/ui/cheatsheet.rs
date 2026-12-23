@@ -1,0 +1,237 @@
+//! The shortcut cheatsheet (`ShortcutCheatsheet.svelte`, Ctrl+/ or
+//! "Keyboard Shortcut Reference"): the live bindings, user overrides
+//! included, grouped by category. The WebView's 480px modal card leaves
+//! room for one column, and its `80vh` height is scaled by the app zoom
+//! (see `render`). Grouping is `domain::keybindings::cheatsheet`.
+
+use gpui_kit::base::TestTextExt as _;
+use gpui_kit::*;
+
+use crate::domain::commands::{available, Availability};
+use crate::domain::keybindings::{cheatsheet, CheatGroup};
+use crate::domain::row_window::Rows;
+use crate::ui::app_state::AppState;
+use crate::ui::settings::{backdrop, card, DialogEvent};
+use crate::ui::theme::Tokens;
+
+/// `.modal-card { max-width: 480px }`.
+const MODAL_MAX_WIDTH: f32 = 480.;
+
+pub struct CheatsheetView {
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+    groups: Vec<CheatGroup>,
+}
+
+impl EventEmitter<DialogEvent> for CheatsheetView {}
+
+impl Focusable for CheatsheetView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl CheatsheetView {
+    pub fn new(ctx: Availability, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let groups = cheatsheet(&AppState::get(cx).store.keybindings, |id| {
+            available(id, ctx)
+        });
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        Self {
+            focus,
+            scroll: ScrollHandle::new(),
+            groups,
+        }
+    }
+
+    pub fn groups(&self) -> &[CheatGroup] {
+        &self.groups
+    }
+
+    fn key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if e.keystroke.key == "escape" {
+            cx.stop_propagation();
+            cx.emit(DialogEvent::Close);
+        }
+    }
+
+    fn render_group(&self, ix: usize, group: &CheatGroup, tk: &Tokens) -> AnyElement {
+        let upper = group.label.to_uppercase();
+        // `li`: 3px padding round the `kbd` chip (18.5px of line and padding,
+        // zoomed, between two 1px device-pixel borders): 36.3px at 140%,
+        // laid at WebKit's fractional steps (`frac_rows`), not rounded per
+        // row.
+        let rows = Rows::new(&vec![24.5 + 2. / tk.scale; group.entries.len()]);
+        div()
+            .id(SharedString::from(format!("cheat-group-{ix}")))
+            .test_support()
+            .w_full()
+            .mb(tk.px(16.))
+            .flex()
+            .flex_col()
+            .child(
+                // `h3`: 12px uppercase secondary
+                div()
+                    .mb(tk.px(6.))
+                    .text_size(tk.text_px(12.))
+                    // `h3 { letter-spacing: 0.06em }`.
+                    .letter_spacing(tk.tracking(0.06, 12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tk.c(|t| t.text_secondary))
+                    .child(upper.test_text(group.label)),
+            )
+            .child(crate::ui::frac_rows::column(
+                &rows,
+                0..rows.len(),
+                tk,
+                |i, height| {
+                    let (label, keys) = &group.entries[i];
+                    // `li` + `kbd`
+                    div()
+                        .id(SharedString::from(format!("cheat-{}-{i}", group.label)))
+                        .test_support()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(tk.px(12.))
+                        .h(height)
+                        .text_size(tk.text_px(13.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_color(tk.c(|t| t.text_primary))
+                                .child(label.clone().test_text(label.clone())),
+                        )
+                        .child(
+                            // `kbd`: 1px borders, which WebKit snaps to the
+                            // device pixel, round 1px padding and the li's
+                            // 16.5px line, both zoomed unrounded (27.9px at
+                            // 140%, where rounding the padding stepped rows
+                            // 35px against 36.3, PIX-2(i)).
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .h(px(2. + 18.5 * tk.scale))
+                                .px(tk.px(6.))
+                                .rounded(tk.px(4.))
+                                .border_1()
+                                .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+                                .bg(tk.c(|t| t.pressed.over(t.background)))
+                                .text_size(tk.text_px(11.))
+                                .text_color(tk.c(|t| t.text_secondary))
+                                .child(keys.clone().test_text(keys.clone())),
+                        )
+                        .into_any_element()
+                },
+            ))
+            .into_any_element()
+    }
+}
+
+impl Render for CheatsheetView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tk = Tokens::get(cx);
+        // `width: min(860px, 100vw - 48px)`, capped at 480px by `.modal-card`
+        // (`modal.css`), leaving room for one column.
+        let width = (f32::from(window.viewport_size().width) / tk.scale - 48.).min(MODAL_MAX_WIDTH);
+        let hover = tk.c(|t| t.text_primary);
+        let extra_right = if crate::ui::scrollbar::shows(&self.scroll, true) {
+            tk.t.scrollbar().gutter
+        } else {
+            0.
+        };
+        let body = div()
+            .id("cheatsheet-body")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .pl(tk.px(24.))
+            .pr(tk.px(24. + extra_right))
+            .py(tk.px(20.))
+            .child(
+                // `header`: h2 16px and the editor link
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(tk.px(12.))
+                    .mb(tk.px(14.))
+                    .child(
+                        div()
+                            .text_size(tk.text_px(16.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(tk.c(|t| t.text_primary))
+                            .child("Keyboard Shortcuts".test_text("Keyboard Shortcuts")),
+                    )
+                    .child(
+                        div()
+                            .id("cheatsheet-edit")
+                            .test_support()
+                            .text_size(tk.text_px(12.))
+                            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
+                            .text_color(tk.c(|t| t.text_secondary))
+                            .cursor_pointer()
+                            .hover(move |s| s.text_color(hover))
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenKeybindings)),
+                            )
+                            .child("Edit Keyboard Shortcuts".test_text("Edit Keyboard Shortcuts")),
+                    ),
+            )
+            .child(
+                div()
+                    .id("cheat-column-0")
+                    .test_support()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .children(
+                        self.groups
+                            .iter()
+                            .enumerate()
+                            .map(|(i, g)| self.render_group(i, g, &tk)),
+                    ),
+            );
+        backdrop("cheatsheet-backdrop", cx, |_, cx| {
+            cx.emit(DialogEvent::Close)
+        })
+        .child(crate::ui::motion::reveal(
+            card("cheatsheet", width, crate::ui::modal::Card::Panel, &tk)
+                // `max-height: 80vh`, and the app zoom scales viewport
+                // units too, so the WebView's card is 80% of the window
+                // times the zoom. At 140% it is taller than the window:
+                // centred, its title sits above the top edge and the
+                // groups fill the window, which is how the WebView draws
+                // it (parity report, #2022).
+                .max_w(tk.px(width))
+                .max_h(tk.px(0.8 * f32::from(window.viewport_size().height)))
+                .flex_none()
+                .test_support()
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(Self::key))
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(body)
+                        .child(crate::ui::scrollbar::vertical(
+                            "cheatsheet-vbar",
+                            &self.scroll,
+                            &tk,
+                        )),
+                ),
+            "cheatsheet-reveal",
+            tk.px(1.),
+            crate::ui::motion::MODAL_CARD_IN,
+        ))
+    }
+}

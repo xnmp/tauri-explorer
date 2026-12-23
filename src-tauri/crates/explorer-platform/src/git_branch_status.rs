@@ -441,9 +441,7 @@ fn classify_cached(repo_path: &str, limits: ClassifyLimits) -> Result<BranchStat
 
 /// Merged / squash-merged / stale status per branch for the graph's badges.
 pub async fn git_branch_statuses(repo_path: String) -> Result<BranchStatuses, AppError> {
-    crate::executor::spawn_blocking(move || classify_cached(&repo_path, DEFAULT_LIMITS))
-        .await
-        .map_err(|e| AppError::Other(format!("git branch status task join: {e}")))?
+    crate::executor::spawn_blocking(move || classify_cached(&repo_path, DEFAULT_LIMITS)).await?
 }
 
 #[cfg(test)]

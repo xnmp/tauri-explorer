@@ -74,7 +74,7 @@ pub fn opened_times_blocking(paths: &[String]) -> HashMap<String, i64> {
 pub async fn opened_times(paths: Vec<String>) -> Result<HashMap<String, i64>, AppError> {
     crate::executor::spawn_blocking(move || opened_times_blocking(&paths))
         .await
-        .map_err(|error| AppError::WorkerFailed(error.to_string()))
+        .map_err(AppError::from)
 }
 
 #[cfg(test)]

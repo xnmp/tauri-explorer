@@ -1,6 +1,5 @@
 //! System-level commands: native launch context, window theme, log paths.
 //! Extracted from lib.rs so the entry point is pure wiring.
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 use crate::error::AppError;
 
@@ -179,7 +178,7 @@ pub async fn get_log_dir(app: tauri::AppHandle) -> Result<String, AppError> {
         .path()
         .app_log_dir()
         .map_err(|e| AppError::Other(format!("Failed to resolve log directory: {}", e)))?;
-    Ok(log_dir.to_string_lossy().to_string())
+    Ok(crate::wire_path::encode_path(&log_dir).into_owned())
 }
 
 #[cfg(test)]

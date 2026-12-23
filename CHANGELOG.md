@@ -2,6 +2,211 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.51.3 — 2026-12-23
+
+Plugins and Keyboard Shortcuts are now part of the Settings window.
+
+### Changed
+
+- Plugins and Keyboard Shortcuts are sections of Settings instead of windows
+  of their own. Each plugin is listed under Plugins in the sidebar (#2323).
+- The Settings search also finds plugins and their settings (#2323).
+- The default app icon is now called Sunset; the picture is the same. On Windows
+  its setting no longer asks you to reopen the app (#2353).
+
+## v0.51.2 — 2026-12-23
+
+The app opens about twice as fast on Windows, and its windows come back where
+you left them.
+
+### Added
+
+- Each window reopens with its last position, size, maximized state and
+  display. On Wayland only the size is kept (#2296).
+- The README and install guide explain how to install with Scoop (#2332).
+
+### Changed
+
+- On Windows the first frame appears in about half the time: 125 ms instead of
+  272 ms on the machine we measured (#2313).
+
+### Fixed
+
+- On Windows, a tab dragged outside the window keeps its picture under the
+  pointer (#2280).
+- On Windows, the taskbar button follows Settings › Appearance › App Icon the
+  next time the app is opened (#2335).
+- Settings no longer repeats a section's name above it (#2335).
+- Translucency Opacity eases into solid instead of jumping at 100% (#2321).
+- While a preview loads, the spinner shows on its own instead of over the
+  previous image (#2308).
+- A folder's preview updates when a file changes inside the single subfolders
+  it skipped past (#2311).
+
+## v0.51.1 — 2026-12-23
+
+A memory bug on Windows is fixed, plugins can show their own file views, and
+plugin settings are easier to find.
+
+### Added
+
+- Plugins can show their own views of a file. The next TraceExplorer update
+  uses this for its Trace view (#2307).
+- Settings › Plugins has a sidebar for choosing a plugin, and plugin dialogs
+  can offer right-click menus on their settings (#2310).
+- Settings › Appearance › App Icon offers Glint, the new default, and the
+  Classic icon (#2316).
+
+### Fixed
+
+- On Windows, previewing a large image overwrote a few bytes of memory each
+  time, which could close the app (#2326).
+- Settings has round corners on its left side too (#2310).
+- A copy shows its full size as soon as it has been counted (#2307).
+
+## v0.51.0 — 2026-12-23
+
+File names that are not valid text now work across the app, frames stay fast
+with a large selection, and several things the old WebView app did are back.
+
+### Added
+
+- "Select with Edits" adds every edit made from the selected files, and
+  "Toggle Show Lineage" can be run from the palette or a key (#2287).
+- "Set Current View Mode as Default" saves the pane's view for new panes.
+  Switching the view no longer changes that default (#2288).
+- File Recovery shows how much space the retained files use, and warns when
+  the budget is full (#2285).
+- The commit graph and Source Control are read ahead, so they open with
+  content (#2291).
+- Refresh says whether anything changed (#2284).
+- Code and work bookmarks have their own icon and colour (#2286).
+- Many controls have hover text again (#2292).
+
+### Changed
+
+- Selecting everything in a big folder no longer freezes the app. With 50,000
+  files selected in List view a frame took 5.9 seconds and now takes 24 ms
+  (#2297).
+
+### Fixed
+
+- Names that are not valid text work when compressing, extracting, saving a
+  copy, cropping, staging in git, and in the file picker (#1638).
+- Stopping a plugin also stops the programs it started, so one of them can no
+  longer keep the app from closing (#1643).
+- Showing a finished image that was moved or deleted says so (#2289).
+- A refused drag out of the Trash says why (#2290).
+
+## v0.50.0 — 2026-12-23
+
+Tauri Explorer is now a native app. It draws its own interface with GPUI
+instead of a web page in a WebView, so it no longer needs WebView2 on Windows
+or WebKitGTK on Linux (#2281). It installs over earlier versions and updates
+from them.
+
+**When you update:** settings, bookmarks and plugins carry over. Tabs and
+workspaces start afresh. Plugin windows built as web pages do not open; update
+TraceExplorer and Image Generation to versions made for v0.50.0.
+
+### Added
+
+- The app downloads and verifies an update in the background, then restarts
+  into it.
+- Plugins can show native dialogs with searchable grouped dropdowns, menus,
+  thumbnails and several jobs at once (#2281).
+- The Resolution column in Details view sorts (#2275).
+- The address bar marks Google Drive, WSL and removable drives (#2277, #2278).
+
+### Changed
+
+- The Demo, Nano Banana, Upscale and Theme from Image built-in plugins are
+  gone. The Image Generation and TraceExplorer plugins generate and edit
+  images.
+
+### Fixed
+
+- On Windows, deleting from a drive without a Recycle Bin offers to delete
+  permanently (#2276).
+- On Windows, WebP, GIF and network images can be set as wallpaper (#2129),
+  and a zoomable preview shows a magnifying glass (#2270).
+
+### Known gaps
+
+- Trace view, the graph of how images were made, is not in the native app yet.
+- Screen readers and input methods for languages such as Chinese and Japanese
+  have not been verified.
+
+## v0.44.0 — 2026-12-23
+
+### Added
+
+- Settings open as a dialog with a section sidebar and grouped cards; a
+  search still spans every section. Settings → AI lists profiles as an
+  expandable list with a Default badge (#2271).
+- Tiles view says when file names are hidden and offers to show them; names
+  stay visible in folders with no image or video (#2262).
+- Releases can publish signed APT/RPM repositories and the AUR package, off
+  until their keys are configured (#2001).
+- On Windows, toggling Translucency changes windows that are already open
+  (#1923).
+
+### Changed
+
+- Selected entries get a soft accent fill instead of side bars and a heavy
+  focus ring, in Details, List and Tiles (#2261).
+- The Details column resize handle matches the app's other resize handles
+  (#2260).
+
+### Fixed
+
+- Settings search matches words, not scattered letters (#2273).
+- On Windows, Open With shows Windows' own application chooser (#2199).
+- On Windows, deleting several Recycle Bin items removes all of them (#2009).
+
+## v0.43.0 — 2026-12-22
+
+### Added
+
+- Copy and move progress shows how many items are done ("2 of 5 items") and
+  an estimate of the time left (#2256).
+
+### Changed
+
+- The active split pane is marked with a soft accent ring (#2241).
+
+### Fixed
+
+- A single tab split into panes keeps the tab bar hidden (#2253).
+- Setting the wallpaper with hyprpaper 0.8 no longer reports a failure on
+  success, and spawned hyprpaper daemons are reaped (#2249).
+- A plugin file view no longer throws when its plugin is unregistered while
+  it is open (#2250).
+- A hovered scrollbar thumb stays clear of a rounded card corner (#2245).
+
+## v0.42.0 — 2026-12-21
+
+### Added
+
+- Tiles view can hide file names (Settings → Appearance → "Show File Names in
+  Tiles", or "Toggle File Names in Tiles" in the command palette). Tiles then
+  shrink to their thumbnails, names show on hover, and a "Names hidden" pill in
+  the status bar brings them back (#2226).
+- Right-clicking Recycle Bin in the sidebar offers "Empty Recycle Bin…", and
+  the Trash view's background menu offers "Empty Trash…"; both confirm before
+  permanently deleting everything in the Trash (#2234).
+
+### Fixed
+
+- A text, CSV, Markdown or code file larger than 512 KB previews its start
+  instead of showing "File too large" (#2231).
+- Trash records whose file is gone no longer raise an "items could not be
+  read" error every time the Trash is opened (#2233).
+- Clicking an unmounted drive shows a spinner in its sidebar row and a
+  "Mounting…" notice until the drive opens (#2232).
+- The Soft Cards and Hairline Ledger layouts become translucent under a window
+  material like the Default layout (#2225, part of #2224).
+
 ## v0.41.1 — 2026-12-20
 
 ### Fixed

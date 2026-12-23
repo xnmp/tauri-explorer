@@ -42,11 +42,16 @@ for (const mode of ["details", "list", "tiles"] as const) {
     await focusBeforeFileList(page); await page.keyboard.press("Tab");
     await expect(entry).toBeFocused();
     await expect(entry).toHaveCSS("outline-style", "solid");
-    const indicator = await entry.evaluate((element, mode) => {
-      const css = getComputedStyle(element);
-      return { border: mode === "tiles" ? css.borderBottomColor : css.borderLeftColor, outline: css.outlineColor };
-    }, mode);
-    expect(indicator.border).toBe(indicator.outline);
+    // Copying leaves the selection's fill, stronger under the cursor (#2261).
+    const fill = () => entry.evaluate((element) => {
+      const channels = getComputedStyle(element).backgroundColor.match(/[\d.]+/g)!.map(Number);
+      return channels[3] ?? 1;
+    });
+    const focused = await fill();
+    await entry.evaluate((element: HTMLElement) => element.blur());
+    const rest = await fill();
+    expect(rest).toBeGreaterThan(0);
+    expect(focused).toBeGreaterThan(rest);
   });
 }
 

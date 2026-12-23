@@ -161,34 +161,12 @@ fn get_cached_thumbnail(cache_key: &str) -> Option<PathBuf> {
     }
 }
 
-/// Write bytes to `dest` atomically: write a temp file in the same directory,
-/// then rename over the destination so readers never see a half-written file.
-fn write_file_atomic(dest: &Path, data: &[u8]) -> std::io::Result<()> {
-    let parent = dest
-        .parent()
-        .ok_or_else(|| std::io::Error::other("Cache path has no parent directory"))?;
-    let file_name = dest
-        .file_name()
-        .ok_or_else(|| std::io::Error::other("Cache path has no file name"))?
-        .to_str()
-        .ok_or_else(|| std::io::Error::other("Cache file name is not UTF-8"))?
-        .to_owned();
-    let tmp = parent.join(format!(".{}.tmp-{}", file_name, std::process::id()));
-    if let Err(e) = fs::write(&tmp, data) {
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
-    }
-    fs::rename(&tmp, dest).inspect_err(|_| {
-        let _ = fs::remove_file(&tmp);
-    })
-}
-
 /// Save raw JPEG bytes to cache (atomic write), occasionally pruning the cache.
 fn save_to_cache(cache_key: &str, data: &[u8]) {
     if let Some(cache_dir) = get_cache_dir() {
         let _ = fs::create_dir_all(&cache_dir);
         let cache_path = cache_dir.join(format!("{}.jpg", cache_key));
-        let _ = write_file_atomic(&cache_path, data);
+        let _ = crate::config::write_cache_at(&cache_path, data);
         maybe_prune_disk_cache(&cache_dir, data.len() as u64);
     }
 }
@@ -636,12 +614,12 @@ impl UntrustedJpeg {
     fn retained_icc_bytes(&mut self) -> usize {
         let (mut buffer, mut size) = (std::ptr::null_mut(), 0);
         // SAFETY: the handle is live; a returned buffer is ours to free.
-        if unsafe { turbojpeg::raw::tj3GetICCProfile(self.0, &mut buffer, &mut size) } != 0 {
+        if unsafe { tj3GetICCProfile(self.0, &mut buffer, &mut size) } != 0 {
             return 0;
         }
         // SAFETY: `buffer` came from tj3GetICCProfile.
         unsafe { turbojpeg::raw::tj3Free(buffer.cast()) };
-        size as usize
+        size
     }
 }
 
@@ -649,6 +627,103 @@ impl Drop for UntrustedJpeg {
     fn drop(&mut self) {
         // SAFETY: the handle came from tj3Init and is destroyed once.
         unsafe { turbojpeg::raw::tj3Destroy(self.0) }
+    }
+}
+
+// `turbojpeg-sys` declares C's `size_t` as `c_ulong`, 32 bits on Windows, so a
+// call that returns a size through a pointer writes 4 bytes past it there
+// (#2326). Call these instead of that crate's versions, and of the `turbojpeg`
+// functions that compress.
+extern "C" {
+    fn tj3Compress8(
+        handle: turbojpeg::raw::tjhandle,
+        pixels: *const u8,
+        width: libc::c_int,
+        pitch: libc::c_int,
+        height: libc::c_int,
+        pixel_format: libc::c_int,
+        jpeg: *mut *mut u8,
+        jpeg_size: *mut usize,
+    ) -> libc::c_int;
+    #[cfg(test)]
+    fn tj3GetICCProfile(
+        handle: turbojpeg::raw::tjhandle,
+        icc: *mut *mut u8,
+        icc_size: *mut usize,
+    ) -> libc::c_int;
+}
+
+/// A TurboJPEG compressor, freed with its output buffer on drop.
+struct JpegEncoder {
+    handle: turbojpeg::raw::tjhandle,
+    jpeg: *mut u8,
+}
+
+impl Drop for JpegEncoder {
+    fn drop(&mut self) {
+        // SAFETY: both came from TurboJPEG and are freed once; either may be null.
+        unsafe {
+            turbojpeg::raw::tj3Free(self.jpeg.cast());
+            turbojpeg::raw::tj3Destroy(self.handle);
+        }
+    }
+}
+
+/// Encodes unpadded rows of `width` × `height` `pixels` as a JPEG, with
+/// TurboJPEG `params`.
+fn turbo_encode(
+    pixels: &[u8],
+    (width, height): (u32, u32),
+    format: turbojpeg::PixelFormat,
+    params: &[(turbojpeg::raw::TJPARAM, libc::c_int)],
+) -> Result<Vec<u8>, AppError> {
+    use turbojpeg::raw;
+    let row = width as usize * format.size();
+    assert_eq!(pixels.len(), row * height as usize, "unpadded rows");
+    let too_large = |_| AppError::Other("image too large to encode as JPEG".into());
+    let width = libc::c_int::try_from(width).map_err(too_large)?;
+    let height = libc::c_int::try_from(height).map_err(too_large)?;
+    let mut encoder = JpegEncoder {
+        // SAFETY: tj3Init has no preconditions; a null handle is refused.
+        handle: unsafe { raw::tj3Init(raw::TJINIT_TJINIT_COMPRESS as libc::c_int) },
+        jpeg: std::ptr::null_mut(),
+    };
+    if encoder.handle.is_null() {
+        return Err(AppError::Other("turbojpeg init failed".into()));
+    }
+    let error = |context: &str| {
+        // SAFETY: the handle is live; the string is NUL-terminated and copied.
+        let message = unsafe { std::ffi::CStr::from_ptr(raw::tj3GetErrorStr(encoder.handle)) };
+        AppError::Other(format!("{context}: {}", message.to_string_lossy()))
+    };
+    for &(param, value) in params {
+        // SAFETY: the handle is live until `drop`.
+        if unsafe { raw::tj3Set(encoder.handle, param as libc::c_int, value) } != 0 {
+            return Err(error("turbojpeg setup failed"));
+        }
+    }
+    let mut size = 0usize;
+    let mut jpeg = std::ptr::null_mut();
+    // SAFETY: `pixels` holds `height` rows of `width` pixels of `format`
+    // (asserted above); TurboJPEG allocates the output, which `encoder` frees.
+    let status = unsafe {
+        tj3Compress8(
+            encoder.handle,
+            pixels.as_ptr(),
+            width,
+            0,
+            height,
+            format as libc::c_int,
+            &mut jpeg,
+            &mut size,
+        )
+    };
+    let failed = (status != 0 || jpeg.is_null()).then(|| error("turbojpeg compress failed"));
+    encoder.jpeg = jpeg;
+    match failed {
+        Some(error) => Err(error),
+        // SAFETY: a successful compress wrote `size` bytes at `jpeg`.
+        None => Ok(unsafe { std::slice::from_raw_parts(jpeg, size) }.to_vec()),
     }
 }
 
@@ -1532,9 +1607,7 @@ pub async fn get_thumbnail_data(
     size: Option<u32>,
     quality: Option<u8>,
 ) -> Result<String, AppError> {
-    tokio::task::spawn_blocking(move || get_thumbnail_data_sync(path, size, quality))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    tokio::task::spawn_blocking(move || get_thumbnail_data_sync(path, size, quality)).await?
 }
 
 /// Get a tiny 16x16 micro thumbnail for progressive loading.
@@ -1547,8 +1620,7 @@ pub async fn get_micro_thumbnail(
     tokio::task::spawn_blocking(move || {
         get_micro_thumbnail_sync(path, prewarm_size, prewarm_quality)
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    .await?
 }
 
 /// Get a video thumbnail (extracted frame) as a base64 data URI.
@@ -1559,9 +1631,7 @@ pub async fn get_video_thumbnail_data(
     size: Option<u32>,
     quality: Option<u8>,
 ) -> Result<String, AppError> {
-    tokio::task::spawn_blocking(move || get_video_thumbnail_data_sync(path, size, quality))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    tokio::task::spawn_blocking(move || get_video_thumbnail_data_sync(path, size, quality)).await?
 }
 
 /// Configure an explicit ffmpeg binary path (from Settings). Pass an empty
@@ -1578,9 +1648,7 @@ pub async fn set_ffmpeg_path(path: String) {
 /// tile, plus a change fingerprint. Empty `image_paths` (not an error) means
 /// the folder has no eligible images and the UI shows the plain folder icon.
 pub async fn get_folder_preview(path: String) -> Result<FolderPreview, AppError> {
-    tokio::task::spawn_blocking(move || get_folder_preview_sync(path))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    tokio::task::spawn_blocking(move || get_folder_preview_sync(path)).await?
 }
 
 #[cfg(test)]
@@ -2220,34 +2288,9 @@ mod tests {
     }
 
     /// TurboJPEG's own encoder at `edge`², with the given parameters.
-    fn turbo_jpeg(edge: i32, params: &[(turbojpeg::raw::TJPARAM, libc::c_int)]) -> Vec<u8> {
-        use turbojpeg::raw;
+    fn turbo_jpeg(edge: u32, params: &[(turbojpeg::raw::TJPARAM, libc::c_int)]) -> Vec<u8> {
         let rgb: Vec<u8> = (0..edge * edge * 3).map(|i| (i % 251) as u8).collect();
-        // SAFETY: test-only; `rgb` holds `edge` rows of `edge * 3` bytes and
-        // the output buffer is copied before TurboJPEG frees it.
-        unsafe {
-            let handle = raw::tj3Init(raw::TJINIT_TJINIT_COMPRESS as libc::c_int);
-            assert!(!handle.is_null());
-            for &(param, value) in params {
-                assert_eq!(raw::tj3Set(handle, param as libc::c_int, value), 0);
-            }
-            let (mut buffer, mut size) = (std::ptr::null_mut(), 0 as raw::size_t);
-            let status = raw::tj3Compress8(
-                handle,
-                rgb.as_ptr(),
-                edge,
-                0,
-                edge,
-                raw::TJPF_TJPF_RGB as libc::c_int,
-                &mut buffer,
-                &mut size,
-            );
-            assert_eq!(status, 0);
-            let jpeg = std::slice::from_raw_parts(buffer, size as usize).to_vec();
-            raw::tj3Free(buffer.cast());
-            raw::tj3Destroy(handle);
-            jpeg
-        }
+        turbo_encode(&rgb, (edge, edge), turbojpeg::PixelFormat::RGB, params).unwrap()
     }
 
     /// #2140: libjpeg decodes lossless (SOF3) JPEGs only at 1:1, whatever

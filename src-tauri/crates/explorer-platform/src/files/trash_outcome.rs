@@ -41,6 +41,9 @@ pub enum DeleteOutcome {
     Recycled(Vec<u16>),
     /// The source is known to be gone, but the app cannot offer an inverse.
     CommittedWithoutArtifact(String),
+    /// The Shell would have deleted the item for good (a removable drive has
+    /// no Recycle Bin, #2276), so the sink vetoed it before any effect.
+    NoRecycleBin(String),
     Unchanged(String),
     Uncertain(String),
 }
@@ -68,14 +71,27 @@ fn operation_context(evidence: &DeleteCompletionEvidence) -> String {
 
 pub fn classify_delete(evidence: DeleteCompletionEvidence) -> DeleteOutcome {
     if let Some(flags) = evidence.rejected_transfer_flags {
-        return match &evidence.item {
-            DeleteItemCompletion::Missing if !evidence.other_activity => DeleteOutcome::Unchanged(format!(
-                "Windows did not offer Recycle Bin semantics for this item (transfer flags 0x{flags:08X}); the deletion was canceled before it began"
-            )),
-            _ => DeleteOutcome::Uncertain(format!(
-                "Windows reported deletion activity after recycle-only semantics were rejected (transfer flags 0x{flags:08X}); {}",
+        // The veto comes before the root's deletion. The Shell then reports
+        // that failure for the root itself, or nothing at all; anything else
+        // is activity the veto does not explain.
+        let vetoed = match &evidence.item {
+            DeleteItemCompletion::Missing => true,
+            DeleteItemCompletion::One {
+                hresult,
+                artifact: DeletedArtifact::Missing,
+            } => *hresult < 0,
+            _ => false,
+        };
+        return if vetoed && !evidence.other_activity {
+            DeleteOutcome::NoRecycleBin(
+                "Windows has no Recycle Bin for this item, so it was left in place".into(),
+            )
+        } else {
+            DeleteOutcome::Uncertain(format!(
+                "Windows reported deletion activity ({:?}) after recycle-only semantics were rejected (transfer flags 0x{flags:08X}); {}",
+                evidence.item,
                 operation_context(&evidence)
-            )),
+            ))
         };
     }
     match &evidence.item {

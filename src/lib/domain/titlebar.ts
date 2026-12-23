@@ -38,13 +38,12 @@ export function showTitleBar(
 
 /**
  * Whether the tab strip has content of its OWN worth a row: more than one
- * tab, or a renameable single tab whose rename affordance must stay
- * reachable (multi-pane). This is the strip's intrinsic reason to render
- * and says nothing about the row it lives in — components want
- * {@link showTabStrip}.
+ * tab. Pane count never matters — a lone tab split into panes keeps the strip
+ * hidden. This is the strip's intrinsic reason to render and says nothing
+ * about the row it lives in — components want {@link showTabStrip}.
  */
-export function showWindowTabBar(tabCount: number, activeTabRenameable: boolean): boolean {
-  return tabCount > 1 || activeTabRenameable;
+export function showWindowTabBar(tabCount: number): boolean {
+  return tabCount > 1;
 }
 
 /**
@@ -64,12 +63,8 @@ export function showWindowTabBar(tabCount: number, activeTabRenameable: boolean)
  * the extraction transcribed the rule's shape but not all of its clauses. An
  * omittable argument would let the same bug back in silently.
  */
-export function showTabStrip(
-  tabCount: number,
-  activeTabRenameable: boolean,
-  rowHeldOpen: boolean,
-): boolean {
-  return showWindowTabBar(tabCount, activeTabRenameable) || rowHeldOpen;
+export function showTabStrip(tabCount: number, rowHeldOpen: boolean): boolean {
+  return showWindowTabBar(tabCount) || rowHeldOpen;
 }
 
 /**

@@ -142,6 +142,7 @@ fn linux_env(dir: &Path, appimage: bool) -> Env {
         appdir: appimage.then(|| PathBuf::from("/tmp/.mount_App")),
         appimage: appimage.then_some(image),
         windows_nsis: false,
+        windows_program_files: false,
     }
 }
 
@@ -195,7 +196,7 @@ fn install_appimage_with(
         RecSpawner::default(),
     );
     let update = u.check("0.28.0").unwrap().expect("update offered");
-    let result = update.download_and_install(|_, _| {});
+    let result = update.download(|_, _| {}).and_then(|ready| ready.install());
     (dir, image, result)
 }
 
@@ -286,7 +287,8 @@ fn signature_for_another_version_is_rejected() {
         .check("0.28.0")
         .unwrap()
         .unwrap()
-        .download_and_install(|_, _| {});
+        .download(|_, _| {})
+        .and_then(|ready| ready.install());
     assert!(
         matches!(r, Err(UpdateError::SignedVersionMismatch { .. })),
         "{r:?}"
@@ -357,7 +359,7 @@ fn unwritable_directory_errors_and_leaves_the_original() {
     );
     let update = u.check("0.28.0").unwrap().unwrap();
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
-    let result = update.download_and_install(|_, _| {});
+    let result = update.download(|_, _| {}).and_then(|ready| ready.install());
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
     if result.is_ok() {
         return; // running as root: directory modes do not bind
@@ -382,7 +384,8 @@ fn non_appimage_linux_install_defers_to_the_package_manager_without_downloading(
         .check("0.28.0")
         .unwrap()
         .unwrap()
-        .download_and_install(|_, _| {})
+        .download(|_, _| {})
+        .and_then(|ready| ready.install())
         .unwrap();
     assert_eq!(outcome, InstallOutcome::ManagedExternally);
     assert_eq!(downloads.load(Ordering::SeqCst), 0);
@@ -401,7 +404,8 @@ fn inherited_appimage_variable_from_another_app_is_not_trusted() {
         .check("0.28.0")
         .unwrap()
         .unwrap()
-        .download_and_install(|_, _| {})
+        .download(|_, _| {})
+        .and_then(|ready| ready.install())
         .unwrap();
     assert_eq!(outcome, InstallOutcome::ManagedExternally);
     assert_untouched(dir.path(), &image);
@@ -431,6 +435,7 @@ fn mac_env(bundle: &Path) -> Env {
         appdir: None,
         appimage: None,
         windows_nsis: true,
+        windows_program_files: false,
     }
 }
 
@@ -457,7 +462,8 @@ fn macos_bundle_is_swapped_for_the_extracted_one() {
         .check("0.28.0")
         .unwrap()
         .unwrap()
-        .download_and_install(|_, _| {})
+        .download(|_, _| {})
+        .and_then(|ready| ready.install())
         .unwrap();
     assert_eq!(r, InstallOutcome::Replaced(bundle.clone()));
     assert_eq!(fs::read(bundle.join("Contents/MacOS/app")).unwrap(), b"new");
@@ -483,7 +489,8 @@ fn macos_archive_escaping_the_bundle_is_rejected_and_the_old_app_stays() {
         .check("0.28.0")
         .unwrap()
         .unwrap()
-        .download_and_install(|_, _| {});
+        .download(|_, _| {})
+        .and_then(|ready| ready.install());
     assert!(matches!(r, Err(UpdateError::InvalidPayload(_))), "{r:?}");
     assert_eq!(fs::read(bundle.join("Contents/MacOS/app")).unwrap(), b"old");
     assert_eq!(dir_entries(dir.path()), vec!["Explorer.app"]);
@@ -501,6 +508,7 @@ fn windows_installer_is_started_passively_after_verification() {
         appdir: None,
         appimage: None,
         windows_nsis: true,
+        windows_program_files: false,
     };
     let spawner = RecSpawner::default();
     let (u, _) = updater(&keys, env, m, exe.to_vec(), spawner.clone());
@@ -508,7 +516,8 @@ fn windows_installer_is_started_passively_after_verification() {
         .check("0.28.0")
         .unwrap()
         .unwrap()
-        .download_and_install(|_, _| {})
+        .download(|_, _| {})
+        .and_then(|ready| ready.install())
         .unwrap();
     assert_eq!(r, InstallOutcome::InstallerLaunched);
     let calls = spawner.0.lock().unwrap();
@@ -534,6 +543,7 @@ fn windows_installer_is_not_started_for_a_bad_signature() {
         appdir: None,
         appimage: None,
         windows_nsis: true,
+        windows_program_files: false,
     };
     let spawner = RecSpawner::default();
     let (u, _) = updater(&trusted, env, m, exe.to_vec(), spawner.clone());
@@ -541,7 +551,8 @@ fn windows_installer_is_not_started_for_a_bad_signature() {
         .check("0.28.0")
         .unwrap()
         .unwrap()
-        .download_and_install(|_, _| {});
+        .download(|_, _| {})
+        .and_then(|ready| ready.install());
     assert!(matches!(r, Err(UpdateError::Signature(_))));
     assert!(spawner.0.lock().unwrap().is_empty());
 }
@@ -592,7 +603,8 @@ fn macos_install(
         .check("0.28.0")
         .unwrap()
         .unwrap()
-        .download_and_install(|_, _| {});
+        .download(|_, _| {})
+        .and_then(|ready| ready.install());
     (dir, bundle, r)
 }
 
@@ -692,7 +704,8 @@ fn unversioned_signature_is_accepted_by_default_and_refused_when_required() {
             .check("0.28.0")
             .unwrap()
             .unwrap()
-            .download_and_install(|_, _| {});
+            .download(|_, _| {})
+            .and_then(|ready| ready.install());
         (dir, image, r)
     };
     let (_dir, image, r) = run(false);
@@ -704,7 +717,7 @@ fn unversioned_signature_is_accepted_by_default_and_refused_when_required() {
 }
 
 #[test]
-fn windows_non_nsis_install_is_left_to_its_owner_without_downloading() {
+fn windows_portable_copy_is_left_to_its_owner_without_downloading() {
     let keys = Keys::new();
     let m = manifest("0.29.0", "windows-x86_64-msi", keys.sign(b"MZ", "0.29.0"));
     let env = Env {
@@ -714,6 +727,7 @@ fn windows_non_nsis_install_is_left_to_its_owner_without_downloading() {
         appdir: None,
         appimage: None,
         windows_nsis: false,
+        windows_program_files: false,
     };
     let spawner = RecSpawner::default();
     let (u, downloads) = updater(&keys, env, m, b"MZ".to_vec(), spawner.clone());
@@ -721,7 +735,8 @@ fn windows_non_nsis_install_is_left_to_its_owner_without_downloading() {
         .check("0.28.0")
         .unwrap()
         .unwrap()
-        .download_and_install(|_, _| {})
+        .download(|_, _| {})
+        .and_then(|ready| ready.install())
         .unwrap();
     assert_eq!(r, InstallOutcome::ManagedExternally);
     assert_eq!(downloads.load(Ordering::SeqCst), 0);
@@ -746,8 +761,89 @@ fn failed_installer_launch_removes_the_staged_installer() {
 }
 
 #[test]
-fn installer_launch_requires_the_caller_to_exit() {
-    assert!(InstallOutcome::InstallerLaunched.requires_exit());
-    assert!(!InstallOutcome::ManagedExternally.requires_exit());
-    assert!(!InstallOutcome::Replaced(PathBuf::new()).requires_exit());
+fn a_program_files_copy_updates_through_its_msi() {
+    let keys = Keys::new();
+    let msi = b"\xd0\xcf\x11\xe0-package";
+    let m = manifest("0.29.0", "windows-x86_64-msi", keys.sign(msi, "0.29.0"));
+    let env = Env {
+        windows_program_files: true,
+        os: Os::Windows,
+        ..linux_env(Path::new("/"), false)
+    };
+    let spawner = RecSpawner::default();
+    let (u, _) = updater(&keys, env, m, msi.to_vec(), spawner.clone());
+    let job = Job::default();
+    assert_eq!(
+        job.prepare(&u, "0.28.0").unwrap().as_deref(),
+        Some("0.29.0")
+    );
+    assert_eq!(job.install().unwrap(), InstallOutcome::InstallerLaunched);
+    let calls = spawner.0.lock().unwrap();
+    let (program, args) = &calls[0];
+    assert!(program.ends_with("msiexec.exe"));
+    assert_eq!(args[0], "/i");
+    assert_eq!(
+        args[2..],
+        ["/passive", "/promptrestart", "AUTOLAUNCHAPP=True"]
+    );
+    let package = PathBuf::from(args[1].trim_matches('"'));
+    assert_eq!(fs::read(&package).unwrap(), msi);
+    fs::remove_dir_all(package.parent().unwrap()).unwrap();
+}
+
+// An AppImage is replaced only where its folder is writable, which is a Unix check.
+#[cfg(unix)]
+#[test]
+fn every_window_shares_one_download_and_installs_it_only_when_asked() {
+    let keys = Keys::new();
+    let (dir, image) = setup_appimage();
+    let m = manifest("0.29.0", "linux-x86_64-appimage", keys.sign(NEW, "0.29.0"));
+    let (u, downloads) = updater(
+        &keys,
+        linux_env(dir.path(), true),
+        m,
+        NEW.to_vec(),
+        RecSpawner::default(),
+    );
+    let job = Job::default();
+    assert!(matches!(job.install(), Err(UpdateError::Unsupported(_))));
+    for window in [&job, &job.clone()] {
+        assert_eq!(
+            window.prepare(&u, "0.28.0").unwrap().as_deref(),
+            Some("0.29.0")
+        );
+    }
+    assert_eq!(downloads.load(Ordering::SeqCst), 1);
+    assert_untouched(dir.path(), &image);
+    assert_eq!(
+        job.install().unwrap(),
+        InstallOutcome::Replaced(image.clone())
+    );
+    assert_eq!(fs::read(&image).unwrap(), NEW);
+}
+
+#[test]
+fn a_copy_that_cannot_replace_itself_downloads_nothing() {
+    let keys = Keys::new();
+    let m = manifest("0.29.0", "linux-x86_64-deb", keys.sign(NEW, "0.29.0"));
+    let (u, downloads) = updater(
+        &keys,
+        linux_env(Path::new("/"), false),
+        m,
+        NEW.to_vec(),
+        RecSpawner::default(),
+    );
+    assert_eq!(Job::default().prepare(&u, "0.28.0").unwrap(), None);
+    let missing = Path::new("/nonexistent-directory");
+    let m = manifest("0.29.0", "linux-x86_64-appimage", keys.sign(NEW, "0.29.0"));
+    let (image, more) = updater(
+        &keys,
+        linux_env(missing, true),
+        m,
+        NEW.to_vec(),
+        RecSpawner::default(),
+    );
+    assert_eq!(Job::default().prepare(&image, "0.28.0").unwrap(), None);
+    assert_eq!(downloads.load(Ordering::SeqCst), 0);
+    assert_eq!(more.load(Ordering::SeqCst), 0);
 }

@@ -28,11 +28,15 @@ mod verify;
 
 pub use install::{ProcessSpawner, Spawner};
 
+use crate::error::AppError;
 use crate::update_check::release_order::is_newer;
-use crate::update_check::{eligibility::Os, ChannelManifest, CHANNEL_MANIFEST_URL};
+use crate::update_check::{
+    eligibility::Os, latest_release_notice, system_updater, ChannelManifest, UpdateOffer,
+    CHANNEL_MANIFEST_URL, RELEASE_TAG_URL,
+};
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// `plugins.updater.pubkey` in tauri.conf.json (pinned by a test).
@@ -63,27 +67,20 @@ pub enum UpdateError {
     Io(#[from] std::io::Error),
 }
 
-/// What `download_and_install` did.
+/// What `Prepared::install` did.
 #[derive(Debug, PartialEq, Eq)]
 pub enum InstallOutcome {
     /// The AppImage or `.app` at this path now holds the new version; the
     /// caller relaunches it.
     Replaced(PathBuf),
-    /// Windows: the passive installer was started. The caller MUST exit the
-    /// process immediately (`requires_exit`) so the installer can replace the
-    /// running files; nothing has been replaced yet.
+    /// Windows: the passive installer was started. The caller MUST quit now
+    /// so the installer can replace the running files; nothing has been
+    /// replaced yet.
     InstallerLaunched,
-    /// Not self-updatable: a Linux deb/rpm/pacman install or a Windows MSI /
-    /// portable install. The system owns the files, so nothing was
+    /// Not self-updatable: a Linux deb/rpm/pacman install or a Windows
+    /// portable copy. The system owns the files, so nothing was
     /// downloaded or written; tell the user to update that way.
     ManagedExternally,
-}
-
-impl InstallOutcome {
-    /// True when the caller must exit now (see `InstallerLaunched`).
-    pub fn requires_exit(&self) -> bool {
-        matches!(self, Self::InstallerLaunched)
-    }
 }
 
 /// Network seam.
@@ -174,8 +171,11 @@ pub struct Env {
     pub appdir: Option<PathBuf>,
     pub appimage: Option<PathBuf>,
     /// Windows: installed by the NSIS installer (its `uninstall.exe` sits
-    /// beside the exe). MSI and portable installs are not self-updated.
+    /// beside the exe).
     pub windows_nsis: bool,
+    /// Windows: under Program Files, where the MSI installs per machine. A
+    /// copy anywhere else is portable and is not self-updated.
+    pub windows_program_files: bool,
 }
 
 impl Env {
@@ -197,6 +197,10 @@ impl Env {
             windows_nsis: exe
                 .parent()
                 .is_some_and(|dir| dir.join("uninstall.exe").is_file()),
+            windows_program_files: ["ProgramFiles", "ProgramW6432"]
+                .into_iter()
+                .filter_map(var)
+                .any(|dir| exe.starts_with(dir)),
             exe,
             appdir: var("APPDIR"),
             appimage: var("APPIMAGE"),
@@ -229,6 +233,7 @@ impl Env {
                 Ok(Plan::MacApp(bundle.to_path_buf()))
             }
             Os::Windows if self.windows_nsis => Ok(Plan::Nsis),
+            Os::Windows if self.windows_program_files => Ok(Plan::Msi),
             Os::Windows => Ok(Plan::External),
             Os::Other => Err(UpdateError::Unsupported("this OS".into())),
         }
@@ -239,16 +244,31 @@ enum Plan {
     AppImage(PathBuf),
     MacApp(PathBuf),
     Nsis,
+    Msi,
     External,
 }
 
 impl Plan {
+    /// Whether this process can put the update in place: the Windows
+    /// installers elevate themselves, the others replace files beside the
+    /// running copy.
+    fn installable(&self) -> bool {
+        match self {
+            Plan::AppImage(target) | Plan::MacApp(target) => {
+                target.parent().is_some_and(dir_writable)
+            }
+            Plan::Nsis | Plan::Msi => true,
+            Plan::External => false,
+        }
+    }
+
     /// Manifest keys to try, most specific first (the plugin's order).
     fn keys(&self, env: &Env) -> Vec<String> {
         let (os, bundles): (&str, &[&str]) = match self {
             Plan::AppImage(_) => ("linux", &["appimage"]),
             Plan::MacApp(_) => ("darwin", &["app"]),
             Plan::Nsis => ("windows", &["nsis"]),
+            Plan::Msi => ("windows", &["msi"]),
             // Only existence matters: any newer entry means "update it the
             // way you installed it". The manifest publishes `-deb`/`-rpm`.
             Plan::External if env.os == Os::Windows => ("windows", &["nsis", "msi"]),
@@ -261,6 +281,22 @@ impl Plan {
             .chain([base.clone()])
             .collect()
     }
+}
+
+/// Whether this process may create files in `dir`.
+#[cfg(unix)]
+fn dir_writable(dir: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `path` is a valid NUL-terminated string for the call's duration.
+    unsafe { libc::access(path.as_ptr(), libc::W_OK) == 0 }
+}
+
+#[cfg(not(unix))]
+fn dir_writable(_dir: &std::path::Path) -> bool {
+    false
 }
 
 #[derive(Clone)]
@@ -368,15 +404,18 @@ pub struct Update {
 }
 
 impl Update {
-    /// Download, verify, then install. Blocking: call from a blocking worker.
+    /// Download and verify. Blocking: call from a blocking worker.
     /// `progress(received, total)` runs per chunk.
-    pub fn download_and_install(
-        &self,
+    pub fn download(
+        self,
         mut progress: impl FnMut(u64, Option<u64>),
-    ) -> Result<InstallOutcome, UpdateError> {
+    ) -> Result<Prepared, UpdateError> {
         let inner = &self.updater.0;
         if matches!(self.plan, Plan::External) {
-            return Ok(InstallOutcome::ManagedExternally);
+            return Ok(Prepared {
+                update: self,
+                bytes: Vec::new(),
+            });
         }
         let bytes = inner.transport.download(&self.url, &mut progress)?;
         verify::verify(
@@ -386,30 +425,113 @@ impl Update {
             &self.version,
             inner.config.require_signed_version,
         )?;
-        match &self.plan {
-            Plan::AppImage(path) => install::install_appimage(path, &bytes),
-            Plan::MacApp(bundle) => install::install_app_bundle(bundle, &bytes),
-            Plan::Nsis => install::install_nsis(&bytes, &self.version, &*inner.spawner),
+        Ok(Prepared {
+            update: self,
+            bytes,
+        })
+    }
+}
+
+/// A downloaded payload whose signature was accepted.
+pub struct Prepared {
+    update: Update,
+    bytes: Vec<u8>,
+}
+
+impl Prepared {
+    pub fn install(&self) -> Result<InstallOutcome, UpdateError> {
+        let Update {
+            updater,
+            plan,
+            version,
+            ..
+        } = &self.update;
+        let spawner = &*updater.0.spawner;
+        match plan {
+            Plan::AppImage(path) => install::install_appimage(path, &self.bytes),
+            Plan::MacApp(bundle) => install::install_app_bundle(bundle, &self.bytes),
+            Plan::Nsis => install::install_nsis(&self.bytes, version, spawner),
+            Plan::Msi => install::install_msi(&self.bytes, version, spawner),
             Plan::External => Ok(InstallOutcome::ManagedExternally),
         }
     }
 }
 
-/// The GPUI shell's `update_installer` seam: check the production channel
-/// from `current_version` and install what it offers. `Ok(None)`: nothing
-/// newer for this install.
-pub async fn install_latest(
+/// The process's one update, shared by every window: downloaded once, kept in
+/// memory until the user restarts into it. The lock is held across the
+/// download, so a second window's check waits and then sees the same update.
+#[derive(Clone, Default)]
+pub struct Job(Arc<Mutex<Option<Prepared>>>);
+
+impl Job {
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<Prepared>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The version now ready to install. `None`: nothing newer, or this copy
+    /// cannot replace itself, in which case nothing is downloaded.
+    pub fn prepare(
+        &self,
+        updater: &Updater,
+        current_version: &str,
+    ) -> Result<Option<String>, UpdateError> {
+        let mut slot = self.slot();
+        if slot.is_none() {
+            *slot = updater
+                .check(current_version)?
+                .filter(|update| update.plan.installable())
+                .map(|update| update.download(|_, _| {}))
+                .transpose()?;
+        }
+        Ok(slot.as_ref().map(|ready| ready.update.version.clone()))
+    }
+
+    /// Install what `prepare` downloaded. A failure keeps it, so a declined
+    /// elevation prompt can be retried.
+    pub fn install(&self) -> Result<InstallOutcome, UpdateError> {
+        match self.slot().as_ref() {
+            Some(ready) => ready.install(),
+            None => Err(UpdateError::Unsupported(
+                "no update is ready to install".into(),
+            )),
+        }
+    }
+}
+
+/// The native shell's update check. With `auto_install`, a copy that can
+/// replace itself gets the newer release downloaded into `job` and a `ready`
+/// offer; any other, or a failed download, gets the notice that a release
+/// exists.
+pub async fn latest_offer(
+    job: Job,
     current_version: &'static str,
-) -> Result<Option<InstallOutcome>, UpdateError> {
-    crate::executor::spawn_blocking(move || {
-        let updater = Updater::production()?;
-        updater
-            .check(current_version)?
-            .map(|update| update.download_and_install(|_, _| {}))
-            .transpose()
-    })
-    .await
-    .map_err(|e| UpdateError::Network(format!("Task join error: {e}")))?
+    auto_install: bool,
+) -> Result<Option<UpdateOffer>, AppError> {
+    if auto_install {
+        let prepared = crate::executor::spawn_blocking(move || {
+            job.prepare(&Updater::production()?, current_version)
+        })
+        .await?;
+        match prepared {
+            Ok(Some(version)) => {
+                return Ok(Some(UpdateOffer {
+                    url: format!("{RELEASE_TAG_URL}{version}"),
+                    version,
+                    ready: true,
+                    system_updater: None,
+                }))
+            }
+            Ok(None) => {}
+            Err(e) => log::warn!("Update(self-update-unavailable): {e}"),
+        }
+    }
+    let notice = latest_release_notice(current_version).await?;
+    Ok(notice.map(|offer| UpdateOffer {
+        system_updater: std::env::current_exe()
+            .ok()
+            .and_then(|exe| system_updater::detect_for_executable(&exe)),
+        ..offer
+    }))
 }
 
 #[cfg(test)]

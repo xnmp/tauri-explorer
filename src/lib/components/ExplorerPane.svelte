@@ -493,14 +493,16 @@ import { nextRemovableRoot } from "$lib/domain/drives";
       opacity var(--transition-fast);
   }
 
-  /* Active border only shows in dual pane mode */
+  /* Active border only shows in dual pane mode: a soft accent ring. */
   .explorer-pane.active {
-    border-color: var(--accent);
-    box-shadow: var(--shadow-card, 0 1px 3px rgba(0, 0, 0, 0.06)), 0 0 6px -2px var(--accent);
+    border-radius: 8px;
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    box-shadow: var(--shadow-card, 0 1px 3px rgba(0, 0, 0, 0.06)), 0 0 0 3px color-mix(in srgb, var(--accent) 8%, transparent);
   }
 
   /* Inactive pane in dual pane mode */
   .explorer-pane.inactive {
+    border-radius: 8px;
     opacity: 0.7;
     border-color: var(--divider);
   }

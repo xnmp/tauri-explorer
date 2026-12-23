@@ -11,7 +11,7 @@ const installHang = job("webkit-tests (3)", "cancelled", [
   step("Set up job"), step("Run actions/checkout@v7"), step("Install dependencies", "cancelled"), step("E2E tests (WebKit)", "skipped"),
 ]);
 const testFailure = job("chromium (2)", "failure", [step("Set up job"), step("E2E tests", "failure")]);
-const gate = job("webkit", "failure", [step("Require all WebKit browser outcomes", "failure")]);
+const gate = job("rust", "failure", [step("Require all Rust suite outcomes", "failure")]);
 
 describe("failingStep", () => {
   it("names the first unsuccessful step", () => {
@@ -175,8 +175,7 @@ describe("workflow wiring", () => {
   });
 
   it.each([
-    ["frontend", "frontend-checks chromium chromium-view-modes"],
-    ["webkit", "webkit-tests"],
+    ["frontend", "frontend-checks"],
     ["rust", "rust-suite"],
   ])("reports %s's upstream results without letting the report decide", (gateId, needed) => {
     const steps = load("ci.yml").jobs[gateId].steps as { run?: string; "continue-on-error"?: boolean }[];

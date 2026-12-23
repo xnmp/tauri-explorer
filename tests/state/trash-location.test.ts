@@ -18,7 +18,7 @@ vi.mock("$lib/api/trash", () => ({
   deleteTrashItems: mocks.deleteTrashItems,
 }));
 
-import { completeTrashDrop, installTrashActions, listTrashLocation, restoreDroppedTrash, restoreFromTrash } from "$lib/state/trash-location";
+import { completeTrashDrop, emptyTrash, installTrashActions, listTrashLocation, restoreDroppedTrash, restoreFromTrash } from "$lib/state/trash-location";
 import { installTrashLocation } from "$lib/state/trash-provider";
 import { createExplorerState, type ExplorerInstance } from "$lib/state/explorer.svelte";
 import { registerFsProvider, clearFsProviders } from "$lib/plugins/fs-providers";
@@ -229,7 +229,7 @@ describe("Trash as an explorer location", () => {
     const unrecorded = { ...entries[0], trash: { ...entries[0].trash!, originalPath: null, originalFolder: null } };
     expect(trashOnly([unrecorded])).toEqual(["Permanently Delete…"]);
     expect(trashOnly([entries[0], unrecorded])).toEqual(["Permanently Delete…"]);
-    expect(trashOnly([])).toEqual(["Open in System File Manager"]);
+    expect(trashOnly([])).toEqual(["Empty Trash…", "Open in System File Manager"]);
     expect(trashOnly([{ name: "a", path: "/a", kind: "file", size: 0, modified: "" }])).toEqual([]);
 
     mocks.restoreTrashItems.mockResolvedValue({ ok: true, data: { succeeded: ["/docs/report.txt"], failed: [] } });
@@ -263,5 +263,32 @@ describe("Trash deletion (#1216)", () => {
     const entries = toTrashListing(LISTING).entries;
     expect(await deleteFromTrash(entries)).toEqual({ ok: true, data: { succeeded: ["trash://a1"], failed: [{ path: "trash://b2", error: "item changed" }], unstarted: [], uncertain: [] } });
     expect(mocks.deleteTrashItems).toHaveBeenCalledExactlyOnceWith(["a1", "b2"]);
+  });
+});
+
+describe("emptying the Trash (#2234)", () => {
+  const emptyPorts = (list: () => Promise<unknown>) => ({
+    list: vi.fn(list) as never, info: vi.fn(), error: vi.fn(), confirm: vi.fn(),
+  });
+
+  it("asks to permanently delete every listed item through the delete dialog", async () => {
+    const p = emptyPorts(async () => ({ ok: true, data: LISTING }));
+    await emptyTrash(p);
+    expect(p.confirm).toHaveBeenCalledExactlyOnceWith(toTrashListing(LISTING).entries);
+    expect(p.info).not.toHaveBeenCalled();
+  });
+
+  it("says so instead of opening the dialog when nothing is in the Trash", async () => {
+    const p = emptyPorts(async () => ({ ok: true, data: { entries: [], issues: [] } }));
+    await emptyTrash(p);
+    expect(p.confirm).not.toHaveBeenCalled();
+    expect(p.info).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/already empty/));
+  });
+
+  it("reports an unreadable Trash and deletes nothing", async () => {
+    const p = emptyPorts(async () => ({ ok: false, error: "denied" }));
+    await emptyTrash(p);
+    expect(p.confirm).not.toHaveBeenCalled();
+    expect(p.error).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/Could not read the (Trash|Recycle Bin): denied/));
   });
 });

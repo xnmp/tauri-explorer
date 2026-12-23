@@ -26,7 +26,6 @@ impl Settings for SettingsFile {
 
 /// Read `settings.json` as opaque JSON (see the module contract). At most
 /// 1 MiB is accepted.
-#[allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 pub fn read_settings_value() -> Option<serde_json::Value> {
     const SETTINGS_FILE: &str = "settings.json";
     const MAX_SETTINGS_BYTES: usize = 1024 * 1024;

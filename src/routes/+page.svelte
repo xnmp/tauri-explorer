@@ -127,7 +127,8 @@
   // background goes transparent so the material shows wherever the layout
   // leaves the window uncovered. Layouts react to [data-native-backdrop]; the
   // material contract (tints, coverages) keys on [data-material], whose value
-  // names the material. The material is this window's, fixed at creation.
+  // names the material. The material is this window's, and can change
+  // while it is open on Windows (#1923).
   //
   // Translucency Opacity (#1735): its coverages go inline on the root so the
   // setting beats a colour theme's own values. Removed without a material so
@@ -419,9 +420,6 @@
     --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.04);
     --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.06), 0 0 1px rgba(0, 0, 0, 0.04);
 
-    /* Selection indicator */
-    --selection-indicator-width: 3px;
-
     /* Z-index scale — every overlay layer uses these tokens so layers can't
        silently collide. Component-local stacking inside panes stays < 200. */
     --z-modal: 1000;          /* modal dialogs + their backdrops (Modal.svelte) */
@@ -518,14 +516,16 @@
   }
 
   /* Inset the track by the layout's card radius so the thumb never runs into
-     a rounded corner and looks cut off (#2200). Layouts without rounded
-     cards leave --layout-radius unset: no inset. */
+     a rounded corner and looks cut off (#2200). The extra 20% (2.8px of
+     Floating Islands' 14) covers the thumb's ends, which reach 2px past the
+     idle thumb's once its border has shrunk on hover (#2245). Layouts without
+     rounded cards leave --layout-radius unset: no inset. */
   :global(::-webkit-scrollbar-track:vertical) {
-    margin: var(--layout-radius, 0px) 0;
+    margin: calc(var(--layout-radius, 0px) * 1.2) 0;
   }
 
   :global(::-webkit-scrollbar-track:horizontal) {
-    margin: 0 var(--layout-radius, 0px);
+    margin: 0 calc(var(--layout-radius, 0px) * 1.2);
   }
 
   :global(::-webkit-scrollbar-thumb) {

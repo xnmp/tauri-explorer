@@ -2,7 +2,7 @@
  * E2E: custom min/max/close never render beside the macOS traffic lights (#1756).
  */
 import { test, expect, type Page } from "./fixtures";
-import { HOME_URL, seedSettings, waitForEntries } from "./helpers";
+import { HOME_URL, seedSettings, waitForEntries, openSettingsSection } from "./helpers";
 
 async function open(page: Page, platform: string, layoutTheme: string): Promise<void> {
   await page.addInitScript((value) => {
@@ -33,12 +33,14 @@ test("settings dialog omits Show Window Controls on macOS and lists it on Linux"
   await open(page, "MacIntel", "default");
   await page.keyboard.press("Meta+,");
   await expect(page.locator(".settings-dialog")).toBeVisible();
+  await openSettingsSection(page, "Appearance");
   await expect(page.getByText("Integrated Title Bar")).toBeVisible();
   await expect(page.getByText("Show Window Controls")).toHaveCount(0);
 
   await open(page, "Linux x86_64", "default");
   await page.keyboard.press("Control+,");
   await expect(page.locator(".settings-dialog")).toBeVisible();
+  await openSettingsSection(page, "Appearance");
   await expect(page.getByText("Show Window Controls")).toBeVisible();
 });
 

@@ -197,10 +197,8 @@
     align-items: center;
     gap: 8px;
     box-sizing: border-box;
-    /* The real rows' box: a transparent border with the selection-indicator
-       edge, so content starts at the same x (#2054). */
+    /* The real rows' box: its border and padding, so content starts at the same x (#2054). */
     border: 1px solid transparent;
-    border-left-width: var(--selection-indicator-width);
     border-radius: var(--radius-sm);
     background: color-mix(in srgb, var(--accent) 15%, transparent);
   }
@@ -211,7 +209,7 @@
     display: grid;
     grid-template-columns: var(--details-grid-columns, var(--col-name, 300px) var(--col-date, 180px) var(--col-type, 120px) var(--col-size, 90px) var(--col-length, 90px) var(--col-resolution, 160px) var(--col-opened, 180px));
     gap: 0;
-    padding: 4px 16px;
+    padding: 4px 16px 4px 18px;
     height: var(--details-row-height, 32px); /* Details slots follow the layout */
   }
 
@@ -283,21 +281,21 @@
 
   /* List view variant: ListView's .list-item box */
   .list-inline-new-folder {
-    padding: 4px 8px;
+    padding: 4px 8px 4px 10px;
     height: auto;
   }
 
   /* Column-flow List (Folder Peek): ListColumnsView's .list-entry box,
      centred in its slot, with the caret gutter when carets show. */
   .list-inline-new-folder.list-columns-slot {
-    padding: 4px 8px;
+    padding: 4px 8px 4px 10px;
     height: calc(var(--list-slot-height, 30px) - 4px);
     margin: 2px 0;
     position: relative;
   }
 
   .list-inline-new-folder.list-columns-slot.carets {
-    padding-left: 24px;
+    padding-left: 26px;
   }
 
   .list-columns-slot .new-folder-input { min-width: 0; }

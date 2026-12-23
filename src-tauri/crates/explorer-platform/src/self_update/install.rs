@@ -194,11 +194,9 @@ fn replace(target: &Path, staged: &Path, backup: &Path) -> Result<(), UpdateErro
     Ok(())
 }
 
-/// Windows NSIS: write the installer to a temp dir and start it in passive
-/// mode (`/P`, `tauri.conf.json` `windows.installMode`) as an update (`/UPDATE`)
-/// that restarts the app (`/R`). On success the caller MUST exit at once so
-/// the installer can replace the running files (`InstallerLaunched`); the
-/// temp dir is then left for the installer. A failed launch removes it.
+/// Windows NSIS: start the installer in passive mode (`/P`, `tauri.conf.json`
+/// `windows.installMode`) as an update (`/UPDATE`) that restarts the app
+/// (`/R`).
 pub fn install_nsis(
     bytes: &[u8],
     version: &str,
@@ -207,15 +205,60 @@ pub fn install_nsis(
     if !bytes.starts_with(b"MZ") {
         return Err(UpdateError::InvalidPayload("not a Windows executable"));
     }
+    launch_installer(bytes, version, "tauri-explorer-setup.exe", |installer| {
+        spawner.spawn(installer, &["/P", "/UPDATE", "/R"])
+    })
+}
+
+/// Windows MSI: the same through `msiexec`, whose package launches the app
+/// again when `AUTOLAUNCHAPP` is set.
+pub fn install_msi(
+    bytes: &[u8],
+    version: &str,
+    spawner: &dyn Spawner,
+) -> Result<InstallOutcome, UpdateError> {
+    if !bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) {
+        return Err(UpdateError::InvalidPayload(
+            "not a Windows installer package",
+        ));
+    }
+    let msiexec = std::env::var_os("SYSTEMROOT")
+        .map_or_else(PathBuf::new, |root| Path::new(&root).join("System32"))
+        .join("msiexec.exe");
+    launch_installer(bytes, version, "tauri-explorer.msi", |installer| {
+        let package = format!("\"{}\"", installer.display());
+        spawner.spawn(
+            &msiexec,
+            &[
+                "/i",
+                &package,
+                "/passive",
+                "/promptrestart",
+                "AUTOLAUNCHAPP=True",
+            ],
+        )
+    })
+}
+
+/// Write the installer to a temp dir and `launch` it. On success the caller
+/// MUST quit at once so the installer can replace the running files
+/// (`InstallerLaunched`); the temp dir is then left for the installer. A
+/// failed launch removes it.
+fn launch_installer(
+    bytes: &[u8],
+    version: &str,
+    name: &str,
+    launch: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<InstallOutcome, UpdateError> {
     let dir = tempfile::Builder::new()
         .prefix(&format!("tauri-explorer-{version}-updater-"))
         .tempdir()?;
-    let installer = dir.path().join("tauri-explorer-setup.exe");
+    let installer = dir.path().join(name);
     let mut file = fs::File::create(&installer)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    spawner.spawn(&installer, &["/P", "/UPDATE", "/R"])?;
+    launch(&installer)?;
     let _installer_dir = dir.keep();
     Ok(InstallOutcome::InstallerLaunched)
 }

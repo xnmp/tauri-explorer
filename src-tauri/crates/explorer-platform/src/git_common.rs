@@ -49,7 +49,8 @@ pub fn workdir_key(repo: &Repository) -> Option<String> {
 /// index path (#1589).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LiteralRepoPath<'a> {
-    /// `/`-separated, relative, normalised, without a trailing `/`.
+    /// Wire form (#1592), `/`-separated, relative, normalised, without a
+    /// trailing `/`. `index_path` gives the path it names.
     pub path: &'a str,
     /// The request ended in `/`, as status does for an untracked directory it
     /// does not descend into (a nested repository): it names a directory only.
@@ -68,9 +69,7 @@ pub struct LiteralRepoPath<'a> {
 /// libgit2 would otherwise panic on an absolute path (`Index::get_path`), and a
 /// non-normalised one silently names nothing in the index.
 pub fn literal_repo_path(raw: &str) -> Result<LiteralRepoPath<'_>, AppError> {
-    // Index paths are bytes git2 takes as text; phase 1 of #1592 refuses an
-    // escaped (non-UTF-8) path before any effect rather than naming another.
-    crate::wire_path::refuse_escaped(raw)?;
+    crate::wire_path::decode(raw)?;
     let invalid = |why: &str| AppError::InvalidPath(format!("{why}: {raw:?}"));
     let (path, dir_only) = match raw.strip_suffix('/') {
         Some(stripped) => (stripped, true),
@@ -110,6 +109,17 @@ pub fn literal_repo_path(raw: &str) -> Result<LiteralRepoPath<'_>, AppError> {
         }
     }
     Ok(LiteralRepoPath { path, dir_only })
+}
+
+/// The native path a validated wire spelling names: a [`LiteralRepoPath`]'s
+/// path, or whole segments of one.
+pub fn index_path(validated: &str) -> std::borrow::Cow<'_, Path> {
+    crate::wire_path::decode(validated).expect("validated by literal_repo_path")
+}
+
+/// The same as the bytes git stores.
+pub fn index_bytes(validated: &str) -> std::borrow::Cow<'_, [u8]> {
+    crate::wire_path::decode_bytes(validated).expect("validated by literal_repo_path")
 }
 
 /// Whether a path segment can name the `.git` directory on some file system

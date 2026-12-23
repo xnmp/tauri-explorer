@@ -1,9 +1,9 @@
 /**
- * Application icon contracts (#1553, #1732): the canonical artwork's tau is
- * filled, the README records the artwork actually committed, the Windows ICO
- * no longer stretches the folder to the frame edge, and only the macOS ICNS is
- * an opaque Apple-grid squircle while the other platforms keep the standalone,
- * transparent-cornered folder.
+ * Application icon contracts (#1553, #1732, #2316): the classic artwork's tau
+ * is filled and its README checksum current; both Windows ICOs are as large on
+ * the taskbar as their neighbours; and only the macOS pictures are opaque
+ * Apple-grid squircles while the other platforms keep the standalone,
+ * transparent-cornered shapes.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -12,11 +12,13 @@ import { describe, expect, it } from "vitest";
 
 // Literal paths so the unit-test selector's text scan finds these inputs.
 const ICON_PNG = new URL("../src-tauri/icons/icon.png", import.meta.url);
-const APERTURE_PNG = new URL("../src-tauri/icons/icon-aperture.png", import.meta.url);
+const CLASSIC_PNG = new URL("../src-tauri/icons/classic/icon.png", import.meta.url);
+const CLASSIC_ICO = new URL("../src-tauri/icons/classic/icon.ico", import.meta.url);
+const CLASSIC_MACOS = new URL("../src-tauri/icons/classic/macos.png", import.meta.url);
+const APERTURE_PNG = new URL("../src-tauri/icons/classic/icon-aperture.png", import.meta.url);
 const ICON_ICO = new URL("../src-tauri/icons/icon.ico", import.meta.url);
 const ICON_ICNS = new URL("../src-tauri/icons/icon.icns", import.meta.url);
 const ICON_128 = new URL("../src-tauri/icons/128x128.png", import.meta.url);
-const GEN_ICONS = new URL("../src-tauri/icons/gen_icons.py", import.meta.url);
 const README = new URL("../src-tauri/icons/README.md", import.meta.url);
 
 interface Rgba {
@@ -178,8 +180,8 @@ function alphaWithin(image: Rgba, box: Box, fx: number, fy: number): number {
  */
 const NOTCH = [0.75, 0.04] as const;
 
-/** Standalone folder: transparent canvas corners and a see-through notch. */
-function expectStandaloneFolder(image: Rgba) {
+/** Transparent canvas corners round a shape that spans most of the frame. */
+function expectStandalone(image: Rgba): Box {
   const { width, height, alpha } = image;
   for (const [x, y] of [
     [0, 0],
@@ -193,43 +195,49 @@ function expectStandaloneFolder(image: Rgba) {
   // No squircle-style margin: the folder spans most of the frame.
   expect((box.right - box.left) / width).toBeGreaterThan(0.8);
   expect(alphaWithin(image, box, 0.5, 0.5)).toBeGreaterThan(200);
-  expect(alphaWithin(image, box, ...NOTCH)).toBeLessThan(16);
+  return box;
+}
+
+/** The classic folder's see-through notch, on top of {@link expectStandalone}. */
+function expectStandaloneFolder(image: Rgba) {
+  expect(alphaWithin(image, expectStandalone(image), ...NOTCH)).toBeLessThan(16);
 }
 
 describe("application icon (#1553)", () => {
-  it("fills the tau: the canonical icon has no enclosed see-through aperture", () => {
+  it("fills the tau: the classic icon has no enclosed see-through aperture", () => {
     // The input artwork still has the aperture, proving the check can see it.
     expect(enclosedTransparentPixels(decodePngAlpha(readFileSync(APERTURE_PNG)))).toBeGreaterThan(
       50_000,
     );
-    expect(enclosedTransparentPixels(decodePngAlpha(readFileSync(ICON_PNG)))).toBe(0);
+    expect(enclosedTransparentPixels(decodePngAlpha(readFileSync(CLASSIC_PNG)))).toBe(0);
   });
 
-  it("records the committed canonical icon's SHA-256 in the README", () => {
-    const sha = createHash("sha256").update(readFileSync(ICON_PNG)).digest("hex");
+  // The ICO's bytes also identify the Linux override as the app's own (#2316).
+  it.each([
+    ["artwork", CLASSIC_PNG],
+    ["ICO", CLASSIC_ICO],
+  ])("records the committed classic %s's SHA-256 in the README", (_name, url) => {
+    const sha = createHash("sha256").update(readFileSync(url)).digest("hex");
     expect(readFileSync(README, "utf8")).toContain(sha);
   });
 
-  it("keeps the Windows ICO enlargement within the frame", () => {
-    const match = /^ICO_CONTENT_SCALE = ([\d.]+)$/m.exec(readFileSync(GEN_ICONS, "utf8"));
-    expect(match).not.toBeNull();
-    const scale = Number(match![1]);
-    expect(scale).toBeGreaterThanOrEqual(1);
-    expect(scale).toBeLessThanOrEqual(1.05);
-
-    // The generated 256px frame keeps a transparent margin around the folder
-    // (1.11 stretched it to ~96% of the frame) and also has a filled tau.
-    const frame = decodePngAlpha(icoFrames(readFileSync(ICON_ICO)).get(256)!);
-    let minX = frame.width;
-    let maxX = -1;
-    for (let i = 0; i < frame.alpha.length; i++) {
-      if (frame.alpha[i] > 200) {
-        minX = Math.min(minX, i % frame.width);
-        maxX = Math.max(maxX, i % frame.width);
-      }
+  it.each([
+    ["Sunset", ICON_ICO],
+    ["Classic", CLASSIC_ICO],
+  ])("draws the Windows %s as large as its taskbar neighbours (#2316)", (_name, url) => {
+    const frames = icoFrames(readFileSync(url));
+    // 86% of the frame measured 28 px beside 30-32 px icons; the ~96% of
+    // #1553 read oversized for the solid folder.
+    for (const size of [32, 40, 48, 64, 256]) {
+      const image = decodePngAlpha(frames.get(size)!);
+      expect(image.width).toBe(size);
+      const box = opaqueBounds(image, 100);
+      const span = (box.right - box.left) / size;
+      expect(span).toBeGreaterThanOrEqual(0.9);
+      expect(span).toBeLessThanOrEqual(1);
     }
-    expect((maxX - minX + 1) / frame.width).toBeLessThanOrEqual(0.9);
-    expect(enclosedTransparentPixels(frame)).toBe(0);
+    const large = opaqueBounds(decodePngAlpha(frames.get(256)!));
+    expect((large.right - large.left) / 256).toBeLessThanOrEqual(0.955);
   });
 });
 
@@ -239,14 +247,14 @@ describe("macOS squircle ICNS (#1732)", () => {
   const CANVAS = 1024;
   const TILE = 824;
   const EXPONENT = 5;
-  const frame = () => {
+  const sunsetTile = () => {
     const ic10 = icnsPngFrames(readFileSync(ICON_ICNS)).get("ic10");
     expect(ic10).toBeDefined();
     return decodePngAlpha(ic10!);
   };
 
   it("draws the 1024px ic10 frame as an opaque superellipse tile on Apple's grid", () => {
-    const image = frame();
+    const image = sunsetTile();
     expect({ width: image.width, height: image.height }).toEqual({
       width: CANVAS,
       height: CANVAS,
@@ -275,14 +283,22 @@ describe("macOS squircle ICNS (#1732)", () => {
     }
     expect(Math.abs((box.left + box.right) / 2 - CANVAS / 2)).toBeLessThanOrEqual(1);
     expect(Math.abs((box.top + box.bottom) / 2 - CANVAS / 2)).toBeLessThanOrEqual(1);
+  });
 
-    // The notch beside the tab is filled, unlike the standalone folder's.
+  it("gives the Dock the classic folder on the same tile, its notch filled", () => {
+    const image = decodePngAlpha(readFileSync(CLASSIC_MACOS));
+    const box = opaqueBounds(image, 128);
+    for (const extent of [box.right - box.left, box.bottom - box.top]) {
+      expect(Math.abs(extent / image.width - TILE / CANVAS)).toBeLessThan(0.005);
+    }
     expect(alphaWithin(image, box, ...NOTCH)).toBe(255);
   });
 
-  it("keeps the canonical folder art standalone everywhere else", () => {
-    expectStandaloneFolder(decodePngAlpha(readFileSync(ICON_128)));
-    expectStandaloneFolder(decodePngAlpha(icoFrames(readFileSync(ICON_ICO)).get(256)!));
-    expectStandaloneFolder(decodePngAlpha(readFileSync(ICON_PNG)));
+  it("keeps both icons standalone everywhere else", () => {
+    expectStandalone(decodePngAlpha(readFileSync(ICON_128)));
+    expectStandalone(decodePngAlpha(icoFrames(readFileSync(ICON_ICO)).get(256)!));
+    expectStandalone(decodePngAlpha(readFileSync(ICON_PNG)));
+    expectStandaloneFolder(decodePngAlpha(icoFrames(readFileSync(CLASSIC_ICO)).get(256)!));
+    expectStandaloneFolder(decodePngAlpha(readFileSync(CLASSIC_PNG)));
   });
 });

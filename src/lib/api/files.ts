@@ -260,14 +260,16 @@ export async function writeTextFile(path: string, content: string): Promise<ApiR
  *
  * @param path - Full path to file
  * @param maxBytes - Maximum file size in bytes (default 1MB)
+ * @param options.head - Return a larger file's first `maxBytes`, cut back to
+ *   its last whole line, instead of failing (#2231)
  * @returns Result with file content or error message
  */
-export async function readTextFile(path: string, maxBytes?: number): Promise<ApiResult<string>> {
+export async function readTextFile(path: string, maxBytes?: number, options?: { head?: boolean }): Promise<ApiResult<string>> {
   const guard = virtualPathGuard(path);
   if (guard) return guard;
   const startedAt = Date.now();
   try {
-    const content = await invoke<string>("read_text_file", { path, maxBytes: maxBytes ?? null });
+    const content = await invoke<string>("read_text_file", { path, maxBytes: maxBytes ?? null, head: options?.head ?? false });
     console.debug("[preview] read_text_file completed", {
       path,
       maxBytes: maxBytes ?? null,

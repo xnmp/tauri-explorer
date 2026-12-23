@@ -4,7 +4,6 @@
 //! Reads and writes the JSON config files, user themes and layouts in the
 //! shell's config directory (~/.config/tauri-explorer/ on Linux). Moved from
 //! the Tauri app (#2044); its `config` module keeps only the commands.
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 use crate::error::AppError;
 use std::fs;
@@ -70,6 +69,14 @@ pub fn write_atomic_at(path: &Path, data: &[u8]) -> std::io::Result<()> {
     StagedWrite::stage(&target, data)?.commit()
 }
 
+/// [`write_atomic_at`] for a cache: a reader sees all of the old or new bytes,
+/// but nothing is flushed, so a power cut can lose the file. It replaces a
+/// symlink at `path` rather than writing through it.
+pub(crate) fn write_cache_at(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let (mut staged, _) = StagedWrite::create(path, data)?;
+    staged.publish()
+}
+
 fn write_atomic(path: &Path, data: &str) -> std::io::Result<()> {
     write_atomic_at(path, data.as_bytes())
 }
@@ -88,14 +95,19 @@ impl StagedWrite {
     /// file sits beside the final target so the rename stays on one
     /// filesystem and replaces the target, not a symlink to it.
     pub(crate) fn stage(target: &Path, data: &[u8]) -> std::io::Result<Self> {
+        let (staged, file) = Self::create(target, data)?;
+        file.sync_all()?;
+        Ok(staged)
+    }
+
+    fn create(target: &Path, data: &[u8]) -> std::io::Result<(Self, fs::File)> {
         let parent = target
             .parent()
             .ok_or_else(|| std::io::Error::other("Config path has no parent directory"))?;
         let file_name = target
             .file_name()
             .ok_or_else(|| std::io::Error::other("Config path has no file name"))?
-            .to_string_lossy()
-            .into_owned();
+            .display();
         let (tmp, mut file) = loop {
             let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
             let candidate = parent.join(format!(
@@ -104,11 +116,15 @@ impl StagedWrite {
                 std::process::id(),
                 sequence
             ));
-            match fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&candidate)
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            // Config files can hold secrets (plugin API keys): owner-only on Unix.
+            #[cfg(unix)]
             {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            match options.open(&candidate) {
                 Ok(file) => break (candidate, file),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
@@ -119,15 +135,14 @@ impl StagedWrite {
             target: target.to_path_buf(),
             committed: false,
         };
-        // Config files can hold secrets (plugin API keys) — owner-only on Unix.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        }
         file.write_all(data)?;
-        file.sync_all()?;
-        Ok(staged)
+        Ok((staged, file))
+    }
+
+    fn publish(&mut self) -> std::io::Result<()> {
+        rename_replacing(&self.tmp, &self.target)?;
+        self.committed = true;
+        Ok(())
     }
 
     /// Rename the temp file over the target, then flush the directory entry.
@@ -135,8 +150,7 @@ impl StagedWrite {
     /// not returned, because the new content is already the file's content
     /// and a caller retrying would only write it again.
     pub(crate) fn commit(mut self) -> std::io::Result<()> {
-        rename_replacing(&self.tmp, &self.target)?;
-        self.committed = true;
+        self.publish()?;
         if let Some(parent) = self.target.parent() {
             if let Err(error) = crate::durable_dir::sync(parent) {
                 log::debug!(
@@ -201,8 +215,7 @@ pub async fn read_config_file(filename: String) -> Result<String, AppError> {
             AppError::Other(format!("Failed to read config file '{}': {}", filename, e))
         })
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    .await?
 }
 
 /// Write a user theme CSS file into `<config>/themes/` atomically (#203).
@@ -221,8 +234,7 @@ pub async fn write_theme_file(filename: String, data: String) -> Result<(), AppE
         let _guard = write_lock().blocking_lock();
         write_theme_file_in(&dir, &filename, &data)
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {e}")))?
+    .await?
 }
 
 /// Refuses a theme the listing would skip ([`MAX_THEME_CSS_BYTES`]), so a
@@ -254,8 +266,7 @@ pub async fn write_config_file(filename: String, data: String) -> Result<(), App
             AppError::Other(format!("Failed to write config file '{}': {}", filename, e))
         })
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    .await?
 }
 
 /// Apply one writer's key changes to a JSON config object file and return
@@ -279,8 +290,7 @@ pub async fn merge_config_file(
         crate::config_merge::merge_write_at(&path, &changes)
             .map_err(|e| AppError::Other(format!("Failed to write config file '{filename}': {e}")))
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    .await?
 }
 
 /// Plugin documents whose writes pass through their owner's policy (the AI
@@ -476,8 +486,7 @@ pub struct UserLayoutFile {
 /// empty list when the folder does not exist.
 pub async fn list_user_layouts() -> Result<Vec<UserLayoutFile>, AppError> {
     crate::executor::spawn_blocking(|| list_user_layouts_in(&config_dir()?.join(LAYOUTS_DIR)))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+        .await?
 }
 
 fn list_user_layouts_in(dir: &Path) -> Result<Vec<UserLayoutFile>, AppError> {
@@ -517,10 +526,9 @@ pub async fn ensure_layouts_dir() -> Result<String, AppError> {
         let dir = config_dir()?.join(LAYOUTS_DIR);
         fs::create_dir_all(&dir)
             .map_err(|e| AppError::Other(format!("Failed to create layouts dir: {e}")))?;
-        Ok(dir.to_string_lossy().into_owned())
+        Ok(crate::wire_path::encode_path(&dir).into_owned())
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    .await?
 }
 
 #[cfg(test)]

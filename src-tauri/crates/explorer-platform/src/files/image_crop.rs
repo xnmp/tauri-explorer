@@ -3,7 +3,6 @@
 //! replaces exactly the bytes the editor captured. The recovery replacement
 //! rechecks [`SourceRevision`] directly; capture and [`SavePlan`] execution
 //! sit behind `native-codecs` with `crate::image_crop`.
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 use crate::error::AppError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -163,6 +162,14 @@ mod save {
         path::{Path, PathBuf},
     };
 
+    pub struct CapturedBytes {
+        pub path: PathBuf,
+        pub revision: SourceRevision,
+        pub format: &'static str,
+        pub mime: &'static str,
+        pub preview: Vec<u8>,
+    }
+
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
     pub struct Capture {
@@ -172,14 +179,14 @@ mod save {
         pub format: &'static str,
     }
 
-    pub fn capture(path: PathBuf) -> Result<Capture, AppError> {
-        capture_with_preview_limit(path, MAX_CAPTURE_BYTES)
+    pub fn capture_bytes(path: PathBuf) -> Result<CapturedBytes, AppError> {
+        capture_bytes_with_limit(path, MAX_CAPTURE_BYTES)
     }
 
-    pub(super) fn capture_with_preview_limit(
+    pub fn capture_bytes_with_limit(
         path: PathBuf,
         preview_limit: u64,
-    ) -> Result<Capture, AppError> {
+    ) -> Result<CapturedBytes, AppError> {
         let parent = fs::canonicalize(
             path.parent()
                 .ok_or_else(|| AppError::InvalidPath("Image has no parent directory".into()))?,
@@ -222,11 +229,33 @@ mod save {
                 "Normalized image preview exceeds the crop capture size limit".into(),
             ));
         }
-        Ok(Capture {
-            path: path.to_string_lossy().into_owned(),
+        Ok(CapturedBytes {
+            path,
             revision,
             format,
-            data_url: format!("data:{mime};base64,{}", STANDARD.encode(preview)),
+            mime,
+            preview,
+        })
+    }
+
+    pub fn capture(path: PathBuf) -> Result<Capture, AppError> {
+        capture_with_preview_limit(path, MAX_CAPTURE_BYTES)
+    }
+
+    pub(super) fn capture_with_preview_limit(
+        path: PathBuf,
+        preview_limit: u64,
+    ) -> Result<Capture, AppError> {
+        let captured = capture_bytes_with_limit(path, preview_limit)?;
+        Ok(Capture {
+            path: crate::wire_path::encode_path(&captured.path).into_owned(),
+            revision: captured.revision,
+            format: captured.format,
+            data_url: format!(
+                "data:{};base64,{}",
+                captured.mime,
+                STANDARD.encode(captured.preview)
+            ),
         })
     }
 
@@ -265,7 +294,7 @@ mod save {
 
         pub fn trace_metadata(&self) -> crate::installed_plugins::provenance::CropMetadata {
             crate::installed_plugins::provenance::CropMetadata {
-                source_path: self.source.to_string_lossy().into_owned(),
+                source_path: crate::wire_path::encode_path(&self.source).into_owned(),
                 source_digest: self.request.revision.digest.clone(),
                 rect: self.request.rect,
                 viewport: self.request.viewport,
@@ -280,14 +309,8 @@ mod save {
             &self.target
         }
 
-        pub fn new(mut request: SaveRequest) -> Result<Self, AppError> {
-            // Phase 1 of #1592: crops take native text paths and copy names,
-            // refusing non-UTF-8 before any probe.
-            request.path = crate::wire_path::native_text(&request.path)?.into_owned();
-            if let Destination::Copy { name } = &mut request.destination {
-                *name = crate::wire_path::native_text(name)?.into_owned();
-            }
-            let source = PathBuf::from(&request.path);
+        pub fn new(request: SaveRequest) -> Result<Self, AppError> {
+            let source = crate::wire_path::decode(&request.path)?.into_owned();
             if !source.is_absolute() {
                 return Err(AppError::InvalidPath(
                     "Crop requires an absolute source path".into(),
@@ -313,11 +336,12 @@ mod save {
                 Destination::Replace => source.clone(),
                 Destination::Copy { name } => {
                     crate::files::entry_plan::validate_entry_name(name)?;
+                    let name = crate::wire_path::decode_name(name)?;
                     let source_extension = source
                         .extension()
                         .and_then(|extension| extension.to_str())
                         .unwrap_or_default();
-                    let extension = Path::new(name)
+                    let extension = Path::new(&name)
                         .extension()
                         .and_then(|extension| extension.to_str())
                         .unwrap_or_default();
@@ -331,7 +355,7 @@ mod save {
                         .ok_or_else(|| {
                             AppError::InvalidPath("Image has no parent directory".into())
                         })?
-                        .join(name);
+                        .join(&name);
                     if target == source {
                         return Err(AppError::Other(
                             "Choose a separate copy filename, or confirm replacement of the original"
@@ -352,7 +376,7 @@ mod save {
         pub fn affected_dirs(&self) -> Vec<String> {
             self.target
                 .parent()
-                .map(|path| path.to_string_lossy().into_owned())
+                .map(|path| crate::wire_path::encode_path(path).into_owned())
                 .into_iter()
                 .collect()
         }
@@ -566,7 +590,10 @@ mod save {
 }
 
 #[cfg(feature = "native-codecs")]
-pub use save::{capture, execute, Capture, Destination, Outcome, SavePlan, SaveRequest};
+pub use save::{
+    capture, capture_bytes, capture_bytes_with_limit, execute, Capture, CapturedBytes, Destination,
+    Outcome, SavePlan, SaveRequest,
+};
 
 #[cfg(all(test, feature = "native-codecs"))]
 #[path = "../../test_support/image_crop_capture.rs"]

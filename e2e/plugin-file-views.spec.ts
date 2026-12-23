@@ -3,7 +3,7 @@
  * exercised through the built-in demo plugin's "Demo Cards" view.
  */
 import { test, expect, type Page } from "./fixtures";
-import { applySettingsAndReload, HOME_URL, pressShortcut, runPaletteCommand, switchViewMode, waitForEntries } from "./helpers";
+import { applySettingsAndReload, HOME_URL, pressShortcut, runPaletteCommand, switchViewMode, waitForEntries, openSettingsSection } from "./helpers";
 
 async function setDemoPluginEnabled(page: Page, enabled: boolean) {
   await page.keyboard.press("Control+,");
@@ -38,6 +38,7 @@ async function setGlobalTileSize(page: Page, size: "small" | "medium" | "large" 
   await page.keyboard.press("Control+,");
   const dialog = page.locator(".settings-dialog");
   await expect(dialog).toBeVisible({ timeout: 2000 });
+  await openSettingsSection(page, "Appearance");
   const row = dialog.locator(".setting-row").filter({ has: page.locator(".setting-label", { hasText: /^Thumbnail Size$/ }) });
   await row.scrollIntoViewIfNeeded();
   await row.locator("select").selectOption(size);
@@ -249,5 +250,26 @@ test.describe("Plugin file views (demo plugin)", () => {
     await expect(page.locator(".entry-item").first()).toBeVisible();
     await expect(preview).not.toContainText("Virtual card");
     await expect(page.getByTestId("demo-preview-info")).toHaveCount(0);
+  });
+  test("a view that reads its props after it is unregistered neither throws nor blanks the pane (#2250)", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.evaluate(async () => {
+      const registry = await import("/src/lib/plugins/file-view-registry.svelte.ts");
+      const tabs = await import("/src/lib/state/window-tabs.svelte.ts");
+      // A component is a function of (anchor, props); this one keeps its props
+      // and reads one after the view is gone, as a plugin's late async work does.
+      const component = ((_anchor: unknown, props: { label?: string }) => { setTimeout(() => void props.label, 400); }) as never;
+      const dispose = registry.fileViewRegistry.register("late", { id: "late.view", title: "Late", component, props: { label: "x" } });
+      (window as any).__unregisterLate = dispose;
+      tabs.windowTabsManager.setPaneFileView(tabs.windowTabsManager.activePaneId, "late.view");
+    });
+    await expect(page.locator("[data-file-view=\"late.view\"]")).toBeVisible();
+
+    await page.evaluate(() => (window as any).__unregisterLate());
+    await expect(page.locator(".entry-item").first()).toBeVisible();
+    await page.waitForTimeout(600);
+    expect(errors).toEqual([]);
+    await expect(page.locator(".entry-item").first()).toBeVisible();
   });
 });

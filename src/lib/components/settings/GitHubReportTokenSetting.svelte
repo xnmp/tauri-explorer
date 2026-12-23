@@ -79,7 +79,7 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 12px 0;
+    padding: 14px var(--setting-row-inset, 0);
   }
 
   .setting-info {
@@ -89,7 +89,7 @@
   }
 
   .setting-label {
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 500;
     color: var(--text-primary);
   }

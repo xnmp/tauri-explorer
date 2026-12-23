@@ -6,6 +6,7 @@ mod ai_operations;
 mod backend;
 pub mod cli;
 mod diagnostics;
+pub mod file_view;
 mod job_bridge;
 mod lifecycle;
 mod owner_record;
@@ -26,6 +27,7 @@ mod startup_native_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod test_host;
 mod text_service;
+pub mod ui_protocol;
 use crate::{config_paths as config, error::AppError};
 use serde_json::Value;
 use std::{
@@ -543,8 +545,7 @@ pub async fn query_entry_lineage(
             &_lease,
         )
     })
-    .await
-    .map_err(|error| AppError::WorkerFailed(error.to_string()))?
+    .await?
 }
 
 /// `origin_label` names the calling window.
@@ -577,8 +578,7 @@ pub async fn plugin_backend_invoke(
             &_lease,
         )
     })
-    .await
-    .map_err(|error| AppError::WorkerFailed(error.to_string()))?
+    .await?
 }
 
 pub async fn plugin_jobs_snapshot(label: String) -> Result<Value, AppError> {
@@ -586,49 +586,42 @@ pub async fn plugin_jobs_snapshot(label: String) -> Result<Value, AppError> {
         retry_services();
         job_bridge::snapshot(&label)
     })
-    .await
-    .map_err(|e| AppError::WorkerFailed(e.to_string()))?
+    .await?
 }
 pub async fn plugin_job_reveal(job_key: String) -> Result<Value, AppError> {
     crate::executor::spawn_blocking(move || {
         serde_json::to_value(job_bridge::latest_reveal(&job_key)?)
             .map_err(|e| AppError::Other(e.to_string()))
     })
-    .await
-    .map_err(|e| AppError::WorkerFailed(e.to_string()))?
+    .await?
 }
 pub async fn plugin_job_cancel(job_key: String) -> Result<Value, AppError> {
     crate::executor::spawn_blocking(move || {
         ensure_services()?;
         job_bridge::cancel(&job_key)
     })
-    .await
-    .map_err(|e| AppError::WorkerFailed(e.to_string()))?
+    .await?
 }
 pub async fn plugin_job_resume(job_key: String) -> Result<Value, AppError> {
     crate::executor::spawn_blocking(move || {
         ensure_services()?;
         job_bridge::resume(&job_key)
     })
-    .await
-    .map_err(|e| AppError::WorkerFailed(e.to_string()))?
+    .await?
 }
 pub async fn plugin_job_dismiss(job_key: String) -> Result<Value, AppError> {
     crate::executor::spawn_blocking(move || {
         ensure_services()?;
         job_bridge::dismiss(&job_key)
     })
-    .await
-    .map_err(|e| AppError::WorkerFailed(e.to_string()))?
+    .await?
 }
 
 /// The shell emits `plugins:changed` when this succeeds.
 pub async fn install_plugin(path: String) -> Result<Value, AppError> {
-    // Phase 1 of #1592: a package path that is not valid text is refused; the
-    // decoded text (never the wire string) names the package.
-    let path = crate::wire_path::native_text(&path)?.into_owned();
+    let path = crate::wire_path::decode(&path)?.into_owned();
     crate::executor::spawn_blocking(move || {
-        serde_json::to_value(install_path(Path::new(&path))?)
+        serde_json::to_value(install_path(&path)?)
             .map_err(|error| AppError::Other(error.to_string()))
     })
     .await
@@ -670,8 +663,7 @@ pub async fn set_plugin_package_enabled(id: String, enabled: bool) -> Result<(),
             enabled,
         )
     })
-    .await
-    .map_err(|cause| AppError::WorkerFailed(cause.to_string()))?
+    .await?
 }
 
 #[cfg(test)]
@@ -715,8 +707,7 @@ pub async fn ai_operations_snapshot() -> Result<Value, AppError> {
         retry_services();
         ai_operations::snapshot()
     })
-    .await
-    .map_err(|e| AppError::WorkerFailed(e.to_string()))?
+    .await?
 }
 pub async fn ai_operation_resolve(
     consumer_package: String,
@@ -727,8 +718,7 @@ pub async fn ai_operation_resolve(
         ensure_services()?;
         ai_operations::resolve(&consumer_package, &operation_id, &action)
     })
-    .await
-    .map_err(|e| AppError::WorkerFailed(e.to_string()))?
+    .await?
 }
 
 /// The committed package controls legacy settings compatibility, never a renderer flag.

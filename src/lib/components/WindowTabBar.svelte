@@ -201,8 +201,6 @@
   const showTabArea = $derived(
     showTabStrip(
       tabs.length,
-      windowTabsManager.activeTab?.kind === "explorer" &&
-        windowTabsManager.canRenameTab(windowTabsManager.activeTab.id),
       titleRowHeldOpen(settingsStore.integratedTitleBar, settingsStore.showWindowControls, isMac),
     ),
   );

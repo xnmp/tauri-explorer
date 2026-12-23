@@ -1,6 +1,5 @@
 //! Set desktop wallpaper across macOS, Linux desktop environments, and Windows.
 //! Issue: tauri-explorer-mj32
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
 // macOS: every display + every Space (#1441, #1731). Built on other hosts
 // only for tests, so its pure planning and store logic is checked everywhere.
@@ -12,6 +11,8 @@ mod macos;
 mod macos_store;
 #[cfg(any(target_os = "macos", test))]
 mod plist_bounds;
+#[cfg(any(windows, test))]
+mod windows_picture;
 
 use crate::error::AppError;
 use std::path::PathBuf;
@@ -144,10 +145,7 @@ fn macos_outcome(
 /// not running, or the Tauri process lacks the Hyprland socket env).
 #[cfg(not(windows))]
 fn set_hyprpaper(path: &str) -> Result<(), AppError> {
-    let abs_path = std::fs::canonicalize(path)
-        .map_err(|e| AppError::Other(format!("Failed to resolve path: {}", e)))?
-        .to_string_lossy()
-        .to_string();
+    let abs_path = resolved_text(std::path::Path::new(path))?;
 
     match get_hyprland_monitors()
         .and_then(|monitors| set_hyprpaper_via_ipc(&mut hyprctl_hyprpaper, &abs_path, &monitors))
@@ -167,13 +165,26 @@ fn set_hyprpaper(path: &str) -> Result<(), AppError> {
     let _ = Command::new("pkill").arg("hyprpaper").output();
     // Small delay to let the process die
     std::thread::sleep(std::time::Duration::from_millis(200));
-    Command::new("hyprpaper")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| AppError::Other(format!("Failed to start hyprpaper: {}", e)))?;
+    spawn_reaped(
+        Command::new("hyprpaper")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+    )
+    .map(drop)
+    .map_err(|e| AppError::Other(format!("Failed to start hyprpaper: {}", e)))
+}
 
-    Ok(())
+/// Spawn a long-lived wallpaper daemon and wait on it in the background.
+/// The next attempt `pkill`s the previous daemon; without a waiter each one
+/// stays a `<defunct>` child of the app until it exits (#2249).
+#[cfg(not(windows))]
+fn spawn_reaped(command: &mut Command) -> std::io::Result<u32> {
+    let mut child = command.spawn()?;
+    let pid = child.id();
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(pid)
 }
 
 /// Run a `hyprctl hyprpaper` subcommand and verify it succeeded.
@@ -186,16 +197,30 @@ fn hyprctl_hyprpaper(args: &[&str]) -> Result<(), AppError> {
         .output()
         .map_err(|e| AppError::Other(format!("hyprctl failed to run: {}", e)))?;
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    if !output.status.success() || !stdout.to_lowercase().contains("ok") {
-        return Err(AppError::Other(format!(
-            "hyprctl hyprpaper {} failed: {}{}",
-            args.join(" "),
-            stdout.trim(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
+    hyprctl_reply(
+        output.status.success(),
+        &String::from_utf8_lossy(&output.stdout),
+        &String::from_utf8_lossy(&output.stderr),
+    )
+    .map_err(|reason| {
+        AppError::Other(format!(
+            "hyprctl hyprpaper {} failed: {reason}",
+            args.join(" ")
+        ))
+    })
+}
+
+/// Judge a `hyprctl hyprpaper` reply. hyprpaper 0.8's client prints nothing on
+/// success and exits non-zero with `error: ...` on failure; before 0.8 it
+/// printed `ok` on success and could exit 0 with an error text. Requiring
+/// `ok` made every 0.8 success look like a failure (#2249).
+#[cfg(not(windows))]
+fn hyprctl_reply(exited_ok: bool, stdout: &str, stderr: &str) -> Result<(), String> {
+    let (stdout, stderr) = (stdout.trim(), stderr.trim());
+    if exited_ok && (stdout.is_empty() || stdout.to_lowercase().contains("ok")) {
+        return Ok(());
     }
-    Ok(())
+    Err(format!("{stdout}{stderr}"))
 }
 
 /// Set the wallpaper on all monitors via hyprpaper IPC, through `hyprctl`
@@ -297,9 +322,7 @@ fn update_hyprpaper_conf(image_path: &str, monitors: &[String]) -> Result<(), Ap
 #[cfg(not(windows))]
 fn set_swaybg(path: &str) -> Result<(), AppError> {
     let _ = Command::new("pkill").arg("swaybg").output();
-    Command::new("swaybg")
-        .args(["-o", "*", "-i", path, "-m", "fill"])
-        .spawn()
+    spawn_reaped(Command::new("swaybg").args(["-o", "*", "-i", path, "-m", "fill"]))
         .map_err(|e| AppError::Other(format!("Failed to start swaybg: {}", e)))?;
     Ok(())
 }
@@ -404,13 +427,17 @@ fn set_feh(path: &str) -> Result<(), AppError> {
 ///
 /// Shells out to PowerShell (always present as `powershell.exe`) rather than
 /// linking user32 directly, so no unsafe FFI or extra crate is needed. The
-/// path is passed in an env var, never interpolated into the script. Windows 7+
-/// accepts JPG/PNG here (no BMP conversion required).
+/// path is passed in an env var, never interpolated into the script. It must
+/// be a plain path, not the verbatim one `fs::canonicalize` yields: for a
+/// share, a mapped drive or WSL that is `\\?\UNC\...`, which names no file
+/// once its prefix is cut off (#2129).
 #[cfg(windows)]
-fn set_windows(path: &str) -> Result<(), AppError> {
-    // `fs::canonicalize` yields a verbatim `\\?\C:\...` path on Windows, which
-    // SystemParametersInfo rejects — strip the prefix back to a plain path.
-    let clean = path.strip_prefix(r"\\?\").unwrap_or(path);
+fn set_windows(path: &std::path::Path) -> Result<(), AppError> {
+    let converted = dirs::data_local_dir()
+        .ok_or_else(|| AppError::Other("Could not determine the app data folder".into()))?
+        .join("tauri-explorer")
+        .join("wallpaper.png");
+    let picture = windows_picture::displayable(&std::path::absolute(path)?, &converted)?;
 
     const SPI_SETDESKWALLPAPER: i32 = 0x0014; // 20
     const SPIF_UPDATEINIFILE_SENDCHANGE: i32 = 0x03; // persist + broadcast
@@ -427,7 +454,7 @@ if (-not $ok) {{ exit 1 }}
     let output = Command::new("powershell")
         .no_console()
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .env("WALLPAPER_PATH", clean)
+        .env("WALLPAPER_PATH", &picture)
         .output()
         .map_err(|e| AppError::Other(format!("powershell failed: {}", e)))?;
 
@@ -450,15 +477,21 @@ pub struct WallpaperOutcome {
     pub notice: Option<String>,
 }
 
+/// The resolved path as the text every wallpaper backend takes.
+#[cfg(not(windows))]
+fn resolved_text(path: &std::path::Path) -> Result<String, AppError> {
+    let resolved = std::fs::canonicalize(path)
+        .map_err(|e| AppError::Other(format!("Failed to resolve path: {}", e)))?;
+    crate::wire_path::text_path(&resolved).map(str::to_owned)
+}
+
 /// Set the given image as desktop wallpaper.
 /// Auto-detects the desktop environment and uses the appropriate tool.
 /// The app's `set_as_wallpaper` command is a thin wrapper over this.
 pub async fn set_as_wallpaper(path: String) -> Result<WallpaperOutcome, AppError> {
-    // Phase 1 of #1592: wallpaper backends take UTF-8 command arguments.
+    // Wallpaper backends take text arguments (ADR 0031).
     let path = crate::wire_path::native_text(&path)?.into_owned();
-    tokio::task::spawn_blocking(move || set_as_wallpaper_sync(path))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    tokio::task::spawn_blocking(move || set_as_wallpaper_sync(path)).await?
 }
 
 fn set_as_wallpaper_sync(path: String) -> Result<WallpaperOutcome, AppError> {
@@ -474,10 +507,8 @@ fn set_as_wallpaper_sync(path: String) -> Result<WallpaperOutcome, AppError> {
         ));
     }
 
-    let abs_path = std::fs::canonicalize(&file_path)
-        .map_err(|e| AppError::Other(format!("Failed to resolve path: {}", e)))?
-        .to_string_lossy()
-        .to_string();
+    #[cfg(not(windows))]
+    let abs_path = resolved_text(&file_path)?;
 
     let backend = detect_wallpaper_backend();
     log::info!("Setting wallpaper via {:?} backend", backend_name(&backend));
@@ -498,7 +529,7 @@ fn set_as_wallpaper_sync(path: String) -> Result<WallpaperOutcome, AppError> {
         #[cfg(not(windows))]
         WallpaperBackend::Feh => complete(set_feh(&abs_path)),
         #[cfg(windows)]
-        WallpaperBackend::Windows => complete(set_windows(&abs_path)),
+        WallpaperBackend::Windows => complete(set_windows(&file_path)),
         #[cfg(not(windows))]
         WallpaperBackend::Unknown => Err(AppError::Other(
             "Could not detect desktop environment. Supported: macOS, Hyprland (hyprpaper), Sway, GNOME, KDE, XFCE, feh".to_string(),
@@ -615,6 +646,34 @@ mod tests {
         assert!(error.contains("wallpaper DP-1,/w/a.png failed"), "{error}");
         assert!(error.contains("pre-0.8 preload also failed"), "{error}");
         assert_eq!(calls, ["wallpaper DP-1,/w/a.png", "preload /w/a.png"]);
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn hyprpaper_0_8_silent_success_is_a_success() {
+        // 0.8's `hyprctl hyprpaper wallpaper ...` exits 0 and prints nothing.
+        assert_eq!(hyprctl_reply(true, "", ""), Ok(()));
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn hyprpaper_replies_that_are_errors_are_failures() {
+        // 0.8: non-zero exit, `error: ...` logged. Pre-0.8: exit 0 with text.
+        assert!(hyprctl_reply(false, "", "error: invalid hyprpaper request").is_err());
+        assert!(hyprctl_reply(true, "wallpaper failed: no such file", "").is_err());
+        assert_eq!(hyprctl_reply(true, "ok\n", ""), Ok(()));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn spawned_wallpaper_daemons_do_not_linger_as_zombies() {
+        let pid = spawn_reaped(&mut Command::new("true")).unwrap();
+        let proc_stat = format!("/proc/{pid}/stat");
+        let gone = (0..200).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            !std::path::Path::new(&proc_stat).exists()
+        });
+        assert!(gone, "child {pid} was never reaped");
     }
 
     #[test]

@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/xnmp/tauri-explorer/main/mac_instal
 
 ```
 
-The macOS DMG (Apple Silicon) is signed with a Developer ID and notarized, so it opens without any quarantine workaround. Windows binaries aren't code-signed yet and show a SmartScreen warning on first launch. The release page and, on macOS, the Homebrew cask (updated by every release, #1876) are the supported binary install routes; the repository-root `PKGBUILD` provides an Arch source build. The winget manifests have been removed, and the `packaging/aur` binary recipe is published to the AUR as `tauri-explorer-bin` only once the maintainer has [switched that on](docs/linux-repos.md).
+The macOS DMG (Apple Silicon) is signed with a Developer ID and notarized, so it opens without any quarantine workaround. Windows binaries aren't code-signed yet and show a SmartScreen warning on first launch. The release page, the Homebrew cask on macOS (updated by every release, #1876) and the [Scoop bucket](#windows-scoop) on Windows are the supported binary install routes; the repository-root `PKGBUILD` provides an Arch source build. The winget manifests have been removed, and the `packaging/aur` binary recipe is published to the AUR as `tauri-explorer-bin` only once the maintainer has [switched that on](docs/linux-repos.md).
 
 Packages from a release built with the [package repositories](docs/linux-repos.md) switched on register an APT or DNF repository when installed, and new versions then arrive with `apt upgrade` or `dnf upgrade`. To stop that, set `Enabled: no` in `/etc/apt/sources.list.d/tauri-explorer.sources` or `enabled=0` in `/etc/yum.repos.d/tauri-explorer.repo`. Removing the package removes the repository. Earlier packages register nothing, so install one newer package by hand first.
 
@@ -33,6 +33,15 @@ If a matching TraceExplorer `.teplugin` exists in `$HOME/Repos/TraceExplorer/pac
 The default Arch package build timestamp follows the latest Git commit, or `package.json` modification time for source archives. Set `SOURCE_DATE_EPOCH` explicitly to override it.
 
 File Cut verifies native clipboard ownership before moving the source, on X11, Wayland (with `wl-clipboard`, on compositors that support the clipboard data-control protocol, such as Sway, Hyprland and KDE Plasma), Windows, and macOS. On Wayland compositors without data-control, Cut is refused and Copy remains available. If another program changes the clipboard between Cut and Paste, Paste copies instead of moving. Where ownership cannot be proven (for example, a remote-desktop session that re-renders every clipboard change), Cut reports it and Copy remains available.
+
+### Windows: Scoop
+
+```powershell
+scoop bucket add xnmp https://github.com/xnmp/scoop-bucket
+scoop install xnmp/tauri-explorer
+```
+
+Update with `scoop update tauri-explorer`, not the app's own updater, which runs the regular installer. The [bucket](https://github.com/xnmp/scoop-bucket) picks up new releases on a schedule, so it can be a few hours behind.
 
 ### Windows: build and install from source
 

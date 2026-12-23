@@ -19,8 +19,10 @@ if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 25
 (cd "$work" && echo "$sha  $asset" | "${sum[@]}" -c -)
 bin=${CARGO_HOME:-$HOME/.cargo}/bin
 mkdir -p "$bin"
+# Windows' Git Bash has no unzip, and its GNU tar reads no zips; Windows' own does.
 case "$asset" in
   *.tgz) tar -xzf "$work/$asset" -C "$bin" ;;
+  *windows*) (cd "$bin" && "$(cygpath "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$work/$asset")") ;;
   *) unzip -oq "$work/$asset" -d "$bin" ;;
 esac
 cargo tauri --version

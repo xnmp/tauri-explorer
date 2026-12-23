@@ -127,16 +127,22 @@ describe("coverage mapping", () => {
     expect(darkIslandAlpha(81)).toBeCloseTo(0.654, 3);
   });
 
-  it("makes only the solid end opaque (#1789)", () => {
+  it("eases into the opaque end, leaving 85% and below alone (#1789, #2321)", () => {
     expect(materialOpaque(TRANSLUCENCY_OPACITY_MAX)).toBe(1);
     expect(materialOpaque(1e9)).toBe(1);
-    for (const p of [TRANSLUCENCY_OPACITY_MIN, TRANSLUCENCY_OPACITY_DEFAULT, 99, 99.9]) expect(materialOpaque(p)).toBe(0);
+    for (const p of [TRANSLUCENCY_OPACITY_MIN, TRANSLUCENCY_OPACITY_DEFAULT, 81, 85]) expect(materialOpaque(p)).toBe(0);
+    expect(materialOpaque(99)).toBeGreaterThan(0.98);
+    for (let i = 1; i < percents.length; i++) {
+      const step = materialOpaque(percents[i]) - materialOpaque(percents[i - 1]);
+      expect(step, `@${percents[i]}`).toBeGreaterThanOrEqual(0);
+      expect(step, `@${percents[i]}`).toBeLessThan(0.11);
+    }
     for (const bad of [NaN, null, "100", undefined]) expect(materialOpaque(bad)).toBe(0);
     expect(darkCoverage(TRANSLUCENCY_OPACITY_MAX).island).toBe(1);
     expect(lightCoverage(TRANSLUCENCY_OPACITY_MAX).island).toBe(1);
-    // The strip: the translucent strip's share below 100%, the opaque strip's at 100%.
+    // The strip: the translucent strip's share up to 85%, the opaque strip's at 100%.
     expect(stripShadeShare(TRANSLUCENCY_OPACITY_MAX)).toEqual({ light: 0.62, dark: 0.9 });
-    for (const p of [TRANSLUCENCY_OPACITY_MIN, TRANSLUCENCY_OPACITY_DEFAULT, 99]) {
+    for (const p of [TRANSLUCENCY_OPACITY_MIN, TRANSLUCENCY_OPACITY_DEFAULT, 85]) {
       expect(stripShadeShare(p)).toEqual({ light: 0.35, dark: 0.5 });
     }
     expect(vibrancyCoverageVariables(TRANSLUCENCY_OPACITY_MAX)["--material-opaque"]).toBe("1");

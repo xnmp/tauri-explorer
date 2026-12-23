@@ -4,7 +4,7 @@ exclude = ["crates/explorer-gpui"]
 
 [package]
 name = "tauri-explorer"
-version = "0.51.2"
+version = "0.51.3"
 description = "A keyboard-first file manager: fuzzy quick-open, ripgrep content search, a command palette for every action"
 authors = ["xnmp"]
 license = "MIT"

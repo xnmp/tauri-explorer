@@ -2,6 +2,39 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.52.0 — 2026-12-24
+
+A new Terminal layout, panels that belong to each window, and copying to Google
+Drive on Linux.
+
+### Added
+
+- The Terminal layout: framed panels with their titles in the border, monospace
+  text, solid selection bars, and key hints in the status bar (#2362).
+
+### Changed
+
+- Terminal replaces the Hairline Ledger layout. If you used Hairline Ledger, or a
+  layout of your own based on it, the app opens with Terminal (#2362).
+- Showing or hiding the sidebar changes only the window you do it in (#2372).
+- A drive that is not mounted shows a small plug icon in the sidebar, so its name
+  has room (#2379).
+- A window made by dragging out a tab starts without sidebar, preview pane or
+  Miller columns. Their usual toggles bring them back (#2371).
+
+### Fixed
+
+- Copying files to a Google Drive mounted with rclone works on Linux; it failed
+  with "Invalid argument" (#2374, #2108). Moving files into it, or replacing a
+  file there, is still refused.
+- Deleting a file on a network share no longer says it failed (#2367).
+- With a plugin that records changes, cropping an image works on drives without
+  hard links, such as Google Drive on Windows (#2370).
+- Settings no longer shifts sideways when you switch sections (#2373).
+- A tile with grouped edits has an arrow to open them (#2364).
+- A recently opened file is no longer sometimes missing from the history when the
+  disk is slow (#2329).
+
 ## v0.51.3 — 2026-12-23
 
 Plugins and Keyboard Shortcuts are now part of the Settings window.

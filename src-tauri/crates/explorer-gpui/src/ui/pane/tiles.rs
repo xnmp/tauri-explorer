@@ -31,7 +31,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 
 /// The grid's side padding.
-const GRID_X: f32 = 8.0;
+pub(super) const GRID_X: f32 = 8.0;
 /// The create tile's place in the panels model's top-level order: no entry
 /// has this index.
 const CREATE_TILE: usize = usize::MAX;
@@ -97,7 +97,7 @@ impl Grid {
 impl PaneView {
     /// The panel layout while peeks are open in Tiles.
     pub(super) fn tile_model(&self) -> Option<TileModel> {
-        if self.state.view != ViewMode::Tiles {
+        if self.state.drawn_view() != ViewMode::Tiles {
             return None;
         }
         let tree = self.state.tree()?;
@@ -325,7 +325,7 @@ impl PaneView {
     /// A `.tile-item`'s box, shared by the real tiles and the create tile:
     /// a centred column, the size's paddings and side inset, and the
     /// icon-to-name gap (#2261: uniform 1px border).
-    fn tile_frame<E: Styled>(&self, el: E, tk: &Tokens) -> E {
+    pub(super) fn tile_frame<E: Styled>(&self, el: E, tk: &Tokens) -> E {
         let layout = self.state.tile_layout;
         el.flex()
             .flex_none()
@@ -354,7 +354,7 @@ impl PaneView {
     /// Cards' row rules match `[data-region="row"]`, which it is not; the
     /// side borders are in `inset_x`), the radius `--radius-md`, and the
     /// surface's `:hover` fill applies.
-    fn render_tile_create(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_tile_create(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let icon_size = self.state.tile_layout.icon();
         let (icon, error) = self.create_parts(icon_size, tk, cx);
         let (spacer_icon, _) = self.create_parts(icon_size, tk, cx);
@@ -392,7 +392,7 @@ impl PaneView {
     }
 
     /// One tile: icon, two-line name and Git chip, with its row gestures.
-    fn tile(
+    pub(super) fn tile(
         &self,
         pos: usize,
         now: i64,
@@ -631,7 +631,7 @@ impl PaneView {
 
     /// The sides of the open panels as last laid out.
     pub(super) fn tile_model_sides(&self) -> Option<&HashMap<String, BandSide>> {
-        (self.state.view == ViewMode::Tiles && !self.state.peek.tile_sides.is_empty())
+        (self.state.drawn_view() == ViewMode::Tiles && !self.state.peek.tile_sides.is_empty())
             .then_some(&self.state.peek.tile_sides)
     }
 
@@ -1357,7 +1357,13 @@ thread_local! {
 /// A tile name's lines in a label `width` device px wide, shaped as the
 /// label paints them: the UI font at 13px (semibold for an open folder) in
 /// the body's letter spacing.
-fn label_lines(name: &str, width: f32, tk: &Tokens, bold: bool, cx: &App) -> Vec<String> {
+pub(super) fn label_lines(
+    name: &str,
+    width: f32,
+    tk: &Tokens,
+    bold: bool,
+    cx: &App,
+) -> Vec<String> {
     let size = tk.text_px(13.);
     let spacing = tk.body_tracking();
     let key = (

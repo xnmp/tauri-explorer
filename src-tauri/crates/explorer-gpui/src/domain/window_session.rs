@@ -29,6 +29,10 @@ pub struct SavedLeaf {
     pub view: Option<ViewMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_graph: Option<String>,
+    /// The plugin file view chosen for the pane (`fileView`); empty when the
+    /// pane chose its own views over the default one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_view: Option<String>,
 }
 
 /// One persisted pane layout tree.
@@ -44,6 +48,7 @@ impl SavedNode {
             path: path.into(),
             view: None,
             git_graph: None,
+            file_view: None,
         })
     }
 
@@ -57,6 +62,7 @@ impl SavedNode {
             Node::Leaf(leaf) => valid_path(&leaf.path).then(|| {
                 Node::Leaf(SavedLeaf {
                     git_graph: leaf.git_graph.filter(|g| valid_path(g)),
+                    file_view: leaf.file_view.filter(|v| v.len() <= 256),
                     ..leaf
                 })
             }),
@@ -101,6 +107,7 @@ impl SavedTab {
                 path: path.into(),
                 view,
                 git_graph: None,
+                file_view: None,
             }),
             active_leaf: 0,
             name: None,
@@ -384,6 +391,7 @@ pub struct ClosedPaneRecord {
     pub ratio: f32,
     pub path: String,
     pub view: ViewMode,
+    pub file_view: Option<String>,
     pub peeks: ExpandedPaths,
     pub closed_seq: u64,
 }

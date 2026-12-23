@@ -9,6 +9,7 @@ use gpui_kit::{App, KeyBinding, KeyBindingContextPredicate};
 use crate::domain::commands::{is_git_graph_scoped, spec, CommandId, Origin};
 use crate::domain::keybindings::{self, Overrides};
 use crate::ui::app_state::AppState;
+use crate::ui::tab_keys::MODAL;
 
 /// Runs a registry command. Dispatched by key bindings (and the terminal's
 /// key routing), menus and the palette; [`Origin`] says which.
@@ -146,8 +147,8 @@ pub fn bindings(overrides: &Overrides, cx: &App) -> Vec<KeyBinding> {
 /// The context predicate `id`'s binding on `keys` needs. Text fields keep
 /// plain, Shift- and Alt-only keys (`Input` is gpui-base's text field
 /// context; `!` checks the whole stack). A pane command never acts from
-/// the commit graph inside the pane, and a control keeps its activation
-/// keys.
+/// the commit graph or a dialog inside the pane, and a control keeps its
+/// activation keys.
 fn scope(id: CommandId, keys: &str) -> String {
     let context = context(id);
     let mut scope = context.to_string();
@@ -155,7 +156,7 @@ fn scope(id: CommandId, keys: &str) -> String {
         scope.push_str(" && !Input");
     }
     if context == PANE {
-        scope.push_str(&format!(" && !{GIT_GRAPH}"));
+        scope.push_str(&format!(" && !{GIT_GRAPH} && !{MODAL}"));
         if matches!(keys.to_ascii_lowercase().as_str(), "enter" | "space") {
             scope.push_str(&format!(" && !{CONTROL}"));
         }

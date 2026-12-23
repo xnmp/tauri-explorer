@@ -27,12 +27,14 @@ use crate::ui::app_state::AppState;
 use crate::ui::button;
 use crate::ui::field::{Field, TextField};
 use crate::ui::modal::{backdrop, card, Card, RADIUS_SM};
+use crate::ui::pane::EntryDrag;
 use crate::ui::settings::{close_button, dropdown, text_button, toggle, DialogEvent, Dropdown};
 use crate::ui::theme::Tokens;
 
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
-fn next_session_id() -> String {
+/// A session id no other surface or file view of this run has.
+pub(super) fn next_session_id() -> String {
     format!("ps-{}", NEXT_SESSION.fetch_add(1, Ordering::Relaxed))
 }
 
@@ -104,18 +106,6 @@ impl EventEmitter<DialogEvent> for PluginSurfaceView {}
 impl Focusable for PluginSurfaceView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
-    }
-}
-
-impl Drop for PluginSurfaceView {
-    fn drop(&mut self) {
-        if self.closed {
-            return;
-        }
-        self.closed = true;
-        // Best-effort cleanup when the view is dropped without an explicit
-        // close (e.g. window closed).
-        let _ = (self.package_id.as_str(), self.session_id.as_str());
     }
 }
 
@@ -248,7 +238,7 @@ impl PluginSurfaceView {
     }
 
     /// Sends `ui.close` and unregisters the session from `AppState`.
-    pub fn notify_closed(&mut self, cx: &mut Context<Self>) {
+    pub fn notify_closed(&mut self, cx: &mut App) {
         if self.closed {
             return;
         }
@@ -275,6 +265,8 @@ impl PluginSurfaceView {
 
     fn open_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.on_release(|this, cx| {
+            // A window closing drops its dialog without asking it.
+            this.notify_closed(cx);
             for image in this.thumbs.drain().filter_map(|(_, image)| image) {
                 cx.drop_image(image, None);
             }
@@ -1376,6 +1368,7 @@ impl PluginSurfaceView {
                 max_files,
                 disabled,
                 thumbnails,
+                reorderable,
             } => self.render_file_drop_zone(
                 id,
                 label,
@@ -1384,7 +1377,7 @@ impl PluginSurfaceView {
                 accept_extensions,
                 *max_files,
                 *disabled,
-                *thumbnails,
+                (*thumbnails, *reorderable && paths.len() > 1),
                 tk,
                 cx,
             ),
@@ -1794,9 +1787,15 @@ impl PluginSurfaceView {
                         .child(label.to_string().test_text(label.to_string())),
                 )
             })
-            // The list hangs off the trigger alone, so the gap above does
-            // not move with it.
-            .child(div().flex().flex_col().child(button).children(list))
+            // The list floats from where its empty wrapper sits: right under
+            // the trigger.
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(button)
+                    .children(list.map(|list| div().child(list))),
+            )
             .into_any_element()
     }
 
@@ -2149,7 +2148,7 @@ impl PluginSurfaceView {
         accept: &[String],
         max_files: Option<usize>,
         disabled: bool,
-        thumbnails: bool,
+        (thumbnails, reorderable): (bool, bool),
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -2168,32 +2167,32 @@ impl PluginSurfaceView {
             .test_support()
             .w_full()
             .flex()
+            .rounded(tk.px(8.))
             .when(!disabled, |d| {
-                d.on_drop::<ExternalPaths>(cx.listener(
-                    move |this, dropped: &ExternalPaths, window, cx| {
-                        let wire: Vec<String> = dropped
-                            .paths()
-                            .iter()
-                            .map(|p| crate::domain::wire::to_wire(p))
-                            .collect();
-                        if !wire.is_empty() {
-                            this.send_event(
-                                UiEvent::DropFiles {
-                                    id: zid.clone(),
-                                    paths: wire,
-                                },
-                                window,
-                                cx,
-                            );
-                        }
-                    },
-                ))
+                let eid = zid.clone();
+                let fill = tk.c(|t| t.accent.mix(t.background, 14.0));
+                d.drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(fill))
+                    .drag_over::<EntryDrag>(move |s, _, _, _| s.bg(fill))
+                    .on_drop(
+                        cx.listener(move |this, dropped: &ExternalPaths, window, cx| {
+                            cx.stop_propagation();
+                            this.drop_files(&zid, dropped.paths(), window, cx);
+                        }),
+                    )
+                    .on_drop(cx.listener(move |this, dragged: &EntryDrag, window, cx| {
+                        cx.stop_propagation();
+                        crate::ui::mutations::drag_ended(cx);
+                        this.drop_files(&eid, dragged.paths(), window, cx);
+                    }))
             });
         if thumbnails {
             let tiles = paths
                 .iter()
                 .enumerate()
-                .map(|(i, path)| self.render_tile(id, i, path, disabled, tk, cx))
+                .map(|(i, path)| {
+                    let movable = (reorderable && !disabled).then_some(paths);
+                    self.render_tile(id, i, path, disabled, movable, tk, cx)
+                })
                 .collect::<Vec<_>>();
             let add = can_add.then(|| {
                 let (pick_id, title, extensions) = (pid.clone(), pick_title.clone(), extensions);
@@ -2340,6 +2339,22 @@ impl PluginSurfaceView {
             .into_any_element()
     }
 
+    fn drop_files(
+        &mut self,
+        zone: &str,
+        paths: &[std::path::PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let paths: Vec<String> = (paths.iter())
+            .map(|p| crate::domain::wire::to_wire(p))
+            .collect();
+        if !paths.is_empty() {
+            let id = zone.to_string();
+            self.send_event(UiEvent::DropFiles { id, paths }, window, cx);
+        }
+    }
+
     fn pick_files(
         &mut self,
         field: &str,
@@ -2374,12 +2389,17 @@ impl PluginSurfaceView {
     }
 
     /// One image: its picture, or its name until (or unless) there is one.
+    /// With `movable` (every image of the zone) it can be dragged onto another
+    /// to take its place, or moved with Left and Right, and says which
+    /// it is.
+    #[allow(clippy::too_many_arguments)]
     fn render_tile(
         &self,
         id: &str,
         index: usize,
         path: &str,
         disabled: bool,
+        movable: Option<&[String]>,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -2387,7 +2407,52 @@ impl PluginSurfaceView {
         let name = crate::domain::wire::display(name).to_string();
         let (field, wire) = (id.to_string(), path.to_string());
         let picture = self.thumbs.get(path).cloned().flatten();
+        let accent = tk.c(|t| t.accent);
         div()
+            // By path, so the keyboard stays on an image that moves.
+            .id(SharedString::from(format!("ps-tile-{id}-{path}")))
+            .test_support()
+            .when_some(movable, |d, paths| {
+                let drag = TileDrag {
+                    zone: format!("{}:{id}", self.session_id),
+                    index,
+                };
+                let ghost = picture.clone();
+                let zone = drag.zone.clone();
+                let (paths, keyed) = (paths.to_vec(), paths.to_vec());
+                let (field, keyed_field) = (id.to_string(), id.to_string());
+                d.focusable()
+                    .tab_index(0)
+                    .cursor_grab()
+                    .focus_visible(move |s| s.border_2().border_color(accent))
+                    .drag_over::<TileDrag>(move |s, drag, _, _| {
+                        if drag.zone == zone {
+                            s.border_2().border_color(accent)
+                        } else {
+                            s
+                        }
+                    })
+                    .on_drag(drag.clone(), move |_, _, _, cx| {
+                        let picture = ghost.clone();
+                        cx.new(|_| TileGhost(picture))
+                    })
+                    .on_drop(cx.listener(move |this, from: &TileDrag, window, cx| {
+                        if from.zone == drag.zone {
+                            this.move_file(&field, &paths, from.index, index, window, cx);
+                        }
+                    }))
+                    .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+                        let to = match e.keystroke.key.as_str() {
+                            "left" => index.checked_sub(1),
+                            "right" => Some(index + 1),
+                            _ => return,
+                        };
+                        if let Some(to) = to.filter(|_| !e.keystroke.modifiers.modified()) {
+                            cx.stop_propagation();
+                            this.move_file(&keyed_field, &keyed, index, to, window, cx);
+                        }
+                    }))
+            })
             .relative()
             .flex_none()
             .size(tk.px(TILE))
@@ -2410,6 +2475,21 @@ impl PluginSurfaceView {
                     .text_color(tk.c(|t| t.text_secondary))
                     .child(name.clone().test_text(name))
                     .into_any_element(),
+            })
+            .when(movable.is_some(), |d| {
+                let number = (index + 1).to_string();
+                d.child(
+                    div()
+                        .absolute()
+                        .left(tk.px(4.))
+                        .bottom(tk.px(4.))
+                        .px(tk.px(6.))
+                        .rounded_full()
+                        .bg(tk.c(|t| t.background))
+                        .text_size(tk.text_px(11.))
+                        .text_color(tk.c(|t| t.text_primary))
+                        .child(number.clone().test_text(number)),
+                )
             })
             .when(!disabled, |d| {
                 d.child(
@@ -2441,6 +2521,21 @@ impl PluginSurfaceView {
                 )
             })
             .into_any_element()
+    }
+
+    fn move_file(
+        &mut self,
+        zone: &str,
+        paths: &[String],
+        from: usize,
+        to: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(paths) = moved(paths, from, to) {
+            let id = zone.to_string();
+            self.send_event(UiEvent::ReorderFiles { id, paths }, window, cx);
+        }
     }
 
     /// Ctrl/Cmd+Enter presses the footer's enabled primary button.
@@ -2584,6 +2679,45 @@ impl PluginSurfaceView {
 /// An image tile's side in design px.
 const TILE: f32 = 104.;
 
+/// An image of a reorderable drop zone being dragged within it.
+#[derive(Clone)]
+struct TileDrag {
+    /// The session and field, so it lands in no other zone.
+    zone: String,
+    index: usize,
+}
+
+struct TileGhost(Option<std::sync::Arc<RenderImage>>);
+
+impl Render for TileGhost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tk = Tokens::get(cx);
+        div()
+            .size(tk.px(TILE * 0.7))
+            .rounded(tk.px(8.))
+            .overflow_hidden()
+            .opacity(0.85)
+            .bg(tk.c(|t| t.control_fill_secondary.over(t.background)))
+            .children(
+                self.0
+                    .clone()
+                    .map(|image| img(image).size_full().object_fit(ObjectFit::Cover)),
+            )
+    }
+}
+
+/// `paths` with the one at `from` moved to position `to`; `None` when that
+/// changes nothing or there is no such position.
+fn moved(paths: &[String], from: usize, to: usize) -> Option<Vec<String>> {
+    if from == to || from >= paths.len() || to >= paths.len() {
+        return None;
+    }
+    let mut paths = paths.to_vec();
+    let path = paths.remove(from);
+    paths.insert(to, path);
+    Some(paths)
+}
+
 /// How a [`PluginSurfaceView::render_picker`] trigger is drawn.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Look {
@@ -2696,7 +2830,6 @@ impl Render for PluginSurfaceView {
             .unwrap_or(self.default_width);
         let vp = window.viewport_size();
         let card_w = (f32::from(vp.width) * 0.92 / tk.scale).min(width);
-        let max_h = f32::from(vp.height) * 0.88 / tk.scale;
         let can_close = self
             .view
             .as_ref()
@@ -2919,9 +3052,10 @@ impl Render for PluginSurfaceView {
         })
         .child(
             card("plugin-surface", card_w, Card::Panel, &tk)
-                .max_h(tk.px(max_h))
+                // Of the window, or of the pane it covers.
+                .max_h(relative(0.88))
                 .when_some(self.view.as_ref().and_then(|v| v.height), |d, h| {
-                    d.h(tk.px(h.min(max_h)))
+                    d.h(tk.px(h))
                 })
                 .overflow_hidden()
                 .test_support()

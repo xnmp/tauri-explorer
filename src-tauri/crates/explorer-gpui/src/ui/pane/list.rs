@@ -36,7 +36,7 @@ impl PaneView {
     /// on. Without open peeks every item is one slot, which the plain flow
     /// draws directly.
     pub(super) fn list_model(&self) -> Option<ListModel> {
-        if self.state.view != ViewMode::List {
+        if self.state.drawn_view() != ViewMode::List {
             return None;
         }
         let tree = self.state.tree()?;

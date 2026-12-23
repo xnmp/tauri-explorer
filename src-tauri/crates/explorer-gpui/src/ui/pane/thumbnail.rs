@@ -192,6 +192,41 @@ impl PaneView {
         Some(layers.element(size, (id, pos), ("thumb-img", pos), tk))
     }
 
+    /// The thumbnail `key` of the file `name`, covering a `width` by
+    /// `height` box; `None` until there is something to draw.
+    pub(super) fn covering_thumbnail(
+        &self,
+        key: ThumbKey,
+        name: &str,
+        (width, height): (f32, f32),
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let viewer = cx.entity_id();
+        let micro = (!crate::domain::thumbnails::is_media(name)).then(|| key.micro());
+        let layers = Layers::choose(&key, micro, viewer, cx)?;
+        let id = ElementId::from(SharedString::from(format!("thumb-{}", key.path)));
+        let (width, height) = (tk.px(width), tk.px(height));
+        let layers = layers.stack(&id, |image, id| {
+            img(ImageSource::Render(image))
+                .w(width)
+                .h(height)
+                .object_fit(ObjectFit::Cover)
+                .id(id)
+                .test_support()
+                .into_any_element()
+        });
+        Some(
+            div()
+                .relative()
+                .w(width)
+                .h(height)
+                .overflow_hidden()
+                .children(layers)
+                .into_any_element(),
+        )
+    }
+
     /// The thumbnail cache's key for the entry at `pos` at `size`: its
     /// content version, so an edit asks again.
     pub(super) fn thumb_key(

@@ -92,6 +92,8 @@ pub enum PreviewEvent {
     ExitedFullscreen,
     /// A button of the working-tree diff (`PreviewDiffView.svelte`).
     Diff(crate::model::git::DiffTarget, DiffRequest),
+    /// A file listed in a plugin's section: show it in its folder.
+    ShowFile(String),
     /// An action button inside a dynamic SDK v4 plugin PreviewInfo section.
     RunPluginAction {
         package_id: String,
@@ -220,11 +222,20 @@ pub struct PreviewView {
         String,
         explorer_platform::installed_plugins::ui_protocol::PreviewInfoReply,
     )>,
+    /// The file they are about.
+    plugin_info_for: Option<String>,
     plugin_info_gen: u64,
     plugin_info_task: Option<Task<()>>,
+    /// [`AppState::provenance_revision`] as the plugin sections have it.
+    provenance_seen: u64,
+    _app_state: Subscription,
 }
 
 impl EventEmitter<PreviewEvent> for PreviewView {}
+
+/// How long one file's plugin sections may stand under the next file while
+/// its own are fetched.
+const INFO_HOLD: std::time::Duration = std::time::Duration::from_millis(300);
 
 impl Focusable for PreviewView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -304,8 +315,16 @@ impl PreviewView {
             math: math::Typesetter::default(),
             html: html::HtmlState::default(),
             plugin_info: Vec::new(),
+            plugin_info_for: None,
             plugin_info_gen: 0,
             plugin_info_task: None,
+            provenance_seen: AppState::get(cx).provenance_revision,
+            _app_state: cx.observe_global::<AppState>(|this, cx| {
+                let revision = AppState::get(cx).provenance_revision;
+                if std::mem::replace(&mut this.provenance_seen, revision) != revision {
+                    this.refresh_plugin_info(cx);
+                }
+            }),
         }
     }
 
@@ -546,17 +565,20 @@ impl PreviewView {
 
     /// Queries enabled SDK v4 packages that declare `contributes.previewInfo`
     /// matching the current subject. Stale replies are dropped via
-    /// `self.plugin_info_gen`.
+    /// `self.plugin_info_gen`. The sections shown stay until the new ones are
+    /// there, so nothing flashes from file to file, but not for longer than
+    /// [`INFO_HOLD`].
     fn refresh_plugin_info(&mut self, cx: &mut Context<Self>) {
         self.plugin_info_gen = self.plugin_info_gen.wrapping_add(1);
         self.plugin_info_task = None;
-        self.plugin_info.clear();
         let Some(subject) = self.state.subject().cloned() else {
+            self.plugin_info.clear();
             return;
         };
         let providers =
             crate::ui::plugins::preview_info_providers(&subject.path, subject.is_dir, cx);
         if providers.is_empty() {
+            self.plugin_info.clear();
             return;
         }
         let gen = self.plugin_info_gen;
@@ -579,6 +601,20 @@ impl PreviewView {
                 (key, pkg_id, fut)
             })
             .collect();
+        let hold = cx.background_executor().timer(INFO_HOLD);
+        cx.spawn(async move |this, cx| {
+            hold.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.plugin_info_gen == gen
+                    && this.plugin_info_for.as_ref() != Some(&subject.path)
+                {
+                    this.plugin_info.clear();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        let path = payload["path"].as_str().map(str::to_string);
         self.plugin_info_task = Some(cx.spawn(async move |this, cx| {
             let mut replies = Vec::new();
             for (key, pkg_id, fut) in calls {
@@ -601,6 +637,7 @@ impl PreviewView {
                     return;
                 }
                 this.plugin_info = replies;
+                this.plugin_info_for = path;
                 cx.notify();
             });
         }));
@@ -1077,6 +1114,79 @@ impl PreviewView {
     /// (`flex: 0 1 min(40%, 24rem)`) and longer sections scroll inside it;
     /// a top or bottom dock gives it the height its content needs, and it
     /// yields (scrolling) before the content's floor.
+    /// A file of a plugin's section: its picture, name and place.
+    fn info_file(
+        &self,
+        id: SharedString,
+        file: &explorer_platform::installed_plugins::ui_protocol::PreviewInfoFile,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use crate::domain::thumbnails::{ThumbForm, ThumbKey, TileSize};
+        const SIDE: f32 = 36.;
+        let picture = file.path.as_ref().and_then(|path| {
+            let key = ThumbKey {
+                path: path.clone(),
+                // Read again whenever provenance changes: a rewritten input
+                // is a recorded change.
+                version: (None, self.provenance_seen as u32, 0),
+                size: TileSize {
+                    display: SIDE as u32,
+                    generate: 128,
+                    quality: 80,
+                },
+                form: ThumbForm::Full,
+            };
+            crate::ui::thumbnails::request(&key, cx.entity_id(), cx)
+        });
+        let hover = tk.c(|t| t.hover.over(t.background));
+        div()
+            .id(id)
+            .test_support()
+            .aria_label(file.label.clone())
+            .flex()
+            .items_center()
+            .gap(tk.px(8.))
+            .p(tk.px(4.))
+            .rounded(tk.px(4.))
+            .when_some(file.path.clone(), |d, path| {
+                d.cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(PreviewEvent::ShowFile(path.clone()));
+                    }))
+            })
+            .when_some(file.description.clone(), |d, text| d.gtk_tooltip(text))
+            .child(
+                div()
+                    .flex_none()
+                    .size(tk.px(SIDE))
+                    .rounded(tk.px(3.))
+                    .overflow_hidden()
+                    .bg(hover)
+                    .children(
+                        picture.map(|p| img(p).size_full().object_fit(gpui_kit::ObjectFit::Cover)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .child(file.label.clone().test_text(file.label.clone())),
+                    )
+                    .children(file.detail.clone().map(|detail| {
+                        div()
+                            .truncate()
+                            .text_color(tk.c(|t| t.text_tertiary))
+                            .child(detail.clone().test_text(detail))
+                    })),
+            )
+            .into_any_element()
+    }
+
     fn render_sections(
         &self,
         sections: Vec<(String, InfoSection)>,
@@ -1146,6 +1256,18 @@ impl PreviewView {
                                 )
                         }),
                     ))
+                    .when(!reply.files.is_empty(), |d| {
+                        d.children(reply.files_label.clone().map(|label| {
+                            div()
+                                .mt(tk.px(10.))
+                                .mb(tk.px(2.))
+                                .text_color(tk.c(|t| t.text_tertiary))
+                                .child(label)
+                        }))
+                        .children(reply.files.iter().enumerate().map(|(i, file)| {
+                            self.info_file(id(format!("-file-{i}")), file, tk, cx)
+                        }))
+                    })
                     .when(!reply.actions.is_empty(), |d| {
                         d.child(
                             div()

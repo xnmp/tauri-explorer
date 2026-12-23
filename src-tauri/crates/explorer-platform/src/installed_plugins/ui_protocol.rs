@@ -14,8 +14,9 @@ use serde_json::Value;
 /// Current host-rendered declarative UI protocol version. Version 2 added
 /// fixed view heights, header actions, composer toolbars, compact fields,
 /// grouped and searchable selects, menus and thumbnail drop zones. Version 3
-/// added right-click menus on compact selects. Every addition is optional, so
-/// older packages still run.
+/// added file views (`file_view`), choosing where to save a file, reorderable
+/// drop zones, an image editor tool's own form and right-click menus on
+/// compact selects. Every addition is optional, so older packages still run.
 pub const UI_PROTOCOL_VERSION: u32 = 3;
 
 /// Whether this host renders a package written for UI protocol `version`.
@@ -30,12 +31,13 @@ pub const MAX_TREE_NODES: usize = 512;
 pub const MAX_EFFECTS: usize = 16;
 pub const MAX_JOB_STARTS: usize = 10;
 pub const MAX_BANNERS: usize = 8;
-pub const MAX_OPTIONS: usize = 256;
+pub const MAX_OPTIONS: usize = 1_024;
 pub const MAX_LIST_ITEMS: usize = 256;
 pub const MAX_KEY_VALUES: usize = 64;
 pub const MAX_PREVIEW_PARAGRAPHS: usize = 16;
 pub const MAX_PREVIEW_ROWS: usize = 64;
 pub const MAX_PREVIEW_ACTIONS: usize = 8;
+pub const MAX_PREVIEW_FILES: usize = 16;
 pub const MAX_TEXT_BYTES: usize = 16 * 1024;
 pub const MAX_LABEL_BYTES: usize = 256;
 pub const MAX_ID_BYTES: usize = 128;
@@ -176,6 +178,11 @@ pub enum CommandAction {
         #[serde(rename = "viewId")]
         view_id: String,
     },
+    /// Show or hide a contributed lineage in the active pane.
+    ToggleEntryLineage {
+        #[serde(rename = "lineageId")]
+        lineage_id: String,
+    },
     /// Open the host Settings dialog, optionally focusing a section id.
     OpenSettings {
         #[serde(default)]
@@ -221,6 +228,9 @@ pub struct ContextMenuDecl {
     pub icon_svg: Option<String>,
     #[serde(default)]
     pub when: SelectionPredicate,
+    /// The command that does the same: its shortcut shows on the item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
     pub action: CommandAction,
 }
 
@@ -354,8 +364,28 @@ pub struct PreviewInfoReply {
     pub paragraphs: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<PreviewInfoRow>,
+    /// Heading of `files`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<PreviewInfoFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<PreviewInfoAction>,
+}
+
+/// A file the section is about: drawn with its picture, and shown in its
+/// folder when clicked. One without a path is not there any more.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewInfoFile {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Shown while the pointer rests on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 impl PreviewInfoReply {
@@ -374,6 +404,21 @@ impl PreviewInfoReply {
             check_label(&row.label, "preview info row label")?;
             check_text(&row.value, "preview info row value")?;
         }
+        if let Some(label) = &self.files_label {
+            check_label(label, "preview info files label")?;
+        }
+        if self.files.len() > MAX_PREVIEW_FILES {
+            return Err(invalid("Preview info exceeds file limit"));
+        }
+        for file in &self.files {
+            check_label(&file.label, "preview info file label")?;
+            for text in [&file.path, &file.detail, &file.description]
+                .into_iter()
+                .flatten()
+            {
+                check_text(text, "preview info file")?;
+            }
+        }
         if self.actions.len() > MAX_PREVIEW_ACTIONS {
             return Err(invalid("Preview info exceeds action limit"));
         }
@@ -391,7 +436,6 @@ impl PreviewInfoReply {
 pub struct FileViewDecl {
     pub id: String,
     pub title: String,
-    pub eligibility_method: String,
     pub surface_id: String,
 }
 
@@ -425,6 +469,10 @@ pub struct UiContext {
     pub directory: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub selection: Vec<SelectedEntry>,
+    /// The entries picked in every pane of the tab, in the order they were
+    /// picked, the selection's among them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub picks: Vec<SelectedEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_editor: Option<ImageEditorContext>,
     #[serde(default)]
@@ -468,6 +516,11 @@ pub enum UiEvent {
     RemoveFile {
         id: String,
         path: String,
+    },
+    /// The files of a `reorderable` drop zone in their new order.
+    ReorderFiles {
+        id: String,
+        paths: Vec<String>,
     },
     CloseRequest,
 }
@@ -817,6 +870,9 @@ pub enum UiNode {
         /// Shows the files as image tiles.
         #[serde(default)]
         thumbnails: bool,
+        /// The files can be dragged into another order.
+        #[serde(default)]
+        reorderable: bool,
     },
 }
 
@@ -851,6 +907,16 @@ pub enum UiEffect {
     RefreshDirectories {
         paths: Vec<String>,
     },
+    /// Ask the user where to save a file view's item, then send the choice as
+    /// the `target` of `action` on that item. Only in replies to
+    /// `fileView.event`.
+    PickSaveFile {
+        group: String,
+        item: String,
+        action: String,
+        directory: String,
+        filename: String,
+    },
     RefreshJobs,
     /// Start this package's jobs through the host, one after another, so the
     /// Jobs panel owns them. The dialog keeps its state and takes no further
@@ -869,25 +935,25 @@ pub enum UiEffect {
 // Validation
 // ---------------------------------------------------------------------------
 
-fn invalid(msg: impl Into<String>) -> AppError {
+pub(super) fn invalid(msg: impl Into<String>) -> AppError {
     AppError::Other(msg.into())
 }
 
-fn check_id(id: &str, what: &str) -> Result<(), AppError> {
+pub(super) fn check_id(id: &str, what: &str) -> Result<(), AppError> {
     if id.is_empty() || id.len() > MAX_ID_BYTES {
         return Err(invalid(format!("Invalid {what} id")));
     }
     Ok(())
 }
 
-fn check_label(text: &str, what: &str) -> Result<(), AppError> {
+pub(super) fn check_label(text: &str, what: &str) -> Result<(), AppError> {
     if text.trim().is_empty() || text.len() > MAX_LABEL_BYTES {
         return Err(invalid(format!("Invalid {what}")));
     }
     Ok(())
 }
 
-fn check_text(text: &str, what: &str) -> Result<(), AppError> {
+pub(super) fn check_text(text: &str, what: &str) -> Result<(), AppError> {
     if text.len() > MAX_TEXT_BYTES {
         return Err(invalid(format!("{what} exceeds length limit")));
     }
@@ -904,6 +970,7 @@ fn check_action(action: &CommandAction) -> Result<(), AppError> {
             Ok(())
         }
         CommandAction::ToggleFileView { view_id } => check_id(view_id, "file view"),
+        CommandAction::ToggleEntryLineage { lineage_id } => check_id(lineage_id, "lineage"),
         CommandAction::OpenSettings { section } => {
             if let Some(s) = section {
                 check_id(s, "settings section")?;
@@ -935,6 +1002,9 @@ impl Contributes {
         for item in &self.context_menu {
             check_id(&item.id, "context menu")?;
             check_label(&item.label, "context menu label")?;
+            if let Some(command) = &item.command {
+                check_id(command, "context menu command")?;
+            }
             check_action(&item.action)?;
         }
         for section in &self.settings_sections {
@@ -973,9 +1043,6 @@ impl Contributes {
         for view in &self.file_views {
             check_id(&view.id, "file view")?;
             check_label(&view.title, "file view title")?;
-            if !super::package::rpc_method(&view.eligibility_method) {
-                return Err(invalid("Invalid file view eligibility method"));
-            }
             check_id(&view.surface_id, "surface")?;
         }
         Ok(())
@@ -1001,7 +1068,7 @@ impl UiPushUpdate {
     }
 }
 
-fn validate_effects(effects: &[UiEffect]) -> Result<(), AppError> {
+pub(super) fn validate_effects(effects: &[UiEffect]) -> Result<(), AppError> {
     if effects.len() > MAX_EFFECTS {
         return Err(invalid("Plugin UI reply exceeds effect limit"));
     }
@@ -1026,6 +1093,19 @@ fn validate_effects(effects: &[UiEffect]) -> Result<(), AppError> {
             UiEffect::OpenImageEditor { path, tool_id } => {
                 check_text(path, "editor path")?;
                 check_id(tool_id, "image editor tool")?;
+            }
+            UiEffect::PickSaveFile {
+                group,
+                item,
+                action,
+                directory,
+                filename,
+            } => {
+                check_id(group, "file group")?;
+                check_id(item, "file item")?;
+                check_id(action, "file action")?;
+                check_text(directory, "save directory")?;
+                check_label(filename, "save filename")?;
             }
             UiEffect::StartJobs {
                 job_kind,

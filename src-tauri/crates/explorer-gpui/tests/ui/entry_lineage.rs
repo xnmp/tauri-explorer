@@ -723,3 +723,23 @@ async fn the_lineage_commands_select_edits_and_toggle_the_grouping(cx: &mut Test
     run(cx, CommandId::ToggleLineage);
     assert!(grouped(cx), "and grouped again");
 }
+
+/// A package command shows and hides its lineage in the pane, as the View
+/// menu does.
+#[gpui_kit::test]
+async fn a_command_hides_and_shows_the_lineage(cx: &mut TestAppContext) {
+    let fx = merge_fixture(cx, |_| {});
+    let pane = fx.pane(cx);
+    let nested = |fx: &Fixture, cx: &mut TestAppContext| !fx.texts(cx).iter().any(|t| t == "c.png");
+    assert!(nested(&fx, cx));
+    let toggle = |cx: &mut TestAppContext| {
+        pane.update(cx, |p, cx| p.toggle_plugin_lineage("trace.lineage", cx));
+    };
+    toggle(cx);
+    assert!(!nested(&fx, cx));
+    toggle(cx);
+    assert!(nested(&fx, cx));
+    // One this folder does not have changes nothing.
+    pane.update(cx, |p, cx| p.toggle_plugin_lineage("other", cx));
+    assert!(nested(&fx, cx));
+}

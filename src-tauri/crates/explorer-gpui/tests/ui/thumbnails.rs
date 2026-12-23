@@ -162,7 +162,8 @@ fn an_image_tile_shows_its_thumbnail_in_the_icon_square(cx: &mut TestAppContext)
     let fx = fixture(cx);
     let red = wire(&fx.root.join("red.png"));
     wait_for(cx, &fx, "the red thumbnail", |cx| {
-        bounds(cx, &fx, ("tile-thumb", 1usize)).is_some()
+        // The micro thumbnail draws in the same square before the full one.
+        !thumbs(cx, &red).is_empty() && bounds(cx, &fx, ("tile-thumb", 1usize)).is_some()
     });
     let b = bounds(cx, &fx, ("tile-thumb", 1usize)).unwrap();
     assert!(

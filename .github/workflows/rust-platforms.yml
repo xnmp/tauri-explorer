@@ -37,6 +37,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/dev') && 'dev-push' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
 
+env:
+  # Nothing reads the test programs' debug info; writing it slows every link.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  # Dev pushes test the crates the released app is built from; the nightly run
+  # adds the unreleased WebView shell (#2324).
+  PACKAGES: ${{ github.event_name == 'push' && '-p explorer-core -p explorer-platform' || '--workspace' }}
+
 jobs:
   rust:
     strategy:
@@ -79,10 +86,10 @@ jobs:
           fi
 
       - name: Clippy
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml ${{ env.PACKAGES }} --all-targets -- -D warnings
 
       - name: Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --workspace
+        run: cargo test --manifest-path src-tauri/Cargo.toml ${{ env.PACKAGES }}
 
       # Cut ownership against the real clipboard (#877): Windows' sequence
       # number and macOS' change count. Ignored by default because it replaces

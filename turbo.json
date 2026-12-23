@@ -42,7 +42,6 @@
     "ci:rust": {
       "env": [
         "RUST_SUITE",
-        "RUST_SELECTION",
         "RUST_CLIPPY_FEATURES",
         "RUST_TEST_FEATURES"
       ],

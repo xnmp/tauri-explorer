@@ -37,9 +37,10 @@ describe("CI admission policy (#1133)", () => {
     expect(ci.on.pull_request.paths).toBeUndefined();
     expect(ci.on.pull_request["paths-ignore"]).toBeUndefined();
     expect(Object.keys(ci.jobs)).toEqual(expect.arrayContaining([
-      "frontend-checks", "chromium", "webkit-tests", "rust-suite",
-      "frontend", "webkit", "rust", "code-maps",
+      "frontend-checks", "rust-suite", "frontend", "webkit", "rust", "code-maps",
     ]));
+    // The WebView shell's browser tests never run in CI (#2324).
+    expect(readFileSync(new URL("ci.yml", workflows), "utf8")).not.toMatch(/playwright|test:e2e|ci:e2e/);
     expect(ci.jobs["frontend-checks"].steps).toEqual(expect.arrayContaining([
       expect.objectContaining({ run: "bun run check" }),
       expect.objectContaining({ run: "bun run lint:arch" }),
@@ -78,6 +79,14 @@ describe("CI admission policy (#1133)", () => {
     expect(on.pull_request.branches).toEqual(["dev"]);
     expect(jobs.rust.strategy.matrix.os).toContain(`github.event_name == 'pull_request' && '["ubuntu-latest"]'`);
     expect(jobs.package.if).toBe("github.event_name != 'pull_request'");
+    // Every shard of the split suite runs, macOS' single one included (#2324).
+    expect(jobs.rust.strategy.matrix.shard).toEqual([1, 2, 3]);
+    expect(jobs.rust.name).toBe("rust (${{ matrix.os }}, ${{ matrix.shard }})");
+    expect(jobs.rust.strategy.matrix.exclude).toEqual([
+      { os: "macos-latest", shard: 2 }, { os: "macos-latest", shard: 3 },
+    ]);
+    expect(jobs.rust.steps.find((s: { id?: string }) => s.id === "tests").run)
+      .toContain("--partition hash:${{ matrix.shard }}/${{ runner.os == 'macOS' && 1 || 3 }}");
   });
 
   it.each(manual)("runs %s by hand only", (file) => {

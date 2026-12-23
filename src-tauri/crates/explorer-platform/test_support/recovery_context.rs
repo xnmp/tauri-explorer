@@ -526,7 +526,10 @@ fn empty_dedicated_batch_reports_context_cleanup_panic() {
     assert!(
         outcome.succeeded.is_empty() && outcome.failed.is_empty() && outcome.uncertain.is_empty()
     );
-    assert!(outcome.failure_message().unwrap().contains("injected cleanup panic"));
+    assert!(outcome
+        .failure_message()
+        .unwrap()
+        .contains("injected cleanup panic"));
 }
 
 #[test]

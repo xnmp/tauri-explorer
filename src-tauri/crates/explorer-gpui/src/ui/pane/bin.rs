@@ -331,17 +331,21 @@ impl PaneView {
     }
 }
 
-fn failed(message: String) -> Report {
+pub(super) fn failed(message: String) -> Report {
     Report {
         success: None,
+        notice: None,
         error: Some(message),
         trash_unavailable: Vec::new(),
     }
 }
 
-fn emit_report(report: Report, cx: &mut Context<PaneView>) {
+pub(super) fn emit_report(report: Report, cx: &mut Context<PaneView>) {
     if let Some(message) = report.success {
         cx.emit(PaneEvent::Toast(ToastKind::Success, message));
+    }
+    if let Some(message) = report.notice {
+        cx.emit(PaneEvent::Toast(ToastKind::Info, message));
     }
     if let Some(message) = report.error {
         cx.emit(PaneEvent::Toast(ToastKind::Error, message));

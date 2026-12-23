@@ -141,7 +141,7 @@ fn oversized_receipt_is_a_committed_warning_and_later_items_still_run() {
     assert!(outcome.artifacts.contains_key(&path_string(&paths[1])));
     assert_eq!(outcome.warnings.len(), 1);
     assert_eq!(outcome.warnings[0].path, path_string(&paths[0]));
-    assert!(outcome.error().unwrap().contains("batch memory budget"));
+    assert!(outcome.warnings[0].error.contains("batch memory budget"));
 }
 
 #[cfg(unix)]
@@ -497,7 +497,7 @@ fn empty_batch_has_no_effects_or_outcome_partitions() {
     assert!(outcome.failed.is_empty());
     assert!(outcome.uncertain.is_empty());
     assert!(outcome.unstarted.is_empty());
-    assert_eq!(outcome.error(), None);
+    assert_eq!(outcome.failure_message(), None);
 }
 
 #[test]

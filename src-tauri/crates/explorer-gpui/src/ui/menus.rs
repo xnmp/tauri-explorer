@@ -190,6 +190,11 @@ pub struct RunPlugin(pub String);
 #[action(namespace = explorer, no_json)]
 pub struct ToggleLineageProvider(pub String);
 
+/// Shows a plugin's file view in the pane, by its manifest id.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct ShowFileView(pub String);
+
 /// Which list of an open menu a row belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Which {
@@ -228,6 +233,8 @@ pub struct MenuModel {
     /// In the Recycle Bin: whether every selected item knows where it came
     /// from (Restore is offered); `None` elsewhere.
     pub bin_restorable: Option<bool>,
+    /// Plugin file views offered in the View section: `(id, title, shown)`.
+    pub file_views: Vec<(String, String, bool)>,
     /// Offered `entryLineage` providers for this folder: `(id, title, shown)` (RM-35).
     pub lineage_providers: Vec<(String, String, bool)>,
     /// Platform OS for platform-gated actions such as Open with… (#2199).
@@ -235,6 +242,10 @@ pub struct MenuModel {
 }
 
 impl MenuModel {
+    fn file_view_shown(&self) -> bool {
+        self.file_views.iter().any(|(_, _, shown)| *shown)
+    }
+
     pub fn of(pane: &PaneView, cx: &App) -> Self {
         let selected = pane.state.selected_entries();
         let state = AppState::get(cx);
@@ -268,7 +279,15 @@ impl MenuModel {
         };
         Self {
             selected,
-            view: pane.state.view,
+            view: pane.state.drawn_view(),
+            file_views: crate::ui::plugins::file_views(cx)
+                .into_iter()
+                .map(|(id, title)| {
+                    let shown = pane.state.shown_file_view() == Some(id.as_str());
+                    (id, title, shown)
+                })
+                .filter(|_| pane.can_have_file_view())
+                .collect(),
             show_hidden: pane.state.show_hidden(),
             bookmarked,
             // Another program's files may be on the OS clipboard, which
@@ -368,7 +387,7 @@ fn tiles_row(model: &MenuModel) -> MenuItem<MenuCommand> {
         MenuCommand::run_with_submenu(CommandId::ViewTiles, sizes),
     )
     .icon("menu-tiles")
-    .checked(model.view == ViewMode::Tiles)
+    .checked(model.view == ViewMode::Tiles && !model.file_view_shown())
 }
 
 /// The commands whose rows carry their shortcut (`ContextMenu.svelte`
@@ -407,11 +426,22 @@ pub fn file_menu_entries(
             ),
             Item(list_row(model, &cmd)),
             Item(tiles_row(model)),
+        ];
+        for (id, title, shown) in &model.file_views {
+            out.push(Item(
+                MenuItem::new(
+                    title.clone(),
+                    MenuCommand::action(ShowFileView(id.clone())),
+                )
+                .checked(*shown),
+            ));
+        }
+        out.push(
             Item(
                 cmd("Show hidden files", CommandId::ToggleHidden, "menu-eye")
                     .checked(model.show_hidden),
             ),
-        ];
+        );
         for (id, title, shown) in &model.lineage_providers {
             out.push(Item(
                 MenuItem::new(
@@ -1709,6 +1739,7 @@ mod tests {
             list_columns: Some(0),
             tile_size: crate::domain::thumbnails::ThumbnailSize::Small,
             bin_restorable: None,
+            file_views: Vec::new(),
             lineage_providers: Vec::new(),
             os: crate::domain::titlebar::WindowOs::current(),
         }

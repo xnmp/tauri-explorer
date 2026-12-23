@@ -47,7 +47,7 @@ impl PaneView {
     /// Before a peek change: a change out of the plain grid is anchored
     /// from the grid laid out without panels.
     pub(super) fn before_peek_change(&mut self) {
-        if self.state.view != ViewMode::Tiles
+        if self.state.drawn_view() != ViewMode::Tiles
             || self.tile_anchor.last.is_some()
             || self.state.tree().is_some()
         {

@@ -13,9 +13,11 @@ use serde_json::Value;
 
 /// Current host-rendered declarative UI protocol version. Version 2 added
 /// fixed view heights, header actions, composer toolbars, compact fields,
-/// grouped and searchable selects, menus and thumbnail drop zones. Every
-/// addition is optional, so version 1 packages still run.
-pub const UI_PROTOCOL_VERSION: u32 = 2;
+/// grouped and searchable selects, menus and thumbnail drop zones. Version 3
+/// added file views (`file_view`), choosing where to save a file, reorderable
+/// drop zones and an image editor tool's own form. Every addition is
+/// optional, so older packages still run.
+pub const UI_PROTOCOL_VERSION: u32 = 3;
 
 /// Whether this host renders a package written for UI protocol `version`.
 pub fn supports_ui_protocol(version: u32) -> bool {
@@ -390,7 +392,6 @@ impl PreviewInfoReply {
 pub struct FileViewDecl {
     pub id: String,
     pub title: String,
-    pub eligibility_method: String,
     pub surface_id: String,
 }
 
@@ -467,6 +468,11 @@ pub enum UiEvent {
     RemoveFile {
         id: String,
         path: String,
+    },
+    /// The files of a `reorderable` drop zone in their new order.
+    ReorderFiles {
+        id: String,
+        paths: Vec<String>,
     },
     CloseRequest,
 }
@@ -812,6 +818,9 @@ pub enum UiNode {
         /// Shows the files as image tiles.
         #[serde(default)]
         thumbnails: bool,
+        /// The files can be dragged into another order.
+        #[serde(default)]
+        reorderable: bool,
     },
 }
 
@@ -846,6 +855,16 @@ pub enum UiEffect {
     RefreshDirectories {
         paths: Vec<String>,
     },
+    /// Ask the user where to save a file view's item, then send the choice as
+    /// the `target` of `action` on that item. Only in replies to
+    /// `fileView.event`.
+    PickSaveFile {
+        group: String,
+        item: String,
+        action: String,
+        directory: String,
+        filename: String,
+    },
     RefreshJobs,
     /// Start this package's jobs through the host, one after another, so the
     /// Jobs panel owns them. The dialog keeps its state and takes no further
@@ -864,25 +883,25 @@ pub enum UiEffect {
 // Validation
 // ---------------------------------------------------------------------------
 
-fn invalid(msg: impl Into<String>) -> AppError {
+pub(super) fn invalid(msg: impl Into<String>) -> AppError {
     AppError::Other(msg.into())
 }
 
-fn check_id(id: &str, what: &str) -> Result<(), AppError> {
+pub(super) fn check_id(id: &str, what: &str) -> Result<(), AppError> {
     if id.is_empty() || id.len() > MAX_ID_BYTES {
         return Err(invalid(format!("Invalid {what} id")));
     }
     Ok(())
 }
 
-fn check_label(text: &str, what: &str) -> Result<(), AppError> {
+pub(super) fn check_label(text: &str, what: &str) -> Result<(), AppError> {
     if text.trim().is_empty() || text.len() > MAX_LABEL_BYTES {
         return Err(invalid(format!("Invalid {what}")));
     }
     Ok(())
 }
 
-fn check_text(text: &str, what: &str) -> Result<(), AppError> {
+pub(super) fn check_text(text: &str, what: &str) -> Result<(), AppError> {
     if text.len() > MAX_TEXT_BYTES {
         return Err(invalid(format!("{what} exceeds length limit")));
     }
@@ -968,9 +987,6 @@ impl Contributes {
         for view in &self.file_views {
             check_id(&view.id, "file view")?;
             check_label(&view.title, "file view title")?;
-            if !super::package::rpc_method(&view.eligibility_method) {
-                return Err(invalid("Invalid file view eligibility method"));
-            }
             check_id(&view.surface_id, "surface")?;
         }
         Ok(())
@@ -996,7 +1012,7 @@ impl UiPushUpdate {
     }
 }
 
-fn validate_effects(effects: &[UiEffect]) -> Result<(), AppError> {
+pub(super) fn validate_effects(effects: &[UiEffect]) -> Result<(), AppError> {
     if effects.len() > MAX_EFFECTS {
         return Err(invalid("Plugin UI reply exceeds effect limit"));
     }
@@ -1021,6 +1037,19 @@ fn validate_effects(effects: &[UiEffect]) -> Result<(), AppError> {
             UiEffect::OpenImageEditor { path, tool_id } => {
                 check_text(path, "editor path")?;
                 check_id(tool_id, "image editor tool")?;
+            }
+            UiEffect::PickSaveFile {
+                group,
+                item,
+                action,
+                directory,
+                filename,
+            } => {
+                check_id(group, "file group")?;
+                check_id(item, "file item")?;
+                check_id(action, "file action")?;
+                check_text(directory, "save directory")?;
+                check_label(filename, "save filename")?;
             }
             UiEffect::StartJobs {
                 job_kind,

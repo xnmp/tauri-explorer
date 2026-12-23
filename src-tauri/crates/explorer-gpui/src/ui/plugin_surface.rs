@@ -34,7 +34,8 @@ use crate::ui::theme::Tokens;
 
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
-fn next_session_id() -> String {
+/// A session id no other surface or file view of this run has.
+pub(super) fn next_session_id() -> String {
     format!("ps-{}", NEXT_SESSION.fetch_add(1, Ordering::Relaxed))
 }
 
@@ -1364,6 +1365,7 @@ impl PluginSurfaceView {
                 max_files,
                 disabled,
                 thumbnails,
+                reorderable: _,
             } => self.render_file_drop_zone(
                 id,
                 label,

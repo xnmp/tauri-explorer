@@ -1,7 +1,8 @@
 //! Selection, anchor and keyboard cursor keyed by canonical wire path
 //! (ADR 0031), so they survive re-sorting and watcher refreshes.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The rows a selection operates over, in display order.
 pub trait VisibleRows {
@@ -43,16 +44,67 @@ pub struct ClickModifiers {
     pub range: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct Selection {
-    selected: HashSet<String>,
+    /// Each selected path and when it was picked: later is larger, one
+    /// gesture's paths are equal.
+    selected: HashMap<String, u64>,
+    /// When the selection last started over.
+    since: u64,
     anchor: Option<String>,
     cursor: Option<String>,
 }
 
+/// The order of picks across every pane, so files picked in several panes can
+/// be put in the order they were clicked.
+fn next_pick() -> u64 {
+    static PICKS: AtomicU64 = AtomicU64::new(1);
+    PICKS.fetch_add(1, Ordering::Relaxed)
+}
+
+/// When its files were picked is no part of what is selected.
+impl PartialEq for Selection {
+    fn eq(&self, other: &Self) -> bool {
+        self.anchor == other.anchor && self.cursor == other.cursor && self.same_paths(other)
+    }
+}
+
 impl Selection {
+    fn same_paths(&self, other: &Self) -> bool {
+        self.selected.len() == other.selected.len()
+            && self.selected.keys().all(|p| other.is_selected(p))
+    }
+
+    /// When `path` was picked.
+    pub fn picked_at(&self, path: &str) -> Option<u64> {
+        self.selected.get(path).copied()
+    }
+
+    /// When this selection last started over: another pane's later picks add
+    /// to it, earlier ones belong to something else.
+    pub fn since(&self) -> u64 {
+        self.since
+    }
+
+    /// Selects `path` as a folder's first entry, which nobody picked.
+    pub fn select_default(&mut self, path: String) {
+        self.clear();
+        self.selected.insert(path.clone(), 0);
+        self.anchor = Some(path.clone());
+        self.cursor = Some(path);
+    }
+
+    /// Selects `paths` as one gesture; those selected already stay as they
+    /// were picked.
+    fn pick(&mut self, paths: impl IntoIterator<Item = String>) {
+        let at = next_pick();
+        for path in paths {
+            self.selected.entry(path).or_insert(at);
+        }
+    }
+
     pub fn is_selected(&self, path: &str) -> bool {
-        self.selected.contains(path)
+        self.selected.contains_key(path)
     }
 
     pub fn count(&self) -> usize {
@@ -73,7 +125,7 @@ impl Selection {
 
     /// Selected paths, in no order.
     pub fn iter(&self) -> impl Iterator<Item = &str> {
-        self.selected.iter().map(String::as_str)
+        self.selected.keys().map(String::as_str)
     }
 
     /// Selected paths in display order.
@@ -83,7 +135,7 @@ impl Selection {
         }
         let mut indexed: Vec<(usize, &String)> = self
             .selected
-            .iter()
+            .keys()
             .filter_map(|p| rows.index_of(p).map(|i| (i, p)))
             .collect();
         indexed.sort_unstable_by_key(|(i, _)| *i);
@@ -98,7 +150,7 @@ impl Selection {
         if let Some(i) = self.cursor.as_deref().and_then(|c| rows.index_of(c)) {
             return Some(i);
         }
-        let first_selected = self.selected.iter().filter_map(|p| rows.index_of(p)).min();
+        let first_selected = self.selected.keys().filter_map(|p| rows.index_of(p)).min();
         Some(first_selected.unwrap_or(0))
     }
 
@@ -109,20 +161,23 @@ impl Selection {
         let path = rows.path(index);
         match (mods.toggle, mods.range) {
             (false, false) => self.select_only(path),
-            (true, false) => {
-                if !self.selected.remove(&path) {
-                    self.selected.insert(path.clone());
-                }
-                self.anchor = Some(path.clone());
-                self.cursor = Some(path);
-            }
+            (true, false) => self.toggle(path),
             (toggle, true) => {
                 if !toggle {
-                    self.selected.clear();
+                    self.clear();
                 }
                 self.extend_to(rows, index);
             }
         }
+    }
+
+    /// Adds `path` to the selection, or takes it out.
+    pub fn toggle(&mut self, path: String) {
+        if self.selected.remove(&path).is_none() {
+            self.pick([path.clone()]);
+        }
+        self.anchor = Some(path.clone());
+        self.cursor = Some(path);
     }
 
     pub fn move_to<R: VisibleRows + ?Sized>(
@@ -137,7 +192,7 @@ impl Selection {
         match change {
             SelectionChange::Replace => self.select_only(rows.path(index)),
             SelectionChange::Extend => {
-                self.selected.clear();
+                self.clear();
                 self.extend_to(rows, index);
             }
             SelectionChange::Preserve => self.cursor = Some(rows.path(index)),
@@ -145,27 +200,28 @@ impl Selection {
     }
 
     pub fn select_only(&mut self, path: String) {
-        self.selected.clear();
-        self.selected.insert(path.clone());
+        self.clear();
+        self.pick([path.clone()]);
         self.anchor = Some(path.clone());
         self.cursor = Some(path);
     }
 
     /// Selects `paths` (e.g. just-pasted or created entries), cursor on the first.
     pub fn select_paths(&mut self, paths: impl IntoIterator<Item = String>) {
-        self.selected = paths.into_iter().collect();
-        let first = self.selected.iter().min().cloned();
+        self.set_selected(paths);
+        let first = self.selected.keys().min().cloned();
         self.anchor = first.clone();
         self.cursor = first;
     }
 
     /// Adds `paths` to the selection; the cursor and anchor stay.
     pub fn add_paths(&mut self, paths: impl IntoIterator<Item = String>) {
-        self.selected.extend(paths);
+        self.pick(paths);
     }
 
     pub fn clear(&mut self) {
         self.selected.clear();
+        self.since = next_pick();
     }
 
     /// Moves the keyboard cursor (and range anchor) without selecting.
@@ -176,7 +232,8 @@ impl Selection {
 
     /// Replaces the selected set, keeping cursor and anchor (Ctrl+A).
     pub fn set_selected(&mut self, paths: impl IntoIterator<Item = String>) {
-        self.selected = paths.into_iter().collect();
+        self.clear();
+        self.pick(paths);
     }
 
     /// A marquee's covered paths: they replace the selected set, or with
@@ -186,20 +243,27 @@ impl Selection {
     pub fn apply_band(&mut self, paths: Vec<String>, additive: bool) -> bool {
         if additive {
             let before = self.selected.len();
-            self.selected.extend(paths);
+            self.pick(paths);
             return self.selected.len() != before;
         }
-        let next: HashSet<String> = paths.into_iter().collect();
-        if next == self.selected {
-            return false;
-        }
-        self.selected = next;
-        true
+        // What the band still covers keeps its place among the picks.
+        let before = std::mem::take(&mut self.selected);
+        self.since = next_pick();
+        let at = next_pick();
+        self.selected = paths
+            .into_iter()
+            .map(|p| {
+                let picked = before.get(&p).copied().unwrap_or(at);
+                (p, picked)
+            })
+            .collect();
+        self.selected.len() != before.len()
+            || !self.selected.keys().all(|p| before.contains_key(p))
     }
 
     /// Drop selected paths that are no longer listed (deleted, filtered out).
     pub fn retain_listed<R: VisibleRows + ?Sized>(&mut self, rows: &R) {
-        self.selected.retain(|p| rows.index_of(p).is_some());
+        self.selected.retain(|p, _| rows.index_of(p).is_some());
     }
 
     /// After rows disappear (a peek closed, the tree flattened): a cursor
@@ -232,9 +296,7 @@ impl Selection {
             }
         };
         let (lo, hi) = (anchor_index.min(index), anchor_index.max(index));
-        for i in lo..=hi {
-            self.selected.insert(rows.path(i));
-        }
+        self.pick((lo..=hi).map(|i| rows.path(i)));
         self.cursor = Some(rows.path(index));
     }
 }

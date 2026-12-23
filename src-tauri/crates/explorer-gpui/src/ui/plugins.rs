@@ -13,9 +13,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use explorer_platform::installed_plugins::ui_protocol::{
-    CommandAction, DialogDecl, EntryKind, ImageEditorToolDecl, MenuGroupDecl, PreviewInfoDecl,
+    CommandAction, DialogDecl, EntryKind, FileViewDecl, ImageEditorToolDecl, MenuGroupDecl, PreviewInfoDecl,
     SelectedEntry, SettingsSectionDecl, UiContext, UiPushUpdate,
 };
+use explorer_platform::installed_plugins::file_view::FileViewUpdate;
 use gpui_kit::{App, WeakEntity, Window};
 
 use crate::domain::contributions::{
@@ -25,6 +26,7 @@ use crate::domain::contributions::{
 use crate::domain::toast::ToastKind;
 use crate::model::plugins::Package;
 use crate::ui::app_state::AppState;
+use crate::ui::pane::PaneView;
 use crate::ui::plugin_surface::PluginSurfaceView;
 use crate::ui::workspace::{ShowToast, WorkspaceView};
 
@@ -110,6 +112,8 @@ pub struct Host {
     /// Live `PluginSurfaceView` sessions keyed by `session_id`, for routing
     /// `"plugin:ui-update"` pushes.
     active_surfaces: HashMap<String, WeakEntity<PluginSurfaceView>>,
+    /// The panes showing plugin file views, by session.
+    pub(super) file_views: HashMap<String, WeakEntity<PaneView>>,
 }
 
 impl Host {
@@ -365,6 +369,44 @@ pub fn find_image_editor_tool(
         }
     }
     None
+}
+
+/// The plugin file views on offer: `(id, title)`.
+pub fn file_views(cx: &App) -> Vec<(String, String)> {
+    declared_file_views(cx)
+        .map(|(_, decl)| (decl.id.clone(), decl.title.clone()))
+        .collect()
+}
+
+fn declared_file_views(cx: &App) -> impl Iterator<Item = (&Package, &FileViewDecl)> {
+    AppState::get(cx)
+        .plugins
+        .installed_packages
+        .iter()
+        .filter(|pkg| pkg.enabled && pkg.has_native_ui())
+        .flat_map(|pkg| {
+            let views = pkg.contributes.iter().flat_map(|c| &c.file_views);
+            views.map(move |decl| (pkg, decl))
+        })
+}
+
+/// The package and declaration of file view `id`.
+pub fn find_file_view(id: &str, cx: &App) -> Option<(String, FileViewDecl)> {
+    declared_file_views(cx)
+        .find(|(_, decl)| decl.id == id)
+        .map(|(pkg, decl)| (pkg.id.clone(), decl.clone()))
+}
+
+/// Routes a `plugin:file-view-update` to the pane that shows the view.
+pub fn deliver_file_view_update(update: FileViewUpdate, cx: &mut App) {
+    let pane = AppState::get(cx)
+        .plugins
+        .file_views
+        .get(&update.session_id)
+        .and_then(WeakEntity::upgrade);
+    if let Some(pane) = pane {
+        pane.update(cx, |pane, cx| pane.apply_file_view_update(update, cx));
+    }
 }
 
 /// Routes a `"plugin:ui-update"` push to its live `PluginSurfaceView` session.

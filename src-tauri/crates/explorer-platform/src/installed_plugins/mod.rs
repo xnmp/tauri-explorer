@@ -6,6 +6,7 @@ mod ai_operations;
 mod backend;
 pub mod cli;
 mod diagnostics;
+pub mod file_view;
 mod job_bridge;
 mod lifecycle;
 mod owner_record;

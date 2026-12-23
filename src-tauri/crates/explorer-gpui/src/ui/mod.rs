@@ -166,6 +166,7 @@ pub fn init(store: AppState, cx: &mut App) {
 /// The plugin host's events (`installed_plugins::PluginHost`): a package
 /// change lists the packages again in every open Plugins dialog.
 fn drain_plugin_events(cx: &mut App) {
+    use explorer_platform::installed_plugins::file_view;
     use futures::StreamExt as _;
     let Some(mut events) = cx.global_mut::<AppState>().plugin_events.take() else {
         return;
@@ -185,6 +186,11 @@ fn drain_plugin_events(cx: &mut App) {
                 >(payload)
                 {
                     cx.update(|cx| plugins::deliver_ui_update(update, cx));
+                }
+            } else if event == file_view::UPDATE {
+                match serde_json::from_value(payload) {
+                    Ok(update) => cx.update(|cx| plugins::deliver_file_view_update(update, cx)),
+                    Err(e) => log::warn!("malformed plugin file view update: {e}"),
                 }
             }
         }

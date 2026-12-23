@@ -124,7 +124,7 @@ impl PaneView {
         let settings = &AppState::get(cx).settings;
         folder_peek::peek_capability(
             settings.folder_peek,
-            !trash::is_location(self.state.path()),
+            !trash::is_location(self.state.path()) && !self.state.shows_file_view(),
             self.state.view,
         )
     }
@@ -396,7 +396,7 @@ impl PaneView {
             self.peek.card_scroll.borrow_mut().remove(path);
         }
         self.pump_peeks(cx);
-        if self.state.view != ViewMode::Tiles {
+        if self.state.drawn_view() != ViewMode::Tiles {
             self.reveal_cursor();
         }
         cx.notify();
@@ -419,7 +419,7 @@ impl PaneView {
         self.note_peek_change(&root, true);
         self.peek.card_scroll.borrow_mut().clear();
         self.pump_peeks(cx);
-        if self.state.view != ViewMode::Tiles {
+        if self.state.drawn_view() != ViewMode::Tiles {
             self.reveal_cursor();
         }
         cx.notify();

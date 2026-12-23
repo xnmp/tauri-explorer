@@ -47,6 +47,9 @@ pub struct Settings {
     pub confirm_delete: bool,
     /// Default view for new panes: `details`, `list` or `tiles`.
     pub view_mode: String,
+    /// The plugin file view new panes choose, by its id (`defaultFileView`);
+    /// empty for none.
+    pub default_file_view: String,
     pub show_sidebar: bool,
     pub show_address_bar: bool,
     pub show_status_bar: bool,
@@ -224,6 +227,7 @@ impl Default for Settings {
             translucency_opacity: crate::domain::vibrancy_opacity::TRANSLUCENCY_OPACITY_DEFAULT,
             confirm_delete: true,
             view_mode: "details".into(),
+            default_file_view: String::new(),
             show_sidebar: true,
             show_address_bar: true,
             show_status_bar: true,
@@ -319,10 +323,6 @@ pub fn webview_defaults() -> serde_json::Map<String, serde_json::Value> {
     for gpui_only in ["sidebarWidth", "millerWidth", "scmPanelWidth"] {
         map.remove(gpui_only);
     }
-    map.insert(
-        "defaultFileView".into(),
-        serde_json::Value::String(String::new()),
-    );
     map.insert(
         "settingsVersion".into(),
         serde_json::Value::from(CURRENT_SETTINGS_VERSION),

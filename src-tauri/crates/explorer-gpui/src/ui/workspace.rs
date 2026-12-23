@@ -660,6 +660,8 @@ impl WorkspaceView {
         let settings = &AppState::get(cx).settings;
         let mut state = PaneState::new(path);
         state.view = settings.view_mode();
+        state.file_view_choice =
+            Some(settings.default_file_view.clone()).filter(|id| !id.is_empty());
         state.set_show_hidden(settings.show_hidden);
         state
     }
@@ -752,6 +754,9 @@ impl WorkspaceView {
         if let Some(mode) = leaf.view {
             state.view = mode;
         }
+        if let Some(id) = leaf.file_view {
+            state.file_view_choice = Some(id).filter(|id| !id.is_empty());
+        }
         if let Some(expanded) = peeks.filter(|p| !p.is_empty()) {
             state.peek = PeekSession::seeded(expanded.clone());
         }
@@ -771,6 +776,7 @@ impl WorkspaceView {
                 path: AppState::get(cx).home.clone(),
                 view: None,
                 git_graph: None,
+                file_view: None,
             };
             return (leaf, ExpandedPaths::default());
         };
@@ -779,6 +785,8 @@ impl WorkspaceView {
             view: Some(pane.state.view),
             // `persistTab` keeps the pane's `gitGraph` (#272).
             git_graph: pane.saved_graph(cx),
+            file_view: Some(pane.state.file_view_choice.clone().unwrap_or_default())
+                .filter(|id| *id != AppState::get(cx).settings.default_file_view),
         };
         (leaf, pane.state.peek.expanded.clone())
     }
@@ -1225,6 +1233,10 @@ impl WorkspaceView {
                 self.persist_session(cx);
             }
             PaneEvent::Toast(kind, message) => self.show_toast(*kind, message.clone(), cx),
+            PaneEvent::PluginEffects(package, effects) => {
+                self.apply_plugin_effects(package.clone(), effects.clone(), window, cx)
+            }
+            PaneEvent::FileViewChosen => self.persist_session(cx),
             PaneEvent::TileNamesHidden => {
                 self.show_toast_with(
                     crate::domain::toast::ToastKind::Info,
@@ -1489,6 +1501,7 @@ impl WorkspaceView {
                 ratio,
                 path: st.path().to_string(),
                 view: st.view,
+                file_view: st.file_view_choice.clone(),
                 peeks: st.peek.expanded.clone(),
                 closed_seq: AppState::next_close_seq(cx),
             };
@@ -1514,6 +1527,7 @@ impl WorkspaceView {
                 let id = self.alloc_pane();
                 let mut state = self.initial_pane_state(&record.path, cx);
                 state.view = record.view;
+                state.file_view_choice = record.file_view;
                 if !record.peeks.is_empty() {
                     state.peek = PeekSession::seeded(record.peeks);
                 }
@@ -4861,11 +4875,8 @@ impl WorkspaceView {
                 self.open_image_editor_for(None, Some(tool_id), window, cx);
             }
             CommandAction::ToggleFileView { view_id } => {
-                self.show_toast(
-                    crate::domain::toast::ToastKind::Info,
-                    format!("File view '{view_id}' is not supported natively yet."),
-                    cx,
-                );
+                let pane = self.active_pane();
+                pane.update(cx, |p, cx| p.toggle_file_view(view_id, cx));
             }
         }
     }
@@ -5052,6 +5063,10 @@ impl WorkspaceView {
                 // A surface starts its own jobs, to hold itself meanwhile.
                 UiEffect::StartJobs { .. } => {
                     log::warn!("plugin {package_id} asked for a job outside a dialog");
+                }
+                // The pane that sent the event asks (`ui::pane::file_view`).
+                UiEffect::PickSaveFile { .. } => {
+                    log::warn!("plugin {package_id} asked for a file outside a file view");
                 }
                 UiEffect::RefreshJobs => {
                     let client = crate::ui::mutations::session(window, cx).client;

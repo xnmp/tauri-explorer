@@ -276,7 +276,7 @@ impl PaneView {
             .retain(|p, _| state.is_open(p));
         self.peek.panel_scroll.retain(|p, _| state.is_open(p));
         self.keep_tiles_scroll(was_flat);
-        if let Some(path) = opened.filter(|_| self.state.view == ViewMode::List) {
+        if let Some(path) = opened.filter(|_| self.state.drawn_view() == ViewMode::List) {
             self.reveal_spring_card(&path);
         }
         self.pump_peeks(cx);
@@ -288,7 +288,7 @@ impl PaneView {
     /// carries the offset across, so the hovered tile stays under the
     /// pointer.
     fn keep_tiles_scroll(&mut self, was_flat: bool) {
-        if self.state.view != ViewMode::Tiles {
+        if self.state.drawn_view() != ViewMode::Tiles {
             return;
         }
         let flat = self.state.tree().is_none();

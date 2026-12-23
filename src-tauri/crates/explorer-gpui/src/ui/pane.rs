@@ -61,6 +61,7 @@ mod bin;
 mod columns;
 pub mod drag_ghost;
 mod edit_field;
+mod file_view;
 mod git;
 mod inline_panel;
 mod list;
@@ -250,6 +251,13 @@ pub enum PaneEvent {
     Visited(String),
     /// A user-visible outcome for the toast layer.
     Toast(ToastKind, String),
+    /// What a plugin's file view asks of the host: its package, and effects.
+    PluginEffects(
+        String,
+        Vec<explorer_platform::installed_plugins::ui_protocol::UiEffect>,
+    ),
+    /// The pane's choice of file view changed, which the session keeps.
+    FileViewChosen,
     /// Inline rename refused: Tiles shows no names to edit (#2226). The
     /// workspace shows the notice with its "Show names" action.
     TileNamesHidden,
@@ -528,6 +536,8 @@ pub struct PaneView {
     press_claimed: Press,
     /// Marquee selection: the drag and the painted entries it hit-tests.
     marquee: marquee::PaneMarquee,
+    /// The plugin file view's session with its backend (ADR 0035).
+    files: file_view::PaneFileView,
     /// The Details column menu, open at this window point.
     /// The open file menu and where it is anchored.
     file_menu: Option<(Entity<FileMenu>, Point<Pixels>, Subscription)>,
@@ -805,6 +815,7 @@ impl PaneView {
             git: git::PaneGit::default(),
             press_claimed: Press::Free,
             marquee: marquee::PaneMarquee::default(),
+            files: file_view::PaneFileView::default(),
             file_menu: None,
             cursor_row: Rc::default(),
             list_bounds: Rc::default(),
@@ -996,6 +1007,7 @@ impl PaneView {
                 self.state.selection.select_paths(listed);
                 self.reveal_cursor();
             }
+            self.sync_file_view(cx);
             self.sync_peek(cx);
         }
         // Until the read lands, another folder's listing stays drawn (a
@@ -1186,6 +1198,10 @@ impl PaneView {
                     this.follow_graph(scope.as_ref().map(|s| s.root.as_str()), cx);
                     this.repo_scope = scope.map(|s| (path.clone(), s));
                     this.read_git_ahead(cx);
+                    this.sync_file_view(cx);
+                    if shown && !(unchanged && origin == LoadOrigin::Watcher) {
+                        this.send_file_event(file_view::REFRESH, cx);
+                    }
                     this.sync_peek(cx);
                     this.resolve_pending_select();
                     this.serve_held_changes(cx);
@@ -1478,6 +1494,8 @@ impl PaneView {
             .next();
         if let Some(pos) = first.and_then(|p| self.state.position_of(&p)) {
             self.open_position(pos, cx);
+        } else {
+            self.open_loose_selection(cx);
         }
     }
 
@@ -1535,7 +1553,11 @@ impl PaneView {
             ViewTiles => self.set_view(ViewMode::Tiles, cx),
             SetDefaultViewMode => {
                 let view = self.state.view;
-                AppState::update_settings(cx, |s| s.set_view_mode(view));
+                let files = self.state.shown_file_view().unwrap_or_default().to_string();
+                AppState::update_settings(cx, |s| {
+                    s.set_view_mode(view);
+                    s.default_file_view = files;
+                });
             }
             ToggleLineage => self.toggle_lineage(cx),
             SelectWithEdits => {
@@ -1560,6 +1582,7 @@ impl PaneView {
     }
 
     pub(crate) fn set_view(&mut self, view: ViewMode, cx: &mut Context<Self>) {
+        self.choose_file_view(None, cx);
         self.release_reveal();
         if view != self.state.view {
             // The switch unmounts the focused row and the WebView re-seats
@@ -1653,13 +1676,16 @@ impl PaneView {
         if self.is_creating() {
             return self.reveal_create_slot();
         }
+        if self.state.shows_file_view() {
+            return self.reveal_file_tile();
+        }
         if let Some(c) = self.state.cursor() {
             let row = self
                 .state
                 .tree()
                 .and_then(|t| t.rows.entry_rows.get(c).copied())
                 .unwrap_or(c);
-            match self.state.view {
+            match self.state.drawn_view() {
                 ViewMode::Details => self
                     .rows_scroll
                     .scroll_to_item(row, ScrollStrategy::Nearest),
@@ -2195,7 +2221,7 @@ impl PaneView {
     fn rename(&mut self, path: String, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
         // Inline rename edits a tile's visible name: with names hidden
         // (#2226) there is none, so say why instead.
-        if self.state.view == ViewMode::Tiles && !self.state.tile_layout.show_names {
+        if self.state.drawn_view() == ViewMode::Tiles && !self.state.tile_layout.show_names {
             cx.emit(PaneEvent::TileNamesHidden);
             return;
         }
@@ -2355,7 +2381,7 @@ impl PaneView {
     /// The create row is the first slot: scroll back to it, sideways in
     /// List's column flow ("creation reveals slot zero").
     fn reveal_create_slot(&mut self) {
-        if self.state.view == ViewMode::List && self.peek.classic_columns.is_none() {
+        if self.state.drawn_view() == ViewMode::List && self.peek.classic_columns.is_none() {
             self.reveal_flow_slot(0, 0);
         } else {
             self.rows_scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -2390,7 +2416,7 @@ impl PaneView {
     ) {
         // Tiles renames in a box that wraps (`textarea`); every other edit
         // is one line.
-        let wrap = self.state.view == ViewMode::Tiles
+        let wrap = self.state.drawn_view() == ViewMode::Tiles
             && matches!(self.state.edit, Some(InlineEdit::Rename { .. }));
         let field = EditField::new(wrap, value.into(), select, window, cx);
         if focus {
@@ -2456,7 +2482,7 @@ impl PaneView {
     /// (a wrapping box there, one line elsewhere), keeping the draft, the
     /// selection and the keyboard.
     fn sync_edit_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wrap = self.state.view == ViewMode::Tiles
+        let wrap = self.state.drawn_view() == ViewMode::Tiles
             && matches!(self.state.edit, Some(InlineEdit::Rename { .. }));
         let Some((field, _)) = &self.edit_input else {
             return;
@@ -2489,7 +2515,7 @@ impl PaneView {
     /// row.
     fn edit_placement(&self) -> Option<EditPlacement> {
         Some(match self.state.edit.as_ref()? {
-            InlineEdit::Rename { .. } if self.state.view == ViewMode::Tiles => EditPlacement::Tile,
+            InlineEdit::Rename { .. } if self.state.drawn_view() == ViewMode::Tiles => EditPlacement::Tile,
             InlineEdit::Rename { .. } => EditPlacement::Row,
             InlineEdit::Create { .. } => EditPlacement::InFlow,
         })
@@ -2517,7 +2543,7 @@ impl PaneView {
             // tile's width.
             Some(EditPlacement::InFlow) | None => anchor
                 .flex_1()
-                .when(self.state.view != ViewMode::Tiles, |d| {
+                .when(self.state.drawn_view() != ViewMode::Tiles, |d| {
                     d.ml(-tk.px(NEW_FOLDER_LEAD))
                 })
                 // Its border and padding, however long the error beside it.
@@ -2877,7 +2903,7 @@ impl PaneView {
                 ),
                 FieldLook::Framed {
                     invalid: error,
-                    centred: self.state.view == ViewMode::Tiles,
+                    centred: self.state.drawn_view() == ViewMode::Tiles,
                 },
             ),
             // `.rename-row`: in the name's place, pulled left by its border
@@ -3391,6 +3417,9 @@ impl PaneView {
             cx.emit(PaneEvent::Activated);
         }
         self.keys_on_list = false;
+        if self.state.shows_file_view() {
+            return self.file_tile_press(path, e, cx);
+        }
         let Some(pos) = self.state.position_of(path) else {
             return cx.notify();
         };
@@ -3472,6 +3501,9 @@ impl PaneView {
         if click.up.button != MouseButton::Left || click.up.click_count != 1 {
             return;
         }
+        if self.state.shows_file_view() {
+            return self.file_tile_click(path, cx);
+        }
         let Some(pos) = self.state.position_of(path) else {
             return;
         };
@@ -3503,7 +3535,7 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) {
         // A file picker's list has no file menu (`disableContextMenu`).
-        if self.state.picking().is_some() {
+        if self.state.picking().is_some() || self.open_loose_menu(at, window, cx) {
             return;
         }
         let entries = menus::file_menu_entries(&MenuModel::of(self, cx), menus::hint(cx));
@@ -3592,7 +3624,7 @@ impl PaneView {
 
     /// A press on the Details header belongs to its columns, not the list.
     fn on_details_header(&self, at: Point<Pixels>) -> bool {
-        self.state.view == ViewMode::Details
+        self.state.drawn_view() == ViewMode::Details
             && self.marquee.header.get().is_some_and(|h| h.contains(&at))
     }
 
@@ -3672,6 +3704,9 @@ impl PaneView {
     }
 
     fn handle_nav(&mut self, key: NavKey, mods: NavModifiers, cx: &mut Context<Self>) -> bool {
+        if self.state.shows_file_view() {
+            return self.file_view_nav(key, mods, cx);
+        }
         let count = self.state.len();
         let cursor = if self.state.selection.cursor().is_some() || !self.state.selection.is_empty()
         {
@@ -3679,7 +3714,7 @@ impl PaneView {
         } else {
             None
         };
-        let outcome = match self.state.view {
+        let outcome = match self.state.drawn_view() {
             ViewMode::List if self.peek.classic_columns.is_some() => navigation::resolve_nav(
                 key,
                 mods,
@@ -4143,7 +4178,7 @@ impl PaneView {
     /// The icon-to-name gap: `.list-entry { gap: 8px }` in List, Details'
     /// `.name-cell` 10px.
     fn row_icon_gap(&self) -> f32 {
-        if self.state.view == ViewMode::List {
+        if self.state.drawn_view() == ViewMode::List {
             crate::domain::row_thumbnails::LIST_ICON_GAP
         } else {
             crate::domain::row_thumbnails::DETAILS_ICON_GAP
@@ -4186,7 +4221,7 @@ impl PaneView {
         } = deco;
         // List's `.list-icon` is 16px with an 8px gap (`.list-entry`);
         // thumbnails keep their box. Details' `.icon` is 22px, gap 10.
-        let list = self.state.view == ViewMode::List;
+        let list = self.state.drawn_view() == ViewMode::List;
         let icon_box = if list && !metrics.thumbnails {
             crate::domain::row_thumbnails::LIST_ICON_BOX
         } else {
@@ -4323,7 +4358,7 @@ impl PaneView {
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> drag_ghost::GhostPicture {
-        let (box_size, glyph, thumb) = if self.state.view == ViewMode::Tiles {
+        let (box_size, glyph, thumb) = if self.state.drawn_view() == ViewMode::Tiles {
             let layout = self.state.tile_layout;
             let thumb = crate::domain::thumbnails::wants_thumbnail(&texts.name, texts.is_dir)
                 .then_some(layout.tile);
@@ -4344,7 +4379,7 @@ impl PaneView {
             glyph,
             thumb: thumb.and_then(|size| self.thumb_key(pos, texts, size)),
             // A Tiles folder's preview is its `[data-drag-icon]`.
-            folder: (self.state.view == ViewMode::Tiles)
+            folder: (self.state.drawn_view() == ViewMode::Tiles)
                 .then(|| self.folder_preview_of(pos, texts, tk, cx))
                 .flatten(),
         }
@@ -4462,10 +4497,10 @@ impl PaneView {
         let row_rule = self
             .layout
             .as_ref()
-            .filter(|_| self.state.view != ViewMode::Tiles)
+            .filter(|_| self.state.drawn_view() != ViewMode::Tiles)
             .and_then(|lt| lt.row_style.rule);
         let sel_style = self.layout.as_ref().map(|lt| {
-            if self.state.view == ViewMode::Details {
+            if self.state.drawn_view() == ViewMode::Details {
                 &lt.row_style.details_selected
             } else {
                 &lt.row_style.other_selected
@@ -4534,7 +4569,7 @@ impl PaneView {
             .inset_0()
             .border(px(1.))
             .rounded(tk.px(radius));
-        match self.state.view {
+        match self.state.drawn_view() {
             ViewMode::Details => mark
                 .bg(Hsla::from(rgba(0x0078d40a)))
                 .border_color(Hsla::from(rgba(0x0078d433))),
@@ -4550,7 +4585,7 @@ impl PaneView {
     /// tile tabs leave their panel side open.
     fn focus_ring(&self, path: &str, selected: bool, tk: &Tokens) -> AnyElement {
         let sel_style = self.layout.as_ref().map(|lt| {
-            if self.state.view == ViewMode::Details {
+            if self.state.drawn_view() == ViewMode::Details {
                 &lt.row_style.details_selected
             } else {
                 &lt.row_style.other_selected
@@ -4563,7 +4598,7 @@ impl PaneView {
         let row_radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
         let tile_radius = if row_radius == 8.0 { 12.0 } else { row_radius };
         let offset = px(-1.0) + tk.px(inset);
-        let tab = (self.state.view == ViewMode::Tiles)
+        let tab = (self.state.drawn_view() == ViewMode::Tiles)
             .then(|| self.tile_model_sides().and_then(|s| s.get(path).copied()))
             .flatten();
         div()
@@ -4576,7 +4611,7 @@ impl PaneView {
             .right(offset)
             .border_1()
             .border_color(hsla(edge_color))
-            .rounded(tk.px(if self.state.view == ViewMode::Tiles {
+            .rounded(tk.px(if self.state.drawn_view() == ViewMode::Tiles {
                 tile_radius
             } else {
                 row_radius
@@ -5649,7 +5684,9 @@ impl PaneView {
         let tk = Tokens::in_window(window, cx);
         match self.render_placeholder(&tk, window, cx) {
             Some(p) => p,
-            None => match self.state.view {
+            None if self.holds_for_file_view() => div().size_full().into_any_element(),
+            None if self.state.shows_file_view() => self.render_file_view(&tk, cx),
+            None => match self.state.drawn_view() {
                 ViewMode::Details => self.render_details(&tk, window, cx),
                 ViewMode::List => self.render_list(&tk, cx),
                 ViewMode::Tiles => self.render_tiles(&tk, cx),
@@ -5663,7 +5700,9 @@ impl PaneView {
         self.drive_gone
             || self.state.error().is_some()
             || self.state.listing().is_none()
-            || (self.state.is_empty() && self.state.edit.is_none())
+            || (self.state.is_empty()
+                && self.state.edit.is_none()
+                && !self.state.shows_file_view())
     }
 
     fn render_placeholder(
@@ -6425,7 +6464,7 @@ impl Render for PaneView {
         self.marquee.header.set(None);
         let band = self.render_marquee(&tk, cx);
         self.begin_spring_frame(cx);
-        if self.state.view != ViewMode::Tiles {
+        if self.state.drawn_view() != ViewMode::Tiles {
             self.tile_anchor = tile_anchor::TileAnchor::default();
         }
         self.sync_drive(cx);
@@ -6657,6 +6696,16 @@ impl Render for PaneView {
                     AppState::set_folder_tile_size(cx, &folder, a.0);
                 }),
             )
+            .on_action(cx.listener(|this, a: &crate::ui::menus::ShowFileView, _, cx| {
+                this.choose_file_view(Some(a.0.clone()), cx)
+            }))
+            .on_action(cx.listener(Self::on_file_view_act))
+            .on_action(cx.listener(|this, a: &file_view::OpenLoose, _, cx| {
+                this.open_file(a.0.clone(), cx)
+            }))
+            .on_action(cx.listener(|this, a: &file_view::ShowLoose, _, cx| {
+                this.reveal_entry(a.0.clone(), cx)
+            }))
             .on_action(
                 cx.listener(|this, a: &crate::ui::menus::ToggleLineageProvider, _, cx| {
                     if this.state.toggle_lineage_provider(&a.0) {

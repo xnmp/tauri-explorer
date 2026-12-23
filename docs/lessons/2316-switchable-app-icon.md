@@ -10,8 +10,8 @@ bounds the generated frames themselves rather than the script's constant.
 
 **What each OS lets a running app change:**
 
-- Windows: every window's own icon (`WM_SETICON`, big and small). The executable's
-  icon, and so shortcuts and a pinned button while the app is closed, stays.
+- Windows: every window's own icon (`WM_SETICON`, big and small). An installed
+  app's taskbar button ignores it (#2335).
 - macOS: the Dock image while the app runs (`setApplicationIconImage`; nil goes
   back to the bundle's).
 - Linux: nothing on Wayland. Desktops look up the `tauri-explorer` icon by the

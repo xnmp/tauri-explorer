@@ -2063,6 +2063,11 @@ pub struct DraggedTab {
 }
 
 impl DraggedTab {
+    /// The tab, once pulled off the strip of `ws`, its own window.
+    pub(super) fn pulled_off(&self, ws: &WeakEntity<WorkspaceView>) -> Option<u64> {
+        (self.floating.get() && self.source == *ws).then_some(self.tab)
+    }
+
     /// Runs `f` with the tab's index in the source window once the window
     /// handling the release is done, since a drop over another window
     /// arrives inside its update.

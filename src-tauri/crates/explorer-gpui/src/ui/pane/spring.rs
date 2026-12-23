@@ -47,6 +47,10 @@ pub(super) enum Zone {
     /// the row's drop target: it resolves like the row for hover and drop
     /// (`spring-rows.ts`).
     Gutter(Option<String>),
+    /// The outer edge of the first Miller column's space, under its entries:
+    /// a dragged folder opens in a new pane there, not in the column's
+    /// folder, which it is recorded by.
+    Edge,
 }
 
 fn covers(hit: &HitItem, at: Point<Pixels>) -> bool {
@@ -120,6 +124,19 @@ impl PaneView {
                 Zone::Bridge if self.state.is_spring_open(&hit.path) => Some(hit.path.clone()),
                 Zone::Gutter(target) => target.clone(),
                 _ => None,
+            })
+    }
+
+    /// Whether a drop of entries at `at` has a target of its own in this
+    /// pane: a folder's row, tile, card or Miller entry, whether or not it
+    /// would accept them.
+    pub(crate) fn has_drop_target(&self, at: Point<Pixels>) -> bool {
+        let zones = self.spring.zones.borrow();
+        let under = || zones.iter().filter(|(hit, _)| covers(hit, at));
+        let edge = under().find(|(_, zone)| matches!(zone, Zone::Edge));
+        self.spring_drop_at(at).is_some()
+            || under().any(|(hit, zone)| {
+                matches!(zone, Zone::Target) && edge.is_none_or(|(e, _)| e.path != hit.path)
             })
     }
 

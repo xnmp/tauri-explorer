@@ -1,0 +1,804 @@
+//! Bookmarks, Miller folders and unfocused tabs dropped on a pane's edge
+//! open in a new pane there (#2369): the right folder, side and pane, a
+//! highlight exactly where the pane then stands, and nothing lit or changed
+//! by any other release.
+
+use crate::common;
+
+use std::fs;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::domain::file_picker::PickerRequest;
+use explorer_gpui::domain::layout::{DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID};
+use explorer_gpui::domain::pane_drop::GLIDE;
+use explorer_gpui::domain::settings::Settings;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::model::workspace::{PaneId, Side};
+use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
+use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::theme::Tokens;
+use explorer_gpui::ui::workspace::{NavigateTo, WorkspaceView};
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::InputEvent as _;
+use gpui_kit::{
+    point, px, size, AnyWindowHandle, AppContext as _, Bounds, CursorStyle, ElementId, Entity,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    SharedString, TestAppContext, WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+}
+
+const SIDES: [Side; 4] = [Side::Left, Side::Right, Side::Up, Side::Down];
+
+/// A window on root/work/proj/{src/, notes.txt}, beside work/{assets,
+/// other} and docs/inner, with `docs` bookmarked.
+fn fixture_with(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
+    for d in ["work/proj/src", "work/assets", "work/other", "docs/inner"] {
+        fs::create_dir_all(root.join(d)).unwrap();
+    }
+    fs::write(root.join("work/proj/notes.txt"), "notes").unwrap();
+    let start = common::wire(&root.join("work/proj"));
+    let docs = common::wire(&root.join("docs"));
+    let home = common::wire(&root);
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = ui::app_state::BlockingPool::Executor;
+        state.home = home;
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.store.add_bookmark(&docs);
+        settings(&mut state.settings);
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(1280.), px(800.)),
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    cx.update_window(handle, |_, w, _| w.activate_window())
+        .unwrap();
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn fixture(cx: &mut TestAppContext) -> Fixture {
+    fixture_with(cx, |_| {})
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    common::settle(cx, fx.handle, 3);
+}
+
+fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
+    cx.dispatch_action(fx.handle, Run::keys(id));
+    settle(cx, fx);
+}
+
+/// Opens `rel` in a new tab, which becomes the active one.
+fn open_tab(cx: &mut TestAppContext, fx: &Fixture, rel: &str) {
+    run(cx, fx, CommandId::NewTab);
+    let path = common::wire(&fx.root.join(rel));
+    cx.dispatch_action(fx.handle, NavigateTo(path));
+    settle(cx, fx);
+}
+
+fn show_tab(cx: &mut TestAppContext, fx: &Fixture, i: usize) {
+    let at = find(cx, fx, ("tab", i)).expect("tab").center();
+    press(cx, fx, at);
+    release(cx, fx, at);
+}
+
+fn find(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) -> Option<Bounds<Pixels>> {
+    let id = id.into();
+    cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+        .unwrap()
+}
+
+fn named(cx: &mut TestAppContext, fx: &Fixture, id: String) -> Bounds<Pixels> {
+    find(cx, fx, SharedString::from(id.clone())).unwrap_or_else(|| panic!("{id} drawn"))
+}
+
+/// The bookmark's row, by its label.
+fn bookmark(cx: &mut TestAppContext, fx: &Fixture) -> Point<Pixels> {
+    let id = (0..12)
+        .map(|i| format!("side-Bookmarks-{i}"))
+        .find(|id| {
+            let id = ElementId::from(SharedString::from(id.clone()));
+            cx.update_window(fx.handle, |_, w, _| {
+                gpui_kit::base::test_support::texts(w)
+                    .into_iter()
+                    .any(|t| t.path().contains(&id) && t.text() == "docs")
+            })
+            .unwrap()
+        })
+        .expect("a docs row");
+    named(cx, fx, id).center()
+}
+
+fn miller_entry(cx: &mut TestAppContext, fx: &Fixture, rel: &str) -> Bounds<Pixels> {
+    let path = common::wire(&fx.root.join(rel));
+    named(cx, fx, format!("miller-entry-{path}"))
+}
+
+fn send(cx: &mut TestAppContext, fx: &Fixture, e: gpui_kit::PlatformInput) {
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_event(e, cx);
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+fn moved(cx: &mut TestAppContext, fx: &Fixture, position: Point<Pixels>, held: bool) {
+    let e = MouseMoveEvent {
+        position,
+        pressed_button: held.then_some(MouseButton::Left),
+        modifiers: Modifiers::default(),
+    };
+    send(cx, fx, e.to_platform_input());
+}
+
+fn press(cx: &mut TestAppContext, fx: &Fixture, position: Point<Pixels>) {
+    moved(cx, fx, position, false);
+    let e = MouseDownEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    };
+    send(cx, fx, e.to_platform_input());
+}
+
+fn release(cx: &mut TestAppContext, fx: &Fixture, position: Point<Pixels>) {
+    let e = MouseUpEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    };
+    send(cx, fx, e.to_platform_input());
+}
+
+fn move_to(cx: &mut TestAppContext, fx: &Fixture, from: Point<Pixels>, to: Point<Pixels>) {
+    for step in 1..=5 {
+        let f = step as f32 / 5.;
+        let at = point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f);
+        moved(cx, fx, at, true);
+    }
+}
+
+/// Presses at `from` and carries the drag to `to`, the button still held.
+fn hold(cx: &mut TestAppContext, fx: &Fixture, from: Point<Pixels>, to: Point<Pixels>) {
+    press(cx, fx, from);
+    move_to(cx, fx, from, to);
+}
+
+fn hold_tab(cx: &mut TestAppContext, fx: &Fixture, i: usize, to: Point<Pixels>) {
+    let from = find(cx, fx, ("tab", i)).expect("tab").center();
+    hold(cx, fx, from, to);
+}
+
+fn lit(cx: &mut TestAppContext, fx: &Fixture) -> Option<Bounds<Pixels>> {
+    fx.ws.read_with(cx, |ws, _| ws.new_pane_highlight())
+}
+
+fn glow(cx: &mut TestAppContext, fx: &Fixture) -> Option<(Bounds<Pixels>, f32)> {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.new_pane_glow(cx.background_executor().now())
+    })
+}
+
+fn panes(cx: &mut TestAppContext, fx: &Fixture) -> Vec<PaneId> {
+    fx.ws
+        .read_with(cx, |ws, _| ws.workspace().active_tab().panes())
+}
+
+fn active(cx: &mut TestAppContext, fx: &Fixture) -> PaneId {
+    fx.ws.read_with(cx, |ws, _| ws.workspace().active_pane())
+}
+
+fn tab_count(cx: &mut TestAppContext, fx: &Fixture) -> usize {
+    fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len())
+}
+
+/// The folder a pane shows, from the fixture's root.
+fn folder(cx: &mut TestAppContext, fx: &Fixture, pane: PaneId) -> String {
+    let path = fx.ws.read_with(cx, |ws, cx| {
+        ws.pane(pane).unwrap().read(cx).state.path().to_string()
+    });
+    let root = common::wire(&fx.root);
+    path.trim_start_matches(&root)
+        .trim_start_matches('/')
+        .to_string()
+}
+
+fn frame(cx: &mut TestAppContext, fx: &Fixture, pane: PaneId) -> Bounds<Pixels> {
+    named(cx, fx, format!("pane-frame-{pane}"))
+}
+
+/// A point `inset` in from the middle of `area`'s `side`.
+fn edge(area: Bounds<Pixels>, side: Side, inset: f32) -> Point<Pixels> {
+    let (c, inset) = (area.center(), px(inset));
+    match side {
+        Side::Left => point(area.left() + inset, c.y),
+        Side::Right => point(area.right() - inset, c.y),
+        Side::Up => point(c.x, area.top() + inset),
+        Side::Down => point(c.x, area.bottom() - inset),
+    }
+}
+
+fn pane_column(cx: &mut TestAppContext, fx: &Fixture) -> Bounds<Pixels> {
+    find(cx, fx, "pane-column").expect("the panes")
+}
+
+fn assert_same_box(a: Bounds<Pixels>, b: Bounds<Pixels>, case: &str) {
+    let near = |a: Pixels, b: Pixels| f32::from(a - b).abs() <= 0.51;
+    assert!(
+        near(a.left(), b.left())
+            && near(a.top(), b.top())
+            && near(a.right(), b.right())
+            && near(a.bottom(), b.bottom()),
+        "{case}: {a:?} against {b:?}"
+    );
+}
+
+/// `new` stands on `side` of `old`, and has the focus.
+fn assert_side(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    (new, old): (PaneId, PaneId),
+    side: Side,
+    case: &str,
+) {
+    let (n, o) = (frame(cx, fx, new), frame(cx, fx, old));
+    let beyond = match side {
+        Side::Left => n.right() <= o.left(),
+        Side::Right => n.left() >= o.right(),
+        Side::Up => n.bottom() <= o.top(),
+        Side::Down => n.top() >= o.bottom(),
+    };
+    assert!(beyond, "{case}: {n:?} on the {side:?} of {o:?}");
+    assert_eq!(active(cx, fx), new, "{case}: the new pane has the focus");
+}
+
+/// Every path on disk, from the fixture's root.
+fn disk(fx: &Fixture) -> Vec<String> {
+    fn walk(at: &std::path::Path, out: &mut Vec<String>) {
+        for e in fs::read_dir(at).unwrap() {
+            let p = e.unwrap().path();
+            out.push(p.display().to_string());
+            if p.is_dir() {
+                walk(&p, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&fx.root, &mut out);
+    out.sort();
+    out
+}
+
+// ── What each drag opens ─────────────────────────────────────────────────
+
+#[gpui_kit::test]
+fn a_bookmark_opens_in_a_new_pane_on_the_nearest_side(cx: &mut TestAppContext) {
+    for side in SIDES {
+        let fx = fixture(cx);
+        let case = format!("{side:?}");
+        let old = active(cx, &fx);
+        let before = disk(&fx);
+        let from = bookmark(cx, &fx);
+        // Deep in the pane: a bookmark has no other use for its middle.
+        let to = edge(pane_column(cx, &fx), side, 200.);
+        hold(cx, &fx, from, to);
+        let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+        assert_eq!(panes(cx, &fx), [old], "{case}: nothing moves yet");
+        let cursor = cx.update(|cx| cx.active_drag_cursor_style());
+        assert_eq!(cursor, Some(CursorStyle::Arrow), "{case}: allowed there");
+        release(cx, &fx, to);
+
+        let new = active(cx, &fx);
+        assert_eq!(panes(cx, &fx).len(), 2, "{case}");
+        assert_eq!(folder(cx, &fx, new), "docs", "{case}");
+        assert_eq!(folder(cx, &fx, old), "work/proj", "{case}");
+        assert_side(cx, &fx, (new, old), side, &case);
+        let box_ = frame(cx, &fx, new);
+        assert_same_box(highlight, box_, &case);
+        assert_eq!(lit(cx, &fx), None, "{case}: dark after the drop");
+        assert_eq!(glow(cx, &fx), None, "{case}: dark after the drop");
+        assert_eq!(disk(&fx), before, "{case}");
+        let bookmarks = cx.update(|cx| AppState::get(cx).store.bookmarks.clone());
+        assert_eq!(bookmarks.len(), 1, "{case}: the bookmark stays");
+        let saved = cx.update(|cx| {
+            AppState::get(cx).store.session[0].tabs[0]
+                .layout
+                .leaves()
+                .len()
+        });
+        assert_eq!(saved, 2, "{case}: the session has the split");
+    }
+}
+
+#[gpui_kit::test]
+fn a_miller_folder_opens_at_an_edge_and_moves_in_the_middle(cx: &mut TestAppContext) {
+    for side in SIDES {
+        let fx = fixture(cx);
+        run(cx, &fx, CommandId::MillerLayers1);
+        let case = format!("{side:?}");
+        let old = active(cx, &fx);
+        let before = disk(&fx);
+        let from = miller_entry(cx, &fx, "work/assets").center();
+        let to = edge(pane_column(cx, &fx), side, 12.);
+        hold(cx, &fx, from, to);
+        let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+        release(cx, &fx, to);
+
+        let new = active(cx, &fx);
+        assert_eq!(panes(cx, &fx).len(), 2, "{case}");
+        assert_eq!(folder(cx, &fx, new), "work/assets", "{case}");
+        assert_side(cx, &fx, (new, old), side, &case);
+        let box_ = frame(cx, &fx, new);
+        assert_same_box(highlight, box_, &case);
+        assert_eq!(disk(&fx), before, "{case}: nothing moves on disk");
+        assert!(
+            cx.update(|cx| !cx.has_active_drag()),
+            "{case}: the drag is over"
+        );
+    }
+
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers1);
+    let from = miller_entry(cx, &fx, "work/assets").center();
+    let to = pane_column(cx, &fx).center();
+    hold(cx, &fx, from, to);
+    assert_eq!(lit(cx, &fx), None, "the middle keeps its own use");
+    release(cx, &fx, to);
+    assert_eq!(panes(cx, &fx).len(), 1);
+    assert!(fx.root.join("work/proj/assets").is_dir(), "moved in");
+    assert!(!fx.root.join("work/assets").exists());
+}
+
+#[gpui_kit::test]
+fn an_unfocused_tab_moves_into_a_new_pane_with_its_live_pane(cx: &mut TestAppContext) {
+    for side in SIDES {
+        let fx = fixture(cx);
+        let case = format!("{side:?}");
+        let windows = cx.windows().len();
+        let old = active(cx, &fx);
+        open_tab(cx, &fx, "docs");
+        let moving = active(cx, &fx);
+        let entity = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+        show_tab(cx, &fx, 0);
+        assert_eq!(active(cx, &fx), old);
+
+        let to = edge(pane_column(cx, &fx), side, 24.);
+        hold_tab(cx, &fx, 1, to);
+        let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+        assert_eq!(tab_count(cx, &fx), 2, "{case}: nothing moves yet");
+        release(cx, &fx, to);
+
+        assert_eq!(tab_count(cx, &fx), 1, "{case}: it left the strip");
+        assert_eq!(cx.windows().len(), windows, "{case}: no window");
+        assert_eq!(panes(cx, &fx).len(), 2, "{case}");
+        assert_side(cx, &fx, (moving, old), side, &case);
+        let box_ = frame(cx, &fx, moving);
+        assert_same_box(highlight, box_, &case);
+        let now = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+        assert_eq!(now, entity, "{case}: the same live pane");
+        assert_eq!(folder(cx, &fx, moving), "docs", "{case}");
+        let reopen = cx.update(|cx| AppState::get(cx).closed_tabs.is_empty());
+        assert!(reopen, "{case}: moved, not closed");
+    }
+}
+
+#[gpui_kit::test]
+fn a_tab_dropped_in_the_middle_is_still_a_window(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_tab(cx, &fx, "docs");
+    show_tab(cx, &fx, 0);
+    let to = pane_column(cx, &fx).center();
+    hold_tab(cx, &fx, 1, to);
+    assert_eq!(lit(cx, &fx), None);
+    release(cx, &fx, to);
+    assert_eq!(tab_count(cx, &fx), 1);
+    assert_eq!(panes(cx, &fx).len(), 1);
+    assert_eq!(cx.windows().len(), 2, "a window of its own");
+}
+
+#[gpui_kit::test]
+fn the_focused_tab_lights_no_edge(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_tab(cx, &fx, "docs");
+    let to = edge(pane_column(cx, &fx), Side::Left, 24.);
+    hold_tab(cx, &fx, 1, to);
+    assert_eq!(lit(cx, &fx), None);
+    cx.simulate_keystrokes(fx.handle, "escape");
+    settle(cx, &fx);
+    assert_eq!(tab_count(cx, &fx), 2);
+}
+
+// ── Splits ───────────────────────────────────────────────────────────────
+
+#[gpui_kit::test]
+fn only_the_pane_under_the_pointer_divides(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::SplitRight);
+    let [left, right] = panes(cx, &fx)[..] else {
+        panic!("two panes")
+    };
+    assert_eq!(active(cx, &fx), right);
+    let untouched = frame(cx, &fx, right);
+    let from = bookmark(cx, &fx);
+    // The unfocused pane: the drop goes where the pointer is.
+    let to = edge(frame(cx, &fx, left), Side::Down, 40.);
+    hold(cx, &fx, from, to);
+    let highlight = lit(cx, &fx).expect("lit");
+    release(cx, &fx, to);
+
+    let new = active(cx, &fx);
+    assert_eq!(panes(cx, &fx), [left, new, right]);
+    assert_eq!(folder(cx, &fx, new), "docs");
+    assert_side(cx, &fx, (new, left), Side::Down, "in the left pane");
+    let box_ = frame(cx, &fx, new);
+    assert_same_box(highlight, box_, "in the left pane");
+    let after = frame(cx, &fx, right);
+    assert_same_box(untouched, after, "the other pane");
+}
+
+#[gpui_kit::test]
+fn a_split_tab_brings_all_its_panes_in_their_layout(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let old = active(cx, &fx);
+    open_tab(cx, &fx, "docs");
+    run(cx, &fx, CommandId::SplitDown);
+    let [upper, lower] = panes(cx, &fx)[..] else {
+        panic!("two panes")
+    };
+    show_tab(cx, &fx, 0);
+    let to = edge(pane_column(cx, &fx), Side::Right, 24.);
+    hold_tab(cx, &fx, 1, to);
+    let highlight = lit(cx, &fx).expect("lit");
+    release(cx, &fx, to);
+
+    assert_eq!(tab_count(cx, &fx), 1);
+    assert_eq!(panes(cx, &fx), [old, upper, lower]);
+    assert_side(cx, &fx, (lower, upper), Side::Down, "their layout");
+    let both = frame(cx, &fx, upper).union(&frame(cx, &fx, lower));
+    assert_same_box(highlight, both, "the whole tab");
+}
+
+/// Ctrl+Shift+T after the move puts back a pane the moved tab had closed.
+#[gpui_kit::test]
+fn a_pane_closed_in_the_moved_tab_still_reopens_there(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let old = active(cx, &fx);
+    open_tab(cx, &fx, "docs");
+    let kept = active(cx, &fx);
+    run(cx, &fx, CommandId::SplitDown);
+    run(cx, &fx, CommandId::ClosePane);
+    show_tab(cx, &fx, 0);
+    let to = edge(pane_column(cx, &fx), Side::Left, 24.);
+    hold_tab(cx, &fx, 1, to);
+    release(cx, &fx, to);
+    assert_eq!(panes(cx, &fx), [kept, old]);
+    run(cx, &fx, CommandId::RestoreClosedTab);
+    let back = active(cx, &fx);
+    assert_eq!(panes(cx, &fx), [kept, back, old]);
+    assert_eq!(folder(cx, &fx, back), "docs");
+}
+
+// ── One highlight, and only while it means something ─────────────────────
+
+#[gpui_kit::test]
+fn escape_and_a_release_elsewhere_change_nothing(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_tab(cx, &fx, "docs");
+    show_tab(cx, &fx, 0);
+    run(cx, &fx, CommandId::MillerLayers1);
+    let before = (disk(&fx), panes(cx, &fx));
+    let to = edge(pane_column(cx, &fx), Side::Right, 24.);
+    let sources = [
+        bookmark(cx, &fx),
+        miller_entry(cx, &fx, "work/assets").center(),
+        find(cx, &fx, ("tab", 1usize)).unwrap().center(),
+    ];
+    for from in sources {
+        hold(cx, &fx, from, to);
+        assert!(lit(cx, &fx).is_some(), "lit from {from:?}");
+        cx.simulate_keystrokes(fx.handle, "escape");
+        settle(cx, &fx);
+        assert_eq!((lit(cx, &fx), glow(cx, &fx)), (None, None), "Escape");
+        release(cx, &fx, to);
+        assert_eq!((disk(&fx), panes(cx, &fx)), before);
+        assert_eq!((tab_count(cx, &fx), cx.windows().len()), (2, 1));
+
+        // Out over the status bar, where nothing takes any of them.
+        if from == sources[2] {
+            continue;
+        }
+        let status = point(to.x, px(799.));
+        hold(cx, &fx, from, to);
+        move_to(cx, &fx, to, status);
+        assert_eq!((lit(cx, &fx), glow(cx, &fx)), (None, None), "off the pane");
+        release(cx, &fx, status);
+        assert_eq!((disk(&fx), panes(cx, &fx)), before);
+    }
+}
+
+/// A folder's own row, a Miller column's space and a breadcrumb still take
+/// an entry near an edge, and then the edge is dark.
+#[gpui_kit::test]
+fn a_folder_under_the_pointer_wins_over_the_edge(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers1);
+    let pane = active(cx, &fx);
+    let from = miller_entry(cx, &fx, "work/assets").center();
+    let row = {
+        let path = common::wire(&fx.root.join("work/proj/src"));
+        named(cx, &fx, format!("entry-{path}"))
+    };
+    let other = miller_entry(cx, &fx, "work/other");
+    let column = named(cx, &fx, format!("miller-col-{pane}-0"));
+    let targets = [
+        edge(other, Side::Left, 8.),
+        point(row.left() + px(20.), row.center().y),
+        // Past the strip at its left, the column's space is its folder's.
+        point(column.left() + px(40.), column.bottom() - px(100.)),
+    ];
+    for at in targets {
+        hold(cx, &fx, from, at);
+        assert_eq!(lit(cx, &fx), None, "dark at {at:?}");
+        cx.simulate_keystrokes(fx.handle, "escape");
+        settle(cx, &fx);
+        release(cx, &fx, at);
+    }
+    // Its own row refuses it, and is no edge either.
+    let own = edge(miller_entry(cx, &fx, "work/assets"), Side::Left, 8.);
+    let before = disk(&fx);
+    hold(cx, &fx, from, own);
+    assert_eq!(lit(cx, &fx), None);
+    release(cx, &fx, own);
+    assert_eq!(disk(&fx), before);
+    assert_eq!(panes(cx, &fx).len(), 1);
+
+    hold(cx, &fx, from, targets[0]);
+    release(cx, &fx, targets[0]);
+    assert!(
+        fx.root.join("work/other/assets").is_dir(),
+        "the row took it"
+    );
+    assert_eq!(panes(cx, &fx).len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_breadcrumb_takes_a_folder_before_the_top_edge(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers1);
+    let crumb = named(cx, &fx, "crumb-0".into());
+    let from = miller_entry(cx, &fx, "work/assets").center();
+    hold(cx, &fx, from, crumb.center());
+    assert_eq!(lit(cx, &fx), None);
+}
+
+/// Files, and more than one folder, are never opened by an edge: they move
+/// into the pane's folder as before.
+#[gpui_kit::test]
+fn only_a_lone_folder_opens(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let entry = |cx: &mut TestAppContext, rel: &str| {
+        let path = common::wire(&fx.root.join(rel));
+        let row = named(cx, &fx, format!("entry-{path}"));
+        point(row.left() + px(120.), row.center().y)
+    };
+    let to = edge(pane_column(cx, &fx), Side::Down, 24.);
+    let from = entry(cx, "work/proj/notes.txt");
+    hold(cx, &fx, from, to);
+    assert_eq!(lit(cx, &fx), None, "a file");
+    release(cx, &fx, to);
+
+    let from = entry(cx, "work/proj/src");
+    hold(cx, &fx, from, to);
+    assert!(lit(cx, &fx).is_some(), "a folder of the list");
+    cx.simulate_keystrokes(fx.handle, "escape");
+    settle(cx, &fx);
+    release(cx, &fx, to);
+
+    run(cx, &fx, CommandId::SelectAll);
+    hold(cx, &fx, from, to);
+    assert_eq!(lit(cx, &fx), None, "a folder and a file");
+    release(cx, &fx, to);
+    assert_eq!(panes(cx, &fx).len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_file_picker_never_splits(cx: &mut TestAppContext) {
+    let first = fixture(cx);
+    let request = PickerRequest {
+        folder: Some(common::wire(&first.root.join("work/proj"))),
+        ..Default::default()
+    };
+    let (_answer, handle) = cx
+        .update(|cx| ui::open_file_picker(request, None, cx))
+        .expect("a picker");
+    let ws = cx.update(|cx| ui::workspace_of(handle, cx)).unwrap();
+    let fx = Fixture {
+        handle,
+        ws,
+        ..first
+    };
+    settle(cx, &fx);
+    let from = bookmark(cx, &fx);
+    let to = edge(pane_column(cx, &fx), Side::Right, 24.);
+    hold(cx, &fx, from, to);
+    assert_eq!(lit(cx, &fx), None);
+    release(cx, &fx, to);
+    assert_eq!(panes(cx, &fx).len(), 1);
+}
+
+// ── The highlight itself ─────────────────────────────────────────────────
+
+/// Its box is the new pane's in every layout and zoom, Miller columns in
+/// the list or in Floating Islands' own island.
+#[gpui_kit::test]
+fn the_highlight_is_the_new_panes_box_in_every_layout(cx: &mut TestAppContext) {
+    let all = [(100., true), (100., false), (125., true), (80., true)];
+    let layouts = [
+        (DEFAULT_ID, 4),
+        (FLOATING_ISLANDS_ID, 4),
+        ("soft-cards", 1),
+        (TERMINAL_ID, 1),
+    ];
+    for (layout, kinds) in layouts {
+        for (zoom, sidebar) in all.into_iter().take(kinds) {
+            for side in SIDES {
+                let fx = fixture_with(cx, |s| {
+                    s.layout_theme = layout.into();
+                    s.zoom_level = zoom;
+                    s.miller_layers = 1;
+                    s.show_sidebar = sidebar;
+                });
+                let case = format!("{layout} at {zoom}, sidebar {sidebar}, {side:?}");
+                let from = miller_entry(cx, &fx, "work/assets").center();
+                let area = find(cx, &fx, "miller-island")
+                    .map_or(pane_column(cx, &fx), |i| i.union(&pane_column(cx, &fx)));
+                let to = edge(area, side, 12.);
+                hold(cx, &fx, from, to);
+                let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+                let painted = glow(cx, &fx).unwrap();
+                assert_eq!(painted, (highlight, 1.), "{case}: whole at once");
+                release(cx, &fx, to);
+                let new = active(cx, &fx);
+                assert_eq!(folder(cx, &fx, new), "work/assets", "{case}");
+                let box_ = frame(cx, &fx, new);
+                assert_same_box(highlight, box_, &case);
+                cx.update_window(fx.handle, |_, w, _| w.remove_window())
+                    .unwrap();
+            }
+        }
+    }
+}
+
+/// It is painted in the theme's accent, with a split pane's corners.
+#[gpui_kit::test]
+fn the_highlight_wears_the_layouts_corners_and_the_accent(cx: &mut TestAppContext) {
+    let mut radii = Vec::new();
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID] {
+        let fx = fixture_with(cx, |s| s.layout_theme = layout.into());
+        let from = bookmark(cx, &fx);
+        let to = edge(pane_column(cx, &fx), Side::Right, 24.);
+        hold(cx, &fx, from, to);
+        let b = lit(cx, &fx).expect("lit");
+        let accent = cx.update(|cx| Tokens::get(cx).c(|t| t.accent));
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        let radius = quads
+            .iter()
+            .find(|q| {
+                q.border_color == accent
+                    && q.border_widths.left.as_f32() > 0.
+                    && (q.bounds.origin.x.as_f32() / scale - f32::from(b.left())).abs() < 1.
+                    && (q.bounds.size.width.as_f32() / scale - f32::from(b.size.width)).abs() < 1.
+            })
+            .map(|q| q.corner_radii.top_left.as_f32() / scale)
+            .unwrap_or_else(|| panic!("{layout}: an accent box"));
+        radii.push(radius);
+        release(cx, &fx, to);
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+    assert_eq!(radii, [8., 14.]);
+}
+
+fn tick(cx: &mut TestAppContext, fx: &Fixture, time: Duration) {
+    cx.executor().advance_clock(time);
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.simulate_next_frame(cx);
+        w.render_frame(cx)
+    })
+    .unwrap();
+}
+
+/// With motion it fades in, glides to another side while lit, and fades
+/// away over the split's own reveal.
+#[gpui_kit::test]
+fn the_highlight_glides_between_sides_and_flows_into_the_split(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let from = bookmark(cx, &fx);
+    let area = pane_column(cx, &fx);
+    let (right, down) = (edge(area, Side::Right, 24.), edge(area, Side::Down, 24.));
+    press(cx, &fx, from);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    let raw = |cx: &mut TestAppContext, at: Point<Pixels>| {
+        let e = MouseMoveEvent {
+            position: at,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        };
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.dispatch_event(e.to_platform_input(), cx);
+            w.render_frame(cx)
+        })
+        .unwrap();
+    };
+    raw(cx, from + point(px(10.), px(0.)));
+    raw(cx, right);
+    let on_right = lit(cx, &fx).expect("lit");
+    assert_eq!(glow(cx, &fx), Some((on_right, 0.)), "it starts unseen");
+    tick(cx, &fx, GLIDE / 2);
+    let (_, alpha) = glow(cx, &fx).unwrap();
+    assert!(alpha > 0. && alpha < 1., "fading in: {alpha}");
+    tick(cx, &fx, GLIDE);
+    assert_eq!(glow(cx, &fx), Some((on_right, 1.)));
+
+    raw(cx, down);
+    let on_down = lit(cx, &fx).expect("lit");
+    assert_ne!(on_right, on_down);
+    tick(cx, &fx, GLIDE / 2);
+    let (mid, alpha) = glow(cx, &fx).unwrap();
+    assert_eq!(alpha, 1., "lit on its way");
+    assert!(mid.left() < on_right.left() && mid.left() > on_down.left());
+    tick(cx, &fx, GLIDE);
+    assert_eq!(glow(cx, &fx), Some((on_down, 1.)));
+
+    let e = MouseUpEvent {
+        button: MouseButton::Left,
+        position: down,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    };
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_event(e.to_platform_input(), cx);
+        w.render_frame(cx)
+    })
+    .unwrap();
+    assert_eq!(panes(cx, &fx).len(), 2, "split at once");
+    assert_eq!(glow(cx, &fx), Some((on_down, 1.)), "still lit as it opens");
+    tick(cx, &fx, GLIDE / 2);
+    let (_, alpha) = glow(cx, &fx).unwrap();
+    assert!(alpha > 0. && alpha < 1., "fading as the pane is revealed");
+    tick(cx, &fx, GLIDE);
+    assert_eq!(glow(cx, &fx), None);
+}

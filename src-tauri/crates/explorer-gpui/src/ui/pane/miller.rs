@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::inline_panel::Panel;
+use super::spring::Zone;
 use super::{EntryDrag, PaneEvent, PaneView};
 use crate::domain::commands::CommandId;
 use crate::domain::miller::{self, ColumnEntry, ColumnSpec};
@@ -21,6 +22,10 @@ use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
 use crate::ui::keyed;
 use crate::ui::theme::Tokens;
+
+/// How much of the first column's left edge a dragged folder splits the pane
+/// at, in design px.
+const EDGE_STRIP: f32 = 24.;
 
 /// Payload while dragging the panel's right edge.
 #[derive(Clone)]
@@ -420,6 +425,21 @@ impl PaneView {
                     .into_any_element()
             }
         };
+        // The columns stand at the pane's left edge, which a dragged folder
+        // splits: behind the entries, the column leaves it a strip.
+        let splits = i == 0
+            && self.state.picking().is_none()
+            && (cx.active_drag_value::<EntryDrag>()).is_some_and(|d| d.lone_folder().is_some());
+        let edge = splits.then(|| {
+            let strip = div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(tk.px(EDGE_STRIP))
+                .occlude();
+            self.spring_zone(strip, spec.path.clone(), Zone::Edge, cx)
+        });
         let column = div()
             .id(SharedString::from(format!("miller-col-{id}-{i}")))
             .test_support()
@@ -428,7 +448,9 @@ impl PaneView {
             .flex_1()
             .min_w_0()
             .h_full()
+            .relative()
             .overflow_hidden()
+            .children(edge)
             .when(!last, |d| d.border_r_1().border_color(tk.c(|t| t.divider)))
             .child(header)
             .child(body);

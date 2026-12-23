@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 pub const REVEAL: Duration = Duration::from_millis(220);
 
 /// `PANE_CREATION_EASING`: `cubic-bezier(0.33, 1, 0.68, 1)`.
-fn easing(t: f32) -> f32 {
+pub(super) fn easing(t: f32) -> f32 {
     super::easing::cubic_bezier(0.33, 1.0, 0.68, 1.0, t)
 }
 

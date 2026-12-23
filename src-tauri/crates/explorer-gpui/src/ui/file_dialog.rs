@@ -31,7 +31,8 @@ mod win32 {
     use gpui_kit::{point, px, size, AnyWindowHandle, App, Bounds, Pixels, QuitMode};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::Foundation::{HWND, RECT};
-    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, GetAncestor, GetWindowRect, IsIconic, SetForegroundWindow,
         SetWindowLongPtrW, ASFW_ANY, GA_ROOT, GWLP_HWNDPARENT,
@@ -124,16 +125,15 @@ mod win32 {
                 view.and_then(|view| Some(view.read(cx).picking()?.filter))
                     .unwrap_or_default()
             });
-            let reply = Reply {
-                paths: paths
-                    .iter()
-                    .filter_map(|path| wire::native(path).into_os_string().into_string().ok())
-                    .collect(),
-                filter,
-            };
+            // A name the reply cannot carry leaves the choice to Windows.
+            let paths: Option<Vec<String>> = paths
+                .iter()
+                .map(|path| wire::native(path).into_os_string().into_string().ok())
+                .collect();
+            let reply = paths.map(|paths| Reply { paths, filter });
             // SAFETY: lets the program take the focus back.
             unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-            if let Ok(reply) = serde_json::to_string(&reply) {
+            if let Some(Ok(reply)) = reply.map(|r| serde_json::to_string(&r)) {
                 say(&reply);
             }
             // After the choice's own entry in the recent files.
@@ -158,7 +158,11 @@ mod win32 {
             if IsIconic(owner) != 0 || GetWindowRect(owner, &mut rect) == 0 {
                 return None;
             }
-            GetDpiForWindow(owner).max(1) as f32 / 96.
+            // The monitor's: an owner that ignores scaling says 96.
+            let monitor = MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST);
+            let (mut x, mut y) = (96, 96);
+            GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y);
+            x as f32 / 96.
         };
         let at = |v: i32| px(v as f32 / scale);
         Some(Bounds {

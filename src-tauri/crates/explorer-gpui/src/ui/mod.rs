@@ -627,6 +627,11 @@ pub fn open_file_picker(
         .unwrap_or_else(|| AppState::get(cx).home.clone());
     let picker_size = size(px(900.), px(560.));
     let mut opts = window_options(cx);
+    opts.display_id = parent.and_then(|parent| {
+        let displays = cx.displays();
+        let on = |d: &&std::rc::Rc<dyn PlatformDisplay>| d.bounds().contains(&parent.center());
+        displays.iter().find(on).map(|d| d.id())
+    });
     opts.window_bounds = Some(WindowBounds::Windowed(match parent {
         Some(parent) => Bounds::centered_at(parent.center(), picker_size),
         None => Bounds::centered(None, picker_size, cx),

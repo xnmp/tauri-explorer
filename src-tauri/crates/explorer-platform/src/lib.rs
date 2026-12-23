@@ -14,8 +14,6 @@ pub mod ai_organize;
 pub mod ai_rename;
 #[cfg(windows)]
 pub mod app_shortcuts;
-#[cfg(windows)]
-pub mod open_dialog;
 pub mod archive;
 pub mod child_env;
 pub mod clipboard;
@@ -74,6 +72,8 @@ pub mod media_magic;
 pub mod memory_release;
 pub mod nano_banana;
 pub mod native_deadline;
+#[cfg(windows)]
+pub mod open_dialog;
 pub mod open_history;
 pub mod os_recent;
 // Palette extraction decodes through the thumbnail module's image limits, so

@@ -11,10 +11,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HANDLE, HMODULE, HWND, WAIT_FAILED, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{HANDLE, HMODULE, HWND, WAIT_FAILED};
 use windows::Win32::System::LibraryLoader::{
     GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GET_MODULE_HANDLE_EX_FLAG_PIN,
 };
 use windows::Win32::System::Threading::INFINITE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
@@ -29,14 +29,16 @@ use crate::protocol::{Reply, Request, FLAG, READY};
 /// How long the picker's window may take to open.
 const PATIENCE: Duration = Duration::from_secs(15);
 
-/// Tauri Explorer's path, from the file beside this DLL.
+/// Tauri Explorer's path, from the file beside this DLL. Pins the DLL: COM
+/// unloads it with the program's last apartment, whatever `DllCanUnloadNow`
+/// says, and the reader thread may outlast that.
 fn app() -> Option<PathBuf> {
     let mut module = HMODULE::default();
     let mut path = [0u16; 1024];
     // SAFETY: the address is this module's, and the buffer outlives the call.
     let length = unsafe {
         GetModuleHandleExW(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
             PCWSTR(app as *const () as *const u16),
             &mut module,
         )
@@ -117,6 +119,10 @@ pub fn run(owner: HWND, request: &Request, closed: &dyn Fn() -> bool) -> Option<
     let reader = reader.ok()?;
     let deadline = Instant::now() + PATIENCE;
     loop {
+        // Asked for, not told by the wait: messages can hide it there.
+        if reader.is_finished() {
+            return reader.join().ok().flatten();
+        }
         let wait = if ready.load(Ordering::Acquire) {
             INFINITE
         } else {
@@ -137,24 +143,22 @@ pub fn run(owner: HWND, request: &Request, closed: &dyn Fn() -> bool) -> Option<
                 MWMO_INPUTAVAILABLE,
             )
         };
-        if woken == WAIT_OBJECT_0 {
-            return reader.join().ok().flatten();
-        }
         if woken == WAIT_FAILED {
             return None;
         }
-        if !handle_messages() || closed() {
+        if !handle_message() || closed() {
             return Some(Reply::default());
         }
     }
 }
 
-/// Handles the thread's waiting messages; false once it is asked to quit.
-fn handle_messages() -> bool {
+/// Handles one waiting message; false when it asks the thread to quit. One: a
+/// program that always has another must not keep the answer waiting.
+fn handle_message() -> bool {
     let mut message = MSG::default();
     // SAFETY: an ordinary message loop on the calling thread.
     unsafe {
-        while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+        if PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
             if message.message == WM_QUIT {
                 PostQuitMessage(message.wParam.0 as i32);
                 return false;

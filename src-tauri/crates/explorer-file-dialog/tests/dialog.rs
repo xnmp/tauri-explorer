@@ -23,7 +23,7 @@ mod windows_test {
 
     use serde_json::{json, Value};
     use windows::core::{implement, s, w, Interface, Ref, Result, GUID, HRESULT, HSTRING};
-    use windows::Win32::Foundation::{ERROR_CANCELLED, HWND, S_FALSE};
+    use windows::Win32::Foundation::{ERROR_CANCELLED, HWND, LPARAM, LRESULT, S_FALSE, WPARAM};
     use windows::Win32::System::Com::*;
     use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows::Win32::System::Registry::{RegDeleteKeyValueW, HKEY_CURRENT_USER};
@@ -31,7 +31,8 @@ mod windows_test {
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::*;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, KillTimer, SetTimer, WINDOW_EX_STYLE, WS_OVERLAPPED,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, KillTimer, PostMessageW, RegisterClassW,
+        SetTimer, WINDOW_EX_STYLE, WM_APP, WNDCLASSW, WS_OVERLAPPED,
     };
 
     const CLIENT: GUID = GUID::from_u128(0x7e57_0000_2357_4000_8000_0000_0000_2357);
@@ -102,6 +103,15 @@ mod windows_test {
         ) -> Result<FDE_OVERWRITE_RESPONSE> {
             Ok(FDEOR_DEFAULT)
         }
+    }
+
+    /// A program that always has a message waiting.
+    unsafe extern "system" fn busy(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if message == WM_APP {
+            let _ = PostMessageW(Some(window), WM_APP, w, l);
+            return LRESULT(0);
+        }
+        DefWindowProcW(window, message, w, l)
     }
 
     struct Bench {
@@ -227,6 +237,8 @@ mod windows_test {
             chosen_files_are_the_dialogs_results(&bench);
             a_later_dialog_starts_where_the_last_choice_was(&bench);
             cancelling_and_refusing(&bench);
+            a_busy_program_still_gets_its_answer(&bench);
+            a_shortcut_is_its_target(&bench);
             windows_dialog_stands_in(&bench);
             let _ = DestroyWindow(bench.owner);
         }
@@ -317,6 +329,57 @@ mod windows_test {
         assert_eq!(bench.requests().len(), 2, "a refused choice asks again");
     }
 
+    unsafe fn a_busy_program_still_gets_its_answer(bench: &Bench) {
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(busy),
+            lpszClassName: w!("busy"),
+            ..Default::default()
+        };
+        assert_ne!(RegisterClassW(&class), 0);
+        let window = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("busy"),
+            w!("busy"),
+            WS_OVERLAPPED,
+            0,
+            0,
+            10,
+            10,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        PostMessageW(Some(window), WM_APP, WPARAM(0), LPARAM(0)).unwrap();
+        let file = bench.file("busy.txt");
+        let (dialog, _) = bench.dialog(&answer(&[&file], 0), 0);
+        assert_eq!(bench.show(&dialog), HRESULT(0));
+        let _ = DestroyWindow(window);
+        bench.requests();
+    }
+
+    unsafe fn a_shortcut_is_its_target(bench: &Bench) {
+        let target = bench.file("target.txt");
+        let shortcut = bench.dir.path().join("Shortcut.lnk");
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+        link.SetPath(&HSTRING::from(target.as_path())).unwrap();
+        let file: IPersistFile = link.cast().unwrap();
+        file.Save(&HSTRING::from(shortcut.as_path()), true).unwrap();
+        for (more, want) in [
+            (FILEOPENDIALOGOPTIONS(0), &target),
+            (FOS_NODEREFERENCELINKS, &shortcut),
+        ] {
+            let (dialog, _) = bench.dialog(&answer(&[&shortcut], 0), 0);
+            dialog
+                .SetOptions(dialog.GetOptions().unwrap() | more)
+                .unwrap();
+            assert_eq!(bench.show(&dialog), HRESULT(0));
+            assert_eq!(&path_of(&dialog.GetResult().unwrap()), want);
+        }
+        bench.requests();
+    }
+
     unsafe fn windows_dialog_stands_in(bench: &Bench) {
         for stand_in in ["crash", "garbage", "crash after opening"] {
             let (dialog, _) = bench.dialog(stand_in, 0);
@@ -330,6 +393,16 @@ mod windows_test {
             "a file that is not there"
         );
         bench.requests();
+
+        // The usual way to choose a folder with an Open dialog.
+        let (dialog, _) = bench.dialog(&answer(&[], 0), 0);
+        dialog.SetOptions(FOS_FORCEFILESYSTEM).unwrap();
+        dialog.SetFileName(w!("Select folder")).unwrap();
+        assert_eq!(
+            bench.show(&dialog),
+            WINDOWS_SHOWN,
+            "a name that need not exist"
+        );
 
         let (dialog, _) = bench.dialog(&answer(&[], 0), 0);
         let controls: IFileDialogCustomize = dialog.cast().unwrap();

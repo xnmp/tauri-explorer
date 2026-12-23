@@ -29,6 +29,8 @@ struct State {
     folder: bool,
     /// The program asked for something only Windows' dialog can show.
     windows_only: bool,
+    /// The program suggested a file name.
+    named: bool,
     client: Option<GUID>,
     events: Vec<(u32, IFileDialogEvents)>,
     closed: Option<HRESULT>,
@@ -70,21 +72,25 @@ fn file_path(item: &IShellItem) -> Option<String> {
         .map(owned)
 }
 
-fn shell_items(paths: &[String]) -> Result<IShellItemArray> {
+/// The chosen items; a shortcut is its target unless `links`.
+fn shell_items(paths: &[String], links: bool) -> Result<IShellItemArray> {
     let mut ids: Vec<*const ITEMIDLIST> = Vec::with_capacity(paths.len());
-    let mut parsed = Ok(());
-    for path in paths {
-        let mut id = std::ptr::null_mut();
-        // SAFETY: `id` outlives the call and is freed below.
-        parsed = unsafe {
-            SHParseDisplayName(&HSTRING::from(path), None::<&IBindCtx>, &mut id, 0, None)
-        };
-        if parsed.is_err() {
-            break;
+    let id = |path: &String| -> Result<*mut ITEMIDLIST> {
+        // SAFETY: plain COM calls.
+        unsafe {
+            let mut item: IShellItem =
+                SHCreateItemFromParsingName(&HSTRING::from(path), None::<&IBindCtx>)?;
+            if !links && path.to_ascii_lowercase().ends_with(".lnk") {
+                item = item.BindToHandler(None::<&IBindCtx>, &BHID_LinkTargetItem)?;
+            }
+            SHGetIDListFromObject(&item)
         }
-        ids.push(id);
-    }
-    // SAFETY: every id was allocated by SHParseDisplayName.
+    };
+    let parsed = paths.iter().try_for_each(|path| {
+        ids.push(id(path)?);
+        Ok(())
+    });
+    // SAFETY: every id was allocated by SHGetIDListFromObject.
     unsafe {
         let items = parsed.and_then(|()| SHCreateShellItemArrayFromIDLists(&ids));
         for id in ids {
@@ -197,7 +203,10 @@ impl Dialog {
         let folder = self.start_folder();
         let request = {
             let state = self.state();
-            if state.windows_only {
+            // The picker chooses what exists; it takes no typed name.
+            let named = options.contains(FOS_NOVALIDATE)
+                || (state.named && !options.contains(FOS_FILEMUSTEXIST));
+            if state.windows_only || (named && !options.contains(FOS_PICKFOLDERS)) {
                 return None;
             }
             Request {
@@ -214,7 +223,7 @@ impl Dialog {
         let Some(first) = reply.paths.first() else {
             return Some((reply, None));
         };
-        let items = shell_items(&reply.paths).ok()?;
+        let items = shell_items(&reply.paths, options.contains(FOS_NODEREFERENCELINKS)).ok()?;
         self.remember(first, request.directory);
         let filter = reply.filter as u32 + 1;
         Some((reply, Some(Picked { items, filter })))
@@ -245,15 +254,18 @@ impl IModalWindow_Impl for Dialog_Impl {
                 // SAFETY: plain COM call.
                 return unsafe { self.real.Show(Some(owner)) };
             };
+            let chosen = picked.is_some();
+            self.state().picked = picked;
+            let accepted = chosen && self.accepted(&self.to_interface());
+            // By a program's timer, or by its answer to the choice.
             let closed = self.state().closed;
             if let Some(closed) = closed {
                 return closed.ok();
             }
-            if picked.is_none() {
+            if !chosen {
                 return Err(ERROR_CANCELLED.to_hresult().into());
             }
-            self.state().picked = picked;
-            if self.accepted(&self.to_interface()) {
+            if accepted {
                 return Ok(());
             }
             self.state().picked = None;
@@ -327,6 +339,7 @@ impl IFileDialog_Impl for Dialog_Impl {
         }
     }
     fn SetFileName(&self, name: &PCWSTR) -> Result<()> {
+        self.state().named = !text(name).is_empty();
         unsafe { self.real.SetFileName(*name) }
     }
     fn GetFileName(&self) -> Result<PWSTR> {

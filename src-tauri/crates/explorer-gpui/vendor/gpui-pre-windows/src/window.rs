@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
     rc::{Rc, Weak},
     str::FromStr,
-    sync::{Arc, Once, atomic::AtomicBool},
+    sync::{Arc, Once, atomic::{AtomicBool, Ordering}},
     time::{Duration, Instant},
 };
 
@@ -65,6 +65,8 @@ pub struct WindowsWindowState {
     pub direct_manipulation: DirectManipulationHandler,
 
     pub renderer: RefCell<DirectXRenderer>,
+    /// Shared with [`WindowsPlatformState::gpu`].
+    gpu: Rc<RefCell<Option<Gpu>>>,
     /// Set when the next `draw_window` call must be treated as a forced
     /// render. Used after a GPU device-lost recovery, where the next frame
     /// must both re-enable drawing (via `mark_drawable`) and bypass the GPUI
@@ -120,8 +122,7 @@ pub(crate) struct WindowsWindowInner {
 impl WindowsWindowState {
     fn new(
         hwnd: HWND,
-        directx_devices: &DirectXDevices,
-        pipelines: Option<DirectXRenderPipelines>,
+        gpu: Rc<RefCell<Option<Gpu>>>,
         window_params: &CREATESTRUCTW,
         current_cursor: Option<HCURSOR>,
         cursor_visible: Arc<AtomicBool>,
@@ -150,13 +151,13 @@ impl WindowsWindowState {
         };
         let border_offset = WindowBorderOffset::default();
         let restore_from_minimized = None;
-        let renderer = DirectXRenderer::new(
-            hwnd,
-            directx_devices,
-            pipelines,
-            disable_direct_composition,
-        )
-        .context("Creating DirectX renderer")?;
+        let (devices, pipelines) = gpu
+            .borrow_mut()
+            .as_mut()
+            .map(|gpu| (gpu.devices.clone(), gpu.pipelines.take()))
+            .context("no DirectX devices")?;
+        let renderer = DirectXRenderer::new(hwnd, &devices, pipelines, disable_direct_composition)
+            .context("Creating DirectX renderer")?;
         let callbacks = Callbacks::default();
         let input_handler = None;
         let pending_surrogate = None;
@@ -191,6 +192,7 @@ impl WindowsWindowState {
             hovered: Cell::new(hovered),
             last_visibility: Cell::new(None),
             renderer: RefCell::new(renderer),
+            gpu,
             force_render_pending: Cell::new(false),
             click_state,
             current_cursor: Cell::new(current_cursor),
@@ -209,6 +211,27 @@ impl WindowsWindowState {
             has_drawn: Cell::new(false),
             cloaked_for_first_frame: Cell::new(false),
         })
+    }
+
+    /// Moves the window to the platform's devices if they are not the ones it draws with. True if
+    /// it moved: the next frame must then be drawn anew.
+    pub(crate) fn follow_gpu(&self) -> bool {
+        let mut renderer = self.renderer.borrow_mut();
+        let Some((devices, pipelines)) = self
+            .gpu
+            .borrow_mut()
+            .as_mut()
+            .filter(|gpu| renderer.can_move_to(&gpu.devices))
+            .map(|gpu| (gpu.devices.clone(), gpu.pipelines.take()))
+        else {
+            return false;
+        };
+        let moved = renderer.move_to(&devices, pipelines);
+        if let Err(error) = &moved {
+            log::error!("Failed to move to new devices, invalidating them: {error:#}");
+            self.invalidate_devices.store(true, Ordering::Release);
+        }
+        moved.is_ok()
     }
 
     #[inline]
@@ -285,8 +308,7 @@ impl WindowsWindowInner {
     fn new(context: &mut WindowCreateContext, hwnd: HWND, cs: &CREATESTRUCTW) -> Result<Rc<Self>> {
         let state = WindowsWindowState::new(
             hwnd,
-            &context.directx_devices,
-            context.pipelines.take(),
+            context.gpu.clone(),
             cs,
             context.current_cursor,
             context.cursor_visible.clone(),
@@ -447,8 +469,7 @@ struct WindowCreateContext {
     platform_window_handle: HWND,
     appearance: WindowAppearance,
     disable_direct_composition: bool,
-    directx_devices: DirectXDevices,
-    pipelines: Option<DirectXRenderPipelines>,
+    gpu: Rc<RefCell<Option<Gpu>>>,
     invalidate_devices: Arc<AtomicBool>,
     draw_coordinator: Rc<DrawCoordinator>,
     parent_hwnd: Option<HWND>,
@@ -476,8 +497,7 @@ impl WindowsWindow {
             main_receiver,
             platform_window_handle,
             disable_direct_composition,
-            directx_devices,
-            pipelines,
+            gpu,
             invalidate_devices,
             draw_coordinator,
         } = creation_info;
@@ -562,8 +582,7 @@ impl WindowsWindow {
             platform_window_handle,
             appearance,
             disable_direct_composition,
-            directx_devices,
-            pipelines,
+            gpu,
             invalidate_devices,
             draw_coordinator,
             parent_hwnd,
@@ -1064,7 +1083,11 @@ impl PlatformWindow for WindowsWindow {
             .borrow_mut()
             .draw(scene, self.state.background_appearance.get())
             .log_err();
-        self.state.has_drawn.set(true);
+        if !self.state.has_drawn.replace(true)
+            && let Some(gpu) = self.state.gpu.borrow().as_ref()
+        {
+            gpu.frame_shown.store(true, Ordering::Release);
+        }
         if self.state.cloaked_for_first_frame.replace(false) {
             // Wait for DWM to latch the first presented swapchain frame before
             // uncloaking so the window appears already painted with no blank

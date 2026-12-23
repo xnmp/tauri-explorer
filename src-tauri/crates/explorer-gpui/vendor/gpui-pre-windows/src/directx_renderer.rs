@@ -16,8 +16,9 @@ use windows::{
             DirectWrite::*,
             Dxgi::{Common::*, *},
         },
+        System::Threading::{CreateEventW, WaitForSingleObject},
     },
-    core::{HSTRING, Interface},
+    core::{HSTRING, Interface, Owned},
 };
 
 use crate::backdrop_blur::BackdropBlurPass;
@@ -54,6 +55,8 @@ pub(crate) struct DirectXRenderer {
     /// In that case we want to discard the first frame that we draw as we got reset in the middle of a frame
     /// meaning we lost all the allocated gpu textures and scene resources.
     skip_draws: bool,
+    /// The window still shows its previous devices' last frame: the next one presented replaces it.
+    unshown_swap_chain: bool,
 }
 
 /// Direct3D objects
@@ -200,6 +203,7 @@ impl DirectXRenderer {
             width: 1,
             height: 1,
             skip_draws: false,
+            unshown_swap_chain: false,
         })
     }
 
@@ -275,7 +279,36 @@ impl DirectXRenderer {
                 .swap_chain
                 .Present(0, DXGI_PRESENT(0))
         };
-        result.ok().context("Presenting swap chain failed")
+        result.ok().context("Presenting swap chain failed")?;
+        if self.unshown_swap_chain {
+            self.show_swap_chain().context("Showing new swap chain")?;
+            self.unshown_swap_chain = false;
+        }
+        Ok(())
+    }
+
+    /// Replaces the swap chain on screen, once the GPU has finished the frame presented to the new
+    /// one: it could show black for a moment otherwise.
+    fn show_swap_chain(&self) -> Result<()> {
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let resources = self.resources.as_ref().context("resources missing")?;
+        let composition = self
+            .direct_composition
+            .as_ref()
+            .context("composition missing")?;
+        unsafe {
+            let drawn = Owned::new(CreateEventW(None, true, false, None)?);
+            devices
+                .device
+                .cast::<IDXGIDevice2>()?
+                .EnqueueSetEvent(*drawn)?;
+            // A GPU this late is hung, which the vsync thread finds out.
+            WaitForSingleObject(*drawn, 1000);
+        }
+        composition.set_swap_chain(&resources.swap_chain)?;
+        // The app's target: its log keeps only warnings from other crates.
+        log::info!(target: "explorer_gpui::gpu", "The window moved to new graphics devices");
+        Ok(())
     }
 
     pub(crate) fn handle_device_lost(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
@@ -350,6 +383,43 @@ impl DirectXRenderer {
         self.pipelines = pipelines;
         self.direct_composition = direct_composition;
         self.skip_draws = true;
+        self.unshown_swap_chain = false;
+        Ok(())
+    }
+
+    /// Whether the window draws with other devices, and shows its frames through
+    /// DirectComposition, which can change from one swap chain to another in one step.
+    pub(crate) fn can_move_to(&self, directx_devices: &DirectXDevices) -> bool {
+        self.direct_composition.is_some()
+            && self
+                .devices
+                .as_ref()
+                .is_some_and(|devices| devices.device != directx_devices.device)
+    }
+
+    /// Draws with `directx_devices` from the next frame on, which must be drawn anew. The window
+    /// shows its last frame until then ([`Self::present`]). An error leaves it as it was.
+    pub(crate) fn move_to(
+        &mut self,
+        directx_devices: &DirectXDevices,
+        pipelines: Option<DirectXRenderPipelines>,
+    ) -> Result<()> {
+        let devices = DirectXRendererDevices::new(directx_devices, false)?;
+        let resources =
+            DirectXResources::new(&devices, self.width, self.height, self.hwnd, false)?;
+        let globals = DirectXGlobalElements::new(&devices.device)?;
+        let pipelines = match pipelines {
+            Some(pipelines) => pipelines,
+            None => DirectXRenderPipelines::new(&devices.device)?,
+        };
+        self.atlas
+            .handle_device_lost(&devices.device, &devices.device_context);
+        self.devices = Some(devices);
+        self.resources = Some(resources);
+        self.globals = globals;
+        self.pipelines = pipelines;
+        self.skip_draws = true;
+        self.unshown_swap_chain = true;
         Ok(())
     }
 

@@ -14,7 +14,7 @@ on:
         required: true
       after:
         required: true
-  # Development only: the branch that added it.
+  # Development only: the branch that added it, whose "before" is built already.
   push:
     branches: [fix/native-startup-gpu]
 
@@ -37,20 +37,21 @@ jobs:
       run:
         shell: bash
     env:
-      BEFORE: ${{ inputs.before || '7c825ca49a848de698ce7199b6e6b16d0866cd6f' }}
+      BEFORE: ${{ inputs.before }}
       AFTER: ${{ inputs.after || github.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: ./.github/actions/gpui-setup
-      - name: Build both
+      - name: Build
         run: |
           mkdir -p "$RUNNER_TEMP/builds"
           cp scripts/startup-timing.py "$RUNNER_TEMP/"
           suffix=; [[ $RUNNER_OS == Windows ]] && suffix=.exe
           for name in before after; do
             [[ $name == before ]] && ref=$BEFORE || ref=$AFTER
+            [[ -n $ref ]] || continue
             git checkout -q "$ref"
             (cd src-tauri/crates/explorer-gpui && cargo build --release --locked --bin explorer-gpui)
             cp "src-tauri/crates/explorer-gpui/target/release/explorer-gpui$suffix" "$RUNNER_TEMP/builds/$name$suffix"
@@ -67,5 +68,9 @@ jobs:
         run: |
           suffix=; python=python3
           if [[ $RUNNER_OS == Windows ]]; then suffix=.exe; python=python; fi
-          "$python" "$RUNNER_TEMP/startup-timing.py" --runs 25 \
-            "before=$RUNNER_TEMP/builds/before$suffix" "after=$RUNNER_TEMP/builds/after$suffix" | tee -a "$GITHUB_STEP_SUMMARY"
+          builds=()
+          for name in before after; do
+            binary="$RUNNER_TEMP/builds/$name$suffix"
+            [[ -e $binary ]] && builds+=("$name=$binary")
+          done
+          "$python" "$RUNNER_TEMP/startup-timing.py" --runs 25 "${builds[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

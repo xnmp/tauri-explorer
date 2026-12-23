@@ -31,7 +31,7 @@ def profile_env(home):
 
 
 def launch(binary, home, folder):
-    """One launch's (ready, window, first-frame), in ms."""
+    """One launch's (ready, window, first-frame), in ms; `None` if it logged none."""
     out = Path(home, "out.log")
     with open(out, "wb") as sink:
         app = subprocess.Popen([binary, folder], stdin=subprocess.DEVNULL, stdout=sink,
@@ -45,7 +45,8 @@ def launch(binary, home, folder):
             if app.poll() is not None:
                 break
             time.sleep(0.05)
-        raise SystemExit(f"{binary} logged no launch time:\n{out.read_text(errors='replace')[-3000:]}")
+        print(f"{binary} logged no launch time:\n{out.read_text(errors='replace')[-3000:]}", file=sys.stderr)
+        return None
     finally:
         app.kill()
         app.wait()
@@ -71,10 +72,15 @@ def main(args):
                 home.mkdir(exist_ok=True)
                 times[name].append(launch(str(Path(binary).resolve()), str(home), str(folder)))
     print(f"{'build':<12}{'cold frame':>12}{'ready':>10}{'window':>10}{'frame':>10}{'min':>10}{'max':>10}")
-    for name, (cold, *warm) in times.items():
+    for name, (cold, *launches) in times.items():
+        warm = [launch for launch in launches if launch]
+        if not cold or not warm:
+            print(f"{name:<12}  first launch or every later one failed")
+            continue
         ready, window, frame = (sorted(column) for column in zip(*warm))
         print(f"{name:<12}{cold[2]:>12.1f}" + "".join(
-            f"{ms:>10.1f}" for ms in (*map(statistics.median, (ready, window, frame)), frame[0], frame[-1])))
+            f"{ms:>10.1f}" for ms in (*map(statistics.median, (ready, window, frame)), frame[0], frame[-1]))
+            + (f"  ({len(launches) - len(warm)} failed)" if len(warm) < len(launches) else ""))
 
 
 if __name__ == "__main__":

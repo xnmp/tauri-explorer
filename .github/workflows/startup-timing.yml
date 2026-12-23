@@ -17,7 +17,10 @@ on:
   # Development only: the branch that added it.
   push:
     branches: [fix/native-startup-gpu]
-    paths: [.github/workflows/startup-timing.yml]
+
+concurrency:
+  group: startup-timing-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

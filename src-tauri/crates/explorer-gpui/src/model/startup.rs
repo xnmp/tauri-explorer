@@ -16,8 +16,8 @@ pub fn elapsed() -> Option<Duration> {
     STARTED.get().map(Instant::elapsed)
 }
 
-/// `ready`: the platform runs the app; `window`: the first window exists;
-/// `frame`: it has shown a frame.
+/// `ready`: the platform runs the app; `window`: the launch's windows exist;
+/// `frame`: the first of them has shown a frame.
 pub fn report(ready: Duration, window: Duration, frame: Duration) -> String {
     let ms = |time: Duration| time.as_secs_f64() * 1000.;
     format!(

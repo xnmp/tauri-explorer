@@ -1550,15 +1550,6 @@ pub const ROWS: &[SettingRow] = &[
         TOGGLE
     ),
     row!(
-        OpenDialog,
-        Behavior,
-        Some("Application"),
-        "Use as the Open Dialog",
-        "Other apps open files with Tauri Explorer. Dialogs it cannot show stay Windows' own. Experimental",
-        ["file picker chooser select default"],
-        TOGGLE
-    ),
-    row!(
         TerminalApp,
         Behavior,
         Some("Application"),
@@ -1629,6 +1620,15 @@ pub const ROWS: &[SettingRow] = &[
         search: "Feature flag: the git graph tab and its palette command",
         shortcut: GitShowGraph,
         ["experimental", "feature flag", "git graph"],
+        TOGGLE
+    ),
+    row!(
+        OpenDialog,
+        Experimental,
+        None,
+        "Use as the Open Dialog",
+        "Other apps open files with Tauri Explorer. Dialogs it cannot show stay Windows' own",
+        ["file picker chooser select default"],
         TOGGLE
     ),
     // ── Issue Reports ────────────────────────────────────────────────────
@@ -2246,7 +2246,10 @@ mod tests {
             };
             visible_sections_for("open dialog", ctx)
                 .iter()
-                .any(|(_, rows)| rows.iter().any(|r| r.key == SettingKey::OpenDialog))
+                .any(|(section, rows)| {
+                    *section == Section::Experimental
+                        && rows.iter().any(|r| r.key == SettingKey::OpenDialog)
+                })
         };
         assert!(offered(true));
         assert!(!offered(false));

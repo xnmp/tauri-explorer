@@ -884,8 +884,8 @@ pub enum Section {
     Experimental,
     /// Optional GitHub personal access token for Report Issue (`ST-R1`, #1455).
     IssueReports,
-    /// The Plugins link: its own section, shown for its own terms and the
-    /// plugins' names, descriptions and settings rows (`SettingsDialog.svelte`).
+    /// The plugins, shown for their own terms and the plugins' names,
+    /// descriptions and settings rows.
     Plugins,
     Shortcuts,
 }
@@ -901,17 +901,6 @@ impl Section {
         Section::IssueReports,
         Section::Plugins,
         Section::Shortcuts,
-    ];
-
-    /// Sections shown in the dialog's own sidebar and main pane (`SETTINGS_SECTIONS`, #2271).
-    pub const SIDEBAR: [Section; 7] = [
-        Section::Ai,
-        Section::Appearance,
-        Section::NavBar,
-        Section::Behavior,
-        Section::Terminal,
-        Section::Experimental,
-        Section::IssueReports,
     ];
 
     pub fn label(self) -> &'static str {
@@ -940,6 +929,11 @@ impl Section {
             Section::Plugins => "plugins",
             Section::Shortcuts => "shortcuts",
         }
+    }
+
+    /// Whether its content fills the dialog's height and scrolls itself.
+    pub fn fills(self) -> bool {
+        matches!(self, Section::Ai | Section::Shortcuts)
     }
 }
 

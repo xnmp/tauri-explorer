@@ -109,6 +109,25 @@ impl PluginKeysView {
         }
     }
 
+    /// Whether the search finds a row of a plugin that is on.
+    pub fn has_results(&self, cx: &App) -> bool {
+        self.rows.iter().any(|r| {
+            let rename = [RENAME_COUNT, RENAME_INLINE];
+            let extra = rename.iter().filter(|_| r.kind == KeyedPlugin::AiRename);
+            is_on(r.kind, cx)
+                && std::iter::once(&(r.label, r.description))
+                    .chain(extra)
+                    .any(|(label, help)| self.finds(r.title, label, help))
+        })
+    }
+
+    /// `PluginSettings.svelte:32-35`: a row shows when the query matches its
+    /// section's title, its label and help; the section when any row does
+    /// (the title is in every row's terms).
+    fn finds(&self, title: &str, label: &str, help: &str) -> bool {
+        crate::domain::settings::matches_query(&self.query, &[title, label, help])
+    }
+
     pub fn set_only(&mut self, plugin: Option<String>, cx: &mut Context<Self>) {
         if self.only != plugin {
             self.only = plugin;
@@ -263,10 +282,16 @@ fn rename_rows(
     out
 }
 
+fn is_on(kind: KeyedPlugin, cx: &App) -> bool {
+    crate::ui::plugins::built_ins()
+        .iter()
+        .find(|p| p.id == kind.id())
+        .is_some_and(|p| crate::ui::plugins::is_enabled(p, cx))
+}
+
 impl Render for PluginKeysView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
-        let query = self.query.clone();
         let mut sections: Vec<Stateful<Div>> = Vec::new();
         for r in &self.rows {
             let id = r.kind.id();
@@ -277,20 +302,11 @@ impl Render for PluginKeysView {
             // A plugin's section is its contribution, registered when it
             // activates and disposed when it deactivates
             // (`plugins/api.ts:9-11`, `:542-545`): off, it has none.
-            let on = crate::ui::plugins::built_ins()
-                .iter()
-                .find(|p| p.id == id)
-                .is_some_and(|p| crate::ui::plugins::is_enabled(p, cx));
-            if !on {
+            if !is_on(kind, cx) {
                 continue;
             }
-            // `PluginSettings.svelte:32-35`: a row shows when the query
-            // matches its section's title, its label and help; the section
-            // when any row does (the title is in every row's terms).
             let title = r.title;
-            let shows = |label: &str, help: &str| {
-                crate::domain::settings::matches_query(&query, &[title, label, help])
-            };
+            let shows = |label: &str, help: &str| self.finds(title, label, help);
             let state = match r.stored {
                 Some(true) => "Stored",
                 Some(false) => "Not set",

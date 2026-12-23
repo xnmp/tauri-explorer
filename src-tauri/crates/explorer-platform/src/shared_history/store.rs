@@ -92,7 +92,9 @@ fn transact<D: Serialize + DeserializeOwned, T>(
 ) -> Result<T, String> {
     let mut connection = Connection::open(path).map_err(|error| error.to_string())?;
     connection
-        .busy_timeout(Duration::from_secs(2))
+        // SQLite's waiters are not queued: on a slow disk a process writing
+        // in a row can keep another out for seconds (#2329).
+        .busy_timeout(Duration::from_secs(5))
         .map_err(|error| error.to_string())?;
     connection
         .execute_batch(&format!(

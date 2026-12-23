@@ -15,10 +15,11 @@ export const isMac: boolean = typeof navigator !== "undefined" && isMacPlatform(
 /**
  * Whether the current platform is Windows. Never in the marketing site's demo
  * build: its files are a POSIX fixture whatever the visitor runs, so Windows
- * path rules would make every folder "not found" (#2344).
+ * path rules would make every folder "not found" (#2344). `?.`: the native E2E
+ * specs load this module in plain Node, which has no `import.meta.env`.
  */
 export const isWindows: boolean =
-  import.meta.env.VITE_SITE_DEMO !== "1" && typeof navigator !== "undefined" && navigator.platform.startsWith("Win");
+  import.meta.env?.VITE_SITE_DEMO !== "1" && typeof navigator !== "undefined" && navigator.platform.startsWith("Win");
 
 /**
  * In-app drag-and-drop strategy, keyed by webview engine:

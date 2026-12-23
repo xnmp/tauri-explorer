@@ -45,13 +45,13 @@ The fix is to use the platform, not to port the fixes:
 
 - Platform work completes on Tokio threads, off GPUI's deterministic
   scheduler. Tests that drive it call `cx.executor().allow_parking()` and
-  wait with a bounded real-time poll (`wait_for` in `tests/ui_trash.rs`).
+  wait with a bounded real-time poll (`wait_for` in `tests/ui/trash.rs`).
   `run_until_parked` alone returns before the work lands.
 - Tests that only need blocking work to run set `AppState::blocking =
   BlockingPool::Executor`. That keeps listings on the test scheduler, so
   fake-time tests stay deterministic.
 - The platform reads the trash location from `XDG_DATA_HOME` on each call.
-  `tests/ui_trash.rs` sets a private one once, before any test touches the
+  `tests/ui/trash.rs` sets a private one once, before any test touches the
   platform, and keeps its fixtures on the same filesystem so that their
   trash is the home trash. Never let a shell test reach the user's trash.
 
@@ -70,7 +70,7 @@ The fix is to use the platform, not to port the fixes:
   run happened to miss the overlap.
 - **Rows in a `uniform_list` size to their content** unless a wrapper
   spans the list. The bin's cells did not sit under their headers, as
-  Details rows once did not. `tests/ui_trash.rs` now checks the bounds.
+  Details rows once did not. `tests/ui/trash.rs` now checks the bounds.
 - **gpui-component closes a confirmed dialog with an exit animation** and
   gives focus back when it ends. Under fake time, advance the clock after
   pressing Enter, or no later key or action reaches the workspace.

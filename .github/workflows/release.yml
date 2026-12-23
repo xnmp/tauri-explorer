@@ -102,20 +102,9 @@ jobs:
         with:
           targets: ${{ matrix.rust-target }}
 
-      - name: Cache cargo registry and tauri-cli
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.cargo/bin/cargo-tauri
-            ~/.cargo/bin/cargo-tauri.exe
-          key: ${{ runner.os }}-cargo-tauri-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-tauri-
-
       - name: Install tauri-cli
         shell: bash
-        run: cargo install tauri-cli --locked || true
+        run: scripts/install-tauri-cli.sh
 
       # Bounded and cached (#1371): a stalled mirror fails here, in setup.
       - name: Install Linux dependencies

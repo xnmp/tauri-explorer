@@ -20,7 +20,7 @@ The WebView shell below is no longer released. It stays as the browser demo and 
 
 | Task | Command |
 | --- | --- |
-| **App: run / test / lint** | in `src-tauri/crates/explorer-gpui`: `cargo run -- [FOLDER]` / `cargo test --test <suite>` / `cargo clippy --all-targets -- -D warnings` |
+| **App: run / test / lint** | in `src-tauri/crates/explorer-gpui`: `cargo run -- [FOLDER]` / `cargo nextest run [--test ui <suite>::]` (one process per test, which the UI suites need) / `cargo clippy --all-targets -- -D warnings` |
 | **App: release build / Linux packages** | `scripts/build-app.sh` / `scripts/linux-packages.sh` |
 | WebView dev (frontend / full) | `bun run dev` / `bun run start` |
 | Type check / unit tests | `bun run check` / `bun run test` (one file: `bunx vitest run <file>`) |

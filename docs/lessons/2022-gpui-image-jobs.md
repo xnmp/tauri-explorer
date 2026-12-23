@@ -16,7 +16,7 @@ its channel, and no store has to match outcomes to ids, buffer unknown ones or
 remember settled ones (the WebView's `state/plugin-jobs.ts` must, because its
 events share one bus). Retry registers the replacement only after `end_retry`
 removed the failed entry, so the two never show together.
-`tests/ui_image_jobs.rs::an_outcome_that_arrives_before_the_start_reply_still_lands`
+`tests/ui/image_jobs.rs::an_outcome_that_arrives_before_the_start_reply_still_lands`
 and `an_outcome_settles_only_the_job_it_belongs_to`.
 
 **Ownership.** `model::jobs::Jobs` holds every job; an image job names its

@@ -28,7 +28,7 @@ The rules:
   measurement paints one stale frame, and here it stayed.
 - To test what the user sees after a toggle, read bounds from the frame
   the input drew, inside the same `update_window` as the click
-  (`tests/ui_preview.rs` `click_then_bounds`), not after `settle`.
+  (`tests/ui/preview.rs` `click_then_bounds`), not after `settle`.
 - Keep the measurement a rendition is sized for (the docked area) apart
   from fullscreen's, so leaving fullscreen can fetch the dock's rendition
   at once.

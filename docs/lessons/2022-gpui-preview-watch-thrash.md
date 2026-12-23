@@ -25,7 +25,7 @@ Two rules came out of it:
   listed, and its preview images). An unchanged folder costs no repaint, so
   a landing can never feed a redraw loop.
 
-Tests: `tests/ui_thumbnail_size.rs`
+Tests: `tests/ui/thumbnail_size.rs`
 `many_folder_previews_on_screen_settle_without_registering_again` (fails
 with the per-draw LRU; a watchdog ends the binary if the repaint loop never
 returns to the test), `a_preview_watch_landing_on_an_unchanged_folder_starts_no_new_epoch`

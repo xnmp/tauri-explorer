@@ -2,7 +2,7 @@
 
 The user's Recycle Bin listed 144 `<tempdir>/beta/zeta.md` files from the
 GPUI shell's headless tests, one for each run of
-`tests/ui_windows.rs::an_os_drop_of_our_own_drag_is_shared_with_its_window`.
+`tests/ui/windows.rs::an_os_drop_of_our_own_drag_is_shared_with_its_window`.
 Undoing a copy trashes the copy (WebView parity), and that test copies
 `zeta.md` into `beta/` and undoes it.
 
@@ -15,7 +15,7 @@ devices). On that machine `/tmp` is its own filesystem, so the copies went
 to `/tmp/.Trash-1000`, which the Recycle Bin lists. On a machine where
 `/tmp` shares the home filesystem they would have gone to
 `~/.local/share/Trash` instead. A private `XDG_DATA_HOME` alone is not
-enough either: `tests/ui_trash.rs` had one, but a fixture on another
+enough either: `tests/ui/trash.rs` had one, but a fixture on another
 filesystem than that private home still goes to the mount's topdir trash.
 (The 9 `scratch.txt` entries in the same bin come from
 `explorer-platform`'s `git_trash_untracked` tests, which this sandbox does

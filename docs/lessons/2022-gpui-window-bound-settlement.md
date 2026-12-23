@@ -20,7 +20,7 @@ window or entity. Likewise, a toast for a window goes to its workspace
 entity (`ui::mutations::toast`), not through `window.dispatch_action`, which
 a focused modal (the conflict prompt) swallows.
 
-Tests: `tests/ui_history.rs`
+Tests: `tests/ui/history.rs`
 `closing_the_window_mid_transfer_still_refreshes_and_ends_the_job`,
 `closing_the_window_right_after_a_delete_still_refreshes`,
 `a_refused_undo_reports_even_while_a_prompt_has_focus`.

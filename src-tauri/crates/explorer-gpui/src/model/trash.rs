@@ -49,6 +49,9 @@ pub async fn list() -> Result<TrashListing, String> {
 pub struct Report {
     /// Shown as a success toast, when something was done and nothing failed.
     pub success: Option<String>,
+    /// Shown as an info toast instead of `success`: everything was done, with
+    /// something to know about it (no Undo for a network share, say).
+    pub notice: Option<String>,
     /// Shown as an error toast.
     pub error: Option<String>,
     /// Trash refused these (wire paths); offer a confirmed permanent delete.
@@ -58,8 +61,15 @@ pub struct Report {
 /// A delete from the file list: `label` names the selection ("notes.txt" or
 /// "3 items").
 pub fn delete_report(outcome: &FileBatchOutcome, permanent: bool, label: &str) -> Report {
-    let error = outcome.error().map(|e| format!("Delete failed: {e}"));
-    let success = (error.is_none() && !outcome.succeeded.is_empty()).then(|| {
+    let notice = warning_notice(outcome);
+    // One toast shows at a time, so a failure carries the notice with it.
+    let error = outcome.failure_message().map(|e| match &notice {
+        Some(notice) => format!("Delete failed: {e}; {notice}"),
+        None => format!("Delete failed: {e}"),
+    });
+    let notice = notice.filter(|_| error.is_none());
+    let done = error.is_none() && notice.is_none() && !outcome.succeeded.is_empty();
+    let success = done.then(|| {
         let verb = if permanent {
             "Deleted".to_string()
         } else {
@@ -70,9 +80,19 @@ pub fn delete_report(outcome: &FileBatchOutcome, permanent: bool, label: &str) -
     });
     Report {
         success,
+        notice,
         error,
         trash_unavailable: outcome.trash_unavailable.clone(),
     }
+}
+
+/// The items deleted with a warning, and each distinct warning once.
+fn warning_notice(outcome: &FileBatchOutcome) -> Option<String> {
+    let paths: Vec<String> = outcome.warnings.iter().map(|w| w.path.clone()).collect();
+    let mut messages: Vec<&str> = outcome.warnings.iter().map(|w| w.error.as_str()).collect();
+    messages.sort_unstable();
+    messages.dedup();
+    (!paths.is_empty()).then(|| format!("{}: {}", selection_label(&paths), messages.join("; ")))
 }
 
 /// A restore from the Recycle Bin (`restoreSummary`, `domain/trash.ts`).
@@ -143,6 +163,7 @@ fn restore_summary(outcome: &FileBatchOutcome, label: impl Fn(&str) -> String) -
     if problems.is_empty() {
         return Report {
             success: (!done.is_empty()).then_some(done),
+            notice: None,
             error: None,
             trash_unavailable: Vec::new(),
         };
@@ -155,6 +176,7 @@ fn restore_summary(outcome: &FileBatchOutcome, label: impl Fn(&str) -> String) -
     let noun = if problems.len() == 1 { "item" } else { "items" };
     Report {
         success: None,
+        notice: None,
         error: Some(format!(
             "{prefix}Could not restore {} {noun}: {}",
             problems.len(),
@@ -378,6 +400,52 @@ mod tests {
         assert_eq!(report.trash_unavailable, ["/gvfs/b"]);
         assert!(report.success.is_none());
         assert!(report.error.unwrap().contains("/gvfs/b: no usable trash"));
+    }
+
+    /// Deleting from `\\wsl.localhost` said "Delete failed" for a file that
+    /// was gone: a network share has no Recycle Bin, which is a warning.
+    #[test]
+    fn a_delete_that_completed_with_a_warning_is_a_notice_not_a_failure() {
+        let warned = |path: &str| FileFailure {
+            path: path.into(),
+            error: "Permanently deleted from a network share".into(),
+        };
+        let one = FileBatchOutcome {
+            succeeded: vec!["/share/a.png".into()],
+            warnings: vec![warned("/share/a.png")],
+            ..Default::default()
+        };
+        let report = delete_report(&one, false, "a.png");
+        assert_eq!(report.error, None);
+        assert_eq!(report.success, None, "it did not go to the trash");
+        assert_eq!(
+            report.notice.as_deref(),
+            Some("a.png: Permanently deleted from a network share")
+        );
+
+        let two = FileBatchOutcome {
+            succeeded: vec!["/share/a.png".into(), "/share/b.png".into()],
+            warnings: vec![warned("/share/a.png"), warned("/share/b.png")],
+            ..Default::default()
+        };
+        assert_eq!(
+            delete_report(&two, false, "2 items").notice.as_deref(),
+            Some("2 items: Permanently deleted from a network share")
+        );
+
+        let partial = FileBatchOutcome {
+            failed: vec![FileFailure {
+                path: "/share/c.png".into(),
+                error: "in use".into(),
+            }],
+            ..one
+        };
+        let report = delete_report(&partial, false, "2 items");
+        assert_eq!(report.notice, None);
+        assert_eq!(
+            report.error.as_deref(),
+            Some("Delete failed: /share/c.png: in use; a.png: Permanently deleted from a network share")
+        );
     }
 
     #[test]

@@ -264,7 +264,7 @@ fn deleted_item_without_an_exact_receipt_is_not_retryable_or_undoable() {
     assert_eq!(outcome.succeeded, [path]);
     assert!(outcome.failed.is_empty());
     if !cfg!(target_os = "macos") {
-        assert!(outcome.error().unwrap().contains("Undo is unavailable"));
+        assert!(outcome.warnings[0].error.contains("Undo is unavailable"));
     }
 }
 
@@ -291,7 +291,8 @@ fn committed_delete_warning_reaches_the_caller_without_becoming_retryable() {
     assert!(outcome.uncertain.is_empty());
     assert!(outcome.unstarted.is_empty());
     assert_eq!(outcome.warnings.len(), 1);
-    assert!(outcome.error().unwrap().contains(warning));
+    assert_eq!(outcome.warnings[0].error, warning);
+    assert_eq!(outcome.failure_message(), None);
 }
 
 #[test]
@@ -318,7 +319,7 @@ fn failed_items_followed_by_cleanup_panic_invalidate_redo_and_refresh_their_pare
     ));
     assert!(batch.succeeded.is_empty());
     assert_eq!(batch.failed[0].path, native(&file));
-    assert!(batch.error().unwrap().contains("cleanup failed"));
+    assert!(batch.failure_message().unwrap().contains("cleanup failed"));
     let result = delete_outcome(batch, false);
     assert!(matches!(result.effect, ForwardEffect::Changed(None)));
     assert_eq!(result.affected, [native(root.path())]);

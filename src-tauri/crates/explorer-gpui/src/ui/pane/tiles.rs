@@ -12,6 +12,7 @@ use gpui_kit::*;
 use super::peek::scroll_fades;
 use super::spring::Zone;
 use super::{entry_icon, git_chip, link_badge, name_color, InlineEdit, PaneView, RowTexts};
+use crate::domain::entry_lineage::row_shows_peek_toggle;
 use crate::domain::folder_peek::{self, PeekRow};
 use crate::domain::list_flow;
 use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
@@ -464,6 +465,8 @@ impl PaneView {
         });
         let row_radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
         let tile_radius = if row_radius == 8.0 { 12.0 } else { row_radius };
+        let caret = self.tile_caret(pos, &texts.path, texts.is_dir, tk, cx);
+        let has_caret = caret.is_some();
         Some(
             // `.tile-item` (#2261): uniform 1px border, soft fill when
             // selected; an open folder's tab is square on its panel's side.
@@ -503,18 +506,23 @@ impl PaneView {
                             },
                         )
                         // `.video-thumbnail-marker`: the video badge 2px
-                        // inside the icon square's bottom right, over the
-                        // frame or the icon (never on audio's cover art).
+                        // inside the icon square's bottom right (left, clear
+                        // of a caret), over the frame or the icon (never on
+                        // audio's cover art).
                         .when(!texts.is_dir && thumbnails::is_video(&texts.name), |d| {
-                            d.child(div().absolute().bottom(tk.px(2.)).right(tk.px(2.)).child(
-                                crate::ui::preview::video::indicator(
-                                    SharedString::from(format!(
-                                        "video-thumbnail-marker-{}",
-                                        texts.path
-                                    )),
-                                    tk.scale,
-                                ),
-                            ))
+                            let at = div().absolute().bottom(tk.px(2.));
+                            let at = if has_caret {
+                                at.left(tk.px(2.))
+                            } else {
+                                at.right(tk.px(2.))
+                            };
+                            d.child(at.child(crate::ui::preview::video::indicator(
+                                SharedString::from(format!(
+                                    "video-thumbnail-marker-{}",
+                                    texts.path
+                                )),
+                                tk.scale,
+                            )))
                         }),
                 )
                 .children(label)
@@ -539,7 +547,7 @@ impl PaneView {
                             .child(link_badge(&texts, tk)),
                     )
                 })
-                .children(self.tile_caret(pos, &texts.path, texts.is_dir, tk, cx))
+                .children(caret)
                 .into_any_element(),
         )
     }
@@ -566,8 +574,10 @@ impl PaneView {
         )
     }
 
-    /// `.tile-caret`: a round badge on a top-level folder's icon that opens
-    /// or closes its panel (carets shown only). It never takes the row press.
+    /// `.tile-caret`: a round badge on the icon of a top-level folder, or of a
+    /// file with edits grouped under it, that opens or closes its panel. With
+    /// carets off only such files keep it ([`row_shows_peek_toggle`]). It
+    /// never takes the row press.
     fn tile_caret(
         &self,
         pos: usize,
@@ -577,8 +587,12 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let capability = self.state.capability();
-        let depth = self.state.place(pos).map_or(0, |p| p.depth);
-        if !is_dir || !self.carets_shown(cx) || !folder_peek::can_peek_at(capability, depth) {
+        let can_peek = match self.state.tree().and_then(|t| t.entry_row(pos)) {
+            Some(PeekRow::Entry { can_peek, .. }) => *can_peek,
+            _ => is_dir && folder_peek::can_peek_at(capability, 0),
+        };
+        let carets = self.carets_shown(cx);
+        if !(carets && can_peek || row_shows_peek_toggle(carets, is_dir, can_peek)) {
             return None;
         }
         let open = self.state.is_open(path);

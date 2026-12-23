@@ -2192,22 +2192,14 @@ impl PaneView {
                 }
                 let report = match &result {
                     Ok(outcome) => trash::delete_report(outcome, permanent, &label),
-                    Err(e) => trash::Report {
-                        success: None,
-                        error: Some(format!("Delete failed: {e}")),
-                        trash_unavailable: Vec::new(),
-                    },
+                    Err(e) => bin::failed(format!("Delete failed: {e}")),
                 };
-                if let Some(message) = report.success {
-                    cx.emit(PaneEvent::Toast(ToastKind::Success, message));
-                }
-                if let Some(message) = report.error {
-                    cx.emit(PaneEvent::Toast(ToastKind::Error, message));
-                }
+                let trash_unavailable = report.trash_unavailable.clone();
+                bin::emit_report(report, cx);
                 this.refresh(cx);
                 let refused: Vec<(String, bool)> = entries
                     .into_iter()
-                    .filter(|(p, _)| report.trash_unavailable.contains(p))
+                    .filter(|(p, _)| trash_unavailable.contains(p))
                     .collect();
                 if !refused.is_empty() {
                     crate::ui::dialogs::confirm_delete(

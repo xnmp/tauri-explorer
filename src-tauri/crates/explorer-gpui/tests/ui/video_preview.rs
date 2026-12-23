@@ -890,14 +890,15 @@ fn leaving_a_video_stops_its_probe(cx: &mut TestAppContext) {
         1,
         "the folder's watch hears it"
     );
-    // Its refresh runs on the platform's blocking threads too: typing
-    // before it lists the file would select another.
+    // Its refresh waits out a debounce on the test clock and then runs on the
+    // platform's blocking threads: typing before it lists the file would
+    // select another.
     let row = format!(
         "entry-{}",
         explorer_gpui::domain::wire::to_wire(&fx.root.join("slow.webm"))
     );
     for _ in 0..500 {
-        settle(cx, &fx);
+        lapse(cx, &fx);
         if exists(cx, &fx, row.clone()) {
             break;
         }

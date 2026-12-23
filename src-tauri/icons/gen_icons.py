@@ -4,7 +4,7 @@
 # ///
 """Regenerate every platform icon and favicon from the artwork (#2316).
 
-The app has two icons: Glint (icon.svg, the packaged default) and Classic
+The app has two icons: Sunset (icon.svg, the packaged default) and Classic
 (classic/icon.png, the jade folder), which Settings offers. Everything here
 but the SVGs and classic/'s sources is generated. macOS gets opaque squircle
 tiles instead of the standalone shapes (#1732): since macOS 26 the Dock puts
@@ -28,13 +28,13 @@ repo_dir = icons_dir.parent.parent
 
 classic_dir = icons_dir / "classic"
 
-# At and below this size Glint is drawn from icon-small.svg: the master's
+# At and below this size Sunset is drawn from icon-small.svg: the master's
 # three lines blur into one another there.
 SMALL_ART_MAX = 24
 # CLASSIC_ICO_SCALE zooms the folder for its .ico only (centered crop of a
 # scaled copy). The art spans ~86% of its canvas. 1.11 (~96%) read oversized
 # (#1553) and 1.0 undersized: 28 px on the taskbar beside 30-32 px neighbours
-# (#2316). 1.08 spans ~93%, as wide as those neighbours; Glint's circle spans
+# (#2316). 1.08 spans ~93%, as wide as those neighbours; Sunset's circle spans
 # 95% as drawn. tests/app-icon.test.ts bounds both generated files.
 CLASSIC_ICO_SCALE = 1.08
 # 20, 24 and 40 are the taskbar's and title bar's sizes at common display
@@ -125,7 +125,7 @@ def write_favicons(art: Image.Image) -> None:
     print("Generated application and website favicons")
 
 
-def glint_frame(size: int) -> Image.Image:
+def sunset_frame(size: int) -> Image.Image:
     name = "icon-small.svg" if size <= SMALL_ART_MAX else "icon.svg"
     # Supersampled: one reduction from a large render antialiases evenly.
     return render((icons_dir / name).read_text(), 1024).resize((size, size), Image.LANCZOS)
@@ -273,7 +273,7 @@ def squircle_tile(paint) -> Image.Image:
 
 
 def scene_on_tile(size: int, tile: int, _distance: np.ndarray) -> np.ndarray:
-    """Glint's scene filling the tile edge to edge, as float RGB."""
+    """Sunset's scene filling the tile edge to edge, as float RGB."""
     scene = render(full_bleed((icons_dir / "icon.svg").read_text()), tile)
     placed = Image.new("RGB", (size, size))
     placed.paste(scene.convert("RGB"), ((size - tile) // 2,) * 2)
@@ -288,12 +288,12 @@ def write_icns(squircle: Image.Image) -> None:
     print("Generated icon.icns + icns-preview.png")
 
 
-def write_glint() -> None:
+def write_sunset() -> None:
     art = render((icons_dir / "icon.svg").read_text(), 1024)
     art.save(icons_dir / "icon.png", optimize=True)
     regenerate_tauri_assets()
     write_favicons(art)
-    write_ico(icons_dir / "icon.ico", [glint_frame(size) for size in ICO_SIZES])
+    write_ico(icons_dir / "icon.ico", [sunset_frame(size) for size in ICO_SIZES])
     write_icns(squircle_tile(scene_on_tile))
 
 
@@ -307,7 +307,7 @@ def write_classic() -> None:
 
 
 def main() -> None:
-    write_glint()
+    write_sunset()
     write_classic()
 
 

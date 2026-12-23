@@ -1,4 +1,4 @@
-//! The Keyboard Shortcuts editor (`KeybindingsDialog.svelte` +
+//! Settings' Keyboard Shortcuts (`KeybindingsDialog.svelte` +
 //! `KeybindingsSettings.svelte`): every command with its effective chord,
 //! grouped by category and searchable. Clicking a chord records a new one
 //! (Chord records two steps); a conflict is reported and can be overridden;
@@ -24,9 +24,7 @@ use crate::ui::app_state::AppState;
 use crate::ui::button;
 use crate::ui::field::{Field, TextField, NORMAL_LINE};
 use crate::ui::frac_rows;
-use crate::ui::settings::{
-    backdrop, close_button, dialog_title, error_banner, DialogEvent, RADIUS_SM,
-};
+use crate::ui::settings::{error_banner, RADIUS_SM};
 use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
 
@@ -40,7 +38,6 @@ struct Pending {
 }
 
 pub struct KeybindingsView {
-    focus: FocusHandle,
     scroll: ScrollHandle,
     search: Entity<InputState>,
     query: String,
@@ -63,17 +60,9 @@ pub struct KeybindingsView {
     _subs: Vec<Subscription>,
 }
 
-impl EventEmitter<DialogEvent> for KeybindingsView {}
-
-impl Focusable for KeybindingsView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
 const CONTROLS_WIDTH: f32 = 280.;
-/// `.keybindings-list { max-height: 400px }`.
-const LIST_MAX: f32 = 400.;
+/// The list is never taller than the Settings card, in design px.
+const LIST_MAX: f32 = crate::ui::settings::HEIGHT;
 
 fn overrides(cx: &App) -> Overrides {
     AppState::get(cx).store.keybindings.clone()
@@ -87,7 +76,6 @@ impl KeybindingsView {
 
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search shortcuts..."));
-        search.update(cx, |st, cx| st.focus(window, cx));
         let subs = vec![
             cx.subscribe_in(&search, window, |this, input, ev: &InputEvent, _, cx| {
                 if let InputEvent::Change = ev {
@@ -104,7 +92,6 @@ impl KeybindingsView {
             }),
         ];
         Self {
-            focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             search,
             query: String::new(),
@@ -351,23 +338,22 @@ impl KeybindingsView {
         cx.notify();
     }
 
-    /// Escape clears the search, then closes; while recording, keys go to
-    /// the recorder instead (the interceptor sees them first).
-    fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// Whether a key pressed in Settings was for the editor: the recorder's
+    /// (the interceptor saw it first), or Escape clearing the search.
+    pub fn take_key(
+        &mut self,
+        e: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if std::mem::take(&mut self.consumed) {
-            // Already handled by the recorder: keep it out of the search.
-            cx.stop_propagation();
-            return;
+            return true;
         }
-        if e.keystroke.key != "escape" {
-            return;
-        }
-        cx.stop_propagation();
-        if self.query.is_empty() {
-            cx.emit(DialogEvent::Close);
-        } else {
+        let clears = e.keystroke.key == "escape" && !self.query.is_empty();
+        if clears {
             self.set_query("", window, cx);
         }
+        clears
     }
 
     /// Whether `id`'s row records a chord or shows its conflict (its
@@ -820,135 +806,91 @@ impl Render for KeybindingsView {
                         .child("No shortcuts found".test_text("No shortcuts found")),
                 )
             });
-        backdrop("keybindings-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
-            crate::ui::modal::inset_card("keybindings", 680., crate::ui::modal::Card::Panel, &tk, window)
-                .test_support()
-                .track_focus(&self.focus)
-                .capture_key_down(cx.listener(Self::key))
-                // `header`: title, hint and close
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_start()
-                        .justify_between()
-                        .gap(tk.px(12.))
-                        .p(tk.px(20.))
-                        .border_b_1()
-                        .border_color(tk.c(|t| t.divider.over(t.background)))
-                        .child(
-                            // Wraps in a narrow window, so the close button
-                            // stays inside the card.
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(tk.px(6.))
-                                .child(dialog_title("Keyboard Shortcuts", &tk))
-                                .child(
-                                    div()
-                                        .text_size(tk.text_px(12.))
-                                        .text_color(tk.c(|t| t.text_secondary))
-                                        .child("Choose a binding to change it. Press Escape to cancel recording."),
-                                ),
-                        )
-                        .child(close_button(
-                            "keybindings-close",
-                            &tk,
-                            cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close)),
-                        )
-            .test_support()),
-                )
-                // As Settings shows a settings.json it cannot save: the
-                // shortcuts stay as they are (the WebView toasts this).
-                .children(AppState::get(cx).keybindings_error.clone().map(|e| {
-                    let file = crate::model::keybindings_file::FILE_NAME;
-                    let text = format!("{file} could not be used, keeping the current shortcuts: {e}");
-                    error_banner("keybindings-error", text, &tk)
-                }))
-                // `.dialog-content` > `.keybindings-settings`
-                .child(
-                    div()
-                        .flex_initial()
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
-                        .gap(tk.px(12.))
-                        .p(tk.px(20.))
-                        // `.keybindings-header { flex-wrap: wrap }`
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .flex_none()
-                                .items_center()
-                                .gap(tk.px(8.))
-                                // `.search-input { flex: 1; min-width: 120px }`
-                                .child(
-                                    TextField::new("kb-search", Field::KeybindingsSearch, &self.search)
-                                        .flex_1()
-                                        .min_w(tk.px(120.)),
-                                )
-                                .child(
-                                    action_button("kb-export", "Export", &tk)
-                                        .gtk_tooltip("Export keybindings to file")
-                                        .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
-                                )
-                                .child(
-                                    action_button("kb-import", "Import", &tk)
-                                        .gtk_tooltip("Import keybindings from file").on_click(
-                                        cx.listener(|this, _, _, cx| this.pick_import(cx)),
-                                    ),
-                                )
-                                .child(
-                                    action_button("kb-reset-all", "Reset All", &tk)
-                                        .on_click(cx.listener(|this, _, _, cx| this.reset_all(cx))),
-                                ),
-                        )
-                        .children(
-                            [
-                                ("kb-import-status", self.import_status.clone()),
-                                ("kb-recording-status", self.recording_status.clone()),
-                            ]
-                            .into_iter()
-                            .filter_map(|(id, text)| {
-                                let text = text?;
-                                // `.import-status`
-                                Some(
-                                    div()
-                                        .id(id)
-                                        .test_support()
-                                        .flex_none()
-                                        .px(tk.px(12.))
-                                        .py(tk.px(8.))
-                                        .rounded(tk.px(RADIUS_SM))
-                                        .bg(tk.c(|t| t.card_secondary.over(t.background)))
-                                        .text_size(tk.text_px(12.))
-                                        .text_color(tk.c(|t| t.text_secondary))
-                                        .child(text.clone().test_text(text)),
-                                )
-                            }),
-                        )
-                        // `.keybindings-list { max-height: 400px; overflow-y:
-                        // auto }`: the list, not the card, scrolls, and the
-                        // card is as tall as its content (`PX2-N15`).
-                        .child(
-                            div()
-                                .relative()
-                                .flex_initial()
-                                .min_h_0()
-                                .max_h(tk.px(LIST_MAX))
-                                .flex()
-                                .flex_col()
-                                .child(list)
-                                .child(crate::ui::scrollbar::vertical(
-                                    "kb-vbar",
-                                    &self.scroll,
-                                    &tk,
-                                )),
-                        ),
-                ),
-        )
+        div()
+            .id("keybindings")
+            .test_support()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(tk.px(12.))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(tk.text_px(12.))
+                    .text_color(tk.c(|t| t.text_secondary))
+                    .child("Choose a binding to change it. Press Escape to cancel recording."),
+            )
+            // As Settings shows a settings.json it cannot save: the
+            // shortcuts stay as they are (the WebView toasts this).
+            .children(AppState::get(cx).keybindings_error.clone().map(|e| {
+                let file = crate::model::keybindings_file::FILE_NAME;
+                let text = format!("{file} could not be used, keeping the current shortcuts: {e}");
+                error_banner("keybindings-error", text, &tk)
+            }))
+            // `.keybindings-header { flex-wrap: wrap }`
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .flex_none()
+                    .items_center()
+                    .gap(tk.px(8.))
+                    // `.search-input { flex: 1; min-width: 120px }`
+                    .child(
+                        TextField::new("kb-search", Field::KeybindingsSearch, &self.search)
+                            .flex_1()
+                            .min_w(tk.px(120.)),
+                    )
+                    .child(
+                        action_button("kb-export", "Export", &tk)
+                            .gtk_tooltip("Export keybindings to file")
+                            .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
+                    )
+                    .child(
+                        action_button("kb-import", "Import", &tk)
+                            .gtk_tooltip("Import keybindings from file")
+                            .on_click(cx.listener(|this, _, _, cx| this.pick_import(cx))),
+                    )
+                    .child(
+                        action_button("kb-reset-all", "Reset All", &tk)
+                            .on_click(cx.listener(|this, _, _, cx| this.reset_all(cx))),
+                    ),
+            )
+            .children(
+                [
+                    ("kb-import-status", self.import_status.clone()),
+                    ("kb-recording-status", self.recording_status.clone()),
+                ]
+                .into_iter()
+                .filter_map(|(id, text)| {
+                    let text = text?;
+                    // `.import-status`
+                    Some(
+                        div()
+                            .id(id)
+                            .test_support()
+                            .flex_none()
+                            .px(tk.px(12.))
+                            .py(tk.px(8.))
+                            .rounded(tk.px(RADIUS_SM))
+                            .bg(tk.c(|t| t.card_secondary.over(t.background)))
+                            .text_size(tk.text_px(12.))
+                            .text_color(tk.c(|t| t.text_secondary))
+                            .child(text.clone().test_text(text)),
+                    )
+                }),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_initial()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(list)
+                    .child(crate::ui::scrollbar::vertical("kb-vbar", &self.scroll, &tk)),
+            )
     }
 }

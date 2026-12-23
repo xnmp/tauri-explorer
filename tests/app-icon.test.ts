@@ -222,7 +222,7 @@ describe("application icon (#1553)", () => {
   });
 
   it.each([
-    ["Glint", ICON_ICO],
+    ["Sunset", ICON_ICO],
     ["Classic", CLASSIC_ICO],
   ])("draws the Windows %s as large as its taskbar neighbours (#2316)", (_name, url) => {
     const frames = icoFrames(readFileSync(url));
@@ -247,14 +247,14 @@ describe("macOS squircle ICNS (#1732)", () => {
   const CANVAS = 1024;
   const TILE = 824;
   const EXPONENT = 5;
-  const glintTile = () => {
+  const sunsetTile = () => {
     const ic10 = icnsPngFrames(readFileSync(ICON_ICNS)).get("ic10");
     expect(ic10).toBeDefined();
     return decodePngAlpha(ic10!);
   };
 
   it("draws the 1024px ic10 frame as an opaque superellipse tile on Apple's grid", () => {
-    const image = glintTile();
+    const image = sunsetTile();
     expect({ width: image.width, height: image.height }).toEqual({
       width: CANVAS,
       height: CANVAS,

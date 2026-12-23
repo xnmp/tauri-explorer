@@ -2,6 +2,18 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.51.3 — 2026-12-23
+
+Plugins and Keyboard Shortcuts are now part of the Settings window.
+
+### Changed
+
+- Plugins and Keyboard Shortcuts are sections of Settings instead of windows
+  of their own. Each plugin is listed under Plugins in the sidebar (#2323).
+- The Settings search also finds plugins and their settings (#2323).
+- The default app icon is now called Sunset; the picture is the same. On Windows
+  its setting no longer asks you to reopen the app (#2353).
+
 ## v0.51.2 — 2026-12-23
 
 The app opens about twice as fast on Windows, and its windows come back where

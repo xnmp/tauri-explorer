@@ -10,7 +10,7 @@ use crate::domain::app_icon::AppIcon;
 /// The icon's `.ico`; every frame is a PNG (`src-tauri/icons/gen_icons.py`).
 fn ico(icon: AppIcon) -> &'static [u8] {
     match icon {
-        AppIcon::Glint => include_bytes!("../../../../icons/icon.ico"),
+        AppIcon::Sunset => include_bytes!("../../../../icons/icon.ico"),
         AppIcon::Classic => include_bytes!("../../../../icons/classic/icon.ico"),
     }
 }
@@ -38,7 +38,7 @@ pub fn png(icon: AppIcon, size: u32) -> &'static [u8] {
 const THEME_SIZES: [u32; 3] = [32, 128, 256];
 
 /// Makes `data_dir` (`$XDG_DATA_HOME`) show `icon` for the app: Classic is
-/// written over the packaged Glint, and Glint takes that override away. Only
+/// written over the packaged Sunset, and Sunset takes that override away. Only
 /// files holding exactly our Classic are ours; an icon the user put there
 /// themselves is left alone. So `classic/icon.ico` must keep its bytes
 /// (`src-tauri/icons/README.md`; `tests/app-icon.test.ts` holds it to them).
@@ -56,7 +56,7 @@ pub fn sync_theme(data_dir: &Path, icon: AppIcon) -> std::io::Result<()> {
         };
         match (icon, current) {
             (AppIcon::Classic, None) => crate::model::atomic_file::write(&path, classic)?,
-            (AppIcon::Glint, Some(bytes)) if bytes == classic => std::fs::remove_file(&path)?,
+            (AppIcon::Sunset, Some(bytes)) if bytes == classic => std::fs::remove_file(&path)?,
             _ => continue,
         }
         changed = true;
@@ -91,19 +91,19 @@ mod tests {
                 assert_eq!(width(png(icon, asked)), drawn, "{icon:?} at {asked}");
             }
         }
-        assert_ne!(png(AppIcon::Glint, 32), png(AppIcon::Classic, 32));
+        assert_ne!(png(AppIcon::Sunset, 32), png(AppIcon::Classic, 32));
     }
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn classic_overrides_the_theme_and_glint_removes_the_override() {
+    fn classic_overrides_the_theme_and_sunset_removes_the_override() {
         let data = tempfile::tempdir().unwrap();
         let file = |size: u32| {
             data.path().join(format!(
                 "icons/hicolor/{size}x{size}/apps/tauri-explorer.png"
             ))
         };
-        sync_theme(data.path(), AppIcon::Glint).unwrap();
+        sync_theme(data.path(), AppIcon::Sunset).unwrap();
         assert_eq!(
             std::fs::read_dir(data.path()).unwrap().count(),
             0,
@@ -114,7 +114,7 @@ mod tests {
         for size in THEME_SIZES {
             assert_eq!(width(&std::fs::read(file(size)).unwrap()), size);
         }
-        sync_theme(data.path(), AppIcon::Glint).unwrap();
+        sync_theme(data.path(), AppIcon::Sunset).unwrap();
         assert!(THEME_SIZES.iter().all(|size| !file(*size).exists()));
     }
 
@@ -127,7 +127,7 @@ mod tests {
             .join("icons/hicolor/128x128/apps/tauri-explorer.png");
         std::fs::create_dir_all(own.parent().unwrap()).unwrap();
         std::fs::write(&own, b"mine").unwrap();
-        for icon in [AppIcon::Classic, AppIcon::Glint] {
+        for icon in [AppIcon::Classic, AppIcon::Sunset] {
             sync_theme(data.path(), icon).unwrap();
             assert_eq!(std::fs::read(&own).unwrap(), b"mine");
         }

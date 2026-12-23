@@ -22,7 +22,7 @@ use crate::domain::folder_peek::ExpandedPaths;
 use crate::domain::git_graph::{LineDirection, PaletteTarget};
 use crate::domain::layout::LayoutTokens;
 use crate::domain::preview::{DockMode, DockPosition};
-use crate::domain::settings::Settings;
+use crate::domain::settings::{Section, Settings};
 use crate::domain::status::{listing_summary, selection_summary, StatusItem};
 use crate::domain::toast::Toasts;
 use crate::domain::window_session::{
@@ -44,14 +44,12 @@ use crate::ui::drives;
 use crate::ui::field;
 use crate::ui::image_editor::ImageEditorView;
 use crate::ui::jobs_panel::JobsView;
-use crate::ui::keybindings::KeybindingsView;
 use crate::ui::keyed;
 use crate::ui::layout;
 use crate::ui::open_with::OpenWithView;
 use crate::ui::pane::{EntryDrag, PaneEvent, PaneView};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind};
 use crate::ui::plugin_surface::PluginSurfaceView;
-use crate::ui::plugins_dialog::PluginsView;
 use crate::ui::preview::{self, PreviewEvent, PreviewView};
 use crate::ui::recovery::RecoveryView;
 use crate::ui::report::ReportView;
@@ -137,7 +135,6 @@ pub enum TabAction {
 #[derive(Clone)]
 pub enum Overlay {
     Settings(Entity<SettingsView>),
-    Keybindings(Entity<KeybindingsView>),
     Cheatsheet(Entity<CheatsheetView>),
     ContentSearch(Entity<ContentSearchView>),
     Recovery(Entity<RecoveryView>),
@@ -145,7 +142,6 @@ pub enum Overlay {
     About(Entity<AboutView>),
     Report(Entity<ReportView>),
     AiSuggest(Entity<SuggestView>),
-    Plugins(Entity<PluginsView>),
     Jobs(Entity<JobsView>),
     AiColumn(Entity<AiColumnView>),
     ImageEditor(Entity<ImageEditorView>),
@@ -1920,8 +1916,8 @@ impl WorkspaceView {
                 _ => s.zoom_level = 100.,
             }),
             OpenSettings => self.open_settings(window, cx),
-            OpenKeybindings => self.open_keybindings(window, cx),
-            OpenPlugins => self.open_plugins(window, cx),
+            OpenKeybindings => drop(self.open_settings_at(Section::Shortcuts, window, cx)),
+            OpenPlugins => drop(self.open_settings_at(Section::Plugins, window, cx)),
             OpenJobsPanel => {
                 let me = cx.entity().downgrade();
                 let new = |w: &mut Window, cx: &mut Context<_>| JobsView::new(me, w, cx);
@@ -1929,13 +1925,9 @@ impl WorkspaceView {
             }
             CropImage => self.open_image_editor(window, cx),
             InstallPlugin => {
-                self.open_plugins(window, cx);
-                let err = if let Some(Overlay::Plugins(v)) = self.overlay() {
-                    v.update(cx, |v, cx| v.install(window, cx))
-                } else {
-                    None
-                };
-                if let Some(error) = err {
+                let settings = self.open_settings_at(Section::Plugins, window, cx);
+                let plugins = settings.read(cx).plugins().clone();
+                if let Some(error) = plugins.update(cx, |v, cx| v.install(window, cx)) {
                     self.show_toast(crate::ui::pane::ToastKind::Error, error, cx);
                 }
             }
@@ -2311,12 +2303,15 @@ impl WorkspaceView {
         }
     }
 
-    fn open_keybindings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_dialog(Overlay::Keybindings, KeybindingsView::new, window, cx);
-    }
-
-    fn open_plugins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_dialog(Overlay::Plugins, PluginsView::new, window, cx);
+    fn open_settings_at(
+        &mut self,
+        section: Section,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<SettingsView> {
+        let view = self.open_dialog(Overlay::Settings, SettingsView::new, window, cx);
+        view.update(cx, |v, cx| v.select_section(section, window, cx));
+        view
     }
 
     fn open_workspaces(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2366,9 +2361,10 @@ impl WorkspaceView {
                 open.release(window, cx);
             }
             match ev {
-                DialogEvent::OpenKeybindings => this.open_keybindings(window, cx),
+                DialogEvent::OpenKeybindings => {
+                    this.open_settings_at(Section::Shortcuts, window, cx);
+                }
                 DialogEvent::OpenSettings => this.open_settings(window, cx),
-                DialogEvent::OpenPlugins => this.open_plugins(window, cx),
                 DialogEvent::OpenLayoutsFolder => this.open_layouts_folder(window, cx),
                 DialogEvent::RunPluginAction { package_id, action } => {
                     let ctx = this.current_plugin_ui_context(cx);

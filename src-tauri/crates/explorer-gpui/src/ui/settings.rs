@@ -1945,10 +1945,6 @@ impl Render for SettingsView {
         let pad_x = if narrow { 16.0 } else { 24.0 };
         // The shortcut list scrolls itself.
         let shortcuts = self.shows_shortcuts();
-        // Reserved for the plugins before their packages are listed.
-        let gutter = !shortcuts
-            && (shown_sections.iter().any(|(s, _)| *s == Section::Plugins)
-                || crate::ui::scrollbar::shows(&self.scroll, true));
         let sections_body: Vec<Div> = shown_sections
             .iter()
             .enumerate()
@@ -1976,10 +1972,12 @@ impl Render for SettingsView {
             .flex_col()
             .pt(tk.px(4.))
             .pl(tk.px(pad_x))
-            .pr(tk.px(if gutter {
-                pad_x + tk.t.scrollbar().gutter
-            } else {
+            // Room for the scrollbar whether it shows or not, so the rows
+            // stay put from one section to the next (#2373).
+            .pr(tk.px(if shortcuts {
                 pad_x
+            } else {
+                pad_x + tk.t.scrollbar().gutter
             }))
             .children(sections_body)
             .when(reset_all, |d| {

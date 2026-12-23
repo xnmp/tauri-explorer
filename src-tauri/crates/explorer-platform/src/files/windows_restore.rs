@@ -688,14 +688,23 @@ pub fn purge_exact(
     };
     let source =
         open().map_err(|error| windows_error("Could not open the Recycle Bin item", error))?;
-    match delete_shell_item(source, true) {
-        // The Shell reports a purge with statuses that prove nothing (#2009).
-        // Unlike an original path, a Recycle Bin identity is never reused, so
-        // its absence does.
-        Err(AppError::MutationUncertain(_)) if open().is_err_and(|error| is_not_found(&error)) => {
-            Ok(TrashSuccess::default())
-        }
-        outcome => outcome,
+    let outcome = delete_shell_item(source, true);
+    let Err(AppError::MutationUncertain(uncertain)) = outcome else {
+        return outcome;
+    };
+    // The Shell reports a purge with statuses that prove nothing (#2009).
+    // Unlike an original path, a Recycle Bin identity is never reused, so
+    // its absence does.
+    match open() {
+        Err(error) if is_not_found(&error) => Ok(TrashSuccess::default()),
+        // Which of the two it was is not known yet (#2303).
+        Err(error) => Err(AppError::MutationUncertain(format!(
+            "{uncertain}; looking the item up again failed: {error} ({:#010x})",
+            error.code().0
+        ))),
+        Ok(_) => Err(AppError::MutationUncertain(format!(
+            "{uncertain}; the item is still in the Recycle Bin"
+        ))),
     }
 }
 

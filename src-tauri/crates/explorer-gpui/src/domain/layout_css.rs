@@ -795,7 +795,7 @@ mod tests {
         );
     }
 
-    /// `X :is(a, b)` is `X a, X b` (Hairline Ledger's material rule,
+    /// `X :is(a, b)` is `X a, X b` (a layout's material rule,
     /// #2224): a standalone `:is()` reaches each alternative's target, at
     /// that alternative's specificity. One attached to a compound stays as
     /// written.

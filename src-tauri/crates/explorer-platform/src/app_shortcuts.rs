@@ -65,7 +65,10 @@ fn set_icon(shortcut: &Path, exe: &Path, resource: u16) -> windows::core::Result
         file.Load(&HSTRING::from(shortcut), STGM_READWRITE)?;
         link.GetPath(&mut text, std::ptr::null_mut(), 0)?;
         let target = path_in(&text);
-        if !dunce::canonicalize(&target).is_ok_and(|t| t == exe) {
+        // By name first: resolving another program's path could wait on an
+        // unreachable network drive.
+        let named = |path: &Path| path.file_name().map(|n| n.to_ascii_lowercase());
+        if named(&target) != named(exe) || !dunce::canonicalize(&target).is_ok_and(|t| t == exe) {
             return Ok(());
         }
         let mut index = 0;

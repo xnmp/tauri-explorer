@@ -25,4 +25,10 @@ the cache has not seen (`explorer_platform::app_shortcuts`).
 - An AppUserModelID no shortcut has. The window's icon then shows at once, but the
   window no longer joins a pinned button.
 
-**Limit:** a machine-wide (MSI) shortcut needs an administrator, so it keeps its icon.
+**Limits:**
+
+- A machine-wide (MSI) shortcut needs an administrator, so it keeps its icon.
+- The first launch after an update opens its window while the shortcuts are being
+  changed, so the taskbar may follow only from the second.
+- An older executable put back at the same path lacks the icon resources its
+  shortcuts name until they are changed or recreated.

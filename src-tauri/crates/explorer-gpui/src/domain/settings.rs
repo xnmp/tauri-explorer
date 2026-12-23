@@ -1027,13 +1027,13 @@ pub const DOCK_OPTIONS: &[(&str, &str)] = &[
 ];
 
 macro_rules! row {
-    ($key:ident, $section:ident, $group:expr, $label:literal, $desc:literal, [$($kw:literal),*], $control:expr) => {
+    ($key:ident, $section:ident, $group:expr, $label:literal, $desc:expr, [$($kw:literal),*], $control:expr) => {
         row!($key, $section, $group, $label, $desc, search: $desc, [$($kw),*], $control)
     };
-    ($key:ident, $section:ident, $group:expr, $label:literal, $desc:literal, search: $search:literal, [$($kw:literal),*], $control:expr) => {
+    ($key:ident, $section:ident, $group:expr, $label:literal, $desc:expr, search: $search:expr, [$($kw:literal),*], $control:expr) => {
         SettingRow { key: SettingKey::$key, section: Section::$section, group: $group, label: $label, description: $desc, search: $search, keywords: &[$($kw),*], control: $control, shortcut: None }
     };
-    ($key:ident, $section:ident, $group:expr, $label:literal, $desc:literal, search: $search:literal, shortcut: $cmd:ident, [$($kw:literal),*], $control:expr) => {
+    ($key:ident, $section:ident, $group:expr, $label:literal, $desc:expr, search: $search:expr, shortcut: $cmd:ident, [$($kw:literal),*], $control:expr) => {
         SettingRow { key: SettingKey::$key, section: Section::$section, group: $group, label: $label, description: $desc, search: $search, keywords: &[$($kw),*], control: $control, shortcut: Some(crate::domain::commands::CommandId::$cmd) }
     };
 }
@@ -1069,7 +1069,11 @@ pub const ROWS: &[SettingRow] = &[
         Appearance,
         None,
         "App Icon",
-        "The app's picture in the taskbar or dock",
+        if cfg!(windows) {
+            "The app's picture. The taskbar shows it after you reopen the app"
+        } else {
+            "The app's picture in the taskbar or dock"
+        },
         ["logo", "taskbar", "dock", "glint", "classic", "tau"],
         Control::AppIcon
     ),

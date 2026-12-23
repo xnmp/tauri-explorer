@@ -12,6 +12,8 @@
 pub mod ai;
 pub mod ai_organize;
 pub mod ai_rename;
+#[cfg(windows)]
+pub mod app_shortcuts;
 pub mod archive;
 pub mod child_env;
 pub mod clipboard;

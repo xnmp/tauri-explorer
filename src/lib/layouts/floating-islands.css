@@ -103,7 +103,7 @@
    (--vibrancy-island-card, "more transparent islands for light
    backgrounds"): an island hides the light alpha times that colour's own
    alpha (Light at the default: body 0.15, islands 0.4, sidebar 0.33).
-   At 100% (--material-opaque) the window body is solid, a theme's own
+   Near 100% (--material-opaque) the window body turns solid, a theme's own
    tint included. docs/layout-themes.md. */
 :root[data-layout-base="floating-islands"][data-material] {
   --islands-body-l: var(--island-body-coverage, 0.15);
@@ -127,7 +127,7 @@
   /* The window body: the theme base nudged toward the accent. It is the
      active tab's surface (#1785): the tab and its fillets show it through the
      strip, and the gaps between islands show it. A theme's own tint wins,
-     except at 100%, where the body is solid. */
+     until --material-opaque turns the body solid (85% to 100%, #2321). */
   --islands-body-color: color-mix(in srgb, var(--background-solid) 94%, var(--accent));
   --layout-app-surface: color-mix(
     in srgb,
@@ -151,7 +151,7 @@
       color-mix(in srgb, var(--islands-panel-l) calc(var(--islands-structural-alpha-l) * 100%), transparent),
       color-mix(in srgb, var(--islands-structural-panel-d) calc(var(--islands-structural-alpha-d) * 100%), transparent)
     );
-  /* Translucent strip below 100%, the opaque strip's share at 100%. */
+  /* The translucent strip's share, easing to the opaque strip's at 100%. */
   --islands-strip-shade: light-dark(
     color-mix(in srgb, var(--islands-strip-shade-color) calc(var(--island-strip-shade, 0.35) * 100%), transparent),
     color-mix(in srgb, var(--islands-strip-shade-color) calc(var(--island-strip-shade-dark, 0.5) * 100%), transparent)

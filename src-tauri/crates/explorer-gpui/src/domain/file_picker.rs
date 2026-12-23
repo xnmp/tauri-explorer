@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::domain::file_dialog::Filter;
+
 /// Open an existing entry, or name a file to save.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PickerMode {
@@ -32,9 +34,23 @@ pub struct PickerRequest {
     pub name: String,
     /// Extensions (no dot) a chosen file must have; empty allows any.
     pub extensions: Vec<String>,
+    /// The requester's file type list, which the user can change between;
+    /// `extensions` is the chosen one's.
+    pub filters: Vec<Filter>,
+    /// The chosen filter's place in `filters`.
+    pub filter: usize,
 }
 
 impl PickerRequest {
+    /// The request with the filter at `index` chosen.
+    pub fn with_filter(mut self, index: usize) -> Self {
+        if let Some(filter) = self.filters.get(index) {
+            self.extensions = filter.extensions.clone();
+            self.filter = index;
+        }
+        self
+    }
+
     /// `heading`: the requester's title, else the mode's.
     pub fn heading(&self) -> &str {
         if !self.title.is_empty() {
@@ -253,6 +269,27 @@ mod tests {
         );
         assert!(matches_extensions("Documents", true, &exts));
         assert!(matches_extensions("anything", false, &[]));
+    }
+
+    #[test]
+    fn choosing_a_file_type_changes_what_is_listed_and_accepted() {
+        let filter = |name: &str, extensions: &[&str]| Filter {
+            name: name.into(),
+            extensions: extensions.iter().map(|e| e.to_string()).collect(),
+        };
+        let req = PickerRequest {
+            filters: vec![filter("Pictures", &["png"]), filter("All files", &[])],
+            ..open()
+        }
+        .with_filter(0);
+        let notes = sel(&[("/h/notes.md", false)]);
+        assert!(!req.lists("notes.md", false));
+        assert_eq!(req.answer("/h", &notes, ""), None);
+        let all = req.clone().with_filter(1);
+        assert_eq!(all.filter, 1);
+        assert!(all.lists("notes.md", false));
+        assert!(all.answer("/h", &notes, "").is_some());
+        assert_eq!(req.clone().with_filter(9), req, "no such type");
     }
 
     #[test]

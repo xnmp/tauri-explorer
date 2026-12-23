@@ -1607,7 +1607,7 @@ mod tests {
     /// A:032 (#87): every switch in Settings has a palette command that
     /// flips it. The exceptions are the WebView's own: the nav-bar buttons,
     /// the Experimental feature flags and Pre-warm New Windows have no
-    /// palette toggle there either.
+    /// palette toggle there either. The Open dialog is a one-time choice.
     #[test]
     fn every_settings_switch_has_a_palette_toggle() {
         use crate::domain::settings::{Control, SettingKey as K, ROWS};
@@ -1619,6 +1619,7 @@ mod tests {
             K::EnableTerminal,
             K::EnableGitGraph,
             K::WarmWindow,
+            K::OpenDialog,
         ];
         for row in ROWS.iter().filter(|r| r.control == Control::Toggle) {
             if exempt.contains(&row.key) {

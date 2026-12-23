@@ -18,6 +18,7 @@ pub mod dialogs;
 pub mod drives;
 pub mod field;
 pub mod file_actions;
+pub mod file_dialog;
 pub mod frac_rows;
 pub mod git_graph;
 pub mod git_network;
@@ -844,6 +845,10 @@ pub struct Launch {
     /// process serves pickers and opens no windows of its own.
     #[cfg(target_os = "linux")]
     pub portal: Option<explorer_platform::portal::ClaimedName>,
+    /// Another program's Open dialog (`--file-dialog`): the process shows one
+    /// picker and opens no windows of its own.
+    #[cfg(windows)]
+    pub dialog: Option<crate::domain::file_dialog::Request>,
 }
 
 /// Reopens the app when the Dock icon is clicked on macOS (`W-R2`,
@@ -895,7 +900,9 @@ pub fn run(launch: Launch) {
     let owner = launch.owner;
     #[cfg(target_os = "linux")]
     let portal = launch.portal;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    let portal = launch.dialog;
+    #[cfg(not(any(target_os = "linux", windows)))]
     let portal: Option<()> = None;
     let app = gpui_kit::application().with_assets(gpui_kit::assets::AllAssets);
     if portal.is_none() {
@@ -936,6 +943,10 @@ pub fn run(launch: Launch) {
         state.plugin_events = Some(events_rx);
         state.url_opener = report::app_opener();
         state.app_icon = std::rc::Rc::new(app_icon::Desktop);
+        #[cfg(windows)]
+        {
+            state.open_dialog = file_dialog::register;
+        }
         (state.update_checker, state.update_installer) = app_state::app_updates();
         state.drive_mounter = app_state::app_drive_mounter();
         state.pdf_links = crate::model::pdf::platform_links();
@@ -970,6 +981,11 @@ pub fn run(launch: Launch) {
         .detach();
         init(state, cx);
         preview::video::follow_ffmpeg_setting(cx);
+        #[cfg(windows)]
+        if let Some(request) = portal {
+            return file_dialog::serve(request, cx);
+        }
+        file_dialog::follow_setting(cx);
         app_icon::follow_setting(cx);
         drives::start(cx);
         #[cfg(target_os = "linux")]

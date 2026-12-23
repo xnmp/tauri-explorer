@@ -107,7 +107,7 @@ fn picker_request(request: PickerRequest) -> picker::PickerRequest {
             .current_folder
             .map(|folder| wire::to_wire(std::path::Path::new(&folder))),
         name: request.current_name.unwrap_or_default(),
-        extensions: Vec::new(),
+        ..Default::default()
     }
 }
 

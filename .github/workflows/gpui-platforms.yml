@@ -55,6 +55,16 @@ jobs:
         if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && runner.os == 'Windows' }}
         run: cargo test -p gpui-pre-windows --lib
 
+      # The Open dialog other programs load (#2357). Its test loads the DLL.
+      - name: Windows Open dialog component
+        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && runner.os == 'Windows' }}
+        shell: bash
+        working-directory: src-tauri/crates/explorer-file-dialog
+        run: |
+          cargo clippy --release --locked --all-targets -- -D warnings
+          cargo build --release --locked
+          cargo test --release --locked
+
   # Three machines each on Linux and Windows, one on macOS, where GitHub has
   # few (#2324). Each builds the test programs and runs its share.
   rust:

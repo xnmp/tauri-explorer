@@ -24,7 +24,7 @@ Rule: never fake a hole by painting the background colour over it. Anything
 that can appear beneath it later (hover pills, selection, a theme with a
 translucent strip) shows the fake.
 
-Testing paint, not elements: `tests/ui_tabs.rs` reads `Window::painted_quads`
+Testing paint, not elements: `tests/ui/tabs.rs` reads `Window::painted_quads`
 (test-support) and resolves the topmost quad at a point with a small model of
 GPUI's quad shader (rounded corners, border band, content mask). GPUI splits
 a rounded or bordered quad into an interior and edge strips, each masked to

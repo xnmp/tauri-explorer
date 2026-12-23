@@ -32,6 +32,6 @@ Explorer commands); Quick Open takes only Ctrl+Delete. GPUI still delivers
 an intercepted key to `on_key_down` listeners on the focus path, so the
 terminal handles keys only in the interceptor.
 
-**Tests.** `tests/ui_terminal.rs` runs ten shells in parallel in one process;
+**Tests.** `tests/ui/terminal.rs` runs ten shells in parallel in one process;
 `a_focused_terminal_owns_explorer_shortcuts_but_not_core_navigation`;
-`tests/ui_workspace.rs::quick_open_downvotes_drop_a_result_from_the_recent_list`.
+`tests/ui/workspace.rs::quick_open_downvotes_drop_a_result_from_the_recent_list`.

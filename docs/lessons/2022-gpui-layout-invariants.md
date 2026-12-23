@@ -45,7 +45,7 @@ evidence about its own configuration and nothing else.
 `tests/common/layout.rs` now states what must hold everywhere (items inside
 their content and containers, no overlaps, rows and tracks filling their
 box, nothing under a shown scrollbar, text inside its cell) and checks it on
-the drawn frame. `tests/ui_layout_invariants.rs` runs it across views,
+the drawn frame. `tests/ui/layout_invariants.rs` runs it across views,
 peeks, widths, zooms, the preview, one and two panes and four fixtures. It
 found all five bugs above on its first run.
 

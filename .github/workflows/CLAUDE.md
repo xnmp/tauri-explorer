@@ -3,15 +3,16 @@
 Only `ci.yml` and the Linux matrix entries of `e2e-tauri.yml` and (for changes
 under `src-tauri/crates` or `src-tauri/vendor`) `gpui-platforms.yml` run on PRs
 into dev; PRs into main run only `release-gate.yml`.
-`ci.yml`, `e2e-tauri.yml` (whose `smoke (ubuntu-latest)` gates releases) and
-`gpui-platforms.yml` (the released app's suites and packages on every OS, which
-gate releases too) run on every dev push without path filters. The non-gating suites
-(`pathScoped` in `tests/ci-trigger-policy.test.ts`: macOS Native UI, Windows
-soak, Windows installer, perf, native recovery, Rust platforms, image-crop
-codecs, Linux package repositories) run on a dev push only when it changes their inputs (push `paths`),
-plus a nightly `schedule` on dev and manual dispatch (#1801); they competed
-with the release path for runners on every push. macOS Smoke builds and
-launches the whole app, so it stays on every dev push.
+`ci.yml` and `gpui-platforms.yml` (the released app's suites and packages on
+every OS) gate releases and run on every dev push without path filters. The
+non-gating suites (`pathScoped` in `tests/ci-trigger-policy.test.ts`: Rust
+platforms, Windows installer, Linux package repositories) run on a dev push only
+when it changes their inputs (push `paths`), plus a nightly `schedule` on dev
+and manual dispatch (#1801). The WebView shell is no longer released (#2281), so
+its suites (`manual`: macOS Smoke, macOS Native UI, Windows soak, native
+recovery, perf, image-crop codecs) run by hand only, and `e2e-tauri.yml` only on
+PRs that change that shell; other PRs report its required context at once (#2306). Their build caches also evicted the native app's from the
+repository's 10 GB, which made every dev push compile it from scratch.
 A filter lists what the suite builds, drives or reads: its own workflow and
 the scripts and actions it runs; the full app build (`src/**`, `src-tauri/**`,
 `static/**`, `scripts/**`, `package.json`, `bun.lock`, root configs) for a
@@ -29,8 +30,7 @@ Cargo manifests, so it still starts these suites; `paths` cannot match only a
 version line. Accepted: release bumps are rare, and the next dev push cancels
 any of their runs still in progress.
 
-Every workflow that runs on dev pushes (ci.yml, e2e-tauri.yml, gpui-platforms.yml, macOS
-Smoke and the path-scoped suites) declares the same workflow-level concurrency (#1798):
+Every workflow that runs on dev pushes (ci.yml, gpui-platforms.yml and the path-scoped suites) declares the same workflow-level concurrency (#1798):
 PRs group by workflow and full PR ref, dev pushes share one
 `<workflow>-dev-push` group, both with `cancel-in-progress: true`, and every
 other event (main pushes, the schedule, dispatch) gets a unique run-ID group.
@@ -55,8 +55,7 @@ Run `bunx vitest run tests/ci-trigger-policy.test.ts` to validate admission.
 PRs into `main` run no CI (#1367): their code already passed its dev push.
 `release.yml`'s `dev-ci-gate` (`scripts/release-ci-gate.mjs`) refuses to
 tag or build unless a dev commit with the released commit's exact
-tree has a successful dev-push `ci.yml` run, `smoke (ubuntu-latest)` and
-`gpui-platforms.yml` run. Merge
+tree has a successful dev-push `ci.yml` run and `gpui-platforms.yml` run. Merge
 to main only after dev CI for that tree is green (the gate waits up to three hours
 for a run in progress); a commit made directly on main cannot be released.
 Another dev push during that wait cancels the run (#1798), and the gate then

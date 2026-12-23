@@ -12,7 +12,7 @@ until the folder also has the index `update-desktop-database` writes:
 text/plain=x.desktop;
 ```
 
-`tests/ui_open_with.rs` writes both, sets `XDG_DATA_HOME`, `XDG_CONFIG_HOME`
+`tests/ui/open_with.rs` writes both, sets `XDG_DATA_HOME`, `XDG_CONFIG_HOME`
 and `GIO_USE_VFS=local` once per test binary before the first GIO call (GIO
 reads the XDG folders once per process), and keeps the system data dirs for
 the shared MIME database. Launches go through the recording

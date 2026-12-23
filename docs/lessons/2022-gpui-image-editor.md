@@ -8,7 +8,7 @@ the WebView does not have.
 active: GPUI compares focus paths of the previous and current frame and
 treats an inactive window's path as empty. A test of commit-on-blur therefore
 saw nothing commit after Tab. Call `w.activate_window()` in the fixture
-(`tests/ui_image_crop.rs`); the real app's windows are active.
+(`tests/ui/image_crop.rs`); the real app's windows are active.
 
 **Key bindings run before key-down listeners.** A dialog that cycles focus in
 `capture_key_down` on "tab" also gets the window root's Tab binding

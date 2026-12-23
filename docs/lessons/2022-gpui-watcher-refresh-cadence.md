@@ -32,7 +32,7 @@ screen. A non-navigation load whose folder is missing now falls back to
 the nearest existing ancestor (`model::pane::vanished_fallback`). History
 replaces the dead entry, so Back does not return to it.
 
-Tests: `tests/ui_workspace.rs::a_busy_folder_is_rescanned_at_most_every_two_seconds`
+Tests: `tests/ui/workspace.rs::a_busy_folder_is_rescanned_at_most_every_two_seconds`
 drives `ManualWatcher` with the fake clock. The `domain::refresh` unit tests
 cover the in-flight, interval and backoff rules. Each fails with its rule
 reverted.
@@ -70,7 +70,7 @@ the same: `load` registers the watch (a no-op when that folder is already
 watched) before it spawns the scan. A change heard while any load runs
 waits for it, because a scheduled rescan does not start while the pane is
 loading. Once the listing lands, `serve_held_changes` rescans. A quiet
-folder is read once. The tests are in `tests/ui_workspace.rs`:
+folder is read once. The tests are in `tests/ui/workspace.rs`:
 `a_change_while_a_folder_is_first_read_is_picked_up` and
 `a_quiet_folder_is_read_once`.
 
@@ -91,5 +91,5 @@ the window, where before only the scan stalled. The WebView awaits
 
 Tests: `a_hung_watch_registration_leaves_the_window_working`,
 `a_file_made_while_the_watch_registers_is_listed`,
-`a_refused_watch_is_tried_again_on_the_next_load` (`tests/ui_workspace.rs`)
-and `the_bin_lets_go_of_the_folders_watch` (`tests/ui_trash.rs`).
+`a_refused_watch_is_tried_again_on_the_next_load` (`tests/ui/workspace.rs`)
+and `the_bin_lets_go_of_the_folders_watch` (`tests/ui/trash.rs`).

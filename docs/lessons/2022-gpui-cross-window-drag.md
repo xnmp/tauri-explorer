@@ -35,7 +35,7 @@ Wayland a window receives no pointer events during a drag, so a drop right
 after typing in the target window, before the pointer moved there, is
 ignored. This is upstream GPUI; the headless tests move the pointer first.
 
-Tests: `tests/ui_windows.rs::a_drag_between_windows_moves_and_either_window_undoes_it`
+Tests: `tests/ui/windows.rs::a_drag_between_windows_moves_and_either_window_undoes_it`
 (in-app drag, undo from the source, redo from the destination; fails with
 `shared: false`), `an_os_drop_of_our_own_drag_is_shared_with_its_window`
 (the origin window undoes the copy), `a_path_match_never_turns_a_foreign_drop_into_a_move`,

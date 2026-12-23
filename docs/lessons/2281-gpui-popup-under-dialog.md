@@ -6,4 +6,4 @@
 
 **Fix.** In `Window::defer_draw` (vendored `gpui-pre`) a nested draw never gets a lower priority than the draw it is nested in. No call site has to know how high its dialog is.
 
-**Lesson.** A click test does not show that something is visible. Check paint order (`tests/ui_popup_layers.rs`) or look at a rendered picture for anything drawn in layers.
+**Lesson.** A click test does not show that something is visible. Check paint order (`tests/ui/popup_layers.rs`) or look at a rendered picture for anything drawn in layers.

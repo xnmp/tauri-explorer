@@ -29,7 +29,7 @@ else a tie occurs.
 Tests:
 `tests/webview_settings_drift.rs::the_registry_lists_hand_written_view_commands_before_generated_toggles`
 reads `view-commands.ts` and `settings-toggles.ts` and checks the order;
-`tests/ui_terminal.rs::toggle_terminal_typed_into_the_palette_opens_and_focuses_the_panel`
+`tests/ui/terminal.rs::toggle_terminal_typed_into_the_palette_opens_and_focuses_the_panel`
 replays the harness's keys and asserts the panel is shown and focused;
 `domain::commands::tests::a_generated_setting_toggle_loses_palette_ties_to_hand_written_commands`
 checks the ranking. All three fail with the old registry order.

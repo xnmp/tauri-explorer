@@ -48,7 +48,7 @@ Rules worth keeping:
   toolbar transparent. Likewise the sidebar's resize handle drew Default's
   divider over the island's edge, where the layout draws nothing at rest
   and a grip in the gap. Both read tokens now (`toolbar`, `resize`);
-  `tests/ui_layouts.rs::islands_keep_their_corners_and_gutters_clear`.
+  `tests/ui/layouts.rs::islands_keep_their_corners_and_gutters_clear`.
 - **Absolute children sit in the padding box, in both engines.** The
   resize strip's `right: -8px` is measured from inside the island's 1px
   border, so it reaches 7px past the border; tests that expect the outer
@@ -58,7 +58,7 @@ Rules worth keeping:
   padding (CSS would too). The tab's `canvas(...).absolute().size_full()`
   reported bounds 12px right of the tab, and the island seam cut the
   selected tab's hole there, offset from its outline. Add `.top_0().left_0()`
-  (`tests/ui_layouts.rs::the_island_seam_follows_the_selected_tab`).
+  (`tests/ui/layouts.rs::the_island_seam_follows_the_selected_tab`).
 - **The WebView's component boxes carry layout too.** A lone
   `.explorer-pane` has a 1px transparent border round its navigation bar
   and list; the shell drew it round the list only, so the bar sat 1px high
@@ -77,7 +77,7 @@ Rules worth keeping:
   Islands hides the line). Compare the colour the eye sees (quads
   composited in order), not the topmost quad: an inactive split pane fades
   to 70%, so the same colour arrives with another alpha
-  (`tests/ui_layouts.rs::every_island_keeps_its_four_corners_clear`).
+  (`tests/ui/layouts.rs::every_island_keeps_its_four_corners_clear`).
 - **Counter-zoomed components keep their CSS size.** The WebView's
   terminal panel counter-zooms itself (#419): its outline and shadows
   render at net zoom 1, while the layout re-applies `--app-zoom` to its
@@ -100,8 +100,8 @@ Rules worth keeping:
 ## Verification
 
 Golden tests pin the resolved values against the stylesheets
-(`domain::layout::tests`), `tests/ui_layouts.rs` checks each region's box
-and painted radius and border, `tests/ui_layout_invariants.rs` rotates
+(`domain::layout::tests`), `tests/ui/layouts.rs` checks each region's box
+and painted radius and border, `tests/ui/layout_invariants.rs` rotates
 every built-in layout through its sweep, and the parity harness compares
 island scenes region by region (`scripts/parity/geometry.py`,
 `compare.py --geometry`).

@@ -13,7 +13,7 @@ The app is the GPUI crate, `src-tauri/crates/explorer-gpui` (its [README](src-ta
 ```bash
 cd src-tauri/crates/explorer-gpui
 cargo run -- [FOLDER]        # the app
-cargo test --test ui_tabs    # one suite; plain `cargo test` runs them all
+cargo nextest run --test ui tabs::    # one suite; without arguments, all of them
 ```
 
 The older WebView shell (`src/`, `src-tauri/src/`) is no longer released, but still backs the browser demo and shares the `explorer-core` and `explorer-platform` crates. Working on it also needs [Bun](https://bun.sh/) and the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/):

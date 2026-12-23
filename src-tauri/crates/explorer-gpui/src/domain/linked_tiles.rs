@@ -30,7 +30,7 @@ const LANE: f32 = 4.0;
 /// Between two tracks of a channel.
 const TRACK: f32 = 6.0;
 /// The margins, each side: room for the lanes of a few sources.
-const MARGIN: f32 = 16.0;
+pub const MARGIN: f32 = 16.0;
 /// Above the first track of a channel.
 const CHANNEL_TOP: f32 = 8.0;
 /// The straight run into a tile: a stem, then the arrowhead.

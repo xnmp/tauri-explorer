@@ -93,6 +93,10 @@ pub struct FileViewUpdate {
     /// New and changed groups, whole.
     #[serde(default)]
     pub groups: Vec<FileGroup>,
+    /// More of a group of this change, sent in an earlier frame or this one,
+    /// that did not fit in its frame.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<FileGroupPart>,
     #[serde(default)]
     pub removed: Vec<String>,
     /// Further frames of this change follow.
@@ -101,6 +105,17 @@ pub struct FileViewUpdate {
     /// The folder could not be read; the view keeps what it shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// Members and items to add to a group.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileGroupPart {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<FileItem>,
 }
 
 /// Files shown as one tile in the listing. A closed group has no items.
@@ -240,6 +255,7 @@ fn at_most(count: usize, limit: usize, what: &str) -> Result<(), AppError> {
 }
 
 impl FileViewUpdate {
+    /// Checks the frame by itself; a group whole is `FileGroup::check_whole`'s.
     pub fn validate(&self) -> Result<(), AppError> {
         check_id(&self.session_id, "session")?;
         at_most(self.groups.len(), MAX_GROUPS, "group")?;
@@ -254,6 +270,11 @@ impl FileViewUpdate {
                 return Err(invalid("File view repeats a group"));
             }
         }
+        at_most(self.parts.len(), MAX_GROUPS, "group")?;
+        for part in &self.parts {
+            check_id(&part.id, "file group")?;
+            check_contents(&part.members, &part.items)?;
+        }
         self.removed
             .iter()
             .try_for_each(|id| check_id(id, "file group"))
@@ -265,8 +286,12 @@ impl FileGroup {
         check_id(&self.id, "file group")?;
         check_label(&self.title, "file group title")?;
         self.path.as_deref().map_or(Ok(()), check_path)?;
+        check_contents(&self.members, &self.items)
+    }
+
+    /// Checks a group with all its parts: its items name each other.
+    pub fn check_whole(&self) -> Result<(), AppError> {
         at_most(self.members.len(), MAX_MEMBERS, "member")?;
-        self.members.iter().try_for_each(|p| check_path(p))?;
         at_most(self.items.len(), MAX_ITEMS, "item")?;
         if self.open != !self.items.is_empty() {
             return Err(invalid("Only an open file group has items"));
@@ -279,13 +304,19 @@ impl FileGroup {
             return Err(invalid("File group repeats an item"));
         }
         for item in &self.items {
-            item.validate()?;
             if !item.parents.iter().all(|p| ids.contains(p.as_str())) {
                 return Err(invalid("File item was made from an unknown item"));
             }
         }
         Ok(())
     }
+}
+
+fn check_contents(members: &[String], items: &[FileItem]) -> Result<(), AppError> {
+    at_most(members.len(), MAX_MEMBERS, "member")?;
+    at_most(items.len(), MAX_ITEMS, "item")?;
+    members.iter().try_for_each(|p| check_path(p))?;
+    items.iter().try_for_each(FileItem::validate)
 }
 
 impl FileItem {
@@ -335,6 +366,9 @@ mod tests {
             serde_json::from_value(json!({ "sessionId": "s", "groups": [group] }))
                 .map_err(|e| e.to_string())?;
         update.validate().map_err(|e| e.to_string())?;
+        for group in &update.groups {
+            group.check_whole().map_err(|e| e.to_string())?;
+        }
         Ok(update)
     }
 

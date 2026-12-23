@@ -336,8 +336,14 @@ impl PaneView {
         };
         let was_shown = view.loaded;
         let before: HashSet<String> = view.groups.item_ids().map(str::to_string).collect();
-        if !view.receive(update) {
-            return;
+        match view.receive(update) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => {
+                cx.emit(PaneEvent::Toast(ToastKind::Error, error));
+                self.end_file_view(cx);
+                return cx.notify();
+            }
         }
         let added: HashSet<String> = view
             .groups
@@ -406,7 +412,7 @@ impl PaneView {
             cell_width: tile_grid::track(width - 2.0 * GRID_X, columns, layout.gap),
             cell_height: layout.box_height(),
             pitch: layout.row_pitch(),
-            item: ItemSizes::of(layout.min_width),
+            item: ItemSizes::of(layout.min_width, width),
         }
     }
 

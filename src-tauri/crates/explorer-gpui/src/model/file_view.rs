@@ -65,11 +65,11 @@ impl FileView {
 
     /// Takes an update of this view's session; returns whether it changed
     /// what is shown.
-    pub fn receive(&mut self, update: FileViewUpdate) -> bool {
+    pub fn receive(&mut self, update: FileViewUpdate) -> Result<bool, String> {
         // An update that only reports an error leaves what is shown.
-        let changed = update.error.is_some() || self.groups.receive(update);
+        let changed = update.error.is_some() || self.groups.receive(update)?;
         self.loaded |= changed;
-        changed
+        Ok(changed)
     }
 
     /// The layout last made.

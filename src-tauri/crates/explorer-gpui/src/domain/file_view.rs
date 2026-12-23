@@ -29,13 +29,19 @@ pub struct Groups {
 const MAX_FRAMES: usize = 4_096;
 
 impl Groups {
-    /// Takes one frame; returns whether a whole change was applied.
-    pub fn receive(&mut self, update: FileViewUpdate) -> bool {
-        let more = update.more && self.arriving.len() < MAX_FRAMES;
+    /// Takes one frame; returns whether a whole change was applied, or why
+    /// it cannot be.
+    pub fn receive(&mut self, update: FileViewUpdate) -> Result<bool, String> {
+        let more = update.more;
+        if self.arriving.len() >= MAX_FRAMES {
+            self.arriving.clear();
+            return Err("File view change has too many frames".into());
+        }
         self.arriving.push(update);
         if more {
-            return false;
+            return Ok(false);
         }
+        let mut changed: Vec<String> = Vec::new();
         for frame in std::mem::take(&mut self.arriving) {
             if frame.reset {
                 self.by_id.clear();
@@ -44,11 +50,22 @@ impl Groups {
                 self.by_id.remove(id);
             }
             for group in frame.groups {
+                changed.push(group.id.clone());
                 self.by_id.insert(group.id.clone(), group);
             }
+            for part in frame.parts {
+                let group = (self.by_id.get_mut(&part.id))
+                    .filter(|_| changed.contains(&part.id))
+                    .ok_or("File view continues a group it did not send")?;
+                group.members.extend(part.members);
+                group.items.extend(part.items);
+            }
+        }
+        for group in changed.iter().filter_map(|id| self.by_id.get(id)) {
+            group.check_whole().map_err(|e| e.to_string())?;
         }
         self.revision += 1;
-        true
+        Ok(true)
     }
 
     pub fn revision(&self) -> u64 {
@@ -283,9 +300,11 @@ pub const ITEM_STATUS: f32 = 14.0;
 pub const ITEM_HINT: f32 = 16.0;
 
 impl ItemSizes {
-    /// As wide as a grid column at its narrowest, within reason.
-    pub fn of(cell_min_width: f32) -> Self {
-        let width = cell_min_width.clamp(104.0, 220.0);
+    /// As wide as a grid column at its narrowest, within reason and within a
+    /// pane `width` wide.
+    pub fn of(cell_min_width: f32, width: f32) -> Self {
+        let room = (width - 2.0 * linked_tiles::MARGIN).max(48.0);
+        let width = cell_min_width.clamp(104.0, 220.0).min(room);
         Self {
             width,
             image: ((width - 2.0 * (ITEM_BORDER + ITEM_PAD)) * 51.0 / 80.0).round(),

@@ -108,18 +108,6 @@ impl Focusable for PluginSurfaceView {
     }
 }
 
-impl Drop for PluginSurfaceView {
-    fn drop(&mut self) {
-        if self.closed {
-            return;
-        }
-        self.closed = true;
-        // Best-effort cleanup when the view is dropped without an explicit
-        // close (e.g. window closed).
-        let _ = (self.package_id.as_str(), self.session_id.as_str());
-    }
-}
-
 impl PluginSurfaceView {
     pub fn new(
         package_id: String,
@@ -247,7 +235,7 @@ impl PluginSurfaceView {
     }
 
     /// Sends `ui.close` and unregisters the session from `AppState`.
-    pub fn notify_closed(&mut self, cx: &mut Context<Self>) {
+    pub fn notify_closed(&mut self, cx: &mut App) {
         if self.closed {
             return;
         }
@@ -274,6 +262,8 @@ impl PluginSurfaceView {
 
     fn open_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.on_release(|this, cx| {
+            // A window closing drops its dialog without asking it.
+            this.notify_closed(cx);
             for image in this.thumbs.drain().filter_map(|(_, image)| image) {
                 cx.drop_image(image, None);
             }

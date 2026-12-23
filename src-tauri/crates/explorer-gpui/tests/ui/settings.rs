@@ -3319,7 +3319,7 @@ fn dialog_titles_take_their_headings_weight(cx: &mut TestAppContext) {
             CommandId::OpenPlugins,
             "plugins-header",
             "Plugins",
-            FontWeight::BOLD,
+            FontWeight::SEMIBOLD,
         ),
         (
             CommandId::ReportIssue,

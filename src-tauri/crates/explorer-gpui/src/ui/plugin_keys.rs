@@ -61,6 +61,8 @@ pub struct PluginKeysView {
     error: Option<String>,
     /// The Plugins dialog's filter.
     query: String,
+    /// The one plugin whose section shows; `None` for all of them.
+    only: Option<String>,
     /// Whether AI Rename's "Number of suggestions" list is open.
     count_open: bool,
     /// AI Rename's rows read the store and the plugin's switch.
@@ -90,6 +92,7 @@ impl PluginKeysView {
             rows,
             error: None,
             query: String::new(),
+            only: None,
             count_open: false,
             _store: store,
         };
@@ -102,6 +105,13 @@ impl PluginKeysView {
     pub fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
         if self.query != query {
             self.query = query;
+            cx.notify();
+        }
+    }
+
+    pub fn set_only(&mut self, plugin: Option<String>, cx: &mut Context<Self>) {
+        if self.only != plugin {
+            self.only = plugin;
             cx.notify();
         }
     }
@@ -261,6 +271,9 @@ impl Render for PluginKeysView {
         for r in &self.rows {
             let id = r.kind.id();
             let kind = r.kind;
+            if self.only.as_deref().is_some_and(|only| only != id) {
+                continue;
+            }
             // A plugin's section is its contribution, registered when it
             // activates and disposed when it deactivates
             // (`plugins/api.ts:9-11`, `:542-545`): off, it has none.

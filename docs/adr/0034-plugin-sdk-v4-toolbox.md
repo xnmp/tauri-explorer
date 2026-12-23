@@ -49,6 +49,7 @@ set. The shell draws the tree and sends events back.**
    drawing half of it. Changing or removing something takes a new SDK version.
    Version 2 added fixed heights, header actions, composer toolbars, compact
    fields, grouped and searchable selects, menus, image tiles and job starts.
+   Version 3 added right-click menus on compact selects.
 6. **SDK v3 packages migrate by describing their surfaces from their backend.**
    A v4 package may still carry a web frontend for the WebView shell; the native
    shell ignores it. Without `uiProtocol` a package keeps its jobs and services

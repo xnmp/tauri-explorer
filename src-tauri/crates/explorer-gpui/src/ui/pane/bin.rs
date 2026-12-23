@@ -149,6 +149,7 @@ impl PaneView {
         if !self.loaded {
             return;
         }
+        self.follow_plugins(cx);
         // Row thumbnails change every row's height (#1465): keep the
         // cursor on screen at the new pitch.
         // (The layout's row height as last rendered; `render` applies a
@@ -178,6 +179,14 @@ impl PaneView {
         }
         // Settings (layers, hidden files, hide empty) change the columns.
         self.sync_miller(cx);
+        let revision = AppState::get(cx).provenance_revision;
+        if revision != self.provenance_seen {
+            self.provenance_seen = revision;
+            if self.lineage_task.is_some() {
+                let dir = self.state.path().to_string();
+                self.refresh_lineage(&dir, cx);
+            }
+        }
         let revision = AppState::get(cx).trash_revision;
         if revision != self.bin_revision {
             self.bin_revision = revision;

@@ -190,6 +190,11 @@ pub struct RunPlugin(pub String);
 #[action(namespace = explorer, no_json)]
 pub struct ToggleLineageProvider(pub String);
 
+/// Shows a plugin's file view in the pane, by its manifest id.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct ShowFileView(pub String);
+
 /// Which list of an open menu a row belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Which {
@@ -220,6 +225,8 @@ pub struct MenuModel {
     /// submenu's and the ungrouped ones after it.
     pub ai_actions: Vec<(String, String)>,
     pub plugin_actions: Vec<(String, String)>,
+    /// The shortcuts that run plugin actions, by the action's key.
+    pub plugin_hints: std::collections::HashMap<String, String>,
     /// The classic List's column count; `None` with Folder Peek on, whose
     /// column flow sizes itself (no Columns submenu).
     pub list_columns: Option<usize>,
@@ -228,6 +235,8 @@ pub struct MenuModel {
     /// In the Recycle Bin: whether every selected item knows where it came
     /// from (Restore is offered); `None` elsewhere.
     pub bin_restorable: Option<bool>,
+    /// Plugin file views offered in the View section: `(id, title, shown)`.
+    pub file_views: Vec<(String, String, bool)>,
     /// Offered `entryLineage` providers for this folder: `(id, title, shown)` (RM-35).
     pub lineage_providers: Vec<(String, String, bool)>,
     /// Platform OS for platform-gated actions such as Open with… (#2199).
@@ -235,6 +244,10 @@ pub struct MenuModel {
 }
 
 impl MenuModel {
+    fn file_view_shown(&self) -> bool {
+        self.file_views.iter().any(|(_, _, shown)| *shown)
+    }
+
     pub fn of(pane: &PaneView, cx: &App) -> Self {
         let selected = pane.state.selected_entries();
         let state = AppState::get(cx);
@@ -268,7 +281,15 @@ impl MenuModel {
         };
         Self {
             selected,
-            view: pane.state.view,
+            view: pane.state.drawn_view(),
+            file_views: crate::ui::plugins::file_views(cx)
+                .into_iter()
+                .map(|(id, title)| {
+                    let shown = pane.state.shown_file_view() == Some(id.as_str());
+                    (id, title, shown)
+                })
+                .filter(|_| pane.can_have_file_view())
+                .collect(),
             show_hidden: pane.state.show_hidden(),
             bookmarked,
             // Another program's files may be on the OS clipboard, which
@@ -278,6 +299,7 @@ impl MenuModel {
             hide,
             ai_actions,
             plugin_actions,
+            plugin_hints: crate::ui::plugins::menu_hints(cx),
             list_columns: (!state.settings.folder_peek).then_some(state.settings.list_view_columns),
             tile_size: pane.wanted_tile_size(cx),
             bin_restorable: in_bin.then(|| {
@@ -368,13 +390,13 @@ fn tiles_row(model: &MenuModel) -> MenuItem<MenuCommand> {
         MenuCommand::run_with_submenu(CommandId::ViewTiles, sizes),
     )
     .icon("menu-tiles")
-    .checked(model.view == ViewMode::Tiles)
+    .checked(model.view == ViewMode::Tiles && !model.file_view_shown())
 }
 
 /// The commands whose rows carry their shortcut (`ContextMenu.svelte`
 /// places a `ContextMenuHint` on Open, Cut, Copy, Rename, Delete and the
 /// background's Paste only); every other row shows none, bound or not
-/// (DV-P3).
+/// (DV-P3), but plugin actions a command does too.
 pub const HINTED: [CommandId; 6] = [
     CommandId::OpenSelected,
     CommandId::Cut,
@@ -407,11 +429,17 @@ pub fn file_menu_entries(
             ),
             Item(list_row(model, &cmd)),
             Item(tiles_row(model)),
-            Item(
-                cmd("Show hidden files", CommandId::ToggleHidden, "menu-eye")
-                    .checked(model.show_hidden),
-            ),
         ];
+        for (id, title, shown) in &model.file_views {
+            out.push(Item(
+                MenuItem::new(title.clone(), MenuCommand::action(ShowFileView(id.clone())))
+                    .checked(*shown),
+            ));
+        }
+        out.push(Item(
+            cmd("Show hidden files", CommandId::ToggleHidden, "menu-eye")
+                .checked(model.show_hidden),
+        ));
         for (id, title, shown) in &model.lineage_providers {
             out.push(Item(
                 MenuItem::new(
@@ -579,6 +607,7 @@ pub fn file_menu_entries(
     let plugin = |(key, label): &(String, String)| {
         Item(
             MenuItem::new(label.clone(), MenuCommand::action(RunPlugin(key.clone())))
+                .hint(model.plugin_hints.get(key).cloned())
                 .icon("menu-ai"),
         )
     };
@@ -1706,9 +1735,11 @@ mod tests {
             hide: HideChoice::Hide,
             ai_actions: vec![("ai-rename.suggest".into(), "Suggest rename\u{2026}".into())],
             plugin_actions: Vec::new(),
+            plugin_hints: Default::default(),
             list_columns: Some(0),
             tile_size: crate::domain::thumbnails::ThumbnailSize::Small,
             bin_restorable: None,
+            file_views: Vec::new(),
             lineage_providers: Vec::new(),
             os: crate::domain::titlebar::WindowOs::current(),
         }
@@ -1795,6 +1826,16 @@ mod tests {
         let l = labels(&entries);
         assert!(!l.contains(&"AI".to_string()));
         assert_eq!(&l[l.len() - 2..], ["-", "Demo: Greet Selection"]);
+    }
+
+    #[test]
+    fn a_plugin_action_shows_the_shortcut_of_its_command() {
+        let mut m = model(&[("/a/x.png", false)]);
+        m.plugin_actions = ["one", "two"].map(|k| (k.into(), k.into())).to_vec();
+        m.plugin_hints = [("two".to_string(), "Ctrl+E".to_string())].into();
+        let entries = file_menu_entries(&m, |_| None);
+        assert_eq!(item(&entries, "one").hint, None);
+        assert_eq!(item(&entries, "two").hint.as_deref(), Some("Ctrl+E"));
     }
 
     /// DV-P3: the background menu hints only Paste, though New folder, New

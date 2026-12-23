@@ -50,6 +50,9 @@ pub struct ProgressTracker<'a> {
     bytes_total: u64,
     cancelled: Option<&'a AtomicBool>,
     last_emit: Instant,
+    /// The total in the last emit: one counted since shows at once, or a
+    /// quick copy would end before any percentage did.
+    emitted_total: u64,
     reporter: Option<&'a (dyn Fn(ByteProgress) + Send + Sync)>,
     late_total: Option<&'a AtomicU64>,
 }
@@ -73,6 +76,7 @@ impl<'a> ProgressTracker<'a> {
             cancelled,
             // Backdated so the very first chunk emits immediately.
             last_emit: Instant::now() - PROGRESS_EMIT_INTERVAL,
+            emitted_total: bytes_total,
             reporter: None,
             late_total: None,
         }
@@ -109,16 +113,19 @@ impl<'a> ProgressTracker<'a> {
     pub fn advance(&mut self, n: u64, current_file: &Path) -> Result<(), AppError> {
         self.bytes_done += n;
         self.check_cancelled()?;
+        let bytes_total = self
+            .late_total
+            .map_or(self.bytes_total, |total| total.load(Ordering::Relaxed));
         if (self.app.is_some() || self.reporter.is_some())
-            && self.last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL
+            && (self.last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL
+                || bytes_total != self.emitted_total)
         {
             self.last_emit = Instant::now();
+            self.emitted_total = bytes_total;
             let progress = ByteProgress {
                 job_id: self.job_id,
                 bytes_done: self.bytes_done,
-                bytes_total: self
-                    .late_total
-                    .map_or(self.bytes_total, |total| total.load(Ordering::Relaxed)),
+                bytes_total,
                 // Display text for the progress toast, not a path identity (#1592).
                 current_file: crate::wire_path::lossy(&crate::wire_path::encode_path(current_file))
                     .into_owned(),
@@ -130,5 +137,29 @@ impl<'a> ProgressTracker<'a> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[test]
+    fn a_total_counted_after_the_first_event_shows_at_once() {
+        let total = AtomicU64::new(0);
+        let seen = Mutex::new(Vec::new());
+        let report = |p: ByteProgress| seen.lock().unwrap().push((p.bytes_done, p.bytes_total));
+        let mut tracker = ProgressTracker::new(None, "copy-progress", "cancelled", 0, 0, None)
+            .report_to(&report)
+            .total_from(&total);
+        let file = Path::new("a.bin");
+        tracker.advance(1, file).unwrap();
+        tracker.advance(1, file).unwrap();
+        total.store(10, Ordering::Relaxed);
+        tracker.advance(1, file).unwrap();
+        tracker.advance(1, file).unwrap();
+        // The second and fourth chunks fall inside the interval.
+        assert_eq!(*seen.lock().unwrap(), [(1, 0), (3, 10)]);
     }
 }

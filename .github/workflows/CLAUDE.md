@@ -52,6 +52,17 @@ change branch protection.
 
 Run `bunx vitest run tests/ci-trigger-policy.test.ts` to validate admission.
 
+What runs when (#2324). The unreleased WebView shell's browser tests never run
+in CI: run them locally (`bun run test:e2e`). `ci.yml`'s `rust-suite` runs
+`shared` (explorer-core and explorer-platform, which the released app is built
+from) on PRs and dev pushes; `default` and `opt-in`, which build the WebView
+shell, run nightly and on dispatch, and `default` on a PR that changes only that
+shell. `rust-platforms.yml` splits the same way: the two crates on dev pushes,
+`--workspace` nightly. `gpui-platforms.yml` splits the native app's tests across
+three machines each on Linux and Windows; macOS has one, since GitHub has few.
+Its packages skip release.yml's slow optimisation. The `webkit` job does
+nothing: dev's branch protection still requires a check with that name.
+
 PRs into `main` run no CI (#1367): their code already passed its dev push.
 `release.yml`'s `dev-ci-gate` (`scripts/release-ci-gate.mjs`) refuses to
 tag or build unless a dev commit with the released commit's exact
@@ -104,21 +115,15 @@ concludes `cancelled`, which the workflow's `failure`-only condition skips;
 
 ci.yml has no report-only jobs (#1802): each runner slot waits in the queue,
 and a seconds-long job once waited 13 minutes for one. The required gates
-(`frontend`, `webkit`, `rust`, `code-maps`; dev branch protection also
-requires e2e-tauri.yml's `smoke (ubuntu-latest)`) carry the diagnostics:
-the upstream-result report, their targets' test-result cache summary and, in
-`frontend`, the dev-push impact map. Every step before a gate's final
+(`frontend`, `rust`, `code-maps`; dev branch protection also
+requires `webkit` and e2e-tauri.yml's `smoke (ubuntu-latest)`) carry the
+diagnostics: the upstream-result report and their targets' test-result cache
+summary. Every step before a gate's final
 decision step is `continue-on-error` with a step timeout, and the gate's job
 timeout exceeds their sum, so diagnostics can never change a gate's verdict.
 A gate's `needs` lists only the jobs it decides on; adding one to host a
 report would delay that check. The required checks cannot merge into fewer
 jobs: each context is a job name.
-
-`e2e-shard-timings.yml` (weekly) pushes nothing: the repository does not let
-GITHUB_TOKEN open PRs. It uploads the regenerated timings as the
-`e2e-shard-timings` artifact and writes the drift to the job summary; apply it
-in an ordinary PR. It fails with an error when no successful dev run exists;
-superseded (cancelled) dev runs are not successful and are skipped.
 
 # Tauri Linux apt packages (#1371)
 
@@ -144,127 +149,24 @@ rolls the new one out. Probe candidates from captured output, never
 `apt-cache … | grep -q`, which returns SIGPIPE (141) under pipefail. The 26.04
 image's `/usr/bin/sleep` is uutils coreutils and does not run under another
 name, so process fixtures link the Node binary instead (#1666).
-Playwright refuses 26.04 hosts outright, so every Playwright job, including
-perf.yml's Tiles guard, runs in the pinned Playwright container.
+Playwright refuses 26.04 hosts outright, so perf.yml's Tiles guard, the one
+Playwright job, runs in the pinned Playwright container; bumping Playwright
+means bumping its image tag and digest (`tests/ci-playwright-container.test.ts`).
 Contracts: `tests/ci-apt-install.test.ts`.
-
-# Browser jobs in the Playwright container (#1367)
-
-`chromium`, `chromium-view-modes` and `webkit-tests` run in
-`mcr.microsoft.com/playwright:v<version>-noble@sha256:<digest>`, whose tag must
-equal bun.lock's `@playwright/test` (`tests/ci-playwright-container.test.ts`).
-Bumping Playwright means bumping the three `container.image` references, plus
-`e2e-impact-map.yml`'s coverage job (tag
-and digest, from `docker buildx imagetools inspect`) and `ImageVersion`
-(`<version>_<digest hex>`, the cache identity) in the same PR. The image has browsers, GStreamer, fonts and xvfb but no
-unzip, jq or gh: bun comes from the `@oven/bun-linux-x64` npm package at
-`CONTAINER_BUN_VERSION` (ci.yml's workflow env, the single pin; e2e-impact-map.yml repeats it and a test keeps them equal), installed with
-`--ignore-scripts` and checked with `bun --version` (setup-bun needs unzip), the test cache extracts artifacts with `python3 -m zipfile`, and paths
-an action reads must come from `$RUNNER_TEMP` inside the container (exported
-to `GITHUB_ENV`), not `${{ runner.temp }}`, which names the host path. Git
-needs `safe.directory` because the container runs as root.
-Chromium runs 2 shards and view modes 1, each with `PW_WORKERS=2`; WebKit
-runs 8 shards with one worker, because two workers per WebKit runner
-overran the 40-minute shard budget with new failures (#1368, run
-40068235372); eight shards plan ~18 minutes each (#1798; six planned ~24
-and ran 21-36, the dev-push critical path). The planner
-(`scripts/e2e-shards.mjs plan`) balances any count from
-`strategy.job-total`. Changing a Chromium matrix also changes
-`EXPECTED_REPORTS` in the `frontend` gate's impact-map merge step (WebKit records no
-coverage).
-`ImageOS`/`ImageVersion` are set to the container so cached results are scoped
-to it. Each shard bounds Playwright with `E2E_GLOBAL_TIMEOUT_MINUTES`, below
-the step `timeout-minutes`, below the job cap.
-
-# Shared browser-test bundle (#1381)
-
-The `e2e-build` job builds the frontend once per run with
-`E2E_BROWSER_BUILD=1 bun run build` and uploads `build/` as the
-`e2e-browser-build` artifact (1 day). Every browser shard downloads it and sets
-`E2E_BUILD_DIR=build` before its test-result cache key (the variable is hashed
-in `turbo.json`, so a result is replayed only for the same kind of server);
-Playwright then serves it with `scripts/serve-e2e-build.mjs` instead of
-`bun run dev`. A shard without the artifact serves the dev server, as before;
-shards run even when `e2e-build` fails (`!cancelled()`).
-
-It is the production bundle with E2E hooks off, as on the dev server, plus a
-chunk at the exact URL of each `/src/...` or `/node_modules/...` module that a
-spec imports in the page, so those specs share the app's module instance as
-they do under Vite (`scripts/e2e-browser-build.mjs`). Write such URLs as string
-literals in specs: a URL built at runtime is not emitted and 404s. Specs that
-intercept requests (directly or through a local helper), and specs carrying an
-`e2e-app-server: dev` marker with a `Retire-when` tag, run on a dev server
-beside the bundle (`e2e/app-server.ts`); no spec currently carries the marker. Code gated
-on `import.meta.env.DEV` does not run in CI shards; gate test-visible
-diagnostics on the dev server or hooks explicitly. Local runs and
-`e2e-impact-map.yml` keep the dev server.
-
-# Dev-push impact map (#1386)
-
-On dev pushes (only: not PRs, main pushes, the schedule or dispatch, none of
-which publish) both Chromium jobs run with `E2E_COVERAGE=function`: CDP precise coverage without block counts, about 5%
-slower. On the bundle, `e2e/impact-coverage.ts` attributes each chunk through
-its hidden source map (`sourcemap: "hidden"` in browser-test builds) and
-`build/e2e-chunk-modules.json`, which lists every repository module a chunk
-contains, including CSS and constants-only modules, so an evaluated chunk
-marks all of them loaded (`scripts/impact-bundle.mjs`). A chunk without map
-data makes the test's record incomplete. Rollup's chunk lists omit modules
-tree-shaken away entirely; `build/e2e-unbundled-modules.json` lists the
-build graph's other `src/` modules, and every test that evaluated a chunk
-counts as loading them, so an edit that brings one into the bundle
-over-selects (#1391). Requests are attributed to each spec's own app server
-(the `baseURL` fixture), so specs on the dev server beside the bundle record
-their assets too, and every record names its `server`. Each shard uploads its records and
-Playwright JSON report; the `frontend` gate's impact-map steps (#1802; each
-`continue-on-error` with a step timeout, their sum below the gate's job
-timeout and the gate's decision the last step: an advisory artifact must never
-fail the required check or the dev push whose conclusion gates releases)
-merge them with
-`--commit $GITHUB_SHA` and publishes `e2e-impact-map` only when all
-`EXPECTED_REPORTS` (3, the two matrices) are present: a shard replayed from
-the test-result cache records nothing, and the previous map then stays the
-newest. The nightly `e2e-impact-map.yml` run (block coverage, dev server,
-checked out at `github.sha` so map commit and coverage agree) is the backstop.
-
-PRs pick the map with `scripts/impact-map-source.mjs`: the newest unexpired
-`e2e-impact-map` artifact whose producing run is a push, schedule or dispatch
-of ci.yml (preferred) or else e2e-impact-map.yml on `dev` in this repository.
-The map records the app server kind it ran on (`server`: `bundle` for
-ci.yml, `dev` for the nightly, `mixed` when a dev-push shard fell back to the
-dev server; absent on older maps, read as `unknown`), the
-`changes` job publishes it as `impact-server`, and a browser shard whose own
-server differs (a missing `e2e-browser-build` artifact, a nightly map, an old
-map) plans ALL for its tier: module boundaries differ between chunks and
-per-module scripts, and the equivalence is unverified (#1391). Shards
-therefore download the bundle and choose their server before planning. The artifact name
-alone is not trusted, since any run (including a PR from a branch named `dev`)
-can upload one. Newest is by artifact `created_at`, not commit order; that is
-safe because drift is a two-way tree diff between the map's commit and the
-merge base, whichever is newer.
 
 # PR test selection (#1175)
 
 On `pull_request`, ci.yml's `changes` job narrows each tier from the PR merge
-diff (`HEAD^1...HEAD`) and nothing else: `scripts/e2e-affected.mjs` (browser
-specs), `scripts/unit-affected.mjs` (`vitest related` inputs) and
-`scripts/rust-affected.mjs` (`cargo test -p` members via `cargo metadata`).
+diff (`HEAD^1...HEAD`) and nothing else: `scripts/unit-affected.mjs` (`vitest related` inputs) and
+`scripts/rust-affected.mjs` (the crates reached, via `cargo metadata`, which
+pick the Rust suite above).
 Each publishes `ALL`, `NONE` or a list plus a reason, and every test step logs
-which it ran and why. Browser selection is per engine (#1367); with a test-impact map the three
-tiers select by coverage instead (#1368, below). Without one: `e2e`
-(`--strict`, Chromium: every spec for any `src/` change), `webkit` (`--webkit`:
-the Chromium selection when narrow, else cluster-mapped plus the curated
-`browserName`/`@webkit` specs, or ALL for a `WEBKIT_SENSITIVE` path, component
-styling, or anything the clusters cannot place) and `view-modes`
-(`--view-modes`: specs iterating `VIEW_MODES` reached through a view-mode
-component or spec, run with `ALL_VIEW_MODES=1`; ALL = every such spec, also
-selected by stylesheets, themes and global markup). A
-browser job whose selection is `NONE` is skipped and its gate accepts that
-only for `NONE`. A version-only diff (`scripts/version-only.mjs`) selects e2e
-NONE, rust NONE and only the unit tests that read the bumped files.
-`map-feature.md` changes select the union of the base and head maps. Pushes and manual runs always use `ALL`. Any doubt is
+which it ran and why. A version-only diff (`scripts/version-only.mjs`) selects rust
+NONE and only the unit tests that read the bumped files.
+Pushes and manual runs always use `ALL`. Any doubt is
 `ALL` for that tier: a selector failure, an unknown file type, an unusual path,
 or more than `TEST_SELECTION_MAX_FILES` (50, set on the `changes` job) changed
-files. A Rust `NONE` skips both `rust-suite` jobs (the `rust` gate accepts
+files. A Rust `NONE` skips `rust-suite` (the `rust` gate accepts
 that only for `NONE`); the
 dorny/paths-filter docs-only gate runs first. It treats only `docs/**`,
 root-level `*.md`, `output/**`, `screenshots/**` and `evidence/**` as
@@ -278,11 +180,7 @@ invisible to it, so name such inputs literally. Rust inputs outside `src-tauri/`
 count only when a string literal ends in their basename (`include_bytes!`,
 fixture joins), not when a comment mentions them.
 
-Inert changes (#1974). Browser tiers ignore the root install scripts
-(`arch_install.sh`, `mac_install.sh`) and all of `website/` (marketing site and
-report relay): no spec, Playwright config, dev server or e2e build loads them
-(turbo's `ci:e2e` inputs already exclude `website/**`); a spec naming one is
-still selected by the text scan, and `website/api` stays a unit-tier input.
+Inert changes (#1974).
 A modified `.rs` file whose edit `commentOnlyEdit` (rust-affected.mjs) proves
 comment-only touches no crate. The proof lexes the whole old and new file
 (strings, raw strings, char literals vs lifetimes, nested block comments), so a
@@ -301,67 +199,25 @@ literal (`include_str!`) keeps selecting its crate. Residual risk accepted:
 line numbers shift (no `line!()` use today) and clippy doc-prose lints outside
 those rules; dev-push CI runs everything.
 
-# E2E test-impact map (#1368)
-
-`e2e-impact-map.yml` (nightly on dev, and manual dispatch) runs every Chromium
-spec with `E2E_COVERAGE=1 ALL_VIEW_MODES=1` in six shards and merges the
-per-test V8 coverage records into the `e2e-impact-map` artifact (14 days).
-Test failures do not fail the coverage job; a spec with an executed test that
-left no record is marked incomplete, and PR selection always runs it. The map
-is never committed.
-
-On PRs the `changes` job installs dependencies with `--ignore-scripts`
-(TypeScript finds each hunk's function and proves comment/type-only hunks
-inert), downloads the newest map
-from a successful dev run, fetches the map's commit (`--depth=1`) for line
-translation, and passes `--impact-map=` to the three browser selectors. Each
-step is `continue-on-error`: no map, a failed download, a malformed map or one
-older than `MAX_MAP_AGE_HOURS` (72) selects exactly as before the map existed.
-With a map, Chromium runs the specs whose tests entered the innermost
-function around each changed hunk, or every spec that loaded the file for a
-hunk at module level, in markup or styles, or on a function's header or
-closing line (`scripts/impact-select.mjs`); plus the drift: tests that executed code
-changed between the map's commit and the merge base, and specs edited since
-then, because their coverage in the map is out of date (an unavailable map
-commit means no map). WebKit is the selection without a map united with the
-coverage and curated engine-specific specs (Chromium coverage cannot see a
-WebKit-only caller), and still runs in full for `WEBKIT_SENSITIVE` paths,
-component styling, engine detection or a change no Chromium test executed;
-view modes keep the view-mode specs among the Chromium selection. A new file,
-a file no spec loaded, an asset no spec fetched, the mock backend, config,
-lockfiles, selection inputs and the map's recorder or source (`impact-collect.mjs`,
-`impact-lines.mjs`, `impact-bundle.mjs`, `impact-map-source.mjs`,
-`e2e/impact-coverage.ts`, this workflow) still select ALL.
-Dev pushes, the nightly CI run and dispatch still run every spec.
-
 # Test-result cache (#1176)
 
-ci.yml runs the unit tests, each Rust suite (fmt, clippy, tests) and each
-browser shard through `scripts/test-cache.mjs run --task ci:<target>`, which
+ci.yml runs the unit tests and each Rust suite (fmt, clippy, tests) through `scripts/test-cache.mjs run --task ci:<target>`, which
 runs the matching `turbo.json` task. Turborepo hashes the task's inputs (every
 git-tracked file minus the task's `!` exclusions), the root `package.json` and
 `bun.lock` (always, for every task), the task definition, and the env vars it
-lists: the selection (`UNIT_SELECTION`, `RUST_SELECTION`, the shard's
-`E2E_SHARD_SPECS`), feature flags, `RUNNER_OS`, `RUNNER_ARCH`, `ImageOS`,
+lists: `UNIT_SELECTION`, `RUST_SUITE`, feature flags, `RUNNER_OS`, `RUNNER_ARCH`, `ImageOS`,
 `ImageVersion` and `TEST_CACHE_TOOLCHAIN` (bun/node, or rustc/cargo plus the
 apt candidate versions of `TEST_CACHE_APT_PACKAGES`). An unchanged hash
 replays the passing log and reports `<target>: passed from the test-result
 cache`. Turborepo never stores a failed task, so a failure always re-runs.
-Browser and Rust jobs probe first and skip browser, apt and build-cache setup
-on a hit; the Rust job installs bun dependencies only to get Turborepo.
+Rust jobs probe first and skip apt and build-cache setup on a hit; the Rust job installs bun dependencies only to get Turborepo.
 
 Inputs stay `$TURBO_DEFAULT$` plus exclusions: explicit include globs also hash
 git-ignored files such as `src-tauri/target`, which rust-cache restores between
 the probe and the run. The unit target reads ADRs, the README, workflows,
 `website/api` and Rust sources as text contracts, so those are its inputs; the
-Rust target excludes the frontend, browser specs, docs and the website; the
-browser target excludes Rust, the website, docs, workflows and unit tests.
-The browser target hashes the root `package.json` with its version replaced
-by a placeholder (`TEST_CACHE_NORMALIZE_VERSION=1` on the browser jobs
-rewrites the checkout's copy before any hash), so a release bump replays
-browser shards; `PKGBUILD` is excluded from its inputs.
-Environment that is neither a file nor a listed env var (Playwright's apt
-dependencies, the `python3`/`rustc` some unit tests call) is covered only by
+Rust target excludes the frontend, browser specs, docs and the website.
+Environment that is neither a file nor a listed env var (the `python3`/`rustc` some unit tests call) is covered only by
 `ImageVersion`.
 
 Each exclusion must cover only files the target never reads.
@@ -391,8 +247,7 @@ A superseded (cancelled) dev run's completed attempt is still a producer:
 targets that passed before the cancellation packed their records, and a
 cancelled target packs nothing.
 `UNIT_SELECTION` is job-wide so restore and execution hash the same selection;
-browser shard selection and Rust feature/selection variables are also available
-before restore. Keep these environments aligned.
+Rust suite and feature variables are also available before restore. Keep these environments aligned.
 
 A run becomes queued/in progress again during reruns, so verify the producing
 attempt's provenance through GitHub's workflow-attempt API rather than filtering
@@ -423,15 +278,14 @@ The artifact retention is also 30 days. Keep cache data names outside the
 `test-cache-*` report-artifact pattern.
 
 Reading the cache: every cached job's step summary has one line per target,
-and each required gate (`frontend`: unit and both Chromium jobs; `webkit`;
-`rust`) summarises its own targets' hit rate, the targets served from the
+and each required gate (`frontend`: unit; `rust`) summarises its own targets' hit rate, the targets served from the
 cache, the time saved and the time executed, in continue-on-error steps
 (#1802: these replaced a separate `test-cache` job). Each record (hash, hit, duration)
 is uploaded as the `test-cache-<target>` artifact.
 
 Suspected stale hit: check out the commit and run
 `node scripts/test-cache.mjs explain --task ci:<target>` with the job's env
-(`UNIT_SELECTION`, `RUST_*`, `E2E_ENGINE`/`E2E_SHARD_SPECS`, and the
+(`UNIT_SELECTION`, `RUST_*`, and the
 `RUNNER_*`/`Image*` values from the job log). It prints the hash, the toolchain
 fingerprint, and every hashed file and env var, computed exactly as CI does; a
 file the target reads but that is missing there means the task's inputs are too

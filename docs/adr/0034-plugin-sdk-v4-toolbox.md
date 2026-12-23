@@ -49,6 +49,7 @@ set. The shell draws the tree and sends events back.**
    drawing half of it. Changing or removing something takes a new SDK version.
    Version 2 added fixed heights, header actions, composer toolbars, compact
    fields, grouped and searchable selects, menus, image tiles and job starts.
+   Version 3 added right-click menus on compact selects.
 6. **SDK v3 packages migrate by describing their surfaces from their backend.**
    A v4 package may still carry a web frontend for the WebView shell; the native
    shell ignores it. Without `uiProtocol` a package keeps its jobs and services
@@ -56,11 +57,9 @@ set. The shell draws the tree and sends events back.**
 7. **No arbitrary web content**, in either form: not embedded (ADR 0033), and no
    helper window. A package that needs a page can open the user's browser. A
    surface the controls cannot express is a reason to add a control.
-8. **File views are not part of version 2.** The manifest accepts `fileViews`,
-   but the native shell draws none, and toggling one says so. A folder view needs
-   data the controls do not carry (tiles, thumbnails, a selection shared with the
-   pane, a graph layout), so it gets its own typed description if the Trace graph
-   is brought to the native shell.
+8. **File views have their own description.** A folder view needs data the
+   controls do not carry (tiles, thumbnails, a selection shared with the pane, a
+   graph layout). Version 3 describes one kind: ADR 0035.
 
 ## Consequences
 

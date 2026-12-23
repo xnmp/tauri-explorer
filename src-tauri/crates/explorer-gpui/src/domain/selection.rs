@@ -1,7 +1,8 @@
 //! Selection, anchor and keyboard cursor keyed by canonical wire path
 //! (ADR 0031), so they survive re-sorting and watcher refreshes.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The rows a selection operates over, in display order.
 pub trait VisibleRows {
@@ -43,16 +44,83 @@ pub struct ClickModifiers {
     pub range: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct Selection {
-    selected: HashSet<String>,
+    /// Each selected path and when it was picked: later is larger, one
+    /// gesture's paths are equal.
+    selected: HashMap<String, u64>,
     anchor: Option<String>,
     cursor: Option<String>,
 }
 
+/// The order of picks across every pane, so files picked in several panes can
+/// be put in the order they were clicked.
+fn next_pick() -> u64 {
+    static PICKS: AtomicU64 = AtomicU64::new(1);
+    PICKS.fetch_add(1, Ordering::Relaxed)
+}
+
+/// The entries picked in several panes, each with when, in the order they were
+/// picked and each once. The first pane is the active one: all it has selected
+/// counts, but in the others only what somebody picked, not the entry a folder
+/// opens on (time 0).
+pub fn in_pick_order(
+    panes: impl IntoIterator<Item = Vec<(u64, String, bool)>>,
+) -> Vec<(String, bool)> {
+    let panes = panes.into_iter().enumerate();
+    let mut picks: Vec<(u64, String, bool)> = panes
+        .flat_map(|(i, entries)| {
+            entries
+                .into_iter()
+                .filter(move |(at, ..)| i == 0 || *at > 0)
+        })
+        .collect();
+    picks.sort_by_key(|(at, ..)| *at);
+    let mut seen = std::collections::HashSet::new();
+    picks.retain(|(_, path, _)| seen.insert(path.clone()));
+    picks
+        .into_iter()
+        .map(|(_, path, is_dir)| (path, is_dir))
+        .collect()
+}
+
+/// When its files were picked is no part of what is selected.
+impl PartialEq for Selection {
+    fn eq(&self, other: &Self) -> bool {
+        self.anchor == other.anchor && self.cursor == other.cursor && self.same_paths(other)
+    }
+}
+
 impl Selection {
+    fn same_paths(&self, other: &Self) -> bool {
+        self.selected.len() == other.selected.len()
+            && self.selected.keys().all(|p| other.is_selected(p))
+    }
+
+    /// When `path` was picked.
+    pub fn picked_at(&self, path: &str) -> Option<u64> {
+        self.selected.get(path).copied()
+    }
+
+    /// Selects `path` as a folder's first entry, which nobody picked.
+    pub fn select_default(&mut self, path: String) {
+        self.clear();
+        self.selected.insert(path.clone(), 0);
+        self.anchor = Some(path.clone());
+        self.cursor = Some(path);
+    }
+
+    /// Selects `paths` as one gesture; those selected already stay as they
+    /// were picked.
+    fn pick(&mut self, paths: impl IntoIterator<Item = String>) {
+        let at = next_pick();
+        for path in paths {
+            self.selected.entry(path).or_insert(at);
+        }
+    }
+
     pub fn is_selected(&self, path: &str) -> bool {
-        self.selected.contains(path)
+        self.selected.contains_key(path)
     }
 
     pub fn count(&self) -> usize {
@@ -73,7 +141,7 @@ impl Selection {
 
     /// Selected paths, in no order.
     pub fn iter(&self) -> impl Iterator<Item = &str> {
-        self.selected.iter().map(String::as_str)
+        self.selected.keys().map(String::as_str)
     }
 
     /// Selected paths in display order.
@@ -83,7 +151,7 @@ impl Selection {
         }
         let mut indexed: Vec<(usize, &String)> = self
             .selected
-            .iter()
+            .keys()
             .filter_map(|p| rows.index_of(p).map(|i| (i, p)))
             .collect();
         indexed.sort_unstable_by_key(|(i, _)| *i);
@@ -98,7 +166,7 @@ impl Selection {
         if let Some(i) = self.cursor.as_deref().and_then(|c| rows.index_of(c)) {
             return Some(i);
         }
-        let first_selected = self.selected.iter().filter_map(|p| rows.index_of(p)).min();
+        let first_selected = self.selected.keys().filter_map(|p| rows.index_of(p)).min();
         Some(first_selected.unwrap_or(0))
     }
 
@@ -109,20 +177,35 @@ impl Selection {
         let path = rows.path(index);
         match (mods.toggle, mods.range) {
             (false, false) => self.select_only(path),
-            (true, false) => {
-                if !self.selected.remove(&path) {
-                    self.selected.insert(path.clone());
-                }
-                self.anchor = Some(path.clone());
-                self.cursor = Some(path);
-            }
+            (true, false) => self.toggle(path),
             (toggle, true) => {
                 if !toggle {
-                    self.selected.clear();
+                    self.clear();
                 }
                 self.extend_to(rows, index);
             }
         }
+    }
+
+    /// The file at `from` is at `to` now, selected as it was.
+    pub fn follow(&mut self, from: &str, to: &str) {
+        if let Some(at) = self.selected.remove(from) {
+            self.selected.insert(to.to_string(), at);
+        }
+        for place in [&mut self.anchor, &mut self.cursor] {
+            if place.as_deref() == Some(from) {
+                *place = Some(to.to_string());
+            }
+        }
+    }
+
+    /// Adds `path` to the selection, or takes it out.
+    pub fn toggle(&mut self, path: String) {
+        if self.selected.remove(&path).is_none() {
+            self.pick([path.clone()]);
+        }
+        self.anchor = Some(path.clone());
+        self.cursor = Some(path);
     }
 
     pub fn move_to<R: VisibleRows + ?Sized>(
@@ -137,7 +220,7 @@ impl Selection {
         match change {
             SelectionChange::Replace => self.select_only(rows.path(index)),
             SelectionChange::Extend => {
-                self.selected.clear();
+                self.clear();
                 self.extend_to(rows, index);
             }
             SelectionChange::Preserve => self.cursor = Some(rows.path(index)),
@@ -145,23 +228,23 @@ impl Selection {
     }
 
     pub fn select_only(&mut self, path: String) {
-        self.selected.clear();
-        self.selected.insert(path.clone());
+        self.clear();
+        self.pick([path.clone()]);
         self.anchor = Some(path.clone());
         self.cursor = Some(path);
     }
 
     /// Selects `paths` (e.g. just-pasted or created entries), cursor on the first.
     pub fn select_paths(&mut self, paths: impl IntoIterator<Item = String>) {
-        self.selected = paths.into_iter().collect();
-        let first = self.selected.iter().min().cloned();
+        self.set_selected(paths);
+        let first = self.selected.keys().min().cloned();
         self.anchor = first.clone();
         self.cursor = first;
     }
 
     /// Adds `paths` to the selection; the cursor and anchor stay.
     pub fn add_paths(&mut self, paths: impl IntoIterator<Item = String>) {
-        self.selected.extend(paths);
+        self.pick(paths);
     }
 
     pub fn clear(&mut self) {
@@ -176,7 +259,8 @@ impl Selection {
 
     /// Replaces the selected set, keeping cursor and anchor (Ctrl+A).
     pub fn set_selected(&mut self, paths: impl IntoIterator<Item = String>) {
-        self.selected = paths.into_iter().collect();
+        self.clear();
+        self.pick(paths);
     }
 
     /// A marquee's covered paths: they replace the selected set, or with
@@ -186,20 +270,25 @@ impl Selection {
     pub fn apply_band(&mut self, paths: Vec<String>, additive: bool) -> bool {
         if additive {
             let before = self.selected.len();
-            self.selected.extend(paths);
+            self.pick(paths);
             return self.selected.len() != before;
         }
-        let next: HashSet<String> = paths.into_iter().collect();
-        if next == self.selected {
-            return false;
-        }
-        self.selected = next;
-        true
+        // What the band still covers keeps its place among the picks.
+        let before = std::mem::take(&mut self.selected);
+        let at = next_pick();
+        self.selected = paths
+            .into_iter()
+            .map(|p| {
+                let picked = before.get(&p).copied().unwrap_or(at);
+                (p, picked)
+            })
+            .collect();
+        self.selected.len() != before.len() || !self.selected.keys().all(|p| before.contains_key(p))
     }
 
     /// Drop selected paths that are no longer listed (deleted, filtered out).
     pub fn retain_listed<R: VisibleRows + ?Sized>(&mut self, rows: &R) {
-        self.selected.retain(|p| rows.index_of(p).is_some());
+        self.selected.retain(|p, _| rows.index_of(p).is_some());
     }
 
     /// After rows disappear (a peek closed, the tree flattened): a cursor
@@ -232,9 +321,7 @@ impl Selection {
             }
         };
         let (lo, hi) = (anchor_index.min(index), anchor_index.max(index));
-        for i in lo..=hi {
-            self.selected.insert(rows.path(i));
-        }
+        self.pick((lo..=hi).map(|i| rows.path(i)));
         self.cursor = Some(rows.path(index));
     }
 }
@@ -245,6 +332,49 @@ mod tests {
 
     fn rows() -> Vec<String> {
         (0..6).map(|i| format!("/d/{i}")).collect()
+    }
+
+    #[test]
+    fn picks_of_several_panes_come_in_the_order_they_were_made() {
+        let entries = |sel: &Selection| -> Vec<(u64, String, bool)> {
+            let mut paths: Vec<&str> = sel.iter().collect();
+            paths.sort_unstable();
+            let at = |p: &str| sel.picked_at(p).unwrap();
+            paths
+                .iter()
+                .map(|p| (at(p), p.to_string(), false))
+                .collect()
+        };
+        let [mut left, mut right, mut idle] = std::array::from_fn(|_| Selection::default());
+        left.select_only("/l/2".into());
+        right.select_only("/r/1".into());
+        left.toggle("/l/1".into());
+        left.toggle("/shared".into());
+        right.toggle("/shared".into());
+        idle.select_default("/i/first".into());
+        let picks = |panes: [&Selection; 3]| {
+            let all = in_pick_order(panes.map(&entries));
+            all.into_iter().map(|(p, _)| p).collect::<Vec<_>>()
+        };
+        let order = ["/l/2", "/r/1", "/l/1", "/shared"];
+        assert_eq!(picks([&left, &right, &idle]), order);
+        assert_eq!(picks([&right, &left, &idle]), order);
+        // What the active pane has selected counts, whoever selected it.
+        assert_eq!(picks([&idle, &left, &right])[0], "/i/first");
+        assert!(in_pick_order([]).is_empty());
+    }
+
+    #[test]
+    fn a_selection_follows_a_file_that_moved() {
+        let mut sel = Selection::default();
+        sel.select_only("/tmp/a".into());
+        sel.toggle("/d/b".into());
+        sel.follow("/tmp/a", "/d/a");
+        sel.follow("/not/selected", "/d/c");
+        let mut paths: Vec<&str> = sel.iter().collect();
+        paths.sort_unstable();
+        assert_eq!(paths, ["/d/a", "/d/b"]);
+        assert!(sel.picked_at("/d/a") < sel.picked_at("/d/b"));
     }
 
     #[test]

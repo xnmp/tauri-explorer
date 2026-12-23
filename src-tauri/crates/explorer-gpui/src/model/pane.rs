@@ -301,6 +301,13 @@ pub struct PaneState {
     pub row_metrics: RowMetrics,
     /// The Tiles geometry, from the Thumbnail Size setting.
     pub tile_layout: TileLayout,
+    /// The plugin file view chosen for this pane, by its manifest id; shown
+    /// in the folders its plugin has something for (ADR 0035).
+    pub file_view_choice: Option<String>,
+    /// The file view shown now.
+    pub file_view: Option<crate::model::file_view::FileView>,
+    /// Bumped whenever the shown entries or their order change.
+    projection: u64,
 }
 
 impl PaneState {
@@ -348,6 +355,9 @@ impl PaneState {
             miller: None,
             row_metrics: RowMetrics::default(),
             tile_layout: TileLayout::default(),
+            file_view_choice: None,
+            file_view: None,
+            projection: 0,
         }
     }
 
@@ -361,6 +371,7 @@ impl PaneState {
         pane.miller = source.miller;
         pane.row_metrics = source.row_metrics;
         pane.tile_layout = source.tile_layout;
+        pane.file_view_choice = source.file_view_choice.clone();
         pane.labels = source.labels.clone();
         if let Some(listing) = &source.listing {
             pane.install(PaneModel::new(
@@ -395,7 +406,7 @@ impl PaneState {
             return;
         }
         let first = self.path_at(0);
-        self.selection.select_only(first);
+        self.selection.select_default(first);
     }
 
     // ── Location & loading ────────────────────────────────────────────────
@@ -661,6 +672,7 @@ impl PaneState {
     }
 
     fn rebuild_positions(&mut self) {
+        self.projection += 1;
         self.positions.clear();
         // A changed listing outdates the metadata order until the pane
         // supplies the values again (before it next draws).
@@ -903,7 +915,7 @@ impl PaneState {
             // A hidden cursor row hands the cursor to the row now in its
             // place, so the keyboard carries on from there.
             let unlisted = cursor_path.is_some_and(|c| rows.index_of(&c).is_none());
-            sel.retain_listed(rows);
+            sel.retain_listed(&SelectableRows(rows.0));
             if unlisted {
                 match cursor_at.map(|i| i.min(rows.len().saturating_sub(1))) {
                     Some(i) if !rows.is_empty() => sel.set_cursor(rows.path(i)),
@@ -1246,10 +1258,10 @@ impl PaneState {
             _ => None,
         };
         self.grouped = grouped;
-        self.change_selection(|sel, rows| {
-            sel.retain_listed(rows);
-            sel.lift_to_listed(rows);
-        });
+        let mut selection = std::mem::take(&mut self.selection);
+        selection.retain_listed(&SelectableRows(self));
+        selection.lift_to_listed(&SelectableRows(self));
+        self.selection = selection;
     }
 
     pub fn lineage_labels(&self) -> Option<crate::domain::entry_lineage::LineageLabels> {
@@ -1703,7 +1715,10 @@ impl PaneState {
     pub fn selection_counts(&self) -> KindCounts {
         let mut counts = KindCounts::default();
         for path in self.selection.iter() {
-            if let Some(row) = self.position_of(path).and_then(|p| self.row(p)) {
+            if let Some(file) = self.loose_file(path) {
+                counts.files += 1;
+                counts.file_bytes += file.version.map_or(0, |v| v.size);
+            } else if let Some(row) = self.position_of(path).and_then(|p| self.row(p)) {
                 if row.is_dir() {
                     counts.folders += 1;
                 } else {
@@ -1760,7 +1775,19 @@ impl PaneState {
                 .ordered(&self.rows())
                 .into_iter()
                 .next()
+                .or_else(|| self.selection.iter().next().map(str::to_string))
                 .and_then(|p| {
+                    if let Some(file) = self.loose_file(&p) {
+                        let version = file.version.unwrap_or_default();
+                        return Some(PaneSelection::One(PreviewSubject {
+                            name: crate::domain::paths::basename(&p).to_string(),
+                            is_dir: false,
+                            size: version.size,
+                            mtime_secs: Some(version.modified.div_euclid(1000)),
+                            mtime_nanos: version.modified.rem_euclid(1000) as u32 * 1_000_000,
+                            path: p,
+                        }));
+                    }
                     let row = self.position_of(&p).and_then(|i| self.row(i))?;
                     Some(PaneSelection::One(PreviewSubject {
                         name: row.name_wire().into_owned(),
@@ -1839,6 +1866,123 @@ impl PaneState {
             && self
                 .type_ahead_at
                 .is_some_and(|t| now.duration_since(t) <= TYPE_AHEAD_RESET)
+    }
+}
+
+/// The rows, and the files a file view shows besides them: what a selection
+/// may hold. Only says whether a path is there.
+struct SelectableRows<'a>(&'a PaneState);
+
+impl VisibleRows for SelectableRows<'_> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn path(&self, index: usize) -> String {
+        self.0.path_at(index)
+    }
+    fn index_of(&self, path: &str) -> Option<usize> {
+        self.0
+            .position_of(path)
+            .or_else(|| self.0.loose_file(path).map(|_| usize::MAX))
+    }
+}
+
+impl PaneState {
+    // ── Plugin file views (ADR 0035) ──────────────────────────────────────
+
+    /// `path` as a file the file view shows and the listing does not have.
+    pub fn loose_file(&self, path: &str) -> Option<crate::model::file_view::LooseFile> {
+        let view = self.file_view.as_ref()?;
+        (self.position_of(path).is_none())
+            .then(|| view.file(path))
+            .flatten()
+    }
+
+    /// The folder whose listing is drawn, which a file view is of.
+    pub fn drawn_folder(&self) -> Option<&str> {
+        self.listing().map(|l| l.path_wire())
+    }
+
+    /// Whether the pane draws its file view. One without groups would be a
+    /// plain listing, so the pane's own view stays.
+    pub fn shows_file_view(&self) -> bool {
+        self.file_view.as_ref().is_some_and(|v| {
+            v.loaded && !v.groups.is_empty() && self.drawn_folder() == Some(&v.directory)
+        })
+    }
+
+    /// The id of the plugin view shown.
+    pub fn shown_file_view(&self) -> Option<&str> {
+        let view = self.file_view.as_ref().filter(|_| self.shows_file_view())?;
+        Some(&view.view_id)
+    }
+
+    /// The view whose rows are on screen: a file view's grid is the Tiles
+    /// view's.
+    pub fn drawn_view(&self) -> ViewMode {
+        if self.shows_file_view() {
+            ViewMode::Tiles
+        } else {
+            self.view
+        }
+    }
+
+    /// Replaces the shown file view (or shows none), dropping selected files
+    /// only the old one had.
+    pub fn set_file_view(&mut self, view: Option<crate::model::file_view::FileView>) {
+        self.file_view = view;
+        self.drop_unshown_picks();
+    }
+
+    /// Selected files a changed file view no longer shows leave the
+    /// selection.
+    pub fn drop_unshown_picks(&mut self) {
+        let mut selection = std::mem::take(&mut self.selection);
+        selection.retain_listed(&SelectableRows(self));
+        self.selection = selection;
+    }
+
+    /// The file view laid out in `sizes`, made again only when the listing,
+    /// the groups or the sizes changed.
+    pub fn file_view_layout(
+        &mut self,
+        sizes: &crate::domain::file_view::Sizes,
+    ) -> Option<std::rc::Rc<crate::domain::file_view::Layout>> {
+        use crate::domain::file_view::{cells, Layout};
+        let mut view = self.file_view.take()?;
+        let creating = matches!(self.edit, Some(InlineEdit::Create { .. }));
+        let filtered = !self.effective_filter().trim().is_empty() || self.ai.owns_listing();
+        let key = crate::model::file_view::LayoutKey {
+            projection: self.projection,
+            groups: view.groups.revision(),
+            creating,
+            filtered,
+            sizes: *sizes,
+        };
+        let layout = view.layout_for(key, |groups, memory| {
+            let listing = (0..self.len()).map(|i| (i, self.path_at(i)));
+            let cells = cells(listing, groups, creating, filtered);
+            Layout::build(cells, groups, |i| self.path_at(i), sizes, memory)
+        });
+        self.file_view = Some(view);
+        Some(layout)
+    }
+
+    /// The selection as what a plugin acts on: listed entries, then files
+    /// only the file view shows, each with when it was picked.
+    pub fn picked_entries(&self) -> Vec<(u64, String, bool)> {
+        let listed = self.selected_entries().into_iter();
+        let mut loose: Vec<String> = self
+            .selection
+            .iter()
+            .filter(|p| self.loose_file(p).is_some())
+            .map(str::to_string)
+            .collect();
+        loose.sort_unstable();
+        listed
+            .chain(loose.into_iter().map(|p| (p, false)))
+            .map(|(p, is_dir)| (self.selection.picked_at(&p).unwrap_or(0), p, is_dir))
+            .collect()
     }
 }
 

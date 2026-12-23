@@ -301,6 +301,7 @@ impl ImageEditorView {
                     kind: explorer_platform::installed_plugins::ui_protocol::EntryKind::File,
                 },
             ],
+            picks: Vec::new(),
             image_editor: Some(
                 explorer_platform::installed_plugins::ui_protocol::ImageEditorContext {
                     source_path: self.source.clone(),
@@ -342,6 +343,13 @@ impl ImageEditorView {
         self.active_tool = Some(tid.clone());
         self.tool_surface = Some((tid, surface, sub));
         cx.notify();
+    }
+
+    /// The contributed tool's surface, while one is chosen.
+    pub(super) fn tool_surface(
+        &self,
+    ) -> Option<&Entity<crate::ui::plugin_surface::PluginSurfaceView>> {
+        self.tool_surface.as_ref().map(|(_, surface, _)| surface)
     }
 
     // ── Accessors for tests ──────────────────────────────────────────────

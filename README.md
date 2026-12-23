@@ -32,9 +32,15 @@ nix run github:xnmp/tauri-explorer
 ```
 
 ```powershell
+# Windows, through Scoop
+scoop bucket add xnmp https://github.com/xnmp/scoop-bucket
+scoop install xnmp/tauri-explorer
+
 # Windows: build and install from source
 irm https://raw.githubusercontent.com/xnmp/tauri-explorer/main/windows_install.ps1 | Invoke-Expression
 ```
+
+With Scoop, update with `scoop update tauri-explorer`, not the app's own updater, which runs the regular installer. The bucket can be a few hours behind a new release.
 
 Windows binaries aren't code-signed yet, so SmartScreen warns on first launch ([Code signing policy](docs/code-signing-policy.md)).
 

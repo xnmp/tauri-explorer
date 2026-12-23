@@ -1735,12 +1735,11 @@ impl AppState {
         // An adopted edit is the next generation; the file already counts it
         // (`SharedSettingsFile::reload`).
         let reloaded = file.reload(&state.settings, state.settings_generation);
-        if reloaded
-            .adopt
-            .as_ref()
-            .is_some_and(|s| s.show_preview_pane != state.settings.show_preview_pane)
-        {
-            Self::pin_preview_panes(cx, None);
+        if reloaded.adopt.as_ref().is_some_and(|s| {
+            s.show_preview_pane != state.settings.show_preview_pane
+                || s.show_sidebar != state.settings.show_sidebar
+        }) {
+            Self::pin_panels(cx, None);
         }
         let state = cx.global_mut::<AppState>();
         if let Some(settings) = reloaded.adopt {
@@ -1761,11 +1760,12 @@ impl AppState {
         crate::ui::plugins::apply_enabled(cx);
     }
 
-    /// Every window but `except` keeps showing the preview pane as it is
-    /// now, whatever the shared setting becomes (#2110, `reloadFromDisk`
-    /// keeping this window's `showPreviewPane`).
-    pub fn pin_preview_panes(cx: &mut App, except: Option<u64>) {
-        let shown = AppState::get(cx).settings.show_preview_pane;
+    /// Every window but `except` keeps its sidebar and preview pane as they
+    /// are now, whatever the shared settings become (#2110, #2372;
+    /// `reloadFromDisk` keeping this window's `showPreviewPane`).
+    pub fn pin_panels(cx: &mut App, except: Option<u64>) {
+        let settings = &AppState::get(cx).settings;
+        let (sidebar, preview) = (settings.show_sidebar, settings.show_preview_pane);
         let windows: Vec<_> = AppState::get(cx)
             .windows
             .iter()
@@ -1774,7 +1774,8 @@ impl AppState {
             .collect();
         for window in windows {
             window.update(cx, |ws, cx| {
-                ws.preview_pin.get_or_insert(shown);
+                ws.panel_pins.sidebar.get_or_insert(sidebar);
+                ws.panel_pins.preview.get_or_insert(preview);
                 cx.notify();
             });
         }

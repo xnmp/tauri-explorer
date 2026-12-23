@@ -2074,7 +2074,7 @@ fn a_commit_file_diff_opens_in_the_preview_when_it_is_open(cx: &mut TestAppConte
     // (#2110): the diff still goes to this window's preview.
     cx.update(|cx| AppState::update_settings(cx, |s| s.show_preview_pane = true));
     cx.update(|cx| {
-        AppState::pin_preview_panes(cx, None);
+        AppState::pin_panels(cx, None);
         AppState::update_settings(cx, |s| s.show_preview_pane = false);
     });
     settle(cx, &fx);

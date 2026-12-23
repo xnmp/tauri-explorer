@@ -215,6 +215,15 @@ struct SplitOwner {
 
 pub use file_picker::Answer as PickerAnswer;
 
+/// What a window keeps showing of the shared `showSidebar` and
+/// `showPreviewPane` once another window or the file changed them (#2110,
+/// #2372): only its own toggles move them. `None` follows the setting.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct PanelPins {
+    pub sidebar: Option<bool>,
+    pub preview: Option<bool>,
+}
+
 pub struct WorkspaceView {
     model: Workspace,
     /// Set when the window is a file picker (`ui::open_file_picker`).
@@ -311,10 +320,8 @@ pub struct WorkspaceView {
     /// lights over the title row): fixed for its life, as the native
     /// title bar style is (`domain::titlebar::integrated_title_bar`).
     pub(crate) integrated_title_bar: bool,
-    /// What this window shows of the shared `showPreviewPane` once another
-    /// window or the file changed it (#2110): only its own toggle moves it.
-    /// `None` follows the setting.
-    pub(crate) preview_pin: Option<bool>,
+    /// The sidebar and preview pane this window keeps, whatever the settings say.
+    pub(crate) panel_pins: PanelPins,
     /// The integrated terminal (one per window).
     terminal: terminal_dock::TerminalDock,
     /// "Switch Theme...".
@@ -536,7 +543,7 @@ impl WorkspaceView {
             update_installing: false,
             _update_startup: None,
             integrated_title_bar,
-            preview_pin: None,
+            panel_pins: PanelPins::default(),
             terminal: terminal_dock::TerminalDock::default(),
             theme_picker: None,
             option_picker: None,
@@ -568,6 +575,7 @@ impl WorkspaceView {
             let (root, active, name) = view.materialize_saved_tab(seed, &peeks, true, window, cx);
             view.model = Workspace::from_tabs(vec![(root, active)], 0);
             view.model.set_tab_name(0, name);
+            view.start_bare(window, cx);
         } else {
             let mut state = view.initial_pane_state(&start, cx);
             if let Some(mode) = view_mode {
@@ -581,6 +589,18 @@ impl WorkspaceView {
         view.focus_active(window, cx);
         view.persist_session(cx);
         view
+    }
+
+    /// A torn-off window starts without sidebar, preview pane or Miller
+    /// columns (#2371); each comes back with its usual toggle.
+    fn start_bare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.panel_pins = PanelPins {
+            sidebar: Some(false),
+            preview: Some(false),
+        };
+        for pane in self.panes.values() {
+            pane.update(cx, |p, cx| p.run(CommandId::MillerLayers0, window, cx));
+        }
     }
 
     /// A window opened for `request` (`ui::open_workspace_window`).
@@ -1183,9 +1203,18 @@ impl WorkspaceView {
     /// `showPreviewPane`, #2110): written to the shared settings for the next
     /// window to start from, while every other window keeps what it shows.
     fn set_preview_pane(&mut self, shown: bool, cx: &mut Context<Self>) {
-        AppState::pin_preview_panes(cx, Some(self.client));
-        self.preview_pin = None;
+        AppState::pin_panels(cx, Some(self.client));
+        self.panel_pins.preview = None;
         AppState::update_settings(cx, |s| s.show_preview_pane = shown);
+    }
+
+    /// This window's own change of the sidebar (#2372), as
+    /// [`Self::set_preview_pane`].
+    pub(crate) fn set_sidebar(&mut self, shown: bool, cx: &mut Context<Self>) {
+        AppState::pin_panels(cx, Some(self.client));
+        self.panel_pins.sidebar = None;
+        AppState::update_settings(cx, |s| s.show_sidebar = shown);
+        cx.notify();
     }
 
     /// A pane switch from the keyboard leaves no row focused, so no ring
@@ -1798,8 +1827,9 @@ impl WorkspaceView {
                 crate::ui::open_workspace_window(request, cx);
             }
             Quit => cx.quit(),
-            FocusFilesSidebar => {
-                AppState::update_settings(cx, |s| s.show_sidebar = !s.show_sidebar)
+            FocusFilesSidebar | ToggleSidebar => {
+                let shown = self.effective_settings(cx).show_sidebar;
+                self.set_sidebar(!shown, cx);
             }
             TogglePreviewPane => {
                 let shown = !self.effective_settings(cx).show_preview_pane;

@@ -767,10 +767,20 @@ impl SettingsView {
         &mut self,
         key: SettingKey,
         value: SettingValue,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        AppState::update_settings(cx, |s| *s = s.with(key, value));
+        // The sidebar is this window's (#2372).
+        match (
+            key,
+            value,
+            crate::ui::workspace_of(window.window_handle(), cx),
+        ) {
+            (SettingKey::ShowSidebar, SettingValue::Bool(shown), Some(workspace)) => {
+                workspace.update(cx, |ws, cx| ws.set_sidebar(shown, cx))
+            }
+            (key, value, _) => AppState::update_settings(cx, |s| *s = s.with(key, value)),
+        }
         cx.notify();
     }
 
@@ -1168,7 +1178,13 @@ impl SettingsView {
     ) -> AnyElement {
         let key = row.key;
         let id = row.id();
-        let value = AppState::get(cx).settings.get(key);
+        let own = (key == SettingKey::ShowSidebar)
+            .then(|| crate::ui::workspace_of(window.window_handle(), cx))
+            .flatten();
+        let value = match own {
+            Some(workspace) => workspace.read(cx).effective_settings(cx).get(key),
+            None => AppState::get(cx).settings.get(key),
+        };
         match (row.control, value) {
             (Control::Toggle, SettingValue::Bool(on)) => {
                 toggle(SharedString::from(format!("setting-toggle-{id}")), on, tk)

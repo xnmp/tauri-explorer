@@ -14,6 +14,6 @@ list under it does not.
 
 The rule: every full-window overlay in the shell (fullscreen preview,
 pickers, dialogs) is an occluding layer. `ui/workspace.rs` wraps the
-fullscreen preview in an `occlude()`d div. `tests/ui_preview.rs`
+fullscreen preview in an `occlude()`d div. `tests/ui/preview.rs`
 `a_fullscreen_image_zooms_and_pans` presses on the zoomed picture and
 asserts the selection is unchanged; it fails without the occlusion.

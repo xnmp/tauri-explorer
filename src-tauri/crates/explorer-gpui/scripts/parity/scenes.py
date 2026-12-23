@@ -683,7 +683,7 @@ scene("cut-details", "A cut entry's badge, Details view",
       steps=None, why_webview="Cut needs Wayland clipboard data-control, which cage lacks: both apps refuse with "
                               "'Could not verify native Cut clipboard ownership' (a toast, no badge, no dimming)",
       why_gpui="Same refusal as the WebView (the shared clipboard worker's cage fallback); the badge and the "
-               "dimming are covered by tests/ui_clipboard.rs",
+               "dimming are covered by tests/ui/clipboard.rs",
       notes="DV-P2: the 16px .clipboard-badge at the end of the name cell, --system-caution with the cut glyph; "
             "the row dimmed. Unreachable in the cage (PIX-H1 4).")
 scene("picker-tile-size-zoomed", "Tile View: Set Size option picker at 125%",
@@ -790,7 +790,7 @@ scene("context-menu-zoom-edge", "Menu clamped at the bottom-right edge, 120%",
                                                ("wait", 1.0)],
       notes="The menu kept 12px inside the right and bottom edges of the window.")
 # NV2-P1: the hover targets are measured from GPUI's layout of this menu at
-# this size and zoom (`tests/ui_file_views.rs`
+# this size and zoom (`tests/ui/file_views.rs`
 # `the_submenu_flip_scenes_hover_lands_on_the_list_row`: the menu opens with
 # its corner on (1200, 520), List spans y 781.5..822.5 and x 1208..1456, Details
 # the 41px above). The pointer first lands on Details, then moves to List's
@@ -858,7 +858,7 @@ scene("tab-rename", "Window tab being renamed",
 # GitHub remote and a pointer target on a branch chip (as DLG-4).
 
 # KIT-B. Pointer targets are measured from the GPUI suite's layout at 100%
-# (`tests/ui_workspace.rs`: Bookmarks header centre (120, 56), first
+# (`tests/ui/workspace.rs`: Bookmarks header centre (120, 56), first
 # Bookmarks row (122, 87), the Up button (325, 58), at the default 240px
 # sidebar), so these scenes pin the zoom; recheck them against a probe
 # capture of each app.

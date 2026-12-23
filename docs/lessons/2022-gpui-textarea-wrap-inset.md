@@ -47,7 +47,7 @@ The rules:
   draws dirty windows until they settle at every effect flush, so a box that
   corrects itself a frame later passes a bounds check. Record the first
   frame that drew each draft and compare it with where the box settles
-  (`PaneView::rename_box_first_drawn`, `tests/ui_file_views.rs`
+  (`PaneView::rename_box_first_drawn`, `tests/ui/file_views.rs`
   `type_one_frame`).
 
 `a_tiles_rename_box_holds_still_on_every_keystroke` fails with the editor at

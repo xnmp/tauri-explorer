@@ -12,7 +12,7 @@ Rule: to inset by a fraction of a box's height, position the child
 absolutely with `top(relative(..))` / `bottom(relative(..))`; insets resolve
 against height. Do not use `p*(relative(..))` for vertical spacing.
 
-Test: `tests/ui_details.rs::header_separators_draw_a_hairline_at_each_column_edge`
+Test: `tests/ui/details.rs::header_separators_draw_a_hairline_at_each_column_edge`
 asserts each hairline is 1px wide, 60% of the header's height and on the
 column edge. With the padding back, it reports a 0px-tall line.
 

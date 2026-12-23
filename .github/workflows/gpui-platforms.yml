@@ -24,7 +24,37 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/dev') && 'dev-push' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
 
+env:
+  # Nothing reads the test programs' debug info; writing it slows every link.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
 jobs:
+  # Lint and the tests share few build artifacts, so each has its own runner.
+  # macOS lints after its tests: GitHub has few macOS machines.
+  lint:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: src-tauri/crates/explorer-gpui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/gpui-setup
+
+      - name: Clippy
+        id: clippy
+        run: cargo clippy --all-targets --keep-going -- -D warnings
+
+      # The vendored platform crate's own tests (gpui-pre-windows'
+      # BackdropPlan, #1903).
+      - name: Vendored Windows platform tests
+        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && runner.os == 'Windows' }}
+        run: cargo test -p gpui-pre-windows --lib
+
   rust:
     strategy:
       fail-fast: false
@@ -39,48 +69,20 @@ jobs:
         working-directory: src-tauri/crates/explorer-gpui
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/gpui-setup
 
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        timeout-minutes: 25
-        uses: ./.github/actions/tauri-linux-deps
+      - uses: taiki-e/install-action@v2
         with:
-          packages: >-
-            libasound2-dev libdbus-1-dev libglib2.0-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
-            libwayland-dev libfontconfig-dev libvulkan-dev cmake nasm ffmpeg
-            xclip wl-clipboard
+          tool: cargo-nextest
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri/crates/explorer-gpui
-
-      # As rust-platforms.yml: tests need a canonical temporary root (macOS'
-      # /var symlink, the Windows runner's 8.3 RUNNER~1).
-      - name: Use a canonical temporary directory
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = Windows ]; then
-            printf 'TMP=%s\nTEMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
-          else
-            printf 'TMPDIR=%s\n' "$(cd "$RUNNER_TEMP" && pwd -P)" >> "$GITHUB_ENV"
-          fi
-
-      # --keep-going and the tests running after a lint failure: one run
-      # reports every platform's errors, which no local cross-check can
-      # (Metal shaders, the native codecs' CMake builds).
-      - name: Clippy
-        id: clippy
-        run: cargo clippy --all-targets --keep-going -- -D warnings
-
+      # A process per test, all cores busy (#2306).
       - name: Tests
-        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' }}
-        run: cargo test --no-fail-fast
+        id: tests
+        run: cargo nextest run --no-fail-fast
 
-      # The vendored platform crate's own tests (gpui-pre-windows'
-      # BackdropPlan, #1903).
-      - name: Vendored Windows platform tests
-        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && runner.os == 'Windows' }}
-        run: cargo test -p gpui-pre-windows --lib
+      - name: Clippy (macOS)
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' && runner.os == 'macOS' }}
+        run: cargo clippy --all-targets --keep-going -- -D warnings
 
   # The release's own packaging, unsigned, so a packaging fault shows on dev
   # and not in release.yml. Each package is installed and started.
@@ -112,7 +114,7 @@ jobs:
       - name: Install tauri-cli
         if: runner.os != 'Linux'
         shell: bash
-        run: cargo install tauri-cli --locked
+        run: scripts/install-tauri-cli.sh
 
       - name: Pack for Linux
         if: runner.os == 'Linux'

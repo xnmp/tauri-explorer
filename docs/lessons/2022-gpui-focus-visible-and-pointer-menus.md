@@ -28,10 +28,10 @@ press listener ends with `window.prevent_default()`, which GPUI's auto-focus
 checks. Key presses reach the ring through `cx.intercept_keystrokes`, which
 runs before any handler.
 
-**Tests.** `tests/ui_chrome.rs`:
+**Tests.** `tests/ui/chrome.rs`:
 `the_first_entry_starts_selected_and_the_ring_follows_the_keyboard`,
 `the_ring_after_the_palette_a_view_switch_and_a_new_tab_follows_the_webview`
-(fails if a key press lights the ring by itself). `tests/ui_workspace.rs`:
+(fails if a key press lights the ring by itself). `tests/ui/workspace.rs`:
 `the_menu_focuses_open_and_rings_it_as_the_webview_does` (fails without
 `prevent_default`: Down moves the list).
 

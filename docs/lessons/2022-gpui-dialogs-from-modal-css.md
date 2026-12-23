@@ -38,7 +38,7 @@ Not drawn: the 250ms clip-path entrance and the .98 press scale (GPUI clips
 to rectangles and has no element transform), and the backdrop blur
 (`PS-15`).
 
-Tests: `tests/ui_dialogs.rs`. Each was checked by reverting its code:
+Tests: `tests/ui/dialogs.rs`. Each was checked by reverting its code:
 `dialogs_keep_long_names_inside_the_card_at_every_width_and_zoom` (fails
 without the width clamp: the conflict card is 380px in a 360px window; and
 with the message forced onto one line), `the_conflict_prompt_offers_all_when_another_item_follows`

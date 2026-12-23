@@ -838,7 +838,7 @@ mod tests {
             "enabled": true, "digest": "b".repeat(64), "manifest": {
             "formatVersion": 1, "id": "example.plugin", "name": "fixture",
             "description": "fixture", "version": "2.0.0", "sdkVersion": 3,
-            "svelteVersion": "5.56.3", "target": target, "frontend": "index.js",
+            "svelteVersion": package::SVELTE_VERSION, "target": target, "frontend": "index.js",
             "styles": "index.css", "backend": "worker", "contributions": ["example"],
             "files": {"index.js": payload, "index.css": payload, "worker": payload}
             }

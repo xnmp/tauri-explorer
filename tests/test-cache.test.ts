@@ -28,7 +28,7 @@ const TURBO = join(ROOT, "node_modules/.bin/turbo");
 
 /** A scratch repository shaped like this one, for the real-Turborepo tests. */
 const FIXTURE_FILES = [
-  "tsconfig.json", "vite.config.ts", "svelte.config.js", "playwright.config.ts", "vitest.config.ts",
+  "tsconfig.json", "vite.config.ts", "playwright.config.ts", "vitest.config.ts",
   "README.md", "CHANGELOG.md", "CLAUDE.md",
   "src/lib/a.ts", "static/favicon.png",
   "src-tauri/src/lib.rs", "src-tauri/Cargo.lock", "src-tauri/Cargo.toml", "src-tauri/tauri.conf.json",
@@ -366,7 +366,7 @@ describe("Turborepo task cache", () => {
       "rust-toolchain.toml", ".cargo/config.toml", "scripts/ci-test-rust.sh", "tests/contract/fixtures/c.json",
       "e2e-tauri/fixtures/doc.pdf", "static/favicon.png", "src-tauri/vendor/wry/PATCH.md", "bun.lock",
     ].map((f) => ["ci:rust", "rust-default", f]),
-    ...["bun.lock", "package.json", "playwright.config.ts", "vite.config.ts", "svelte.config.js", "tsconfig.json",
+    ...["bun.lock", "package.json", "playwright.config.ts", "vite.config.ts", "tsconfig.json",
       "static/favicon.png", "scripts/ci-test-e2e.sh", "scripts/e2e-shards.mjs", "scripts/e2e-shard-timings.json",
       "tests/fixtures/x.json", "e2e-tauri/fixtures/doc.pdf",
     ].map((f) => ["ci:e2e", "chromium-1", f]),
@@ -775,17 +775,17 @@ describe("turbo.json", () => {
       files: ["src-tauri/build.rs"], cwd: "src-tauri", bareFromCwd: true,
     },
     "ci:e2e": {
-      dirs: ["e2e", "src"], files: ["playwright.config.ts", "vite.config.ts", "svelte.config.js", "scripts/e2e-shards.mjs"],
+      dirs: ["e2e", "src"], files: ["playwright.config.ts", "vite.config.ts", "scripts/e2e-shards.mjs"],
       cwd: "", bareFromCwd: false,
     },
   };
   // Files every target's result depends on beyond its readers' literals.
   const required: Record<string, string[]> = {
     "ci:unit": ["package.json", "bun.lock", "website/package.json", "website/bun.lock", "tsconfig.json", "vitest.config.ts",
-      "vitest.perf.config.ts", "svelte.config.js", "vite.config.ts", "scripts/ci-test-unit.sh"],
+      "vitest.perf.config.ts", "vite.config.ts", "scripts/ci-test-unit.sh"],
     "ci:rust": ["package.json", "bun.lock", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/.cargo/audit.toml",
       "src-tauri/build.rs", "src-tauri/tauri.conf.json", "src-tauri/tauri.linux.conf.json", "scripts/ci-test-rust.sh"],
-    "ci:e2e": ["package.json", "bun.lock", "tsconfig.json", "playwright.config.ts", "vite.config.ts", "svelte.config.js",
+    "ci:e2e": ["package.json", "bun.lock", "tsconfig.json", "playwright.config.ts", "vite.config.ts",
       "scripts/ci-test-e2e.sh", "scripts/e2e-shards.mjs", "scripts/e2e-shard-timings.json", "scripts/prepare-pdf-assets.mjs"],
   };
   // Strings that name files without reading them: a selector fixture, this

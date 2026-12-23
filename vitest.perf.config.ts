@@ -1,5 +1,6 @@
 import { defineConfig } from "vitest/config";
 import { sveltekit } from "@sveltejs/kit/vite";
+import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import { resolve } from "path";
 import { SERIAL_UNIT_FILES } from "./tests/serial-unit-files";
 
@@ -12,7 +13,7 @@ import { SERIAL_UNIT_FILES } from "./tests/serial-unit-files";
  * for the contention-sensitive unit files in tests/serial-unit-files.ts.
  */
 export default defineConfig({
-  plugins: [sveltekit()],
+  plugins: [sveltekit({ preprocess: vitePreprocess() })],
   test: {
     include: ["tests/perf/**/*.test.ts", "tests/perf/**/*.bench.ts", ...SERIAL_UNIT_FILES],
     environment: "node",

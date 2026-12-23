@@ -39,9 +39,9 @@ gatedDescribe("installed plugin file view (TraceExplorer package)", [[enabled, "
   before(() => { fs.copyFileSync(fixture, source); fs.writeFileSync(notes, "no provenance"); });
 
   it("installs the queued package and activates it", async () => {
-    const installed = await browser.executeAsync((done: (value: unknown) => void) => {
+    const installed = await browser.execute(async () => {
       const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string) => Promise<unknown> } }).__TAURI_INTERNALS__;
-      internals.invoke("list_installed_plugins").then(done, (error) => done({ error: String(error) }));
+      return internals.invoke("list_installed_plugins").catch((error) => ({ error: String(error) }));
     }) as Array<{ manifest: { id: string; sdkVersion: number }; enabled: boolean }>;
     const trace = installed.find((entry) => entry.manifest.id === "xnmp.trace-explorer");
     expect(trace?.enabled).toBe(true);
@@ -49,7 +49,7 @@ gatedDescribe("installed plugin file view (TraceExplorer package)", [[enabled, "
   });
 
   it("permits plugin blob workers under the shipped CSP", async () => {
-    const reply = await browser.executeAsync((done: (value: string) => void) => {
+    const reply = await browser.execute(async () => new Promise<string>((done) => {
       try {
         const url = URL.createObjectURL(new Blob(["onmessage = (event) => postMessage(event.data + ':ok')"], { type: "text/javascript" }));
         const worker = new Worker(url);
@@ -57,7 +57,7 @@ gatedDescribe("installed plugin file view (TraceExplorer package)", [[enabled, "
         worker.onerror = () => done("error");
         worker.postMessage("ping");
       } catch (error) { done(`threw ${String(error)}`); }
-    });
+    }));
     expect(reply).toBe("ping:ok");
   });
 

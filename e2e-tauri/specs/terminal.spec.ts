@@ -28,7 +28,7 @@ async function terminalText(): Promise<string> {
 }
 
 async function sendTerminalCommand(
-  input: ReturnType<typeof $>,
+  input: WebdriverIO.Element,
   command: string,
 ): Promise<void> {
   await browser.execute((element: HTMLElement) => element.focus(), input);

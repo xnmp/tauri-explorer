@@ -112,7 +112,7 @@ async function mode(name: string) {
       const imagePath = path.join(directory, images[0]);
       const saved = fs.readFileSync(imagePath);
       if (linux) expect(saved.equals(png)).toBe(true);
-      const decoded = await browser.executeAsync((encoded: string, done: (result: unknown) => void) => {
+      const decoded = await browser.execute(async (encoded: string) => new Promise<unknown>((done) => {
         const image = new Image();
         image.onerror = () => done({ error: "saved PNG did not decode" });
         image.onload = () => {
@@ -123,7 +123,7 @@ async function mode(name: string) {
           done({ dimensions: [image.naturalWidth, image.naturalHeight], pixels: [[512, 384], [1536, 384], [512, 1152], [1536, 1152]].map(([x, y]) => Array.from(context.getImageData(x, y, 1, 1).data)) });
         };
         image.src = `data:image/png;base64,${encoded}`;
-      }, saved.toString("base64"));
+      }), saved.toString("base64"));
       expect(decoded).toEqual({ dimensions: [2048, 1536], pixels: [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 0, 255]] });
       await $(entryPathSelector(imagePath)).waitForDisplayed();
       await $(entryPathSelector(imagePath)).click();
@@ -180,9 +180,9 @@ async function mode(name: string) {
       await expect($(".toast.error")).toHaveText(expect.stringContaining("Failed to create image"));
       expect(fs.readdirSync(directory)).toEqual(["existing.txt"]);
       expect(fs.readFileSync(path.join(directory, "existing.txt"), "utf8")).toBe("keep this file");
-      await browser.executeAsync((done: () => void) => {
+      await browser.execute(async () => {
         const toast = document.querySelector(".toast.error");
-        Promise.all((toast?.getAnimations() ?? []).map((animation) => animation.finished.catch(() => {}))).then(done);
+        await Promise.all((toast?.getAnimations() ?? []).map((animation) => animation.finished.catch(() => {})));
       });
       await browser.saveScreenshot(`${proof}/refused-write-linux.png`);
     } finally { fs.chmodSync(directory, 0o700); }

@@ -195,7 +195,7 @@ function main() {
       build: () => spawnSync("bun", ["run", "build"], {
         cwd: root,
         stdio: "inherit",
-        // svelte.config.js reads SITE_DEMO_OUT for the site-demo output directory.
+        // vite.config.ts reads SITE_DEMO_OUT for the site-demo output directory.
         env: { ...process.env, VITE_SITE_DEMO: "1", SITE_DEMO_OUT: "build-demo.next" },
       }).status ?? 1,
     });

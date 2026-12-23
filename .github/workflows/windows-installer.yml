@@ -14,7 +14,7 @@ on:
       - "tests/setup.ts"
       - "tests/serial-unit-files.ts"
       - "vitest.config.ts"
-      - "svelte.config.js"
+      - "vite.config.ts"
       - "package.json"
       - "bun.lock"
       - ".github/workflows/windows-installer.yml"

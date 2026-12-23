@@ -2261,7 +2261,7 @@ fn migration_bindings_current(
 mod migration_binding_tests {
     use super::*;
     fn installed(id: &str) -> package::Installed {
-        serde_json::from_value(json!({"enabled":true,"digest":"a".repeat(64),"manifest":{"formatVersion":1,"id":id,"name":"fixture","description":"fixture","version":"1.0.0","sdkVersion":3,"svelteVersion":"5.56.3","target":"fixture","frontend":"index.js","styles":"index.css","backend":"fixture","contributions":[],"files":{}}})).unwrap()
+        serde_json::from_value(json!({"enabled":true,"digest":"a".repeat(64),"manifest":{"formatVersion":1,"id":id,"name":"fixture","description":"fixture","version":"1.0.0","sdkVersion":3,"svelteVersion": package::SVELTE_VERSION,"target":"fixture","frontend":"index.js","styles":"index.css","backend":"fixture","contributions":[],"files":{}}})).unwrap()
     }
     #[test]
     fn final_cutover_lease_refuses_a_rollback_or_replacement_winning_after_initial_eligibility() {

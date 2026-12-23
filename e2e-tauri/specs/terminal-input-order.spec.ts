@@ -11,7 +11,7 @@ import { domText, resetNativeKeybindings } from "./helpers";
  * characters is typed into `cat` and the written file must match exactly.
  */
 
-type TerminalInput = ReturnType<typeof $>;
+type TerminalInput = WebdriverIO.Element;
 
 async function terminalText(): Promise<string> {
   return domText(".terminal-panel .xterm-rows");

@@ -31,7 +31,8 @@ let sourceNode: HTMLElement;
 let sidebarOver = false;
 let sourceEnd: (() => void) | undefined;
 let recentSourceTransfer: DataTransfer | undefined;
-const flush = async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); };
+// Vitest awaits several microtasks inside each lazy `import()`; the count only has to exceed them.
+const flush = async () => { for (let i = 0; i < 60; i++) await Promise.resolve(); };
 function transfer(values: Record<string, string> = {}): DataTransfer {
   const data = new Map(Object.entries(values));
   return { getData: (type: string) => data.get(type) ?? "", setData: (type: string, value: string) => { data.set(type, value); }, get types() { return [...data.keys()]; }, effectAllowed: "all", dropEffect: "none" } as unknown as DataTransfer;

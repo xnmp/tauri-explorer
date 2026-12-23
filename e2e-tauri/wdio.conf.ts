@@ -175,7 +175,7 @@ export const config: WebdriverIO.Config = {
         }
       : {
           // No browserName: tauri-driver fills it in for the platform's native
-          // driver. WDIO v9 defaults to WebDriver BiDi (webSocketUrl), which
+          // driver. WDIO defaults to WebDriver BiDi (webSocketUrl), which
           // WebKitWebDriver rejects with "Failed to match capabilities" —
           // enforce classic.
           "wdio:enforceWebDriverClassic": true,
@@ -184,6 +184,9 @@ export const config: WebdriverIO.Config = {
   ],
   logLevel: "info",
   bail: 0,
+  // The specs were written for `$` taking the first of several matches; WDIO v10
+  // throws on more than one unless told otherwise.
+  strictSelectors: false,
   waitforTimeout: 15_000,
   connectionRetryTimeout: 60_000,
   connectionRetryCount: 3,

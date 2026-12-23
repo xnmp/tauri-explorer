@@ -2,9 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   waitForListingEntry,
   waitForWindowOperation,
-  type ListingWaitRequest,
-  type RendererWaitResult,
-  type WindowOperationResponse,
   type WindowOperationWaitRequest,
 } from "../../e2e-tauri/window-transfer-waits";
 
@@ -76,17 +73,7 @@ describe("native transfer renderer waits", () => {
     vi.stubGlobal("document", { documentElement: root });
     vi.stubGlobal("window", { dispatchEvent });
     vi.stubGlobal("CustomEvent", FakeCustomEvent);
-    const executeAsync = async (
-      script: typeof waitForWindowOperation,
-      request: WindowOperationWaitRequest,
-    ): Promise<RendererWaitResult<WindowOperationResponse>> => {
-      return await new Promise((resolve, reject) => script(request, (result) => {
-        if (result === undefined) reject(new Error("renderer wait returned no result"));
-        else resolve(result);
-      }));
-    };
-
-    const waiting = executeAsync(waitForWindowOperation, {
+    const waiting = waitForWindowOperation({
       token: "current",
       op: "tear-off",
       timeoutMs: 1_000,
@@ -111,17 +98,7 @@ describe("native transfer renderer waits", () => {
       documentElement: {},
       querySelectorAll: vi.fn(() => entries),
     });
-    const executeAsync = async (
-      script: typeof waitForListingEntry,
-      request: ListingWaitRequest,
-    ): Promise<RendererWaitResult<true>> => {
-      return await new Promise((resolve, reject) => script(request, (result) => {
-        if (result === undefined) reject(new Error("renderer wait returned no result"));
-        else resolve(result);
-      }));
-    };
-
-    const waiting = executeAsync(waitForListingEntry, {
+    const waiting = waitForListingEntry({
       name: "after-transfer.txt",
       timeoutMs: 1_000,
     });
@@ -143,7 +120,7 @@ describe("native transfer renderer waits", () => {
     });
     const completed = vi.fn();
 
-    waitForListingEntry({ name: "absent.txt", timeoutMs: 100 }, completed);
+    void waitForListingEntry({ name: "absent.txt", timeoutMs: 100 }).then(completed);
     await vi.advanceTimersByTimeAsync(100);
     expect(completed).toHaveBeenCalledExactlyOnceWith({
       ok: false,
@@ -168,12 +145,9 @@ describe("native transfer renderer waits", () => {
       querySelectorAll: vi.fn(() => entries),
     });
 
-    const waiting = new Promise<RendererWaitResult<true>>((resolve, reject) =>
-      waitForListingEntry({
-        name: "original", match: "contains", minCount: 2, timeoutMs: 1_000,
-      }, (result) => result === undefined
-        ? reject(new Error("renderer wait returned no result"))
-        : resolve(result)));
+    const waiting = waitForListingEntry({
+      name: "original", match: "contains", minCount: 2, timeoutMs: 1_000,
+    });
     await vi.advanceTimersByTimeAsync(50);
     let settled = false;
     void waiting.then(() => { settled = true; });

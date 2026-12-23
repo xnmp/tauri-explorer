@@ -1,7 +1,7 @@
 use super::package::{Installed, ServiceDependency, ServiceExport};
 use super::service_graph::*;
 fn package(id: &str) -> Installed {
-    Installed { enabled:true, digest:"a".repeat(64), manifest:serde_json::from_value(serde_json::json!({"formatVersion":1,"id":id,"name":id,"description":"","version":"1.0.0","sdkVersion":3,"svelteVersion":"5.56.3","target":"fixture","frontend":"index.js","styles":"index.css","backend":"worker","contributions":["fixture"],"files":{}})).unwrap() }
+    Installed { enabled:true, digest:"a".repeat(64), manifest:serde_json::from_value(serde_json::json!({"formatVersion":1,"id":id,"name":id,"description":"","version":"1.0.0","sdkVersion":3,"svelteVersion":super::package::SVELTE_VERSION,"target":"fixture","frontend":"index.js","styles":"index.css","backend":"worker","contributions":["fixture"],"files":{}})).unwrap() }
 }
 fn export(entry: &mut Installed) {
     entry.manifest.services.push(ServiceExport {

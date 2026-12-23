@@ -1,10 +1,11 @@
 import { defineConfig } from "vitest/config";
 import { sveltekit } from "@sveltejs/kit/vite";
+import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import { resolve } from "path";
 import { SERIAL_UNIT_FILES } from "./tests/serial-unit-files";
 
 export default defineConfig({
-  plugins: [sveltekit()],
+  plugins: [sveltekit({ preprocess: vitePreprocess() })],
   test: {
     // tests/perf/ is excluded: its benches assert absolute-time thresholds
     // and flake when run in parallel with the unit files (worker contention

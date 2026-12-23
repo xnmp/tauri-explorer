@@ -1,5 +1,5 @@
 import { defineConfig } from "vitest/config";
-import { svelte } from "@sveltejs/vite-plugin-svelte";
+import { svelte, vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import { resolve } from "path";
 
 /**
@@ -9,7 +9,7 @@ import { resolve } from "path";
  * be observed here. Run with `bun run test:client`; `bun run test` includes it.
  */
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [svelte({ preprocess: vitePreprocess() })],
   test: {
     environment: resolve(__dirname, "tests/helpers/client-env.mts"),
     setupFiles: ["./tests/setup.ts"],

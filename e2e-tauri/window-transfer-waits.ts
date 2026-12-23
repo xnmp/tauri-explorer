@@ -23,10 +23,11 @@ export type RendererWaitResult<T> =
   // WDIO interprets a top-level `error` as a WebDriver protocol failure.
   | { ok: false; reason: string };
 
-export function waitForWindowOperation(
+export async function waitForWindowOperation(
   request: WindowOperationWaitRequest,
-  done: (result?: RendererWaitResult<WindowOperationResponse>) => void,
-): void {
+): Promise<RendererWaitResult<WindowOperationResponse>> {
+  let done!: (result: RendererWaitResult<WindowOperationResponse>) => void;
+  const outcome = new Promise<RendererWaitResult<WindowOperationResponse>>((resolve) => { done = resolve; });
   let settled = false;
   let timer: ReturnType<typeof setTimeout>;
   const observer = new MutationObserver(checkResult);
@@ -58,7 +59,7 @@ export function waitForWindowOperation(
   }), request.timeoutMs);
 
   checkResult();
-  if (settled) return;
+  if (settled) return outcome;
   try {
     window.dispatchEvent(new CustomEvent("e2e-window-operation", {
       detail: { token: request.token, op: request.op, target: request.target },
@@ -68,12 +69,14 @@ export function waitForWindowOperation(
   } catch (error) {
     finish({ ok: false, reason: String(error) });
   }
+  return outcome;
 }
 
-export function waitForListingEntry(
+export async function waitForListingEntry(
   request: ListingWaitRequest,
-  done: (result?: RendererWaitResult<true>) => void,
-): void {
+): Promise<RendererWaitResult<true>> {
+  let done!: (result: RendererWaitResult<true>) => void;
+  const outcome = new Promise<RendererWaitResult<true>>((resolve) => { done = resolve; });
   let settled = false;
   let timer: ReturnType<typeof setTimeout>;
   const observer = new MutationObserver(checkListing);
@@ -106,4 +109,5 @@ export function waitForListingEntry(
       : `native listing did not contain ${request.name}`,
   }), request.timeoutMs);
   checkListing();
+  return outcome;
 }

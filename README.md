@@ -6,7 +6,7 @@
 
 A keyboard-first file manager for Linux, Windows and macOS, written in Rust with [GPUI](https://www.gpui.rs/).
 
-![Ctrl+P quick-open, Ctrl+Shift+F content search, and the command palette switching to Tiles view](screenshots/readme/demo.gif)
+![A bare window of file tiles, then the sidebar, address bar, status bar, preview, tabs, list and details views, Miller columns, three panes, themes and the terminal, all closed again at the end](screenshots/readme/demo.gif)
 
 - `Ctrl+P` finds files by name.
 - `Ctrl+Shift+F` searches inside files.

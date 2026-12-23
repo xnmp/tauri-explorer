@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "./fixtures";
-import { ALL_VIEW_MODES, waitForEntries } from "./helpers";
+import { ALL_VIEW_MODES, waitForEntries, openSettingsSection } from "./helpers";
 import { readFileSync } from "node:fs";
 import type { MockControl } from "../src/lib/api/mock-control";
 
@@ -472,7 +472,8 @@ test("PDF fullscreen respects modal keyboard ownership", async ({ page }) => {
   await page.keyboard.press("Control+,");
   const settings = page.locator(".settings-dialog");
   await expect(settings).toBeVisible();
-  await settings.locator("select").first().focus();
+  await openSettingsSection(page, "Appearance");
+  await settings.locator(".color-theme-select").focus();
   await page.keyboard.press("End");
   await page.keyboard.press("PageDown");
   await expect(page.locator(".page-count")).toHaveText("1 / 3");

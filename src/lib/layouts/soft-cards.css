@@ -285,13 +285,8 @@
 }
 
 :root [data-region="file-list"] [data-region="row"][aria-selected="true"] {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  border-color: transparent;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
-}
-
-:root [data-region="file-list"] [data-region="row"][aria-selected="true"]:hover {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: color-mix(in srgb, var(--accent) var(--selected-fill), transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 /* Preview card. */

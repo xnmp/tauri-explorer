@@ -4,6 +4,9 @@
  * fixed row height keeps the two from drifting apart. Pure, no framework deps.
  */
 
+import type { FileEntry } from "./file";
+import { isImageFile, isVideoMediaFile } from "./file-types";
+
 export type ThumbnailSize = "small" | "medium" | "large" | "xlarge";
 
 export interface ThumbnailSizeConfig {
@@ -94,10 +97,13 @@ export interface TileLayout extends ThumbnailSizeConfig {
   paddingTop: number;
   /** padding-top + padding-bottom of one tile. */
   paddingY: number;
-  /** Reserved two-line name height. */
+  /** Whether tiles show their names (#2226). */
+  showNames: boolean;
+  /** Reserved two-line name height; 0 when names are hidden. */
   nameHeight: number;
   /** Fixed row height: paddings + icon + icon→name gap (4) + reserved name
-   *  + selection border (2) + the inter-row gap. */
+   *  (both omitted when names are hidden) + selection border (2) + the
+   *  inter-row gap. */
   rowHeight: number;
   /** Scale applied to 64px icon SVGs so they fill the tile. */
   iconScale: number;
@@ -112,8 +118,10 @@ const compactSpacing = (px: number): number => Math.round(px * 0.75);
 
 /** Layout for a tile size; an unknown size (e.g. a stale stored value) falls
  *  back to medium rather than breaking the grid. `compact` tightens the
- *  spacing round each tile, never the tile's icon or name. */
-export function tileLayout(size: ThumbnailSize, compact = false): TileLayout {
+ *  spacing round each tile, never the tile's icon or name. Without names
+ *  (#2226) a tile is its icon block alone: no name row, and columns only as
+ *  wide as the icon plus its padding and a little air (12px). */
+export function tileLayout(size: ThumbnailSize, compact = false, showNames = true): TileLayout {
   const resolved: ThumbnailSize = isThumbnailSize(size) ? size : "medium";
   const config = THUMBNAIL_SIZE_CONFIG[resolved];
   const small = resolved === "small";
@@ -123,18 +131,34 @@ export function tileLayout(size: ThumbnailSize, compact = false): TileLayout {
   const paddingBottom = space(small ? 6 : 10);
   const paddingX = space(small ? 4 : 8);
   const paddingY = paddingTop + paddingBottom;
+  const nameBlock = showNames ? 4 + TILE_NAME_HEIGHT : 0;
   return {
     ...config,
+    gridMinWidth: showNames ? config.gridMinWidth : config.displaySize + 2 * paddingX + 12,
     size: resolved,
     gap,
     padding: `${paddingTop}px ${paddingX}px ${paddingBottom}px`,
     paddingTop,
     paddingY,
-    nameHeight: TILE_NAME_HEIGHT,
-    rowHeight: paddingY + config.displaySize + 4 + TILE_NAME_HEIGHT + 2 + gap,
+    showNames,
+    nameHeight: showNames ? TILE_NAME_HEIGHT : 0,
+    rowHeight: paddingY + config.displaySize + nameBlock + 2 + gap,
     iconScale: config.displaySize / 64,
     showFolderThumbnails: resolved === "large" || resolved === "xlarge",
   };
+}
+
+/** Whether a folder's tiles show their names. Hiding them (#2226) is for
+ *  browsing pictures: a folder without any keeps its names, since its icons
+ *  alone tell nothing apart (#2262). */
+export function showsTileNames(tileNames: boolean, entries: readonly FileEntry[]): boolean {
+  return tileNames || !entries.some((entry) => isImageFile(entry) || isVideoMediaFile(entry));
+}
+
+/** Inline rename edits a tile's visible name, so a Tiles view whose names are
+ *  hidden (#2226) has none to edit; every other view always shows names. */
+export function canRenameInline(viewMode: string, namesShown: boolean): boolean {
+  return viewMode !== "tiles" || namesShown;
 }
 
 /**

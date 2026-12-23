@@ -257,7 +257,6 @@ describe("Turborepo task cache", () => {
       TEST_CACHE_WRITE: "true",
       UNIT_SELECTION: "ALL",
       RUST_SUITE: "default",
-      RUST_SELECTION: "ALL",
       E2E_ENGINE: "chromium",
       E2E_SHARD_SPECS: "e2e/a.spec.ts",
     };
@@ -863,9 +862,6 @@ describe("ci.yml cache wiring", () => {
   const steps = (job: string) => ci.jobs[job].steps as Step[];
   const targets: Record<string, string> = {
     "frontend-checks": "unit",
-    chromium: "chromium-${{ matrix.shard }}",
-    "chromium-view-modes": "chromium-view-modes-${{ matrix.shard }}",
-    "webkit-tests": "webkit-${{ matrix.shard }}",
     "rust-suite": "rust-${{ matrix.suite }}",
   };
 
@@ -910,8 +906,6 @@ describe("ci.yml cache wiring", () => {
     expect(read(events["fork PR"], {}, { TEST_CACHE: "off" })).toBe("false");
   });
 
-  // Browser jobs install nothing per shard: they run in the Playwright image
-  // (#1367, tests/ci-playwright-container.test.ts).
   it.each([
     ["rust-suite", "Install Tauri Linux system dependencies"],
     ["rust-suite", "Swatinem/rust-cache@v2"],

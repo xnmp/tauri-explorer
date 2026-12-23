@@ -257,7 +257,7 @@ export function staleEntries(files, now, maxAgeMs) {
 /** @param {string} target */
 function targetTask(target) {
   if (target === "unit") return "ci:unit";
-  if (/^rust-(default|opt-in)$/.test(target)) return "ci:rust";
+  if (/^rust-(shared|default|opt-in)$/.test(target)) return "ci:rust";
   if (/^(chromium|webkit|chromium-view-modes)-[1-9]\d*$/.test(target)) return "ci:e2e";
   throw new Error(`test-cache: unknown target ${target}`);
 }

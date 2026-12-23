@@ -334,6 +334,140 @@ fn now_epoch_ms() -> f64 {
         .unwrap_or(0.0)
 }
 
+/// Phase timer and [`FrontendRecord`] builder for one directory load's
+/// slow-load diagnostic (#1022).
+pub struct LoadWatch {
+    id: String,
+    path: String,
+    reason: &'static str,
+    started_at_ms: f64,
+    pub started_mono: std::time::Instant,
+    phases: Vec<FrontendPhase>,
+    active: Option<(&'static str, std::time::Instant)>,
+    pub recorded_pending: bool,
+    pub settled: bool,
+}
+
+impl LoadWatch {
+    pub fn start(
+        ticket: u64,
+        path: String,
+        reason: &'static str,
+        initial_phase: &'static str,
+        now: std::time::Instant,
+    ) -> Self {
+        let started_at_ms = now_epoch_ms();
+        let id = report::format_trace_id(started_at_ms as u64, &format!("t{ticket}"));
+        Self {
+            id,
+            path,
+            reason,
+            started_at_ms,
+            started_mono: now,
+            phases: Vec::new(),
+            active: Some((initial_phase, now)),
+            recorded_pending: false,
+            settled: false,
+        }
+    }
+
+    pub fn enter(&mut self, phase: &'static str, now: std::time::Instant) {
+        if let Some((prev, start)) = self.active.take() {
+            self.phases.push(FrontendPhase {
+                phase: prev.into(),
+                start_ms: start
+                    .saturating_duration_since(self.started_mono)
+                    .as_secs_f64()
+                    * 1000.0,
+                duration_ms: now.saturating_duration_since(start).as_secs_f64() * 1000.0,
+                pending: false,
+            });
+        }
+        self.active = Some((phase, now));
+    }
+
+    /// Marks the load as having crossed the pending threshold and builds its
+    /// pending record, unless it has already settled.
+    pub fn record_pending(
+        &mut self,
+        now: std::time::Instant,
+        spinner_visible: bool,
+    ) -> Option<FrontendRecord> {
+        if self.settled {
+            return None;
+        }
+        self.recorded_pending = true;
+        Some(self.snapshot(now, spinner_visible, "pending", None))
+    }
+
+    /// Settles the load and returns its final record if it was previously
+    /// recorded pending or met [`report::SLOW_LOAD_THRESHOLD_MS`].
+    pub fn finish(
+        &mut self,
+        now: std::time::Instant,
+        spinner_visible: bool,
+        outcome: &str,
+        entries: Option<u64>,
+    ) -> Option<FrontendRecord> {
+        if self.settled {
+            return None;
+        }
+        self.settled = true;
+        let elapsed = now.saturating_duration_since(self.started_mono);
+        (self.recorded_pending || elapsed >= Duration::from_millis(report::SLOW_LOAD_THRESHOLD_MS))
+            .then(|| self.snapshot(now, spinner_visible, outcome, entries))
+    }
+
+    pub fn snapshot(
+        &self,
+        now: std::time::Instant,
+        spinner_visible: bool,
+        outcome: &str,
+        entries: Option<u64>,
+    ) -> FrontendRecord {
+        let elapsed_ms = now
+            .saturating_duration_since(self.started_mono)
+            .as_secs_f64()
+            * 1000.0;
+        let is_pending = outcome == "pending";
+        let mut phases = self.phases.clone();
+        let pending_phase = if let Some((phase, start)) = self.active {
+            phases.push(FrontendPhase {
+                phase: phase.into(),
+                start_ms: start
+                    .saturating_duration_since(self.started_mono)
+                    .as_secs_f64()
+                    * 1000.0,
+                duration_ms: now.saturating_duration_since(start).as_secs_f64() * 1000.0,
+                pending: is_pending,
+            });
+            is_pending.then(|| phase.to_string())
+        } else {
+            None
+        };
+        FrontendRecord {
+            id: self.id.clone(),
+            path: self.path.clone(),
+            requested_path: None,
+            pane: None,
+            reason: self.reason.into(),
+            spinner_visible,
+            started_at: self.started_at_ms,
+            captured_at: self.started_at_ms + elapsed_ms,
+            elapsed_ms,
+            threshold_ms: report::SLOW_LOAD_THRESHOLD_MS as f64,
+            outcome: outcome.into(),
+            pending_phase,
+            phases,
+            queued_behind: None,
+            entries,
+            drive_kind: None,
+            since_boot_ms: None,
+            others_in_flight: Vec::new(),
+        }
+    }
+}
+
 fn fallback_threshold_ms() -> f64 {
     NATIVE_FALLBACK_AFTER.as_millis() as f64
 }

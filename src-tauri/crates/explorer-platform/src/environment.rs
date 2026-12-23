@@ -74,7 +74,8 @@ pub struct Probe {
     pub os_name: Option<String>,
     pub os: &'static str,
     pub arch: &'static str,
-    pub webview_engine: &'static str,
+    /// `None` for a shell without a webview, which reports no such field.
+    pub webview_engine: Option<&'static str>,
     pub webview_version: Option<String>,
     pub renderer: Option<String>,
     pub session_type: Option<String>,
@@ -109,17 +110,11 @@ fn present(value: Option<&str>) -> Option<&str> {
 
 pub fn summarize(probe: &Probe) -> Vec<EnvironmentField> {
     let os_name = present(probe.os_name.as_deref()).unwrap_or(probe.os);
-    let mut fields = vec![
-        field("OS", format!("{os_name} ({})", probe.arch)),
-        field(
-            "Webview",
-            format!(
-                "{} {}",
-                probe.webview_engine,
-                present(probe.webview_version.as_deref()).unwrap_or("unknown")
-            ),
-        ),
-    ];
+    let mut fields = vec![field("OS", format!("{os_name} ({})", probe.arch))];
+    if let Some(engine) = probe.webview_engine {
+        let version = present(probe.webview_version.as_deref()).unwrap_or("unknown");
+        fields.push(field("Webview", format!("{engine} {version}")));
+    }
     if let Some(renderer) = present(probe.renderer.as_deref()) {
         fields.push(field("Renderer", renderer));
     }
@@ -463,7 +458,7 @@ fn probe() -> Probe {
         os_name: os_name(),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
-        webview_engine: WEBVIEW_ENGINE,
+        webview_engine: WEBVIEW_VERSION.get().map(|_| WEBVIEW_ENGINE),
         webview_version: WEBVIEW_VERSION.get().and_then(|probe| probe()),
         renderer: RENDERER.get().cloned(),
         session_type,
@@ -487,7 +482,7 @@ static WEBVIEW_VERSION: OnceLock<fn() -> Option<String>> = OnceLock::new();
 /// Install the shell's webview version probe (the Tauri app passes
 /// `tauri::webview_version`, #2044). It runs inside the one-time probe, off
 /// the startup path, so install it before anything can call [`summary`]; a
-/// shell without a webview installs none and the version renders as unknown.
+/// shell without a webview installs none and reports no webview.
 pub fn set_webview_version_probe(probe: fn() -> Option<String>) {
     let _ = WEBVIEW_VERSION.set(probe);
 }

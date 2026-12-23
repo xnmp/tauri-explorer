@@ -22,8 +22,8 @@
   .toggle {
     position: relative;
     display: inline-block;
-    flex: 0 0 44px;
-    height: 24px;
+    flex: 0 0 36px;
+    height: 20px;
     cursor: pointer;
   }
 
@@ -38,7 +38,7 @@
     inset: 0;
     background: var(--control-fill-secondary);
     border: 1px solid var(--control-stroke);
-    border-radius: 12px;
+    border-radius: 10px;
     transition:
       background-color var(--transition-fast),
       border-color var(--transition-fast);
@@ -47,8 +47,8 @@
   .toggle-slider::before {
     content: "";
     position: absolute;
-    height: 18px;
-    width: 18px;
+    height: 14px;
+    width: 14px;
     left: 2px;
     bottom: 2px;
     background: var(--text-secondary);
@@ -62,7 +62,7 @@
   }
 
   .toggle input:checked + .toggle-slider::before {
-    transform: translateX(20px);
+    transform: translateX(16px);
     background: var(--text-on-accent);
   }
 

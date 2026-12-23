@@ -14,15 +14,6 @@
             "command": "~/.claude/hooks/git/block_edit_protected_branch.sh"
           }
         ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "~/.claude/hooks/git/git_rules.sh"
-          }
-        ]
       }
     ],
     "PostToolUse": [

@@ -79,3 +79,9 @@ e2e-tauri/logs/
 
 # Agent/dev worktrees
 .worktrees/
+
+# Visual-parity harness build output (src-tauri/crates/explorer-gpui/scripts/parity/run.sh)
+/target-parity/
+
+# Public signing keys exported by scripts/linux-repos.sh
+/packaging/linux-repos/keys/

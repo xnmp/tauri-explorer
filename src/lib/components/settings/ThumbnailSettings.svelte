@@ -1,6 +1,6 @@
 <!--
   ThumbnailSettings — the Appearance thumbnail rows: the Tiles "Thumbnail
-  Size" and the "Thumbnails in Details and List" toggle (#1465), which shows
+  Size", the Tiles file-names toggle (#2226) and the "Thumbnails in Details and List" toggle (#1465), which shows
   48px thumbnails in taller Details and List rows.
 -->
 <script lang="ts">
@@ -32,8 +32,15 @@
   </select>
 </SettingRow>
 
+<SettingRow label="Show File Names in Tiles"
+  description="When off, names appear on hover"
+  hidden={!matches(...rows.tileNames)}>
+  <SettingToggle checked={settingsStore.state.tileNames}
+    onchange={() => settingsStore.update({ tileNames: !settingsStore.state.tileNames })} />
+</SettingRow>
+
 <SettingRow label="Thumbnails in Details and List"
-  description="Show image and video thumbnails in taller Details and List rows"
+  description="Show image and video thumbnails in taller rows"
   hidden={!matches(...rows.rowThumbnails)}>
   <SettingToggle checked={settingsStore.state.rowThumbnails}
     onchange={() => settingsStore.update({ rowThumbnails: !settingsStore.state.rowThumbnails })} />

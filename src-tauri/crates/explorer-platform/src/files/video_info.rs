@@ -1,7 +1,6 @@
 //! Best-effort video codec identification and save-a-copy for previews the
 //! shell cannot decode. Probing reads bounded head/tail windows only. The
 //! app's `files::video_info` commands forward here (#2046).
-#![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 use super::object_id::ObjectId;
 use crate::error::AppError;
 use serde::Serialize;
@@ -153,18 +152,12 @@ pub async fn probe_video_codec(path: String) -> VideoCodecInfo {
 /// the source between this check and the copy can still truncate the source.
 /// Before #1588 every alias did; now only that race does.
 pub async fn save_file_copy(source: String, destination: String) -> Result<(), AppError> {
-    // Phase 1 of #1592: refuse escaped (non-UTF-8) wire paths before any probe.
-    let source = crate::wire_path::native_text(&source)?.into_owned();
-    let destination = crate::wire_path::native_text(&destination)?.into_owned();
+    let source = crate::wire_path::decode(&source)?.into_owned();
+    let destination = crate::wire_path::decode(&destination)?.into_owned();
     crate::executor::spawn_blocking(move || {
-        save_copy(
-            Path::new(&source),
-            Path::new(&destination),
-            super::file_identity::of_path,
-        )
+        save_copy(&source, &destination, super::file_identity::of_path)
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {e}")))?
+    .await?
 }
 
 fn save_copy(
@@ -174,7 +167,7 @@ fn save_copy(
 ) -> Result<(), AppError> {
     let source_metadata = match std::fs::metadata(source) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(AppError::NotFound(source.to_string_lossy().into_owned()))
+            return Err(AppError::NotFound(source.display().to_string()))
         }
         other => other?,
     };
@@ -231,7 +224,8 @@ fn is_same_file(
 /// exact comparison is only a fallback for the injected test seam.
 fn same_canonical_path(a: &Path, b: &Path) -> bool {
     if cfg!(windows) {
-        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+        crate::wire_path::encode_path(a).to_lowercase()
+            == crate::wire_path::encode_path(b).to_lowercase()
     } else {
         a == b
     }

@@ -38,7 +38,7 @@ jobs:
 
   # PRs into main do not run CI (#1367); the code's dev push did. Before
   # anything is built or tagged, require a dev commit with this exact tree to
-  # have a successful dev push CI run and native smoke (waiting for a dev run
+  # have a successful dev push CI run and GPUI platforms run (waiting for a dev run
   # still in progress). Runs only when a release would happen: a push to main
   # whose version is already tagged builds nothing. A tree that never reached
   # dev (a direct main commit) cannot be released. release-gate.yml runs the
@@ -47,7 +47,7 @@ jobs:
     needs: version-check
     if: needs.version-check.outputs.tag_exists == 'false'
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 195
     permissions:
       contents: read
       actions: read
@@ -61,7 +61,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           git fetch --no-tags origin +refs/heads/dev:refs/remotes/origin/dev
-          node scripts/release-ci-gate.mjs --wait-minutes 60
+          node scripts/release-ci-gate.mjs --wait-minutes 180
 
   build:
     needs: [version-check, dev-ci-gate]
@@ -82,7 +82,6 @@ jobs:
           - os: macos-latest
             artifact-name: macos-arm64-bundles
             rust-target: aarch64-apple-darwin
-            tauri-args: --target aarch64-apple-darwin
             artifact-paths: |
               src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
               src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz
@@ -98,28 +97,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
+      # For tauri-cli; the app's crate pins its own toolchain.
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust-target }}
 
-      - name: Cache cargo registry and tauri-cli
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.cargo/bin/cargo-tauri
-            ~/.cargo/bin/cargo-tauri.exe
-          key: ${{ runner.os }}-cargo-tauri-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-tauri-
-
       - name: Install tauri-cli
         shell: bash
-        run: cargo install tauri-cli --locked || true
+        run: scripts/install-tauri-cli.sh
 
       # Bounded and cached (#1371): a stalled mirror fails here, in setup.
       - name: Install Linux dependencies
@@ -128,16 +113,8 @@ jobs:
         uses: ./.github/actions/tauri-linux-deps
         with:
           packages: >-
-            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev
-            patchelf libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev
-            nasm
-
-      # bun.lock records optional packages for every supported platform and
-      # selects the matching binaries on each runner. Keep it so the Tauri API
-      # minor version stays aligned with the Rust crate during release builds.
-      - name: Install frontend dependencies
-        shell: bash
-        run: bun install --frozen-lockfile
+            libasound2-dev libdbus-1-dev libglib2.0-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
+            libwayland-dev libfontconfig-dev libvulkan-dev cmake nasm patchelf file
 
       # Self-update signatures (#1679, docs/auto-update.md). Installed apps
       # trust only this key's public half (tauri.conf.json plugins.updater),
@@ -169,24 +146,48 @@ jobs:
           SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
         run: node scripts/windows-signing.mjs mode >> "$GITHUB_OUTPUT"
 
-      - name: Build Tauri app
+      # APT and RPM repositories (#2001, docs/linux-repos.md). The repository
+      # variable LINUX_REPO_KEY switches them on; unset, the packages ship
+      # without a repository, with a warning. Before the build, so a missing or
+      # wrong key fails in seconds.
+      - name: Decide Linux package repositories
+        id: linuxrepos
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          LINUX_REPO_KEY: ${{ vars.LINUX_REPO_KEY }}
+          LINUX_REPO_PRIVATE_KEY: ${{ secrets.LINUX_REPO_PRIVATE_KEY }}
+        run: scripts/linux-repos.sh prepare >> "$GITHUB_OUTPUT"
+
+      # The released app is the GPUI shell (ADR 0032).
+      - name: Build the app
         if: runner.os != 'macOS'
         shell: bash
-        # linuxdeploy (AppImage) runs `strip` on the binary unless NO_STRIP is
-        # set, which would discard the symbol table Cargo's
-        # `strip = "debuginfo"` keeps for readable panic backtraces (#1682).
-        # Only linuxdeploy reads it; the Windows build ignores it.
+        run: scripts/build-app.sh
+
+      - name: Pack the Linux bundles
+        if: runner.os == 'Linux'
+        shell: bash
         env:
-          NO_STRIP: "true"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: cargo tauri build ${{ matrix.tauri-args }} --config src-tauri/tauri.updater.conf.json
+          LINUX_REPOS: ${{ steps.linuxrepos.outputs.mode }}
+          LINUX_REPO_PRIVATE_KEY: ${{ secrets.LINUX_REPO_PRIVATE_KEY }}
+        run: scripts/linux-packages.sh
+
+      - name: Pack the Windows installers
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: cargo tauri bundle --config src-tauri/tauri.updater.conf.json
 
       # Developer ID signing + notarization of the .app and DMG (#1671). The
       # script fails closed once credentials exist; with none it builds an
       # unsigned DMG and warns, unless the repository variable
       # MACOS_REQUIRE_SIGNING is 1. Setup and renewal: docs/macos-signing.md.
-      - name: Build, sign and notarize Tauri app (macOS)
+      - name: Build, sign and notarize the app (macOS)
         if: runner.os == 'macOS'
         shell: bash
         timeout-minutes: 120
@@ -476,3 +477,96 @@ jobs:
           args=(-X PUT "repos/$TAP/contents/$path" -f message="tauri-explorer $version" -f content="$(base64 -w0 cask.rb)")
           [[ -n $sha ]] && args+=(-f sha="$sha")
           gh api "${args[@]}" --jq '.commit.html_url'
+
+  # The APT and RPM repositories the packages point at (#2001,
+  # docs/linux-repos.md), as this repository's GitHub Pages site. Each release
+  # replaces the whole site. A job of its own, after the release exists, so
+  # "Re-run failed jobs" retries only this.
+  linux-repos:
+    needs: [version-check, dev-ci-gate, release]
+    if: vars.LINUX_REPO_KEY != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-bundles
+          path: artifacts
+
+      - name: Install repository tools
+        timeout-minutes: 10
+        uses: ./.github/actions/tauri-linux-deps
+        with:
+          packages: apt-utils createrepo-c gnupg rpm
+
+      - name: Build the signed repositories
+        env:
+          LINUX_REPO_KEY: ${{ vars.LINUX_REPO_KEY }}
+          LINUX_REPO_PRIVATE_KEY: ${{ secrets.LINUX_REPO_PRIVATE_KEY }}
+        run: scripts/linux-repos.sh build artifacts/deb/*.deb artifacts/rpm/*.rpm site
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v5
+
+  # The AUR package tauri-explorer-bin (#2001). AUR_SSH_KEY is the private half
+  # of an SSH key registered with the AUR account that maintains it; without
+  # it the job warns and skips.
+  aur:
+    needs: [version-check, dev-ci-gate, release]
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    permissions:
+      contents: read
+    steps:
+      - name: Check for the AUR key
+        id: key
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+        run: |
+          if [[ -z $AUR_SSH_KEY ]]; then
+            echo "::warning::AUR_SSH_KEY is not set; tauri-explorer-bin was not updated on the AUR (docs/linux-repos.md)"
+          else
+            echo "set=1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install packaging tools
+        if: steps.key.outputs.set
+        run: pacman -Syu --noconfirm --needed git openssh pacman-contrib
+
+      - uses: actions/checkout@v7
+        if: steps.key.outputs.set
+
+      - name: Update the AUR package
+        if: steps.key.outputs.set
+        env:
+          VERSION: ${{ needs.version-check.outputs.version }}
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          useradd -m builder
+          install -d -m700 -o builder ~builder/.ssh
+          install -m600 -o builder /dev/stdin ~builder/.ssh/id <<<"$AUR_SSH_KEY"
+          # The AUR's published host key, SHA256:RFzBCUItH9LZS0cKB5UE6ceAYhBD5C8GeOBip8Z11+4
+          echo "aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN" > /etc/ssh/ssh_known_hosts
+          cp -r scripts packaging ~builder/
+          chown -R builder ~builder
+          runuser -u builder -- env HOME=/home/builder VERSION="${VERSION#v}" \
+            GIT_SSH_COMMAND="ssh -i /home/builder/.ssh/id" bash -euo pipefail -c '
+              cd ~
+              git config --global user.name "github-actions[bot]"
+              git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git config --global init.defaultBranch master
+              git clone ssh://aur@aur.archlinux.org/tauri-explorer-bin.git aur
+              scripts/publish-aur.sh "$VERSION" aur'

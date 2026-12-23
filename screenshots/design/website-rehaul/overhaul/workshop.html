@@ -519,6 +519,7 @@ body.live #app iframe { opacity: 1; }
 .notice-card .cmd { display: grid; gap: 6px; font-size: 13px; }
 .notice-card code { font: 500 12.5px/1.4 var(--wb-mono); font-variation-settings: "wdth" 87; color: var(--h-text); }
 .notice-card .cmd > code { display: block; padding: 10px 12px; border-radius: 8px; background: var(--m-well); box-shadow: inset 0 0 0 1px var(--m-line-2); user-select: all; }
+.notice-card [hidden] { display: none; }
 body.offline .floor { grid-template-columns: minmax(0, 1fr); }
 body.offline .rail, body.offline .sheen, body.offline .dock, body.offline .stage .boot { display: none; }
 
@@ -636,7 +637,8 @@ body.offline .rail, body.offline .sheen, body.offline .dock, body.offline .stage
         <h2>The live window needs a local server</h2>
         <p data-why></p>
         <p class="cmd"><span>From the repository:</span><code data-cmd></code><span>then open <code>http://127.0.0.1:1455/workshop.html</code></span></p>
-        <a class="btn primary" href="workshop-sim.html">Open the simulation instead</a>
+        <button class="btn primary" type="button" data-retry onclick="location.reload()">Try again</button>
+        <a class="btn" href="workshop-sim.html">Open the simulation instead</a>
       </div>
     </div>
     <div class="sheen" aria-hidden="true"><i></i></div>
@@ -831,11 +833,15 @@ function offline(kind) {
   const n = document.querySelector("#notice");
   const TEXT = {
     file: ["The live window needs a local server", "This page runs the real app in a frame, and browsers only allow that over http."],
-    ready: ["The live window did not start", "The app in the frame did not report ready. The demo build may be missing or out of date."],
+    ready: ["The live window did not start", "The app in this page took too long to start."],
     boot: ["The live window could not load its files", "The app started but could not read this page's files, so it would have shown a different computer."],
   }[kind] || [];
   n.querySelector("h2").textContent = TEXT[0];
   n.querySelector("[data-why]").textContent = TEXT[1];
+  // The build commands help only whoever is serving the page themselves.
+  const local = ["", "localhost", "127.0.0.1"].includes(location.hostname);
+  n.querySelector(".cmd").hidden = !local;
+  n.querySelector("[data-retry]").hidden = kind === "file";
   n.querySelector("[data-cmd]").textContent = kind === "file" ? "bun run demo:serve" : "bun run build:demo && bun run demo:serve";
   n.hidden = false;
   document.body.classList.add("offline");

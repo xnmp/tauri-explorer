@@ -1,0 +1,31 @@
+name: GPUI crate setup
+description: System libraries, build cache and a canonical temporary directory for building and testing explorer-gpui
+runs:
+  using: composite
+  steps:
+    - name: Install Linux dependencies
+      if: runner.os == 'Linux'
+      uses: ./.github/actions/tauri-linux-deps
+      with:
+        packages: >-
+          libasound2-dev libdbus-1-dev libglib2.0-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
+          libwayland-dev libfontconfig-dev libvulkan-dev cmake nasm ffmpeg
+          xclip wl-clipboard
+
+    # Saved from dev only: the repository's cache is 10 GB in all, and a
+    # branch restores dev's (#2306).
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: src-tauri/crates/explorer-gpui
+        save-if: ${{ github.ref == 'refs/heads/dev' }}
+
+    # As rust-platforms.yml: tests need a canonical temporary root (macOS'
+    # /var symlink, the Windows runner's 8.3 RUNNER~1).
+    - name: Use a canonical temporary directory
+      shell: bash
+      run: |
+        if [ "$RUNNER_OS" = Windows ]; then
+          printf 'TMP=%s\nTEMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+        else
+          printf 'TMPDIR=%s\n' "$(cd "$RUNNER_TEMP" && pwd -P)" >> "$GITHUB_ENV"
+        fi

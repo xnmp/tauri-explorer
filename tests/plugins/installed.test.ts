@@ -14,7 +14,7 @@ const entry: InstalledPackage = {
 describe("package installation", () => {
   it("publishes manifest owners before loading and releases failed/disabled owners during overlapping discovery", async () => {
     const finishDiscovery = fileViewRegistry.beginLoading();
-    const invalid = { ...entry, enabled: true, manifest: { ...entry.manifest, id: "broken", sdkVersion: 4, contributions: ["broken"] } };
+    const invalid = { ...entry, enabled: true, manifest: { ...entry.manifest, id: "broken", sdkVersion: 99, contributions: ["broken"] } };
     const disabled = { ...entry, manifest: { ...entry.manifest, id: "disabled", contributions: ["disabled"] } };
     invoke.mockResolvedValue([invalid, disabled]);
     const observations: unknown[] = [];
@@ -54,14 +54,21 @@ describe("package installation", () => {
   });
 
   it("reports a package that installed successfully but cannot activate", async () => {
-    const incompatible = { ...entry, enabled: true, manifest: { ...entry.manifest, sdkVersion: 4 } };
+    const incompatible = { ...entry, enabled: true, manifest: { ...entry.manifest, sdkVersion: 99 } };
     invoke.mockImplementation(async (command: string) => command === "pick_file" ? "/downloads/Fixture.teplugin" : command === "list_installed_plugins" ? [incompatible] : incompatible);
     await expect(installPackage(registry)).rejects.toThrow("Fixture was installed but could not start");
     expect(invoke).toHaveBeenCalledWith("install_plugin", { path: "/downloads/Fixture.teplugin" });
   });
 
+  it("accepts an SDK 4 package without a web interface: its native one needs no loading", async () => {
+    const native = { ...entry, enabled: true, manifest: { ...entry.manifest, id: "native", sdkVersion: 4, frontend: "", svelteVersion: "" } };
+    invoke.mockResolvedValue([native]);
+    await refreshInstalledPackages(registry);
+    expect(packageFailure("native")).toBeUndefined();
+  });
+
   it("clears a start failure once the package is disabled or uninstalled", async () => {
-    const broken = { ...entry, enabled: true, manifest: { ...entry.manifest, id: "stale", sdkVersion: 4 } };
+    const broken = { ...entry, enabled: true, manifest: { ...entry.manifest, id: "stale", sdkVersion: 99 } };
     invoke.mockResolvedValue([broken]);
     await refreshInstalledPackages(registry);
     expect(packageFailure("stale")).toContain("requires a different plugin host");

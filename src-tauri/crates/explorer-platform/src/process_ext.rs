@@ -13,11 +13,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::error::{AppError, ProcessRunError};
+#[path = "process_ext/owned_tree.rs"]
+pub mod owned_tree;
 #[path = "process_ext/pipe_capture.rs"]
 pub mod pipe_capture;
 #[cfg(windows)]
 #[path = "process_ext/windows_job.rs"]
-mod windows_job;
+pub mod windows_job;
 
 /// Mark a `Command` so it does not pop a console window on Windows.
 pub trait NoConsole {

@@ -70,12 +70,6 @@
     margin-bottom: 8px;
     border-bottom: 1px solid var(--divider);
   }
-  .packages :global(.setting-row) {
-    gap: 16px;
-  }
-  .packages :global(.setting-row:last-child) {
-    border-bottom: none;
-  }
   .package-controls {
     display: flex;
     flex-shrink: 0;

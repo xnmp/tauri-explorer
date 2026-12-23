@@ -9,7 +9,7 @@
   import { previewResizeSpec } from "$lib/domain/preview-size";
   import { windowTabsManager } from "$lib/state/window-tabs.svelte";
   import type { PreviewImageOptions } from "$lib/state/preview-image";
-  import { createPreviewContentLoader, type PreviewContent } from "$lib/state/preview-content";
+  import { createPreviewContentLoader, truncationNotice, type PreviewContent } from "$lib/state/preview-content";
   import { classifyPreview, paneFullscreenable } from "$lib/domain/preview-kind";
   import { createPreviewFileHold } from "$lib/state/preview-file-hold";
   import { needsFullResolution, renditionMaxEdge } from "$lib/domain/preview-rendition";
@@ -374,8 +374,8 @@
       {:else}
         <div class="preview-empty"><span>No preview available</span></div>
       {/if}
-      {#if "truncatedLines" in content && content.truncatedLines > 0}
-        <div class="preview-truncated">Showing first 200 of {content.truncatedLines.toLocaleString()} {content.truncatedLabel}</div>
+      {#if "truncatedLines" in content && truncationNotice(content)}
+        <div class="preview-truncated">{truncationNotice(content)}</div>
       {/if}
     </div>
 

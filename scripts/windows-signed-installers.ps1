@@ -18,7 +18,7 @@
 # covers the pre-Authenticode bytes (installed apps would reject that update).
 #
 # Needs TAURI_SIGNING_PRIVATE_KEY (and its password, if any) in the
-# environment, as `cargo tauri build` does.
+# environment, as `cargo tauri bundle` does.
 
 param(
   [Parameter(Mandatory = $true)][string]$SignedDir,
@@ -93,7 +93,7 @@ Assert-SignPathSigned $inner[0].FullName
 Remove-Item -LiteralPath $extract -Recurse -Force
 
 # Authenticode signing changed the installer bytes, so the updater signatures
-# `cargo tauri build` wrote no longer match. Replace them.
+# `cargo tauri bundle` wrote no longer match. Replace them.
 foreach ($installer in $installers) {
   $updaterSig = "$($installer.FullName).sig"
   Remove-Item -LiteralPath $updaterSig -Force -ErrorAction SilentlyContinue

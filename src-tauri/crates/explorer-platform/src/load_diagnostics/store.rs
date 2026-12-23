@@ -10,7 +10,6 @@ use super::trace::valid_trace_id;
 use serde::{de::DeserializeOwned, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const MAX_RECORDS: usize = 20;
 pub const MAX_RECORD_BYTES: usize = 64 * 1024;
@@ -53,13 +52,7 @@ pub fn write<T: Serialize>(dir: &Path, id: &str, record: &T) -> io::Result<()> {
         ));
     }
     std::fs::create_dir_all(dir)?;
-    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let temporary = dir.join(format!(".{id}.{sequence}.tmp"));
-    std::fs::write(&temporary, &bytes)?;
-    std::fs::rename(&temporary, &path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&temporary);
-    })?;
+    crate::config::write_cache_at(&path, &bytes)?;
     prune(dir);
     Ok(())
 }

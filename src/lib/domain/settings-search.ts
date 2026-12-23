@@ -1,14 +1,8 @@
-/** Multi-token substring/subsequence matching shared by both Settings menus. */
+/** Settings search, shared by both Settings menus: every word of the query must
+ *  start a word (or punctuation mark) somewhere in `terms`. */
 export function matchesSettingsQuery(query: string, ...terms: string[]): boolean {
-  const needle = query.toLowerCase().trim();
-  if (!needle) return true;
-  const haystack = terms.join(" ").toLowerCase();
-  const isSubsequence = (token: string): boolean => {
-    let i = 0;
-    for (let j = 0; j < haystack.length && i < token.length; j++) {
-      if (haystack[j] === token[i]) i++;
-    }
-    return i === token.length;
-  };
-  return needle.split(/\s+/).every(token => haystack.includes(token) || isSubsequence(token));
+  const text = terms.join(" ").toLowerCase();
+  const wordStarts = [...text.matchAll(/[\p{L}\p{N}]+|[^\p{L}\p{N}\s]/gu)].map((word) => word.index);
+  return query.toLowerCase().split(/\s+/).filter(Boolean)
+    .every((token) => wordStarts.some((start) => text.startsWith(token, start)));
 }

@@ -25,7 +25,7 @@ use crate::git_common::{open_repo_at, to_app_err};
 /// One entry in the commit log. `oid` is the full 40-char SHA; `short_oid` is
 /// the abbreviated form for display. `parents` are full OIDs (0 = root,
 /// 1 = normal, 2+ = merge) — the graph renderer uses these as edges.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CommitInfo {
     pub oid: String,
     pub short_oid: String,
@@ -47,7 +47,7 @@ pub struct CommitInfo {
 }
 
 /// A decorating ref pointing at a commit.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RefInfo {
     /// Display name, e.g. `main`, `origin/main`, `v1.0`.
     pub name: String,

@@ -732,8 +732,7 @@ pub async fn git_failed_ci_checks(
         ];
         failed_actions_checks(&gh_pr_checks_output(&repo_root, &args)?)
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {e}")))?
+    .await?
 }
 
 /// Return the failed output for one Actions job via the GitHub CLI. IDs were
@@ -760,14 +759,11 @@ pub async fn git_failed_ci_check_log(
             log: run_gh(&repo_root, &args)?,
         })
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {e}")))?
+    .await?
 }
 
 pub async fn git_issues_url(repo_root: String) -> Result<Option<String>, AppError> {
-    crate::executor::spawn_blocking(move || git_issues_url_for_root(&repo_root))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {e}")))?
+    crate::executor::spawn_blocking(move || git_issues_url_for_root(&repo_root)).await?
 }
 
 /// Open PRs for the repo at `repo_root`, decorated for the git graph's ref
@@ -808,8 +804,7 @@ pub async fn git_open_prs(repo_root: String) -> Result<Vec<PrInfo>, AppError> {
             }
         }
     })
-    .await
-    .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+    .await?
 }
 
 #[cfg(test)]
@@ -1189,7 +1184,7 @@ mod tests {
 }
 
 /// Explicit GitHub mutation request; strings are passed as argv, never a shell.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(
     tag = "action",
     rename_all = "camelCase",
@@ -1214,12 +1209,47 @@ pub enum PrAction {
     },
 }
 
-#[derive(Debug, Deserialize)]
+impl PrAction {
+    pub fn repo_slug(&self) -> &str {
+        match self {
+            PrAction::Create { repo_slug, .. }
+            | PrAction::Merge { repo_slug, .. }
+            | PrAction::Approve { repo_slug, .. } => repo_slug,
+        }
+    }
+
+    pub fn pr_number(&self) -> Option<u64> {
+        match self {
+            PrAction::Create { .. } => None,
+            PrAction::Merge { pr_number, .. } | PrAction::Approve { pr_number, .. } => {
+                Some(*pr_number)
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PrMergeMethod {
     Merge,
     Squash,
     Rebase,
+}
+
+impl PrMergeMethod {
+    pub const ALL: [PrMergeMethod; 3] = [
+        PrMergeMethod::Squash,
+        PrMergeMethod::Merge,
+        PrMergeMethod::Rebase,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PrMergeMethod::Squash => "Squash",
+            PrMergeMethod::Merge => "Merge commit",
+            PrMergeMethod::Rebase => "Rebase",
+        }
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -1402,9 +1432,7 @@ fn pr_context(repo_root: &str) -> Result<PrContext, AppError> {
 }
 
 pub async fn git_pr_context(repo_root: String) -> Result<PrContext, AppError> {
-    crate::executor::spawn_blocking(move || pr_context(&repo_root))
-        .await
-        .map_err(|e| AppError::Other(format!("Task join error: {e}")))?
+    crate::executor::spawn_blocking(move || pr_context(&repo_root)).await?
 }
 
 #[cfg(all(test, unix))]

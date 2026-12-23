@@ -5,7 +5,7 @@
  */
 import { test, expect } from './fixtures';
 import { decodePng } from './png-pixels';
-import { waitForEntries, ALL_VIEW_MODES } from './helpers';
+import { waitForEntries, ALL_VIEW_MODES, openSettingsSection } from './helpers';
 
 const root = '/special-folder-proof';
 const folders = ['src', 'tests', 'docs', 'node_modules', '.github', 'images', 'scripts', 'public', 'dist', 'components', 'Downloads', 'Music', 'Folder', 'Repository'];
@@ -57,6 +57,7 @@ for (const mode of ALL_VIEW_MODES) {
       await page.keyboard.press('Control+,');
       const settings = page.locator('.settings-dialog');
       await expect(settings).toBeVisible();
+      await openSettingsSection(page, 'Appearance');
       await settings.locator('.icon-theme-select').selectOption(pack);
       await page.keyboard.press('Escape');
       await expect(settings).toBeHidden();

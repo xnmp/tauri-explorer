@@ -33,10 +33,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
       - uses: dtolnay/rust-toolchain@stable
 
       # Own key prefix, as in macos-signing-check.yml: this runs on dev, whose
@@ -55,10 +51,6 @@ jobs:
         shell: bash
         run: cargo install tauri-cli --locked || true
 
-      - name: Install frontend dependencies
-        shell: bash
-        run: bun install --frozen-lockfile
-
       - name: Require SignPath settings
         shell: bash
         env:
@@ -69,12 +61,14 @@ jobs:
           SIGNPATH_SIGNING_POLICY_SLUG: ${{ inputs.signing_policy }}
         run: node scripts/windows-signing.mjs mode
 
-      - name: Build Tauri app
+      - name: Build the installers
         shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: cargo tauri build --config src-tauri/tauri.updater.conf.json
+        run: |
+          scripts/build-app.sh
+          cargo tauri bundle --config src-tauri/tauri.updater.conf.json
 
       - name: Stage unsigned Windows installers for SignPath
         id: unsigned

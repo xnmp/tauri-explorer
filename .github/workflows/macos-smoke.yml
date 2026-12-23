@@ -5,9 +5,8 @@
 # The separate macos-native-ui workflow pilots Appium Mac2/XCTest outcomes.
 name: macOS Smoke
 
+# The WebView shell is not released (#2281), so this runs by hand only (#2306).
 on:
-  push:
-    branches: [dev]
   workflow_dispatch:
 
 # PRs share a group per PR ref and dev pushes one group per workflow, both

@@ -9,17 +9,18 @@
  */
 
 import { test, expect, type Page } from "./fixtures";
-import { ALL_VIEW_MODES, MULTI_SELECT_MODIFIER } from "./helpers";
+import { ALL_VIEW_MODES, MULTI_SELECT_MODIFIER, openSettingsSection } from "./helpers";
 
 async function waitForFileList(page: import("@playwright/test").Page) {
   await page.waitForSelector(".file-list");
   await page.locator(".entry-item").first().waitFor({ timeout: 10000 });
 }
 
-async function openSettings(page: import("@playwright/test").Page) {
+async function openSettings(page: import("@playwright/test").Page, section: "Appearance" | "Navigation Bar" = "Appearance") {
   await page.keyboard.press("Control+,");
   const dialog = page.locator(".settings-dialog");
   await expect(dialog).toBeVisible({ timeout: 2000 });
+  await openSettingsSection(page, section);
   return dialog;
 }
 
@@ -202,7 +203,7 @@ test.describe("Navigation Bar Buttons", () => {
   });
 
   test("toggling back button hides it from nav bar", async ({ page }) => {
-    await openSettings(page);
+    await openSettings(page, "Navigation Bar");
 
     const backToggle = await getSettingToggle(page, "Back");
     await expect(backToggle.input).toBeChecked();
@@ -216,7 +217,7 @@ test.describe("Navigation Bar Buttons", () => {
   });
 
   test("enabling refresh button shows it in nav bar", async ({ page }) => {
-    await openSettings(page);
+    await openSettings(page, "Navigation Bar");
 
     const refreshToggle = await getSettingToggle(page, "Refresh");
     await expect(refreshToggle.input).not.toBeChecked();
@@ -230,7 +231,7 @@ test.describe("Navigation Bar Buttons", () => {
   });
 
   test("nav button settings persist after reload", async ({ page }) => {
-    await openSettings(page);
+    await openSettings(page, "Navigation Bar");
 
     const refreshToggle = await getSettingToggle(page, "Refresh");
     await refreshToggle.check();
@@ -478,7 +479,7 @@ test.describe("Feature Interactions", () => {
 
   test("all settings reset clears nav button customization", async ({ page }) => {
     // First, customize: enable refresh button
-    await openSettings(page);
+    await openSettings(page, "Navigation Bar");
     const refreshToggle = await getSettingToggle(page, "Refresh");
     await refreshToggle.check();
     await closeSettings(page);

@@ -29,16 +29,16 @@ View release").
 
 ## Which installs self-update
 
-Decided at runtime by `src-tauri/crates/explorer-platform/src/update_check/eligibility.rs`. The bundle type
-that the Tauri bundler embeds in the binary is not enough: the AUR `-bin` package
-repacks the `.deb`, and the source `PKGBUILD` and Nix builds are `--no-bundle`.
+Decided at runtime by `src-tauri/crates/explorer-platform/src/self_update.rs` (`Env::plan`) from
+where the executable is, since one executable goes into every package. (The WebView shell reads
+the bundle type its bundler embeds instead: `update_check/eligibility.rs`.)
 
 | Install | Self-updates? | Why |
 | --- | --- | --- |
-| Windows NSIS `-setup.exe` / MSI | yes | |
-| macOS `.app` in a writable location | yes | not from a mounted DMG or App Translocation |
+| Windows NSIS `-setup.exe` / MSI | yes, each through its own installer | NSIS leaves `uninstall.exe` beside the executable; the MSI installs under Program Files. A copy anywhere else is notify only |
+| macOS `.app` in a folder the user can write | yes | not from a mounted DMG or App Translocation |
 | Linux AppImage | yes, when running from it and its directory is writable | the executable must lie in `$APPDIR` (an inherited `$APPIMAGE` alone could name another app's image) |
-| Linux `.deb` / `.rpm` | no, notify only | the package manager owns them; `dpkg -i` cannot pull new dependencies and the plugin's password fallbacks end in a terminal `sudo` |
+| Linux `.deb` / `.rpm` | no, notify only | the package manager owns them; `dpkg -i` cannot pull new dependencies and the plugin's password fallbacks end in a terminal `sudo`. Their updates come from the [package repositories](linux-repos.md) when those are on, and the notice says so |
 | Arch (`PKGBUILD`, AUR `-bin`), Nix, dev builds | no, notify only | the system package manager owns the files |
 
 The manifest still publishes `linux-x86_64-deb`/`-rpm` entries; only the app's
@@ -48,11 +48,13 @@ policy declines them, so enabling them later needs no release-format change.
 
 `release.yml`:
 
-- Each build job fails fast without `TAURI_SIGNING_PRIVATE_KEY`, then builds with
-  `--config src-tauri/tauri.updater.conf.json` (enables
+- Each build job fails fast without `TAURI_SIGNING_PRIVATE_KEY`, then runs
+  `scripts/build-app.sh`. On Windows and macOS `cargo tauri bundle` packs that
+  executable with `--config src-tauri/tauri.updater.conf.json` (enables
   `bundle.createUpdaterArtifacts`, so every bundle gets a `.sig`, and macOS also
   gets `tauri-explorer.app.tar.gz`). The overlay keeps local and other CI bundle
-  builds working without the key.
+  builds working without the key. On Linux `scripts/linux-packages.sh` packs and
+  signs the `.deb`, `.rpm` and AppImage.
 - On macOS, `scripts/macos-release-build.sh` rebuilds the updater archive after
   stapling the notarization ticket, re-signs it, and verifies the archived app.
 - The release job renames the macOS archive to

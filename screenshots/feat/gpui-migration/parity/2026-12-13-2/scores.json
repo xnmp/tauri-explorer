@@ -1,0 +1,10351 @@
+[
+ {
+  "scene": "images-tiles-narrow",
+  "ssim": 0.7666,
+  "changed_pct": 9.93,
+  "shift": [
+   -6,
+   0
+  ],
+  "raw_ssim": 0.7439,
+  "raw_changed_pct": 11.8,
+  "mean_delta": 10.85,
+  "regions": [
+   {
+    "x": 774,
+    "y": 64,
+    "w": 126,
+    "h": 384,
+    "changed_px": 7493
+   },
+   {
+    "x": 374,
+    "y": 672,
+    "w": 512,
+    "h": 16,
+    "changed_px": 3258
+   },
+   {
+    "x": 358,
+    "y": 16,
+    "w": 240,
+    "h": 32,
+    "changed_px": 2256
+   },
+   {
+    "x": 38,
+    "y": 368,
+    "w": 80,
+    "h": 64,
+    "changed_px": 1413
+   },
+   {
+    "x": 790,
+    "y": 80,
+    "w": 80,
+    "h": 64,
+    "changed_px": 1294
+   },
+   {
+    "x": 38,
+    "y": 512,
+    "w": 80,
+    "h": 80,
+    "changed_px": 1236
+   },
+   {
+    "x": 790,
+    "y": 368,
+    "w": 80,
+    "h": 64,
+    "changed_px": 1163
+   },
+   {
+    "x": 166,
+    "y": 80,
+    "w": 80,
+    "h": 64,
+    "changed_px": 1144
+   }
+  ],
+  "title": "Tiles over an images folder, narrow",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "islands-narrow",
+  "ssim": 0.806,
+  "changed_pct": 8.23,
+  "shift": [
+   0,
+   4
+  ],
+  "raw_ssim": 0.8266,
+  "raw_changed_pct": 6.88,
+  "mean_delta": 8.65,
+  "regions": [
+   {
+    "x": 16,
+    "y": 624,
+    "w": 880,
+    "h": 72,
+    "changed_px": 11419
+   },
+   {
+    "x": 16,
+    "y": 144,
+    "w": 864,
+    "h": 64,
+    "changed_px": 6796
+   },
+   {
+    "x": 16,
+    "y": 112,
+    "w": 864,
+    "h": 32,
+    "changed_px": 5121
+   },
+   {
+    "x": 128,
+    "y": 0,
+    "w": 720,
+    "h": 16,
+    "changed_px": 3276
+   },
+   {
+    "x": 80,
+    "y": 448,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2025
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1688
+   },
+   {
+    "x": 80,
+    "y": 400,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1189
+   },
+   {
+    "x": 192,
+    "y": 32,
+    "w": 128,
+    "h": 16,
+    "changed_px": 1174
+   }
+  ],
+  "title": "Floating Islands, narrow window",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "islands-narrow-dark",
+  "ssim": 0.8214,
+  "changed_pct": 7.81,
+  "shift": [
+   0,
+   4
+  ],
+  "raw_ssim": 0.8364,
+  "raw_changed_pct": 6.29,
+  "mean_delta": 8.59,
+  "regions": [
+   {
+    "x": 112,
+    "y": 16,
+    "w": 768,
+    "h": 48,
+    "changed_px": 10643
+   },
+   {
+    "x": 80,
+    "y": 400,
+    "w": 352,
+    "h": 32,
+    "changed_px": 2759
+   },
+   {
+    "x": 576,
+    "y": 672,
+    "w": 304,
+    "h": 24,
+    "changed_px": 2396
+   },
+   {
+    "x": 80,
+    "y": 448,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2046
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1705
+   },
+   {
+    "x": 80,
+    "y": 224,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1104
+   },
+   {
+    "x": 80,
+    "y": 320,
+    "w": 144,
+    "h": 16,
+    "changed_px": 1029
+   },
+   {
+    "x": 80,
+    "y": 544,
+    "w": 128,
+    "h": 16,
+    "changed_px": 1021
+   }
+  ],
+  "title": "Floating Islands, narrow window, Dark",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "peek-tiles-stacked",
+  "ssim": 0.8251,
+  "changed_pct": 11.33,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.8251,
+  "raw_changed_pct": 11.33,
+  "mean_delta": 17.97,
+  "regions": [
+   {
+    "x": 0,
+    "y": 64,
+    "w": 144,
+    "h": 304,
+    "changed_px": 17324
+   },
+   {
+    "x": 240,
+    "y": 208,
+    "w": 144,
+    "h": 288,
+    "changed_px": 17142
+   },
+   {
+    "x": 32,
+    "y": 416,
+    "w": 96,
+    "h": 112,
+    "changed_px": 5376
+   },
+   {
+    "x": 1120,
+    "y": 224,
+    "w": 80,
+    "h": 80,
+    "changed_px": 4403
+   },
+   {
+    "x": 1120,
+    "y": 80,
+    "w": 80,
+    "h": 64,
+    "changed_px": 4234
+   },
+   {
+    "x": 160,
+    "y": 432,
+    "w": 64,
+    "h": 64,
+    "changed_px": 4078
+   },
+   {
+    "x": 384,
+    "y": 784,
+    "w": 96,
+    "h": 128,
+    "changed_px": 3988
+   },
+   {
+    "x": 272,
+    "y": 80,
+    "w": 80,
+    "h": 128,
+    "changed_px": 3790
+   }
+  ],
+  "title": "Folder Peek, Tiles, a stacked panel's ribbon",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "tabs-overflow-fade-end",
+  "ssim": 0.8281,
+  "changed_pct": 5.94,
+  "shift": [
+   0,
+   6
+  ],
+  "raw_ssim": 0.844,
+  "raw_changed_pct": 5.98,
+  "mean_delta": 7.0,
+  "regions": [
+   {
+    "x": 0,
+    "y": 160,
+    "w": 896,
+    "h": 48,
+    "changed_px": 7943
+   },
+   {
+    "x": 576,
+    "y": 672,
+    "w": 304,
+    "h": 16,
+    "changed_px": 2132
+   },
+   {
+    "x": 16,
+    "y": 0,
+    "w": 160,
+    "h": 48,
+    "changed_px": 1690
+   },
+   {
+    "x": 176,
+    "y": 64,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1514
+   },
+   {
+    "x": 16,
+    "y": 672,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1256
+   },
+   {
+    "x": 448,
+    "y": 128,
+    "w": 112,
+    "h": 16,
+    "changed_px": 696
+   },
+   {
+    "x": 288,
+    "y": 448,
+    "w": 144,
+    "h": 16,
+    "changed_px": 631
+   },
+   {
+    "x": 320,
+    "y": 672,
+    "w": 64,
+    "h": 16,
+    "changed_px": 502
+   }
+  ],
+  "title": "Overflowing tab strip back at its first tab",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "settings",
+  "ssim": 0.8423,
+  "changed_pct": 5.24,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.8323,
+  "raw_changed_pct": 5.21,
+  "mean_delta": 7.72,
+  "regions": [
+   {
+    "x": 416,
+    "y": 257,
+    "w": 704,
+    "h": 80,
+    "changed_px": 9179
+   },
+   {
+    "x": 32,
+    "y": 481,
+    "w": 160,
+    "h": 160,
+    "changed_px": 5184
+   },
+   {
+    "x": 32,
+    "y": 705,
+    "w": 112,
+    "h": 160,
+    "changed_px": 4673
+   },
+   {
+    "x": 416,
+    "y": 817,
+    "w": 160,
+    "h": 112,
+    "changed_px": 3854
+   },
+   {
+    "x": 432,
+    "y": 577,
+    "w": 272,
+    "h": 48,
+    "changed_px": 2948
+   },
+   {
+    "x": 96,
+    "y": 433,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2419
+   },
+   {
+    "x": 64,
+    "y": 129,
+    "w": 320,
+    "h": 16,
+    "changed_px": 2206
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 320,
+    "h": 16,
+    "changed_px": 2054
+   }
+  ],
+  "title": "Settings dialog",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "settings-language-models",
+  "ssim": 0.8423,
+  "changed_pct": 5.24,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.8323,
+  "raw_changed_pct": 5.22,
+  "mean_delta": 7.72,
+  "regions": [
+   {
+    "x": 416,
+    "y": 257,
+    "w": 704,
+    "h": 80,
+    "changed_px": 9179
+   },
+   {
+    "x": 32,
+    "y": 481,
+    "w": 160,
+    "h": 160,
+    "changed_px": 5184
+   },
+   {
+    "x": 32,
+    "y": 705,
+    "w": 112,
+    "h": 160,
+    "changed_px": 4673
+   },
+   {
+    "x": 416,
+    "y": 817,
+    "w": 160,
+    "h": 112,
+    "changed_px": 3854
+   },
+   {
+    "x": 432,
+    "y": 577,
+    "w": 272,
+    "h": 48,
+    "changed_px": 2948
+   },
+   {
+    "x": 96,
+    "y": 433,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2419
+   },
+   {
+    "x": 64,
+    "y": 129,
+    "w": 320,
+    "h": 16,
+    "changed_px": 2206
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 320,
+    "h": 16,
+    "changed_px": 2054
+   }
+  ],
+  "title": "Settings: language models section",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "tabs-overflow-fade-start",
+  "ssim": 0.8442,
+  "changed_pct": 5.39,
+  "shift": [
+   0,
+   6
+  ],
+  "raw_ssim": 0.8223,
+  "raw_changed_pct": 6.63,
+  "mean_delta": 5.71,
+  "regions": [
+   {
+    "x": 576,
+    "y": 672,
+    "w": 304,
+    "h": 16,
+    "changed_px": 2132
+   },
+   {
+    "x": 592,
+    "y": 0,
+    "w": 144,
+    "h": 48,
+    "changed_px": 1648
+   },
+   {
+    "x": 176,
+    "y": 64,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1514
+   },
+   {
+    "x": 16,
+    "y": 672,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1256
+   },
+   {
+    "x": 448,
+    "y": 128,
+    "w": 112,
+    "h": 16,
+    "changed_px": 696
+   },
+   {
+    "x": 288,
+    "y": 448,
+    "w": 144,
+    "h": 16,
+    "changed_px": 631
+   },
+   {
+    "x": 320,
+    "y": 672,
+    "w": 64,
+    "h": 16,
+    "changed_px": 502
+   },
+   {
+    "x": 80,
+    "y": 576,
+    "w": 80,
+    "h": 32,
+    "changed_px": 499
+   }
+  ],
+  "title": "Overflowing tab strip scrolled to its newest tab",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "settings-terminal-shortcuts",
+  "ssim": 0.8458,
+  "changed_pct": 5.11,
+  "shift": [
+   0,
+   -4
+  ],
+  "raw_ssim": 0.834,
+  "raw_changed_pct": 5.71,
+  "mean_delta": 5.83,
+  "regions": [
+   {
+    "x": 32,
+    "y": 708,
+    "w": 144,
+    "h": 208,
+    "changed_px": 7067
+   },
+   {
+    "x": 32,
+    "y": 484,
+    "w": 160,
+    "h": 160,
+    "changed_px": 5827
+   },
+   {
+    "x": 384,
+    "y": 900,
+    "w": 832,
+    "h": 32,
+    "changed_px": 5147
+   },
+   {
+    "x": 384,
+    "y": 68,
+    "w": 832,
+    "h": 16,
+    "changed_px": 4126
+   },
+   {
+    "x": 80,
+    "y": 388,
+    "w": 304,
+    "h": 32,
+    "changed_px": 3080
+   },
+   {
+    "x": 80,
+    "y": 436,
+    "w": 304,
+    "h": 32,
+    "changed_px": 2878
+   },
+   {
+    "x": 64,
+    "y": 132,
+    "w": 320,
+    "h": 16,
+    "changed_px": 2293
+   },
+   {
+    "x": 416,
+    "y": 308,
+    "w": 240,
+    "h": 32,
+    "changed_px": 2138
+   }
+  ],
+  "title": "Settings: terminal line-editing shortcuts",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "tabs-crowded",
+  "ssim": 0.8484,
+  "changed_pct": 5.21,
+  "shift": [
+   0,
+   6
+  ],
+  "raw_ssim": 0.8269,
+  "raw_changed_pct": 6.49,
+  "mean_delta": 5.46,
+  "regions": [
+   {
+    "x": 576,
+    "y": 672,
+    "w": 304,
+    "h": 16,
+    "changed_px": 2132
+   },
+   {
+    "x": 592,
+    "y": 0,
+    "w": 160,
+    "h": 48,
+    "changed_px": 1811
+   },
+   {
+    "x": 176,
+    "y": 64,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1514
+   },
+   {
+    "x": 16,
+    "y": 672,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1256
+   },
+   {
+    "x": 448,
+    "y": 128,
+    "w": 112,
+    "h": 16,
+    "changed_px": 696
+   },
+   {
+    "x": 288,
+    "y": 448,
+    "w": 144,
+    "h": 16,
+    "changed_px": 631
+   },
+   {
+    "x": 320,
+    "y": 672,
+    "w": 64,
+    "h": 16,
+    "changed_px": 502
+   },
+   {
+    "x": 80,
+    "y": 576,
+    "w": 80,
+    "h": 32,
+    "changed_px": 499
+   }
+  ],
+  "title": "Tab strip crowded in a narrow window",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-markdown",
+  "ssim": 0.8534,
+  "changed_pct": 5.35,
+  "shift": [
+   0,
+   8
+  ],
+  "raw_ssim": 0.8428,
+  "raw_changed_pct": 5.65,
+  "mean_delta": 5.85,
+  "regions": [
+   {
+    "x": 1264,
+    "y": 400,
+    "w": 256,
+    "h": 128,
+    "changed_px": 7387
+   },
+   {
+    "x": 1280,
+    "y": 544,
+    "w": 256,
+    "h": 80,
+    "changed_px": 5955
+   },
+   {
+    "x": 1264,
+    "y": 16,
+    "w": 208,
+    "h": 64,
+    "changed_px": 5489
+   },
+   {
+    "x": 1392,
+    "y": 144,
+    "w": 144,
+    "h": 96,
+    "changed_px": 5007
+   },
+   {
+    "x": 1264,
+    "y": 320,
+    "w": 224,
+    "h": 64,
+    "changed_px": 4647
+   },
+   {
+    "x": 1312,
+    "y": 656,
+    "w": 256,
+    "h": 96,
+    "changed_px": 4386
+   },
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2520
+   },
+   {
+    "x": 32,
+    "y": 944,
+    "w": 176,
+    "h": 48,
+    "changed_px": 1863
+   }
+  ],
+  "title": "Preview pane: Markdown",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "islands-split",
+  "ssim": 0.858,
+  "changed_pct": 5.59,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.858,
+  "raw_changed_pct": 5.59,
+  "mean_delta": 14.89,
+  "regions": [
+   {
+    "x": 800,
+    "y": 176,
+    "w": 784,
+    "h": 48,
+    "changed_px": 9463
+   },
+   {
+    "x": 16,
+    "y": 192,
+    "w": 768,
+    "h": 64,
+    "changed_px": 8591
+   },
+   {
+    "x": 880,
+    "y": 496,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3114
+   },
+   {
+    "x": 80,
+    "y": 496,
+    "w": 352,
+    "h": 32,
+    "changed_px": 2921
+   },
+   {
+    "x": 880,
+    "y": 464,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2595
+   },
+   {
+    "x": 80,
+    "y": 464,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2492
+   },
+   {
+    "x": 880,
+    "y": 416,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1787
+   },
+   {
+    "x": 80,
+    "y": 416,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1684
+   }
+  ],
+  "title": "Floating Islands, split panes",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "dialog-delete-multi",
+  "ssim": 0.859,
+  "changed_pct": 10.06,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.859,
+  "raw_changed_pct": 10.06,
+  "mean_delta": 12.99,
+  "regions": [
+   {
+    "x": 448,
+    "y": 256,
+    "w": 656,
+    "h": 512,
+    "changed_px": 120967
+   },
+   {
+    "x": 32,
+    "y": 480,
+    "w": 160,
+    "h": 160,
+    "changed_px": 4890
+   },
+   {
+    "x": 656,
+    "y": 368,
+    "w": 352,
+    "h": 80,
+    "changed_px": 4282
+   },
+   {
+    "x": 576,
+    "y": 464,
+    "w": 432,
+    "h": 32,
+    "changed_px": 3718
+   },
+   {
+    "x": 32,
+    "y": 752,
+    "w": 112,
+    "h": 112,
+    "changed_px": 3272
+   },
+   {
+    "x": 64,
+    "y": 128,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2765
+   },
+   {
+    "x": 96,
+    "y": 432,
+    "w": 336,
+    "h": 32,
+    "changed_px": 2675
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2299
+   }
+  ],
+  "title": "Multiple delete confirmation",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "details-hscroll-end",
+  "ssim": 0.8636,
+  "changed_pct": 5.6,
+  "shift": [
+   1,
+   -1
+  ],
+  "raw_ssim": 0.8856,
+  "raw_changed_pct": 4.61,
+  "mean_delta": 5.14,
+  "regions": [
+   {
+    "x": 64,
+    "y": 129,
+    "w": 336,
+    "h": 32,
+    "changed_px": 2865
+   },
+   {
+    "x": 64,
+    "y": 177,
+    "w": 336,
+    "h": 16,
+    "changed_px": 2605
+   },
+   {
+    "x": 592,
+    "y": 673,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1858
+   },
+   {
+    "x": 64,
+    "y": 97,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1137
+   },
+   {
+    "x": 16,
+    "y": 673,
+    "w": 176,
+    "h": 16,
+    "changed_px": 934
+   },
+   {
+    "x": 304,
+    "y": 673,
+    "w": 128,
+    "h": 16,
+    "changed_px": 900
+   },
+   {
+    "x": 64,
+    "y": 257,
+    "w": 112,
+    "h": 16,
+    "changed_px": 780
+   },
+   {
+    "x": 176,
+    "y": 17,
+    "w": 112,
+    "h": 16,
+    "changed_px": 697
+   }
+  ],
+  "title": "Details wider than a narrow pane, scrolled to the end (130%)",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "cheatsheet",
+  "ssim": 0.8642,
+  "changed_pct": 4.53,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.8407,
+  "raw_changed_pct": 5.51,
+  "mean_delta": 5.68,
+  "regions": [
+   {
+    "x": 496,
+    "y": 320,
+    "w": 160,
+    "h": 192,
+    "changed_px": 4508
+   },
+   {
+    "x": 992,
+    "y": 352,
+    "w": 96,
+    "h": 208,
+    "changed_px": 4412
+   },
+   {
+    "x": 992,
+    "y": 128,
+    "w": 96,
+    "h": 176,
+    "changed_px": 4026
+   },
+   {
+    "x": 496,
+    "y": 128,
+    "w": 240,
+    "h": 96,
+    "changed_px": 3647
+   },
+   {
+    "x": 496,
+    "y": 720,
+    "w": 224,
+    "h": 64,
+    "changed_px": 3641
+   },
+   {
+    "x": 992,
+    "y": 688,
+    "w": 96,
+    "h": 128,
+    "changed_px": 3437
+   },
+   {
+    "x": 496,
+    "y": 832,
+    "w": 288,
+    "h": 16,
+    "changed_px": 2372
+   },
+   {
+    "x": 496,
+    "y": 800,
+    "w": 304,
+    "h": 16,
+    "changed_px": 2131
+   }
+  ],
+  "title": "Shortcut cheatsheet",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "narrow-details",
+  "ssim": 0.8655,
+  "changed_pct": 4.6,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.8513,
+  "raw_changed_pct": 5.93,
+  "mean_delta": 5.32,
+  "regions": [
+   {
+    "x": 0,
+    "y": 64,
+    "w": 896,
+    "h": 64,
+    "changed_px": 5638
+   },
+   {
+    "x": 576,
+    "y": 672,
+    "w": 304,
+    "h": 16,
+    "changed_px": 2031
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1540
+   },
+   {
+    "x": 16,
+    "y": 672,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1201
+   },
+   {
+    "x": 320,
+    "y": 672,
+    "w": 64,
+    "h": 16,
+    "changed_px": 479
+   },
+   {
+    "x": 128,
+    "y": 304,
+    "w": 96,
+    "h": 16,
+    "changed_px": 453
+   },
+   {
+    "x": 80,
+    "y": 576,
+    "w": 64,
+    "h": 16,
+    "changed_px": 363
+   },
+   {
+    "x": 240,
+    "y": 672,
+    "w": 48,
+    "h": 16,
+    "changed_px": 325
+   }
+  ],
+  "title": "Narrow window (900x700), Details view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "placeholder-plugins-dialog",
+  "ssim": 0.8656,
+  "changed_pct": 4.99,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.8656,
+  "raw_changed_pct": 4.99,
+  "mean_delta": 5.13,
+  "regions": [
+   {
+    "x": 32,
+    "y": 480,
+    "w": 160,
+    "h": 160,
+    "changed_px": 4886
+   },
+   {
+    "x": 352,
+    "y": 864,
+    "w": 544,
+    "h": 32,
+    "changed_px": 4474
+   },
+   {
+    "x": 32,
+    "y": 704,
+    "w": 112,
+    "h": 160,
+    "changed_px": 4392
+   },
+   {
+    "x": 1168,
+    "y": 832,
+    "w": 64,
+    "h": 64,
+    "changed_px": 2239
+   },
+   {
+    "x": 352,
+    "y": 912,
+    "w": 128,
+    "h": 64,
+    "changed_px": 1892
+   },
+   {
+    "x": 64,
+    "y": 128,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1857
+   },
+   {
+    "x": 96,
+    "y": 432,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1757
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1622
+   }
+  ],
+  "title": "Plugins: the empty prompt",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "git-graph-narrow",
+  "ssim": 0.8682,
+  "changed_pct": 6.26,
+  "shift": [
+   0,
+   -2
+  ],
+  "raw_ssim": 0.8607,
+  "raw_changed_pct": 5.93,
+  "mean_delta": 6.2,
+  "regions": [
+   {
+    "x": 0,
+    "y": 642,
+    "w": 880,
+    "h": 16,
+    "changed_px": 6137
+   },
+   {
+    "x": 80,
+    "y": 146,
+    "w": 208,
+    "h": 48,
+    "changed_px": 2529
+   },
+   {
+    "x": 432,
+    "y": 674,
+    "w": 448,
+    "h": 16,
+    "changed_px": 2366
+   },
+   {
+    "x": 64,
+    "y": 82,
+    "w": 272,
+    "h": 32,
+    "changed_px": 2096
+   },
+   {
+    "x": 64,
+    "y": 50,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1684
+   },
+   {
+    "x": 16,
+    "y": 674,
+    "w": 192,
+    "h": 16,
+    "changed_px": 1111
+   },
+   {
+    "x": 128,
+    "y": 274,
+    "w": 128,
+    "h": 16,
+    "changed_px": 930
+   },
+   {
+    "x": 640,
+    "y": 274,
+    "w": 128,
+    "h": 16,
+    "changed_px": 825
+   }
+  ],
+  "title": "Git graph, narrow window",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "report-field-focused",
+  "ssim": 0.8694,
+  "changed_pct": 4.88,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.8654,
+  "raw_changed_pct": 4.94,
+  "mean_delta": 5.69,
+  "regions": [
+   {
+    "x": 496,
+    "y": 817,
+    "w": 592,
+    "h": 48,
+    "changed_px": 10917
+   },
+   {
+    "x": 32,
+    "y": 481,
+    "w": 160,
+    "h": 160,
+    "changed_px": 5184
+   },
+   {
+    "x": 32,
+    "y": 705,
+    "w": 112,
+    "h": 160,
+    "changed_px": 4673
+   },
+   {
+    "x": 496,
+    "y": 609,
+    "w": 496,
+    "h": 16,
+    "changed_px": 3554
+   },
+   {
+    "x": 96,
+    "y": 433,
+    "w": 336,
+    "h": 32,
+    "changed_px": 2844
+   },
+   {
+    "x": 64,
+    "y": 129,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2541
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2363
+   },
+   {
+    "x": 496,
+    "y": 737,
+    "w": 160,
+    "h": 48,
+    "changed_px": 2279
+   }
+  ],
+  "title": "Report Issue: the focused title field",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-code",
+  "ssim": 0.873,
+  "changed_pct": 4.39,
+  "shift": [
+   0,
+   -3
+  ],
+  "raw_ssim": 0.8722,
+  "raw_changed_pct": 4.48,
+  "mean_delta": 6.02,
+  "regions": [
+   {
+    "x": 1264,
+    "y": 35,
+    "w": 192,
+    "h": 48,
+    "changed_px": 3323
+   },
+   {
+    "x": 1264,
+    "y": 115,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1460
+   },
+   {
+    "x": 1296,
+    "y": 979,
+    "w": 272,
+    "h": 16,
+    "changed_px": 1426
+   },
+   {
+    "x": 80,
+    "y": 931,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1180
+   },
+   {
+    "x": 192,
+    "y": 19,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1141
+   },
+   {
+    "x": 1344,
+    "y": 835,
+    "w": 192,
+    "h": 16,
+    "changed_px": 825
+   },
+   {
+    "x": 320,
+    "y": 979,
+    "w": 144,
+    "h": 16,
+    "changed_px": 792
+   },
+   {
+    "x": 1296,
+    "y": 323,
+    "w": 112,
+    "h": 16,
+    "changed_px": 599
+   }
+  ],
+  "title": "Preview pane: code",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-pdf-minimal",
+  "ssim": 0.8734,
+  "changed_pct": 4.47,
+  "shift": [
+   1,
+   4
+  ],
+  "raw_ssim": 0.8989,
+  "raw_changed_pct": 3.6,
+  "mean_delta": 5.3,
+  "regions": [
+   {
+    "x": 0,
+    "y": 656,
+    "w": 1392,
+    "h": 192,
+    "changed_px": 20321
+   },
+   {
+    "x": 1408,
+    "y": 16,
+    "w": 191,
+    "h": 80,
+    "changed_px": 5887
+   },
+   {
+    "x": 64,
+    "y": 368,
+    "w": 336,
+    "h": 16,
+    "changed_px": 2326
+   },
+   {
+    "x": 1408,
+    "y": 400,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1979
+   },
+   {
+    "x": 1296,
+    "y": 976,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1820
+   },
+   {
+    "x": 1408,
+    "y": 608,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1678
+   },
+   {
+    "x": 16,
+    "y": 976,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1265
+   },
+   {
+    "x": 144,
+    "y": 16,
+    "w": 144,
+    "h": 16,
+    "changed_px": 1039
+   }
+  ],
+  "title": "Preview pane: PDF at the 160px minimum (minimal toolbar)",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-csv",
+  "ssim": 0.8742,
+  "changed_pct": 4.21,
+  "shift": [
+   0,
+   8
+  ],
+  "raw_ssim": 0.8658,
+  "raw_changed_pct": 4.71,
+  "mean_delta": 4.36,
+  "regions": [
+   {
+    "x": 1264,
+    "y": 16,
+    "w": 96,
+    "h": 64,
+    "changed_px": 2752
+   },
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2558
+   },
+   {
+    "x": 1216,
+    "y": 816,
+    "w": 256,
+    "h": 64,
+    "changed_px": 2380
+   },
+   {
+    "x": 32,
+    "y": 944,
+    "w": 176,
+    "h": 48,
+    "changed_px": 1863
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1612
+   },
+   {
+    "x": 320,
+    "y": 960,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1428
+   },
+   {
+    "x": 448,
+    "y": 64,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1096
+   },
+   {
+    "x": 80,
+    "y": 208,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1074
+   }
+  ],
+  "title": "Preview pane: CSV",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "crop-editor-narrow",
+  "ssim": 0.8755,
+  "changed_pct": 5.55,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.8755,
+  "raw_changed_pct": 5.55,
+  "mean_delta": 4.82,
+  "regions": [
+   {
+    "x": 208,
+    "y": 160,
+    "w": 480,
+    "h": 288,
+    "changed_px": 14335
+   },
+   {
+    "x": 160,
+    "y": 496,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1049
+   },
+   {
+    "x": 592,
+    "y": 560,
+    "w": 192,
+    "h": 16,
+    "changed_px": 898
+   },
+   {
+    "x": 368,
+    "y": 560,
+    "w": 80,
+    "h": 32,
+    "changed_px": 871
+   },
+   {
+    "x": 48,
+    "y": 48,
+    "w": 96,
+    "h": 32,
+    "changed_px": 787
+   },
+   {
+    "x": 272,
+    "y": 560,
+    "w": 64,
+    "h": 32,
+    "changed_px": 779
+   },
+   {
+    "x": 48,
+    "y": 640,
+    "w": 96,
+    "h": 16,
+    "changed_px": 576
+   },
+   {
+    "x": 208,
+    "y": 560,
+    "w": 32,
+    "h": 32,
+    "changed_px": 534
+   }
+  ],
+  "title": "Image editor, narrow window",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "git-graph-uncommitted",
+  "ssim": 0.8757,
+  "changed_pct": 7.26,
+  "shift": [
+   0,
+   -16
+  ],
+  "raw_ssim": 0.8699,
+  "raw_changed_pct": 5.46,
+  "mean_delta": 5.67,
+  "regions": [
+   {
+    "x": 0,
+    "y": 16,
+    "w": 1584,
+    "h": 144,
+    "changed_px": 60574
+   },
+   {
+    "x": 0,
+    "y": 944,
+    "w": 1584,
+    "h": 16,
+    "changed_px": 11065
+   },
+   {
+    "x": 368,
+    "y": 160,
+    "w": 128,
+    "h": 64,
+    "changed_px": 4794
+   },
+   {
+    "x": 528,
+    "y": 256,
+    "w": 256,
+    "h": 64,
+    "changed_px": 3310
+   },
+   {
+    "x": 96,
+    "y": 112,
+    "w": 272,
+    "h": 48,
+    "changed_px": 3087
+   },
+   {
+    "x": 512,
+    "y": 176,
+    "w": 160,
+    "h": 64,
+    "changed_px": 2619
+   },
+   {
+    "x": 1120,
+    "y": 976,
+    "w": 240,
+    "h": 24,
+    "changed_px": 2008
+   },
+   {
+    "x": 128,
+    "y": 416,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1824
+   }
+  ],
+  "title": "Git graph: uncommitted commit panel",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "scm-not-repo",
+  "ssim": 0.8766,
+  "changed_pct": 4.33,
+  "shift": [
+   0,
+   4
+  ],
+  "raw_ssim": 0.8924,
+  "raw_changed_pct": 3.99,
+  "mean_delta": 4.89,
+  "regions": [
+   {
+    "x": 400,
+    "y": 112,
+    "w": 1200,
+    "h": 48,
+    "changed_px": 10944
+   },
+   {
+    "x": 144,
+    "y": 176,
+    "w": 208,
+    "h": 32,
+    "changed_px": 1732
+   },
+   {
+    "x": 464,
+    "y": 352,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1566
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1422
+   },
+   {
+    "x": 112,
+    "y": 128,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1263
+   },
+   {
+    "x": 32,
+    "y": 960,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1201
+   },
+   {
+    "x": 464,
+    "y": 928,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1167
+   },
+   {
+    "x": 1360,
+    "y": 976,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1070
+   }
+  ],
+  "title": "Source Control panel outside a repository",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "islands-light-flat",
+  "ssim": 0.8785,
+  "changed_pct": 4.67,
+  "shift": [
+   0,
+   4
+  ],
+  "raw_ssim": 0.8833,
+  "raw_changed_pct": 4.15,
+  "mean_delta": 6.09,
+  "regions": [
+   {
+    "x": 16,
+    "y": 944,
+    "w": 1568,
+    "h": 48,
+    "changed_px": 15073
+   },
+   {
+    "x": 16,
+    "y": 144,
+    "w": 1568,
+    "h": 64,
+    "changed_px": 10493
+   },
+   {
+    "x": 128,
+    "y": 0,
+    "w": 1424,
+    "h": 16,
+    "changed_px": 5694
+   },
+   {
+    "x": 80,
+    "y": 400,
+    "w": 352,
+    "h": 32,
+    "changed_px": 2804
+   },
+   {
+    "x": 80,
+    "y": 448,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2090
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1765
+   },
+   {
+    "x": 192,
+    "y": 32,
+    "w": 128,
+    "h": 16,
+    "changed_px": 1173
+   },
+   {
+    "x": 80,
+    "y": 224,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1134
+   }
+  ],
+  "title": "Floating Islands, Light, premium off",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-image",
+  "ssim": 0.8786,
+  "changed_pct": 4.23,
+  "shift": [
+   0,
+   1
+  ],
+  "raw_ssim": 0.8928,
+  "raw_changed_pct": 4.02,
+  "mean_delta": 5.47,
+  "regions": [
+   {
+    "x": 0,
+    "y": 480,
+    "w": 1248,
+    "h": 160,
+    "changed_px": 19056
+   },
+   {
+    "x": 32,
+    "y": 704,
+    "w": 112,
+    "h": 160,
+    "changed_px": 4419
+   },
+   {
+    "x": 96,
+    "y": 432,
+    "w": 336,
+    "h": 32,
+    "changed_px": 2769
+   },
+   {
+    "x": 64,
+    "y": 128,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2569
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2412
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1868
+   },
+   {
+    "x": 1296,
+    "y": 976,
+    "w": 272,
+    "h": 16,
+    "changed_px": 1385
+   },
+   {
+    "x": 80,
+    "y": 208,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1305
+   }
+  ],
+  "title": "Preview pane: image",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "islands-preview",
+  "ssim": 0.879,
+  "changed_pct": 4.33,
+  "shift": [
+   -1,
+   0
+  ],
+  "raw_ssim": 0.8782,
+  "raw_changed_pct": 4.35,
+  "mean_delta": 5.79,
+  "regions": [
+   {
+    "x": 1,
+    "y": 496,
+    "w": 1216,
+    "h": 112,
+    "changed_px": 17396
+   },
+   {
+    "x": 81,
+    "y": 400,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3261
+   },
+   {
+    "x": 81,
+    "y": 448,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3161
+   },
+   {
+    "x": 81,
+    "y": 144,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2319
+   },
+   {
+    "x": 81,
+    "y": 352,
+    "w": 224,
+    "h": 32,
+    "changed_px": 2082
+   },
+   {
+    "x": 81,
+    "y": 224,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1595
+   },
+   {
+    "x": 1265,
+    "y": 48,
+    "w": 96,
+    "h": 48,
+    "changed_px": 1276
+   },
+   {
+    "x": 81,
+    "y": 320,
+    "w": 144,
+    "h": 16,
+    "changed_px": 1234
+   }
+  ],
+  "title": "Floating Islands, preview island",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-right-minimum",
+  "ssim": 0.8809,
+  "changed_pct": 4.27,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.8661,
+  "raw_changed_pct": 4.74,
+  "mean_delta": 6.4,
+  "regions": [
+   {
+    "x": 1392,
+    "y": 16,
+    "w": 208,
+    "h": 64,
+    "changed_px": 5634
+   },
+   {
+    "x": 32,
+    "y": 928,
+    "w": 176,
+    "h": 64,
+    "changed_px": 2672
+   },
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2432
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1540
+   },
+   {
+    "x": 320,
+    "y": 960,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1063
+   },
+   {
+    "x": 448,
+    "y": 64,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1057
+   },
+   {
+    "x": 1392,
+    "y": 368,
+    "w": 144,
+    "h": 16,
+    "changed_px": 1036
+   },
+   {
+    "x": 1392,
+    "y": 464,
+    "w": 144,
+    "h": 16,
+    "changed_px": 862
+   }
+  ],
+  "title": "Preview docked right at its minimum (160px)",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "placeholder-keybindings",
+  "ssim": 0.8846,
+  "changed_pct": 4.12,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.877,
+  "raw_changed_pct": 3.95,
+  "mean_delta": 4.4,
+  "regions": [
+   {
+    "x": 32,
+    "y": 481,
+    "w": 160,
+    "h": 160,
+    "changed_px": 5180
+   },
+   {
+    "x": 32,
+    "y": 705,
+    "w": 112,
+    "h": 160,
+    "changed_px": 4671
+   },
+   {
+    "x": 96,
+    "y": 433,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1864
+   },
+   {
+    "x": 64,
+    "y": 129,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1781
+   },
+   {
+    "x": 400,
+    "y": 129,
+    "w": 192,
+    "h": 32,
+    "changed_px": 1740
+   },
+   {
+    "x": 976,
+    "y": 433,
+    "w": 144,
+    "h": 48,
+    "changed_px": 1717
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1667
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1637
+   }
+  ],
+  "title": "Keyboard Shortcuts: the empty prompt",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-right-minimum-zoom150",
+  "ssim": 0.885,
+  "changed_pct": 4.13,
+  "shift": [
+   1,
+   6
+  ],
+  "raw_ssim": 0.8687,
+  "raw_changed_pct": 5.36,
+  "mean_delta": 3.84,
+  "regions": [
+   {
+    "x": 1376,
+    "y": 32,
+    "w": 223,
+    "h": 80,
+    "changed_px": 8080
+   },
+   {
+    "x": 1392,
+    "y": 160,
+    "w": 144,
+    "h": 224,
+    "changed_px": 7733
+   },
+   {
+    "x": 1376,
+    "y": 496,
+    "w": 160,
+    "h": 192,
+    "changed_px": 7217
+   },
+   {
+    "x": 1376,
+    "y": 416,
+    "w": 160,
+    "h": 64,
+    "changed_px": 3300
+   },
+   {
+    "x": 1344,
+    "y": 112,
+    "w": 16,
+    "h": 768,
+    "changed_px": 3125
+   },
+   {
+    "x": 1248,
+    "y": 960,
+    "w": 320,
+    "h": 32,
+    "changed_px": 2613
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1690
+   },
+   {
+    "x": 352,
+    "y": 960,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1414
+   }
+  ],
+  "title": "Preview docked right at its minimum, 150%",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "islands-tabs-3",
+  "ssim": 0.8852,
+  "changed_pct": 5.23,
+  "shift": [
+   0,
+   6
+  ],
+  "raw_ssim": 0.8848,
+  "raw_changed_pct": 4.07,
+  "mean_delta": 4.2,
+  "regions": [
+   {
+    "x": 16,
+    "y": 944,
+    "w": 1568,
+    "h": 48,
+    "changed_px": 21980
+   },
+   {
+    "x": 0,
+    "y": 0,
+    "w": 960,
+    "h": 64,
+    "changed_px": 11785
+   },
+   {
+    "x": 976,
+    "y": 48,
+    "w": 624,
+    "h": 16,
+    "changed_px": 4257
+   },
+   {
+    "x": 80,
+    "y": 192,
+    "w": 368,
+    "h": 16,
+    "changed_px": 1977
+   },
+   {
+    "x": 192,
+    "y": 80,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1482
+   },
+   {
+    "x": 80,
+    "y": 416,
+    "w": 176,
+    "h": 16,
+    "changed_px": 829
+   },
+   {
+    "x": 80,
+    "y": 592,
+    "w": 128,
+    "h": 16,
+    "changed_px": 770
+   },
+   {
+    "x": 80,
+    "y": 464,
+    "w": 160,
+    "h": 16,
+    "changed_px": 712
+   }
+  ],
+  "title": "Floating Islands, three tabs",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "islands-dark-flat",
+  "ssim": 0.886,
+  "changed_pct": 4.36,
+  "shift": [
+   0,
+   4
+  ],
+  "raw_ssim": 0.9008,
+  "raw_changed_pct": 3.62,
+  "mean_delta": 5.63,
+  "regions": [
+   {
+    "x": 112,
+    "y": 16,
+    "w": 1456,
+    "h": 48,
+    "changed_px": 17448
+   },
+   {
+    "x": 80,
+    "y": 400,
+    "w": 352,
+    "h": 32,
+    "changed_px": 2759
+   },
+   {
+    "x": 1264,
+    "y": 976,
+    "w": 320,
+    "h": 16,
+    "changed_px": 2229
+   },
+   {
+    "x": 80,
+    "y": 448,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2046
+   },
+   {
+    "x": 16,
+    "y": 976,
+    "w": 272,
+    "h": 16,
+    "changed_px": 1740
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1705
+   },
+   {
+    "x": 80,
+    "y": 224,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1104
+   },
+   {
+    "x": 80,
+    "y": 320,
+    "w": 144,
+    "h": 16,
+    "changed_px": 1029
+   }
+  ],
+  "title": "Floating Islands, Dark, premium off",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "peek-details",
+  "ssim": 0.8867,
+  "changed_pct": 3.87,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.8867,
+  "raw_changed_pct": 3.87,
+  "mean_delta": 6.61,
+  "regions": [
+   {
+    "x": 96,
+    "y": 128,
+    "w": 336,
+    "h": 16,
+    "changed_px": 3116
+   },
+   {
+    "x": 96,
+    "y": 480,
+    "w": 336,
+    "h": 32,
+    "changed_px": 2770
+   },
+   {
+    "x": 112,
+    "y": 656,
+    "w": 304,
+    "h": 32,
+    "changed_px": 2060
+   },
+   {
+    "x": 64,
+    "y": 704,
+    "w": 32,
+    "h": 160,
+    "changed_px": 1912
+   },
+   {
+    "x": 128,
+    "y": 432,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1729
+   },
+   {
+    "x": 96,
+    "y": 160,
+    "w": 112,
+    "h": 48,
+    "changed_px": 1548
+   },
+   {
+    "x": 96,
+    "y": 208,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1494
+   },
+   {
+    "x": 96,
+    "y": 624,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1442
+   }
+  ],
+  "title": "Folder Peek, Details view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "islands-dark",
+  "ssim": 0.8874,
+  "changed_pct": 4.72,
+  "shift": [
+   0,
+   4
+  ],
+  "raw_ssim": 0.9013,
+  "raw_changed_pct": 3.65,
+  "mean_delta": 5.53,
+  "regions": [
+   {
+    "x": 112,
+    "y": 16,
+    "w": 1456,
+    "h": 48,
+    "changed_px": 18261
+   },
+   {
+    "x": 16,
+    "y": 944,
+    "w": 272,
+    "h": 48,
+    "changed_px": 3652
+   },
+   {
+    "x": 80,
+    "y": 400,
+    "w": 352,
+    "h": 32,
+    "changed_px": 2759
+   },
+   {
+    "x": 1264,
+    "y": 976,
+    "w": 320,
+    "h": 16,
+    "changed_px": 2229
+   },
+   {
+    "x": 80,
+    "y": 448,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2046
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1705
+   },
+   {
+    "x": 80,
+    "y": 224,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1104
+   },
+   {
+    "x": 80,
+    "y": 320,
+    "w": 144,
+    "h": 16,
+    "changed_px": 1029
+   }
+  ],
+  "title": "Floating Islands, Dark, premium on",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "split-pane-hover",
+  "ssim": 0.8876,
+  "changed_pct": 4.15,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.8478,
+  "raw_changed_pct": 5.6,
+  "mean_delta": 4.67,
+  "regions": [
+   {
+    "x": 32,
+    "y": 0,
+    "w": 288,
+    "h": 48,
+    "changed_px": 3716
+   },
+   {
+    "x": 816,
+    "y": 32,
+    "w": 784,
+    "h": 16,
+    "changed_px": 3132
+   },
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 304,
+    "h": 32,
+    "changed_px": 2819
+   },
+   {
+    "x": 16,
+    "y": 928,
+    "w": 208,
+    "h": 64,
+    "changed_px": 2626
+   },
+   {
+    "x": 880,
+    "y": 176,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2187
+   },
+   {
+    "x": 64,
+    "y": 176,
+    "w": 368,
+    "h": 16,
+    "changed_px": 1999
+   },
+   {
+    "x": 976,
+    "y": 64,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1555
+   },
+   {
+    "x": 176,
+    "y": 64,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1552
+   }
+  ],
+  "title": "Split panes: the pointer over the inactive pane",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "islands-context-menu",
+  "ssim": 0.8883,
+  "changed_pct": 4.38,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.8883,
+  "raw_changed_pct": 4.38,
+  "mean_delta": 5.91,
+  "regions": [
+   {
+    "x": 80,
+    "y": 128,
+    "w": 368,
+    "h": 160,
+    "changed_px": 9149
+   },
+   {
+    "x": 80,
+    "y": 944,
+    "w": 384,
+    "h": 48,
+    "changed_px": 7772
+   },
+   {
+    "x": 32,
+    "y": 672,
+    "w": 352,
+    "h": 80,
+    "changed_px": 5616
+   },
+   {
+    "x": 1584,
+    "y": 128,
+    "w": 16,
+    "h": 816,
+    "changed_px": 3264
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 48,
+    "changed_px": 2067
+   },
+   {
+    "x": 80,
+    "y": 304,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1429
+   },
+   {
+    "x": 32,
+    "y": 720,
+    "w": 32,
+    "h": 112,
+    "changed_px": 1259
+   },
+   {
+    "x": 160,
+    "y": 624,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1160
+   }
+  ],
+  "title": "Floating Islands, context menu",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "softcards-split",
+  "ssim": 0.8885,
+  "changed_pct": 4.89,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.8501,
+  "raw_changed_pct": 6.75,
+  "mean_delta": 4.99,
+  "regions": [
+   {
+    "x": 800,
+    "y": 944,
+    "w": 800,
+    "h": 48,
+    "changed_px": 9422
+   },
+   {
+    "x": 896,
+    "y": 48,
+    "w": 704,
+    "h": 48,
+    "changed_px": 4624
+   },
+   {
+    "x": 1584,
+    "y": 160,
+    "w": 16,
+    "h": 752,
+    "changed_px": 3031
+   },
+   {
+    "x": 32,
+    "y": 944,
+    "w": 176,
+    "h": 48,
+    "changed_px": 2031
+   },
+   {
+    "x": 64,
+    "y": 16,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1413
+   },
+   {
+    "x": 192,
+    "y": 64,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1317
+   },
+   {
+    "x": 880,
+    "y": 176,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1196
+   },
+   {
+    "x": 880,
+    "y": 272,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1078
+   }
+  ],
+  "title": "Soft Cards, split panes",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "git-graph-column-menu",
+  "ssim": 0.8899,
+  "changed_pct": 5.73,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.8932,
+  "raw_changed_pct": 5.79,
+  "mean_delta": 4.11,
+  "regions": [
+   {
+    "x": 240,
+    "y": 17,
+    "w": 608,
+    "h": 480,
+    "changed_px": 60307
+   },
+   {
+    "x": 400,
+    "y": 369,
+    "w": 288,
+    "h": 64,
+    "changed_px": 3975
+   },
+   {
+    "x": 64,
+    "y": 49,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1434
+   },
+   {
+    "x": 64,
+    "y": 81,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1249
+   },
+   {
+    "x": 144,
+    "y": 161,
+    "w": 112,
+    "h": 32,
+    "changed_px": 882
+   },
+   {
+    "x": 1344,
+    "y": 129,
+    "w": 112,
+    "h": 16,
+    "changed_px": 755
+   },
+   {
+    "x": 480,
+    "y": 321,
+    "w": 96,
+    "h": 32,
+    "changed_px": 703
+   },
+   {
+    "x": 80,
+    "y": 129,
+    "w": 128,
+    "h": 16,
+    "changed_px": 650
+   }
+  ],
+  "title": "Git graph: column menu with avatar and Gravatar options",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "islands-light",
+  "ssim": 0.8899,
+  "changed_pct": 3.8,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.8899,
+  "raw_changed_pct": 3.8,
+  "mean_delta": 5.4,
+  "regions": [
+   {
+    "x": 80,
+    "y": 128,
+    "w": 368,
+    "h": 32,
+    "changed_px": 3766
+   },
+   {
+    "x": 80,
+    "y": 400,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3303
+   },
+   {
+    "x": 80,
+    "y": 448,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3212
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 32,
+    "changed_px": 2136
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 144,
+    "h": 48,
+    "changed_px": 1967
+   },
+   {
+    "x": 80,
+    "y": 224,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1637
+   },
+   {
+    "x": 80,
+    "y": 320,
+    "w": 144,
+    "h": 16,
+    "changed_px": 1275
+   },
+   {
+    "x": 32,
+    "y": 720,
+    "w": 32,
+    "h": 112,
+    "changed_px": 1253
+   }
+  ],
+  "title": "Floating Islands, Light, premium on",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-pdf-compact",
+  "ssim": 0.8926,
+  "changed_pct": 3.84,
+  "shift": [
+   0,
+   8
+  ],
+  "raw_ssim": 0.8826,
+  "raw_changed_pct": 3.97,
+  "mean_delta": 3.94,
+  "regions": [
+   {
+    "x": 1232,
+    "y": 16,
+    "w": 240,
+    "h": 64,
+    "changed_px": 6252
+   },
+   {
+    "x": 1232,
+    "y": 272,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2760
+   },
+   {
+    "x": 1232,
+    "y": 720,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2760
+   },
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2520
+   },
+   {
+    "x": 32,
+    "y": 944,
+    "w": 176,
+    "h": 48,
+    "changed_px": 1863
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1612
+   },
+   {
+    "x": 320,
+    "y": 960,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1434
+   },
+   {
+    "x": 448,
+    "y": 64,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1096
+   }
+  ],
+  "title": "Preview pane: PDF at the 280px default (compact toolbar)",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-pdf",
+  "ssim": 0.8937,
+  "changed_pct": 11.37,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.8847,
+  "raw_changed_pct": 11.84,
+  "mean_delta": 9.25,
+  "regions": [
+   {
+    "x": 1264,
+    "y": 304,
+    "w": 320,
+    "h": 416,
+    "changed_px": 125976
+   },
+   {
+    "x": 1264,
+    "y": 16,
+    "w": 288,
+    "h": 64,
+    "changed_px": 7227
+   },
+   {
+    "x": 32,
+    "y": 928,
+    "w": 176,
+    "h": 64,
+    "changed_px": 2672
+   },
+   {
+    "x": 1296,
+    "y": 960,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2380
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1540
+   },
+   {
+    "x": 320,
+    "y": 960,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1093
+   },
+   {
+    "x": 448,
+    "y": 64,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1057
+   },
+   {
+    "x": 448,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 583
+   }
+  ],
+  "title": "Preview pane: PDF",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-html",
+  "ssim": 0.894,
+  "changed_pct": 4.22,
+  "shift": [
+   0,
+   8
+  ],
+  "raw_ssim": 0.8709,
+  "raw_changed_pct": 4.79,
+  "mean_delta": 4.14,
+  "regions": [
+   {
+    "x": 1216,
+    "y": 112,
+    "w": 384,
+    "h": 768,
+    "changed_px": 18640
+   },
+   {
+    "x": 1264,
+    "y": 16,
+    "w": 160,
+    "h": 64,
+    "changed_px": 4455
+   },
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2558
+   },
+   {
+    "x": 32,
+    "y": 944,
+    "w": 176,
+    "h": 48,
+    "changed_px": 1863
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1612
+   },
+   {
+    "x": 320,
+    "y": 960,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1159
+   },
+   {
+    "x": 448,
+    "y": 64,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1096
+   },
+   {
+    "x": 80,
+    "y": 208,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1074
+   }
+  ],
+  "title": "Preview pane: HTML at Fit",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "islands-main",
+  "ssim": 0.8944,
+  "changed_pct": 3.72,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.8944,
+  "raw_changed_pct": 3.72,
+  "mean_delta": 4.74,
+  "regions": [
+   {
+    "x": 80,
+    "y": 128,
+    "w": 368,
+    "h": 32,
+    "changed_px": 3683
+   },
+   {
+    "x": 80,
+    "y": 400,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3253
+   },
+   {
+    "x": 80,
+    "y": 448,
+    "w": 352,
+    "h": 32,
+    "changed_px": 3169
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 32,
+    "changed_px": 2099
+   },
+   {
+    "x": 80,
+    "y": 224,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1603
+   },
+   {
+    "x": 32,
+    "y": 720,
+    "w": 32,
+    "h": 112,
+    "changed_px": 1260
+   },
+   {
+    "x": 80,
+    "y": 320,
+    "w": 144,
+    "h": 16,
+    "changed_px": 1258
+   },
+   {
+    "x": 80,
+    "y": 544,
+    "w": 128,
+    "h": 16,
+    "changed_px": 1029
+   }
+  ],
+  "title": "Floating Islands, the user's theme",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-bottom-zoom150",
+  "ssim": 0.8965,
+  "changed_pct": 3.5,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.8965,
+  "raw_changed_pct": 3.5,
+  "mean_delta": 5.65,
+  "regions": [
+   {
+    "x": 368,
+    "y": 336,
+    "w": 160,
+    "h": 80,
+    "changed_px": 4714
+   },
+   {
+    "x": 32,
+    "y": 592,
+    "w": 272,
+    "h": 64,
+    "changed_px": 4498
+   },
+   {
+    "x": 80,
+    "y": 784,
+    "w": 224,
+    "h": 80,
+    "changed_px": 3932
+   },
+   {
+    "x": 48,
+    "y": 720,
+    "w": 704,
+    "h": 16,
+    "changed_px": 3645
+   },
+   {
+    "x": 32,
+    "y": 512,
+    "w": 496,
+    "h": 16,
+    "changed_px": 3640
+   },
+   {
+    "x": 64,
+    "y": 672,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1391
+   },
+   {
+    "x": 32,
+    "y": 464,
+    "w": 144,
+    "h": 16,
+    "changed_px": 1080
+   },
+   {
+    "x": 16,
+    "y": 560,
+    "w": 128,
+    "h": 16,
+    "changed_px": 891
+   }
+  ],
+  "title": "Preview docked bottom, 600px at 150% (#699)",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-markdown-math",
+  "ssim": 0.8976,
+  "changed_pct": 3.7,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.8803,
+  "raw_changed_pct": 4.43,
+  "mean_delta": 3.88,
+  "regions": [
+   {
+    "x": 1264,
+    "y": 16,
+    "w": 208,
+    "h": 64,
+    "changed_px": 5120
+   },
+   {
+    "x": 32,
+    "y": 928,
+    "w": 176,
+    "h": 64,
+    "changed_px": 2672
+   },
+   {
+    "x": 1296,
+    "y": 960,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2380
+   },
+   {
+    "x": 1264,
+    "y": 240,
+    "w": 288,
+    "h": 48,
+    "changed_px": 2338
+   },
+   {
+    "x": 1264,
+    "y": 368,
+    "w": 192,
+    "h": 32,
+    "changed_px": 1854
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1540
+   },
+   {
+    "x": 320,
+    "y": 960,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1313
+   },
+   {
+    "x": 1264,
+    "y": 176,
+    "w": 112,
+    "h": 48,
+    "changed_px": 1213
+   }
+  ],
+  "title": "Preview pane: Markdown math",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "split-panes",
+  "ssim": 0.8976,
+  "changed_pct": 3.76,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.8585,
+  "raw_changed_pct": 5.33,
+  "mean_delta": 4.2,
+  "regions": [
+   {
+    "x": 32,
+    "y": 0,
+    "w": 288,
+    "h": 48,
+    "changed_px": 3428
+   },
+   {
+    "x": 816,
+    "y": 32,
+    "w": 784,
+    "h": 16,
+    "changed_px": 3132
+   },
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 304,
+    "h": 32,
+    "changed_px": 2819
+   },
+   {
+    "x": 880,
+    "y": 176,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2187
+   },
+   {
+    "x": 32,
+    "y": 928,
+    "w": 176,
+    "h": 64,
+    "changed_px": 2182
+   },
+   {
+    "x": 976,
+    "y": 64,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1555
+   },
+   {
+    "x": 176,
+    "y": 64,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1307
+   },
+   {
+    "x": 208,
+    "y": 176,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1182
+   }
+  ],
+  "title": "Split panes: per-pane bars, split tab title, active pane",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "ledger-main",
+  "ssim": 0.899,
+  "changed_pct": 3.49,
+  "shift": [
+   0,
+   5
+  ],
+  "raw_ssim": 0.8926,
+  "raw_changed_pct": 3.82,
+  "mean_delta": 3.11,
+  "regions": [
+   {
+    "x": 0,
+    "y": 48,
+    "w": 1600,
+    "h": 48,
+    "changed_px": 10876
+   },
+   {
+    "x": 32,
+    "y": 608,
+    "w": 144,
+    "h": 64,
+    "changed_px": 2024
+   },
+   {
+    "x": 144,
+    "y": 16,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1902
+   },
+   {
+    "x": 32,
+    "y": 448,
+    "w": 112,
+    "h": 64,
+    "changed_px": 1760
+   },
+   {
+    "x": 1312,
+    "y": 960,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1697
+   },
+   {
+    "x": 80,
+    "y": 448,
+    "w": 112,
+    "h": 32,
+    "changed_px": 851
+   },
+   {
+    "x": 432,
+    "y": 960,
+    "w": 80,
+    "h": 32,
+    "changed_px": 759
+   },
+   {
+    "x": 1216,
+    "y": 960,
+    "w": 80,
+    "h": 32,
+    "changed_px": 743
+   }
+  ],
+  "title": "Hairline Ledger, the user's theme",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "focus-ring-pane-switch",
+  "ssim": 0.899,
+  "changed_pct": 3.59,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.8701,
+  "raw_changed_pct": 4.85,
+  "mean_delta": 3.76,
+  "regions": [
+   {
+    "x": 0,
+    "y": 0,
+    "w": 784,
+    "h": 48,
+    "changed_px": 7106
+   },
+   {
+    "x": 16,
+    "y": 928,
+    "w": 208,
+    "h": 64,
+    "changed_px": 2640
+   },
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2432
+   },
+   {
+    "x": 64,
+    "y": 176,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2043
+   },
+   {
+    "x": 960,
+    "y": 176,
+    "w": 272,
+    "h": 16,
+    "changed_px": 1600
+   },
+   {
+    "x": 176,
+    "y": 64,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1563
+   },
+   {
+    "x": 992,
+    "y": 64,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1328
+   },
+   {
+    "x": 448,
+    "y": 112,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1057
+   }
+  ],
+  "title": "Focus ring after a keyboard pane switch",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "softcards-main",
+  "ssim": 0.9044,
+  "changed_pct": 3.2,
+  "shift": [
+   -1,
+   6
+  ],
+  "raw_ssim": 0.8908,
+  "raw_changed_pct": 4.5,
+  "mean_delta": 3.37,
+  "regions": [
+   {
+    "x": 33,
+    "y": 944,
+    "w": 192,
+    "h": 48,
+    "changed_px": 2489
+   },
+   {
+    "x": 1345,
+    "y": 960,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1851
+   },
+   {
+    "x": 81,
+    "y": 448,
+    "w": 368,
+    "h": 16,
+    "changed_px": 1843
+   },
+   {
+    "x": 193,
+    "y": 16,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1526
+   },
+   {
+    "x": 465,
+    "y": 80,
+    "w": 112,
+    "h": 16,
+    "changed_px": 832
+   },
+   {
+    "x": 321,
+    "y": 960,
+    "w": 64,
+    "h": 32,
+    "changed_px": 606
+   },
+   {
+    "x": 81,
+    "y": 720,
+    "w": 80,
+    "h": 16,
+    "changed_px": 557
+   },
+   {
+    "x": 81,
+    "y": 896,
+    "w": 80,
+    "h": 16,
+    "changed_px": 533
+   }
+  ],
+  "title": "Soft Cards, the user's theme",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-bottom",
+  "ssim": 0.907,
+  "changed_pct": 2.76,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.907,
+  "raw_changed_pct": 2.76,
+  "mean_delta": 5.54,
+  "regions": [
+   {
+    "x": 48,
+    "y": 720,
+    "w": 240,
+    "h": 96,
+    "changed_px": 4504
+   },
+   {
+    "x": 464,
+    "y": 320,
+    "w": 144,
+    "h": 32,
+    "changed_px": 3282
+   },
+   {
+    "x": 64,
+    "y": 480,
+    "w": 304,
+    "h": 16,
+    "changed_px": 1493
+   },
+   {
+    "x": 160,
+    "y": 672,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1180
+   },
+   {
+    "x": 80,
+    "y": 592,
+    "w": 192,
+    "h": 16,
+    "changed_px": 1048
+   },
+   {
+    "x": 80,
+    "y": 624,
+    "w": 144,
+    "h": 16,
+    "changed_px": 838
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 128,
+    "y": 208,
+    "w": 176,
+    "h": 16,
+    "changed_px": 705
+   }
+  ],
+  "title": "Preview docked bottom: Markdown",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "context-menu",
+  "ssim": 0.907,
+  "changed_pct": 3.26,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.907,
+  "raw_changed_pct": 3.26,
+  "mean_delta": 3.89,
+  "regions": [
+   {
+    "x": 64,
+    "y": 384,
+    "w": 320,
+    "h": 96,
+    "changed_px": 5733
+   },
+   {
+    "x": 1584,
+    "y": 112,
+    "w": 16,
+    "h": 832,
+    "changed_px": 4992
+   },
+   {
+    "x": 64,
+    "y": 128,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2864
+   },
+   {
+    "x": 32,
+    "y": 480,
+    "w": 64,
+    "h": 160,
+    "changed_px": 2364
+   },
+   {
+    "x": 32,
+    "y": 704,
+    "w": 48,
+    "h": 160,
+    "changed_px": 2126
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1780
+   },
+   {
+    "x": 64,
+    "y": 208,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1506
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1266
+   }
+  ],
+  "title": "File context menu",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "islands-miller",
+  "ssim": 0.9107,
+  "changed_pct": 3.93,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9107,
+  "raw_changed_pct": 3.93,
+  "mean_delta": 4.0,
+  "regions": [
+   {
+    "x": 144,
+    "y": 16,
+    "w": 240,
+    "h": 976,
+    "changed_px": 36459
+   },
+   {
+    "x": 112,
+    "y": 80,
+    "w": 128,
+    "h": 80,
+    "changed_px": 2818
+   },
+   {
+    "x": 624,
+    "y": 32,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1488
+   },
+   {
+    "x": 432,
+    "y": 32,
+    "w": 176,
+    "h": 16,
+    "changed_px": 1237
+   },
+   {
+    "x": 672,
+    "y": 256,
+    "w": 64,
+    "h": 48,
+    "changed_px": 912
+   },
+   {
+    "x": 336,
+    "y": 176,
+    "w": 96,
+    "h": 32,
+    "changed_px": 803
+   },
+   {
+    "x": 336,
+    "y": 128,
+    "w": 80,
+    "h": 32,
+    "changed_px": 799
+   },
+   {
+    "x": 144,
+    "y": 64,
+    "w": 96,
+    "h": 16,
+    "changed_px": 701
+   }
+  ],
+  "title": "Floating Islands, Miller columns hoisted",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "tabs-3",
+  "ssim": 0.9108,
+  "changed_pct": 3.03,
+  "shift": [
+   0,
+   6
+  ],
+  "raw_ssim": 0.8968,
+  "raw_changed_pct": 3.83,
+  "mean_delta": 3.15,
+  "regions": [
+   {
+    "x": 640,
+    "y": 0,
+    "w": 304,
+    "h": 48,
+    "changed_px": 2817
+   },
+   {
+    "x": 1344,
+    "y": 960,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1797
+   },
+   {
+    "x": 64,
+    "y": 944,
+    "w": 144,
+    "h": 48,
+    "changed_px": 1649
+   },
+   {
+    "x": 176,
+    "y": 64,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1514
+   },
+   {
+    "x": 384,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 981
+   },
+   {
+    "x": 80,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 926
+   },
+   {
+    "x": 32,
+    "y": 880,
+    "w": 112,
+    "h": 32,
+    "changed_px": 845
+   },
+   {
+    "x": 32,
+    "y": 928,
+    "w": 48,
+    "h": 64,
+    "changed_px": 718
+   }
+  ],
+  "title": "Tab strip with three tabs",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "rename-long-details",
+  "ssim": 0.9112,
+  "changed_pct": 7.37,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.8933,
+  "raw_changed_pct": 8.39,
+  "mean_delta": 4.53,
+  "regions": [
+   {
+    "x": 0,
+    "y": 64,
+    "w": 1600,
+    "h": 880,
+    "changed_px": 101025
+   },
+   {
+    "x": 32,
+    "y": 608,
+    "w": 496,
+    "h": 80,
+    "changed_px": 8108
+   },
+   {
+    "x": 32,
+    "y": 928,
+    "w": 176,
+    "h": 64,
+    "changed_px": 2672
+   },
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2432
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1540
+   },
+   {
+    "x": 320,
+    "y": 960,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1328
+   },
+   {
+    "x": 448,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 583
+   },
+   {
+    "x": 80,
+    "y": 800,
+    "w": 80,
+    "h": 16,
+    "changed_px": 513
+   }
+  ],
+  "title": "Inline rename with a long draft, Details view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "palette-toggles",
+  "ssim": 0.9127,
+  "changed_pct": 3.34,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9127,
+  "raw_changed_pct": 3.34,
+  "mean_delta": 4.01,
+  "regions": [
+   {
+    "x": 32,
+    "y": 528,
+    "w": 160,
+    "h": 112,
+    "changed_px": 3669
+   },
+   {
+    "x": 32,
+    "y": 752,
+    "w": 112,
+    "h": 112,
+    "changed_px": 3187
+   },
+   {
+    "x": 64,
+    "y": 128,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2595
+   },
+   {
+    "x": 96,
+    "y": 432,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2222
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1966
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1579
+   },
+   {
+    "x": 64,
+    "y": 208,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1357
+   },
+   {
+    "x": 544,
+    "y": 384,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1314
+   }
+  ],
+  "title": "Command palette, toggle commands",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-video-narrow",
+  "ssim": 0.913,
+  "changed_pct": 3.06,
+  "shift": [
+   0,
+   4
+  ],
+  "raw_ssim": 0.9477,
+  "raw_changed_pct": 2.16,
+  "mean_delta": 3.54,
+  "regions": [
+   {
+    "x": 0,
+    "y": 128,
+    "w": 1360,
+    "h": 128,
+    "changed_px": 14259
+   },
+   {
+    "x": 128,
+    "y": 16,
+    "w": 1200,
+    "h": 48,
+    "changed_px": 7603
+   },
+   {
+    "x": 1376,
+    "y": 800,
+    "w": 192,
+    "h": 64,
+    "changed_px": 3125
+   },
+   {
+    "x": 1120,
+    "y": 960,
+    "w": 448,
+    "h": 32,
+    "changed_px": 3116
+   },
+   {
+    "x": 1376,
+    "y": 32,
+    "w": 128,
+    "h": 64,
+    "changed_px": 2627
+   },
+   {
+    "x": 192,
+    "y": 960,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1219
+   },
+   {
+    "x": 480,
+    "y": 80,
+    "w": 112,
+    "h": 16,
+    "changed_px": 618
+   },
+   {
+    "x": 1488,
+    "y": 784,
+    "w": 80,
+    "h": 16,
+    "changed_px": 511
+   }
+  ],
+  "title": "Video preview at the 160px minimum, 150%",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "crop-editor",
+  "ssim": 0.9136,
+  "changed_pct": 3.21,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9136,
+  "raw_changed_pct": 3.21,
+  "mean_delta": 3.63,
+  "regions": [
+   {
+    "x": 32,
+    "y": 528,
+    "w": 96,
+    "h": 112,
+    "changed_px": 2857
+   },
+   {
+    "x": 32,
+    "y": 752,
+    "w": 96,
+    "h": 112,
+    "changed_px": 2836
+   },
+   {
+    "x": 1184,
+    "y": 752,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1004
+   },
+   {
+    "x": 368,
+    "y": 752,
+    "w": 96,
+    "h": 32,
+    "changed_px": 1002
+   },
+   {
+    "x": 80,
+    "y": 928,
+    "w": 96,
+    "h": 32,
+    "changed_px": 883
+   },
+   {
+    "x": 480,
+    "y": 752,
+    "w": 64,
+    "h": 32,
+    "changed_px": 780
+   },
+   {
+    "x": 1184,
+    "y": 880,
+    "w": 112,
+    "h": 16,
+    "changed_px": 725
+   },
+   {
+    "x": 208,
+    "y": 752,
+    "w": 48,
+    "h": 32,
+    "changed_px": 585
+   }
+  ],
+  "title": "Image editor (Crop Image\u2026)",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "placeholder-content-search",
+  "ssim": 0.9151,
+  "changed_pct": 2.78,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9151,
+  "raw_changed_pct": 2.78,
+  "mean_delta": 3.37,
+  "regions": [
+   {
+    "x": 32,
+    "y": 528,
+    "w": 160,
+    "h": 112,
+    "changed_px": 3669
+   },
+   {
+    "x": 32,
+    "y": 752,
+    "w": 112,
+    "h": 112,
+    "changed_px": 3187
+   },
+   {
+    "x": 64,
+    "y": 128,
+    "w": 336,
+    "h": 16,
+    "changed_px": 2220
+   },
+   {
+    "x": 96,
+    "y": 432,
+    "w": 208,
+    "h": 32,
+    "changed_px": 1610
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1572
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1478
+   },
+   {
+    "x": 64,
+    "y": 208,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1357
+   },
+   {
+    "x": 80,
+    "y": 928,
+    "w": 96,
+    "h": 32,
+    "changed_px": 859
+   }
+  ],
+  "title": "Search in Files: the empty prompt",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "dialog-conflict",
+  "ssim": 0.9159,
+  "changed_pct": 3.83,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9159,
+  "raw_changed_pct": 3.83,
+  "mean_delta": 7.28,
+  "regions": [
+   {
+    "x": 1072,
+    "y": 800,
+    "w": 512,
+    "h": 48,
+    "changed_px": 14323
+   },
+   {
+    "x": 352,
+    "y": 16,
+    "w": 608,
+    "h": 32,
+    "changed_px": 5199
+   },
+   {
+    "x": 1264,
+    "y": 32,
+    "w": 208,
+    "h": 48,
+    "changed_px": 4752
+   },
+   {
+    "x": 528,
+    "y": 688,
+    "w": 544,
+    "h": 16,
+    "changed_px": 4244
+   },
+   {
+    "x": 560,
+    "y": 400,
+    "w": 352,
+    "h": 16,
+    "changed_px": 3110
+   },
+   {
+    "x": 576,
+    "y": 512,
+    "w": 448,
+    "h": 32,
+    "changed_px": 2668
+   },
+   {
+    "x": 544,
+    "y": 288,
+    "w": 512,
+    "h": 16,
+    "changed_px": 2560
+   },
+   {
+    "x": 624,
+    "y": 336,
+    "w": 192,
+    "h": 32,
+    "changed_px": 2198
+   }
+  ],
+  "title": "Paste conflict prompt",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "git-repo-details",
+  "ssim": 0.9159,
+  "changed_pct": 2.83,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.9068,
+  "raw_changed_pct": 3.55,
+  "mean_delta": 3.42,
+  "regions": [
+   {
+    "x": 0,
+    "y": 64,
+    "w": 1584,
+    "h": 96,
+    "changed_px": 14911
+   },
+   {
+    "x": 32,
+    "y": 928,
+    "w": 176,
+    "h": 64,
+    "changed_px": 2483
+   },
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2432
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1540
+   },
+   {
+    "x": 448,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 583
+   },
+   {
+    "x": 320,
+    "y": 960,
+    "w": 64,
+    "h": 32,
+    "changed_px": 581
+   },
+   {
+    "x": 112,
+    "y": 800,
+    "w": 80,
+    "h": 16,
+    "changed_px": 472
+   },
+   {
+    "x": 240,
+    "y": 960,
+    "w": 48,
+    "h": 32,
+    "changed_px": 449
+   }
+  ],
+  "title": "Repository folder icon, Details view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "main-details",
+  "ssim": 0.9161,
+  "changed_pct": 2.91,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.9073,
+  "raw_changed_pct": 3.59,
+  "mean_delta": 3.44,
+  "regions": [
+   {
+    "x": 0,
+    "y": 64,
+    "w": 1584,
+    "h": 48,
+    "changed_px": 8064
+   },
+   {
+    "x": 32,
+    "y": 928,
+    "w": 176,
+    "h": 64,
+    "changed_px": 2672
+   },
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2432
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1540
+   },
+   {
+    "x": 448,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 583
+   },
+   {
+    "x": 320,
+    "y": 960,
+    "w": 64,
+    "h": 32,
+    "changed_px": 581
+   },
+   {
+    "x": 80,
+    "y": 800,
+    "w": 80,
+    "h": 16,
+    "changed_px": 513
+   },
+   {
+    "x": 80,
+    "y": 880,
+    "w": 64,
+    "h": 32,
+    "changed_px": 481
+   }
+  ],
+  "title": "Main window, Details view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "settings-slider",
+  "ssim": 0.9163,
+  "changed_pct": 3.26,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.8723,
+  "raw_changed_pct": 4.71,
+  "mean_delta": 3.98,
+  "regions": [
+   {
+    "x": 32,
+    "y": 481,
+    "w": 160,
+    "h": 160,
+    "changed_px": 5184
+   },
+   {
+    "x": 32,
+    "y": 705,
+    "w": 112,
+    "h": 160,
+    "changed_px": 4673
+   },
+   {
+    "x": 96,
+    "y": 433,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2419
+   },
+   {
+    "x": 64,
+    "y": 129,
+    "w": 320,
+    "h": 16,
+    "changed_px": 2206
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 320,
+    "h": 16,
+    "changed_px": 2054
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1648
+   },
+   {
+    "x": 80,
+    "y": 209,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1308
+   },
+   {
+    "x": 80,
+    "y": 929,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1172
+   }
+  ],
+  "title": "Settings: Preview font size slider",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "address-edit",
+  "ssim": 0.9172,
+  "changed_pct": 3.87,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.91,
+  "raw_changed_pct": 3.2,
+  "mean_delta": 3.2,
+  "regions": [
+   {
+    "x": 96,
+    "y": 0,
+    "w": 1488,
+    "h": 96,
+    "changed_px": 32072
+   },
+   {
+    "x": 32,
+    "y": 928,
+    "w": 176,
+    "h": 64,
+    "changed_px": 2672
+   },
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2432
+   },
+   {
+    "x": 448,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 583
+   },
+   {
+    "x": 320,
+    "y": 960,
+    "w": 64,
+    "h": 32,
+    "changed_px": 581
+   },
+   {
+    "x": 32,
+    "y": 64,
+    "w": 48,
+    "h": 32,
+    "changed_px": 546
+   },
+   {
+    "x": 80,
+    "y": 800,
+    "w": 80,
+    "h": 16,
+    "changed_px": 513
+   },
+   {
+    "x": 80,
+    "y": 880,
+    "w": 64,
+    "h": 32,
+    "changed_px": 481
+   }
+  ],
+  "title": "Address bar in edit mode",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "quick-open",
+  "ssim": 0.9179,
+  "changed_pct": 3.07,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9179,
+  "raw_changed_pct": 3.07,
+  "mean_delta": 3.72,
+  "regions": [
+   {
+    "x": 32,
+    "y": 528,
+    "w": 160,
+    "h": 112,
+    "changed_px": 3669
+   },
+   {
+    "x": 32,
+    "y": 752,
+    "w": 112,
+    "h": 112,
+    "changed_px": 3187
+   },
+   {
+    "x": 64,
+    "y": 128,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2595
+   },
+   {
+    "x": 96,
+    "y": 432,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2222
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1966
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1579
+   },
+   {
+    "x": 64,
+    "y": 208,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1357
+   },
+   {
+    "x": 80,
+    "y": 928,
+    "w": 96,
+    "h": 32,
+    "changed_px": 859
+   }
+  ],
+  "title": "Quick Open",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "quick-open-empty",
+  "ssim": 0.9179,
+  "changed_pct": 2.74,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9179,
+  "raw_changed_pct": 2.74,
+  "mean_delta": 3.45,
+  "regions": [
+   {
+    "x": 32,
+    "y": 528,
+    "w": 160,
+    "h": 112,
+    "changed_px": 3669
+   },
+   {
+    "x": 32,
+    "y": 752,
+    "w": 112,
+    "h": 112,
+    "changed_px": 3187
+   },
+   {
+    "x": 64,
+    "y": 128,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2594
+   },
+   {
+    "x": 96,
+    "y": 432,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2226
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1958
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1577
+   },
+   {
+    "x": 64,
+    "y": 208,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1357
+   },
+   {
+    "x": 80,
+    "y": 928,
+    "w": 96,
+    "h": 32,
+    "changed_px": 859
+   }
+  ],
+  "title": "Quick Open, empty prompt",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "compact-main",
+  "ssim": 0.9179,
+  "changed_pct": 3.23,
+  "shift": [
+   -1,
+   2
+  ],
+  "raw_ssim": 0.9188,
+  "raw_changed_pct": 3.23,
+  "mean_delta": 2.97,
+  "regions": [
+   {
+    "x": 113,
+    "y": 16,
+    "w": 1456,
+    "h": 64,
+    "changed_px": 9559
+   },
+   {
+    "x": 81,
+    "y": 80,
+    "w": 352,
+    "h": 144,
+    "changed_px": 6273
+   },
+   {
+    "x": 65,
+    "y": 528,
+    "w": 128,
+    "h": 144,
+    "changed_px": 3473
+   },
+   {
+    "x": 65,
+    "y": 304,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2526
+   },
+   {
+    "x": 65,
+    "y": 272,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2473
+   },
+   {
+    "x": 1265,
+    "y": 976,
+    "w": 320,
+    "h": 16,
+    "changed_px": 2299
+   },
+   {
+    "x": 33,
+    "y": 336,
+    "w": 16,
+    "h": 336,
+    "changed_px": 2121
+   },
+   {
+    "x": 17,
+    "y": 976,
+    "w": 272,
+    "h": 16,
+    "changed_px": 1757
+   }
+  ],
+  "title": "Default layout, Compact density",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "copied-details",
+  "ssim": 0.9181,
+  "changed_pct": 3.05,
+  "shift": [
+   0,
+   8
+  ],
+  "raw_ssim": 0.8817,
+  "raw_changed_pct": 4.11,
+  "mean_delta": 3.19,
+  "regions": [
+   {
+    "x": 1248,
+    "y": 928,
+    "w": 336,
+    "h": 64,
+    "changed_px": 6751
+   },
+   {
+    "x": 32,
+    "y": 944,
+    "w": 176,
+    "h": 48,
+    "changed_px": 1863
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1612
+   },
+   {
+    "x": 448,
+    "y": 64,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1096
+   },
+   {
+    "x": 80,
+    "y": 208,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1074
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 160,
+    "h": 16,
+    "changed_px": 900
+   },
+   {
+    "x": 32,
+    "y": 528,
+    "w": 160,
+    "h": 16,
+    "changed_px": 862
+   },
+   {
+    "x": 32,
+    "y": 64,
+    "w": 48,
+    "h": 32,
+    "changed_px": 575
+   }
+  ],
+  "title": "A copied entry's mark, Details view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "tab-menu",
+  "ssim": 0.9183,
+  "changed_pct": 2.82,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.9229,
+  "raw_changed_pct": 3.0,
+  "mean_delta": 2.79,
+  "regions": [
+   {
+    "x": 16,
+    "y": 16,
+    "w": 320,
+    "h": 32,
+    "changed_px": 4505
+   },
+   {
+    "x": 336,
+    "y": 0,
+    "w": 304,
+    "h": 48,
+    "changed_px": 2618
+   },
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2432
+   },
+   {
+    "x": 176,
+    "y": 240,
+    "w": 192,
+    "h": 48,
+    "changed_px": 2365
+   },
+   {
+    "x": 32,
+    "y": 928,
+    "w": 176,
+    "h": 64,
+    "changed_px": 2243
+   },
+   {
+    "x": 176,
+    "y": 128,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1486
+   },
+   {
+    "x": 448,
+    "y": 112,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1058
+   },
+   {
+    "x": 176,
+    "y": 80,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1042
+   }
+  ],
+  "title": "Tab context menu",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "rename-details",
+  "ssim": 0.9184,
+  "changed_pct": 7.03,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.9039,
+  "raw_changed_pct": 7.58,
+  "mean_delta": 3.84,
+  "regions": [
+   {
+    "x": 0,
+    "y": 64,
+    "w": 1600,
+    "h": 880,
+    "changed_px": 95524
+   },
+   {
+    "x": 32,
+    "y": 928,
+    "w": 176,
+    "h": 64,
+    "changed_px": 2672
+   },
+   {
+    "x": 32,
+    "y": 608,
+    "w": 128,
+    "h": 80,
+    "changed_px": 2554
+   },
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2432
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1540
+   },
+   {
+    "x": 320,
+    "y": 960,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1328
+   },
+   {
+    "x": 448,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 583
+   },
+   {
+    "x": 80,
+    "y": 800,
+    "w": 80,
+    "h": 16,
+    "changed_px": 513
+   }
+  ],
+  "title": "Inline rename, Details view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "quick-open-no-recents",
+  "ssim": 0.9185,
+  "changed_pct": 2.7,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9185,
+  "raw_changed_pct": 2.7,
+  "mean_delta": 3.4,
+  "regions": [
+   {
+    "x": 32,
+    "y": 528,
+    "w": 160,
+    "h": 112,
+    "changed_px": 3669
+   },
+   {
+    "x": 32,
+    "y": 752,
+    "w": 112,
+    "h": 112,
+    "changed_px": 3187
+   },
+   {
+    "x": 96,
+    "y": 432,
+    "w": 336,
+    "h": 32,
+    "changed_px": 2657
+   },
+   {
+    "x": 64,
+    "y": 128,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2594
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1959
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1576
+   },
+   {
+    "x": 64,
+    "y": 208,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1357
+   },
+   {
+    "x": 80,
+    "y": 928,
+    "w": 96,
+    "h": 32,
+    "changed_px": 859
+   }
+  ],
+  "title": "Quick Open, no recent entries",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "picker-list-columns",
+  "ssim": 0.919,
+  "changed_pct": 3.06,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.921,
+  "raw_changed_pct": 3.01,
+  "mean_delta": 3.62,
+  "regions": [
+   {
+    "x": 32,
+    "y": 481,
+    "w": 160,
+    "h": 160,
+    "changed_px": 5046
+   },
+   {
+    "x": 544,
+    "y": 593,
+    "w": 512,
+    "h": 16,
+    "changed_px": 3550
+   },
+   {
+    "x": 96,
+    "y": 433,
+    "w": 336,
+    "h": 32,
+    "changed_px": 2774
+   },
+   {
+    "x": 64,
+    "y": 129,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2471
+   },
+   {
+    "x": 80,
+    "y": 401,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2254
+   },
+   {
+    "x": 32,
+    "y": 705,
+    "w": 32,
+    "h": 160,
+    "changed_px": 1760
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1605
+   },
+   {
+    "x": 80,
+    "y": 209,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1261
+   }
+  ],
+  "title": "Set List View Column Count option picker",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "picker-tile-size",
+  "ssim": 0.9191,
+  "changed_pct": 3.03,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9215,
+  "raw_changed_pct": 2.97,
+  "mean_delta": 3.61,
+  "regions": [
+   {
+    "x": 512,
+    "y": 545,
+    "w": 544,
+    "h": 16,
+    "changed_px": 5075
+   },
+   {
+    "x": 32,
+    "y": 481,
+    "w": 160,
+    "h": 160,
+    "changed_px": 5046
+   },
+   {
+    "x": 96,
+    "y": 433,
+    "w": 336,
+    "h": 32,
+    "changed_px": 2774
+   },
+   {
+    "x": 64,
+    "y": 129,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2471
+   },
+   {
+    "x": 80,
+    "y": 401,
+    "w": 352,
+    "h": 16,
+    "changed_px": 2254
+   },
+   {
+    "x": 32,
+    "y": 705,
+    "w": 32,
+    "h": 160,
+    "changed_px": 1760
+   },
+   {
+    "x": 64,
+    "y": 353,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1605
+   },
+   {
+    "x": 80,
+    "y": 209,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1261
+   }
+  ],
+  "title": "Tile View: Set Size option picker",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "dialog-delete",
+  "ssim": 0.9194,
+  "changed_pct": 2.73,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9194,
+  "raw_changed_pct": 2.73,
+  "mean_delta": 4.11,
+  "regions": [
+   {
+    "x": 32,
+    "y": 480,
+    "w": 160,
+    "h": 160,
+    "changed_px": 4890
+   },
+   {
+    "x": 32,
+    "y": 704,
+    "w": 112,
+    "h": 160,
+    "changed_px": 4394
+   },
+   {
+    "x": 64,
+    "y": 128,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2713
+   },
+   {
+    "x": 96,
+    "y": 432,
+    "w": 336,
+    "h": 32,
+    "changed_px": 2676
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2301
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1622
+   },
+   {
+    "x": 64,
+    "y": 208,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1389
+   },
+   {
+    "x": 80,
+    "y": 928,
+    "w": 112,
+    "h": 32,
+    "changed_px": 982
+   }
+  ],
+  "title": "Delete confirmation",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "dialog-delete-permanent",
+  "ssim": 0.9205,
+  "changed_pct": 2.72,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9205,
+  "raw_changed_pct": 2.72,
+  "mean_delta": 4.06,
+  "regions": [
+   {
+    "x": 32,
+    "y": 480,
+    "w": 160,
+    "h": 160,
+    "changed_px": 4890
+   },
+   {
+    "x": 32,
+    "y": 704,
+    "w": 112,
+    "h": 160,
+    "changed_px": 4394
+   },
+   {
+    "x": 64,
+    "y": 128,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2713
+   },
+   {
+    "x": 96,
+    "y": 432,
+    "w": 336,
+    "h": 32,
+    "changed_px": 2674
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2299
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1622
+   },
+   {
+    "x": 64,
+    "y": 208,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1389
+   },
+   {
+    "x": 80,
+    "y": 928,
+    "w": 112,
+    "h": 32,
+    "changed_px": 982
+   }
+  ],
+  "title": "Permanent delete confirmation",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "palette",
+  "ssim": 0.9224,
+  "changed_pct": 2.78,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9224,
+  "raw_changed_pct": 2.78,
+  "mean_delta": 3.5,
+  "regions": [
+   {
+    "x": 32,
+    "y": 528,
+    "w": 160,
+    "h": 112,
+    "changed_px": 3669
+   },
+   {
+    "x": 32,
+    "y": 752,
+    "w": 112,
+    "h": 112,
+    "changed_px": 3187
+   },
+   {
+    "x": 64,
+    "y": 128,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2595
+   },
+   {
+    "x": 96,
+    "y": 432,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2222
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1966
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1579
+   },
+   {
+    "x": 64,
+    "y": 208,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1357
+   },
+   {
+    "x": 80,
+    "y": 928,
+    "w": 96,
+    "h": 32,
+    "changed_px": 859
+   }
+  ],
+  "title": "Command palette",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "placeholder-theme-picker",
+  "ssim": 0.9224,
+  "changed_pct": 3.4,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9224,
+  "raw_changed_pct": 3.4,
+  "mean_delta": 3.94,
+  "regions": [
+   {
+    "x": 464,
+    "y": 848,
+    "w": 688,
+    "h": 16,
+    "changed_px": 4784
+   },
+   {
+    "x": 32,
+    "y": 528,
+    "w": 160,
+    "h": 112,
+    "changed_px": 3669
+   },
+   {
+    "x": 32,
+    "y": 752,
+    "w": 112,
+    "h": 112,
+    "changed_px": 3187
+   },
+   {
+    "x": 64,
+    "y": 128,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2601
+   },
+   {
+    "x": 96,
+    "y": 432,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2229
+   },
+   {
+    "x": 64,
+    "y": 400,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1963
+   },
+   {
+    "x": 560,
+    "y": 784,
+    "w": 128,
+    "h": 48,
+    "changed_px": 1581
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1579
+   }
+  ],
+  "title": "Switch Theme...: the empty prompt",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "default-main",
+  "ssim": 0.9227,
+  "changed_pct": 2.93,
+  "shift": [
+   0,
+   6
+  ],
+  "raw_ssim": 0.891,
+  "raw_changed_pct": 3.99,
+  "mean_delta": 2.74,
+  "regions": [
+   {
+    "x": 80,
+    "y": 928,
+    "w": 128,
+    "h": 64,
+    "changed_px": 1963
+   },
+   {
+    "x": 1344,
+    "y": 960,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1797
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1508
+   },
+   {
+    "x": 32,
+    "y": 736,
+    "w": 144,
+    "h": 32,
+    "changed_px": 987
+   },
+   {
+    "x": 448,
+    "y": 64,
+    "w": 112,
+    "h": 32,
+    "changed_px": 971
+   },
+   {
+    "x": 32,
+    "y": 928,
+    "w": 48,
+    "h": 64,
+    "changed_px": 779
+   },
+   {
+    "x": 448,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 651
+   },
+   {
+    "x": 448,
+    "y": 528,
+    "w": 96,
+    "h": 16,
+    "changed_px": 557
+   }
+  ],
+  "title": "Default layout (geometry reference)",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "tab-rename",
+  "ssim": 0.9228,
+  "changed_pct": 2.5,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.9237,
+  "raw_changed_pct": 2.78,
+  "mean_delta": 2.54,
+  "regions": [
+   {
+    "x": 32,
+    "y": 0,
+    "w": 288,
+    "h": 48,
+    "changed_px": 2710
+   },
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2432
+   },
+   {
+    "x": 32,
+    "y": 928,
+    "w": 176,
+    "h": 64,
+    "changed_px": 2243
+   },
+   {
+    "x": 64,
+    "y": 176,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2043
+   },
+   {
+    "x": 176,
+    "y": 64,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1563
+   },
+   {
+    "x": 448,
+    "y": 112,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1057
+   },
+   {
+    "x": 96,
+    "y": 400,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1009
+   },
+   {
+    "x": 384,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1001
+   }
+  ],
+  "title": "Window tab being renamed",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "focus-ring-tab-in",
+  "ssim": 0.9233,
+  "changed_pct": 2.62,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.9127,
+  "raw_changed_pct": 3.2,
+  "mean_delta": 3.98,
+  "regions": [
+   {
+    "x": 1584,
+    "y": 96,
+    "w": 16,
+    "h": 848,
+    "changed_px": 5043
+   },
+   {
+    "x": 32,
+    "y": 928,
+    "w": 176,
+    "h": 64,
+    "changed_px": 2672
+   },
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2432
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1540
+   },
+   {
+    "x": 320,
+    "y": 960,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1063
+   },
+   {
+    "x": 448,
+    "y": 64,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1057
+   },
+   {
+    "x": 448,
+    "y": 752,
+    "w": 96,
+    "h": 16,
+    "changed_px": 583
+   },
+   {
+    "x": 32,
+    "y": 64,
+    "w": 48,
+    "h": 32,
+    "changed_px": 546
+   }
+  ],
+  "title": "Focus ring after Tab into the list",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "peek-tiles",
+  "ssim": 0.9241,
+  "changed_pct": 3.43,
+  "shift": [
+   2,
+   0
+  ],
+  "raw_ssim": 0.916,
+  "raw_changed_pct": 3.85,
+  "mean_delta": 3.66,
+  "regions": [
+   {
+    "x": 1488,
+    "y": 80,
+    "w": 80,
+    "h": 64,
+    "changed_px": 1986
+   },
+   {
+    "x": 1360,
+    "y": 80,
+    "w": 80,
+    "h": 64,
+    "changed_px": 1963
+   },
+   {
+    "x": 1296,
+    "y": 976,
+    "w": 288,
+    "h": 16,
+    "changed_px": 1946
+   },
+   {
+    "x": 1248,
+    "y": 80,
+    "w": 64,
+    "h": 64,
+    "changed_px": 1711
+   },
+   {
+    "x": 1120,
+    "y": 80,
+    "w": 80,
+    "h": 64,
+    "changed_px": 1491
+   },
+   {
+    "x": 16,
+    "y": 976,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1265
+   },
+   {
+    "x": 864,
+    "y": 160,
+    "w": 96,
+    "h": 48,
+    "changed_px": 1250
+   },
+   {
+    "x": 752,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 1198
+   }
+  ],
+  "title": "Folder Peek, Tiles view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "scm-tree",
+  "ssim": 0.9254,
+  "changed_pct": 2.88,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9246,
+  "raw_changed_pct": 2.84,
+  "mean_delta": 3.2,
+  "regions": [
+   {
+    "x": 32,
+    "y": 113,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1605
+   },
+   {
+    "x": 352,
+    "y": 17,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1283
+   },
+   {
+    "x": 464,
+    "y": 305,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1158
+   },
+   {
+    "x": 16,
+    "y": 529,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1131
+   },
+   {
+    "x": 16,
+    "y": 497,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1090
+   },
+   {
+    "x": 416,
+    "y": 113,
+    "w": 32,
+    "h": 80,
+    "changed_px": 936
+   },
+   {
+    "x": 464,
+    "y": 353,
+    "w": 112,
+    "h": 16,
+    "changed_px": 931
+   },
+   {
+    "x": 800,
+    "y": 289,
+    "w": 32,
+    "h": 96,
+    "changed_px": 890
+   }
+  ],
+  "title": "Source Control panel, tree view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "scm",
+  "ssim": 0.9258,
+  "changed_pct": 2.89,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9239,
+  "raw_changed_pct": 2.86,
+  "mean_delta": 3.23,
+  "regions": [
+   {
+    "x": 32,
+    "y": 113,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1605
+   },
+   {
+    "x": 352,
+    "y": 17,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1283
+   },
+   {
+    "x": 16,
+    "y": 593,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1273
+   },
+   {
+    "x": 464,
+    "y": 305,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1158
+   },
+   {
+    "x": 32,
+    "y": 561,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1027
+   },
+   {
+    "x": 416,
+    "y": 113,
+    "w": 32,
+    "h": 80,
+    "changed_px": 936
+   },
+   {
+    "x": 464,
+    "y": 353,
+    "w": 112,
+    "h": 16,
+    "changed_px": 931
+   },
+   {
+    "x": 800,
+    "y": 289,
+    "w": 32,
+    "h": 96,
+    "changed_px": 890
+   }
+  ],
+  "title": "Source Control panel",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "scm-setting",
+  "ssim": 0.9258,
+  "changed_pct": 2.89,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9239,
+  "raw_changed_pct": 2.86,
+  "mean_delta": 3.23,
+  "regions": [
+   {
+    "x": 32,
+    "y": 113,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1605
+   },
+   {
+    "x": 352,
+    "y": 17,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1283
+   },
+   {
+    "x": 16,
+    "y": 593,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1273
+   },
+   {
+    "x": 464,
+    "y": 305,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1158
+   },
+   {
+    "x": 32,
+    "y": 561,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1027
+   },
+   {
+    "x": 416,
+    "y": 113,
+    "w": 32,
+    "h": 80,
+    "changed_px": 936
+   },
+   {
+    "x": 464,
+    "y": 353,
+    "w": 112,
+    "h": 16,
+    "changed_px": 931
+   },
+   {
+    "x": 800,
+    "y": 289,
+    "w": 32,
+    "h": 96,
+    "changed_px": 890
+   }
+  ],
+  "title": "Source Control panel from the showScmPanel setting",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "git-graph-detail",
+  "ssim": 0.9273,
+  "changed_pct": 3.08,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9293,
+  "raw_changed_pct": 2.92,
+  "mean_delta": 3.43,
+  "regions": [
+   {
+    "x": 0,
+    "y": 945,
+    "w": 1584,
+    "h": 16,
+    "changed_px": 12649
+   },
+   {
+    "x": 64,
+    "y": 81,
+    "w": 192,
+    "h": 32,
+    "changed_px": 1490
+   },
+   {
+    "x": 64,
+    "y": 49,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1434
+   },
+   {
+    "x": 80,
+    "y": 241,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1427
+   },
+   {
+    "x": 1104,
+    "y": 225,
+    "w": 16,
+    "h": 208,
+    "changed_px": 1097
+   },
+   {
+    "x": 1344,
+    "y": 401,
+    "w": 112,
+    "h": 16,
+    "changed_px": 834
+   },
+   {
+    "x": 64,
+    "y": 289,
+    "w": 144,
+    "h": 16,
+    "changed_px": 815
+   },
+   {
+    "x": 64,
+    "y": 401,
+    "w": 128,
+    "h": 16,
+    "changed_px": 718
+   }
+  ],
+  "title": "Git graph: inline commit detail",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "islands-zoom100",
+  "ssim": 0.928,
+  "changed_pct": 2.64,
+  "shift": [
+   0,
+   3
+  ],
+  "raw_ssim": 0.9311,
+  "raw_changed_pct": 2.42,
+  "mean_delta": 1.77,
+  "regions": [
+   {
+    "x": 96,
+    "y": 0,
+    "w": 1472,
+    "h": 48,
+    "changed_px": 12213
+   },
+   {
+    "x": 1360,
+    "y": 976,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1286
+   },
+   {
+    "x": 16,
+    "y": 976,
+    "w": 192,
+    "h": 16,
+    "changed_px": 1197
+   },
+   {
+    "x": 80,
+    "y": 320,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1037
+   },
+   {
+    "x": 64,
+    "y": 256,
+    "w": 160,
+    "h": 16,
+    "changed_px": 857
+   },
+   {
+    "x": 160,
+    "y": 288,
+    "w": 160,
+    "h": 16,
+    "changed_px": 710
+   },
+   {
+    "x": 160,
+    "y": 96,
+    "w": 160,
+    "h": 16,
+    "changed_px": 704
+   },
+   {
+    "x": 64,
+    "y": 160,
+    "w": 112,
+    "h": 16,
+    "changed_px": 539
+   }
+  ],
+  "title": "Floating Islands at 100% zoom",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "picker-tile-size-zoomed",
+  "ssim": 0.9308,
+  "changed_pct": 2.5,
+  "shift": [
+   -1,
+   0
+  ],
+  "raw_ssim": 0.9332,
+  "raw_changed_pct": 2.46,
+  "mean_delta": 3.21,
+  "regions": [
+   {
+    "x": 529,
+    "y": 480,
+    "w": 544,
+    "h": 16,
+    "changed_px": 3849
+   },
+   {
+    "x": 65,
+    "y": 384,
+    "w": 320,
+    "h": 32,
+    "changed_px": 2559
+   },
+   {
+    "x": 65,
+    "y": 352,
+    "w": 320,
+    "h": 16,
+    "changed_px": 2197
+   },
+   {
+    "x": 65,
+    "y": 112,
+    "w": 320,
+    "h": 16,
+    "changed_px": 2116
+   },
+   {
+    "x": 65,
+    "y": 304,
+    "w": 208,
+    "h": 32,
+    "changed_px": 1750
+   },
+   {
+    "x": 65,
+    "y": 192,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1049
+   },
+   {
+    "x": 65,
+    "y": 464,
+    "w": 112,
+    "h": 32,
+    "changed_px": 941
+   },
+   {
+    "x": 65,
+    "y": 272,
+    "w": 128,
+    "h": 16,
+    "changed_px": 884
+   }
+  ],
+  "title": "Tile View: Set Size option picker at 125%",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "new-folder-details-peek",
+  "ssim": 0.9312,
+  "changed_pct": 2.52,
+  "shift": [
+   0,
+   5
+  ],
+  "raw_ssim": 0.9185,
+  "raw_changed_pct": 3.13,
+  "mean_delta": 1.97,
+  "regions": [
+   {
+    "x": 32,
+    "y": 944,
+    "w": 176,
+    "h": 48,
+    "changed_px": 1897
+   },
+   {
+    "x": 1360,
+    "y": 960,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1728
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1490
+   },
+   {
+    "x": 96,
+    "y": 144,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1174
+   },
+   {
+    "x": 448,
+    "y": 64,
+    "w": 112,
+    "h": 32,
+    "changed_px": 920
+   },
+   {
+    "x": 112,
+    "y": 624,
+    "w": 96,
+    "h": 32,
+    "changed_px": 641
+   },
+   {
+    "x": 16,
+    "y": 192,
+    "w": 16,
+    "h": 80,
+    "changed_px": 638
+   },
+   {
+    "x": 112,
+    "y": 864,
+    "w": 80,
+    "h": 32,
+    "changed_px": 539
+   }
+  ],
+  "title": "Inline new folder, Details view, row thumbnails, Folder Peek on",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "new-folder-details-classic",
+  "ssim": 0.9333,
+  "changed_pct": 2.47,
+  "shift": [
+   0,
+   5
+  ],
+  "raw_ssim": 0.9194,
+  "raw_changed_pct": 3.11,
+  "mean_delta": 1.86,
+  "regions": [
+   {
+    "x": 32,
+    "y": 944,
+    "w": 176,
+    "h": 48,
+    "changed_px": 1897
+   },
+   {
+    "x": 1360,
+    "y": 960,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1728
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1490
+   },
+   {
+    "x": 96,
+    "y": 144,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1174
+   },
+   {
+    "x": 448,
+    "y": 64,
+    "w": 112,
+    "h": 32,
+    "changed_px": 920
+   },
+   {
+    "x": 112,
+    "y": 624,
+    "w": 96,
+    "h": 32,
+    "changed_px": 641
+   },
+   {
+    "x": 112,
+    "y": 864,
+    "w": 80,
+    "h": 32,
+    "changed_px": 539
+   },
+   {
+    "x": 112,
+    "y": 224,
+    "w": 112,
+    "h": 16,
+    "changed_px": 497
+   }
+  ],
+  "title": "Inline new folder, Details view, row thumbnails, Folder Peek off",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "tooltip-hover",
+  "ssim": 0.9345,
+  "changed_pct": 2.35,
+  "shift": [
+   0,
+   1
+  ],
+  "raw_ssim": 0.9424,
+  "raw_changed_pct": 2.33,
+  "mean_delta": 2.68,
+  "regions": [
+   {
+    "x": 224,
+    "y": 16,
+    "w": 1360,
+    "h": 80,
+    "changed_px": 17834
+   },
+   {
+    "x": 16,
+    "y": 976,
+    "w": 96,
+    "h": 16,
+    "changed_px": 362
+   },
+   {
+    "x": 48,
+    "y": 80,
+    "w": 64,
+    "h": 16,
+    "changed_px": 310
+   },
+   {
+    "x": 224,
+    "y": 976,
+    "w": 48,
+    "h": 16,
+    "changed_px": 245
+   },
+   {
+    "x": 176,
+    "y": 976,
+    "w": 32,
+    "h": 16,
+    "changed_px": 130
+   },
+   {
+    "x": 48,
+    "y": 144,
+    "w": 32,
+    "h": 16,
+    "changed_px": 111
+   },
+   {
+    "x": 176,
+    "y": 288,
+    "w": 32,
+    "h": 16,
+    "changed_px": 110
+   },
+   {
+    "x": 16,
+    "y": 112,
+    "w": 16,
+    "h": 16,
+    "changed_px": 101
+   }
+  ],
+  "title": "Toolbar tooltip on the Up button",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "new-folder-details",
+  "ssim": 0.9346,
+  "changed_pct": 2.27,
+  "shift": [
+   0,
+   7
+  ],
+  "raw_ssim": 0.9074,
+  "raw_changed_pct": 3.55,
+  "mean_delta": 2.22,
+  "regions": [
+   {
+    "x": 1280,
+    "y": 960,
+    "w": 288,
+    "h": 32,
+    "changed_px": 2432
+   },
+   {
+    "x": 32,
+    "y": 928,
+    "w": 176,
+    "h": 64,
+    "changed_px": 2372
+   },
+   {
+    "x": 176,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1540
+   },
+   {
+    "x": 64,
+    "y": 112,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1367
+   },
+   {
+    "x": 448,
+    "y": 64,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1057
+   },
+   {
+    "x": 32,
+    "y": 784,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1035
+   },
+   {
+    "x": 80,
+    "y": 576,
+    "w": 112,
+    "h": 16,
+    "changed_px": 654
+   },
+   {
+    "x": 64,
+    "y": 256,
+    "w": 128,
+    "h": 16,
+    "changed_px": 591
+   }
+  ],
+  "title": "Inline new folder, Details view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "miller",
+  "ssim": 0.9356,
+  "changed_pct": 2.32,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9356,
+  "raw_changed_pct": 2.32,
+  "mean_delta": 2.8,
+  "regions": [
+   {
+    "x": 112,
+    "y": 112,
+    "w": 288,
+    "h": 96,
+    "changed_px": 7782
+   },
+   {
+    "x": 352,
+    "y": 16,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1329
+   },
+   {
+    "x": 272,
+    "y": 208,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1215
+   },
+   {
+    "x": 272,
+    "y": 256,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1017
+   },
+   {
+    "x": 656,
+    "y": 256,
+    "w": 64,
+    "h": 32,
+    "changed_px": 885
+   },
+   {
+    "x": 144,
+    "y": 96,
+    "w": 80,
+    "h": 32,
+    "changed_px": 692
+   },
+   {
+    "x": 320,
+    "y": 160,
+    "w": 64,
+    "h": 32,
+    "changed_px": 611
+   },
+   {
+    "x": 208,
+    "y": 976,
+    "w": 128,
+    "h": 16,
+    "changed_px": 609
+   }
+  ],
+  "title": "Miller columns (2 layers)",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "new-folder-list-classic",
+  "ssim": 0.9401,
+  "changed_pct": 2.39,
+  "shift": [
+   -1,
+   3
+  ],
+  "raw_ssim": 0.9184,
+  "raw_changed_pct": 3.37,
+  "mean_delta": 1.89,
+  "regions": [
+   {
+    "x": 177,
+    "y": 16,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1409
+   },
+   {
+    "x": 17,
+    "y": 960,
+    "w": 192,
+    "h": 32,
+    "changed_px": 1309
+   },
+   {
+    "x": 1361,
+    "y": 976,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1271
+   },
+   {
+    "x": 97,
+    "y": 80,
+    "w": 112,
+    "h": 32,
+    "changed_px": 992
+   },
+   {
+    "x": 1297,
+    "y": 96,
+    "w": 160,
+    "h": 16,
+    "changed_px": 832
+   },
+   {
+    "x": 897,
+    "y": 96,
+    "w": 112,
+    "h": 16,
+    "changed_px": 641
+   },
+   {
+    "x": 897,
+    "y": 272,
+    "w": 112,
+    "h": 16,
+    "changed_px": 616
+   },
+   {
+    "x": 1217,
+    "y": 256,
+    "w": 48,
+    "h": 48,
+    "changed_px": 609
+   }
+  ],
+  "title": "Inline new folder, List view, row thumbnails, Folder Peek off",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "bin-row-shift-f10",
+  "ssim": 0.942,
+  "changed_pct": 1.77,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.942,
+  "raw_changed_pct": 1.77,
+  "mean_delta": 2.9,
+  "regions": [
+   {
+    "x": 240,
+    "y": 128,
+    "w": 224,
+    "h": 48,
+    "changed_px": 3206
+   },
+   {
+    "x": 240,
+    "y": 48,
+    "w": 128,
+    "h": 64,
+    "changed_px": 1895
+   },
+   {
+    "x": 1456,
+    "y": 48,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1025
+   },
+   {
+    "x": 800,
+    "y": 96,
+    "w": 128,
+    "h": 16,
+    "changed_px": 744
+   },
+   {
+    "x": 304,
+    "y": 208,
+    "w": 112,
+    "h": 16,
+    "changed_px": 590
+   },
+   {
+    "x": 128,
+    "y": 976,
+    "w": 112,
+    "h": 16,
+    "changed_px": 550
+   },
+   {
+    "x": 1344,
+    "y": 96,
+    "w": 96,
+    "h": 16,
+    "changed_px": 511
+   },
+   {
+    "x": 16,
+    "y": 80,
+    "w": 96,
+    "h": 16,
+    "changed_px": 475
+   }
+  ],
+  "title": "Recycle Bin: Shift+F10 on a row",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "islands-terminal",
+  "ssim": 0.9421,
+  "changed_pct": 1.92,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9421,
+  "raw_changed_pct": 1.92,
+  "mean_delta": 1.91,
+  "regions": [
+   {
+    "x": 80,
+    "y": 144,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2277
+   },
+   {
+    "x": 80,
+    "y": 352,
+    "w": 224,
+    "h": 32,
+    "changed_px": 2099
+   },
+   {
+    "x": 80,
+    "y": 224,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1603
+   },
+   {
+    "x": 80,
+    "y": 320,
+    "w": 144,
+    "h": 16,
+    "changed_px": 1258
+   },
+   {
+    "x": 16,
+    "y": 448,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1016
+   },
+   {
+    "x": 80,
+    "y": 176,
+    "w": 112,
+    "h": 32,
+    "changed_px": 987
+   },
+   {
+    "x": 192,
+    "y": 32,
+    "w": 128,
+    "h": 16,
+    "changed_px": 810
+   },
+   {
+    "x": 80,
+    "y": 272,
+    "w": 64,
+    "h": 16,
+    "changed_px": 516
+   }
+  ],
+  "title": "Floating Islands, terminal island",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "narrow-tiles",
+  "ssim": 0.9426,
+  "changed_pct": 3.76,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9426,
+  "raw_changed_pct": 3.76,
+  "mean_delta": 2.99,
+  "regions": [
+   {
+    "x": 784,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 925
+   },
+   {
+    "x": 656,
+    "y": 672,
+    "w": 208,
+    "h": 16,
+    "changed_px": 835
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 272,
+    "y": 304,
+    "w": 112,
+    "h": 16,
+    "changed_px": 669
+   },
+   {
+    "x": 432,
+    "y": 256,
+    "w": 48,
+    "h": 32,
+    "changed_px": 565
+   },
+   {
+    "x": 160,
+    "y": 304,
+    "w": 80,
+    "h": 16,
+    "changed_px": 496
+   },
+   {
+    "x": 32,
+    "y": 336,
+    "w": 80,
+    "h": 16,
+    "changed_px": 474
+   },
+   {
+    "x": 32,
+    "y": 304,
+    "w": 80,
+    "h": 16,
+    "changed_px": 466
+   }
+  ],
+  "title": "Narrow window (900x700), Tiles view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "miller-focus",
+  "ssim": 0.9441,
+  "changed_pct": 1.79,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9441,
+  "raw_changed_pct": 1.79,
+  "mean_delta": 1.66,
+  "regions": [
+   {
+    "x": 112,
+    "y": 128,
+    "w": 128,
+    "h": 80,
+    "changed_px": 2783
+   },
+   {
+    "x": 352,
+    "y": 16,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1329
+   },
+   {
+    "x": 272,
+    "y": 208,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1215
+   },
+   {
+    "x": 272,
+    "y": 256,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1017
+   },
+   {
+    "x": 272,
+    "y": 112,
+    "w": 128,
+    "h": 32,
+    "changed_px": 944
+   },
+   {
+    "x": 656,
+    "y": 256,
+    "w": 64,
+    "h": 32,
+    "changed_px": 885
+   },
+   {
+    "x": 208,
+    "y": 976,
+    "w": 144,
+    "h": 16,
+    "changed_px": 695
+   },
+   {
+    "x": 144,
+    "y": 96,
+    "w": 80,
+    "h": 32,
+    "changed_px": 692
+   }
+  ],
+  "title": "Miller column entry with keyboard focus",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-tiles-image",
+  "ssim": 0.9448,
+  "changed_pct": 2.51,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9448,
+  "raw_changed_pct": 2.51,
+  "mean_delta": 2.53,
+  "regions": [
+   {
+    "x": 352,
+    "y": 16,
+    "w": 240,
+    "h": 32,
+    "changed_px": 2112
+   },
+   {
+    "x": 1120,
+    "y": 160,
+    "w": 112,
+    "h": 48,
+    "changed_px": 1053
+   },
+   {
+    "x": 384,
+    "y": 304,
+    "w": 112,
+    "h": 16,
+    "changed_px": 760
+   },
+   {
+    "x": 1280,
+    "y": 64,
+    "w": 96,
+    "h": 16,
+    "changed_px": 736
+   },
+   {
+    "x": 624,
+    "y": 304,
+    "w": 112,
+    "h": 16,
+    "changed_px": 727
+   },
+   {
+    "x": 880,
+    "y": 304,
+    "w": 96,
+    "h": 16,
+    "changed_px": 694
+   },
+   {
+    "x": 288,
+    "y": 448,
+    "w": 64,
+    "h": 48,
+    "changed_px": 694
+   },
+   {
+    "x": 144,
+    "y": 304,
+    "w": 96,
+    "h": 16,
+    "changed_px": 690
+   }
+  ],
+  "title": "Tiles beside an image preview",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "git-graph",
+  "ssim": 0.9449,
+  "changed_pct": 2.32,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9561,
+  "raw_changed_pct": 2.08,
+  "mean_delta": 1.62,
+  "regions": [
+   {
+    "x": 16,
+    "y": 945,
+    "w": 1568,
+    "h": 16,
+    "changed_px": 6269
+   },
+   {
+    "x": 240,
+    "y": 129,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1735
+   },
+   {
+    "x": 64,
+    "y": 49,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1434
+   },
+   {
+    "x": 64,
+    "y": 81,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1249
+   },
+   {
+    "x": 144,
+    "y": 161,
+    "w": 112,
+    "h": 32,
+    "changed_px": 882
+   },
+   {
+    "x": 1344,
+    "y": 129,
+    "w": 112,
+    "h": 16,
+    "changed_px": 755
+   },
+   {
+    "x": 80,
+    "y": 129,
+    "w": 128,
+    "h": 16,
+    "changed_px": 650
+   },
+   {
+    "x": 1344,
+    "y": 321,
+    "w": 96,
+    "h": 16,
+    "changed_px": 612
+   }
+  ],
+  "title": "Git graph",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "context-menu-zoom-edge",
+  "ssim": 0.9459,
+  "changed_pct": 2.33,
+  "shift": [
+   0,
+   1
+  ],
+  "raw_ssim": 0.9473,
+  "raw_changed_pct": 2.33,
+  "mean_delta": 1.91,
+  "regions": [
+   {
+    "x": 160,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 896
+   },
+   {
+    "x": 16,
+    "y": 976,
+    "w": 160,
+    "h": 16,
+    "changed_px": 822
+   },
+   {
+    "x": 1392,
+    "y": 752,
+    "w": 112,
+    "h": 16,
+    "changed_px": 639
+   },
+   {
+    "x": 1344,
+    "y": 896,
+    "w": 80,
+    "h": 32,
+    "changed_px": 620
+   },
+   {
+    "x": 656,
+    "y": 160,
+    "w": 80,
+    "h": 16,
+    "changed_px": 534
+   },
+   {
+    "x": 1344,
+    "y": 832,
+    "w": 96,
+    "h": 16,
+    "changed_px": 533
+   },
+   {
+    "x": 544,
+    "y": 160,
+    "w": 80,
+    "h": 16,
+    "changed_px": 448
+   },
+   {
+    "x": 768,
+    "y": 160,
+    "w": 64,
+    "h": 16,
+    "changed_px": 421
+   }
+  ],
+  "title": "Menu clamped at the bottom-right edge, 120%",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "context-menu-submenu-flip",
+  "ssim": 0.9459,
+  "changed_pct": 2.28,
+  "shift": [
+   0,
+   1
+  ],
+  "raw_ssim": 0.9503,
+  "raw_changed_pct": 2.27,
+  "mean_delta": 1.81,
+  "regions": [
+   {
+    "x": 1216,
+    "y": 752,
+    "w": 224,
+    "h": 32,
+    "changed_px": 1487
+   },
+   {
+    "x": 1328,
+    "y": 976,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1251
+   },
+   {
+    "x": 160,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 896
+   },
+   {
+    "x": 16,
+    "y": 976,
+    "w": 160,
+    "h": 16,
+    "changed_px": 822
+   },
+   {
+    "x": 1264,
+    "y": 880,
+    "w": 128,
+    "h": 16,
+    "changed_px": 789
+   },
+   {
+    "x": 656,
+    "y": 160,
+    "w": 80,
+    "h": 16,
+    "changed_px": 534
+   },
+   {
+    "x": 1264,
+    "y": 672,
+    "w": 112,
+    "h": 16,
+    "changed_px": 463
+   },
+   {
+    "x": 544,
+    "y": 160,
+    "w": 80,
+    "h": 16,
+    "changed_px": 448
+   }
+  ],
+  "title": "View submenu flipped left and up, 120%",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-video",
+  "ssim": 0.9463,
+  "changed_pct": 1.99,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9463,
+  "raw_changed_pct": 1.99,
+  "mean_delta": 2.99,
+  "regions": [
+   {
+    "x": 0,
+    "y": 160,
+    "w": 1248,
+    "h": 80,
+    "changed_px": 12344
+   },
+   {
+    "x": 32,
+    "y": 112,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1436
+   },
+   {
+    "x": 352,
+    "y": 16,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1311
+   },
+   {
+    "x": 1280,
+    "y": 64,
+    "w": 96,
+    "h": 16,
+    "changed_px": 786
+   },
+   {
+    "x": 1360,
+    "y": 800,
+    "w": 80,
+    "h": 16,
+    "changed_px": 534
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 524
+   },
+   {
+    "x": 1264,
+    "y": 32,
+    "w": 96,
+    "h": 16,
+    "changed_px": 517
+   },
+   {
+    "x": 192,
+    "y": 976,
+    "w": 112,
+    "h": 16,
+    "changed_px": 508
+   }
+  ],
+  "title": "Preview pane: video, paused on its first frame",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "narrow-list",
+  "ssim": 0.9465,
+  "changed_pct": 3.17,
+  "shift": [
+   -1,
+   -1
+  ],
+  "raw_ssim": 0.9181,
+  "raw_changed_pct": 4.33,
+  "mean_delta": 2.63,
+  "regions": [
+   {
+    "x": 577,
+    "y": 673,
+    "w": 304,
+    "h": 16,
+    "changed_px": 2159
+   },
+   {
+    "x": 17,
+    "y": 673,
+    "w": 208,
+    "h": 16,
+    "changed_px": 1121
+   },
+   {
+    "x": 513,
+    "y": 161,
+    "w": 160,
+    "h": 16,
+    "changed_px": 704
+   },
+   {
+    "x": 193,
+    "y": 17,
+    "w": 112,
+    "h": 16,
+    "changed_px": 670
+   },
+   {
+    "x": 593,
+    "y": 209,
+    "w": 128,
+    "h": 16,
+    "changed_px": 562
+   },
+   {
+    "x": 737,
+    "y": 209,
+    "w": 112,
+    "h": 16,
+    "changed_px": 547
+   },
+   {
+    "x": 321,
+    "y": 673,
+    "w": 64,
+    "h": 16,
+    "changed_px": 462
+   },
+   {
+    "x": 513,
+    "y": 81,
+    "w": 96,
+    "h": 16,
+    "changed_px": 449
+   }
+  ],
+  "title": "Narrow window (900x700), List view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-video-unsupported",
+  "ssim": 0.9482,
+  "changed_pct": 1.98,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9482,
+  "raw_changed_pct": 1.98,
+  "mean_delta": 2.57,
+  "regions": [
+   {
+    "x": 1264,
+    "y": 352,
+    "w": 320,
+    "h": 80,
+    "changed_px": 4987
+   },
+   {
+    "x": 32,
+    "y": 112,
+    "w": 160,
+    "h": 80,
+    "changed_px": 3548
+   },
+   {
+    "x": 352,
+    "y": 16,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1311
+   },
+   {
+    "x": 1280,
+    "y": 64,
+    "w": 96,
+    "h": 16,
+    "changed_px": 786
+   },
+   {
+    "x": 80,
+    "y": 208,
+    "w": 80,
+    "h": 32,
+    "changed_px": 648
+   },
+   {
+    "x": 192,
+    "y": 976,
+    "w": 128,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 1264,
+    "y": 32,
+    "w": 128,
+    "h": 16,
+    "changed_px": 607
+   },
+   {
+    "x": 1360,
+    "y": 800,
+    "w": 80,
+    "h": 16,
+    "changed_px": 535
+   }
+  ],
+  "title": "Video preview: a file it cannot play",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "rename-tiles-typed-zoomed",
+  "ssim": 0.9495,
+  "changed_pct": 3.19,
+  "shift": [
+   0,
+   1
+  ],
+  "raw_ssim": 0.9601,
+  "raw_changed_pct": 3.01,
+  "mean_delta": 2.1,
+  "regions": [
+   {
+    "x": 128,
+    "y": 48,
+    "w": 1440,
+    "h": 192,
+    "changed_px": 34805
+   },
+   {
+    "x": 32,
+    "y": 320,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1608
+   },
+   {
+    "x": 816,
+    "y": 176,
+    "w": 96,
+    "h": 48,
+    "changed_px": 1182
+   },
+   {
+    "x": 688,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 1116
+   },
+   {
+    "x": 352,
+    "y": 976,
+    "w": 160,
+    "h": 16,
+    "changed_px": 951
+   },
+   {
+    "x": 48,
+    "y": 176,
+    "w": 64,
+    "h": 48,
+    "changed_px": 750
+   },
+   {
+    "x": 288,
+    "y": 176,
+    "w": 96,
+    "h": 32,
+    "changed_px": 652
+   },
+   {
+    "x": 1376,
+    "y": 112,
+    "w": 32,
+    "h": 32,
+    "changed_px": 521
+   }
+  ],
+  "title": "Tiles rename mid-edit at 150%",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "sidebar-row-menu",
+  "ssim": 0.9496,
+  "changed_pct": 2.0,
+  "shift": [
+   0,
+   1
+  ],
+  "raw_ssim": 0.951,
+  "raw_changed_pct": 1.95,
+  "mean_delta": 1.44,
+  "regions": [
+   {
+    "x": 0,
+    "y": 64,
+    "w": 304,
+    "h": 64,
+    "changed_px": 6598
+   },
+   {
+    "x": 320,
+    "y": 16,
+    "w": 1264,
+    "h": 48,
+    "changed_px": 5953
+   },
+   {
+    "x": 16,
+    "y": 976,
+    "w": 96,
+    "h": 16,
+    "changed_px": 362
+   },
+   {
+    "x": 224,
+    "y": 976,
+    "w": 48,
+    "h": 16,
+    "changed_px": 245
+   },
+   {
+    "x": 176,
+    "y": 976,
+    "w": 32,
+    "h": 16,
+    "changed_px": 130
+   },
+   {
+    "x": 272,
+    "y": 48,
+    "w": 32,
+    "h": 16,
+    "changed_px": 119
+   },
+   {
+    "x": 48,
+    "y": 144,
+    "w": 32,
+    "h": 16,
+    "changed_px": 111
+   },
+   {
+    "x": 176,
+    "y": 288,
+    "w": 32,
+    "h": 16,
+    "changed_px": 110
+   }
+  ],
+  "title": "Sidebar: a Bookmarks row's menu",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "terminal",
+  "ssim": 0.9497,
+  "changed_pct": 1.65,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9497,
+  "raw_changed_pct": 1.65,
+  "mean_delta": 1.6,
+  "regions": [
+   {
+    "x": 64,
+    "y": 128,
+    "w": 368,
+    "h": 16,
+    "changed_px": 2825
+   },
+   {
+    "x": 64,
+    "y": 352,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1779
+   },
+   {
+    "x": 0,
+    "y": 432,
+    "w": 192,
+    "h": 32,
+    "changed_px": 1665
+   },
+   {
+    "x": 64,
+    "y": 208,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1506
+   },
+   {
+    "x": 64,
+    "y": 304,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1266
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 80,
+    "y": 176,
+    "w": 96,
+    "h": 16,
+    "changed_px": 656
+   },
+   {
+    "x": 64,
+    "y": 256,
+    "w": 64,
+    "h": 32,
+    "changed_px": 587
+   }
+  ],
+  "title": "Terminal panel",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "git-status-details",
+  "ssim": 0.9517,
+  "changed_pct": 1.8,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9517,
+  "raw_changed_pct": 1.8,
+  "mean_delta": 2.73,
+  "regions": [
+   {
+    "x": 32,
+    "y": 304,
+    "w": 144,
+    "h": 64,
+    "changed_px": 2678
+   },
+   {
+    "x": 352,
+    "y": 16,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1387
+   },
+   {
+    "x": 80,
+    "y": 304,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1143
+   },
+   {
+    "x": 32,
+    "y": 112,
+    "w": 32,
+    "h": 80,
+    "changed_px": 865
+   },
+   {
+    "x": 80,
+    "y": 256,
+    "w": 80,
+    "h": 32,
+    "changed_px": 743
+   },
+   {
+    "x": 64,
+    "y": 112,
+    "w": 64,
+    "h": 32,
+    "changed_px": 737
+   },
+   {
+    "x": 416,
+    "y": 288,
+    "w": 16,
+    "h": 96,
+    "changed_px": 682
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 524
+   }
+  ],
+  "title": "Git status chips and names, Details view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "sidebar-menu",
+  "ssim": 0.9523,
+  "changed_pct": 1.69,
+  "shift": [
+   0,
+   1
+  ],
+  "raw_ssim": 0.9521,
+  "raw_changed_pct": 1.71,
+  "mean_delta": 1.24,
+  "regions": [
+   {
+    "x": 320,
+    "y": 16,
+    "w": 1264,
+    "h": 48,
+    "changed_px": 5953
+   },
+   {
+    "x": 80,
+    "y": 32,
+    "w": 80,
+    "h": 16,
+    "changed_px": 367
+   },
+   {
+    "x": 16,
+    "y": 976,
+    "w": 96,
+    "h": 16,
+    "changed_px": 362
+   },
+   {
+    "x": 48,
+    "y": 80,
+    "w": 64,
+    "h": 16,
+    "changed_px": 312
+   },
+   {
+    "x": 224,
+    "y": 976,
+    "w": 48,
+    "h": 16,
+    "changed_px": 245
+   },
+   {
+    "x": 176,
+    "y": 976,
+    "w": 32,
+    "h": 16,
+    "changed_px": 130
+   },
+   {
+    "x": 192,
+    "y": 32,
+    "w": 32,
+    "h": 16,
+    "changed_px": 128
+   },
+   {
+    "x": 272,
+    "y": 48,
+    "w": 32,
+    "h": 16,
+    "changed_px": 119
+   }
+  ],
+  "title": "Sidebar: Bookmarks header menu",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "empty-folder",
+  "ssim": 0.9527,
+  "changed_pct": 1.58,
+  "shift": [
+   -4,
+   -3
+  ],
+  "raw_ssim": 0.9619,
+  "raw_changed_pct": 1.29,
+  "mean_delta": 1.55,
+  "regions": [
+   {
+    "x": 1188,
+    "y": 979,
+    "w": 384,
+    "h": 16,
+    "changed_px": 2048
+   },
+   {
+    "x": 708,
+    "y": 499,
+    "w": 192,
+    "h": 32,
+    "changed_px": 1640
+   },
+   {
+    "x": 180,
+    "y": 19,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1158
+   },
+   {
+    "x": 356,
+    "y": 19,
+    "w": 112,
+    "h": 32,
+    "changed_px": 1082
+   },
+   {
+    "x": 772,
+    "y": 435,
+    "w": 48,
+    "h": 48,
+    "changed_px": 531
+   },
+   {
+    "x": 788,
+    "y": 579,
+    "w": 64,
+    "h": 16,
+    "changed_px": 394
+   },
+   {
+    "x": 20,
+    "y": 979,
+    "w": 64,
+    "h": 16,
+    "changed_px": 313
+   },
+   {
+    "x": 132,
+    "y": 19,
+    "w": 16,
+    "h": 32,
+    "changed_px": 168
+   }
+  ],
+  "title": "Empty folder state",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "copied-tiles",
+  "ssim": 0.954,
+  "changed_pct": 2.13,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.954,
+  "raw_changed_pct": 2.13,
+  "mean_delta": 2.15,
+  "regions": [
+   {
+    "x": 896,
+    "y": 944,
+    "w": 656,
+    "h": 16,
+    "changed_px": 3829
+   },
+   {
+    "x": 880,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 983
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 640,
+    "y": 160,
+    "w": 64,
+    "h": 48,
+    "changed_px": 784
+   },
+   {
+    "x": 752,
+    "y": 176,
+    "w": 80,
+    "h": 32,
+    "changed_px": 669
+   },
+   {
+    "x": 144,
+    "y": 304,
+    "w": 96,
+    "h": 16,
+    "changed_px": 548
+   },
+   {
+    "x": 992,
+    "y": 160,
+    "w": 96,
+    "h": 16,
+    "changed_px": 502
+   },
+   {
+    "x": 1472,
+    "y": 208,
+    "w": 112,
+    "h": 16,
+    "changed_px": 447
+   }
+  ],
+  "title": "A copied entry's mark, Tiles view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "context-menu-zoom120",
+  "ssim": 0.9552,
+  "changed_pct": 2.07,
+  "shift": [
+   0,
+   1
+  ],
+  "raw_ssim": 0.9581,
+  "raw_changed_pct": 2.09,
+  "mean_delta": 1.55,
+  "regions": [
+   {
+    "x": 1328,
+    "y": 976,
+    "w": 256,
+    "h": 16,
+    "changed_px": 1251
+   },
+   {
+    "x": 160,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 896
+   },
+   {
+    "x": 16,
+    "y": 976,
+    "w": 160,
+    "h": 16,
+    "changed_px": 822
+   },
+   {
+    "x": 864,
+    "y": 768,
+    "w": 80,
+    "h": 32,
+    "changed_px": 617
+   },
+   {
+    "x": 656,
+    "y": 160,
+    "w": 80,
+    "h": 16,
+    "changed_px": 534
+   },
+   {
+    "x": 864,
+    "y": 576,
+    "w": 112,
+    "h": 16,
+    "changed_px": 460
+   },
+   {
+    "x": 544,
+    "y": 160,
+    "w": 80,
+    "h": 16,
+    "changed_px": 448
+   },
+   {
+    "x": 768,
+    "y": 160,
+    "w": 64,
+    "h": 16,
+    "changed_px": 421
+   }
+  ],
+  "title": "Background menu at the pointer, Tiles at 120%",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "peek-list",
+  "ssim": 0.9571,
+  "changed_pct": 2.15,
+  "shift": [
+   -3,
+   -1
+  ],
+  "raw_ssim": 0.935,
+  "raw_changed_pct": 2.85,
+  "mean_delta": 1.71,
+  "regions": [
+   {
+    "x": 1299,
+    "y": 977,
+    "w": 288,
+    "h": 16,
+    "changed_px": 2002
+   },
+   {
+    "x": 19,
+    "y": 977,
+    "w": 272,
+    "h": 16,
+    "changed_px": 1646
+   },
+   {
+    "x": 435,
+    "y": 193,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1111
+   },
+   {
+    "x": 163,
+    "y": 369,
+    "w": 144,
+    "h": 32,
+    "changed_px": 1105
+   },
+   {
+    "x": 83,
+    "y": 401,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1103
+   },
+   {
+    "x": 179,
+    "y": 17,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1083
+   },
+   {
+    "x": 435,
+    "y": 65,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1055
+   },
+   {
+    "x": 435,
+    "y": 113,
+    "w": 112,
+    "h": 32,
+    "changed_px": 979
+   }
+  ],
+  "title": "Folder Peek, List view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "drag-ghost-single",
+  "ssim": 0.9576,
+  "changed_pct": 2.3,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9576,
+  "raw_changed_pct": 2.3,
+  "mean_delta": 2.31,
+  "regions": [
+   {
+    "x": 480,
+    "y": 272,
+    "w": 96,
+    "h": 80,
+    "changed_px": 4462
+   },
+   {
+    "x": 352,
+    "y": 16,
+    "w": 240,
+    "h": 32,
+    "changed_px": 2112
+   },
+   {
+    "x": 384,
+    "y": 336,
+    "w": 160,
+    "h": 32,
+    "changed_px": 921
+   },
+   {
+    "x": 208,
+    "y": 976,
+    "w": 128,
+    "h": 16,
+    "changed_px": 654
+   },
+   {
+    "x": 16,
+    "y": 192,
+    "w": 112,
+    "h": 32,
+    "changed_px": 623
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 524
+   },
+   {
+    "x": 160,
+    "y": 160,
+    "w": 48,
+    "h": 48,
+    "changed_px": 471
+   },
+   {
+    "x": 1136,
+    "y": 320,
+    "w": 64,
+    "h": 32,
+    "changed_px": 442
+   }
+  ],
+  "title": "Drag ghost: one image tile",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "drag-ghost-multi",
+  "ssim": 0.9578,
+  "changed_pct": 2.29,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9578,
+  "raw_changed_pct": 2.29,
+  "mean_delta": 2.15,
+  "regions": [
+   {
+    "x": 496,
+    "y": 256,
+    "w": 96,
+    "h": 96,
+    "changed_px": 6074
+   },
+   {
+    "x": 352,
+    "y": 16,
+    "w": 240,
+    "h": 32,
+    "changed_px": 2112
+   },
+   {
+    "x": 384,
+    "y": 336,
+    "w": 112,
+    "h": 32,
+    "changed_px": 729
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 524
+   },
+   {
+    "x": 256,
+    "y": 976,
+    "w": 96,
+    "h": 16,
+    "changed_px": 444
+   },
+   {
+    "x": 1136,
+    "y": 320,
+    "w": 64,
+    "h": 32,
+    "changed_px": 430
+   },
+   {
+    "x": 288,
+    "y": 480,
+    "w": 64,
+    "h": 16,
+    "changed_px": 389
+   },
+   {
+    "x": 896,
+    "y": 176,
+    "w": 48,
+    "h": 32,
+    "changed_px": 369
+   }
+  ],
+  "title": "Drag ghost: every image tile",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "copied-list",
+  "ssim": 0.9579,
+  "changed_pct": 1.83,
+  "shift": [
+   -1,
+   -1
+  ],
+  "raw_ssim": 0.9421,
+  "raw_changed_pct": 2.41,
+  "mean_delta": 2.05,
+  "regions": [
+   {
+    "x": 817,
+    "y": 945,
+    "w": 736,
+    "h": 16,
+    "changed_px": 4447
+   },
+   {
+    "x": 1265,
+    "y": 977,
+    "w": 320,
+    "h": 16,
+    "changed_px": 2121
+   },
+   {
+    "x": 33,
+    "y": 977,
+    "w": 176,
+    "h": 16,
+    "changed_px": 881
+   },
+   {
+    "x": 193,
+    "y": 17,
+    "w": 112,
+    "h": 16,
+    "changed_px": 670
+   },
+   {
+    "x": 17,
+    "y": 193,
+    "w": 32,
+    "h": 48,
+    "changed_px": 494
+   },
+   {
+    "x": 817,
+    "y": 193,
+    "w": 64,
+    "h": 32,
+    "changed_px": 439
+   },
+   {
+    "x": 849,
+    "y": 81,
+    "w": 64,
+    "h": 16,
+    "changed_px": 278
+   },
+   {
+    "x": 241,
+    "y": 977,
+    "w": 48,
+    "h": 16,
+    "changed_px": 249
+   }
+  ],
+  "title": "A copied entry's mark, List view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "bin-background-menu",
+  "ssim": 0.9581,
+  "changed_pct": 1.37,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9581,
+  "raw_changed_pct": 1.37,
+  "mean_delta": 1.07,
+  "regions": [
+   {
+    "x": 1008,
+    "y": 816,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1100
+   },
+   {
+    "x": 848,
+    "y": 544,
+    "w": 144,
+    "h": 16,
+    "changed_px": 768
+   },
+   {
+    "x": 16,
+    "y": 80,
+    "w": 96,
+    "h": 16,
+    "changed_px": 475
+   },
+   {
+    "x": 816,
+    "y": 96,
+    "w": 96,
+    "h": 16,
+    "changed_px": 465
+   },
+   {
+    "x": 1104,
+    "y": 784,
+    "w": 112,
+    "h": 16,
+    "changed_px": 452
+   },
+   {
+    "x": 1344,
+    "y": 96,
+    "w": 80,
+    "h": 16,
+    "changed_px": 369
+   },
+   {
+    "x": 1456,
+    "y": 48,
+    "w": 96,
+    "h": 16,
+    "changed_px": 366
+   },
+   {
+    "x": 256,
+    "y": 48,
+    "w": 64,
+    "h": 16,
+    "changed_px": 267
+   }
+  ],
+  "title": "Recycle Bin: background menu",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "menu-tile-size",
+  "ssim": 0.9599,
+  "changed_pct": 1.4,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9546,
+  "raw_changed_pct": 1.47,
+  "mean_delta": 1.7,
+  "regions": [
+   {
+    "x": 1184,
+    "y": 977,
+    "w": 384,
+    "h": 16,
+    "changed_px": 1795
+   },
+   {
+    "x": 720,
+    "y": 513,
+    "w": 176,
+    "h": 16,
+    "changed_px": 972
+   },
+   {
+    "x": 352,
+    "y": 17,
+    "w": 112,
+    "h": 16,
+    "changed_px": 635
+   },
+   {
+    "x": 1232,
+    "y": 609,
+    "w": 80,
+    "h": 16,
+    "changed_px": 396
+   },
+   {
+    "x": 240,
+    "y": 17,
+    "w": 64,
+    "h": 16,
+    "changed_px": 292
+   },
+   {
+    "x": 784,
+    "y": 577,
+    "w": 64,
+    "h": 16,
+    "changed_px": 287
+   },
+   {
+    "x": 1232,
+    "y": 689,
+    "w": 64,
+    "h": 16,
+    "changed_px": 256
+   },
+   {
+    "x": 976,
+    "y": 593,
+    "w": 32,
+    "h": 32,
+    "changed_px": 243
+   }
+  ],
+  "title": "Background menu: Tiles' Icon Size submenu",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "menu-list-columns",
+  "ssim": 0.9619,
+  "changed_pct": 1.33,
+  "shift": [
+   0,
+   -1
+  ],
+  "raw_ssim": 0.9568,
+  "raw_changed_pct": 1.4,
+  "mean_delta": 1.61,
+  "regions": [
+   {
+    "x": 1184,
+    "y": 977,
+    "w": 384,
+    "h": 16,
+    "changed_px": 1795
+   },
+   {
+    "x": 720,
+    "y": 513,
+    "w": 176,
+    "h": 16,
+    "changed_px": 972
+   },
+   {
+    "x": 352,
+    "y": 17,
+    "w": 112,
+    "h": 16,
+    "changed_px": 635
+   },
+   {
+    "x": 1232,
+    "y": 561,
+    "w": 80,
+    "h": 16,
+    "changed_px": 429
+   },
+   {
+    "x": 240,
+    "y": 17,
+    "w": 64,
+    "h": 16,
+    "changed_px": 292
+   },
+   {
+    "x": 784,
+    "y": 577,
+    "w": 64,
+    "h": 16,
+    "changed_px": 287
+   },
+   {
+    "x": 976,
+    "y": 593,
+    "w": 32,
+    "h": 32,
+    "changed_px": 243
+   },
+   {
+    "x": 976,
+    "y": 449,
+    "w": 48,
+    "h": 16,
+    "changed_px": 234
+   }
+  ],
+  "title": "Background menu: List's Columns submenu (Folder Peek off)",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "rename-long-list",
+  "ssim": 0.9619,
+  "changed_pct": 2.66,
+  "shift": [
+   -1,
+   -1
+  ],
+  "raw_ssim": 0.9518,
+  "raw_changed_pct": 3.12,
+  "mean_delta": 2.05,
+  "regions": [
+   {
+    "x": 1,
+    "y": 65,
+    "w": 400,
+    "h": 64,
+    "changed_px": 14515
+   },
+   {
+    "x": 33,
+    "y": 193,
+    "w": 496,
+    "h": 32,
+    "changed_px": 6525
+   },
+   {
+    "x": 1265,
+    "y": 977,
+    "w": 320,
+    "h": 16,
+    "changed_px": 2031
+   },
+   {
+    "x": 321,
+    "y": 977,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1013
+   },
+   {
+    "x": 33,
+    "y": 977,
+    "w": 176,
+    "h": 16,
+    "changed_px": 881
+   },
+   {
+    "x": 193,
+    "y": 17,
+    "w": 112,
+    "h": 16,
+    "changed_px": 670
+   },
+   {
+    "x": 817,
+    "y": 193,
+    "w": 64,
+    "h": 32,
+    "changed_px": 439
+   },
+   {
+    "x": 849,
+    "y": 81,
+    "w": 64,
+    "h": 16,
+    "changed_px": 278
+   }
+  ],
+  "title": "Inline rename with a long draft, List view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "images-list",
+  "ssim": 0.963,
+  "changed_pct": 2.17,
+  "shift": [
+   -1,
+   -1
+  ],
+  "raw_ssim": 0.9416,
+  "raw_changed_pct": 2.93,
+  "mean_delta": 1.74,
+  "regions": [
+   {
+    "x": 1169,
+    "y": 977,
+    "w": 416,
+    "h": 16,
+    "changed_px": 2461
+   },
+   {
+    "x": 353,
+    "y": 17,
+    "w": 240,
+    "h": 32,
+    "changed_px": 2237
+   },
+   {
+    "x": 817,
+    "y": 369,
+    "w": 80,
+    "h": 64,
+    "changed_px": 1062
+   },
+   {
+    "x": 817,
+    "y": 241,
+    "w": 80,
+    "h": 64,
+    "changed_px": 1026
+   },
+   {
+    "x": 209,
+    "y": 977,
+    "w": 128,
+    "h": 16,
+    "changed_px": 881
+   },
+   {
+    "x": 193,
+    "y": 17,
+    "w": 112,
+    "h": 16,
+    "changed_px": 644
+   },
+   {
+    "x": 17,
+    "y": 369,
+    "w": 32,
+    "h": 64,
+    "changed_px": 620
+   },
+   {
+    "x": 17,
+    "y": 241,
+    "w": 32,
+    "h": 64,
+    "changed_px": 588
+   }
+  ],
+  "title": "List over an images folder",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "images-tiles",
+  "ssim": 0.964,
+  "changed_pct": 1.92,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.964,
+  "raw_changed_pct": 1.92,
+  "mean_delta": 1.62,
+  "regions": [
+   {
+    "x": 352,
+    "y": 16,
+    "w": 240,
+    "h": 32,
+    "changed_px": 2112
+   },
+   {
+    "x": 208,
+    "y": 976,
+    "w": 128,
+    "h": 16,
+    "changed_px": 556
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 524
+   },
+   {
+    "x": 160,
+    "y": 160,
+    "w": 48,
+    "h": 48,
+    "changed_px": 471
+   },
+   {
+    "x": 1136,
+    "y": 320,
+    "w": 64,
+    "h": 32,
+    "changed_px": 442
+   },
+   {
+    "x": 48,
+    "y": 320,
+    "w": 48,
+    "h": 32,
+    "changed_px": 401
+   },
+   {
+    "x": 288,
+    "y": 480,
+    "w": 64,
+    "h": 16,
+    "changed_px": 400
+   },
+   {
+    "x": 896,
+    "y": 176,
+    "w": 48,
+    "h": 32,
+    "changed_px": 374
+   }
+  ],
+  "title": "Tiles over an images folder",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "new-folder-list-peek",
+  "ssim": 0.9643,
+  "changed_pct": 1.95,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9643,
+  "raw_changed_pct": 1.95,
+  "mean_delta": 1.52,
+  "regions": [
+   {
+    "x": 96,
+    "y": 80,
+    "w": 112,
+    "h": 48,
+    "changed_px": 1770
+   },
+   {
+    "x": 96,
+    "y": 624,
+    "w": 240,
+    "h": 16,
+    "changed_px": 1449
+   },
+   {
+    "x": 112,
+    "y": 192,
+    "w": 224,
+    "h": 16,
+    "changed_px": 1346
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 208,
+    "y": 800,
+    "w": 128,
+    "h": 16,
+    "changed_px": 675
+   },
+   {
+    "x": 432,
+    "y": 192,
+    "w": 48,
+    "h": 32,
+    "changed_px": 560
+   },
+   {
+    "x": 112,
+    "y": 368,
+    "w": 112,
+    "h": 16,
+    "changed_px": 493
+   },
+   {
+    "x": 112,
+    "y": 272,
+    "w": 96,
+    "h": 16,
+    "changed_px": 457
+   }
+  ],
+  "title": "Inline new folder, List view, row thumbnails, Folder Peek on",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-top",
+  "ssim": 0.9648,
+  "changed_pct": 1.28,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9648,
+  "raw_changed_pct": 1.28,
+  "mean_delta": 1.63,
+  "regions": [
+   {
+    "x": 192,
+    "y": 800,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 1440,
+    "y": 48,
+    "w": 64,
+    "h": 32,
+    "changed_px": 477
+   },
+   {
+    "x": 304,
+    "y": 64,
+    "w": 64,
+    "h": 16,
+    "changed_px": 349
+   },
+   {
+    "x": 384,
+    "y": 976,
+    "w": 80,
+    "h": 16,
+    "changed_px": 331
+   },
+   {
+    "x": 1440,
+    "y": 976,
+    "w": 64,
+    "h": 16,
+    "changed_px": 255
+   },
+   {
+    "x": 1280,
+    "y": 976,
+    "w": 64,
+    "h": 16,
+    "changed_px": 251
+   },
+   {
+    "x": 1360,
+    "y": 976,
+    "w": 64,
+    "h": 16,
+    "changed_px": 230
+   },
+   {
+    "x": 1584,
+    "y": 912,
+    "w": 16,
+    "h": 48,
+    "changed_px": 224
+   }
+  ],
+  "title": "Preview docked top: image",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "peek-list-caretless",
+  "ssim": 0.9649,
+  "changed_pct": 1.68,
+  "shift": [
+   -1,
+   -1
+  ],
+  "raw_ssim": 0.9495,
+  "raw_changed_pct": 2.36,
+  "mean_delta": 1.47,
+  "regions": [
+   {
+    "x": 1281,
+    "y": 977,
+    "w": 304,
+    "h": 16,
+    "changed_px": 1608
+   },
+   {
+    "x": 321,
+    "y": 369,
+    "w": 32,
+    "h": 64,
+    "changed_px": 927
+   },
+   {
+    "x": 33,
+    "y": 977,
+    "w": 176,
+    "h": 16,
+    "changed_px": 881
+   },
+   {
+    "x": 449,
+    "y": 209,
+    "w": 128,
+    "h": 16,
+    "changed_px": 761
+   },
+   {
+    "x": 449,
+    "y": 81,
+    "w": 96,
+    "h": 16,
+    "changed_px": 735
+   },
+   {
+    "x": 193,
+    "y": 17,
+    "w": 112,
+    "h": 16,
+    "changed_px": 670
+   },
+   {
+    "x": 449,
+    "y": 113,
+    "w": 80,
+    "h": 32,
+    "changed_px": 623
+   },
+   {
+    "x": 161,
+    "y": 401,
+    "w": 64,
+    "h": 32,
+    "changed_px": 592
+   }
+  ],
+  "title": "Folder Peek without carets, List view, hovered open folder",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-pdf-bottom",
+  "ssim": 0.9651,
+  "changed_pct": 1.32,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9651,
+  "raw_changed_pct": 1.32,
+  "mean_delta": 1.62,
+  "regions": [
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 624,
+    "y": 368,
+    "w": 96,
+    "h": 16,
+    "changed_px": 614
+   },
+   {
+    "x": 384,
+    "y": 976,
+    "w": 80,
+    "h": 16,
+    "changed_px": 423
+   },
+   {
+    "x": 272,
+    "y": 208,
+    "w": 64,
+    "h": 16,
+    "changed_px": 286
+   },
+   {
+    "x": 192,
+    "y": 208,
+    "w": 64,
+    "h": 16,
+    "changed_px": 282
+   },
+   {
+    "x": 1440,
+    "y": 976,
+    "w": 64,
+    "h": 16,
+    "changed_px": 255
+   },
+   {
+    "x": 1472,
+    "y": 192,
+    "w": 32,
+    "h": 32,
+    "changed_px": 252
+   },
+   {
+    "x": 1280,
+    "y": 976,
+    "w": 64,
+    "h": 16,
+    "changed_px": 251
+   }
+  ],
+  "title": "Preview docked bottom: PDF",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "rename-long-tiles",
+  "ssim": 0.9653,
+  "changed_pct": 2.96,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9653,
+  "raw_changed_pct": 2.96,
+  "mean_delta": 2.03,
+  "regions": [
+   {
+    "x": 128,
+    "y": 64,
+    "w": 128,
+    "h": 160,
+    "changed_px": 16633
+   },
+   {
+    "x": 1328,
+    "y": 160,
+    "w": 240,
+    "h": 64,
+    "changed_px": 3414
+   },
+   {
+    "x": 880,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 983
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 640,
+    "y": 160,
+    "w": 64,
+    "h": 48,
+    "changed_px": 784
+   },
+   {
+    "x": 752,
+    "y": 176,
+    "w": 80,
+    "h": 32,
+    "changed_px": 669
+   },
+   {
+    "x": 144,
+    "y": 304,
+    "w": 96,
+    "h": 16,
+    "changed_px": 548
+   },
+   {
+    "x": 992,
+    "y": 160,
+    "w": 96,
+    "h": 16,
+    "changed_px": 502
+   }
+  ],
+  "title": "Inline rename with a long draft, Tiles view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "rename-tiles-hanging-spaces",
+  "ssim": 0.9665,
+  "changed_pct": 2.86,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9665,
+  "raw_changed_pct": 2.86,
+  "mean_delta": 1.94,
+  "regions": [
+   {
+    "x": 128,
+    "y": 64,
+    "w": 128,
+    "h": 160,
+    "changed_px": 16633
+   },
+   {
+    "x": 1344,
+    "y": 160,
+    "w": 208,
+    "h": 48,
+    "changed_px": 2117
+   },
+   {
+    "x": 880,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 983
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 640,
+    "y": 160,
+    "w": 64,
+    "h": 48,
+    "changed_px": 784
+   },
+   {
+    "x": 752,
+    "y": 176,
+    "w": 80,
+    "h": 32,
+    "changed_px": 669
+   },
+   {
+    "x": 144,
+    "y": 304,
+    "w": 96,
+    "h": 16,
+    "changed_px": 548
+   },
+   {
+    "x": 992,
+    "y": 160,
+    "w": 96,
+    "h": 16,
+    "changed_px": 502
+   }
+  ],
+  "title": "Tiles rename with spaces at a full row",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "rename-tiles-typed",
+  "ssim": 0.9674,
+  "changed_pct": 2.78,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9674,
+  "raw_changed_pct": 2.78,
+  "mean_delta": 1.82,
+  "regions": [
+   {
+    "x": 128,
+    "y": 64,
+    "w": 128,
+    "h": 160,
+    "changed_px": 16633
+   },
+   {
+    "x": 880,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 983
+   },
+   {
+    "x": 1440,
+    "y": 160,
+    "w": 144,
+    "h": 16,
+    "changed_px": 910
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 640,
+    "y": 160,
+    "w": 64,
+    "h": 48,
+    "changed_px": 784
+   },
+   {
+    "x": 752,
+    "y": 176,
+    "w": 80,
+    "h": 32,
+    "changed_px": 669
+   },
+   {
+    "x": 144,
+    "y": 304,
+    "w": 96,
+    "h": 16,
+    "changed_px": 548
+   },
+   {
+    "x": 992,
+    "y": 160,
+    "w": 96,
+    "h": 16,
+    "changed_px": 502
+   }
+  ],
+  "title": "Tiles rename mid-edit, 'hylian-crest.md'",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "rename-list-typed",
+  "ssim": 0.9682,
+  "changed_pct": 2.39,
+  "shift": [
+   -1,
+   -1
+  ],
+  "raw_ssim": 0.9563,
+  "raw_changed_pct": 2.86,
+  "mean_delta": 1.53,
+  "regions": [
+   {
+    "x": 1,
+    "y": 65,
+    "w": 400,
+    "h": 64,
+    "changed_px": 14515
+   },
+   {
+    "x": 33,
+    "y": 193,
+    "w": 176,
+    "h": 32,
+    "changed_px": 2090
+   },
+   {
+    "x": 1265,
+    "y": 977,
+    "w": 320,
+    "h": 16,
+    "changed_px": 2031
+   },
+   {
+    "x": 321,
+    "y": 977,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1013
+   },
+   {
+    "x": 33,
+    "y": 977,
+    "w": 176,
+    "h": 16,
+    "changed_px": 881
+   },
+   {
+    "x": 193,
+    "y": 17,
+    "w": 112,
+    "h": 16,
+    "changed_px": 670
+   },
+   {
+    "x": 817,
+    "y": 193,
+    "w": 64,
+    "h": 32,
+    "changed_px": 439
+   },
+   {
+    "x": 849,
+    "y": 81,
+    "w": 64,
+    "h": 16,
+    "changed_px": 278
+   }
+  ],
+  "title": "List rename mid-edit",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "git-repo-tiles",
+  "ssim": 0.9684,
+  "changed_pct": 1.72,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9684,
+  "raw_changed_pct": 1.72,
+  "mean_delta": 1.31,
+  "regions": [
+   {
+    "x": 880,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 983
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 640,
+    "y": 160,
+    "w": 64,
+    "h": 48,
+    "changed_px": 784
+   },
+   {
+    "x": 752,
+    "y": 176,
+    "w": 80,
+    "h": 32,
+    "changed_px": 669
+   },
+   {
+    "x": 144,
+    "y": 304,
+    "w": 96,
+    "h": 16,
+    "changed_px": 548
+   },
+   {
+    "x": 992,
+    "y": 160,
+    "w": 96,
+    "h": 16,
+    "changed_px": 502
+   },
+   {
+    "x": 48,
+    "y": 176,
+    "w": 48,
+    "h": 32,
+    "changed_px": 418
+   },
+   {
+    "x": 32,
+    "y": 304,
+    "w": 80,
+    "h": 16,
+    "changed_px": 397
+   }
+  ],
+  "title": "Repository folder icon, Tiles view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "rename-tiles",
+  "ssim": 0.9685,
+  "changed_pct": 2.74,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9685,
+  "raw_changed_pct": 2.74,
+  "mean_delta": 1.73,
+  "regions": [
+   {
+    "x": 128,
+    "y": 64,
+    "w": 128,
+    "h": 160,
+    "changed_px": 16633
+   },
+   {
+    "x": 880,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 983
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 640,
+    "y": 160,
+    "w": 64,
+    "h": 48,
+    "changed_px": 784
+   },
+   {
+    "x": 1472,
+    "y": 160,
+    "w": 96,
+    "h": 32,
+    "changed_px": 731
+   },
+   {
+    "x": 752,
+    "y": 176,
+    "w": 80,
+    "h": 32,
+    "changed_px": 669
+   },
+   {
+    "x": 144,
+    "y": 304,
+    "w": 96,
+    "h": 16,
+    "changed_px": 548
+   },
+   {
+    "x": 992,
+    "y": 160,
+    "w": 96,
+    "h": 16,
+    "changed_px": 502
+   }
+  ],
+  "title": "Inline rename, Tiles view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "rename-tiles-typing",
+  "ssim": 0.9689,
+  "changed_pct": 2.72,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9689,
+  "raw_changed_pct": 2.72,
+  "mean_delta": 1.71,
+  "regions": [
+   {
+    "x": 128,
+    "y": 64,
+    "w": 128,
+    "h": 160,
+    "changed_px": 16633
+   },
+   {
+    "x": 880,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 983
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 640,
+    "y": 160,
+    "w": 64,
+    "h": 48,
+    "changed_px": 784
+   },
+   {
+    "x": 752,
+    "y": 176,
+    "w": 80,
+    "h": 32,
+    "changed_px": 669
+   },
+   {
+    "x": 144,
+    "y": 304,
+    "w": 96,
+    "h": 16,
+    "changed_px": 548
+   },
+   {
+    "x": 992,
+    "y": 160,
+    "w": 96,
+    "h": 16,
+    "changed_px": 502
+   },
+   {
+    "x": 48,
+    "y": 176,
+    "w": 48,
+    "h": 32,
+    "changed_px": 421
+   }
+  ],
+  "title": "Tiles rename mid-edit, 'hyl.md'",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "rename-list",
+  "ssim": 0.969,
+  "changed_pct": 2.36,
+  "shift": [
+   -1,
+   -1
+  ],
+  "raw_ssim": 0.9572,
+  "raw_changed_pct": 2.82,
+  "mean_delta": 1.46,
+  "regions": [
+   {
+    "x": 1,
+    "y": 65,
+    "w": 400,
+    "h": 64,
+    "changed_px": 14515
+   },
+   {
+    "x": 1265,
+    "y": 977,
+    "w": 320,
+    "h": 16,
+    "changed_px": 2031
+   },
+   {
+    "x": 33,
+    "y": 193,
+    "w": 128,
+    "h": 48,
+    "changed_px": 1881
+   },
+   {
+    "x": 321,
+    "y": 977,
+    "w": 160,
+    "h": 16,
+    "changed_px": 1013
+   },
+   {
+    "x": 33,
+    "y": 977,
+    "w": 176,
+    "h": 16,
+    "changed_px": 881
+   },
+   {
+    "x": 193,
+    "y": 17,
+    "w": 112,
+    "h": 16,
+    "changed_px": 670
+   },
+   {
+    "x": 817,
+    "y": 193,
+    "w": 64,
+    "h": 32,
+    "changed_px": 439
+   },
+   {
+    "x": 849,
+    "y": 81,
+    "w": 64,
+    "h": 16,
+    "changed_px": 278
+   }
+  ],
+  "title": "Inline rename, List view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "new-folder-tiles",
+  "ssim": 0.9692,
+  "changed_pct": 1.71,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9692,
+  "raw_changed_pct": 1.71,
+  "mean_delta": 1.34,
+  "regions": [
+   {
+    "x": 16,
+    "y": 144,
+    "w": 112,
+    "h": 48,
+    "changed_px": 2068
+   },
+   {
+    "x": 880,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 878
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 400,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 822
+   },
+   {
+    "x": 160,
+    "y": 160,
+    "w": 64,
+    "h": 48,
+    "changed_px": 790
+   },
+   {
+    "x": 1392,
+    "y": 96,
+    "w": 48,
+    "h": 48,
+    "changed_px": 620
+   },
+   {
+    "x": 1008,
+    "y": 176,
+    "w": 64,
+    "h": 32,
+    "changed_px": 525
+   },
+   {
+    "x": 768,
+    "y": 176,
+    "w": 64,
+    "h": 32,
+    "changed_px": 511
+   }
+  ],
+  "title": "Inline new folder, Tiles view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "preview-bottom-minimum-zoom150",
+  "ssim": 0.9707,
+  "changed_pct": 4.58,
+  "shift": [
+   1,
+   0
+  ],
+  "raw_ssim": 0.9656,
+  "raw_changed_pct": 5.05,
+  "mean_delta": 2.07,
+  "regions": [
+   {
+    "x": 0,
+    "y": 112,
+    "w": 1584,
+    "h": 48,
+    "changed_px": 55072
+   },
+   {
+    "x": 96,
+    "y": 880,
+    "w": 240,
+    "h": 48,
+    "changed_px": 2991
+   },
+   {
+    "x": 1360,
+    "y": 976,
+    "w": 144,
+    "h": 16,
+    "changed_px": 669
+   },
+   {
+    "x": 480,
+    "y": 80,
+    "w": 112,
+    "h": 16,
+    "changed_px": 648
+   },
+   {
+    "x": 1504,
+    "y": 800,
+    "w": 80,
+    "h": 16,
+    "changed_px": 481
+   },
+   {
+    "x": 416,
+    "y": 880,
+    "w": 64,
+    "h": 32,
+    "changed_px": 473
+   },
+   {
+    "x": 32,
+    "y": 80,
+    "w": 64,
+    "h": 16,
+    "changed_px": 393
+   },
+   {
+    "x": 1248,
+    "y": 976,
+    "w": 80,
+    "h": 16,
+    "changed_px": 377
+   }
+  ],
+  "title": "Preview docked bottom at its minimum (120px), 150%",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "main-tiles",
+  "ssim": 0.9709,
+  "changed_pct": 1.66,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9709,
+  "raw_changed_pct": 1.66,
+  "mean_delta": 1.24,
+  "regions": [
+   {
+    "x": 880,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 983
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 640,
+    "y": 160,
+    "w": 64,
+    "h": 48,
+    "changed_px": 784
+   },
+   {
+    "x": 752,
+    "y": 176,
+    "w": 80,
+    "h": 32,
+    "changed_px": 669
+   },
+   {
+    "x": 144,
+    "y": 304,
+    "w": 96,
+    "h": 16,
+    "changed_px": 548
+   },
+   {
+    "x": 992,
+    "y": 160,
+    "w": 96,
+    "h": 16,
+    "changed_px": 502
+   },
+   {
+    "x": 48,
+    "y": 176,
+    "w": 48,
+    "h": 32,
+    "changed_px": 418
+   },
+   {
+    "x": 32,
+    "y": 304,
+    "w": 80,
+    "h": 16,
+    "changed_px": 397
+   }
+  ],
+  "title": "Main window, Tiles view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "git-repo-list",
+  "ssim": 0.9721,
+  "changed_pct": 1.36,
+  "shift": [
+   -3,
+   -1
+  ],
+  "raw_ssim": 0.9475,
+  "raw_changed_pct": 2.19,
+  "mean_delta": 0.93,
+  "regions": [
+   {
+    "x": 1267,
+    "y": 977,
+    "w": 320,
+    "h": 16,
+    "changed_px": 1825
+   },
+   {
+    "x": 19,
+    "y": 977,
+    "w": 272,
+    "h": 16,
+    "changed_px": 1646
+   },
+   {
+    "x": 179,
+    "y": 17,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1083
+   },
+   {
+    "x": 323,
+    "y": 977,
+    "w": 64,
+    "h": 16,
+    "changed_px": 467
+   },
+   {
+    "x": 83,
+    "y": 497,
+    "w": 48,
+    "h": 16,
+    "changed_px": 178
+   },
+   {
+    "x": 131,
+    "y": 17,
+    "w": 16,
+    "h": 32,
+    "changed_px": 156
+   },
+   {
+    "x": 131,
+    "y": 625,
+    "w": 32,
+    "h": 16,
+    "changed_px": 155
+   },
+   {
+    "x": 3,
+    "y": 65,
+    "w": 16,
+    "h": 32,
+    "changed_px": 152
+   }
+  ],
+  "title": "Repository folder icon, List view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "main-list",
+  "ssim": 0.9723,
+  "changed_pct": 1.35,
+  "shift": [
+   -1,
+   -1
+  ],
+  "raw_ssim": 0.9606,
+  "raw_changed_pct": 1.87,
+  "mean_delta": 1.03,
+  "regions": [
+   {
+    "x": 1265,
+    "y": 977,
+    "w": 320,
+    "h": 16,
+    "changed_px": 2031
+   },
+   {
+    "x": 33,
+    "y": 977,
+    "w": 176,
+    "h": 16,
+    "changed_px": 881
+   },
+   {
+    "x": 193,
+    "y": 17,
+    "w": 112,
+    "h": 16,
+    "changed_px": 670
+   },
+   {
+    "x": 321,
+    "y": 977,
+    "w": 64,
+    "h": 16,
+    "changed_px": 444
+   },
+   {
+    "x": 817,
+    "y": 193,
+    "w": 64,
+    "h": 32,
+    "changed_px": 439
+   },
+   {
+    "x": 849,
+    "y": 81,
+    "w": 64,
+    "h": 16,
+    "changed_px": 278
+   },
+   {
+    "x": 241,
+    "y": 977,
+    "w": 48,
+    "h": 16,
+    "changed_px": 249
+   },
+   {
+    "x": 817,
+    "y": 161,
+    "w": 48,
+    "h": 16,
+    "changed_px": 245
+   }
+  ],
+  "title": "Main window, List view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "git-status-list",
+  "ssim": 0.9733,
+  "changed_pct": 1.12,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9733,
+  "raw_changed_pct": 1.12,
+  "mean_delta": 0.89,
+  "regions": [
+   {
+    "x": 352,
+    "y": 16,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1387
+   },
+   {
+    "x": 64,
+    "y": 112,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1120
+   },
+   {
+    "x": 416,
+    "y": 64,
+    "w": 112,
+    "h": 32,
+    "changed_px": 902
+   },
+   {
+    "x": 464,
+    "y": 112,
+    "w": 96,
+    "h": 32,
+    "changed_px": 788
+   },
+   {
+    "x": 1248,
+    "y": 80,
+    "w": 96,
+    "h": 16,
+    "changed_px": 628
+   },
+   {
+    "x": 848,
+    "y": 64,
+    "w": 64,
+    "h": 32,
+    "changed_px": 616
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 524
+   },
+   {
+    "x": 368,
+    "y": 112,
+    "w": 32,
+    "h": 32,
+    "changed_px": 477
+   }
+  ],
+  "title": "Git status chips and names, List view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "filter-focused",
+  "ssim": 0.9736,
+  "changed_pct": 0.74,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9736,
+  "raw_changed_pct": 0.74,
+  "mean_delta": 0.83,
+  "regions": [
+   {
+    "x": 32,
+    "y": 112,
+    "w": 128,
+    "h": 32,
+    "changed_px": 1086
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 32,
+    "changed_px": 828
+   },
+   {
+    "x": 208,
+    "y": 976,
+    "w": 128,
+    "h": 16,
+    "changed_px": 572
+   },
+   {
+    "x": 1440,
+    "y": 976,
+    "w": 64,
+    "h": 16,
+    "changed_px": 255
+   },
+   {
+    "x": 1280,
+    "y": 976,
+    "w": 64,
+    "h": 16,
+    "changed_px": 251
+   },
+   {
+    "x": 96,
+    "y": 976,
+    "w": 64,
+    "h": 16,
+    "changed_px": 231
+   },
+   {
+    "x": 1360,
+    "y": 976,
+    "w": 64,
+    "h": 16,
+    "changed_px": 230
+   },
+   {
+    "x": 1520,
+    "y": 976,
+    "w": 32,
+    "h": 16,
+    "changed_px": 155
+   }
+  ],
+  "title": "Pane filter focused with text",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "git-status-tiles",
+  "ssim": 0.9788,
+  "changed_pct": 0.93,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9788,
+  "raw_changed_pct": 0.93,
+  "mean_delta": 0.69,
+  "regions": [
+   {
+    "x": 352,
+    "y": 16,
+    "w": 176,
+    "h": 32,
+    "changed_px": 1387
+   },
+   {
+    "x": 512,
+    "y": 160,
+    "w": 80,
+    "h": 48,
+    "changed_px": 871
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 524
+   },
+   {
+    "x": 400,
+    "y": 160,
+    "w": 80,
+    "h": 16,
+    "changed_px": 389
+   },
+   {
+    "x": 160,
+    "y": 112,
+    "w": 32,
+    "h": 32,
+    "changed_px": 305
+   },
+   {
+    "x": 32,
+    "y": 112,
+    "w": 32,
+    "h": 32,
+    "changed_px": 263
+   },
+   {
+    "x": 96,
+    "y": 976,
+    "w": 48,
+    "h": 16,
+    "changed_px": 180
+   },
+   {
+    "x": 256,
+    "y": 976,
+    "w": 32,
+    "h": 16,
+    "changed_px": 138
+   }
+  ],
+  "title": "Git status chips and names, Tiles view",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "tiles-video",
+  "ssim": 0.9805,
+  "changed_pct": 0.74,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9805,
+  "raw_changed_pct": 0.74,
+  "mean_delta": 0.52,
+  "regions": [
+   {
+    "x": 352,
+    "y": 16,
+    "w": 160,
+    "h": 32,
+    "changed_px": 1311
+   },
+   {
+    "x": 192,
+    "y": 976,
+    "w": 128,
+    "h": 16,
+    "changed_px": 617
+   },
+   {
+    "x": 192,
+    "y": 16,
+    "w": 112,
+    "h": 16,
+    "changed_px": 524
+   },
+   {
+    "x": 16,
+    "y": 160,
+    "w": 96,
+    "h": 16,
+    "changed_px": 506
+   },
+   {
+    "x": 160,
+    "y": 160,
+    "w": 80,
+    "h": 16,
+    "changed_px": 475
+   },
+   {
+    "x": 128,
+    "y": 16,
+    "w": 16,
+    "h": 16,
+    "changed_px": 59
+   },
+   {
+    "x": 128,
+    "y": 976,
+    "w": 16,
+    "h": 16,
+    "changed_px": 52
+   }
+  ],
+  "title": "Tiles over videos and audio",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "image-fullscreen-bottom",
+  "ssim": 0.9911,
+  "changed_pct": 0.32,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9911,
+  "raw_changed_pct": 0.32,
+  "mean_delta": 0.47,
+  "regions": [
+   {
+    "x": 784,
+    "y": 960,
+    "w": 32,
+    "h": 16,
+    "changed_px": 221
+   },
+   {
+    "x": 1568,
+    "y": 0,
+    "w": 16,
+    "h": 32,
+    "changed_px": 122
+   },
+   {
+    "x": 16,
+    "y": 16,
+    "w": 16,
+    "h": 16,
+    "changed_px": 103
+   }
+  ],
+  "title": "Image preview fullscreen from the bottom dock",
+  "theme": "selenized-light"
+ },
+ {
+  "scene": "image-fullscreen",
+  "ssim": 0.9995,
+  "changed_pct": 0.02,
+  "shift": [
+   0,
+   0
+  ],
+  "raw_ssim": 0.9995,
+  "raw_changed_pct": 0.02,
+  "mean_delta": 0.09,
+  "regions": [
+   {
+    "x": 784,
+    "y": 960,
+    "w": 32,
+    "h": 16,
+    "changed_px": 221
+   }
+  ],
+  "title": "Image preview, fullscreen",
+  "theme": "selenized-light"
+ }
+]

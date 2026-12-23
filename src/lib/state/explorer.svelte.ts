@@ -64,6 +64,7 @@ import { createPaneRefresh } from "./pane-refresh";
 import { createPaneMutations } from "./pane-mutations";
 import { createDeleteRequestState, createPaneDelete } from "./delete-request.svelte";
 import { createRenameRequestState } from "./rename-request.svelte";
+import { admitInlineRename } from "./tile-names";
 import { undoActionLabel } from "./undo-helpers";
 import { loadWatchdog, type LoadTraceHandle } from "./load-watchdog";
 import type { LoadReason } from "$lib/domain/load-diagnostics";
@@ -1308,7 +1309,7 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     selectPaths,
     selectAll,
     // Dialogs
-    startRename: (entry: FileEntry) => { if (!showsPluginView()) renameRequest.open(entry); },
+    startRename: (entry: FileEntry) => { if (!showsPluginView() && admitInlineRename(coreState.viewMode, coreState.entries)) renameRequest.open(entry); },
     get showsPluginView() { return showsPluginView(); },
     startDelete: paneDelete.start,
     startPermanentDelete: paneDelete.startPermanent,

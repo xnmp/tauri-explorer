@@ -497,16 +497,7 @@ fn open_in_terminal_blocking(path: String, terminal: Option<String>) -> Result<(
 
     #[cfg(target_os = "linux")]
     {
-        // Try common Linux terminal emulators with their correct arguments
-        let terminals = [
-            "ghostty",
-            "kitty",
-            "alacritty",
-            "gnome-terminal",
-            "konsole",
-            "xterm",
-        ];
-        for term in &terminals {
+        for term in KNOWN_TERMINALS {
             if try_spawn_terminal(term, &dir) {
                 return Ok(());
             }

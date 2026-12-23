@@ -487,17 +487,17 @@ fn a_png_rendition_keeps_the_source_colour_profile() {
 #[test]
 fn a_cmyk_jpeg_stays_the_original() {
     let fx = Fixture::new();
-    let (width, height) = (3000usize, 1500usize);
-    let pixels = vec![40u8; width * height * 4];
-    let image = turbojpeg::Image {
-        pixels: pixels.as_slice(),
-        width,
-        pitch: width * 4,
-        height,
-        format: turbojpeg::PixelFormat::CMYK,
-    };
-    let jpeg = turbojpeg::compress(image, 90, turbojpeg::Subsamp::None).unwrap();
-    fs::write(fx.path("print.jpg"), &*jpeg).unwrap();
+    let jpeg = turbo_encode(
+        &vec![40u8; 3000 * 1500 * 4],
+        (3000, 1500),
+        turbojpeg::PixelFormat::CMYK,
+        &[
+            (TJPARAM_TJPARAM_QUALITY, 90),
+            (TJPARAM_TJPARAM_SUBSAMP, TJSAMP_TJSAMP_444),
+        ],
+    )
+    .unwrap();
+    fs::write(fx.path("print.jpg"), &jpeg).unwrap();
 
     assert_eq!(
         fx.resolve("print.jpg", 1024).0,

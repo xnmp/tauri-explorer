@@ -20,8 +20,8 @@
 
 use super::{
     check_image_file_size, decode_avif_bytes, decode_image_ungated, decode_limits, diag,
-    generate_namespaced_cache_key, get_cache_dir, maybe_prune_with_budget, with_decode_gate,
-    with_inflight_lock, PruneBudget,
+    generate_namespaced_cache_key, get_cache_dir, maybe_prune_with_budget, turbo_encode,
+    with_decode_gate, with_inflight_lock, PruneBudget,
 };
 use crate::error::AppError;
 use crate::image_crop::{avif_cicp_is_srgb, encode_avif_png, AvifPng};
@@ -34,6 +34,7 @@ use std::fs::{self, File};
 use std::io::{BufReader, Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use turbojpeg::raw::{TJPARAM_TJPARAM_QUALITY, TJPARAM_TJPARAM_SUBSAMP, TJSAMP_TJSAMP_444};
 
 /// Renditions' subdirectory of the thumbnail cache.
 const RENDITION_DIR: &str = "previews";
@@ -327,11 +328,19 @@ fn encode(image: &DynamicImage, icc_profile: Option<&[u8]>) -> Result<Encoded, A
     }
     // libjpeg-turbo: the image crate's encoder took ~300 ms for a 2048 px frame.
     // 4:4:4 keeps coloured text and UI screenshots free of chroma fringes.
-    let jpeg = turbojpeg::compress_image(&image.to_rgb8(), JPEG_QUALITY, turbojpeg::Subsamp::None)
-        .map_err(|e| image_error("Failed to encode preview JPEG", e))?;
+    let rgb = image.to_rgb8();
+    let jpeg = turbo_encode(
+        rgb.as_raw(),
+        rgb.dimensions(),
+        turbojpeg::PixelFormat::RGB,
+        &[
+            (TJPARAM_TJPARAM_QUALITY, JPEG_QUALITY),
+            (TJPARAM_TJPARAM_SUBSAMP, TJSAMP_TJSAMP_444),
+        ],
+    )?;
     let bytes = match icc_profile {
         Some(profile) => with_icc_profile(&jpeg, profile)?,
-        None => jpeg.to_vec(),
+        None => jpeg,
     };
     Ok(Encoded {
         bytes,

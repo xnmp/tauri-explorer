@@ -30,6 +30,8 @@ pub(crate) const WM_GPUI_GPU_DEVICE_LOST: u32 = WM_USER + 7;
 pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_USER + 10;
 /// Runs the pending outbound OS drag from the message loop (see `outbound_drag`).
 pub(crate) const WM_GPUI_START_OUTBOUND_DRAG: u32 = WM_USER + 12;
+/// To the platform window: the graphics card is open (see `gpu_startup`).
+pub(crate) const WM_GPUI_GPU_OPENED: u32 = WM_USER + 13;
 pub(crate) const WM_GPUI_PRESENTABILITY_CHANGED: u32 = WM_USER + 11;
 
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
@@ -1419,7 +1421,9 @@ impl WindowsWindowInner {
             }
         }
 
-        let force_render = force_render || self.state.force_render_pending.take();
+        // As after a lost device, the frame drawn on new devices is a forced one.
+        let force_render =
+            self.state.follow_gpu() | force_render | self.state.force_render_pending.take();
         if force_render {
             // Re-enable drawing after a device loss recovery. The forced render
             // will rebuild the scene with fresh atlas textures.

@@ -2087,7 +2087,7 @@ impl Window {
                     || scene_animation_interval.get().is_some()
                     || high_rate_input;
                 if should_draw {
-                    measure("frame duration", || {
+                    let drawn = measure("frame duration", || {
                         handle
                             .update(&mut cx, |_, window, cx| {
                                 #[cfg(feature = "profiler")]
@@ -2110,8 +2110,10 @@ impl Window {
                                     handle.window_id()
                                 )
                             })
-                            .log_err();
-                    })
+                            .log_err()
+                    });
+                    // The app was busy: the next frame must still not replay stale tiles.
+                    deferred_force_render |= force_render && drawn.is_none();
                 } else if needs_present {
                     handle
                         .update(&mut cx, |_, window, cx| {

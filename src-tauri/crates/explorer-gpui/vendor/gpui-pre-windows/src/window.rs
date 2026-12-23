@@ -1148,6 +1148,10 @@ impl PlatformWindow for WindowsWindow {
         posted
     }
 
+    fn create_drag_image(&self, image: &gpui::DragImage) -> Option<Box<dyn PlatformDragImage>> {
+        crate::drag_image::DragImageWindow::new(image).map(|image| Box::new(image) as _)
+    }
+
     fn gpu_specs(&self) -> Option<GpuSpecs> {
         self.state.renderer.borrow().gpu_specs().log_err()
     }

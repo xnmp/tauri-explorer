@@ -626,6 +626,7 @@ impl WorkspaceView {
             on_unclaimed: Some(Box::new(move |at, window, cx| {
                 unclaimed.released(at, window, cx);
             })),
+            outside_image: None,
         });
         window.refresh();
     }

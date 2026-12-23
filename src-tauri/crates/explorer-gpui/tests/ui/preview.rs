@@ -1929,6 +1929,61 @@ fn folders_and_zips_list_children_under_a_collapsed_root(cx: &mut TestAppContext
     assert!(labelled(cx, &fx, "No preview available"), "an empty folder");
 }
 
+/// #2311: a folder's preview skips its lone subfolder, whose changes leave
+/// the folder's own row alone: the preview follows them all the same.
+#[gpui_kit::test]
+fn a_folder_preview_follows_changes_in_the_subfolder_it_skipped(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "do");
+    let docs = fx.root.join("docs");
+    let inner = docs.join("inner");
+    let listed = |cx: &mut TestAppContext| match content(cx, &fx) {
+        PreviewContent::Folder {
+            children,
+            collapsed_root,
+            ..
+        } => (
+            children.into_iter().map(|c| c.name).collect::<Vec<_>>(),
+            collapsed_root,
+        ),
+        other => panic!("{other:?}"),
+    };
+    let changed = |cx: &mut TestAppContext, dir: &std::path::Path| {
+        assert_eq!(fx.watcher.changed(dir), 1, "{dir:?} is watched");
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(200));
+        settle(cx, &fx);
+    };
+    let owned = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+
+    fs::remove_file(inner.join("a.txt")).unwrap();
+    changed(cx, &inner);
+    assert_eq!(listed(cx), (owned(&["b.txt"]), Some("inner".into())));
+
+    fs::rename(&inner, docs.join("renamed")).unwrap();
+    changed(cx, &docs);
+    assert_eq!(listed(cx), (owned(&["b.txt"]), Some("renamed".into())));
+    assert_eq!(fx.watcher.live(&inner), 0, "the old name is let go");
+
+    fs::write(docs.join("beside.txt"), "").unwrap();
+    changed(cx, &docs);
+    assert_eq!(
+        listed(cx),
+        (owned(&["renamed", "beside.txt"]), None),
+        "no longer a lone subfolder"
+    );
+    assert_eq!(fx.watcher.live(&docs.join("renamed")), 0);
+
+    fs::remove_file(docs.join("beside.txt")).unwrap();
+    fs::remove_dir_all(docs.join("renamed")).unwrap();
+    changed(cx, &docs);
+    assert!(labelled(cx, &fx, "No preview available"), "empty now");
+
+    select(cx, &fx, "no");
+    assert_eq!(fx.watcher.live(&docs), 0, "another file is shown");
+}
+
 /// #1040 (`3ebfba579`, `folder-preview-virtualization.spec.ts`): previewing
 /// a 5000-entry folder draws only the child rows in view, the first children
 /// show at once, and scrolling to the end reaches the last entry with the
@@ -3640,17 +3695,18 @@ fn a_hidden_previews_picture_leaves_the_atlas(cx: &mut TestAppContext) {
     assert!(!with_window(cx, &fx, |w, _| w.has_image_atlas_entry(&image)));
 }
 
-/// A slow next image keeps the previous one in place, shows the spinner
-/// over it only after 150ms, and shows "—" for Pixels rather than the held
+/// A slow next image keeps the previous one in place for 150ms, then shows
+/// the spinner alone where it was (#2308), and shows "—" for Pixels rather than the held
 /// image's size; the spinner goes when the image lands.
 #[gpui_kit::test]
-fn a_slow_next_image_keeps_the_previous_one_under_a_late_spinner(cx: &mut TestAppContext) {
+fn a_slow_next_image_keeps_the_previous_one_until_a_late_spinner(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let held = HeldLoads::install(cx);
     show_preview(cx, &fx);
     select(cx, &fx, "pic2");
     let before = preview(cx, &fx, |p| p.image_source().map(str::to_string));
     let image = bounds(cx, &fx, "preview-image");
+    let area = bounds(cx, &fx, "preview-checker");
     held.hold(true);
     cx.simulate_keystrokes(fx.handle, "up");
     frame(cx, &fx);
@@ -3677,13 +3733,15 @@ fn a_slow_next_image_keeps_the_previous_one_under_a_late_spinner(cx: &mut TestAp
     frame(cx, &fx);
     assert!(shown(cx, &fx, "preview-loading"), "the spinner after 150ms");
     let spinner = bounds(cx, &fx, "preview-loading");
-    let area = bounds(cx, &fx, "preview-checker");
     assert!(
         (spinner.center().x - area.center().x).abs() < px(1.)
             && (spinner.center().y - area.center().y).abs() < px(1.),
-        "centred over the picture: {spinner:?} in {area:?}"
+        "centred where the picture was: {spinner:?} in {area:?}"
     );
-    assert!(shown(cx, &fx, "preview-image"), "over the previous image");
+    assert!(
+        !shown(cx, &fx, "preview-image"),
+        "never over the previous image"
+    );
 
     held.hold(false);
     held.release();

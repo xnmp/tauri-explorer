@@ -34,7 +34,7 @@ jobs:
       run:
         shell: bash
     env:
-      BEFORE: ${{ inputs.before || '1357583ec26151f42ca7f3f208c14cdeb198fc68' }}
+      BEFORE: ${{ inputs.before || '7c825ca49a848de698ce7199b6e6b16d0866cd6f' }}
       AFTER: ${{ inputs.after || github.sha }}
     steps:
       - uses: actions/checkout@v7

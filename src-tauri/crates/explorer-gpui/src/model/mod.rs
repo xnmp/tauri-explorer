@@ -2,6 +2,7 @@
 //! filesystem mutations. Views hold these and render them.
 
 pub mod ai;
+pub mod app_icon;
 pub mod app_log;
 pub mod atomic_file;
 pub mod avatars;

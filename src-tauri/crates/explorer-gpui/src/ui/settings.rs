@@ -13,6 +13,7 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::app_icon::AppIcon;
 use crate::domain::commands::CommandId;
 use crate::domain::settings::{
     visible_sections_for, Control, RowContext, Section, SettingKey, SettingRow, SettingValue,
@@ -1020,6 +1021,9 @@ impl SettingsView {
                 Control::Select(_) | Control::ThemeSelect | Control::TerminalSelect,
                 SettingValue::Choice(current),
             ) => self.render_select(row, &current, tk, window, cx),
+            (Control::AppIcon, SettingValue::Choice(current)) => {
+                render_app_icons(&current, tk, window, cx)
+            }
             (Control::Slider { .. }, SettingValue::Number(_)) => {
                 let slider = self.sliders.iter().find(|(k, _)| *k == key);
                 div()
@@ -1448,6 +1452,60 @@ pub fn toggle_colors(
     } else {
         (t.control_fill_secondary, t.control_stroke, t.text_secondary)
     }
+}
+
+/// The App Icon row's pictures, the chosen one ringed in the accent.
+fn render_app_icons(
+    current: &str,
+    tk: &Tokens,
+    window: &Window,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let side = tk.px(40.);
+    let device = (f32::from(side) * window.scale_factor()).round() as u32;
+    div()
+        .flex()
+        .flex_none()
+        .gap(tk.px(8.))
+        .children(AppIcon::ALL.map(|icon| {
+            let on = icon.id() == current;
+            let accent = tk.c(|t| t.accent);
+            let hover = tk.c(|t| t.control_fill_secondary);
+            let picture = Image::from_bytes(
+                ImageFormat::Png,
+                crate::model::app_icon::png(icon, device).to_vec(),
+            );
+            div()
+                .id(SharedString::from(format!(
+                    "setting-app-icon-{}",
+                    icon.id()
+                )))
+                .test_support()
+                .aria_label(icon.label())
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(tk.px(4.))
+                .w(tk.px(68.))
+                .py(tk.px(6.))
+                .rounded(tk.px(RADIUS_SM))
+                .border_1()
+                .border_color(if on { accent } else { transparent_black() })
+                .cursor_pointer()
+                .when(!on, |d| d.hover(move |s| s.bg(hover)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let value = SettingValue::Choice(icon.id().into());
+                    this.set(SettingKey::AppIcon, value, window, cx)
+                }))
+                .child(img(std::sync::Arc::new(picture)).flex_none().size(side))
+                .child(
+                    div()
+                        .text_size(tk.text_px(12.))
+                        .text_color(tk.c(|t| if on { t.text_primary } else { t.text_secondary }))
+                        .child(icon.label().test_text(icon.label())),
+                )
+        }))
+        .into_any_element()
 }
 
 /// A dropdown's contents: the trigger and list ids, each option's id,

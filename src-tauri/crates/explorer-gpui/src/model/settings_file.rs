@@ -174,11 +174,11 @@ pub fn settings_from(file: &Map<String, Value>) -> Settings {
 }
 
 /// `current` after the WebView's Reset All: every `DEFAULT_SETTINGS` key
-/// at its default, the settings outside it (sidebar and Miller widths, …)
-/// as they were.
+/// at its default and this shell's app icon with them, the settings outside
+/// (sidebar and Miller widths, …) as they were.
 pub fn reset_settings(current: &Settings) -> Settings {
     let mut map = object_of(current);
-    map.extend(crate::domain::settings::webview_defaults());
+    map.extend(crate::domain::settings::reset_defaults());
     settings_from(&map)
 }
 
@@ -374,7 +374,7 @@ impl SettingsFile {
         let now = object_of(current);
         let mut changes = key_changes(&file, &object_of(&self.baseline), &now);
         if self.reset_pending {
-            for (key, default) in crate::domain::settings::webview_defaults() {
+            for (key, default) in crate::domain::settings::reset_defaults() {
                 let value = now.get(&key).cloned().unwrap_or(default);
                 changes.set.entry(key).or_insert(value);
             }
@@ -395,7 +395,7 @@ impl SettingsFile {
         // pending, every key of it, for the next save.
         self.reset_pending = true;
         self.merge(ConfigChanges {
-            set: crate::domain::settings::webview_defaults(),
+            set: crate::domain::settings::reset_defaults(),
             ..ConfigChanges::default()
         })?;
         self.reset_pending = false;
@@ -1065,7 +1065,7 @@ mod tests {
     fn a_bom_file_left_unchanged_by_a_merge_keeps_its_keys() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);
-        let mut object = crate::domain::settings::webview_defaults();
+        let mut object = crate::domain::settings::reset_defaults();
         object.insert("sidebarWidth".into(), json!(300));
         let text = format!("\u{feff}{}", Value::Object(object));
         std::fs::write(&path, text.as_bytes()).unwrap();
@@ -1310,6 +1310,8 @@ mod tests {
         // The WebView's result, from its DEFAULT_SETTINGS.
         let mut expected = before.as_object().unwrap().clone();
         expected.extend(crate::domain::settings::webview_defaults());
+        // This shell's own preference is reset with them.
+        expected.insert("appIcon".into(), json!("glint"));
         assert_eq!(after, Value::Object(expected));
         for (key, want) in [
             ("zoomLevel", json!(100)),

@@ -55,6 +55,14 @@ jobs:
             (cd src-tauri/crates/explorer-gpui && cargo build --release --locked --bin explorer-gpui)
             cp "src-tauri/crates/explorer-gpui/target/release/explorer-gpui$suffix" "$RUNNER_TEMP/builds/$name$suffix"
           done
+      # To compare them on a real GPU, with scripts/startup-timing.py.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: startup-builds-${{ runner.os }}
+          path: |
+            ${{ runner.temp }}/builds/*
+            ${{ runner.temp }}/startup-timing.py
+          retention-days: 7
       - name: Time launches
         run: |
           suffix=; python=python3

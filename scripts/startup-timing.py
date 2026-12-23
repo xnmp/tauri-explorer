@@ -20,6 +20,8 @@ from pathlib import Path
 
 LINE = re.compile(r"Startup: ready=([\d.]+)ms window=([\d.]+)ms first-frame=([\d.]+)ms")
 TIMEOUT = 30
+# A machine's first launch may wait for a virus scan of the executable.
+COLD_TIMEOUT = 120
 
 
 def profile_env(home):
@@ -30,14 +32,14 @@ def profile_env(home):
     return env
 
 
-def launch(binary, home, folder):
+def launch(binary, home, folder, timeout):
     """One launch's (ready, window, first-frame), in ms; `None` if it logged none."""
     out = Path(home, "out.log")
     with open(out, "wb") as sink:
         app = subprocess.Popen([binary, folder], stdin=subprocess.DEVNULL, stdout=sink,
                                stderr=subprocess.STDOUT, env=profile_env(home))
     try:
-        deadline = time.monotonic() + TIMEOUT
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             found = LINE.search(out.read_text(errors="replace"))
             if found:
@@ -66,19 +68,20 @@ def main(args):
         for index in range(40):
             Path(folder, f"file {index}.txt").write_text(str(index))
         times = {name: [] for name, _ in builds}
-        for _ in range(runs + 1):
+        for run in range(runs + 1):
             for name, binary in builds:
                 home = Path(root, name)
                 home.mkdir(exist_ok=True)
-                times[name].append(launch(str(Path(binary).resolve()), str(home), str(folder)))
+                times[name].append(launch(str(Path(binary).resolve()), str(home), str(folder),
+                                          TIMEOUT if run else COLD_TIMEOUT))
     print(f"{'build':<12}{'cold frame':>12}{'ready':>10}{'window':>10}{'frame':>10}{'min':>10}{'max':>10}")
     for name, (cold, *launches) in times.items():
         warm = [launch for launch in launches if launch]
-        if not cold or not warm:
-            print(f"{name:<12}  first launch or every later one failed")
+        if not warm:
+            print(f"{name:<12}  every launch after the first failed")
             continue
         ready, window, frame = (sorted(column) for column in zip(*warm))
-        print(f"{name:<12}{cold[2]:>12.1f}" + "".join(
+        print(f"{name:<12}{f'{cold[2]:.1f}' if cold else 'failed':>12}" + "".join(
             f"{ms:>10.1f}" for ms in (*map(statistics.median, (ready, window, frame)), frame[0], frame[-1]))
             + (f"  ({len(launches) - len(warm)} failed)" if len(warm) < len(launches) else ""))
 

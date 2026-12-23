@@ -7,3 +7,5 @@
 **Fix:** `isWindows` is false in the demo build (`VITE_SITE_DEMO=1`). The platform that matters is the one the files live on, not the one the browser runs on.
 
 **Check for it:** a changed user agent does not reproduce this. Override `navigator.platform` to `Win32`, or use a real Windows browser, before deploying the site.
+
+**Follow-up (#2346):** the first fix read `import.meta.env` directly in `domain/platform.ts`, which the native E2E specs load in plain Node, where it is undefined. Domain modules must load without Vite; run `bun run check:e2e:tauri` after touching one.

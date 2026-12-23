@@ -2,7 +2,7 @@
 # requires-python = ">=3.10"
 # dependencies = ["Pillow", "numpy"]
 # ///
-"""Derive canonical icon.png from icon-aperture.png by filling the tau (#1553).
+"""Derive the classic icon.png from icon-aperture.png by filling the tau (#1553).
 
 The approved #1231 artwork renders the Greek tau as a transparent aperture in
 the jade folder, so it shows whatever is behind the icon (black taskbars,
@@ -25,7 +25,7 @@ source, so it only shows through the aperture and never touches the folder.
 
 Pixels outside the aperture's rim are untouched. From the repository root:
 
-    uv run src-tauri/icons/fill_tau.py && uv run src-tauri/icons/gen_icons.py
+    uv run src-tauri/icons/classic/fill_tau.py && uv run src-tauri/icons/gen_icons.py
 """
 
 from collections import deque

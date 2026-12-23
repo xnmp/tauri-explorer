@@ -1372,6 +1372,72 @@ fn the_webview_only_rows_appear_and_store_their_settings(cx: &mut TestAppContext
     );
 }
 
+/// The App Icon row (#2316): a click shows the icon on the app and on every
+/// window, open or opened later, and it outlives a restart; Reset All brings
+/// Glint back.
+#[gpui_kit::test]
+fn the_app_icon_row_changes_the_icon_of_every_window(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::app_icon::AppIcon;
+    use explorer_gpui::ui::app_icon;
+
+    #[derive(Default)]
+    struct Shown {
+        app: std::cell::RefCell<Vec<AppIcon>>,
+        windows: std::cell::RefCell<std::collections::HashMap<u64, AppIcon>>,
+    }
+    impl app_icon::Host for Shown {
+        fn app(&self, icon: AppIcon) {
+            self.app.borrow_mut().push(icon);
+        }
+        fn window(&self, icon: AppIcon, window: &gpui_kit::Window) {
+            let id = window.window_handle().window_id().as_u64();
+            self.windows.borrow_mut().insert(id, icon);
+        }
+    }
+
+    let fx = fixture(cx);
+    let shown = Rc::new(Shown::default());
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().app_icon = shown.clone();
+        app_icon::follow_setting(cx);
+    });
+    let first = fx.handle.window_id().as_u64();
+    assert_eq!(*shown.app.borrow(), [AppIcon::Glint], "applied at launch");
+    assert_eq!(shown.windows.borrow()[&first], AppIcon::Glint);
+
+    run(cx, &fx, CommandId::OpenSettings);
+    click(cx, &fx, "settings-nav-appearance");
+    click(cx, &fx, "setting-app-icon-classic");
+    assert_eq!(*shown.app.borrow(), [AppIcon::Glint, AppIcon::Classic]);
+    assert_eq!(shown.windows.borrow()[&first], AppIcon::Classic);
+    assert_eq!(settings_file(&fx)["appIcon"], Value::from("classic"));
+    assert_eq!(reloaded(&fx).settings.app_icon, "classic");
+
+    let (second, _) = cx
+        .update(|cx| {
+            ui::open_workspace_window(
+                ui::WindowRequest {
+                    path: s(&fx.root),
+                    ..Default::default()
+                },
+                cx,
+            )
+        })
+        .expect("a second window");
+    let second = second.window_id().as_u64();
+    assert_eq!(shown.windows.borrow()[&second], AppIcon::Classic);
+
+    cx.update(AppState::reset_settings);
+    cx.run_until_parked();
+    assert_eq!(shown.app.borrow().last(), Some(&AppIcon::Glint));
+    assert!(shown
+        .windows
+        .borrow()
+        .values()
+        .all(|i| *i == AppIcon::Glint));
+    assert_eq!(settings_file(&fx)["appIcon"], Value::from("glint"));
+}
+
 /// The New Pane Layout row decides where New Pane puts the pane (#228):
 /// dwindle splits a wide window sideways, Split Down always stacks.
 #[gpui_kit::test]
@@ -3075,6 +3141,7 @@ fn settings_descriptions_run_to_their_controls_at_every_width_and_zoom(cx: &mut 
     ];
     click(cx, &fx, "settings-nav-appearance");
     let appearance_rows = [
+        ("app-icon", Some(144.)),
         ("show-sidebar", Some(44.)),
         ("thumbnail-size", None),
         ("background-opacity", Some(140.)),

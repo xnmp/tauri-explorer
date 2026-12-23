@@ -5,6 +5,7 @@ pub mod address_anchor;
 pub mod ai_column;
 pub mod ai_filter;
 pub mod ai_suggest;
+pub mod app_icon;
 pub mod auto_enter;
 pub mod backdrop;
 pub mod bg_animation;

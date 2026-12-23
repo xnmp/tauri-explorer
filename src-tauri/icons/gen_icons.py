@@ -1,15 +1,14 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["Pillow", "numpy", "scipy"]
+# dependencies = ["Pillow==12.0.0", "numpy", "scipy", "resvg_py==0.5.0"]
 # ///
-"""Regenerate platform icons and browser favicons from canonical icon.png.
+"""Regenerate every platform icon and favicon from the artwork (#2316).
 
-Every platform except macOS uses the standalone folder exactly as drawn in
-icon.png (transparent outside its silhouette). macOS gets its own artwork,
-the "raised folder squircle" (#1732): since macOS 26 the Dock and Finder put
-any legacy ICNS art that does not fill Apple's squircle onto a grey tile, so
-the ICNS is an opaque superellipse tile on Apple's icon grid instead. See
-README.md for why this is not an Icon Composer asset.
+The app has two icons: Glint (icon.svg, the packaged default) and Classic
+(classic/icon.png, the jade folder), which Settings offers. Everything here
+but the SVGs and classic/'s sources is generated. macOS gets opaque squircle
+tiles instead of the standalone shapes (#1732): since macOS 26 the Dock puts
+any art that does not fill Apple's squircle onto a grey tile. See README.md.
 """
 
 import io
@@ -20,20 +19,27 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
+import resvg_py
 from PIL import Image
 from scipy import ndimage
 
 icons_dir = Path(__file__).resolve().parent
 repo_dir = icons_dir.parent.parent
 
-# ICO_CONTENT_SCALE zooms the glyph for the .ico only (centered crop of a
-# scaled copy). It was 1.11, which stretched the folder to ~96% of each frame
-# so it read oversized in the Windows taskbar and title bar next to other apps
-# (#1553). At 1.0 the folder spans ~86% of the frame, matching the Windows
-# icon keyline (28/32 = 87.5%), and the filled tau (#1553) already adds visual
-# weight at small sizes. tests/app-icon.test.ts bounds this value.
-ICO_CONTENT_SCALE = 1.0
-ICO_SIZES = [16, 32, 48, 64, 128, 256]
+classic_dir = icons_dir / "classic"
+
+# At and below this size Glint is drawn from icon-small.svg: the master's
+# three lines blur into one another there.
+SMALL_ART_MAX = 24
+# CLASSIC_ICO_SCALE zooms the folder for its .ico only (centered crop of a
+# scaled copy). The art spans ~86% of its canvas. 1.11 (~96%) read oversized
+# (#1553) and 1.0 undersized: 28 px on the taskbar beside 30-32 px neighbours
+# (#2316). 1.08 spans ~93%, as wide as those neighbours; Glint's circle spans
+# 95% as drawn. tests/app-icon.test.ts bounds both generated files.
+CLASSIC_ICO_SCALE = 1.08
+# 20, 24 and 40 are the taskbar's and title bar's sizes at common display
+# scales, so Windows need not resample the next frame up.
+ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 
 # macOS squircle geometry: Apple's macOS icon grid is a 1024 canvas with an
 # 824 tile centred on it (100 px clear on every side). Apple's continuous
@@ -64,6 +70,24 @@ SQUIRCLE_RIM = 30.0
 SQUIRCLE_LIGHT = (0.0, -1.0, 1.6)  # (x right, y down, z towards viewer)
 SQUIRCLE_HIGHLIGHT = 0.85
 SQUIRCLE_SHADE = 0.55
+
+
+def render(svg: str, size: int) -> Image.Image:
+    png = bytes(resvg_py.svg_to_bytes(svg_string=svg, width=size, height=size))
+    return Image.open(io.BytesIO(png)).convert("RGBA")
+
+
+def cut(svg: str, part: str) -> str:
+    """`svg` without `part`, which it must hold exactly once."""
+    if svg.count(part) != 1:
+        raise SystemExit(f"icon.svg must hold {part!r} once")
+    return svg.replace(part, "")
+
+
+def full_bleed(svg: str) -> str:
+    """The master's scene as a square: no circular silhouette, no rim."""
+    rim = next((line for line in svg.splitlines() if 'id="rim"' in line), 'id="rim"')
+    return cut(cut(svg, rim), ' clip-path="url(#silhouette)"')
 
 
 def regenerate_tauri_assets() -> None:
@@ -101,23 +125,31 @@ def write_favicons(art: Image.Image) -> None:
     print("Generated application and website favicons")
 
 
-def write_ico(art: Image.Image) -> None:
-    """Windows .ico of the standalone folder, every frame PNG-encoded.
+def glint_frame(size: int) -> Image.Image:
+    name = "icon-small.svg" if size <= SMALL_ART_MAX else "icon.svg"
+    # Supersampled: one reduction from a large render antialiases evenly.
+    return render((icons_dir / name).read_text(), 1024).resize((size, size), Image.LANCZOS)
+
+
+def classic_frame(art: Image.Image, size: int) -> Image.Image:
+    inner = round(size * CLASSIC_ICO_SCALE)
+    left = (inner - size) // 2
+    return art.resize((inner, inner), Image.LANCZOS).crop((left, left, left + size, left + size))
+
+
+def write_ico(path: Path, images: list[Image.Image]) -> None:
+    """A Windows .ico, every frame PNG-encoded.
 
     Pillow's default BMP encoding for ICO sub-frames loses transparency on
     Windows and looks pixelated/whitewashed.
     """
     frames: list[tuple[int, bytes]] = []
-    for size in ICO_SIZES:
-        inner = max(size, round(size * ICO_CONTENT_SCALE))
-        scaled = art.resize((inner, inner), Image.LANCZOS)
-        left = (inner - size) // 2
-        frame = scaled.crop((left, left, left + size, left + size))
+    for image in images:
         buf = io.BytesIO()
-        frame.save(buf, format="PNG")
-        frames.append((size, buf.getvalue()))
+        image.save(buf, format="PNG")
+        frames.append((image.width, buf.getvalue()))
 
-    with (icons_dir / "icon.ico").open("wb") as f:
+    with path.open("wb") as f:
         f.write(struct.pack("<HHH", 0, 1, len(frames)))  # reserved, type=ICO, count
         offset = 6 + 16 * len(frames)
         for size, data in frames:
@@ -134,7 +166,7 @@ def write_ico(art: Image.Image) -> None:
             offset += len(data)
         for _, data in frames:
             f.write(data)
-    print("Generated icon.ico")
+    print(f"Generated {path.relative_to(icons_dir)}")
 
 
 def squircle_signed_distance(size: int, tile: int, exponent: float) -> np.ndarray:
@@ -230,31 +262,53 @@ def raised_rim(rgb: np.ndarray, inside_distance: np.ndarray) -> np.ndarray:
     return rgb * (1 - shade)
 
 
-def macos_squircle(art: Image.Image) -> Image.Image:
-    """The opaque "raised folder squircle" ICNS artwork at SQUIRCLE_CANVAS px."""
+def squircle_tile(paint) -> Image.Image:
+    """`paint(size, tile, distance)`'s RGB as an opaque raised macOS tile."""
     size, tile = SQUIRCLE_CANVAS, SQUIRCLE_TILE
     distance = squircle_signed_distance(size, tile, SQUIRCLE_EXPONENT)
-    rgb = raised_rim(folder_on_tile(art, size, tile, distance), -distance)
+    rgb = raised_rim(paint(size, tile, distance), -distance)
     coverage = np.clip(0.5 - distance, 0, 1)  # one-pixel antialiased edge
     pixels = np.concatenate([np.clip(rgb, 0, 255), coverage[..., None] * 255], axis=-1)
     return Image.fromarray(np.round(pixels).astype(np.uint8), "RGBA")
 
 
-def write_icns(art: Image.Image) -> None:
-    squircle = macos_squircle(art)
+def scene_on_tile(size: int, tile: int, _distance: np.ndarray) -> np.ndarray:
+    """Glint's scene filling the tile edge to edge, as float RGB."""
+    scene = render(full_bleed((icons_dir / "icon.svg").read_text()), tile)
+    placed = Image.new("RGB", (size, size))
+    placed.paste(scene.convert("RGB"), ((size - tile) // 2,) * 2)
+    return np.asarray(placed, dtype=np.float64)
+
+
+def write_icns(squircle: Image.Image) -> None:
     icns_sizes = [16, 32, 64, 128, 256, 512]
     icns_images = [squircle.resize((s, s), Image.LANCZOS) for s in icns_sizes] + [squircle]
     icns_images[0].save(icons_dir / "icon.icns", format="ICNS", append_images=icns_images[1:])
     squircle.resize((512, 512), Image.LANCZOS).save(icons_dir / "icns-preview.png")
-    print("Generated icon.icns (raised folder squircle) + icns-preview.png")
+    print("Generated icon.icns + icns-preview.png")
+
+
+def write_glint() -> None:
+    art = render((icons_dir / "icon.svg").read_text(), 1024)
+    art.save(icons_dir / "icon.png", optimize=True)
+    regenerate_tauri_assets()
+    write_favicons(art)
+    write_ico(icons_dir / "icon.ico", [glint_frame(size) for size in ICO_SIZES])
+    write_icns(squircle_tile(scene_on_tile))
+
+
+def write_classic() -> None:
+    """What the app applies at run time when Settings chooses Classic."""
+    art = Image.open(classic_dir / "icon.png").convert("RGBA")
+    write_ico(classic_dir / "icon.ico", [classic_frame(art, size) for size in ICO_SIZES])
+    tile = squircle_tile(lambda size, tile, distance: folder_on_tile(art, size, tile, distance))
+    tile.resize((512, 512), Image.LANCZOS).save(classic_dir / "macos.png", optimize=True)
+    print("Generated classic/")
 
 
 def main() -> None:
-    regenerate_tauri_assets()
-    art = Image.open(icons_dir / "icon.png").convert("RGBA")
-    write_favicons(art)
-    write_ico(art)
-    write_icns(art)
+    write_glint()
+    write_classic()
 
 
 if __name__ == "__main__":

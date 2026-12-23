@@ -5,6 +5,7 @@ pub mod a11y_probe;
 pub mod about;
 pub mod actions;
 pub mod ai;
+pub mod app_icon;
 pub mod app_state;
 pub mod avatars;
 pub mod backdrop;
@@ -477,7 +478,8 @@ pub fn open_window<V: Render>(
     handle.update(cx, |_, window, cx| {
         gpui_kit::base::Root::update(window, cx, |root, _, _| {
             root.style().background = Some(transparent_black().into());
-        })
+        });
+        app_icon::dress(window, cx);
     })?;
     Ok((handle, view))
 }
@@ -831,6 +833,7 @@ pub fn run(launch: Launch) {
         let (events_tx, events_rx) = futures::channel::mpsc::unbounded();
         state.plugin_events = Some(events_rx);
         state.url_opener = report::app_opener();
+        state.app_icon = std::rc::Rc::new(app_icon::Desktop);
         (state.update_checker, state.update_installer) = app_state::app_updates();
         state.drive_mounter = app_state::app_drive_mounter();
         state.pdf_links = crate::model::pdf::platform_links();
@@ -865,6 +868,7 @@ pub fn run(launch: Launch) {
         .detach();
         init(state, cx);
         preview::video::follow_ffmpeg_setting(cx);
+        app_icon::follow_setting(cx);
         drives::start(cx);
         #[cfg(target_os = "linux")]
         if let Some(claimed) = portal {

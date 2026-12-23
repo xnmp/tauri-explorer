@@ -1182,9 +1182,7 @@ impl SettingsView {
                 Control::Select(_) | Control::ThemeSelect | Control::TerminalSelect,
                 SettingValue::Choice(current),
             ) => self.render_select(row, &current, tk, window, cx),
-            (Control::AppIcon, SettingValue::Choice(current)) => {
-                render_app_icons(&current, tk, window, cx)
-            }
+            (Control::AppIcon, _) => render_app_icons(tk, window, cx),
             (Control::Slider { .. }, SettingValue::Number(_)) => {
                 let slider = self.sliders.iter().find(|(k, _)| *k == key);
                 div()
@@ -1610,20 +1608,16 @@ pub fn toggle_colors(
 }
 
 /// The App Icon row's pictures, the chosen one ringed in the accent.
-fn render_app_icons(
-    current: &str,
-    tk: &Tokens,
-    window: &Window,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
+fn render_app_icons(tk: &Tokens, window: &Window, cx: &mut Context<SettingsView>) -> AnyElement {
     let side = tk.px(40.);
     let device = (f32::from(side) * window.scale_factor()).round() as u32;
+    let chosen = crate::ui::app_icon::chosen(cx);
     div()
         .flex()
         .flex_none()
         .gap(tk.px(8.))
         .children(AppIcon::ALL.map(|icon| {
-            let on = icon.id() == current;
+            let on = icon == chosen;
             let accent = tk.c(|t| t.accent);
             let hover = tk.c(|t| t.control_fill_secondary);
             let picture = Image::from_bytes(

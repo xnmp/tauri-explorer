@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Tauri Explorer (small)">
 <title>Tauri Explorer (small)</title>
-<!-- Glint for frames of 24 px and below, where three lines blur together: a larger sun and two thicker lines. -->
+<!-- Sunset for frames of 24 px and below, where three lines blur together: a larger sun and two thicker lines. -->
 <defs>
   <filter id="mesh" x="-512" y="-512" width="2048" height="2048" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="135"/></filter>
   <filter id="soft" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="24"/></filter>

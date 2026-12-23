@@ -348,11 +348,12 @@ fn assert_rows_span_and_align(
 
 // ── Settings dialog ───────────────────────────────────────────────────────
 
-/// #2271: while the settings body overflows its 710px card, the scrollbar's
-/// 8px gutter sits inside the right padding (`24px + 1px border + 16px row
-/// inset + 8px gutter = 49px`), vs `41px` when nothing overflows.
+/// #2271, #2373: the scrollbar's 8px gutter sits inside the settings body's
+/// right padding (`24px + 1px border + 16px row inset + 8px gutter = 49px`),
+/// in a section that scrolls and in one that does not: switching between them
+/// moves nothing.
 #[gpui_kit::test]
-fn an_overflowing_settings_body_keeps_its_gutter_inside_the_padding(cx: &mut TestAppContext) {
+fn the_settings_body_keeps_its_gutter_in_every_section(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     keys(cx, &fx, "ctrl-,");
     assert_eq!(overlay(cx, &fx), Some("settings"));
@@ -364,13 +365,13 @@ fn an_overflowing_settings_body_keeps_its_gutter_inside_the_padding(cx: &mut Tes
         (gap - 49.).abs() <= 1.5,
         "overflowing Behavior switch {toggle:?} in body {body:?}: {gap}px"
     );
-    // Navigation Bar has only 4 rows: nothing scrolls, no gutter.
+    // Navigation Bar has only 4 rows: nothing scrolls.
     click(cx, &fx, "settings-nav-nav-bar");
     let body = bounds(cx, &fx, "settings-body").expect("the body");
     let toggle = bounds(cx, &fx, "setting-toggle-nav-back").expect("a switch");
     let gap = f32::from(body.right() - toggle.right());
     assert!(
-        (gap - 41.).abs() <= 1.5,
+        (gap - 49.).abs() <= 1.5,
         "non-overflowing NavBar switch {toggle:?} in body {body:?}: {gap}px"
     );
 }

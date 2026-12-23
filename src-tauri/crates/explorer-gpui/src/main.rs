@@ -23,6 +23,11 @@ fn main() {
     if let Some(code) = explorer_platform::process_supervisor::early_mode() {
         std::process::exit(code);
     }
+    // The uninstallers' (`src-tauri/windows`).
+    #[cfg(windows)]
+    if let Some(code) = explorer_platform::open_dialog::unregister_if_requested() {
+        std::process::exit(code);
+    }
     if let Some(code) = explorer_platform::installed_plugins::cli::run_if_requested() {
         std::process::exit(code);
     }

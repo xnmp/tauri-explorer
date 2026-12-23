@@ -27,6 +27,13 @@
     "windows": {
       "webviewInstallMode": {
         "type": "skip"
+      },
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh"
+      },
+      "wix": {
+        "fragmentPaths": ["windows/open-dialog.wxs"],
+        "componentGroupRefs": ["OpenDialog"]
       }
     }
   }

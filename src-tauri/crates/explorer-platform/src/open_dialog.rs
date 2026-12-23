@@ -92,6 +92,14 @@ fn register_in(
     set(&server, "", &path.to_string_lossy())
 }
 
+/// Unregisters and returns the exit status when `--unregister-file-dialog`
+/// was passed, as the uninstallers do; `None` lets the app start normally.
+pub fn unregister_if_requested() -> Option<i32> {
+    std::env::args_os()
+        .any(|a| a == "--unregister-file-dialog")
+        .then(|| i32::from(unregister().is_err()))
+}
+
 fn unregister_in(class: &str, home: &Path) -> io::Result<()> {
     if !registered(class).is_some_and(|dll| dll.starts_with(home)) {
         return Ok(());

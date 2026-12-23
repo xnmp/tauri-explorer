@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Included in the MSI by tauri.windows.conf.json. Gives Windows its Open
+     dialog back before the app goes (#2357), for the user who uninstalls; an
+     upgrade keeps it. The action is immediate, so it runs as that user and
+     before any file is removed. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <!-- Empty: the reference that brings this fragment in. -->
+    <ComponentGroup Id="OpenDialog" />
+    <CustomAction Id="UnregisterFileDialog" FileKey="Path" ExeCommand="--unregister-file-dialog" Execute="immediate" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="UnregisterFileDialog" Before="RemoveFiles">(REMOVE = "ALL") AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

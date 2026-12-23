@@ -1,0 +1,242 @@
+/*
+ * @name Terminal
+ * @description Framed panels with their titles in the border, all in monospace, like a terminal app.
+ *
+ * Built-in layout theme (#2362), after TUIs such as lazygit and btop, and the
+ * reference example of the layout contract (docs/layout-themes.md): it uses
+ * only root attributes, [data-region] / [data-cell] hooks and --layout-*
+ * variables, and it is loaded like a user layout, injected after all
+ * application CSS.
+ *
+ * One surface: the window body is the only fill, so a Background Image shows
+ * evenly behind every panel. Structure comes from 1px frames, and the accent
+ * marks what is active: the focused pane's frame, the current folder in the
+ * sidebar, the selection. Colours derive from the colour theme.
+ */
+
+:root {
+  --layout-gap: 10px;
+  --layout-inset: 0 10px;
+  --layout-radius: 0px;
+  --layout-shadow: none;
+  --layout-row-height: 26px;
+  --layout-surface: transparent;
+  --layout-chrome-surface: transparent;
+  --layout-hairline: color-mix(in srgb, var(--text-primary) 14%, transparent);
+
+  /* The panels' frames. The app draws each one with its panel's title set in
+     the top edge (domain::layout::Frame). */
+  --layout-frame: 1px solid color-mix(in srgb, var(--text-primary) 32%, transparent);
+  --layout-frame-active: 1px solid var(--accent);
+  --layout-frame-title: var(--text-secondary);
+  --layout-border: var(--layout-frame);
+
+  /* Key hints in the status bar. */
+  --layout-status-hints: on;
+  /* No rules between the sidebar's sections: their headings divide them. */
+  --layout-sidebar-dividers: none;
+
+  --resize-line: transparent;
+  --miller-bg: transparent;
+  --scm-panel-surface: transparent;
+}
+
+/* Scoped to outrank the colour theme's own icon variables. The suggestion
+   applies while Icon Theme follows the colour theme. */
+:root[data-layout-base="terminal"] {
+  --theme-icon-pack: minimal;
+  --icon-file-tint: var(--text-primary);
+  --icon-folder: var(--text-primary);
+}
+
+/* The system's own monospace, file names included. */
+:root body {
+  font-family: ui-monospace, monospace;
+}
+
+/* The window body: the theme's background, a little see-through so a
+   Background Image shows. With nothing behind it, it is opaque. */
+:root {
+  background: var(--background-solid);
+}
+
+:root body {
+  background: transparent;
+}
+
+:root:not([data-material]) [data-region="app"] {
+  background: color-mix(in srgb, var(--background-solid) 80%, transparent);
+}
+
+:root [data-region="app"] {
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+/* Under a window material the body is the one surface, at the flat layouts'
+   coverage. */
+@supports (color: rgb(from red r g b / calc(alpha * 0.5))) {
+  :root[data-material] {
+    --layout-app-surface: rgb(from var(--background-solid) r g b / var(--material-surface-coverage, 0.82));
+  }
+}
+
+/* Tabs: plain words on the body, the active one in the accent. */
+:root [data-region="titlebar"] {
+  background: transparent;
+  box-shadow: none;
+}
+
+:root [data-region="titlebar"]::before,
+:root [data-region="tab"]::before,
+:root [data-region="tab"]::after,
+:root [data-region="tab-fillet"] {
+  display: none;
+}
+
+:root [data-region="tab-strip"] {
+  padding-left: 0;
+}
+
+:root [data-region="tab"] {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+:root [data-region="tab"][aria-selected="true"] {
+  border-top: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--accent);
+}
+
+/* Sidebar. */
+:root [data-region="sidebar-body"] {
+  background: transparent;
+  box-shadow: none;
+}
+
+:root [data-region="sidebar-section-header"] {
+  padding: 8px 8px 2px;
+  border-radius: 0;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: none;
+}
+
+:root [data-region="sidebar-item"] {
+  min-height: 24px;
+  padding: 0 12px;
+  border-radius: 0;
+}
+
+:root [data-region="sidebar-item"][aria-current="page"] {
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+
+/* The pane itself is unframed: its path bar and its files each have a frame. */
+:root [data-region="panes"] {
+  border: none;
+}
+
+:root [data-region="pane"],
+:root [data-region="panes"][data-split] [data-region="pane"] {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+:root [data-region="toolbar"] {
+  height: 34px;
+  padding: 0 6px;
+  border: var(--layout-frame);
+}
+
+:root [data-region="toolbar"] button {
+  border-radius: 0;
+}
+
+:root [data-region="toolbar"] > div:not([data-region]) > button {
+  width: 24px;
+  height: 24px;
+}
+
+:root [data-region="address-bar"] {
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+:root [data-region="column-header"] {
+  min-height: 26px;
+  padding: 0 16px;
+  background: transparent;
+  border-bottom-color: transparent;
+}
+
+:root [data-region="column-header"] button {
+  border-radius: 0;
+  font-weight: var(--font-weight-normal);
+  text-transform: none;
+}
+
+/* Rows: square, and a selected one is a solid accent bar in every view. */
+:root [data-region="row"] {
+  border-radius: 0;
+}
+
+:root [data-region="row"] [data-cell="date"],
+:root [data-region="row"] [data-cell="size"],
+:root [data-region="row"] [data-cell="length"],
+:root [data-region="row"] [data-cell="resolution"] {
+  font-family: inherit;
+  font-size: 12px;
+}
+
+:root [data-region="file-list"] [data-region="row"][aria-selected="true"],
+:root [data-region="file-list"] [data-region="row"][aria-selected="true"]:hover {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--text-on-accent);
+  --selected-ink: var(--text-on-accent);
+  --text-secondary: var(--text-on-accent);
+  --text-tertiary: var(--text-on-accent);
+  --icon-file-tint: var(--text-on-accent);
+  --icon-folder: var(--text-on-accent);
+}
+
+:root [data-region="file-list"] [data-region="row"][aria-selected="true"] [data-cell] {
+  color: inherit;
+}
+
+/* The focus edge sits inside the bar, in its text's colour: at the rim it
+   would be accent on accent. */
+:root [data-region="file-list"] [data-region="row"][aria-selected="true"]:focus-visible {
+  outline-color: color-mix(in srgb, var(--text-on-accent) 45%, transparent);
+  outline-offset: -3px;
+}
+
+:root [data-region="preview-body"] {
+  border-left: none;
+}
+
+:root [data-region="terminal"] {
+  margin: 0 10px;
+  border: var(--layout-frame);
+  background: transparent;
+}
+
+:root [data-region="status-bar"] {
+  height: 24px;
+  padding: 0 12px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12px;
+}

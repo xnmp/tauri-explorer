@@ -606,12 +606,7 @@ const MODES: [Mode; 4] = [Mode::Details, Mode::List, Mode::Tiles, Mode::Miller];
 const WIDTHS: [f32; 7] = [280., 360., 480., 640., 900., 1280., 1920.];
 const ZOOMS: [u32; 3] = [100, 150, 50];
 /// Every built-in layout theme (`domain::layout::LayoutCatalog`).
-const LAYOUTS: &[&str] = &[
-    "default",
-    "floating-islands",
-    "hairline-ledger",
-    "soft-cards",
-];
+const LAYOUTS: &[&str] = &["default", "floating-islands", "soft-cards", "terminal"];
 
 // ── The rename box (batch RN) ─────────────────────────────────────────────
 

@@ -9,7 +9,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::file_icons::{pack_for, IconPack};
+use crate::domain::file_icons::IconPack;
 use crate::domain::row_window::Rows;
 use crate::domain::theme_picker::{row_height, Choice, ThemeList};
 use crate::ui::app_state::AppState;
@@ -170,7 +170,7 @@ impl ThemePicker {
             match self.kind {
                 Kind::Color => theme::preview(&id, window, cx),
                 Kind::Icon => {
-                    let pack = pack_for(&id, Tokens::get(cx).t.icons.suggestion);
+                    let pack = Tokens::chosen_pack(&id, window, cx);
                     self.icon_preview = Some(theme::preview_icon_pack(pack, window, cx));
                 }
                 Kind::Layout => crate::ui::layout::preview(Some(id), cx),
@@ -397,8 +397,8 @@ impl Render for ThemePicker {
                     }
                 }))
                 .when(self.kind == Kind::Icon, |d| {
-                    let mut sample = tk;
-                    sample.icon_pack = pack_for(&choice.id, tk.t.icons.suggestion);
+                    let pack = Tokens::chosen_pack(&choice.id, window, cx);
+                    let sample = Tokens::in_pack(pack, window, cx);
                     d.child(
                         div()
                             .id(("icon-samples", i))

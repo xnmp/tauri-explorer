@@ -167,11 +167,12 @@ fn settings_rows_search_by_the_webviews_terms() {
             _ => row.search.to_string(),
         };
         assert_eq!(search, terms[1], "{id}: search description");
-        assert_eq!(
-            row.keywords.to_vec(),
-            terms[2..].iter().map(String::as_str).collect::<Vec<_>>(),
-            "{id}: keywords"
-        );
+        // Terminal replaced Hairline Ledger in this shell only (#2362).
+        let keywords: Vec<_> = terms[2..]
+            .iter()
+            .map(|t| t.replace("hairline ledger", "terminal"))
+            .collect();
+        assert_eq!(row.keywords.to_vec(), keywords, "{id}: keywords");
         seen += 1;
     }
     assert!(seen > 40, "parsed {seen} rows");

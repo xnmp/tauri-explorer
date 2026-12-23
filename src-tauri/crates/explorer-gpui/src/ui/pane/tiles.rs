@@ -404,6 +404,7 @@ impl PaneView {
         let texts = self.entry_texts(pos, now, cx)?;
         let selected = self.state.selection.is_selected(&texts.path);
         let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
+        let tk = &self.entry_tokens(tk, selected, editing);
         let open = self.state.is_open(&texts.path);
         // An open folder's tile is its panel's tab (spec §9.3).
         let tab = self
@@ -1344,11 +1345,11 @@ fn outline_element(o: &PanelOutline, group_top: f32, hot: bool, tk: &Tokens) -> 
         .into_any_element()
 }
 
-/// A name, label width bits, font size bits and weight.
-type LabelKey = (String, u32, u32, bool);
+/// The font family, a name, label width bits, font size bits and weight.
+type LabelKey = (gpui_kit::SharedString, String, u32, u32, bool);
 
 thread_local! {
-    /// Laid-out names by (name, width, bold): measuring shapes text, and
+    /// Laid-out names by (font, name, width, bold): measuring shapes text, and
     /// every visible tile asks each frame. Cleared when it grows large.
     static LABEL_LINES: std::cell::RefCell<HashMap<LabelKey, Vec<String>>> =
         std::cell::RefCell::default();
@@ -1366,7 +1367,9 @@ pub(super) fn label_lines(
 ) -> Vec<String> {
     let size = tk.text_px(13.);
     let spacing = tk.body_tracking();
+    let family = crate::ui::theme::ui_font_family(cx);
     let key = (
+        family.clone(),
         name.to_string(),
         width.to_bits(),
         f32::from(size).to_bits(),
@@ -1376,7 +1379,7 @@ pub(super) fn label_lines(
         return hit;
     }
     let system = WindowTextSystem::new(cx.text_system().clone());
-    let mut face = font(crate::ui::theme::ui_font_family(cx));
+    let mut face = font(family);
     if bold {
         face.weight = FontWeight::SEMIBOLD;
     }

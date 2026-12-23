@@ -57,7 +57,7 @@ impl StripLayout {
 /// `tabStripLayout`: `count` tabs in `available` pixels, the active one at
 /// least `active_minimum` wide, `gap` apart. As `tabStripLayout` does
 /// whatever gap the stylesheet draws, the widths and the overflow are
-/// judged on 1px gaps (`TAB_GAP`): Hairline Ledger's tabs abut, and keep
+/// judged on 1px gaps (`TAB_GAP`): without gaps the tabs abut, and keep
 /// Default's widths. An unmeasured or invalid width still gives usable tabs
 /// (which then overflow).
 pub fn layout(count: usize, available: f32, active_minimum: f32, gap: f32) -> StripLayout {
@@ -457,7 +457,7 @@ mod tests {
         assert!(!crowded.overflowing);
     }
 
-    /// Hairline Ledger draws no gap: its tabs keep Default's widths and
+    /// A layout may draw no gap: its tabs keep Default's widths and
     /// overflow (`tabStripLayout` reserves 1px gaps whatever is drawn) and
     /// abut, so the strip is that much narrower.
     #[test]

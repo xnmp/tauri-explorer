@@ -97,7 +97,7 @@ pub struct Settings {
     /// Wallpaper).
     pub background_image: String,
     /// The layout theme (#1306, `domain::layout`): a built-in id
-    /// (`default`, `floating-islands`, `hairline-ledger`, `soft-cards`) or a
+    /// (`default`, `floating-islands`, `terminal`, `soft-cards`) or a
     /// `<config>/layouts/*.css` file's name, `.css` included, as the
     /// WebView's (`domain::layout::user_layout_id`). A file written before layout
     /// themes has none: the field then reads empty (the field-level
@@ -578,6 +578,7 @@ impl Settings {
             self.layout_theme = crate::domain::layout::DEFAULT_ID.into();
             self.compact = true;
         }
+        self.layout_theme = crate::domain::layout::current_id(&self.layout_theme).into();
         // `withLegacyLayoutMirror`: a built-in choice is mirrored into the
         // retired toggle, so a WebView from before layout themes reading
         // the shared file shows the same layout. A user layout leaves it.
@@ -1002,7 +1003,7 @@ pub const PANE_LAYOUT_OPTIONS: &[(&str, &str)] = &[
 pub const LAYOUT_OPTIONS: &[(&str, &str)] = &[
     ("default", "Default"),
     ("floating-islands", "Floating Islands"),
-    ("hairline-ledger", "Hairline Ledger"),
+    ("terminal", "Terminal"),
     ("soft-cards", "Soft Cards"),
 ];
 pub const VIEW_OPTIONS: &[(&str, &str)] =
@@ -1076,7 +1077,7 @@ pub const ROWS: &[SettingRow] = &[
         search: "Panel spacing, borders, rounding and density. Add your own CSS layouts to the layouts folder",
         [
             "floating islands",
-            "hairline ledger",
+            "terminal",
             "island",
             "css",
             "custom"
@@ -2313,6 +2314,11 @@ mod tests {
         assert_eq!(
             load(r#"{"floatingIslands":true,"layoutTheme":"soft-cards"}"#).layout_theme,
             "soft-cards"
+        );
+        // Terminal replaced Hairline Ledger (#2362).
+        assert_eq!(
+            load(r#"{"layoutTheme":"hairline-ledger"}"#).layout_theme,
+            "terminal"
         );
         // The retired Compact layout becomes Default with compact density.
         let compact = load(r#"{"layoutTheme":"compact"}"#);

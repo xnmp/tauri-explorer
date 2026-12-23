@@ -8,7 +8,7 @@
 //! How a layout applies (`docs/layout-themes.md`, `state/layout.svelte.ts`):
 //! the startup sheets (`window-surfaces.css`, `default.css`,
 //! `floating-islands.css`, all scoped by `data-layout-base`), then the lazily
-//! loaded base sheet (Hairline Ledger, Soft Cards: plain `:root` rules), then
+//! loaded base sheet (Terminal, Soft Cards: plain `:root` rules), then
 //! the user's file, then `compact-density.css` while Compact is on. The root
 //! carries `data-layout-base`, `data-layout`, `data-theme`, `data-premium`
 //! and `data-density`, plus `data-material`/`data-native-backdrop` when the
@@ -25,6 +25,7 @@ use std::sync::LazyLock;
 use explorer_platform::translucency::Material;
 
 use crate::domain::bg_animation;
+use crate::domain::file_icons::IconPack;
 use crate::domain::layout_css::{self, Cascade, Env, Invalid, Num, Rule};
 use crate::domain::material_compensation;
 use crate::domain::theme::Rgba;
@@ -34,13 +35,23 @@ use crate::domain::vibrancy_opacity::{self, TRANSLUCENCY_OPACITY_DEFAULT};
 /// The built-in layout every unknown or broken id falls back to.
 pub const DEFAULT_ID: &str = "default";
 pub const FLOATING_ISLANDS_ID: &str = "floating-islands";
+pub const TERMINAL_ID: &str = "terminal";
+
+/// A saved or `@extends` layout id as it is called now: Terminal replaced
+/// Hairline Ledger (#2362).
+pub fn current_id(id: &str) -> &str {
+    match id {
+        "hairline-ledger" => TERMINAL_ID,
+        id => id,
+    }
+}
 
 /// A built-in base: the stylesheet and arrangement a layout starts from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Base {
     Default,
     FloatingIslands,
-    HairlineLedger,
+    Terminal,
     SoftCards,
 }
 
@@ -48,7 +59,7 @@ impl Base {
     pub const ALL: [Base; 4] = [
         Base::Default,
         Base::FloatingIslands,
-        Base::HairlineLedger,
+        Base::Terminal,
         Base::SoftCards,
     ];
 
@@ -56,7 +67,7 @@ impl Base {
         match self {
             Base::Default => DEFAULT_ID,
             Base::FloatingIslands => FLOATING_ISLANDS_ID,
-            Base::HairlineLedger => "hairline-ledger",
+            Base::Terminal => TERMINAL_ID,
             Base::SoftCards => "soft-cards",
         }
     }
@@ -66,7 +77,7 @@ impl Base {
     pub fn from_id(id: &str) -> Base {
         Base::ALL
             .into_iter()
-            .find(|b| b.id() == id.trim())
+            .find(|b| b.id() == current_id(id.trim()))
             .unwrap_or(Base::Default)
     }
 
@@ -75,7 +86,7 @@ impl Base {
         match self {
             Base::Default => DEFAULT_CSS,
             Base::FloatingIslands => FLOATING_ISLANDS_CSS,
-            Base::HairlineLedger => HAIRLINE_LEDGER_CSS,
+            Base::Terminal => TERMINAL_CSS,
             Base::SoftCards => SOFT_CARDS_CSS,
         }
     }
@@ -86,8 +97,7 @@ const WINDOW_SURFACES_CSS: &str =
 const DEFAULT_CSS: &str = include_str!("../../../../../src/lib/layouts/default.css");
 const FLOATING_ISLANDS_CSS: &str =
     include_str!("../../../../../src/lib/layouts/floating-islands.css");
-const HAIRLINE_LEDGER_CSS: &str =
-    include_str!("../../../../../src/lib/layouts/hairline-ledger.css");
+const TERMINAL_CSS: &str = include_str!("../../../../../src/lib/layouts/terminal.css");
 const SOFT_CARDS_CSS: &str = include_str!("../../../../../src/lib/layouts/soft-cards.css");
 const COMPACT_CSS: &str = include_str!("../../../../../src/lib/layouts/compact-density.css");
 
@@ -208,7 +218,7 @@ impl LayoutCatalog {
                 (None, WINDOW_SURFACES_CSS),
                 (None, DEFAULT_CSS),
                 (None, FLOATING_ISLANDS_CSS),
-                (Some(Base::HairlineLedger), HAIRLINE_LEDGER_CSS),
+                (Some(Base::Terminal), TERMINAL_CSS),
                 (Some(Base::SoftCards), SOFT_CARDS_CSS),
             ]
             .map(|(base, css)| (base, layout_css::parse(css))),
@@ -227,7 +237,7 @@ impl LayoutCatalog {
         let requested = if requested == "compact" {
             DEFAULT_ID
         } else {
-            requested
+            current_id(requested)
         };
         self.layouts
             .iter()
@@ -241,7 +251,7 @@ impl LayoutCatalog {
         if requested == DEFAULT_ID || requested == "compact" || requested.is_empty() {
             return None;
         }
-        match self.layouts.iter().find(|l| l.id == requested) {
+        match self.layouts.iter().find(|l| l.id == current_id(requested)) {
             None => Some(format!("Layout \"{requested}\" was not found")),
             Some(l) => l.invalid.map(|e| {
                 let why = match e {
@@ -526,10 +536,9 @@ pub struct TabSeam {
     /// layout's `--layout-compact-tab-height`, 26 / SC 24).
     pub control_height: f32,
     /// Explicit leading padding on `[data-region="tab-strip"]` when a layout sets it
-    /// (Soft Cards: 9px; Hairline Ledger: 0px; None: default lead / surface-radius clearance).
+    /// (Soft Cards: 9px; Terminal: 0px; None: default lead / surface-radius clearance).
     pub strip_padding_left: Option<f32>,
-    /// The gaps the strip draws (`window-tab-bar.css`: 1px each, the
-    /// ledger's 0): `.tab-area`'s, before New tab and the search button,
+    /// The gaps the strip draws (`window-tab-bar.css`: 1px each): `.tab-area`'s, before New tab and the search button,
     /// and `.tab-list`'s, between tabs.
     pub strip_gap: f32,
     pub list_gap: f32,
@@ -549,8 +558,8 @@ pub struct TabSeam {
     /// tab does not own the window).
     pub surface_radius: f32,
     /// The active tab owns the window: the title bar draws its seam
-    /// (`tabOwnsWindow`: Default, Floating Islands and Hairline Ledger; a
-    /// base fact, not CSS). Soft Cards' tabs are cards on the backdrop.
+    /// (`tabOwnsWindow`: Default and Floating Islands; a base fact, not
+    /// CSS). Soft Cards' tabs are cards on the backdrop, Terminal's words.
     pub owns_window: bool,
     /// The active tab's even lift and right-falling key shadow.
     pub lift: Option<Rgba>,
@@ -558,7 +567,7 @@ pub struct TabSeam {
     /// The tab's top corners before narrowing to half its width.
     pub tab_radius: f32,
     /// An inactive tab's hover pill (`.tab:hover:not(.active)::before`),
-    /// unless a layout hides `[data-region="tab"]::before` (Hairline Ledger).
+    /// unless a layout hides `[data-region="tab"]::before` (Terminal).
     pub hover_pill: bool,
     /// The pill's corners: `var(--radius-sm)` whatever the tab's own.
     pub pill_radius: f32,
@@ -578,12 +587,15 @@ pub struct TabSeam {
     pub active_shadows: Vec<Shadow>,
     /// Whether the active tab draws the 2px `--accent` top bar (Default / Floating Islands).
     pub active_accent_bar: bool,
-    /// Full-height right hairline between inactive tabs (Hairline Ledger).
+    /// Full-height right hairline between inactive tabs, where a layout draws one.
     pub right_rule: Option<Rgba>,
     /// Whether inactive tabs draw the half-height `::after` separator.
     pub show_separator: bool,
     /// The concave feet flare the tab into its surface.
     pub fillets: bool,
+    /// The active tab's title, when the layout colours it (Terminal: the
+    /// accent).
+    pub active_text: Option<Rgba>,
     /// Inactive tab titles, when the layout dims them.
     pub inactive_text: Option<Rgba>,
     /// The title bar's row under the strip where the outline's base runs
@@ -591,11 +603,11 @@ pub struct TabSeam {
     /// bar's bottom).
     pub base_row: f32,
     /// An inactive tab's left and right padding (`--tab-pad-l`/`-r`, 12 and
-    /// 5; Hairline Ledger 16 and 8). The active tab keeps 12 and 5:
+    /// 5). The active tab keeps 12 and 5:
     /// `.tab-area .tab.active` (0,3,0) outranks a layout's tab rule.
     pub pad: [f32; 2],
-    /// The active title's weight is semibold (`.tab.active`); Hairline
-    /// Ledger's `[aria-selected]` rule sets medium.
+    /// The active title's weight is semibold (`.tab.active`) unless
+    /// a layout's `[aria-selected]` rule sets a lighter one.
     pub active_semibold: bool,
 }
 
@@ -663,15 +675,42 @@ pub struct LayoutTokens {
     pub split_divider: SplitDivider,
     /// `--layout-row-height` (Details rows), clamped to 20–64.
     pub row_height: f32,
-    /// Whether `body` uses a monospace typeface (Hairline Ledger chrome).
+    /// The panels' frames, where the layout draws them with their titles in
+    /// the border (Terminal, `--layout-frame*`).
+    pub frame: Option<Frame>,
+    /// The icons the layout suggests while Icon Theme follows the colour
+    /// theme (Terminal: Minimal's outlines, in the text colour).
+    pub icons: Option<LayoutIcons>,
+    /// Whether `body` uses a monospace typeface (Terminal).
     pub chrome_mono: bool,
+    /// Whether file names, and with them all the window's text, take the
+    /// chrome's monospace.
+    pub text_mono: bool,
     /// The named families of the chrome's monospace stack, in order
-    /// (Hairline Ledger's `--ledger-mono`; generic names dropped), which a
-    /// shell walks as WebKit does; empty without one.
+    /// (generic names dropped), which a shell walks as WebKit does; empty
+    /// for the system's monospace alone (Terminal).
     pub mono_stack: Vec<String>,
     /// What shows under the window body: the wallpaper and the theme's
     /// animation (AUD-1).
     pub backdrop: Backdrop,
+}
+
+/// A panel's 1px frame with the panel's title set in its top edge
+/// (`ui::layout::framed`), in place of the regions' own borders:
+/// `--layout-frame`, `--layout-frame-active` (the focused pane's) and
+/// `--layout-frame-title`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Frame {
+    pub line: Rgba,
+    pub active: Rgba,
+    pub title: Rgba,
+}
+
+/// `--theme-icon-pack` and `--icon-file-tint`, where a layout sets them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LayoutIcons {
+    pub pack: IconPack,
+    pub ink: Rgba,
 }
 
 /// The settings a window's backdrop is resolved for.
@@ -732,6 +771,9 @@ pub struct StatusBar {
     pub fill: Rgba,
     /// The hairline above it (`box-shadow: 0 -1px 0 …`), if any.
     pub rule: Option<Rgba>,
+    /// It lists key hints in place of the folder's path, which a framed path
+    /// bar already shows (`--layout-status-hints: on`, Terminal).
+    pub hints: bool,
 }
 
 /// Sidebar item & section header styling resolved from `[data-region="sidebar-*"]`.
@@ -744,12 +786,21 @@ pub struct SidebarStyle {
     pub item_font_size: f32,
     pub section_pad_top: f32,
     pub section_pad_bottom: f32,
-    /// `.section-header`'s side padding (8px; Hairline Ledger 14px).
+    /// `.section-header`'s side padding (8px).
     pub section_pad_x: f32,
     pub section_radius: f32,
     pub section_font_size: f32,
     pub section_bold: bool,
-    /// Hairline Ledger replaces sidebar icons with 8×8 colour squares (#1871).
+    pub section_color: Option<Rgba>,
+    /// Section titles are set in capitals.
+    pub section_caps: bool,
+    /// A rule divides the sections (`--layout-sidebar-dividers: none` drops
+    /// it).
+    pub dividers: bool,
+    /// The current folder's row: its fill and ink, where the layout marks it
+    /// (`[aria-current="page"]`, Terminal).
+    pub current: Option<(Rgba, Rgba)>,
+    /// A layout may replace sidebar icons with 8×8 colour squares (#1871).
     pub square_markers: bool,
     pub mono: bool,
 }
@@ -778,7 +829,7 @@ pub struct AddressBar {
     pub mono: bool,
     /// The 1px line along the pill's inside top edge, the colour of its
     /// `box-shadow: inset 0 1px 0 <colour>` (`--address-bar-highlight`);
-    /// `None` where a layout sets another shadow or none (Hairline Ledger).
+    /// `None` where a layout sets another shadow or none (Terminal).
     pub highlight: Option<Rgba>,
 }
 
@@ -790,6 +841,8 @@ pub struct ColumnHeader {
     pub button_pad_y: f32,
     pub button_radius: f32,
     pub bold: bool,
+    /// Column names are set in capitals.
+    pub caps: bool,
     pub mono: bool,
     pub fill: Option<Rgba>,
     pub rule: Option<Rgba>,
@@ -802,14 +855,14 @@ pub struct RowSelection {
     pub bg: Option<Rgba>,
     /// Custom keyboard-focused selected background (`None` uses the theme's
     /// `selection_focus()` unless `bg` is a fixed non-accent colour like
-    /// Hairline Ledger Details' inverted fill).
+    /// Terminal's solid accent).
     pub focus_bg: Option<Rgba>,
-    /// Custom foreground text colour (Hairline Ledger Details inverts to `--background-solid`).
+    /// Custom foreground text colour (Terminal: `--text-on-accent`).
     pub fg: Option<Rgba>,
-    /// 1px border/ring colour (Soft Cards: accent 55%; Hairline Ledger List/Tiles: accent).
+    /// 1px border/ring colour (Soft Cards: accent 55%).
     pub ring: Option<Rgba>,
     /// Custom keyboard focus ring `(colour, inset_px)` for `:focus-visible`
-    /// (Hairline Ledger Details draws `--background-solid` inset 2px inside the band).
+    /// (Terminal draws `--text-on-accent` inset 2px inside the bar).
     pub focus_edge: Option<(Rgba, f32)>,
 }
 
@@ -818,7 +871,7 @@ pub struct RowSelection {
 pub struct RowStyle {
     pub inset: f32,
     pub radius: f32,
-    /// Bottom hairline rule between rows in Details and List (Hairline Ledger).
+    /// Bottom hairline rule between rows in Details and List, where a layout draws one.
     pub rule: Option<Rgba>,
     pub details_font_size: f32,
     pub cell_font_size: f32,
@@ -1269,6 +1322,11 @@ impl Resolver<'_> {
         name.parse().map_or(true, |weight: f32| weight >= 600.0)
     }
 
+    /// Whether a heading keeps its component's capitals.
+    fn caps(&self, chain: &[&str]) -> bool {
+        self.value(chain, "text-transform").as_deref() != Some("none")
+    }
+
     fn is_mono(&self, chain: &[&str]) -> bool {
         self.value(chain, "font-family")
             .is_some_and(|v| v.to_ascii_lowercase().contains("mono"))
@@ -1607,7 +1665,7 @@ impl LayoutTokens {
         const PANE: &str = region!("pane");
         const PANE_IDLE: &str = region!("pane" ":not([data-active])");
         const SPLIT: &str = region!("panes" "[data-split] [data-region=\"pane\"]");
-        let owns_window = def.base != Base::SoftCards;
+        let owns_window = matches!(def.base, Base::Default | Base::FloatingIslands);
         let islands = def.base == Base::FloatingIslands;
         let base_color = r
             .var_color("background-solid")
@@ -1785,6 +1843,30 @@ impl LayoutTokens {
             _ => None,
         };
         let chrome_mono = r.is_mono(&["body"]);
+        let text_mono = chrome_mono && r.value(&[region!("entry-name")], "font-family").is_none();
+        let var_stroke = |name: &str| border(&r.expand(&[""], &r.var(name)?)?, theme.dark);
+        let frame = var_stroke("layout-frame").map(|line| Frame {
+            line: line.color,
+            active: var_stroke("layout-frame-active").map_or(line.color, |s| s.color),
+            title: r.var_color("layout-frame-title").unwrap_or(line.color),
+        });
+        // The frames stand in for the regions' borders and the terminal's
+        // and toolbar's rules.
+        let terminal_rule = terminal_rule.filter(|_| frame.is_none());
+        let mut terminal = r.lit(region!("terminal" "::after"), r.panel(&[TERMINAL]));
+        if frame.is_some() {
+            for panel in [&mut sidebar, &mut preview, &mut terminal] {
+                panel.border = None;
+            }
+        }
+        // Read from the layout's own sheets: a colour theme's suggestion is
+        // already in its tokens.
+        let icons = r
+            .cascade
+            .get(&r.env, "", "--theme-icon-pack")
+            .and_then(|v| IconPack::parse(v.trim()))
+            .zip(r.var_color("icon-file-tint"))
+            .map(|(pack, ink)| LayoutIcons { pack, ink });
         let mono_stack = ["body", region!("status-bar")]
             .iter()
             .filter(|t| r.is_mono(&[t]))
@@ -1804,6 +1886,7 @@ impl LayoutTokens {
                     .into_iter()
                     .find(|s| !s.inset && s.y < 0.0 && s.blur == 0.0)
                     .map(|s| s.color),
+                hints: r.var("layout-status-hints").as_deref().map(str::trim) == Some("on"),
             }
         };
         let sidebar_style = {
@@ -1823,6 +1906,14 @@ impl LayoutTokens {
                 section_radius: r.radius(section),
                 section_font_size: r.px(section, "font-size").unwrap_or(11.0),
                 section_bold: r.semibold(section),
+                section_color: r.color(section, "color"),
+                section_caps: r.caps(section),
+                dividers: r.var("layout-sidebar-dividers").as_deref().map(str::trim)
+                    != Some("none"),
+                current: {
+                    let row = &[region!("sidebar-item" "[aria-current=\"page\"]")];
+                    r.color(row, "background").zip(r.color(row, "color"))
+                },
                 square_markers: r.hidden(region!("sidebar-icon" ">*")),
                 mono: chrome_mono || r.is_mono(section),
             }
@@ -1834,7 +1925,9 @@ impl LayoutTokens {
             let pad = r.padding(t, [4.0, 10.0, 4.0, 10.0]);
             Toolbar {
                 fill: r.fill(t),
-                rule: r.color(t, "border-bottom-color"),
+                rule: r
+                    .color(t, "border-bottom-color")
+                    .filter(|_| frame.is_none()),
                 height: r.px(t, "height").unwrap_or(40.0),
                 pad_x: pad[1],
                 pad_y: pad[0],
@@ -1904,6 +1997,7 @@ impl LayoutTokens {
                 button_pad_y: r.padding(btn, [4.0, 8.0, 4.0, 8.0])[0],
                 button_radius: r.radius(btn),
                 bold: r.semibold(btn),
+                caps: r.caps(btn),
                 mono: chrome_mono || r.is_mono(btn),
                 // Transparent is a value: under a material the header is
                 // the pane's surface (`--column-header-surface`).
@@ -1935,7 +2029,7 @@ impl LayoutTokens {
                 let default_focus = r.var_color("accent").map(|a| a.mix_transparent(24.0));
                 // Layouts whose background resolves to the shared `--selected-fill`
                 // raise to `--selected-focus-fill` under the keyboard cursor; fixed
-                // backgrounds (Hairline Ledger Details' inverted fill) stay put.
+                // backgrounds (Terminal's solid accent) stay put.
                 let focus_bg = match bg {
                     None => default_focus,
                     Some(c) if Some(c) == default_fill => default_focus,
@@ -2081,7 +2175,7 @@ impl LayoutTokens {
                 active_shadows: r.shadows(active_sel),
                 // The 2px accent top bar draws unless the layout replaces
                 // `[data-region="tab"]`'s border (Soft Cards) or clears
-                // `[aria-selected="true"]`'s `border-top` (Hairline Ledger).
+                // `[aria-selected="true"]`'s `border-top` (Terminal).
                 active_accent_bar: match r.winner(active_box, &["border", "border-top"]) {
                     Some(("border-top", v)) => v.trim() != "none",
                     Some(_) => false,
@@ -2090,6 +2184,7 @@ impl LayoutTokens {
                 right_rule,
                 show_separator: !r.hidden(region!("tab" "::after")) && right_rule.is_none(),
                 fillets: !r.hidden(region!("tab-fillet")),
+                active_text: r.color(active_sel, "color"),
                 inactive_text: r.color(&[INACTIVE], "color"),
                 base_row: r.px(BAR, "padding-bottom").unwrap_or(0.0),
                 pad: [pad[3], pad[1]],
@@ -2164,7 +2259,7 @@ impl LayoutTokens {
             hoists_miller: islands,
             scm: r.lit(region!("scm" "::after"), r.panel(&[SCM])),
             scm_margin: r.edges(&[SCM], "margin").unwrap_or([0.0; 4]),
-            terminal: r.lit(region!("terminal" "::after"), r.panel(&[TERMINAL])),
+            terminal,
             terminal_margin: r.edges(&[TERMINAL], "margin").unwrap_or([0.0; 4]),
             terminal_rule,
             status_bar,
@@ -2182,7 +2277,10 @@ impl LayoutTokens {
                 .or_else(|| r.var_px("layout-row-height"))
                 .unwrap_or(32.0)
                 .clamp(20.0, 64.0),
+            frame,
+            icons,
             chrome_mono,
+            text_mono,
             mono_stack,
             backdrop,
         }
@@ -2362,13 +2460,12 @@ mod tests {
         assert_eq!(half.backdrop.opacity, 0.3);
     }
 
-    /// Floating Islands, Soft Cards and Hairline Ledger paint an opaque body
-    /// or app root over both layers, so neither shows (nor runs). In
-    /// Default the 60px backdrop blur dissolves the canvas. A layout with a
+    /// Floating Islands and Soft Cards paint an opaque body or app root over
+    /// both layers, so neither shows (nor runs). In Default and Terminal the 60px backdrop blur dissolves the canvas. A layout with a
     /// translucent body and no blur shows the theme's animation.
     #[test]
     fn the_layout_decides_which_backdrop_layers_show() {
-        for layout in [FLOATING_ISLANDS_ID, "soft-cards", "hairline-ledger"] {
+        for layout in [FLOATING_ISLANDS_ID, "soft-cards"] {
             for theme in ["aurora", "hacker"] {
                 let t = backdrop_tokens(layout, theme, CTX, WALLPAPER);
                 assert!(!t.backdrop.shown(), "{layout} {theme}: {:?}", t.backdrop);
@@ -2377,6 +2474,17 @@ mod tests {
         }
         let default = backdrop_tokens(DEFAULT_ID, "aurora", CTX, WALLPAPER);
         assert_eq!(default.backdrop.animation, None);
+        // Terminal's panels have no fill of their own: the image shows evenly
+        // through the one translucent body.
+        let terminal = backdrop_tokens(TERMINAL_ID, "aurora", CTX, WALLPAPER);
+        assert!(terminal.backdrop.wallpaper && terminal.app.color.3 < 255);
+        for fill in [
+            terminal.sidebar.fill,
+            terminal.panes.fill,
+            terminal.terminal.fill,
+        ] {
+            assert_eq!(fill.3, 0);
+        }
         let sharp = backdrop_tokens(SHARP, "aurora", CTX, WALLPAPER);
         assert_eq!(sharp.backdrop.app_blur, 0.0);
         assert_eq!(
@@ -2670,10 +2778,9 @@ mod tests {
         assert_eq!((d.line, d.hot), (Some(theme.divider), theme.accent));
         assert_eq!((d.rest_width, d.active_width), (1.0, 3.0));
         assert_eq!(d.grip, None);
-        // Hairline Ledger keeps the terminal's top rule, in its hairline.
-        let ledger = tokens("hairline-ledger", "light", CTX);
-        assert!(ledger.terminal_rule.is_some());
-        assert_eq!(ledger.terminal.border, None);
+        // Terminal's frame stands in for the rule.
+        let framed = tokens(TERMINAL_ID, "light", CTX);
+        assert_eq!((framed.terminal_rule, framed.terminal.border), (None, None));
     }
 
     #[test]
@@ -2849,7 +2956,7 @@ mod tests {
         // opaque window every surface stays opaque.
         let a = |c: Rgba| c.3 as f32 / 255.0;
         let hide = |app: Rgba, surface: Rgba| 1.0 - (1.0 - a(app)) * (1.0 - a(surface));
-        for id in ["soft-cards", "hairline-ledger"] {
+        for id in ["soft-cards", TERMINAL_ID] {
             for theme in ["dark", "light"] {
                 let t = tokens(id, theme, vib);
                 for (part, fill) in [("pane", t.panes.fill), ("sidebar", t.sidebar.fill)] {
@@ -2868,17 +2975,12 @@ mod tests {
                         "{theme} gap {gap}"
                     );
                 } else {
-                    assert_eq!(
-                        t.app.color.3, 0,
-                        "the Ledger's body paints nothing ({theme})"
-                    );
+                    assert_eq!(t.panes.fill.3, 0, "Terminal's body is its one surface");
                 }
                 let opaque = tokens(id, theme, CTX);
-                assert_eq!(
-                    (opaque.panes.fill.3, opaque.sidebar.fill.3),
-                    (255, 255),
-                    "{id} {theme} opaque"
-                );
+                for fill in [opaque.panes.fill, opaque.sidebar.fill] {
+                    assert_eq!(hide(opaque.app.color, fill), 1.0, "{id} {theme} opaque");
+                }
             }
         }
         // `window-surfaces.css`: under a material the column header is the
@@ -3170,107 +3272,75 @@ mod tests {
         assert_eq!(soft.tab.control_height, 24.0);
     }
 
-    /// `hairline-ledger.css`: square, ruled, monospaced chrome; a selected
-    /// Details row inverts, List and Tiles entries are ruled instead.
+    /// `terminal.css`: one surface divided by titled frames, all of it in
+    /// the system's monospace, with solid accent bars for what is selected.
     #[test]
-    fn hairline_ledger_restyles_its_components() {
+    fn terminal_frames_its_panels_and_sets_everything_in_monospace() {
         let themes = ThemeCatalog::default();
-        let theme = themes.tokens("light", false);
-        let t = tokens("hairline-ledger", "light", CTX);
-        let hairline = theme.text_primary.mix_transparent(16.0);
-        assert!(t.chrome_mono && t.status_bar.mono && t.address_bar.mono);
-        assert!(t.sidebar_style.mono && t.column_header.mono);
-        // PIX-3(l): `--ledger-mono`'s families, walked as WebKit does
-        // (GPUI's own mono stood in: Liberation Mono's Bold for semibold).
-        assert_eq!(
-            t.mono_stack,
-            [
-                "IBM Plex Mono",
-                "JetBrains Mono",
-                "SF Mono",
-                "Menlo",
-                "Consolas"
-            ]
-        );
-        // The strip and its tablist close their 1px gaps (headless WebKit:
-        // tabs at 0/220/440, New tab at 664, `tabfade-notes.md`).
-        assert_eq!((t.tab.strip_gap, t.tab.list_gap), (0.0, 0.0));
-        for other in [DEFAULT_ID, FLOATING_ISLANDS_ID, "soft-cards"] {
-            let o = tokens(other, "light", CTX).tab;
-            assert_eq!((o.strip_gap, o.list_gap), (1.0, 1.0), "{other}");
+        for name in ["light", "dark"] {
+            let theme = themes.tokens(name, false);
+            let t = tokens(TERMINAL_ID, name, CTX);
+            let bar = (theme.accent, theme.text_on_accent);
+            // The focused pane's frame is the accent.
+            assert_eq!(
+                t.frame,
+                Some(Frame {
+                    line: theme.text_primary.mix_transparent(32.0),
+                    active: theme.accent,
+                    title: theme.text_secondary,
+                })
+            );
+            // File names too, and no family named: the system's own.
+            assert!(t.text_mono && t.chrome_mono && t.status_bar.mono);
+            assert_eq!(t.mono_stack, Vec::<String>::new());
+            assert_eq!(
+                t.icons,
+                Some(LayoutIcons {
+                    pack: IconPack::Minimal,
+                    ink: theme.text_primary
+                })
+            );
+            // Tabs are words; the active one takes the accent.
+            assert_eq!(
+                (t.tab.active_text, t.tab.active_fill),
+                (Some(theme.accent), None)
+            );
+            assert!(!t.tab.active_accent_bar && !t.tab.fillets && !t.tab.hover_pill);
+            // Sidebar headings and the current folder.
+            let side = &t.sidebar_style;
+            assert_eq!(side.section_color, Some(theme.accent));
+            assert_eq!(side.current, Some(bar));
+            assert!(!side.section_caps && !side.dividers && !t.column_header.caps);
+            // A selected entry is a solid bar in every view.
+            for sel in [&t.row_style.details_selected, &t.row_style.other_selected] {
+                assert_eq!((sel.bg, sel.fg), (Some(bar.0), Some(bar.1)));
+                assert_eq!(sel.ring, None);
+            }
+            assert_eq!((t.row_height, t.row_style.radius), (26.0, 0.0));
+            assert!(t.status_bar.hints);
         }
-        // Inactive tabs pad 16/8; the active title is medium, not semibold.
-        assert_eq!(t.tab.pad, [16.0, 8.0]);
-        assert!(!t.tab.active_semibold);
-        // Tabs: 34px, square, flat, ruled on the right, no accent bar.
-        assert_eq!(
-            (t.tab.tab_height, t.tab.tab_radius, t.tab.bottom_radius),
-            (34.0, 0.0, 0.0)
-        );
-        assert!(!t.tab.active_accent_bar && !t.tab.fillets && !t.tab.show_separator);
-        assert_eq!(t.tab.right_rule, Some(hairline));
-        assert_eq!(t.tab.strip_padding_left, Some(0.0));
-        // Sidebar: dense square items with colour markers.
-        let side = &t.sidebar_style;
-        assert!(side.square_markers && !side.section_bold);
-        assert_eq!(
-            (
-                side.item_min_height,
-                side.item_pad_x,
-                side.item_pad_y,
-                side.item_radius
-            ),
-            (26.0, 14.0, 0.0, 0.0)
-        );
-        assert_eq!(
-            (
-                side.section_pad_top,
-                side.section_pad_bottom,
-                side.section_pad_x
-            ),
-            (12.0, 4.0, 14.0)
-        );
-        // Toolbar and address bar: one ruled line.
-        assert_eq!(
-            (t.toolbar.height, t.toolbar.pad_x, t.toolbar.pad_y),
-            (36.0, 14.0, 0.0)
-        );
-        assert_eq!(
-            (t.toolbar.button_size, t.toolbar.button_radius),
-            (24.0, 0.0)
-        );
-        assert_eq!(t.toolbar.button_border.map(|b| b.color), Some(hairline));
-        let ab = &t.address_bar;
-        assert_eq!(
-            (ab.height, ab.radius, ab.pad_x, ab.crumb_radius),
-            (24.0, 0.0, 4.0, 0.0)
-        );
-        assert_eq!(ab.border.map(|b| b.color), Some(hairline));
-        assert_eq!(ab.fill, Some(theme.background));
-        // Column header and rows.
-        let h = &t.column_header;
-        assert_eq!((h.min_height, h.pad_y, h.bold), (28.0, 0.0, false));
-        let rows = &t.row_style;
-        assert_eq!(rows.radius, 0.0);
-        assert_eq!(rows.rule, Some(theme.text_primary.mix_transparent(6.0)));
-        assert!(rows.cell_mono);
-        assert_eq!(rows.cell_font_size, 12.0);
-        assert_eq!(t.row_height, 28.0);
-        let d = &rows.details_selected;
-        assert_eq!(
-            (d.bg, d.fg, d.focus_edge),
-            (
-                Some(theme.text_primary),
-                Some(theme.background),
-                Some((theme.background, 2.0))
-            )
-        );
-        let o = &rows.other_selected;
-        assert_eq!(o.ring, Some(theme.accent));
-        assert_eq!(o.bg, Some(theme.accent.mix_transparent(17.0)));
-        assert_eq!(o.focus_bg, Some(theme.accent.mix_transparent(24.0)));
-        // Status bar: one ruled monospaced line.
-        assert_eq!((t.status_bar.height, t.status_bar.pad_x), (24.0, 14.0));
+        for other in [DEFAULT_ID, FLOATING_ISLANDS_ID, "soft-cards"] {
+            let t = tokens(other, "dark", CTX);
+            assert_eq!((t.frame, t.icons), (None, None), "{other}");
+            assert!(!t.text_mono && !t.status_bar.hints, "{other}");
+            assert_eq!(t.sidebar_style.current, None, "{other}");
+            assert!(
+                t.sidebar_style.section_caps && t.sidebar_style.dividers,
+                "{other}"
+            );
+        }
+    }
+
+    /// Hairline Ledger's id, saved or named by a user layout's `@extends`,
+    /// is Terminal's (#2362).
+    #[test]
+    fn the_retired_hairline_ledger_is_terminal() {
+        let css =
+            "/*\n * @name Mine\n * @extends hairline-ledger\n */\n:root { --layout-gap: 4px; }\n";
+        let catalog = LayoutCatalog::new(&[("mine.css".into(), css.into())]);
+        assert_eq!(catalog.resolve("hairline-ledger").id, TERMINAL_ID);
+        assert_eq!(catalog.fallback_reason("hairline-ledger"), None);
+        assert_eq!(catalog.resolve("mine.css").base, Base::Terminal);
     }
 
     /// `soft-cards.css`: quiet rounded cards; the tabs are one segmented
@@ -3316,7 +3386,7 @@ mod tests {
         );
         // `.control-btn` keeps 30px whatever the tab's height.
         assert_eq!(t.tab.control_height, 30.0);
-        for other in [DEFAULT_ID, FLOATING_ISLANDS_ID, "hairline-ledger"] {
+        for other in [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID] {
             let o = tokens(other, "dark", CTX).tab;
             assert_eq!(
                 (o.track, o.hover_fill, o.tab_margin_bottom, o.control_height),
@@ -3326,9 +3396,9 @@ mod tests {
         }
         assert_eq!(t.tab.active_top_width, Some(2.0), ".tab.active's 2px top");
         assert_eq!((t.tab.hover_pill, t.tab.pill_radius), (true, 8.0));
-        let ledger = tokens("hairline-ledger", "dark", CTX);
-        assert!(!ledger.tab.hover_pill, "the ledger hides ::before");
-        for other in [DEFAULT_ID, FLOATING_ISLANDS_ID, "hairline-ledger"] {
+        let terminal = tokens(TERMINAL_ID, "dark", CTX);
+        assert!(!terminal.tab.hover_pill, "Terminal hides ::before");
+        for other in [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID] {
             assert_eq!(
                 tokens(other, "dark", CTX).tab.active_top_width,
                 None,
@@ -3405,9 +3475,9 @@ mod tests {
         );
         assert_eq!((flat.crumb_radius, flat.crumb_gap), (8.0, 0.0));
         // A layout's button radius still wins over the pill's.
-        let ledger = tokens_premium("hairline-ledger", "light", true).address_bar;
-        assert_eq!(ledger.crumb_radius, 0.0);
-        assert_eq!(ledger.crumb_bg, Some(Rgba(0, 102, 204, 13)));
+        let terminal = tokens_premium(TERMINAL_ID, "light", true).address_bar;
+        assert_eq!(terminal.crumb_radius, 0.0);
+        assert_eq!(terminal.crumb_bg, Some(Rgba(0, 102, 204, 13)));
     }
 
     /// ST-R3: hacker's `--breadcrumb-chevron-display: none` replaces the
@@ -3434,14 +3504,14 @@ mod tests {
     /// KIT-A-R4: `.breadcrumbs-container`'s `box-shadow: inset 0 1px 0
     /// var(--address-bar-highlight, rgba(255, 255, 255, 0.04))` takes each
     /// theme's colour (`light.css:62` .5 white, `dark.css:67` .04 white);
-    /// Hairline Ledger's `box-shadow: none` removes it.
+    /// Terminal's `box-shadow: none` removes it.
     #[test]
     fn the_address_bar_keeps_its_inset_highlight_unless_a_layout_drops_it() {
         let light = tokens_premium(DEFAULT_ID, "light", true).address_bar;
         assert_eq!(light.highlight, Some(Rgba(255, 255, 255, 128)));
         let dark = tokens_premium(DEFAULT_ID, "dark", true).address_bar;
         assert_eq!(dark.highlight, Some(Rgba(255, 255, 255, 10)));
-        let ledger = tokens_premium("hairline-ledger", "light", true).address_bar;
-        assert_eq!(ledger.highlight, None);
+        let terminal = tokens_premium(TERMINAL_ID, "light", true).address_bar;
+        assert_eq!(terminal.highlight, None);
     }
 }

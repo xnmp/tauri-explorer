@@ -52,7 +52,7 @@ Port 1420 belongs to the main session. Agents use their own port and config. Che
 - The merge hook does not close issues: run `gh issue close N` yourself.
 - Agent worktrees start from `main`. Branch from `origin/dev`, check `git merge-base`, and use relative paths only.
 - In WSL, push after committing: the Windows side builds from the remote.
-- Releases: in a `chore/release-vX.Y.Z` PR, add a dated `## vX.Y.Z — YYYY-MM-DD` entry to `CHANGELOG.md`, then run `bun run bump-version X.Y.Z` (never hand-edit versions). Once dev-push CI, native smoke and GPUI platforms are green, merge a `dev` → `main` PR when `release-gate` passes. Minor versions are for large features; everything else is a patch.
+- Releases: in a `chore/release-vX.Y.Z` PR, add a dated `## vX.Y.Z — YYYY-MM-DD` entry to `CHANGELOG.md`, then run `bun run bump-version X.Y.Z` (never hand-edit versions). Once dev-push CI and GPUI platforms are green, merge a `dev` → `main` PR when `release-gate` passes. Minor versions are for large features; everything else is a patch.
 
 ## Verification
 

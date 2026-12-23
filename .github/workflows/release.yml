@@ -38,7 +38,7 @@ jobs:
 
   # PRs into main do not run CI (#1367); the code's dev push did. Before
   # anything is built or tagged, require a dev commit with this exact tree to
-  # have a successful dev push CI run, native smoke and GPUI platforms run (waiting for a dev run
+  # have a successful dev push CI run and GPUI platforms run (waiting for a dev run
   # still in progress). Runs only when a release would happen: a push to main
   # whose version is already tagged builds nothing. A tree that never reached
   # dev (a direct main commit) cannot be released. release-gate.yml runs the

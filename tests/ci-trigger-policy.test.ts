@@ -10,18 +10,14 @@ const load = (file: string) => parse(readFileSync(new URL(file, workflows), "utf
 // Non-gating suites that run on dev pushes only when their inputs change,
 // plus a nightly schedule and manual dispatch (#1801).
 const pathScoped = [
-  "macos-native-ui.yml",
-  "windows-soak.yml",
   "windows-installer.yml",
-  "perf.yml",
-  "native-recovery.yml",
   "rust-platforms.yml",
-  "image-crop.yml",
   "linux-repos.yml",
 ];
-// macOS Smoke builds and launches the whole app, so a path filter would admit
-// nearly every code push; it stays on every dev push.
-const heavy = [...pathScoped, "macos-smoke.yml"];
+// The WebView shell's suites, and one that repeats others: by hand only (#2306).
+const manual = [
+  "macos-native-ui.yml", "macos-smoke.yml", "windows-soak.yml", "perf.yml", "native-recovery.yml", "image-crop.yml",
+];
 
 describe("CI admission policy (#1133)", () => {
   it("admits only CI, Linux native smoke and the Linux GPUI suites on pull requests", () => {
@@ -65,7 +61,8 @@ describe("CI admission policy (#1133)", () => {
     expect(rust).toContain("cargo test ");
     const native = load("e2e-tauri.yml");
     expect(native.on.pull_request.branches).toEqual(["dev"]);
-    expect(native.on.push).toEqual({ branches: ["dev"] });
+    // The WebView shell is not released: its smoke does not run on dev pushes (#2306).
+    expect(native.on).not.toHaveProperty("push");
     expect(Object.hasOwn(native.on, "workflow_dispatch")).toBe(true);
     // Pin the actual runner admission expression, including the full Windows
     // suite on dev and the existing scoped manual diagnostic runs.
@@ -83,8 +80,8 @@ describe("CI admission policy (#1133)", () => {
     expect(jobs.package.if).toBe("github.event_name != 'pull_request'");
   });
 
-  it("runs macos-smoke.yml on every dev push and manual dispatch", () => {
-    expect(load("macos-smoke.yml").on.push).toEqual({ branches: ["dev"] });
+  it.each(manual)("runs %s by hand only", (file) => {
+    expect(Object.keys(load(file).on)).toEqual(["workflow_dispatch"]);
   });
 
   it.each(pathScoped)("runs %s on dev pushes that change its inputs, nightly and on dispatch", (file) => {
@@ -95,7 +92,7 @@ describe("CI admission policy (#1133)", () => {
     expect(workflow.on.schedule).toEqual([{ cron: expect.stringMatching(/^\d+ \d+ \* \* \*$/) }]);
   });
 
-  it.each(heavy)("admits %s only after merge: dev pushes and manual dispatch, never PRs", (file) => {
+  it.each(pathScoped)("admits %s only after merge: dev pushes and manual dispatch, never PRs", (file) => {
     const workflow = load(file);
     expect(Object.hasOwn(workflow.on, "workflow_dispatch")).toBe(true);
     expect(Object.hasOwn(workflow.on, "pull_request")).toBe(false);
@@ -105,8 +102,8 @@ describe("CI admission policy (#1133)", () => {
     }
   });
 
-  it.each(["ci.yml", "e2e-tauri.yml"])("runs %s on every dev push and on PRs into dev", (file) => {
-    const workflow = load(file);
+  it("runs ci.yml on every dev push and on PRs into dev", () => {
+    const workflow = load("ci.yml");
     expect(workflow.on.push.branches).toContain("dev");
     expect(workflow.on.push.paths).toBeUndefined();
     expect(workflow.on.pull_request.branches).toEqual(["dev"]);
@@ -157,8 +154,8 @@ describe("concurrency (#1798)", () => {
   const event = (name: string, ref: string, runId = "42"): Context =>
     ({ "github.workflow": "W", "github.event_name": name, "github.ref": ref, "github.run_id": runId });
 
-  it("covers CI, native smoke and every heavy dev-push suite", () => {
-    expect(devPush).toEqual(expect.arrayContaining(["ci.yml", "e2e-tauri.yml", ...heavy]));
+  it("covers CI, the released app and every path-scoped suite", () => {
+    expect(devPush).toEqual(expect.arrayContaining(["ci.yml", "gpui-platforms.yml", ...pathScoped]));
   });
 
   describe.each(devPush)("%s", (file) => {
@@ -260,25 +257,10 @@ describe("dev-push path filters (#1801)", () => {
     const matchers = (load(file).on.push.paths as string[]).map((p) => picomatch(p, { dot: true }));
     return (path: string) => matchers.some((match) => match(path));
   };
-  const app = [
-    "src/routes/+page.svelte", "src/lib/domain/preview-kind.ts", "src-tauri/src/lib.rs", "src-tauri/Cargo.lock",
-    "src-tauri/tauri.conf.json", "src-tauri/vendor/wry/src/lib.rs", "static/favicon.png", "package.json", "bun.lock",
-    "vite.config.ts", "svelte.config.js", "scripts/prepare-pdf-assets.mjs", "e2e-tauri/wdio.conf.ts",
-  ];
   const expected: Record<string, string[]> = {
-    "macos-native-ui.yml": [...app, "e2e-tauri/macos-ui-smoke.ts", "scripts/grant-macos-accessibility.sh"],
-    "windows-soak.yml": [...app, "scripts/run-native-soak.ts", "scripts/build-native-qualification.ts", "e2e-tauri/soak/x.ts"],
-    "native-recovery.yml": [...app, "e2e-tauri/specs/file-recovery.spec.ts", "e2e-tauri/renderer-recovery.ts",
-      ".github/actions/tauri-linux-deps/apt.sh"],
     "rust-platforms.yml": ["src-tauri/src/lib.rs", "src-tauri/build.rs", "src-tauri/Cargo.toml", "src-tauri/test_support/x.rs",
       "src-tauri/tests/fixtures/red32.avif", "package.json"],
-    "perf.yml": ["src/lib/domain/preview-kind.ts", "tests/perf/content-search.bench.ts", "tests/setup.ts",
-      "e2e/tiles-scroll-perf.spec.ts", "e2e/helpers.ts", "perf-baseline.json", "scripts/perf-check.ts",
-      "vitest.perf.config.ts", "playwright.config.ts", "package.json", "bun.lock"],
     "windows-installer.yml": ["windows_install.ps1", "README.md", "tests/windows-install-script.test.ts", "package.json", "bun.lock"],
-    "image-crop.yml": ["src-tauri/crates/explorer-platform/src/image_crop.rs", "src-tauri/src/files/image_crop.rs", "src-tauri/crates/explorer-platform/src/files/recovery/runtime.rs",
-      "src-tauri/crates/explorer-platform/src/files/replacement.rs", "src-tauri/crates/explorer-platform/src/thumbnails/preview_rendition.rs", "src-tauri/vendor/wry/src/lib.rs",
-      "src-tauri/vendor/explorer-avif/src/lib.rs", "src-tauri/Cargo.lock", "e2e-tauri/fixtures/image-crop/quadrants.png"],
     "linux-repos.yml": ["packaging/linux-repos/deb-postinst.sh", "src-tauri/tauri.linux-repos.conf.json"],
   };
 
@@ -308,7 +290,7 @@ describe("dev-push path filters (#1801)", () => {
 
   // Rust tests include files from outside the crate; a suite running them
   // must re-run when one changes.
-  it.each(["rust-platforms.yml", "image-crop.yml", "macos-native-ui.yml", "windows-soak.yml", "native-recovery.yml"])(
+  it.each(["rust-platforms.yml"])(
     "%s runs for every file a Rust source includes from outside src-tauri",
     (file) => {
       const matches = triggers(file);

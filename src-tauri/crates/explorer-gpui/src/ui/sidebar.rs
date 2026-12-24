@@ -86,12 +86,14 @@ impl RowDrag {
 
 /// A sidebar row being dragged: a user bookmark (`reorders`) moves among
 /// the bookmarks, found by its path at the drop; a Recent folder pins on
-/// Bookmarks. Only the Bookmarks take it, so no drop elsewhere can move
-/// the folder (`nativeCopyPolicy: "link"`).
+/// Bookmarks. Over a pane it opens in a new one (`workspace::pane_drop`);
+/// no drop can move the folder (`nativeCopyPolicy: "link"`).
 #[derive(Clone, Debug)]
 pub struct BookmarkDrag {
     pub path: String,
     pub reorders: bool,
+    /// The window it was dragged in.
+    pub source: WeakEntity<WorkspaceView>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -594,14 +596,20 @@ pub fn render(
                         .when(bookmarks, |d| {
                             let d = d
                                 .on_prepaint(seen.record(None))
-                                .on_drag_move::<BookmarkDrag>(|e, window, cx| {
-                                    let inside = e.bounds.contains(&e.event.position);
-                                    let reorder = e.drag(cx).reorders;
-                                    let cursor = drop::drag_cursor(reorder, inside);
-                                    if cx.active_drag_cursor_style() != Some(cursor) {
-                                        cx.set_active_drag_cursor_style(cursor, window);
-                                    }
-                                });
+                                .on_drag_move::<BookmarkDrag>(cx.listener(
+                                    |ws, e: &DragMoveEvent<BookmarkDrag>, window, cx| {
+                                        let at = e.event.position;
+                                        let cursor = if ws.opens_new_pane(at, window, cx) {
+                                            CursorStyle::Arrow
+                                        } else {
+                                            let reorder = e.drag(cx).reorders;
+                                            drop::drag_cursor(reorder, e.bounds.contains(&at))
+                                        };
+                                        if cx.active_drag_cursor_style() != Some(cursor) {
+                                            cx.set_active_drag_cursor_style(cursor, window);
+                                        }
+                                    },
+                                ));
                             drop::drop_target(d, None, cx)
                         }),
                 )
@@ -974,6 +982,11 @@ where
     } else {
         (false, false)
     };
+    let drag = BookmarkDrag {
+        path,
+        reorders,
+        source: cx.weak_entity(),
+    };
     el.when(dragging, |d| d.opacity(0.5))
         // `.user-bookmark.drop-target`: `box-shadow: 0 -2px 0 0 accent`,
         // the 2px band above the rounded row, clipped out of a rounded box.
@@ -996,7 +1009,7 @@ where
                     ),
             )
         })
-        .on_drag(BookmarkDrag { path, reorders }, move |_, pointer, _, cx| {
+        .on_drag(drag, move |_, pointer, _, cx| {
             let picture = crate::ui::pane::drag_ghost::GhostPicture {
                 name: label.clone(),
                 is_dir: true,

@@ -24,7 +24,7 @@ pub(super) struct PaneMarquee {
     pub header: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
-pub(super) fn rect(b: Bounds<Pixels>) -> Rect {
+pub(crate) fn rect(b: Bounds<Pixels>) -> Rect {
     Rect::new(
         f32::from(b.left()),
         f32::from(b.top()),

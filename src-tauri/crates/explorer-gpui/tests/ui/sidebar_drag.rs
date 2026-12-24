@@ -3,7 +3,7 @@
 //! user bookmarks reorder, folders dropped on Bookmarks pin, files dropped
 //! on a bookmark row move into its folder (L:675, R:comp-25), the hint
 //! states the action for the dragged kind (R:domain-07) without moving the
-//! rows (#2019), and Recent rows drag to be pinned and nowhere else (A:067).
+//! rows (#2019), and Recent rows drag to be pinned (A:067) or, on a pane, opened.
 
 use crate::common;
 
@@ -347,14 +347,14 @@ fn a_bookmark_dragged_onto_another_takes_its_place_and_is_saved(cx: &mut TestApp
         "a reorder shows the move cursor (`dropEffect: move`)"
     );
     assert_eq!(hint(cx, &fx), None, "a reorder shows no pin hint");
-    let list = grab(at(cx, &fx, &entry(&fx, "delta")));
-    move_to(cx, &fx, gamma.center(), list);
+    let status = gpui_kit::point(px(600.), px(715.));
+    move_to(cx, &fx, gamma.center(), status);
     assert_eq!(
         cursor(cx),
         Some(CursorStyle::OperationNotAllowed),
-        "outside Bookmarks"
+        "outside Bookmarks and the panes"
     );
-    move_to(cx, &fx, list, gamma.center());
+    move_to(cx, &fx, status, gamma.center());
     // Another writer swaps the first two; gamma's row stays where it was.
     cx.update(|cx| AppState::update_store(cx, |s| s.bookmarks.swap(0, 1)));
     settle(cx, &fx);
@@ -462,17 +462,21 @@ fn folders_pin_and_files_move_into_a_bookmark_with_the_hint_for_their_kind(
 }
 
 /// A:067, `use-sidebar-drag.svelte.ts`: a Recent folder drags onto
-/// Bookmarks to be pinned, with the `copy` cursor there and `not-allowed`
-/// elsewhere; dropped anywhere else (a folder in the list) it does nothing,
-/// since Recent is a shortcut, not authority to move its folder.
+/// Bookmarks to be pinned, with the `copy` cursor there; over a pane, a folder in
+/// its list included, it opens in a new one (#2369), since Recent is a
+/// shortcut, not authority to move its folder.
 #[gpui_kit::test]
-fn a_recent_folder_pins_on_bookmarks_and_moves_nowhere_else(cx: &mut TestAppContext) {
+fn a_recent_folder_pins_on_bookmarks_and_never_moves(cx: &mut TestAppContext) {
     let fx = fixture(cx, 240., 100.);
     let recent = at(cx, &fx, "side-Recent-0");
     let alpha = grab(at(cx, &fx, &entry(&fx, "alpha")));
     hold(cx, &fx, recent.center(), alpha);
-    assert_eq!(cursor(cx), Some(CursorStyle::OperationNotAllowed));
+    assert_eq!(cursor(cx), Some(CursorStyle::Arrow));
     release(cx, &fx, alpha);
+    let opened = (fx.ws).read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).state.path().to_string()
+    });
+    assert_eq!(opened, wire(&fx.root.join("recent")), "in a new pane");
     assert!(fx.root.join("recent").is_dir(), "the folder stays");
     assert!(!fx.root.join("alpha/recent").exists());
     assert_eq!(bookmarks(cx).len(), 3, "nothing pinned");

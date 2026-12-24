@@ -52,7 +52,7 @@ impl Rect {
         (!r.is_empty()).then_some(r)
     }
 
-    fn contains(&self, (x, y): (f32, f32)) -> bool {
+    pub fn contains(&self, (x, y): (f32, f32)) -> bool {
         x >= self.left && x <= self.right && y >= self.top && y <= self.bottom
     }
 }

@@ -96,9 +96,9 @@ async function replyText(request: IncomingMessage, response: ServerResponse, byt
   entry.answered = true;
 }
 async function invoke(command: string, params: Record<string, unknown> = {}): Promise<any> {
-  const result = await browser.executeAsync((cmd: string, args: Record<string, unknown>, done: (value: unknown) => void) => {
+  const result = await browser.execute(async (cmd: string, args: Record<string, unknown>) => {
     const native = (window as any).__TAURI_INTERNALS__;
-    native.invoke(cmd, args).then((value: unknown) => done({ ok: true, value }), (error: unknown) => done({ ok: false, failure: typeof error === "string" ? error : JSON.stringify(error) }));
+    return native.invoke(cmd, args).then((value: unknown) => ({ ok: true, value }), (error: unknown) => ({ ok: false, failure: typeof error === "string" ? error : JSON.stringify(error) }));
   }, command, params) as { ok: boolean; value?: unknown; failure?: string };
   if (!result.ok) throw new Error(result.failure);
   return result.value;

@@ -99,7 +99,7 @@ async function waitGate(label: string, token: string, status: string): Promise<v
   }, label, token, status), { timeout: 15_000, timeoutMsg: `exact ${label}/${token} listing did not become ${status}` });
 }
 async function dispatchLaunch(op: string, token: string, target: string, seedOmit?: string): Promise<void> {
-  // Dispatch once without blocking WebDriver in executeAsync while a reply is held.
+  // Dispatch once without blocking WebDriver in an async execute while a reply is held.
   await browser.execute((op: string, token: string, target: string, seedOmit?: string) => {
     window.dispatchEvent(new CustomEvent("e2e-window-operation", { detail: { op, token, target, seedOmit } }));
   }, op, token, target, seedOmit);

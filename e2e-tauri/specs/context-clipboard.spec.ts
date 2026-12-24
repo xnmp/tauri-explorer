@@ -121,7 +121,7 @@ describe("context-menu clipboard round-trip on the real backend", () => {
 
     // The paste lands as a real file (name may be suffixed on collision —
     // here there is none, but assert on disk contents, not just the UI).
-    const observed = await browser.executeAsync<
+    const observed = await browser.execute<
       RendererWaitResult<true>,
       [ListingWaitRequest]
     >(waitForListingEntry, {
@@ -157,7 +157,7 @@ describe("context-menu clipboard round-trip on the real backend", () => {
     fs.writeFileSync(source, "moved payload\n");
     fs.mkdirSync(destination, { recursive: true });
     await navigateTo(scratchDir);
-    const listed = await browser.executeAsync<RendererWaitResult<true>, [ListingWaitRequest]>(
+    const listed = await browser.execute<RendererWaitResult<true>, [ListingWaitRequest]>(
       waitForListingEntry,
       { name: "moved.txt", match: "exact", minCount: 1, timeoutMs: 15_000 },
     );
@@ -172,7 +172,7 @@ describe("context-menu clipboard round-trip on the real backend", () => {
 
     await navigateTo(destination);
     await pasteHere();
-    const observed = await browser.executeAsync<RendererWaitResult<true>, [ListingWaitRequest]>(
+    const observed = await browser.execute<RendererWaitResult<true>, [ListingWaitRequest]>(
       waitForListingEntry,
       { name: "moved.txt", match: "exact", minCount: 1, timeoutMs: 15_000 },
     );
@@ -210,7 +210,7 @@ describe("context-menu clipboard round-trip on the real backend", () => {
     externalCopyOf(source);
     await pasteHere();
 
-    const observed = await browser.executeAsync<RendererWaitResult<true>, [ListingWaitRequest]>(
+    const observed = await browser.execute<RendererWaitResult<true>, [ListingWaitRequest]>(
       waitForListingEntry,
       { name: "original", match: "contains", minCount: before.length + 1, timeoutMs: 15_000 },
     );

@@ -24,7 +24,7 @@ const largeLayoutDirectories = Array.from({ length: 8 }, (_, index) =>
 async function operation(op: string, target?: string): Promise<unknown> {
   try {
     const token = crypto.randomUUID();
-    const observed = await browser.executeAsync<
+    const observed = await browser.execute<
       RendererWaitResult<WindowOperationResponse>,
       [WindowOperationWaitRequest]
     >(waitForWindowOperation, {
@@ -53,7 +53,7 @@ async function switchToLabel(label: string): Promise<void> {
 
 async function listingHas(name: string) {
   try {
-    const observed = await browser.executeAsync<
+    const observed = await browser.execute<
       RendererWaitResult<true>,
       [ListingWaitRequest]
     >(waitForListingEntry, {

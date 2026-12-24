@@ -55,7 +55,7 @@ pub struct Row {
     /// The glyph's colour; `None` takes the theme's folder colour.
     pub color: Option<Rgba>,
     pub removable: Option<SidebarAction>,
-    /// Dim text after the label (a drive's letter, or "Not mounted").
+    /// Dim text after the label (a drive's letter).
     pub detail: Option<String>,
     /// Clicking mounts this volume first (it has no path yet).
     pub mount: Option<String>,
@@ -147,10 +147,7 @@ fn drive_rows(drives: &[Drive], cloud: bool) -> Vec<Row> {
             },
             color: Some(if cloud { CLOUD } else { DRIVE }),
             removable: None,
-            detail: match &d.path {
-                None => Some("Not mounted".into()),
-                Some(_) => d.detail.clone(),
-            },
+            detail: d.path.as_ref().and(d.detail.clone()),
             mount: d.path.is_none().then(|| d.device_id.clone()).flatten(),
             button: true,
             drag: RowDrag::None,
@@ -715,7 +712,7 @@ fn render_row(
     let id = SharedString::from(format!("side-{section}-{i}"));
     let row_group = SharedString::from(format!("side-row-{section}-{i}"));
     let tip: SharedString = match &row.mount {
-        Some(_) => format!("Mount {}", row.label).into(),
+        Some(_) => format!("{} is not mounted. Click to mount it.", row.label).into(),
         None => wire::display(&row.path).into(),
     };
     let icon_el: AnyElement = if style.square_markers {
@@ -799,6 +796,17 @@ fn render_row(
                         tk,
                     ))
                     .child("Mounting\u{2026}".test_text("Mounting\u{2026}")),
+            )
+        } else if row.mount.is_some() {
+            // An icon, since the words left no room for the name (#2379).
+            let icon = glyph("not-mounted", tk.t.text_tertiary);
+            Some(
+                div().flex_none().child(
+                    div()
+                        .id(SharedString::from(format!("side-unmounted-{section}-{i}")))
+                        .test_support()
+                        .child(artwork_image(icon, f32::from(tk.px(14.)))),
+                ),
             )
         } else {
             row.detail.map(|detail| {
@@ -1287,7 +1295,6 @@ mod tests {
             removable.rows[1].mount.as_deref(),
             Some("/org/udisks/Stick")
         );
-        assert_eq!(removable.rows[1].detail.as_deref(), Some("Not mounted"));
         assert_eq!(secs[2].title, "Cloud & Remote");
         assert_eq!(secs[2].rows[0].path, "/mnt/rclone");
     }

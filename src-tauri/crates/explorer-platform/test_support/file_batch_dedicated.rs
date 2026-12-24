@@ -376,7 +376,7 @@ fn a_caller_queued_behind_every_permit_starts_once_one_is_released() {
             .build()
             .expect("build polling runtime");
         let _runtime = runtime.enter();
-        let mut future = Box::pin(run_dedicated(
+        let mut future = std::pin::pin!(run_dedicated(
             plan(&[&queued_for_caller]),
             || Ok(()),
             move |_, _| {

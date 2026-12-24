@@ -175,7 +175,7 @@ impl Render for OpenWithView {
                         .w_full()
                         .px(tk.px(12.))
                         .py(tk.px(10.))
-                        .rounded(tk.px(RADIUS_SM))
+                        .rounded(tk.radius(RADIUS_SM))
                         .bg(tk.c(|t| t.control_fill.over(t.background)))
                         .border_1()
                         .border_color(if focused {

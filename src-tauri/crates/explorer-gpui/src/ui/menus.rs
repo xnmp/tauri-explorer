@@ -29,6 +29,7 @@ use crate::domain::theme::{Rgba, ThemeTokens};
 use crate::domain::thumbnails::ThumbnailSize;
 use crate::ui::actions::{self, Run};
 use crate::ui::app_state::AppState;
+use crate::ui::bevel;
 use crate::ui::icons::{artwork_image, glyph};
 use crate::ui::pane::{BinAction, PaneView};
 use crate::ui::theme::Tokens;
@@ -697,6 +698,8 @@ pub struct FileMenu {
     target: FocusHandle,
     /// The open submenu's row and the submenu's keyboard focus.
     sub_row: Option<usize>,
+    /// The row under the pointer, where the layout draws it as a solid bar.
+    hovered: Option<(Which, usize)>,
     sub_selected: Option<usize>,
     /// Where each submenu row was drawn; its submenu opens beside it.
     submenu_anchors: Rc<std::cell::RefCell<std::collections::HashMap<usize, Bounds<Pixels>>>>,
@@ -766,6 +769,7 @@ impl FileMenu {
             focus: cx.focus_handle(),
             target,
             sub_row: None,
+            hovered: None,
             sub_selected: None,
             submenu_anchors: Default::default(),
             submenu_bounds: Default::default(),
@@ -801,6 +805,7 @@ impl FileMenu {
     /// focus.
     fn open_submenu(&mut self, row: usize, from_keyboard: bool, cx: &mut Context<Self>) {
         self.sub_row = Some(row);
+        self.hovered = self.hovered.filter(|_| !from_keyboard);
         self.sub_selected = from_keyboard
             .then(|| menu::step(self.submenu_entries(), None, 1))
             .flatten();
@@ -820,6 +825,8 @@ impl FileMenu {
     fn close_submenu(&mut self, cx: &mut Context<Self>) {
         self.sub_row = None;
         self.sub_selected = None;
+        // Its rows go without a hover-out.
+        self.hovered = self.hovered.filter(|(which, _)| *which != Which::Sub);
         cx.notify();
     }
 
@@ -957,6 +964,7 @@ impl FileMenu {
     }
 
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        self.hovered = None;
         if self.sub_row.is_some() && self.sub_selected.is_some() {
             self.sub_selected = menu::step(self.submenu_entries(), self.sub_selected, by);
             self.ring = true;
@@ -1127,6 +1135,14 @@ impl MenuStyle {
     /// inside a 1px `--divider` with `0 4px 16px rgba(0, 0, 0, .25)`, its
     /// rows hovering to `--subtle-fill-secondary`.
     pub fn chrome(self, tk: &Tokens) -> MenuChrome {
+        if let Some(b) = &tk.bevel {
+            return MenuChrome {
+                fill: crate::ui::theme::hsla(b.face),
+                stroke: transparent_black(),
+                shadow: bevel::edge(bevel::Edge::Raised, b, tk),
+                hover: tk.c(|t| t.accent),
+            };
+        }
         match self {
             MenuStyle::Context | MenuStyle::Columns => MenuChrome {
                 fill: tk.c(|t| t.acrylic.over(t.background)),
@@ -1257,7 +1273,7 @@ impl Render for FileMenu {
             .when(!self.entries.is_empty(), |d| {
                 d.min_w(tk.px(m.min_width))
                     .p(tk.px(m.padding))
-                    .rounded(tk.px(m.radius))
+                    .rounded(tk.radius(m.radius))
                     .bg(chrome.fill)
                     .border_1()
                     .border_color(chrome.stroke)
@@ -1419,6 +1435,19 @@ impl FileMenu {
                         _ => glyph_color,
                     };
                     let label = item.label.clone();
+                    // A solid accent bar, under the pointer or the keyboard,
+                    // takes its own ink (a hover style cannot: text takes
+                    // its colour at layout).
+                    let pointed = self.hovered == Some((which, ix));
+                    let keyed = self.hovered.is_none() && selected && (ring || columns);
+                    let bar = tk.bevel.is_some() && !item.disabled && (pointed || keyed);
+                    let on_bar = tk.t.text_on_accent;
+                    let (text, glyph_color, faint) = if bar {
+                        (on_bar, on_bar, on_bar)
+                    } else {
+                        (text, glyph_color, tk.t.text_tertiary)
+                    };
+                    let ring = ring && !bar;
                     div()
                         .id(rid.clone())
                         .test_support()
@@ -1430,7 +1459,7 @@ impl FileMenu {
                         .px(tk.px(m.item_px))
                         .py(tk.px(m.item_py))
                         .when(height.is_some(), |d| d.h_full())
-                        .rounded(tk.px(m.item_radius))
+                        .rounded(tk.radius(m.item_radius))
                         .text_color(tk.c(|_| text))
                         // `.menu-item.selected`: a checked View choice
                         // rests on the pressed fill.
@@ -1445,7 +1474,7 @@ impl FileMenu {
                                     .test_support()
                                     .absolute()
                                     .inset_0()
-                                    .rounded(tk.px(m.item_radius))
+                                    .rounded(tk.radius(m.item_radius))
                                     .border(tk.px(2.))
                                     .border_color(tk.c(|t| t.focus_stroke)),
                             )
@@ -1455,7 +1484,19 @@ impl FileMenu {
                         })
                         .when(!item.disabled, |d| {
                             d.cursor_pointer()
-                                .hover(move |s| s.bg(hover))
+                                .when(tk.bevel.is_none(), |d| d.hover(move |s| s.bg(hover)))
+                                .when(bar, |d| d.bg(hover))
+                                .when(tk.bevel.is_some(), |d| {
+                                    d.on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                                        let row = Some((which, ix));
+                                        if *over {
+                                            this.hovered = row;
+                                        } else if this.hovered == row {
+                                            this.hovered = None;
+                                        }
+                                        cx.notify();
+                                    }))
+                                })
                                 // The column chooser lights the row under
                                 // the pointer; a context-menu hover moves
                                 // no focus (a `<button>`'s `:hover`).
@@ -1523,7 +1564,7 @@ impl FileMenu {
                             d.child(
                                 div()
                                     .text_size(tk.text_px(12.))
-                                    .text_color(tk.c(|t| t.text_tertiary))
+                                    .text_color(crate::ui::theme::hsla(faint))
                                     .child(hint.clone().test_text(hint)),
                             )
                         })
@@ -1548,8 +1589,7 @@ impl FileMenu {
                                     .child(artwork_image(
                                         glyph(
                                             "submenu-arrow",
-                                            tk.t.text_tertiary
-                                                .over(tk.t.acrylic.over(tk.t.background)),
+                                            faint.over(tk.t.acrylic.over(tk.t.background)),
                                         ),
                                         f32::from(tk.px(8.)),
                                     )),
@@ -1614,7 +1654,7 @@ pub(crate) fn menu_card(
         .flex()
         .flex_col()
         .p(tk.px(m.padding))
-        .rounded(tk.px(m.radius))
+        .rounded(tk.radius(m.radius))
         .bg(chrome.fill)
         .border_1()
         .border_color(chrome.stroke)

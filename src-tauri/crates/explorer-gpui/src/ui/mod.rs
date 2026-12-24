@@ -9,6 +9,7 @@ pub mod app_icon;
 pub mod app_state;
 pub mod avatars;
 pub mod backdrop;
+pub mod bevel;
 pub mod button;
 pub mod cheatsheet;
 pub mod clip;

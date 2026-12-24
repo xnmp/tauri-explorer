@@ -378,7 +378,7 @@ impl PaneView {
             .right_0()
             .border_1()
             .border_color(transparent_black())
-            .rounded(tk.px(12.))
+            .rounded(tk.radius(12.))
             .cursor_pointer()
             .hover(|d| d.bg(tk.c(|t| t.hover)))
             .child(icon)
@@ -471,7 +471,7 @@ impl PaneView {
             // `.tile-item` (#2261): uniform 1px border, soft fill when
             // selected; an open folder's tab is square on its panel's side.
             self.tile_frame(self.row_shell(pos, &texts, selected, tk, cx), tk)
-                .rounded(tk.px(tile_radius))
+                .rounded(tk.radius(tile_radius))
                 .map(|d| match tab {
                     Some(BandSide::Above) => d.rounded_t(px(0.)),
                     Some(_) => d.rounded_b(px(0.)),
@@ -703,7 +703,7 @@ impl PaneView {
         )
         .track_scroll(&self.rows_scroll)
         .size_full()
-        .when(grid.overflows, |l| l.pr(tk.px(tk.t.scrollbar().gutter)));
+        .when(grid.overflows, |l| l.pr(tk.px(tk.scrollbar().gutter)));
         crate::ui::scrollbar::with_vertical(
             div()
                 .size_full()
@@ -996,7 +996,7 @@ impl PaneView {
             .test_support()
             .w(tk.px(38.))
             .h(tk.px(4.))
-            .rounded(tk.px(2.))
+            .rounded(tk.radius(2.))
             .bg(tk.c(|t| t.text_tertiary.mix_transparent(35.0)))
             .group_hover("tile-grip", |s| {
                 s.bg(tk.c(|t| t.text_tertiary.mix_transparent(70.0)))

@@ -8,7 +8,7 @@
 //! How a layout applies (`docs/layout-themes.md`, `state/layout.svelte.ts`):
 //! the startup sheets (`window-surfaces.css`, `default.css`,
 //! `floating-islands.css`, all scoped by `data-layout-base`), then the lazily
-//! loaded base sheet (Terminal, Soft Cards: plain `:root` rules), then
+//! loaded base sheet (Terminal, Bevel, Soft Cards: plain `:root` rules), then
 //! the user's file, then `compact-density.css` while Compact is on. The root
 //! carries `data-layout-base`, `data-layout`, `data-theme`, `data-premium`
 //! and `data-density`, plus `data-material`/`data-native-backdrop` when the
@@ -36,6 +36,7 @@ use crate::domain::vibrancy_opacity::{self, TRANSLUCENCY_OPACITY_DEFAULT};
 pub const DEFAULT_ID: &str = "default";
 pub const FLOATING_ISLANDS_ID: &str = "floating-islands";
 pub const TERMINAL_ID: &str = "terminal";
+pub const BEVEL_ID: &str = "bevel";
 
 /// A saved or `@extends` layout id as it is called now: Terminal replaced
 /// Hairline Ledger (#2362).
@@ -52,14 +53,16 @@ pub enum Base {
     Default,
     FloatingIslands,
     Terminal,
+    Bevel,
     SoftCards,
 }
 
 impl Base {
-    pub const ALL: [Base; 4] = [
+    pub const ALL: [Base; 5] = [
         Base::Default,
         Base::FloatingIslands,
         Base::Terminal,
+        Base::Bevel,
         Base::SoftCards,
     ];
 
@@ -68,6 +71,7 @@ impl Base {
             Base::Default => DEFAULT_ID,
             Base::FloatingIslands => FLOATING_ISLANDS_ID,
             Base::Terminal => TERMINAL_ID,
+            Base::Bevel => BEVEL_ID,
             Base::SoftCards => "soft-cards",
         }
     }
@@ -87,6 +91,7 @@ impl Base {
             Base::Default => DEFAULT_CSS,
             Base::FloatingIslands => FLOATING_ISLANDS_CSS,
             Base::Terminal => TERMINAL_CSS,
+            Base::Bevel => BEVEL_CSS,
             Base::SoftCards => SOFT_CARDS_CSS,
         }
     }
@@ -98,6 +103,7 @@ const DEFAULT_CSS: &str = include_str!("../../../../../src/lib/layouts/default.c
 const FLOATING_ISLANDS_CSS: &str =
     include_str!("../../../../../src/lib/layouts/floating-islands.css");
 const TERMINAL_CSS: &str = include_str!("../../../../../src/lib/layouts/terminal.css");
+const BEVEL_CSS: &str = include_str!("../../../../../src/lib/layouts/bevel.css");
 const SOFT_CARDS_CSS: &str = include_str!("../../../../../src/lib/layouts/soft-cards.css");
 const COMPACT_CSS: &str = include_str!("../../../../../src/lib/layouts/compact-density.css");
 
@@ -124,7 +130,7 @@ pub struct LayoutCatalog {
     /// The built-in sheets in cascade order, each with the one base it loads
     /// for. `None`: a startup sheet, scoped by its base attribute and always
     /// loaded (Default's and Floating Islands').
-    sheets: [(Option<Base>, Vec<Rule>); 5],
+    sheets: [(Option<Base>, Vec<Rule>); 6],
     compact: Vec<Rule>,
 }
 
@@ -219,6 +225,7 @@ impl LayoutCatalog {
                 (None, DEFAULT_CSS),
                 (None, FLOATING_ISLANDS_CSS),
                 (Some(Base::Terminal), TERMINAL_CSS),
+                (Some(Base::Bevel), BEVEL_CSS),
                 (Some(Base::SoftCards), SOFT_CARDS_CSS),
             ]
             .map(|(base, css)| (base, layout_css::parse(css))),
@@ -706,13 +713,39 @@ pub struct Frame {
     pub line: Rgba,
     pub active: Rgba,
     pub title: Rgba,
+    /// Drawn as a raised box under a title bar instead of a line broken round
+    /// its title (Bevel).
+    pub bevel: Option<Bevel>,
 }
 
-/// `--theme-icon-pack` and `--icon-file-tint`, where a layout sets them.
+/// The shades of a two-tone 3D edge (`--layout-bevel-*`) and of the title bars
+/// that go with it (`--layout-caption-*`), Bevel's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bevel {
+    /// What raised things are made of.
+    pub face: Rgba,
+    /// The lit edge, outer then inner.
+    pub light: Rgba,
+    pub soft: Rgba,
+    /// The shaded edge, inner then outer.
+    pub shade: Rgba,
+    pub dark: Rgba,
+    /// What content sits on, sunken.
+    pub well: Rgba,
+    /// The focused panel's title bar, left to right, and its ink.
+    pub caption: (Rgba, Rgba),
+    pub caption_ink: Rgba,
+    /// Every other panel's.
+    pub idle: Rgba,
+    pub idle_ink: Rgba,
+}
+
+/// `--theme-icon-pack`, where a layout sets it, and the one colour it draws
+/// the pack in (`--icon-file-tint`), if any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayoutIcons {
     pub pack: IconPack,
-    pub ink: Rgba,
+    pub ink: Option<Rgba>,
 }
 
 /// The settings a window's backdrop is resolved for.
@@ -1847,10 +1880,27 @@ impl LayoutTokens {
         let chrome_mono = r.is_mono(&["body"]);
         let text_mono = chrome_mono && r.value(&[region!("entry-name")], "font-family").is_none();
         let var_stroke = |name: &str| border(&r.expand(&[""], &r.var(name)?)?, theme.dark);
+        let bevel = || {
+            let c = |name: &str| r.var_color(name);
+            let accent = c("accent")?;
+            Some(Bevel {
+                face: c("layout-bevel-face")?,
+                light: c("layout-bevel-light")?,
+                soft: c("layout-bevel-soft")?,
+                shade: c("layout-bevel-shade")?,
+                dark: c("layout-bevel-dark")?,
+                well: c("layout-bevel-well")?,
+                caption: (accent, c("layout-caption-end").unwrap_or(accent)),
+                caption_ink: c("text-on-accent")?,
+                idle: c("layout-caption-idle")?,
+                idle_ink: c("layout-caption-idle-ink")?,
+            })
+        };
         let frame = var_stroke("layout-frame").map(|line| Frame {
             line: line.color,
             active: var_stroke("layout-frame-active").map_or(line.color, |s| s.color),
             title: r.var_color("layout-frame-title").unwrap_or(line.color),
+            bevel: bevel(),
         });
         // The frames stand in for the regions' borders and the terminal's
         // and toolbar's rules.
@@ -1867,8 +1917,10 @@ impl LayoutTokens {
             .cascade
             .get(&r.env, "", "--theme-icon-pack")
             .and_then(|v| IconPack::parse(v.trim()))
-            .zip(r.var_color("icon-file-tint"))
-            .map(|(pack, ink)| LayoutIcons { pack, ink });
+            .map(|pack| LayoutIcons {
+                pack,
+                ink: r.var_color("icon-file-tint"),
+            });
         let mono_stack = ["body", region!("status-bar")]
             .iter()
             .filter(|t| r.is_mono(&[t]))
@@ -3291,6 +3343,7 @@ mod tests {
                     line: theme.text_primary.mix_transparent(32.0),
                     active: theme.accent,
                     title: theme.text_secondary,
+                    bevel: None,
                 })
             );
             // File names too, and no family named: the system's own.
@@ -3300,7 +3353,7 @@ mod tests {
                 t.icons,
                 Some(LayoutIcons {
                     pack: IconPack::Minimal,
-                    ink: theme.text_primary
+                    ink: Some(theme.text_primary)
                 })
             );
             // Tabs are framed as the panels are, the active one in the accent.
@@ -3336,6 +3389,60 @@ mod tests {
                 "{other}"
             );
         }
+    }
+
+    /// `bevel.css` (#2388): raised panels round sunken wells, every shade
+    /// from the colour theme unless the theme sets its own (Classic).
+    #[test]
+    fn bevel_derives_its_edges_from_the_theme_and_classic_sets_its_own() {
+        let themes = ThemeCatalog::default();
+        let light = |c: Rgba| u32::from(c.0) + u32::from(c.1) + u32::from(c.2);
+        for def in themes.themes() {
+            let theme = themes.tokens(&def.id, false);
+            let t = tokens(BEVEL_ID, &def.id, CTX);
+            let b = t.frame.and_then(|f| f.bevel).expect("bevelled");
+            let id = &def.id;
+            // Lit from the top left, in every theme.
+            assert!(light(b.light) >= light(b.soft), "{id}: {b:?}");
+            assert!(light(b.soft) > light(b.face), "{id}: {b:?}");
+            assert!(light(b.face) > light(b.shade), "{id}: {b:?}");
+            assert!(light(b.shade) > light(b.dark), "{id}: {b:?}");
+            // Chrome is the opaque face, content the theme's background.
+            assert_eq!(t.app.color, b.face, "{id}");
+            assert_eq!((b.face.3, b.well), (255, theme.background), "{id}");
+            assert_eq!(
+                (b.caption.0, b.caption_ink),
+                (theme.accent, theme.text_on_accent)
+            );
+            assert_eq!(
+                t.sidebar_style.current,
+                Some((theme.accent, theme.text_on_accent))
+            );
+            for sel in [&t.row_style.details_selected, &t.row_style.other_selected] {
+                assert_eq!(
+                    (sel.bg, sel.fg),
+                    (Some(theme.accent), Some(theme.text_on_accent))
+                );
+            }
+            // Pixel icons in the theme's colours, and its typeface.
+            assert_eq!(
+                t.icons,
+                Some(LayoutIcons {
+                    pack: IconPack::Pixel,
+                    ink: theme.icons.file_tint
+                })
+            );
+            assert!(!t.text_mono && t.status_bar.hints);
+            assert_eq!(t.split_pane.opacity, 1.0, "{id}: title bars mark the focus");
+            assert_eq!(t.sidebar.border, None);
+        }
+        let classic = tokens(BEVEL_ID, "classic", CTX)
+            .frame
+            .unwrap()
+            .bevel
+            .unwrap();
+        assert_eq!(classic.face, Rgba::hex(0xc0c0c0));
+        assert_eq!(classic.caption, (Rgba::hex(0x000080), Rgba::hex(0x1084d0)));
     }
 
     /// Hairline Ledger's id, saved or named by a user layout's `@extends`,

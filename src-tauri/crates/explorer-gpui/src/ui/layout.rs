@@ -17,13 +17,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::backdrop;
+use crate::domain::file_icons::pixel::Picture;
 use crate::domain::island_seam::{self, Seam};
 use crate::domain::layout::{
-    over_any, BackdropInputs, Background, Context as LayoutContext, Frame, LayoutTokens, Panel,
-    ResizeHandle, Shadow, SplitDivider, ThemeVars,
+    over_any, BackdropInputs, Background, Bevel, Context as LayoutContext, Frame, LayoutTokens,
+    Panel, ResizeHandle, Shadow, SplitDivider, ThemeVars,
 };
 use crate::domain::theme::Rgba;
 use crate::ui::app_state::AppState;
+use crate::ui::bevel;
 use crate::ui::theme::{hsla, ActiveTheme, Tokens};
 
 /// What the tokens were resolved for.
@@ -119,6 +121,13 @@ pub fn text_font(cx: &App) -> Option<SharedString> {
     let cached = cx.try_global::<ActiveLayout>()?.cached.borrow();
     let (_, lt) = cached.as_ref()?;
     lt.text_mono.then(|| mono_font(lt, cx))
+}
+
+/// The layout's 3D edges, read from the tokens last resolved as
+/// [`text_font`] is.
+pub fn bevel(cx: &App) -> Option<Bevel> {
+    let cached = cx.try_global::<ActiveLayout>()?.cached.borrow();
+    cached.as_ref()?.1.frame?.bevel
 }
 
 /// The resolved tokens for `window`.
@@ -284,6 +293,22 @@ pub struct FrameText {
     pub foot: Option<SharedString>,
     pub active: bool,
     pub flush: bool,
+    /// The picture beside the title, in a bevelled frame's title bar.
+    pub icon: Option<Picture>,
+}
+
+/// What `f` adds to the size of a panel's content, across and down (design
+/// pixels, but for the hairlines).
+pub fn frame_extra(f: &Frame, tk: &Tokens) -> (Pixels, Pixels) {
+    match f.bevel {
+        Some(_) => bevel::frame_extra(tk),
+        None => (px(2.), px(2.) + tk.px(FRAME_REACH + FRAME_INSET) * 2.),
+    }
+}
+
+/// How far a frame's line stands inside its box's top and bottom.
+pub fn frame_reach(f: &Frame) -> f32 {
+    f.bevel.map_or(FRAME_REACH, |_| 0.0)
 }
 
 /// `el` inside the layout's frame ([`Frame`]). The edges are lines broken
@@ -291,6 +316,9 @@ pub struct FrameText {
 /// the window shows through the titles too. The reach is part of the box, so
 /// a parent that clips its children cannot cut a title.
 pub fn framed(el: impl IntoElement, f: &Frame, text: FrameText, tk: &Tokens, cx: &App) -> Div {
+    if let Some(b) = &f.bevel {
+        return bevel::window(bevel::well(el, b, tk), text, b, tk);
+    }
     let line = hsla(if text.active { f.active } else { f.line });
     let ink = hsla(if text.active { f.active } else { f.title });
     let reach = tk.px(FRAME_REACH);

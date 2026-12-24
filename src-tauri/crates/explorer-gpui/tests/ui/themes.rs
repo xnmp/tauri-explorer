@@ -210,11 +210,11 @@ fn page_keys_move_five_rows_clamp_and_preview(cx: &mut TestAppContext) {
     keys(cx, &fx, "pagedown");
     assert_eq!(
         selected(cx, &fx).as_deref(),
-        Some("gruvbox"),
+        Some("classic"),
         "clamped at the end"
     );
     keys(cx, &fx, "pageup");
-    assert_eq!(selected(cx, &fx).as_deref(), Some("desert"));
+    assert_eq!(selected(cx, &fx).as_deref(), Some("aurora"));
     keys(cx, &fx, "pageup pageup pagedown enter");
     assert_eq!(saved_theme(&fx).as_deref(), Some("hacker"));
 }

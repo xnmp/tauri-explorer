@@ -9,10 +9,12 @@ use gpui_kit::*;
 use explorer_platform::files::drives::{CloudProvider, Drive, DriveKind};
 
 use crate::domain::dialog::webkit_normal_line;
+use crate::domain::file_icons::pixel::Picture;
 use crate::domain::menu::{MenuEntry, MenuItem};
 use crate::domain::theme::Rgba;
 use crate::domain::{paths, wire};
 use crate::ui::app_state::AppState;
+use crate::ui::bevel;
 use crate::ui::icons::{artwork_image, glyph};
 use crate::ui::keyed;
 use crate::ui::layout::FrameText;
@@ -407,7 +409,7 @@ pub fn render(
         .flex_col()
         .overflow_y_scroll()
         .track_scroll(&scroll)
-        .when(guttered, |d| d.pr(tk.px(tk.t.scrollbar().gutter)))
+        .when(guttered, |d| d.pr(tk.px(tk.scrollbar().gutter)))
         .children(sections.into_iter().enumerate().map(|(si, section)| {
             let title = section.title;
             let expanded = !ws.sidebar_collapsed.contains(title);
@@ -444,7 +446,7 @@ pub fn render(
                                     .test_support()
                                     .absolute()
                                     .inset_0()
-                                    .rounded(tk.px(6.))
+                                    .rounded(tk.radius(6.))
                                     .bg(tk.c(|t| t.accent.mix_transparent(10.0)))
                                     .border(tk.px(2.))
                                     .border_dashed()
@@ -464,7 +466,7 @@ pub fn render(
                                 .px(tk.px(style.section_pad_x))
                                 .pt(tk.px(style.section_pad_top))
                                 .pb(tk.px(style.section_pad_bottom))
-                                .rounded(tk.px(style.section_radius))
+                                .rounded(tk.radius(style.section_radius))
                                 .text_size(tk.text_px(style.section_font_size))
                                 // `.section-header { letter-spacing:
                                 // var(--letter-spacing-wide) }`.
@@ -488,13 +490,17 @@ pub fn render(
                                 .text_color(heading)
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(hover))
-                                .child(crate::ui::motion::chevron(
-                                    "side-chevron",
-                                    expanded,
-                                    tk.px(12.),
-                                    1.25,
-                                    heading,
-                                ))
+                                .child(match &tk.bevel {
+                                    Some(b) => bevel::fold_box(expanded, b, tk).into_any_element(),
+                                    None => crate::ui::motion::chevron(
+                                        "side-chevron",
+                                        expanded,
+                                        tk.px(12.),
+                                        1.25,
+                                        heading,
+                                    )
+                                    .into_any_element(),
+                                })
                                 .child({
                                     let name = if style.section_caps {
                                         title.to_uppercase()
@@ -554,6 +560,7 @@ pub fn render(
                             }
                         })
                         .when(expanded, |d| {
+                            let last = section.rows.len().saturating_sub(1);
                             d.child(
                                 // `.section-content { gap: 1px }` under
                                 // `min-height` rows. An authored gap snaps
@@ -573,7 +580,7 @@ pub fn render(
                                     .pl(tk.px(4.))
                                     .children(section.rows.into_iter().enumerate().map(
                                         |(i, row)| {
-                                            render_row(
+                                            let row = render_row(
                                                 title,
                                                 i,
                                                 row,
@@ -588,7 +595,12 @@ pub fn render(
                                                 over,
                                                 window,
                                                 cx,
-                                            )
+                                            );
+                                            match &tk.bevel {
+                                                Some(b) => bevel::branch(row, i == last, b, tk)
+                                                    .into_any_element(),
+                                                None => row,
+                                            }
                                         },
                                     )),
                             )
@@ -659,6 +671,7 @@ pub fn render(
         Some(frame) => {
             let text = FrameText {
                 title: "Places".into(),
+                icon: Some(Picture::Drive),
                 ..Default::default()
             };
             crate::ui::layout::framed(container, frame, text, tk, cx)
@@ -698,7 +711,11 @@ fn render_row(
 ) -> AnyElement {
     // The current folder's row is a solid bar where the layout marks it.
     let bar = style.current.filter(|_| current);
-    let inked = bar.map(|(_, ink)| tk.on_accent(ink));
+    // A tree marks the name alone.
+    let named = bar.filter(|_| tk.bevel.is_some());
+    let inked = bar
+        .filter(|_| named.is_none())
+        .map(|(_, ink)| tk.on_accent(ink));
     let tk = inked.as_ref().unwrap_or(tk);
     let target = row.path.clone();
     let target_path = row.path.clone();
@@ -730,11 +747,7 @@ fn render_row(
         // folder takes the icon pack's own special folder.
         crate::ui::icons::entry_icon(tk, &row.label, true, false, false, 16., cx).into_any_element()
     } else {
-        artwork_image(
-            glyph(row.glyph, color),
-            f32::from(tk.px(glyph_slot(row.glyph))),
-        )
-        .into_any_element()
+        crate::ui::icons::named_image(row.glyph, color, glyph_slot(row.glyph), tk)
     };
     let radius = style.item_radius;
     let dragged = (row.drag, row.path.clone(), row.label.clone());
@@ -751,11 +764,11 @@ fn render_row(
         .group(row_group.clone())
         .flex()
         .items_center()
-        .gap(tk.px(10.))
+        .gap(tk.px(if tk.bevel.is_some() { 4. } else { 10. }))
         .min_h(px(style.item_min_height * tk.scale))
         .px(tk.px(style.item_pad_x))
         .py(tk.px(style.item_pad_y))
-        .rounded(tk.px(style.item_radius))
+        .rounded(tk.radius(style.item_radius))
         .text_size(tk.text_px(style.item_font_size))
         .when(row.button, |d| {
             d.letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
@@ -765,19 +778,26 @@ fn render_row(
         .text_color(tk.c(|t| t.text_primary))
         .cursor_pointer()
         .map(|d| match bar {
+            Some(_) if named.is_some() => d.aria_selected(true),
             Some((fill, _)) => d.bg(crate::ui::theme::hsla(fill)).aria_selected(true),
             None => d.hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed)),
         })
         .gtk_tooltip(tip.clone())
         .child(icon_el)
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(row.label.clone().test_text(row.label)),
+            div().flex_1().min_w_0().flex().child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .when(tk.bevel.is_some(), |d| d.px(tk.px(4.)))
+                    .when_some(named, |d, (fill, ink)| {
+                        d.bg(crate::ui::theme::hsla(fill))
+                            .text_color(crate::ui::theme::hsla(ink))
+                    })
+                    .child(row.label.clone().test_text(row.label)),
+            ),
         )
         .children(if mounting {
             // `DriveDetail.svelte`: a spinner and "Mounting…" replace the note.
@@ -887,7 +907,7 @@ fn remove_button(
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(tk.px(4.))
+                .rounded(tk.radius(4.))
                 .bg(tk.c(|t| t.card_secondary))
                 .hover(move |s| s.bg(hover))
                 .cursor_pointer()
@@ -933,7 +953,7 @@ fn drop_hint(hint: &str, tk: &Tokens) -> Div {
                 .bg(tk.c(|t| t.accent.mix_transparent(15.0)))
                 .px(tk.px(6.))
                 .py(tk.px(2.))
-                .rounded(tk.px(4.))
+                .rounded(tk.radius(4.))
                 .child(text.clone().test_text(text)),
         )
 }
@@ -1004,7 +1024,7 @@ where
                             .id("bookmark-insert-line")
                             .test_support()
                             .h(tk.px(2. * radius + 4.))
-                            .rounded(tk.px(radius))
+                            .rounded(tk.radius(radius))
                             .bg(accent),
                     ),
             )

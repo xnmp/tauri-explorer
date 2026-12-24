@@ -240,7 +240,7 @@ impl ThemePicker {
         };
         let rows = measure(0.);
         if overflows(&rows) {
-            measure(tk.t.scrollbar().gutter)
+            measure(tk.scrollbar().gutter)
         } else {
             rows
         }
@@ -335,7 +335,7 @@ impl Render for ThemePicker {
         let rows = self.rows(window, cx);
         let (content, list_h) = extent(&rows);
         let gutter = if overflows(&rows) {
-            tk.t.scrollbar().gutter
+            tk.scrollbar().gutter
         } else {
             0.
         };
@@ -376,7 +376,7 @@ impl Render for ThemePicker {
                 .gap(tk.px(12.))
                 .px(tk.px(12.))
                 .py(tk.px(10.))
-                .rounded(tk.px(8.))
+                .rounded(tk.radius(8.))
                 .cursor_pointer()
                 .when(is_selected, |d| {
                     d.bg(tk.c(|t| t.accent)).text_color(on_accent)
@@ -471,7 +471,7 @@ impl Render for ThemePicker {
             this.pointer_moved = true;
         }))
         .child(
-            modal_card("theme-picker", tk.px(CARD_WIDTH), &tk)
+            modal_card("theme-picker", "Switch Theme", tk.px(CARD_WIDTH), &tk)
                 .capture_key_down(cx.listener(Self::key))
                 .child(
                     div()

@@ -880,7 +880,7 @@ impl ScmPanel {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(tk.px(4.))
+            .rounded(tk.radius(4.))
             .text_color(tk.c(|t| t.text_secondary))
             .hover(move |s| {
                 if destructive {
@@ -1175,7 +1175,7 @@ impl ScmPanel {
                     .test_support()
                     .px(tk.px(6.))
                     .py(tk.px(1.))
-                    .rounded(tk.px(10.))
+                    .rounded(tk.radius(10.))
                     .bg(tk.c(|t| t.hover))
                     // `.count-badge { letter-spacing: 0 }`.
                     .letter_spacing(px(0.))
@@ -1267,7 +1267,7 @@ impl ScmPanel {
             .h(height)
             .pl(tk.px(depth as f32 * 12. + 4.))
             .pr(tk.px(8.))
-            .rounded(tk.px(crate::ui::modal::RADIUS_SM))
+            .rounded(tk.radius(crate::ui::modal::RADIUS_SM))
             .text_size(tk.text_px(12.))
             .text_color(tk.c(|t| t.text_secondary))
             .hover(move |s| s.bg(hover))
@@ -1386,7 +1386,7 @@ impl ScmPanel {
             .flex_none()
             .h(height)
             // `.row { border-radius: var(--radius-sm) }`.
-            .rounded(tk.px(crate::ui::modal::RADIUS_SM))
+            .rounded(tk.radius(crate::ui::modal::RADIUS_SM))
             .text_size(tk.text_px(13.))
             .map(|d| match fill {
                 Some(fill) => d.bg(fill),
@@ -1481,7 +1481,7 @@ impl ScmPanel {
             // 11px), not the body's 1.5: the toggle is 20px tall and sets
             // the branch line's height; `--radius-sm` corners.
             .line_height(tk.px(crate::domain::dialog::webkit_normal_line(11., tk.scale)))
-            .rounded(tk.px(crate::ui::modal::RADIUS_SM))
+            .rounded(tk.radius(crate::ui::modal::RADIUS_SM))
             .border_1()
             .font_weight(FontWeight::NORMAL)
             .map(|d| {
@@ -1530,7 +1530,7 @@ impl ScmPanel {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(tk.px(3.))
+            .rounded(tk.radius(3.))
             .border_1()
             .map(|d| {
                 if amend {
@@ -1570,7 +1570,7 @@ impl ScmPanel {
             .justify_center()
             .gap(tk.px(6.))
             .px(tk.px(14.))
-            .rounded(tk.px(4.))
+            .rounded(tk.radius(4.))
             .text_size(tk.text_px(12.))
             .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
             .font_weight(FontWeight::MEDIUM)
@@ -1646,7 +1646,7 @@ impl ScmPanel {
                     .relative()
                     .w_full()
                     .h(tk.px(height))
-                    .rounded(tk.px(4.))
+                    .rounded(tk.radius(4.))
                     .border_1()
                     .border_color(tk.c(|t| t.divider))
                     .bg(tk.c(|t| t.control_fill))
@@ -1736,7 +1736,7 @@ impl ScmPanel {
                                 div()
                                     .h(tk.px(10.))
                                     .w(relative(pct / 100.))
-                                    .rounded(tk.px(5.))
+                                    .rounded(tk.radius(5.))
                                     .bg(fill),
                             )
                             .child(
@@ -1744,7 +1744,7 @@ impl ScmPanel {
                                     .flex_none()
                                     .h(tk.px(10.))
                                     .w(tk.px(10.))
-                                    .rounded(tk.px(5.))
+                                    .rounded(tk.radius(5.))
                                     .bg(fill),
                             );
                         crate::ui::motion::pulse(
@@ -1813,7 +1813,7 @@ impl ScmPanel {
                     .px(tk.px(10.))
                     .flex()
                     .items_center()
-                    .rounded(tk.px(4.))
+                    .rounded(tk.radius(4.))
                     .border_1()
                     .border_color(crate::ui::theme::hsla(border))
                     .bg(crate::ui::theme::hsla(card))
@@ -2056,7 +2056,7 @@ impl Render for ScmPanel {
                 .mt(tk.px(8.))
                 .px(tk.px(16.))
                 .py(tk.px(8.))
-                .rounded(tk.px(4.))
+                .rounded(tk.radius(4.))
                 .bg(accent)
                 .text_color(gpui_kit::white())
                 .text_size(tk.text_px(12.))
@@ -2152,7 +2152,7 @@ impl Render for ScmPanel {
                     .flex()
                     .items_center()
                     .gap(tk.px(6.))
-                    .rounded(tk.px(crate::ui::modal::RADIUS_SM))
+                    .rounded(tk.radius(crate::ui::modal::RADIUS_SM))
                     .border_1()
                     .border_color(tk.c(|t| t.divider))
                     .bg(tk.c(|t| t.control_fill_secondary))
@@ -2191,7 +2191,7 @@ impl Render for ScmPanel {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(tk.px(4.))
+                            .rounded(tk.radius(4.))
                             .cursor_pointer()
                             .text_size(tk.text_px(14.))
                             .text_color(tk.c(|t| t.text_tertiary))
@@ -2246,7 +2246,7 @@ impl Render for ScmPanel {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .when(crate::ui::scrollbar::shows(&self.scroll, true), |d| {
-                d.pr(tk.px(tk.t.scrollbar().gutter))
+                d.pr(tk.px(tk.scrollbar().gutter))
             })
             .children(banner)
             .child(commit)

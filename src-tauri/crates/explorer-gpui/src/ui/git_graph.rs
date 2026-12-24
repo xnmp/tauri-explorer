@@ -1836,7 +1836,7 @@ impl GitGraphView {
         // `.graph-scroller { overflow-y: scroll }` reserves the scrollbar's
         // gutter, so the table (and header) are that much narrower than the
         // pane (`GitGraphView.svelte` `viewportWidth`).
-        let gutter = f32::from(tk.px(tk.t.scrollbar().gutter));
+        let gutter = f32::from(tk.px(tk.scrollbar().gutter));
         px((self.pane_width - gutter).max(min_px))
     }
 
@@ -1943,7 +1943,7 @@ impl GitGraphView {
                         )))
                         .test_support()
                         .px(tk.px(4.))
-                        .rounded(tk.px(4.))
+                        .rounded(tk.radius(4.))
                         .text_color(tk.c(|t| t.text_tertiary))
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover_bg))
@@ -2319,7 +2319,7 @@ impl GitGraphView {
                         .gtk_tooltip(format!("{at} is at this commit"))
                         .ml(tk.px(4.))
                         .px(tk.px(4.))
-                        .rounded(tk.px(6.))
+                        .rounded(tk.radius(6.))
                         .bg(fill)
                         .text_color(rgb(0x3b82f6))
                         .child(remote.clone().test_text(remote.clone()))
@@ -2529,7 +2529,7 @@ impl GitGraphView {
                             .gap(tk.px(3.))
                             .h(tk.px(20.))
                             .px(tk.px(4.))
-                            .rounded(tk.px(4.))
+                            .rounded(tk.radius(4.))
                             .cursor_pointer()
                             .when(filtered, |d| d.text_color(tk.c(|t| t.accent)))
                             .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
@@ -2742,7 +2742,7 @@ impl GitGraphView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(tk.px(4.))
+                .rounded(tk.radius(4.))
                 .border_1()
                 .border_color(tk.c(|t| t.divider))
                 .bg(card)
@@ -3132,7 +3132,7 @@ fn pill(id: String, border: Hsla, dashed: bool, tk: &Tokens) -> Stateful<Div> {
         .flex_none()
         .px(tk.px(6.))
         .py(tk.px(1.))
-        .rounded(tk.px(8.))
+        .rounded(tk.radius(8.))
         .border_1()
         .when(dashed, |d| d.border_dashed())
         .border_color(border)
@@ -3172,7 +3172,7 @@ fn chip_div(
                 .bottom(px(-2.))
                 .left(px(-2.))
                 .right(px(-2.))
-                .rounded(tk.px(8.) + px(1.))
+                .rounded(tk.radius(8.) + px(1.))
                 .border_1()
                 .border_color(ring)
         }))
@@ -3498,6 +3498,9 @@ impl Render for GitGraphView {
             .w_full();
             list_el.into_any_element()
         };
+        let wide = crate::ui::scrollbar::shows(&self.hscroll, false);
+        let tall = count > 0 && crate::ui::scrollbar::shows(&self.list, true);
+        let (corner, square) = crate::ui::scrollbar::corner(wide && tall, &tk);
 
         let entity = cx.entity().clone();
         let measure = canvas(
@@ -3589,18 +3592,19 @@ impl Render for GitGraphView {
                                     ),
                             ),
                     )
+                    // An opaque bar takes its own room below the rows.
+                    .when(tk.bevel.is_some() && wide, |d| {
+                        d.pb(tk.px(tk.scrollbar().gutter))
+                    })
                     .when(count > 0, |d| {
-                        d.child(crate::ui::scrollbar::vertical(
-                            "graph-vbar",
-                            &self.list,
-                            &tk,
+                        d.child(div().absolute().inset_0().bottom(corner).child(
+                            crate::ui::scrollbar::vertical("graph-vbar", &self.list, &tk),
                         ))
                     })
-                    .child(crate::ui::scrollbar::horizontal(
-                        "graph-hbar",
-                        &self.hscroll,
-                        &tk,
-                    )),
+                    .child(div().absolute().inset_0().right(corner).child(
+                        crate::ui::scrollbar::horizontal("graph-hbar", &self.hscroll, &tk),
+                    ))
+                    .child(square),
             )
             .children(self.render_filter_popover(&tk, window, cx))
             .children(self.render_overlay_menu(&tk, cx))
@@ -3629,7 +3633,7 @@ pub(super) fn filter_row(tk: &Tokens) -> Div {
         .gap(tk.px(6.))
         .px(tk.px(6.))
         .py(tk.px(3.))
-        .rounded(tk.px(crate::ui::modal::RADIUS_SM))
+        .rounded(tk.radius(crate::ui::modal::RADIUS_SM))
         .text_size(tk.text_px(14.))
         .line_height(tk.px(14. * 1.5))
         .text_color(tk.c(|t| t.text_primary))

@@ -89,6 +89,12 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
     fixture_with(cx, |_| {})
 }
 
+/// As on macOS, only the tabs hold the strip open: it goes, and the panes
+/// grow into its row, once one tab is left.
+fn fixture_without_controls(cx: &mut TestAppContext) -> Fixture {
+    fixture_with(cx, |s| s.show_window_controls = false)
+}
+
 fn settle(cx: &mut TestAppContext, fx: &Fixture) {
     common::settle(cx, fx.handle, 3);
 }
@@ -387,23 +393,25 @@ fn a_miller_folder_opens_at_an_edge_and_moves_in_the_middle(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn an_unfocused_tab_moves_into_a_new_pane_with_its_live_pane(cx: &mut TestAppContext) {
     for side in SIDES {
-        let fx = fixture(cx);
+        let fx = fixture_without_controls(cx);
         let case = format!("{side:?}");
         let windows = cx.windows().len();
         let old = active(cx, &fx);
         open_tab(cx, &fx, "docs");
         let moving = active(cx, &fx);
         let entity = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+        // A third tab keeps the strip, so the panes' area, as it was.
+        open_tab(cx, &fx, "work/other");
         show_tab(cx, &fx, 0);
         assert_eq!(active(cx, &fx), old);
 
         let to = edge(pane_column(cx, &fx), side, 24.);
         hold_tab(cx, &fx, 1, to);
         let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
-        assert_eq!(tab_count(cx, &fx), 2, "{case}: nothing moves yet");
+        assert_eq!(tab_count(cx, &fx), 3, "{case}: nothing moves yet");
         release(cx, &fx, to);
 
-        assert_eq!(tab_count(cx, &fx), 1, "{case}: it left the strip");
+        assert_eq!(tab_count(cx, &fx), 2, "{case}: it left the strip");
         assert_eq!(cx.windows().len(), windows, "{case}: no window");
         assert_eq!(panes(cx, &fx).len(), 2, "{case}");
         assert_side(cx, &fx, (moving, old), side, &case);
@@ -473,20 +481,22 @@ fn only_the_pane_under_the_pointer_divides(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_split_tab_brings_all_its_panes_in_their_layout(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
+    let fx = fixture_without_controls(cx);
     let old = active(cx, &fx);
     open_tab(cx, &fx, "docs");
     run(cx, &fx, CommandId::SplitDown);
     let [upper, lower] = panes(cx, &fx)[..] else {
         panic!("two panes")
     };
+    // A third tab keeps the strip, so the panes' area, as it was.
+    open_tab(cx, &fx, "work/other");
     show_tab(cx, &fx, 0);
     let to = edge(pane_column(cx, &fx), Side::Right, 24.);
     hold_tab(cx, &fx, 1, to);
     let highlight = lit(cx, &fx).expect("lit");
     release(cx, &fx, to);
 
-    assert_eq!(tab_count(cx, &fx), 1);
+    assert_eq!(tab_count(cx, &fx), 2);
     assert_eq!(panes(cx, &fx), [old, upper, lower]);
     assert_side(cx, &fx, (lower, upper), Side::Down, "their layout");
     let both = frame(cx, &fx, upper).union(&frame(cx, &fx, lower));

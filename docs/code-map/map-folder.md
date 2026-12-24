@@ -801,7 +801,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 ## src/lib/themes/ — CSS theme files. Edit for theming/colors.
 
-- `index.css` (aggregator), `syntax.css` (code highlight), `git-status.css` (`--git-*` light/dark defaults for file-list Git tints, #1852), `selection.css` (fill, inks and focus edge of selected entries, #2261), and per-theme: `dark.css`, `light.css`, `aurora.css`, `catppuccin.css`, `desert.css`, `gruvbox.css`, `hacker.css`, `horizon.css`, `nord.css`, `ocean-blue.css`, `solarized-light.css`, `tahoe.css`.
+- `index.css` (aggregator), `syntax.css` (code highlight), `git-status.css` (`--git-*` light/dark defaults for file-list Git tints, #1852), `selection.css` (fill, inks and focus edge of selected entries, #2261), and per-theme: `dark.css`, `light.css`, `aurora.css`, `catppuccin.css`, `classic.css` (grey and navy, #2388), `desert.css`, `gruvbox.css`, `hacker.css`, `horizon.css`, `nord.css`, `ocean-blue.css`, `solarized-light.css`, `tahoe.css`.
 
 ## src/lib/layouts/ — built-in layout themes (#1306; contract in docs/layout-themes.md).
 
@@ -810,6 +810,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `window-surfaces.css` — every layout's window surfaces as custom properties (`--*-fill` / `--*-surface`, `--pane-frame-surface`, `--split-divider-surface`) and how a window material collapses stacked chrome into one surface, plus the flat Default layout's opaque-composited fills under a material (#1789); bundled in startup CSS. The `.explorer` body rule it pairs with stays scoped in `routes/+page.svelte`.
 - `hairline-ledger.css` — Hairline Ledger, lazy `?inline` sheet injected like a user layout; colours the shared tab seam square, on its paper (#1871); chrome in its monospace, names in the theme face (#1879).
 - `terminal.css` — Terminal (#2362), native app only (`explorer-gpui`'s `domain::layout`): titled 1px frames, monospace throughout, accent bars for the selection.
+- `bevel.css` — Bevel (#2388), native app only (`explorer-gpui`'s `domain::layout`): the 90s layout's edge, title-bar and well colours as `--layout-bevel-*`.
 - `compact-density.css` — compact density (#1878, formerly the Compact layout #1548): `:root[data-density="compact"]` rules injected after every layout sheet; shorter title bar, tabs, toolbar, status bar, header, sidebar entries, 22px Details rows and tighter List entries, tunable per layout with `--layout-compact-*`; lazy `?inline` sheet.
 - `soft-cards.css` — Soft Cards (#1548): opaque bordered cards, no shadows, 6px gaps, flat arrangement; lazy `?inline` sheet.
 

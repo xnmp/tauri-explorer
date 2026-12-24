@@ -5292,3 +5292,26 @@ fn rows_stack_at_the_fractional_pitch_with_their_lanes_abutting(cx: &mut TestApp
         prev_lanes_bottom = Some(lanes.bottom());
     }
 }
+
+/// In Bevel (#2388) the bars are opaque: with both showing, neither covers
+/// the other's arrow button, and the rows end above the horizontal one.
+#[gpui_kit::test]
+fn bevel_bars_leave_each_other_and_the_rows_clear(cx: &mut TestAppContext) {
+    let (dir, root, _) = repo();
+    let fx = open_sized(cx, dir, root, 620., 260.);
+    cx.update(|cx| {
+        AppState::update_settings(cx, |s| s.layout_theme = "bevel".into());
+        AppState::update_store(cx, |s| {
+            s.git_graph.graph_width = Some(360.0);
+            s.git_graph.show_parent = true;
+        });
+    });
+    set_zoom(cx, &fx, 100);
+    run(cx, &fx, CommandId::GitShowGraph);
+    settle(cx, &fx);
+    let down = bounds_of(cx, &fx, "scroll-down");
+    let right = bounds_of(cx, &fx, "scroll-right");
+    assert!(!down.intersects(&right), "{down:?} {right:?}");
+    let table = bounds_of(cx, &fx, "graph-table-scroll");
+    assert!(table.bottom() <= right.top(), "{table:?} {right:?}");
+}

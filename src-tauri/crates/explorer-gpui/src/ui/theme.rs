@@ -11,8 +11,9 @@ use gpui_kit::{
 };
 
 use crate::domain::file_icons::{pack_for, IconPack};
+use crate::domain::layout::Bevel;
 use crate::domain::settings::Settings;
-use crate::domain::theme::{ui_font, Rgba, ThemeTokens, UiFont};
+use crate::domain::theme::{ui_font, Rgba, ScrollbarSpec, ThemeTokens, UiFont};
 use crate::ui::app_state::AppState;
 
 pub fn hsla(c: Rgba) -> Hsla {
@@ -73,6 +74,8 @@ pub struct Tokens {
     pub scale: f32,
     /// The file icon pack drawn (`iconThemeStore.effectiveTheme`).
     pub icon_pack: IconPack,
+    /// The layout's 3D edges, where it draws them (`ui::bevel`).
+    pub bevel: Option<Bevel>,
 }
 
 impl Global for Tokens {}
@@ -109,7 +112,26 @@ pub fn preview_icon_pack(pack: IconPack, window: &mut Window, cx: &mut App) -> R
 
 impl Tokens {
     pub fn get(cx: &App) -> Tokens {
-        *cx.global::<Tokens>()
+        Tokens {
+            bevel: crate::ui::layout::bevel(cx),
+            ..*cx.global::<Tokens>()
+        }
+    }
+
+    /// The scrollbars' measures: a layout with 3D edges has a classic bar,
+    /// all of its gutter wide.
+    pub fn scrollbar(&self) -> ScrollbarSpec {
+        let spec = self.t.scrollbar();
+        match self.bevel {
+            Some(_) => ScrollbarSpec {
+                gutter: crate::ui::bevel::SCROLLBAR,
+                rest_width: crate::ui::bevel::SCROLLBAR,
+                scroller_width: crate::ui::bevel::SCROLLBAR,
+                hover_width: crate::ui::bevel::SCROLLBAR,
+                ..spec
+            },
+            None => spec,
+        }
     }
 
     /// The tokens `window` draws with: [`Tokens::get`], in the icon pack
@@ -143,8 +165,8 @@ impl Tokens {
         let mut tk = Tokens::get(cx);
         tk.icon_pack = pack;
         if let Some(icons) = crate::ui::layout::tokens(window, cx).icons {
-            if icons.pack == pack {
-                tk.tint_icons(icons.ink);
+            if let Some(ink) = icons.ink.filter(|_| icons.pack == pack) {
+                tk.tint_icons(ink);
             }
         }
         tk
@@ -175,6 +197,15 @@ impl Tokens {
     /// A design-pixel length scaled by zoom.
     pub fn px(&self, v: f32) -> Pixels {
         px((v * self.scale).round())
+    }
+
+    /// A corner radius scaled by zoom: none in a layout with 3D edges, whose
+    /// boxes are all square.
+    pub fn radius(&self, v: f32) -> Pixels {
+        match self.bevel {
+            Some(_) => px(0.),
+            None => self.px(v),
+        }
     }
 
     /// A type size scaled by zoom, unrounded (`FRAC-R1`): WebKit sets 13px
@@ -336,6 +367,7 @@ pub fn apply(t: ThemeTokens, id: &str, zoom: f32, cx: &mut App) {
         t,
         scale: zoom / 100.0,
         icon_pack: icon_pack(&t, cx),
+        bevel: None,
     });
     Theme::change(
         if t.dark {

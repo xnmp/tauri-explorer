@@ -493,6 +493,7 @@ fn split_panes_stand_a_pane_divider_apart_in_every_layout(cx: &mut TestAppContex
         (DEFAULT_ID, 6.),
         (TERMINAL_ID, 6.),
         ("soft-cards", 6.),
+        ("bevel", 6.),
         (FLOATING_ISLANDS_ID, 8.),
     ] {
         let fx = fixture(cx, 1200., layout);
@@ -2559,4 +2560,176 @@ fn the_scrollbar_thumb_clears_the_layouts_rounded_corners(cx: &mut TestAppContex
         (islands - flush - 14.0 * 1.2).abs() < 0.6,
         "Floating Islands: the thumb starts {islands}px down, Default {flush}px"
     );
+}
+
+/// Whether each panel title bar drawn is the active one, by its left edge.
+fn captions(cx: &mut TestAppContext, fx: &Fixture) -> Vec<(Bounds<Pixels>, bool)> {
+    let id = ElementId::from("panel-caption");
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::snapshots(w)
+            .iter()
+            .filter(|e| e.visible() && e.path().last() == Some(&id))
+            .map(|e| (e.bounds(), e.selected() == Some(true)))
+            .collect()
+    })
+    .unwrap()
+}
+
+/// Bevel (#2388): each panel has a title bar as wide as its box, and only
+/// the focused split pane's is lit; it moves with the focus.
+#[gpui_kit::test]
+fn bevel_lights_the_title_bar_of_the_focused_pane_only(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1200., "bevel", |s| s.zoom_level = 100.);
+    run(cx, &fx, CommandId::SplitRight);
+    let lit = |cx: &mut TestAppContext, id: &'static str| {
+        let frame = find(cx, &fx, id).expect("the pane");
+        let own: Vec<_> = captions(cx, &fx)
+            .into_iter()
+            .filter(|(b, _)| frame.contains(&b.center()))
+            .collect();
+        assert_eq!(own.len(), 1, "{id}: one title bar");
+        let (bar, active) = own[0];
+        assert!(
+            f32::from(frame.size.width - bar.size.width) <= 8.,
+            "{id}: {bar:?} spans {frame:?}"
+        );
+        active
+    };
+    assert_eq!(
+        (lit(cx, "pane-frame-1"), lit(cx, "pane-frame-2")),
+        (false, true)
+    );
+    let first = get(cx, &fx, "pane-frame-1");
+    cx.update_window(fx.handle, |_, w, cx| {
+        let at = gpui_kit::point(first.size.width / 2., first.size.height / 2.);
+        w.click_at("pane-frame-1", at, cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        (lit(cx, "pane-frame-1"), lit(cx, "pane-frame-2")),
+        (true, false)
+    );
+}
+
+/// Bevel's bars stand in a strip of their own with an arrow button at each
+/// end, which scrolls a step and stops at the ends of the content.
+#[gpui_kit::test]
+fn bevel_scrolls_by_its_arrow_buttons_and_stops_at_the_ends(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1200., "bevel", |s| s.zoom_level = 100.);
+    let root = explorer_gpui::domain::wire::canonicalize(fx._dir.path()).unwrap();
+    for i in 0..60 {
+        fs::write(root.join(format!("file-{i:02}.txt")), "x").unwrap();
+    }
+    run(cx, &fx, CommandId::Refresh);
+    let row =
+        |cx: &mut TestAppContext| find(cx, &fx, SharedString::from(entry(&fx, "file-08.txt")));
+    let top = row(cx).expect("the row").top();
+    let strip = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.within("details-vbar").find("scrollbar-strip").bounds()
+        })
+        .unwrap();
+    assert_eq!(strip.size.width, px(16.));
+    let (up, down) = (get(cx, &fx, "scroll-up"), get(cx, &fx, "scroll-down"));
+    assert!(
+        near(up.top(), f32::from(strip.top())) && near(down.bottom(), f32::from(strip.bottom()))
+    );
+
+    click(cx, &fx, "scroll-up");
+    assert_eq!(row(cx).unwrap().top(), top, "already at the top");
+    click(cx, &fx, "scroll-down");
+    assert_eq!(row(cx).unwrap().top(), top - px(48.), "one step down");
+    click(cx, &fx, "scroll-up");
+    assert_eq!(row(cx).unwrap().top(), top, "and back");
+    for _ in 0..60 {
+        click(cx, &fx, "scroll-down");
+    }
+    let last = find(cx, &fx, SharedString::from(entry(&fx, "report.pdf"))).expect("the last row");
+    assert!(
+        last.bottom() <= strip.bottom() && last.bottom() >= strip.bottom() - px(60.),
+        "stops with the last row in view: {last:?} in {strip:?}"
+    );
+}
+
+/// Like Terminal, Bevel suggests an icon pack only while Icon Theme follows
+/// the colour theme, and colours nothing but the chrome: the theme stays.
+#[gpui_kit::test]
+fn bevel_suggests_pixel_icons_and_keeps_the_colour_theme(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::file_icons::IconPack;
+    use explorer_gpui::ui::theme::Tokens;
+    let mut drawn = |choice: &'static str| {
+        let fx = fixture_with(cx, 1200., "bevel", move |s| {
+            s.icon_theme = choice.into();
+            s.theme = "nord".into();
+        });
+        cx.update_window(fx.handle, |_, w, cx| {
+            let tk = Tokens::in_window(w, cx);
+            assert!(tk.t.dark, "still Nord");
+            assert!(tk.bevel.is_some());
+            tk.icon_pack
+        })
+        .unwrap()
+    };
+    assert_eq!(drawn("default"), IconPack::Pixel);
+    assert_eq!(drawn("material"), IconPack::Material);
+}
+
+/// A menu under Bevel lights one row: the one last pointed at or stepped to.
+#[gpui_kit::test]
+fn bevel_menus_light_one_row_whichever_input_moved_last(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1200., "bevel", |s| s.zoom_level = 100.);
+    let row_id = SharedString::from(entry(&fx, "notes.md"));
+    cx.update_window(fx.handle, |_, w, cx| w.right_click(row_id, cx))
+        .unwrap();
+    settle(cx, &fx);
+    let lit = |cx: &mut TestAppContext| {
+        let accent = cx.read(|cx| {
+            explorer_gpui::ui::theme::hsla(explorer_gpui::ui::theme::Tokens::get(cx).t.accent)
+        });
+        let (painted, scale) = quads(cx, &fx);
+        (0..12)
+            .filter(|&ix| {
+                find(cx, &fx, ("menu-row", ix as usize))
+                    .and_then(|b| fill_of(&painted, scale, b))
+                    .is_some_and(|q| q.background.as_solid() == Some(accent))
+            })
+            .collect::<Vec<i32>>()
+    };
+    cx.update_window(fx.handle, |_, w, cx| w.hover(("menu-row", 3usize), cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(lit(cx), [3], "under the pointer");
+    cx.simulate_keystrokes(fx.handle, "down");
+    settle(cx, &fx);
+    let keyed = lit(cx);
+    assert!(
+        keyed.len() == 1 && keyed != [3],
+        "the keyboard's: {keyed:?}"
+    );
+    cx.update_window(fx.handle, |_, w, cx| w.hover(("menu-row", 4usize), cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(lit(cx), [4], "the pointer again");
+}
+
+/// A confirmation under Bevel names itself once, in its title bar.
+#[gpui_kit::test]
+fn bevel_dialogs_say_their_title_once(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1200., "bevel", |s| {
+        s.zoom_level = 100.;
+        s.confirm_delete = true;
+    });
+    click(cx, &fx, SharedString::from(entry(&fx, "notes.md")));
+    run(cx, &fx, CommandId::PermanentDelete);
+    let titles = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.visible() && t.text().ends_with('?'))
+                .count()
+        })
+        .unwrap();
+    assert_eq!(titles, 1);
+    assert!(find(cx, &fx, "modal-icon").is_some(), "the icon stays");
 }

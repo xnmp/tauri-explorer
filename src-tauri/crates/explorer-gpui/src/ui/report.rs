@@ -1072,7 +1072,7 @@ fn checkbox(id: impl Into<ElementId>, on: bool, text: &str, tk: &Tokens) -> Stat
         .child(
             div()
                 .size(tk.px(14.))
-                .rounded(tk.px(3.))
+                .rounded(tk.radius(3.))
                 .border_1()
                 .border_color(tk.c(|t| t.control_stroke.over(t.background)))
                 .when(on, |d| d.bg(tk.c(|t| t.accent))),
@@ -1181,7 +1181,7 @@ impl ReportView {
                     img(ImageSource::Render(image))
                         .size_full()
                         .aspect_ratio(1.0)
-                        .rounded(tk.px(4.))
+                        .rounded(tk.radius(4.))
                         .object_fit(ObjectFit::Cover)
                         .id(("report-attachment-thumb", i))
                         .test_support()
@@ -1205,7 +1205,7 @@ impl ReportView {
                             .size(tk.px(32.))
                             .flex_none()
                             .overflow_hidden()
-                            .rounded(tk.px(4.))
+                            .rounded(tk.radius(4.))
                             .bg(tk.c(|t| t.control_fill.over(t.background)))
                             .flex()
                             .items_center()
@@ -1293,7 +1293,7 @@ impl ReportView {
                 d.child(
                     div()
                         .p(tk.px(8.))
-                        .rounded(tk.px(6.))
+                        .rounded(tk.radius(6.))
                         .bg(tk.c(|t| t.control_fill.over(t.background)))
                         .font_family(crate::ui::theme::mono_font(cx))
                         .text_size(tk.text_px(11.))
@@ -1330,7 +1330,7 @@ impl Render for ReportView {
                 .test_support()
                 .px(tk.px(16.))
                 .py(tk.px(6.))
-                .rounded(tk.px(10.))
+                .rounded(tk.radius(10.))
                 .cursor_pointer()
                 .text_size(tk.text_px(13.333))
                 .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
@@ -1360,7 +1360,7 @@ impl Render for ReportView {
             .flex()
             .flex_col()
             .gap(tk.px(GAP))
-            .pr(tk.px(tk.t.scrollbar().gutter))
+            .pr(tk.px(tk.scrollbar().gutter))
             .child(
                 // `.kind-toggle`: `--background-card-secondary`, `--radius-md`,
                 // 2px padding, no gap.
@@ -1368,7 +1368,7 @@ impl Render for ReportView {
                     .flex()
                     .self_start()
                     .p(tk.px(2.))
-                    .rounded(tk.px(12.))
+                    .rounded(tk.radius(12.))
                     .bg(tk.c(|t| t.card_secondary.over(t.background)))
                     .child(kind_button(Kind::Bug, "Bug", cx))
                     .child(kind_button(Kind::Feature, "Feature", cx)),

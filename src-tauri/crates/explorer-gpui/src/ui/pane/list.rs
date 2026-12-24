@@ -263,7 +263,7 @@ impl PaneView {
         // (`::-webkit-scrollbar`), so rows scrolled past an edge never paint
         // under a bar.
         let area = self.list_bounds.get().size;
-        let gutter = tk.t.scrollbar().gutter;
+        let gutter = tk.scrollbar().gutter;
         let (v_gutter, h_gutter) = crate::ui::scrollbar::gutters(
             ((2.0 * PADDING_X + width) * tk.scale, content_h * tk.scale),
             (f32::from(area.width), f32::from(area.height)),
@@ -271,6 +271,7 @@ impl PaneView {
         );
         let right = if v_gutter { tk.px(gutter) } else { px(0.) };
         let bottom = if h_gutter { tk.px(gutter) } else { px(0.) };
+        let (corner, square) = crate::ui::scrollbar::corner(v_gutter && h_gutter, tk);
         div()
             .relative()
             .size_full()
@@ -290,16 +291,10 @@ impl PaneView {
                         tk,
                     )),
             )
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .child(crate::ui::scrollbar::horizontal(
-                        "list-hbar",
-                        &self.flow_scroll,
-                        tk,
-                    )),
-            )
+            .child(div().absolute().inset_0().right(corner).child(
+                crate::ui::scrollbar::horizontal("list-hbar", &self.flow_scroll, tk),
+            ))
+            .child(square)
             .into_any_element()
     }
 
@@ -462,7 +457,7 @@ impl PaneView {
         .track_scroll(&self.rows_scroll)
         .size_full()
         .pt(tk.px(PADDING_Y))
-        .when(grid.overflows, |l| l.pr(tk.px(tk.t.scrollbar().gutter)));
+        .when(grid.overflows, |l| l.pr(tk.px(tk.scrollbar().gutter)));
         crate::ui::scrollbar::with_vertical(
             probe(
                 div()
@@ -788,7 +783,7 @@ impl PaneView {
         let visible = card.visible_rows;
         let slot = self.state.row_metrics.list_slot;
         // `overflow-y: scroll` always reserves the 8px bar gutter (#1920).
-        let gutter = tk.px(tk.t.scrollbar().gutter);
+        let gutter = tk.px(tk.scrollbar().gutter);
         let max = content.saturating_sub(visible) as f32 * slot;
         let top = self.card_top(&card.path).clamp(0.0, max);
         let first = (top / slot).floor() as usize;

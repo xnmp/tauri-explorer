@@ -14,6 +14,7 @@ use gpui_kit::{
     SharedString, Styled as _, SvgSize, Window,
 };
 
+use crate::domain::file_icons::pixel::{Picture, Pixel};
 use crate::domain::file_icons::{self, EntryArt, FolderDecoration, IconPack};
 use crate::domain::theme::Rgba;
 use crate::ui::app_state::AppState;
@@ -167,6 +168,30 @@ pub fn rgb_hex(c: Rgba) -> String {
     file_icons::hex((c.0, c.1, c.2))
 }
 
+/// A chrome glyph in the pixel icons' style, with its side in design pixels.
+/// `None` where they have none for `name`.
+pub fn pixel_glyph(name: &'static str, color: Rgba) -> Option<(Artwork, f32)> {
+    let (svg, side) = file_icons::pixel::glyph(name, color)?;
+    let key = format!("pixel:{name}:{}", rgb_hex(color));
+    Some((Artwork::Markup { key, svg }, side))
+}
+
+/// A picture of the Pixel pack as the theme colours it.
+pub fn picture(picture: Picture, tk: &Tokens) -> Artwork {
+    Artwork::Entry(EntryArt::Pixel(Pixel::picture(&tk.t, picture)))
+}
+
+/// The artwork `name` stands for, `size` design pixels: the Pixel pack's own
+/// picture where that pack is on and has one, else the glyph in `color`.
+pub fn named_image(name: &'static str, color: Rgba, size: f32, tk: &Tokens) -> AnyElement {
+    let picture = Picture::for_glyph(name).filter(|_| tk.icon_pack == IconPack::Pixel);
+    let (art, size) = match picture {
+        Some(p) => (self::picture(p, tk), 16.),
+        None => (glyph(name, color), size),
+    };
+    artwork_image(art, f32::from(tk.px(size))).into_any_element()
+}
+
 /// The artwork rasterised at `device_px` square, from the cache when it is
 /// there. `None` when the SVG does not parse (it is cached too, so a broken
 /// file is not re-parsed every frame).
@@ -223,10 +248,20 @@ pub fn entry_icon(
         }
     };
     let html = entry.is_html();
-    let image = marked(
-        format!("icon-{}", entry.pack().id()),
-        artwork_image(Artwork::Entry(entry), logical).into_any_element(),
-    );
+    let pack = format!("icon-{}", entry.pack().id());
+    let image = match entry {
+        // Pixel art draws at a whole multiple of its grid, centred.
+        EntryArt::Pixel(_) => {
+            let side = file_icons::pixel::whole_size(logical);
+            let art = artwork_image(Artwork::Entry(entry), side);
+            let centred = div().size_full().flex().items_center().justify_center();
+            marked(pack, centred.child(art).into_any_element())
+        }
+        _ => marked(
+            pack,
+            artwork_image(Artwork::Entry(entry), logical).into_any_element(),
+        ),
+    };
     // `MaterialFileIcon.svelte`: in Tiles a file with no artwork of its own
     // draws the label sheet with its extension in white bold (12/48 of the
     // icon for three letters or fewer, 9/48 beyond), baseline at 34/48.

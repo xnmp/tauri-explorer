@@ -977,7 +977,7 @@ impl PaneView {
                         .left(tk.px(4.0 * n))
                         .right(tk.px(4.0 * n))
                         .h(tk.px(8.0))
-                        .rounded_t(tk.px(4.))
+                        .rounded_t(tk.radius(4.))
                         .border_1()
                         .border_color(tk.c(|t| t.text_tertiary))
                         .bg(tk.c(|t| t.background)),
@@ -1130,7 +1130,7 @@ impl PaneView {
             cx,
         );
         self.tile_frame(shell, tk)
-            .rounded(tk.px(12.))
+            .rounded(tk.radius(12.))
             .border_1()
             .border_color(transparent_black())
             .map(|d| self.selected_look(d, selected, tk))
@@ -1138,7 +1138,7 @@ impl PaneView {
                 div()
                     .flex_none()
                     .size(tk.px(layout.icon()))
-                    .rounded(tk.px(crate::ui::settings::RADIUS_SM))
+                    .rounded(tk.radius(crate::ui::settings::RADIUS_SM))
                     .overflow_hidden()
                     .bg(tk.c(|t| t.hover.over(t.card)))
                     .child(picture),
@@ -1367,7 +1367,7 @@ impl PaneView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(tk.px(4.))
+                .rounded(tk.radius(4.))
                 .text_color(muted)
                 .cursor_pointer()
                 .hover(move |s| s.text_color(accent))
@@ -1433,7 +1433,7 @@ impl PaneView {
             .w_full()
             .h(tk.px(sizes.card(item)))
             .p(tk.px(ITEM_PAD))
-            .rounded(tk.px(8.))
+            .rounded(tk.radius(8.))
             .border_1()
             .bg(if selected {
                 tk.c(|t| t.selection().over(t.card.over(t.background)))
@@ -1452,7 +1452,7 @@ impl PaneView {
                     .flex_none()
                     .w_full()
                     .h(tk.px(sizes.image))
-                    .rounded(tk.px(3.))
+                    .rounded(tk.radius(3.))
                     .overflow_hidden()
                     .bg(tk.c(|t| t.hover))
                     .child(picture),
@@ -1541,7 +1541,7 @@ impl PaneView {
                     .h(tk.px(20.))
                     .flex()
                     .items_center()
-                    .rounded(tk.px(4.))
+                    .rounded(tk.radius(4.))
                     .bg(tk.c(|t| t.background))
                     .border_1()
                     .border_color(tk.c(|t| t.surface_stroke))

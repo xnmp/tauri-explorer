@@ -417,7 +417,7 @@ fn render_code(block: &CodeBlock, font: f32, window: &mut Window, cx: &mut App) 
         .restrict_scroll_to_axis()
         .track_scroll(&scroll)
         .when(crate::ui::scrollbar::shows(&scroll, false), |d| {
-            d.pb(tk.px(tk.t.scrollbar().gutter))
+            d.pb(tk.px(tk.scrollbar().gutter))
         })
         // A row, so the lines' column takes its max-content width and
         // the scroller has something to scroll.
@@ -455,7 +455,7 @@ fn render_code(block: &CodeBlock, font: f32, window: &mut Window, cx: &mut App) 
         .relative()
         .w_full()
         .my(tk.px(8.0 - BLOCK_GAP))
-        .rounded(tk.px(8.))
+        .rounded(tk.radius(8.))
         .bg(tk.c(|t| t.hover))
         .border_1()
         .border_color(tk.c(|t| t.divider))
@@ -661,7 +661,7 @@ pub fn native_checkbox(checked: bool, size: f32, tk: &Tokens) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(tk.px(3.))
+        .rounded(tk.radius(3.))
         .border_1()
         .bg(hsla(fill))
         .border_color(hsla(stroke))
@@ -805,7 +805,7 @@ fn inline_code_style(font: f32, cx: &App) -> StyleRefinement {
         .bg(tk.c(|t| t.hover))
         .px(tk.px(4.))
         .py(tk.px(1.))
-        .rounded(tk.px(3.))
+        .rounded(tk.radius(3.))
 }
 
 /// The colour the preview's Markdown paragraphs are drawn in

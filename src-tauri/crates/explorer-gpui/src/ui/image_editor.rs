@@ -1055,7 +1055,7 @@ impl ImageEditorView {
             .p(tk.px(24.))
             .border_1()
             .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-            .rounded(tk.px(RADIUS_SM))
+            .rounded(tk.radius(RADIUS_SM))
             .bg(stage_fill(tk))
             .child(
                 img(picture)
@@ -1080,7 +1080,7 @@ impl ImageEditorView {
                             .py(tk.px(4.))
                             .border_1()
                             .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-                            .rounded(tk.px(RADIUS_SM))
+                            .rounded(tk.radius(RADIUS_SM))
                             .bg(tk.c(|t| t.background))
                             .text_size(tk.text_px(11.))
                             .text_color(tk.c(|t| t.text_secondary))
@@ -1216,7 +1216,7 @@ impl ImageEditorView {
                     div()
                         .w(tk.px(bar_w))
                         .h(tk.px(bar_h))
-                        .rounded(tk.px(2.))
+                        .rounded(tk.radius(2.))
                         .bg(white())
                         .shadow(vec![handle_shadow(tk)]),
                 );
@@ -1389,7 +1389,7 @@ impl ImageEditorView {
             .h(tk.px(stage_height))
             .border_1()
             .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-            .rounded(tk.px(RADIUS_SM))
+            .rounded(tk.radius(RADIUS_SM))
             .bg(stage_fill(tk))
             .overflow_hidden()
             .on_scroll(cx.listener(|this, e: &ScrollEvent, w, cx| {
@@ -1581,7 +1581,7 @@ impl ImageEditorView {
                 .test_support()
                 .border_1()
                 .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-                .rounded(tk.px(RADIUS_SM))
+                .rounded(tk.radius(RADIUS_SM))
                 .p(tk.px(12.))
                 .child(
                     div()
@@ -1710,7 +1710,7 @@ impl Render for ImageEditorView {
         } else {
             (design_h * 0.5).clamp(STAGE_MIN, STAGE_HEIGHT)
         };
-        let gutter = tk.px(tk.t.scrollbar().gutter);
+        let gutter = tk.px(tk.scrollbar().gutter);
         let stage = if self.session.phase == Phase::Loading {
             self.render_loading(stage_height, &tk)
         } else {
@@ -1762,7 +1762,7 @@ impl Render for ImageEditorView {
                         .test_support()
                         .px(tk.px(10.))
                         .py(tk.px(5.))
-                        .rounded(tk.px(RADIUS_SM))
+                        .rounded(tk.radius(RADIUS_SM))
                         .cursor_pointer()
                         .text_size(tk.text_px(12.))
                         .font_weight(if crop_active {
@@ -1792,7 +1792,7 @@ impl Render for ImageEditorView {
                         .test_support()
                         .px(tk.px(10.))
                         .py(tk.px(5.))
-                        .rounded(tk.px(RADIUS_SM))
+                        .rounded(tk.radius(RADIUS_SM))
                         .cursor_pointer()
                         .text_size(tk.text_px(12.))
                         .font_weight(if is_active {
@@ -1931,7 +1931,7 @@ impl Render for ImageEditorView {
                     .max_h(px(f32::from(viewport.height) - f32::from(tk.px(32.))))
                     .flex()
                     .flex_col()
-                    .rounded(tk.px(RADIUS_LG))
+                    .rounded(tk.radius(RADIUS_LG))
                     .bg(tk.c(|t| t.background))
                     .border_1()
                     .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
@@ -2037,7 +2037,7 @@ fn frame(
         .items_center()
         .h(tk.px(32.))
         .px(tk.px(8.))
-        .rounded(tk.px(RADIUS_SM))
+        .rounded(tk.radius(RADIUS_SM))
         .border_1()
         .border_color(tk.c(|t| t.control_stroke.over(t.background)))
         .bg(tk.c(|t| t.control_fill.over(t.background)));

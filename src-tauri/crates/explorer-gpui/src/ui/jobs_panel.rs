@@ -11,6 +11,7 @@ use crate::domain::theme::Rgba;
 use crate::model::image_jobs::Control;
 use crate::model::jobs::{JobRef, Row, RowIcon};
 use crate::ui::app_state::AppState;
+use crate::ui::bevel;
 use crate::ui::button;
 use crate::ui::icons;
 use crate::ui::jobs;
@@ -111,7 +112,7 @@ fn icon_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(tk.px(8.))
+        .rounded(tk.radius(8.))
         .when(!enabled, |b| b.opacity(0.5))
         .when(enabled, |b| {
             b.cursor_pointer()
@@ -351,19 +352,28 @@ fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, client: u64) -> AnyElement
                                 .test_support()
                                 .h(tk.px(4.))
                                 .w_full()
-                                .rounded(tk.px(2.))
+                                .rounded(tk.radius(2.))
                                 // The panel's track is `--subtle-fill-tertiary`.
                                 .bg(if dialog {
                                     tk.c(|t| t.divider.over(t.background))
                                 } else {
                                     tk.c(|t| t.pressed.over(t.background))
                                 })
+                                .when_some(tk.bevel, |d, b| {
+                                    bevel::sunken(d, &b, tk)
+                                        .h(tk.px(16.))
+                                        .p(tk.px(3.))
+                                        .rounded(px(0.))
+                                })
                                 .child(
                                     div()
+                                        .relative()
                                         .h_full()
                                         .w(relative(f32::from(*percent) / 100.))
-                                        .rounded(tk.px(2.))
-                                        .bg(tk.c(|t| t.accent)),
+                                        .map(|d| match &tk.bevel {
+                                            Some(_) => d.child(bevel::blocks(tk)),
+                                            None => d.rounded(tk.radius(2.)).bg(tk.c(|t| t.accent)),
+                                        }),
                                 ),
                         )
                         .child(small(
@@ -443,7 +453,7 @@ fn header_button(id: &'static str, label: &'static str, tk: &Tokens) -> Stateful
         .flex_none()
         .px(tk.px(10.))
         .py(tk.px(4.))
-        .rounded(tk.px(crate::ui::modal::RADIUS_SM))
+        .rounded(tk.radius(crate::ui::modal::RADIUS_SM))
         .text_size(tk.text_px(12.))
         .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
         .line_height(px(
@@ -499,7 +509,7 @@ pub fn render(tk: &Tokens, client: u64, window: &mut Window, cx: &mut App) -> Op
             .relative()
             .flex_none()
             .p(tk.px(4.))
-            .rounded(tk.px(crate::ui::modal::RADIUS_SM))
+            .rounded(tk.radius(crate::ui::modal::RADIUS_SM))
             .cursor_pointer()
             .hover(move |s| s.bg(fill))
             .on_click(clear)
@@ -563,7 +573,7 @@ pub fn render(tk: &Tokens, client: u64, window: &mut Window, cx: &mut App) -> Op
         .overflow_y_scroll()
         .track_scroll(&scroll)
         .when(crate::ui::scrollbar::shows(&scroll, true), |d| {
-            d.pr(tk.px(tk.t.scrollbar().gutter))
+            d.pr(tk.px(tk.scrollbar().gutter))
         })
         .children(rows.iter().enumerate().map(|(ix, r)| item(ix, r)));
     let viewport = window.viewport_size();
@@ -716,7 +726,7 @@ impl Render for JobsView {
                         .w_full()
                         .px(tk.px(12.))
                         .py(tk.px(10.))
-                        .rounded(tk.px(8.))
+                        .rounded(tk.radius(8.))
                         .bg(tk.c(|t| t.control_fill.over(t.background)))
                         .text_size(tk.text_px(13.))
                         .child(row(ix, r, true, &tk, client))

@@ -16,6 +16,7 @@ use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::ui::bevel;
 use crate::ui::icons;
 use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
@@ -110,6 +111,7 @@ pub fn controls(tk: &Tokens, window: &mut Window, cx: &mut App) -> Option<AnyEle
             .h_full()
             .items_start()
             .ml(tk.px(CONTROLS_GAP))
+            .when(tk.bevel.is_some(), |d| d.mr(tk.px(2.)))
             .children(specs.into_iter().map(|spec| {
                 let hover = if spec.critical {
                     crate::domain::theme::Rgba(255, 255, 255, 255)
@@ -132,7 +134,7 @@ pub fn controls(tk: &Tokens, window: &mut Window, cx: &mut App) -> Option<AnyEle
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(tk.px(8.))
+                    .rounded(tk.radius(8.))
                     .hover(move |s| s.bg(hover_bg))
                     .gtk_tooltip(spec.label)
                     // Windows hit-tests these areas natively (HTMIN / HTMAX /
@@ -146,13 +148,21 @@ pub fn controls(tk: &Tokens, window: &mut Window, cx: &mut App) -> Option<AnyEle
                             window.prevent_default();
                             cx.stop_propagation();
                         })
-                    })
-                    .children(icons::hover_swap(
+                    });
+                let el = match &tk.bevel {
+                    Some(b) => bevel::button(el, true, b, tk)
+                        .w(tk.px(22.))
+                        .h(tk.px(20.))
+                        .mt(tk.px(7.))
+                        .mr(tk.px(2.))
+                        .child(bevel::glyph(spec.glyph, b, tk)),
+                    None => el.children(icons::hover_swap(
                         spec.id,
                         icons::glyph(spec.glyph, tk.t.text_secondary),
                         icons::glyph(spec.glyph, hover),
                         size,
-                    ));
+                    )),
+                };
                 let press: crate::ui::keyed::Press = std::rc::Rc::new(spec.action);
                 // `.control-btn`s are `<button>`s, Tab stops on every platform.
                 let stop = crate::ui::keyed::Stop {

@@ -192,7 +192,7 @@ impl RecoveryView {
             .gap(tk.px(4.))
             .px(tk.px(12.))
             .py(tk.px(8.))
-            .rounded(tk.px(4.))
+            .rounded(tk.radius(4.))
             .border_1()
             .border_color(tk.c(|t| t.divider.over(t.background)))
             .child(
@@ -217,7 +217,7 @@ impl RecoveryView {
                     .test_support()
                     .w_full()
                     .h(tk.px(6.))
-                    .rounded(tk.px(3.))
+                    .rounded(tk.radius(3.))
                     .overflow_hidden()
                     .bg(tk.c(|t| t.hover))
                     .child(
@@ -250,7 +250,7 @@ impl RecoveryView {
             .flex_col()
             .gap(tk.px(6.))
             .p(tk.px(12.))
-            .rounded(tk.px(6.))
+            .rounded(tk.radius(6.))
             .border_1()
             .border_color(tk.c(|t| t.divider.over(t.background)))
             .child(

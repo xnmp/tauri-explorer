@@ -95,12 +95,9 @@ Under `en`, full sorts and ASCII top-k hold and `sort_entries` got faster (it
 no longer lowercases every name up front). Top-k over many non-ASCII names pays
 for collation keys (built in parallel before the one-thread selection), which
 the old lowercased-code-point compare never needed. Locales whose ASCII order is
-not per-character (da, nb, nn, cs, sk, hu, lt, hr, th, ...) have no rank table,
-so ASCII directories sort about 3x slower there; directories of only CJK or
-accented names sort 2-3x faster than before in every locale (the old path
-lowercased both names on every comparison). Keys are built per sort call and
-sized by the rows being sorted; caching them across `PaneModel` rebuilds and a
-partial rank table for tailored locales are #2074.
+not per-character (da, nb, nn, cs, sk, hu, lt, hr, th, ...) had no rank table,
+so ASCII directories sorted about 3x slower there. #2074 changed that; see
+[2074](2074-name-collation-keys.md).
 
 Binary size (Linux release, `cargo build --release --features
 tauri/custom-protocol`, same frontend): 65,114,256 → 66,555,016 bytes

@@ -157,8 +157,12 @@ pub fn sort_entries(entries: &mut [FileEntry]) {
     use rayon::slice::ParallelSliceMut;
     // Sort positions, so each name's collation key (built only for names the
     // ASCII rank table cannot order) stays addressed by its position.
-    let names =
-        explorer_core::NameSortKeys::new(explorer_core::NameCollator::system(), entries.len());
+    let keys = explorer_core::NameKeys::default();
+    let names = explorer_core::NameSortKeys::new(
+        explorer_core::NameCollator::system(),
+        entries.len(),
+        &keys,
+    );
     let mut order: Vec<usize> = (0..entries.len()).collect();
     {
         let entries = &*entries;

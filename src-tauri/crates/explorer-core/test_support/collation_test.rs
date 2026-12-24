@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::dir_arena::{DirArenaBuilder, SortDirection, SortField, SortSpec};
+use rayon::prelude::*;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -64,7 +65,8 @@ fn every_fixture_locale_matches_intl_collator() {
         assert_eq!(by_native, expected, "native order for {tag}");
 
         // Precomputed collation keys (what sorts use for non-ASCII names).
-        let keys = NameSortKeys::new(&collator, fixture.corpus.len());
+        let table = NameKeys::default();
+        let keys = NameSortKeys::new(&collator, fixture.corpus.len(), &table);
         let mut by_key: Vec<usize> = (0..fixture.corpus.len()).collect();
         by_key.sort_by(|&a, &b| keys.compare_wire(a, &fixture.corpus[a], b, &fixture.corpus[b]));
         let by_key: Vec<&str> = by_key.iter().map(|&i| fixture.corpus[i].as_str()).collect();
@@ -172,14 +174,119 @@ fn fast_path_agrees_with_the_collator_on_ascii_names() {
     }
 }
 
+/// The languages whose CLDR collation differs from root, with the variants
+/// `Intl.Collator` takes from a plain locale tag.
+const TAILORED: &[&str] = &[
+    "af", "am", "ar", "as", "az", "be", "bn", "br", "bs", "ceb", "cs", "cy", "da", "de-AT", "dsb",
+    "ee", "el", "eo", "es", "et", "fa", "fi", "fil", "fo", "fr-CA", "fy", "gl", "gu", "ha", "haw",
+    "he", "hi", "hr", "hsb", "hu", "hy", "ig", "is", "ja", "ka", "kk", "kl", "km", "kn", "ko",
+    "kok", "lkt", "ln", "lt", "lv", "mk", "ml", "mr", "mt", "my", "nb", "ne", "nn", "no", "om",
+    "or", "pa", "pl", "ps", "ro", "ru", "se", "si", "sk", "sl", "smn", "sq", "sr", "sr-Latn", "sv",
+    "ta", "te", "th", "tk", "tn", "to", "tr", "ug", "uk", "ur", "uz", "vi", "wae", "wo", "yi",
+    "yo", "zh", "zh-TW",
+];
+
+/// #2074: the pairs a locale contracts are left to the collator, and that is
+/// enough for units of three characters (Hungarian "dzs", "ccs") too.
 #[test]
-fn rank_table_is_used_only_where_ascii_order_is_per_character() {
-    assert!(NameCollator::new(&Locale::UNKNOWN).has_ascii_fast_path());
-    assert!(NameCollator::new(&locale("en")).has_ascii_fast_path());
-    assert!(NameCollator::new(&locale("de")).has_ascii_fast_path());
-    // Danish "aa" sorts as "å"; Czech "ch" after "h".
-    assert!(!NameCollator::new(&locale("da")).has_ascii_fast_path());
-    assert!(!NameCollator::new(&locale("cs")).has_ascii_fast_path());
+fn three_character_names_agree_with_every_tailored_locale() {
+    let letters: Vec<u8> = (b'a'..=b'z').chain(*b" -.0'").collect();
+    let mut names = Vec::new();
+    for &x in &letters {
+        for &y in &letters {
+            names.push(vec![x, y]);
+            names.extend(letters.iter().map(|&z| vec![x, y, z]));
+        }
+    }
+    let names: Vec<String> = names
+        .into_iter()
+        .map(|name| String::from_utf8(name).unwrap())
+        .collect();
+    // Every pair would be hundreds of millions of comparisons, so each name
+    // meets its neighbours in the collator's order, where a misplaced name
+    // must show, and names spread over the rest of it.
+    let steps = [1, 2, 3, 5, 17, 101, 997, 9973];
+    TAILORED.par_iter().for_each(|tag| {
+        let collator = NameCollator::new(&locale(tag));
+        let mut sorted: Vec<(Box<[u8]>, &str)> = names
+            .iter()
+            .map(|name| (collator.sort_key(name), name.as_str()))
+            .collect();
+        sorted.sort();
+        for (i, (_, a)) in sorted.iter().enumerate() {
+            for (_, b) in steps.iter().filter_map(|step| sorted.get(i + step)) {
+                let decided = collator.ascii_order(a.as_bytes(), b.as_bytes());
+                assert!(
+                    decided.is_none_or(|ord| ord.then(a.cmp(b)) == Ordering::Less),
+                    "{tag}: {a:?} vs {b:?} is {decided:?}"
+                );
+                let (ka, fa) = collator.prefix_key(a.as_bytes());
+                let (kb, fb) = collator.prefix_key(b.as_bytes());
+                assert!(!(fa && fb) || ka <= kb, "{tag} prefix: {a:?} vs {b:?}");
+            }
+        }
+    });
+}
+
+#[test]
+fn the_rank_table_leaves_out_only_what_a_locale_orders_otherwise() {
+    let decides = |tag: &str, a: &str, b: &str| {
+        NameCollator::new(&locale(tag))
+            .ascii_order(a.as_bytes(), b.as_bytes())
+            .is_some()
+    };
+    for tag in ["und", "en", "de", "da", "cs", "hu", "th"] {
+        assert!(decides(tag, "banana", "bandana"), "{tag}");
+    }
+    // Danish "aa" sorts as "å", Czech "ch" after "h"; Thai ignores "-".
+    assert!(!decides("da", "Aarhus", "Abc") && decides("en", "Aarhus", "Abc"));
+    assert!(!decides("cs", "chata", "cena") && decides("en", "chata", "cena"));
+    // Breton "c'h" follows "ch"; neither "c'" nor "'h" is a unit.
+    let br = NameCollator::new(&locale("br"));
+    let names = ["c't", "can", "cz", "chapel", "c'hoar", "dor"];
+    let table = NameKeys::default();
+    let keys = NameSortKeys::new(&br, names.len(), &table);
+    for (i, a) in names.iter().enumerate() {
+        for (j, b) in names.iter().enumerate() {
+            // By key, as sorts compare: ICU4X's `compare` skips the common
+            // "c'" and then misses the unit in "c'h" vs "c't".
+            assert_eq!(keys.compare_wire(i, a, j, b), i.cmp(&j), "{a} vs {b}");
+        }
+    }
+    assert!(!decides("th", "a-b", "ab") && decides("en", "a-b", "ab"));
+}
+
+/// #2074: a second sort, or one of a filtered view, finds the keys built.
+#[test]
+fn an_arena_builds_each_collation_key_once() {
+    let mut builder = DirArenaBuilder::with_capacity("/keys".into(), 3);
+    for name in ["éa", "éb", "éc"] {
+        builder.push(
+            name.as_bytes(),
+            false,
+            false,
+            false,
+            true,
+            None,
+            1,
+            Some(1),
+            0,
+            None,
+        );
+    }
+    let arena = builder.build();
+    let key = |i: usize| arena.name_key_ptr(i);
+    assert_eq!(key(0), None, "none before a sort needs one");
+    let unsorted = arena.memory_bytes();
+    let mut all = arena.filter_indices(true, "");
+    arena.sort_indices(SortSpec::default(), &mut all);
+    let built: Vec<_> = (0..3).map(key).collect();
+    assert!(built.iter().all(Option::is_some));
+    let mut filtered = vec![2, 0];
+    arena.sort_indices(SortSpec::default(), &mut filtered);
+    assert_eq!(filtered, [0, 2]);
+    assert_eq!((0..3).map(key).collect::<Vec<_>>(), built, "none rebuilt");
+    assert!(arena.memory_bytes() > unsorted, "the keys count");
 }
 
 #[test]
@@ -277,7 +384,8 @@ fn ignorable_only_names_sort_in_every_locale() {
     let names = ["\u{200B}", "\u{AD}", "\u{1}", "\u{7F}", "", "été", "b"];
     for tag in ["fr-CA", "en", "da", "th"] {
         let collator = NameCollator::new(&locale(tag));
-        let keys = NameSortKeys::new(&collator, names.len());
+        let table = NameKeys::default();
+        let keys = NameSortKeys::new(&collator, names.len(), &table);
         let mut order: Vec<usize> = (0..names.len()).collect();
         order.sort_by(|&a, &b| keys.compare_wire(a, names[a], b, names[b]));
         let mut expected: Vec<usize> = (0..names.len()).collect();

@@ -19,10 +19,9 @@
 //!   order is total and the same in every shell.
 //!
 //! The arena's hot path stays on integer compares for ASCII: each locale's
-//! collator is probed once for a per-character rank of printable ASCII, which
-//! is used only when the probe proves the locale orders ASCII names
-//! character by character (`derive_ascii_ranks`), and sorts build each
-//! non-ASCII name's collation key once ([`NameSortKeys`]).
+//! collator is probed once for a per-character rank of printable ASCII and
+//! the few characters and pairs it does not cover (`derive_ascii_order`), and
+//! each other name's collation key is built once ([`NameKeys`]).
 
 use crate::wire_path;
 use icu_collator::options::CollatorOptions;
@@ -41,11 +40,12 @@ pub struct NameCollator {
     locale: Locale,
     /// 1-based collation rank of each printable ASCII byte (an uppercase
     /// letter shares its lowercase letter's rank); 0 sends a name to the
-    /// collator. All zero when the locale's ASCII order is not a
-    /// per-character ranking (a contraction such as Danish "aa", or
-    /// punctuation the locale ignores). 256 entries so a lookup needs no
-    /// bounds check; bytes from 0x80 are always 0.
+    /// collator: a control, or punctuation the locale ignores. 256 entries
+    /// so a lookup needs no bounds check; bytes from 0x80 are always 0.
     ascii_ranks: [u8; 256],
+    /// The ranked pairs that sort as one unit ("aa" in Danish), which send a
+    /// name to the collator too; `None` in the many locales without any.
+    contractions: Option<Contractions>,
 }
 
 impl std::fmt::Debug for NameCollator {
@@ -65,11 +65,15 @@ impl NameCollator {
             .or_else(|_| CollatorBorrowed::try_new(Default::default(), CollatorOptions::default()))
             // Compiled data always carries the root collation.
             .expect("ICU4X compiled data includes the root collation");
-        let ascii_ranks = derive_ascii_ranks(&collator);
+        let AsciiOrder {
+            ranks,
+            contractions,
+        } = derive_ascii_order(&collator);
         Self {
             collator,
             locale: locale.clone(),
-            ascii_ranks,
+            ascii_ranks: ranks,
+            contractions,
         }
     }
 
@@ -124,15 +128,19 @@ impl NameCollator {
         key.into_boxed_slice()
     }
 
-    /// Whether the rank table orders `name` against any other ranked name,
-    /// so no comparison involving two such names needs a collation key.
-    pub fn is_ranked(&self, name: &[u8]) -> bool {
-        name.iter().all(|&byte| self.rank(byte) != 0)
-    }
-
     #[inline]
     fn rank(&self, byte: u8) -> u8 {
         self.ascii_ranks[usize::from(byte)]
+    }
+
+    /// Whether the bytes at `i` and `i + 1` of `name`, both ranked, sort as
+    /// one unit.
+    #[inline]
+    fn contracts(&self, name: &[u8], i: usize) -> bool {
+        match (&self.contractions, name.get(i..i + 2)) {
+            (Some(table), Some(&[x, y])) => table[usize::from(x & 0x7F)] >> (y & 0x7F) & 1 != 0,
+            _ => false,
+        }
     }
 
     /// Packs the ranks of the first 7 bytes of `name` into bits 55..0 (big
@@ -140,13 +148,13 @@ impl NameCollator {
     /// order on their own: every byte up to the 8th must be ranked, since a
     /// difference at byte `i` is final only when byte `i + 1` cannot combine
     /// with it (a combining mark after an ASCII letter forms a contraction in
-    /// many locales, e.g. Swedish "a\u{30A}" = "å").
+    /// many locales, e.g. Swedish "a\u{30A}" = "å"; so does Danish "aa").
     #[inline]
     pub(crate) fn prefix_key(&self, name: &[u8]) -> (u64, bool) {
         let mut key = 0u64;
         for (i, &byte) in name.iter().take(8).enumerate() {
             let rank = self.rank(byte);
-            if rank == 0 {
+            if rank == 0 || (i > 0 && self.contracts(name, i - 1)) {
                 return (key, false);
             }
             if i < 7 {
@@ -158,7 +166,8 @@ impl NameCollator {
 
     /// The order of two names decided by the rank table, or `None` when the
     /// collator must decide. A difference at byte `i` is final when both
-    /// names are ranked through byte `i + 1` (or end before it); a name that
+    /// names are ranked through byte `i + 1` (or end before it) and byte `i`
+    /// forms a unit with neither neighbour; a name that
     /// is a prefix of the other sorts first, as the shorter collation-element
     /// sequence does.
     #[inline]
@@ -170,8 +179,7 @@ impl NameCollator {
                 return None;
             }
             if ra != rb {
-                return (self.ranked_or_end(a, i + 1) && self.ranked_or_end(b, i + 1))
-                    .then(|| ra.cmp(&rb));
+                return (self.stands_alone(a, i) && self.stands_alone(b, i)).then(|| ra.cmp(&rb));
             }
         }
         match a.len().cmp(&b.len()) {
@@ -183,42 +191,53 @@ impl NameCollator {
         }
     }
 
+    /// Whether the ranked byte at `i`, after ranked ones, combines with
+    /// neither of its neighbours.
     #[inline]
-    fn ranked_or_end(&self, name: &[u8], i: usize) -> bool {
-        name.get(i).is_none_or(|&byte| self.rank(byte) != 0)
+    fn stands_alone(&self, name: &[u8], i: usize) -> bool {
+        name.get(i + 1).is_none_or(|&byte| self.rank(byte) != 0)
+            && !(i > 0 && self.contracts(name, i - 1))
+            && !self.contracts(name, i)
     }
 
     /// Whether `name`, extending a shorter name that ends at `at`, sorts after
-    /// it: its next byte is ranked (never ignorable) and cannot combine with
-    /// the byte after it.
+    /// it: its next byte is ranked (never ignorable) and stands alone.
     #[inline]
     fn longer_sorts_after(&self, name: &[u8], at: usize) -> bool {
-        self.rank(name[at]) != 0 && self.ranked_or_end(name, at + 1)
+        self.rank(name[at]) != 0 && self.stands_alone(name, at)
     }
 }
 
-/// Name comparisons over one batch of names (a directory being sorted) with
-/// each name's collation key computed at most once, on first need: ASCII
-/// pairs the rank table decides never build a key, so an ASCII directory
-/// allocates nothing. Names are addressed by a caller-chosen slot (the
-/// arena index, a listing position) below `len`. `Sync`, for rayon sorts.
-pub struct NameSortKeys<'a> {
-    names: &'a NameCollator,
-    len: usize,
-    /// One lazily built key per slot; the table itself is allocated only
-    /// when some comparison first needs a key.
-    keys: OnceLock<Box<[LazyKey]>>,
+/// Collation keys of a fixed list of names, each built on first need; the
+/// table itself is allocated only when some comparison first needs a key. A
+/// directory's names keep theirs as long as its arena, so a filter keystroke
+/// or a new sort order builds none again (#2074).
+#[derive(Debug, Clone, Default)]
+pub struct NameKeys(OnceLock<Box<[LazyKey]>>);
+
+impl NameKeys {
+    #[cfg(test)]
+    pub(crate) fn built(&self, slot: usize) -> Option<&[u8]> {
+        self.0.get()?[slot].get().map(|key| &**key)
+    }
 }
 
 type LazyKey = OnceLock<Box<[u8]>>;
 
+/// Name comparisons over a list of names with each name's collation key
+/// computed at most once ([`NameKeys`]): ASCII pairs the rank table decides
+/// never build a key, so an ASCII directory allocates nothing. Names are
+/// addressed by a slot below `len`, which must mean the same name for as long
+/// as `keys` lives. `Sync`, for rayon sorts.
+pub struct NameSortKeys<'a> {
+    names: &'a NameCollator,
+    len: usize,
+    keys: &'a NameKeys,
+}
+
 impl<'a> NameSortKeys<'a> {
-    pub fn new(names: &'a NameCollator, len: usize) -> Self {
-        Self {
-            names,
-            len,
-            keys: OnceLock::new(),
-        }
+    pub fn new(names: &'a NameCollator, len: usize, keys: &'a NameKeys) -> Self {
+        Self { names, len, keys }
     }
 
     /// [`NameCollator::compare_native`] of the names in slots `ia` and `ib`.
@@ -253,6 +272,7 @@ impl<'a> NameSortKeys<'a> {
     fn key<'w>(&self, slot: usize, wire: impl FnOnce() -> std::borrow::Cow<'w, str>) -> &[u8] {
         let keys = self
             .keys
+            .0
             .get_or_init(|| (0..self.len).map(|_| OnceLock::new()).collect());
         keys[slot].get_or_init(|| self.names.sort_key(&wire()))
     }
@@ -268,30 +288,78 @@ pub fn cmp_native_names(a: &[u8], b: &[u8]) -> Ordering {
     NameCollator::system().compare_native(a, b)
 }
 
-/// Ranks printable ASCII by the collator, then proves the ranking is the
-/// collator's order: every name of one or two ranked characters, listed in
-/// rank-lexicographic order, must compare strictly increasing. That rejects
-/// contractions ("aa" in Danish, "ch" in Czech), characters that differ only
-/// at a secondary level, and punctuation the locale ignores (Thai), any of
-/// which makes ASCII order depend on more than one character at a time.
-/// Assumes no locale contracts three or more ASCII characters without also
-/// contracting their first two, which holds for CLDR's tailorings.
-fn derive_ascii_ranks(collator: &CollatorBorrowed<'_>) -> [u8; 256] {
-    let as_str = |bytes: &[u8]| -> String { bytes.iter().map(|&b| char::from(b)).collect() };
-    let mut chars: Vec<u8> = PRINTABLE.filter(|b| !b.is_ascii_uppercase()).collect();
-    chars.sort_by(|&x, &y| collator.compare(&as_str(&[x]), &as_str(&[y])));
+/// How a locale orders printable ASCII names.
+struct AsciiOrder {
+    /// See [`NameCollator::ascii_ranks`].
+    ranks: [u8; 256],
+    /// See [`NameCollator::contractions`].
+    contractions: Option<Contractions>,
+}
 
-    let mut previous: Option<String> = None;
-    for &first in &chars {
-        let probes =
-            std::iter::once(as_str(&[first])).chain(chars.iter().map(|&s| as_str(&[first, s])));
-        for probe in probes {
-            if let Some(prev) = &previous {
-                if collator.compare(prev, &probe) != Ordering::Less {
-                    return [0; 256];
+/// Bit `y` of entry `x`: the characters `x` and `y` (in either case) sort as
+/// one unit when `y` follows `x`.
+type Contractions = Box<[u128; 128]>;
+
+/// Ranks printable ASCII by the collator, leaving out what the locale does not
+/// order one character at a time:
+///
+/// * a character it ignores, or tells from its neighbour only at a secondary
+///   level (Thai punctuation), gets no rank;
+/// * a pair that sorts as one unit ("aa" in Danish, "ch" in Czech) is listed
+///   in `contractions`.
+///
+/// Then proves the rest is the collator's order: every name of one or two
+/// characters, in rank-lexicographic order without those pairs, must compare
+/// strictly increasing; otherwise nothing is ranked. Assumes that a unit of
+/// three ASCII characters ends in a listed pair (Hungarian "dzs" in "zs",
+/// "ccs" in "cs"), which holds for CLDR's tailorings
+/// (`three_character_names_agree_with_every_tailored_locale`).
+fn derive_ascii_order(collator: &CollatorBorrowed<'_>) -> AsciiOrder {
+    let less = |a: &[u8], b: &[u8]| collator.compare_utf8(a, b) == Ordering::Less;
+    // A unit sorts before its first character, or after every name that
+    // starts with that character: U+FFFF has the highest weight there is.
+    // Only letters form units; the proof below would refuse any other.
+    let is_unit = |x: u8, y: u8| {
+        x.is_ascii_alphabetic()
+            && y.is_ascii_alphabetic()
+            && (!less(&[x], &[x, y]) || !less(&[x, y], &[x, 0xEF, 0xBF, 0xBF]))
+    };
+    let mut chars: Vec<u8> = PRINTABLE
+        .filter(|b| !b.is_ascii_uppercase() && less(b"", &[*b]))
+        .collect();
+    chars.sort_by(|&x, &y| collator.compare_utf8(&[x], &[y]));
+    // A difference between neighbours must outweigh whatever follows it.
+    if let (Some(&low), Some(&high)) = (chars.first(), chars.last()) {
+        let tied: Vec<u8> = chars
+            .windows(2)
+            .filter(|w| !less(&[w[0], high], &[w[1], low]))
+            .flatten()
+            .copied()
+            .collect();
+        chars.retain(|c| !tied.contains(c));
+    }
+
+    let mut contractions: Option<Contractions> = None;
+    let mut previous = Vec::new();
+    for &x in &chars {
+        let (units, seconds): (Vec<u8>, Vec<u8>) = chars.iter().partition(|&&y| is_unit(x, y));
+        for y in units {
+            let table = contractions.get_or_insert_with(|| Box::new([0; 128]));
+            for x in [x, x.to_ascii_uppercase()] {
+                for y in [y, y.to_ascii_uppercase()] {
+                    table[usize::from(x)] |= 1 << y;
                 }
             }
-            previous = Some(probe);
+        }
+        let names = seconds.iter().map(|&y| vec![x, y]);
+        for name in std::iter::once(vec![x]).chain(names) {
+            if !less(&previous, &name) {
+                return AsciiOrder {
+                    ranks: [0; 256],
+                    contractions: None,
+                };
+            }
+            previous = name;
         }
     }
 
@@ -302,7 +370,10 @@ fn derive_ascii_ranks(collator: &CollatorBorrowed<'_>) -> [u8; 256] {
         ranks[usize::from(c)] = rank;
         ranks[usize::from(c.to_ascii_uppercase())] = rank;
     }
-    ranks
+    AsciiOrder {
+        ranks,
+        contractions,
+    }
 }
 
 /// The locale the platform WebView resolves `Intl.Collator()` against, or

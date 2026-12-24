@@ -7,7 +7,7 @@
 //! zero-copy `RowRef<'a>` read API usable directly by both `explorer-tauri` and
 //! any future in-process UI shell (e.g. GPUI).
 
-use crate::collation::{NameCollator, NameSortKeys};
+use crate::collation::{NameCollator, NameKeys, NameSortKeys};
 use crate::wire_path;
 use chrono::{DateTime, Datelike, Local, TimeZone, Timelike};
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
@@ -66,7 +66,7 @@ impl Default for SortSpec {
 
 /// Contiguous, immutable directory snapshot in Structure-of-Arrays form.
 /// Two scans are equal when they read the same entries in the same order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct DirArena {
     dir_path_wire: String,
     path_prefix: String,
@@ -84,7 +84,40 @@ pub struct DirArena {
     mtime_nanos: Vec<u32>,
     /// Sparse sorted table of `(entry_index, wire_symlink_target)`.
     symlink_targets: Vec<(u32, Box<str>)>,
+    /// The names' collation keys by entry index, built as sorts need them.
+    name_keys: NameKeys,
 }
+
+impl PartialEq for DirArena {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            dir_path_wire,
+            path_prefix,
+            names,
+            offsets,
+            lens,
+            flags,
+            sizes,
+            mtimes,
+            mtime_nanos,
+            symlink_targets,
+            // Derived from `names`.
+            name_keys: _,
+        } = self;
+        *dir_path_wire == other.dir_path_wire
+            && *path_prefix == other.path_prefix
+            && *names == other.names
+            && *offsets == other.offsets
+            && *lens == other.lens
+            && *flags == other.flags
+            && *sizes == other.sizes
+            && *mtimes == other.mtimes
+            && *mtime_nanos == other.mtime_nanos
+            && *symlink_targets == other.symlink_targets
+    }
+}
+
+impl Eq for DirArena {}
 
 /// Zero-copy borrowed view of one entry in a [`DirArena`].
 #[derive(Debug, Clone, Copy)]
@@ -453,6 +486,7 @@ impl DirArenaBuilder {
             mtimes: self.mtimes,
             mtime_nanos: self.mtime_nanos,
             symlink_targets: self.symlink_targets,
+            name_keys: NameKeys::default(),
         }
     }
 }
@@ -552,6 +586,7 @@ impl DirArena {
             mtimes,
             mtime_nanos,
             symlink_targets,
+            name_keys: NameKeys::default(),
         }
     }
 
@@ -624,17 +659,10 @@ impl DirArena {
             return;
         }
         let collator = NameCollator::system();
-        // Collation keys are addressed by position in `indices`, so a filtered
-        // view's table is sized by its rows, not the whole directory.
-        let names = NameSortKeys::new(collator, indices.len());
-        let name_order = |a: &Row, b: &Row| {
-            let (ia, ib) = (a.idx as usize, b.idx as usize);
-            names.compare_native(
-                a.pos as usize,
-                self.name_bytes(ia),
-                b.pos as usize,
-                self.name_bytes(ib),
-            )
+        let names = NameSortKeys::new(collator, self.len(), &self.name_keys);
+        let name_order = |a: &u32, b: &u32| {
+            let (ia, ib) = (*a as usize, *b as usize);
+            names.compare_native(ia, self.name_bytes(ia), ib, self.name_bytes(ib))
         };
         let directed = |ord: Ordering| match spec.direction {
             SortDirection::Asc => ord,
@@ -644,20 +672,20 @@ impl DirArena {
             SortField::Name => self.sort_indices_by_name(collator, &names, indices, spec.direction),
             SortField::Size => self.sort_rows(indices, |a, b| {
                 self.dirs_first(a, b).then_with(|| {
-                    directed(self.sizes[a.idx as usize].cmp(&self.sizes[b.idx as usize]))
+                    directed(self.sizes[*a as usize].cmp(&self.sizes[*b as usize]))
                         .then_with(|| name_order(a, b))
                 })
             }),
             SortField::Modified => self.sort_rows(indices, |a, b| {
                 self.dirs_first(a, b).then_with(|| {
-                    directed(self.mtimes[a.idx as usize].cmp(&self.mtimes[b.idx as usize]))
+                    directed(self.mtimes[*a as usize].cmp(&self.mtimes[*b as usize]))
                         .then_with(|| name_order(a, b))
                 })
             }),
             SortField::Type => self.sort_rows(indices, |a, b| {
                 self.dirs_first(a, b).then_with(|| {
-                    let ea = extension_bytes(self.name_bytes(a.idx as usize));
-                    let eb = extension_bytes(self.name_bytes(b.idx as usize));
+                    let ea = extension_bytes(self.name_bytes(*a as usize));
+                    let eb = extension_bytes(self.name_bytes(*b as usize));
                     // `sortEntries` compares lowercased extensions with `<`
                     // (UTF-16 code units), then names with the collator.
                     directed(cmp_extension(ea, eb).then_with(|| name_order(a, b)))
@@ -666,32 +694,24 @@ impl DirArena {
         }
     }
 
-    #[inline]
-    fn dirs_first(&self, a: &Row, b: &Row) -> Ordering {
-        self.is_not_dir(a.idx as usize)
-            .cmp(&self.is_not_dir(b.idx as usize))
+    /// Where entry `i`'s collation key is, once built.
+    #[cfg(test)]
+    pub(crate) fn name_key_ptr(&self, i: usize) -> Option<*const u8> {
+        self.name_keys.built(i).map(<[u8]>::as_ptr)
     }
 
-    /// Stable sort of `indices` by `cmp` over (index, original position) rows.
-    fn sort_rows<F>(&self, indices: &mut [u32], cmp: F)
-    where
-        F: Fn(&Row, &Row) -> Ordering + Sync,
-    {
-        let mut rows: Vec<Row> = indices
-            .iter()
-            .enumerate()
-            .map(|(pos, &idx)| Row {
-                idx,
-                pos: pos as u32,
-            })
-            .collect();
-        if rows.len() >= PARALLEL_SORT_THRESHOLD {
-            rows.par_sort_by(&cmp);
+    #[inline]
+    fn dirs_first(&self, a: &u32, b: &u32) -> Ordering {
+        self.is_not_dir(*a as usize)
+            .cmp(&self.is_not_dir(*b as usize))
+    }
+
+    /// Stable sort of `indices` by `cmp`.
+    fn sort_rows(&self, indices: &mut [u32], cmp: impl Fn(&u32, &u32) -> Ordering + Sync) {
+        if indices.len() >= PARALLEL_SORT_THRESHOLD {
+            indices.par_sort_by(cmp);
         } else {
-            rows.sort_by(&cmp);
-        }
-        for (dst, row) in indices.iter_mut().zip(rows) {
-            *dst = row.idx;
+            indices.sort_by(cmp);
         }
     }
 
@@ -707,7 +727,7 @@ impl DirArena {
             return;
         }
         let collator = NameCollator::system();
-        let names = NameSortKeys::new(collator, n);
+        let names = NameSortKeys::new(collator, self.len(), &self.name_keys);
         let mut slots: Vec<NameSlot> = indices
             .iter()
             .enumerate()
@@ -719,7 +739,7 @@ impl DirArena {
         // key on demand.)
         if n >= PARALLEL_KEY_THRESHOLD && slots.iter().any(|s| s.prefix & PREFIX_SLOW_BIT != 0) {
             slots.par_iter().for_each(|s| {
-                names.prepare_native(s.pos as usize, self.name_bytes(s.idx as usize));
+                names.prepare_native(s.idx as usize, self.name_bytes(s.idx as usize));
             });
         }
         // The name order is total over distinct names; the position tie-break
@@ -810,9 +830,9 @@ impl DirArena {
             }
         }
         let ord = names.compare_native(
-            a.pos as usize,
+            a.idx as usize,
             self.name_bytes(a.idx as usize),
-            b.pos as usize,
+            b.idx as usize,
             self.name_bytes(b.idx as usize),
         );
         match direction {
@@ -826,15 +846,7 @@ impl DirArena {
 struct NameSlot {
     prefix: u64,
     idx: u32,
-    /// Position in the `indices` being sorted: the slot of this name's
-    /// collation key in the sort's `NameSortKeys`.
-    pos: u32,
-}
-
-/// An arena index and its position in the `indices` being sorted.
-#[derive(Clone, Copy)]
-struct Row {
-    idx: u32,
+    /// Position in the `indices` being sorted.
     pos: u32,
 }
 

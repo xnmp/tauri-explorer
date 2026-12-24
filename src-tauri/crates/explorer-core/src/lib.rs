@@ -10,7 +10,7 @@ pub mod pane_model;
 pub mod vfs;
 pub mod wire_path;
 
-pub use collation::{cmp_native_names, cmp_wire_names, NameCollator, NameSortKeys};
+pub use collation::{cmp_native_names, cmp_wire_names, NameCollator, NameKeys, NameSortKeys};
 pub use dir_arena::{
     compute_path_prefix, format_local_iso, is_hidden_name, DirArena, DirArenaBuilder,
     MtimeFormatter, RowRef, SortDirection, SortField, SortSpec, EMPTY_SHIFT, FLAG_DIRECTORY,

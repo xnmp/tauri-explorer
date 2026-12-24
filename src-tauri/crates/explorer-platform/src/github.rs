@@ -807,6 +807,262 @@ pub async fn git_open_prs(repo_root: String) -> Result<Vec<PrInfo>, AppError> {
     .await?
 }
 
+/// Explicit GitHub mutation request; strings are passed as argv, never a shell.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PrAction {
+    Create {
+        repo_slug: String,
+        head_branch: String,
+        title: String,
+        body: String,
+        base: String,
+    },
+    Merge {
+        repo_slug: String,
+        pr_number: u64,
+        method: PrMergeMethod,
+    },
+    Approve {
+        repo_slug: String,
+        pr_number: u64,
+    },
+}
+
+impl PrAction {
+    pub fn repo_slug(&self) -> &str {
+        match self {
+            PrAction::Create { repo_slug, .. }
+            | PrAction::Merge { repo_slug, .. }
+            | PrAction::Approve { repo_slug, .. } => repo_slug,
+        }
+    }
+
+    pub fn pr_number(&self) -> Option<u64> {
+        match self {
+            PrAction::Create { .. } => None,
+            PrAction::Merge { pr_number, .. } | PrAction::Approve { pr_number, .. } => {
+                Some(*pr_number)
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PrMergeMethod {
+    Merge,
+    Squash,
+    Rebase,
+}
+
+impl PrMergeMethod {
+    pub const ALL: [PrMergeMethod; 3] = [
+        PrMergeMethod::Squash,
+        PrMergeMethod::Merge,
+        PrMergeMethod::Rebase,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PrMergeMethod::Squash => "Squash",
+            PrMergeMethod::Merge => "Merge commit",
+            PrMergeMethod::Rebase => "Rebase",
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+#[path = "../test_support/github_pr_actions.rs"]
+mod pr_actions_tests;
+
+// All windows and worktrees targeting one GitHub repository share admission.
+static PR_MUTATIONS: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+struct PrMutationGuard(String);
+impl PrMutationGuard {
+    fn acquire(slug: &str) -> Result<Self, AppError> {
+        let key = format!("github.com/{}", slug.to_ascii_lowercase());
+        if !PR_MUTATIONS.lock().unwrap().insert(key.clone()) {
+            return Err(AppError::Service {
+                code: "pr_mutation_busy".into(),
+                message: "A GitHub PR action is already running for this repository".into(),
+            });
+        }
+        Ok(Self(key))
+    }
+}
+impl Drop for PrMutationGuard {
+    fn drop(&mut self) {
+        PR_MUTATIONS.lock().unwrap().remove(&self.0);
+    }
+}
+fn uncertain_pr_mutation(detail: impl std::fmt::Display) -> AppError {
+    AppError::Service {
+        code: "pr_mutation_uncertain".into(),
+        message: format!(
+            "GitHub may have applied this PR action; check GitHub before retrying. {detail}"
+        ),
+    }
+}
+
+/// Runs a confirmed mutation against the same selected remote used by badges.
+/// The executable parameter isolates subprocess tests without global PATH edits.
+fn execute_pr_action(
+    repo_root: &str,
+    request: PrAction,
+    executable: &Path,
+) -> Result<String, AppError> {
+    let slug = github_repo_slug(repo_root)?;
+    let expected_slug = match &request {
+        PrAction::Create { repo_slug, .. }
+        | PrAction::Merge { repo_slug, .. }
+        | PrAction::Approve { repo_slug, .. } => repo_slug,
+    };
+    if &slug != expected_slug {
+        return Err(AppError::Other(
+            "GitHub remote changed; reopen the PR dialog after refreshing the graph".into(),
+        ));
+    }
+    let mut args = vec!["pr".to_string()];
+    match request {
+        PrAction::Create {
+            repo_slug: _,
+            head_branch,
+            title,
+            body,
+            base,
+        } => {
+            // Any existing local branch may be proposed, not only HEAD's: the
+            // graph offers creation from every local branch pill (#1847).
+            // An unpushed branch is reported by `gh pr create --head` itself.
+            let repo = open_repo_at(repo_root)?;
+            match repo.find_branch(&head_branch, git2::BranchType::Local) {
+                Ok(_) => {}
+                Err(error) if error.code() == git2::ErrorCode::NotFound => {
+                    return Err(AppError::Other(format!(
+                        "Branch {head_branch} no longer exists; refresh the graph"
+                    )));
+                }
+                Err(error) => return Err(to_app_err(error)),
+            }
+            if title.trim().is_empty() || base.trim().is_empty() {
+                return Err(AppError::Other(
+                    "PR title and base branch are required".into(),
+                ));
+            }
+            args.extend([
+                "create".into(),
+                "--repo".into(),
+                format!("github.com/{slug}"),
+                "--head".into(),
+                head_branch,
+                "--base".into(),
+                base,
+                "--title".into(),
+                title,
+                "--body".into(),
+                body,
+            ]);
+        }
+        PrAction::Merge {
+            pr_number, method, ..
+        } => {
+            let flag = match method {
+                PrMergeMethod::Merge => "--merge",
+                PrMergeMethod::Squash => "--squash",
+                PrMergeMethod::Rebase => "--rebase",
+            };
+            args.extend([
+                "merge".into(),
+                pr_number.to_string(),
+                "--repo".into(),
+                format!("github.com/{slug}"),
+                flag.into(),
+            ]);
+        }
+        PrAction::Approve { pr_number, .. } => {
+            args.extend([
+                "review".into(),
+                pr_number.to_string(),
+                "--repo".into(),
+                format!("github.com/{slug}"),
+                "--approve".into(),
+            ]);
+        }
+    }
+    let admission = PrMutationGuard::acquire(&slug)?;
+    let mut command = Command::new(executable);
+    command
+        .no_console()
+        .args(&args)
+        .current_dir(crate::git_common::repo_dir(repo_root)?)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let child = command.spawn().map_err(gh_command_error)?;
+    let result = child.wait_with_output().map_err(uncertain_pr_mutation);
+    // A remote may have accepted work even when the client reports an error.
+    // Evict cached badges on either outcome so the next fetch reconciles truth.
+    {
+        let mut cache = PR_CACHE.lock().unwrap();
+        PR_CACHE_REVISION.fetch_add(1, Ordering::Relaxed);
+        cache.remove(&slug);
+    }
+    let output = match result {
+        Ok(output) => output,
+        Err(error) => {
+            // wait_with_output can fail before reaping the child. Fail closed:
+            // keep this target admitted until process exit instead of risking
+            // a duplicate while an unobserved child still runs.
+            std::mem::forget(admission);
+            return Err(error);
+        }
+    };
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(uncertain_pr_mutation(if message.is_empty() {
+            "GitHub CLI PR action failed".into()
+        } else {
+            message
+        }));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+pub async fn git_pr_action(repo_root: String, request: PrAction) -> Result<String, AppError> {
+    crate::executor::spawn_blocking(move || {
+        execute_pr_action(&repo_root, request, &crate::service_endpoints::gh())
+    })
+    .await
+    .map_err(uncertain_pr_mutation)?
+}
+
+/// Repository identity the create dialog displays and the backend rechecks.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrContext {
+    pub repo_slug: String,
+}
+
+fn pr_context(repo_root: &str) -> Result<PrContext, AppError> {
+    Ok(PrContext {
+        repo_slug: github_repo_slug(repo_root)?,
+    })
+}
+
+pub async fn git_pr_context(repo_root: String) -> Result<PrContext, AppError> {
+    crate::executor::spawn_blocking(move || pr_context(&repo_root)).await?
+}
+
+#[cfg(all(test, unix))]
+#[path = "../test_support/github_pr_mutation_repair.rs"]
+mod pr_mutation_repair_tests;
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1182,259 +1438,3 @@ mod tests {
         assert_eq!(PrInfo::from(pull).body, None);
     }
 }
-
-/// Explicit GitHub mutation request; strings are passed as argv, never a shell.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(
-    tag = "action",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum PrAction {
-    Create {
-        repo_slug: String,
-        head_branch: String,
-        title: String,
-        body: String,
-        base: String,
-    },
-    Merge {
-        repo_slug: String,
-        pr_number: u64,
-        method: PrMergeMethod,
-    },
-    Approve {
-        repo_slug: String,
-        pr_number: u64,
-    },
-}
-
-impl PrAction {
-    pub fn repo_slug(&self) -> &str {
-        match self {
-            PrAction::Create { repo_slug, .. }
-            | PrAction::Merge { repo_slug, .. }
-            | PrAction::Approve { repo_slug, .. } => repo_slug,
-        }
-    }
-
-    pub fn pr_number(&self) -> Option<u64> {
-        match self {
-            PrAction::Create { .. } => None,
-            PrAction::Merge { pr_number, .. } | PrAction::Approve { pr_number, .. } => {
-                Some(*pr_number)
-            }
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PrMergeMethod {
-    Merge,
-    Squash,
-    Rebase,
-}
-
-impl PrMergeMethod {
-    pub const ALL: [PrMergeMethod; 3] = [
-        PrMergeMethod::Squash,
-        PrMergeMethod::Merge,
-        PrMergeMethod::Rebase,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            PrMergeMethod::Squash => "Squash",
-            PrMergeMethod::Merge => "Merge commit",
-            PrMergeMethod::Rebase => "Rebase",
-        }
-    }
-}
-
-#[cfg(all(test, unix))]
-#[path = "../test_support/github_pr_actions.rs"]
-mod pr_actions_tests;
-
-// All windows and worktrees targeting one GitHub repository share admission.
-static PR_MUTATIONS: LazyLock<Mutex<HashSet<String>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
-struct PrMutationGuard(String);
-impl PrMutationGuard {
-    fn acquire(slug: &str) -> Result<Self, AppError> {
-        let key = format!("github.com/{}", slug.to_ascii_lowercase());
-        if !PR_MUTATIONS.lock().unwrap().insert(key.clone()) {
-            return Err(AppError::Service {
-                code: "pr_mutation_busy".into(),
-                message: "A GitHub PR action is already running for this repository".into(),
-            });
-        }
-        Ok(Self(key))
-    }
-}
-impl Drop for PrMutationGuard {
-    fn drop(&mut self) {
-        PR_MUTATIONS.lock().unwrap().remove(&self.0);
-    }
-}
-fn uncertain_pr_mutation(detail: impl std::fmt::Display) -> AppError {
-    AppError::Service {
-        code: "pr_mutation_uncertain".into(),
-        message: format!(
-            "GitHub may have applied this PR action; check GitHub before retrying. {detail}"
-        ),
-    }
-}
-
-/// Runs a confirmed mutation against the same selected remote used by badges.
-/// The executable parameter isolates subprocess tests without global PATH edits.
-fn execute_pr_action(
-    repo_root: &str,
-    request: PrAction,
-    executable: &Path,
-) -> Result<String, AppError> {
-    let slug = github_repo_slug(repo_root)?;
-    let expected_slug = match &request {
-        PrAction::Create { repo_slug, .. }
-        | PrAction::Merge { repo_slug, .. }
-        | PrAction::Approve { repo_slug, .. } => repo_slug,
-    };
-    if &slug != expected_slug {
-        return Err(AppError::Other(
-            "GitHub remote changed; reopen the PR dialog after refreshing the graph".into(),
-        ));
-    }
-    let mut args = vec!["pr".to_string()];
-    match request {
-        PrAction::Create {
-            repo_slug: _,
-            head_branch,
-            title,
-            body,
-            base,
-        } => {
-            // Any existing local branch may be proposed, not only HEAD's: the
-            // graph offers creation from every local branch pill (#1847).
-            // An unpushed branch is reported by `gh pr create --head` itself.
-            let repo = open_repo_at(repo_root)?;
-            match repo.find_branch(&head_branch, git2::BranchType::Local) {
-                Ok(_) => {}
-                Err(error) if error.code() == git2::ErrorCode::NotFound => {
-                    return Err(AppError::Other(format!(
-                        "Branch {head_branch} no longer exists; refresh the graph"
-                    )));
-                }
-                Err(error) => return Err(to_app_err(error)),
-            }
-            if title.trim().is_empty() || base.trim().is_empty() {
-                return Err(AppError::Other(
-                    "PR title and base branch are required".into(),
-                ));
-            }
-            args.extend([
-                "create".into(),
-                "--repo".into(),
-                format!("github.com/{slug}"),
-                "--head".into(),
-                head_branch,
-                "--base".into(),
-                base,
-                "--title".into(),
-                title,
-                "--body".into(),
-                body,
-            ]);
-        }
-        PrAction::Merge {
-            pr_number, method, ..
-        } => {
-            let flag = match method {
-                PrMergeMethod::Merge => "--merge",
-                PrMergeMethod::Squash => "--squash",
-                PrMergeMethod::Rebase => "--rebase",
-            };
-            args.extend([
-                "merge".into(),
-                pr_number.to_string(),
-                "--repo".into(),
-                format!("github.com/{slug}"),
-                flag.into(),
-            ]);
-        }
-        PrAction::Approve { pr_number, .. } => {
-            args.extend([
-                "review".into(),
-                pr_number.to_string(),
-                "--repo".into(),
-                format!("github.com/{slug}"),
-                "--approve".into(),
-            ]);
-        }
-    }
-    let admission = PrMutationGuard::acquire(&slug)?;
-    let mut command = Command::new(executable);
-    command
-        .no_console()
-        .args(&args)
-        .current_dir(crate::git_common::repo_dir(repo_root)?)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let child = command.spawn().map_err(gh_command_error)?;
-    let result = child.wait_with_output().map_err(uncertain_pr_mutation);
-    // A remote may have accepted work even when the client reports an error.
-    // Evict cached badges on either outcome so the next fetch reconciles truth.
-    {
-        let mut cache = PR_CACHE.lock().unwrap();
-        PR_CACHE_REVISION.fetch_add(1, Ordering::Relaxed);
-        cache.remove(&slug);
-    }
-    let output = match result {
-        Ok(output) => output,
-        Err(error) => {
-            // wait_with_output can fail before reaping the child. Fail closed:
-            // keep this target admitted until process exit instead of risking
-            // a duplicate while an unobserved child still runs.
-            std::mem::forget(admission);
-            return Err(error);
-        }
-    };
-    if !output.status.success() {
-        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(uncertain_pr_mutation(if message.is_empty() {
-            "GitHub CLI PR action failed".into()
-        } else {
-            message
-        }));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
-
-pub async fn git_pr_action(repo_root: String, request: PrAction) -> Result<String, AppError> {
-    crate::executor::spawn_blocking(move || {
-        execute_pr_action(&repo_root, request, &crate::service_endpoints::gh())
-    })
-    .await
-    .map_err(uncertain_pr_mutation)?
-}
-
-/// Repository identity the create dialog displays and the backend rechecks.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PrContext {
-    pub repo_slug: String,
-}
-
-fn pr_context(repo_root: &str) -> Result<PrContext, AppError> {
-    Ok(PrContext {
-        repo_slug: github_repo_slug(repo_root)?,
-    })
-}
-
-pub async fn git_pr_context(repo_root: String) -> Result<PrContext, AppError> {
-    crate::executor::spawn_blocking(move || pr_context(&repo_root)).await?
-}
-
-#[cfg(all(test, unix))]
-#[path = "../test_support/github_pr_mutation_repair.rs"]
-mod pr_mutation_repair_tests;

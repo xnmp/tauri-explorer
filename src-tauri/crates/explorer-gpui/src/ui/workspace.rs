@@ -824,6 +824,7 @@ impl WorkspaceView {
         if let Some(id) = leaf.file_view {
             state.file_view_choice = Some(id).filter(|id| !id.is_empty());
         }
+        state.address_bar = leaf.address_bar;
         if let Some(expanded) = peeks.filter(|p| !p.is_empty()) {
             state.peek = PeekSession::seeded(expanded.clone());
         }
@@ -844,6 +845,7 @@ impl WorkspaceView {
                 view: None,
                 git_graph: None,
                 file_view: None,
+                address_bar: None,
             };
             return (leaf, ExpandedPaths::default());
         };
@@ -854,6 +856,7 @@ impl WorkspaceView {
             git_graph: pane.saved_graph(cx),
             file_view: Some(pane.state.file_view_choice.clone().unwrap_or_default())
                 .filter(|id| *id != AppState::get(cx).settings.default_file_view),
+            address_bar: pane.state.address_bar,
         };
         (leaf, pane.state.peek.expanded.clone())
     }
@@ -1617,6 +1620,7 @@ impl WorkspaceView {
                 path: st.path().to_string(),
                 view: st.view,
                 file_view: st.file_view_choice.clone(),
+                address_bar: st.address_bar,
                 peeks: st.peek.expanded.clone(),
                 closed_seq: AppState::next_close_seq(cx),
             };
@@ -1643,6 +1647,7 @@ impl WorkspaceView {
                 let mut state = self.initial_pane_state(&record.path, cx);
                 state.view = record.view;
                 state.file_view_choice = record.file_view;
+                state.address_bar = record.address_bar;
                 if !record.peeks.is_empty() {
                     state.peek = PeekSession::seeded(record.peeks);
                 }
@@ -1702,10 +1707,14 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         self.end_address_edit(window, cx);
-        // A new tab takes the Miller choice of the pane it opened from; a
-        // pane following Settings passes that on by having none (#1964).
+        // A new tab takes the Miller and address bar choices of the pane it
+        // opened from; a pane following Settings passes that on by having
+        // none (#1964, #2387).
         let source = self.panes.get(&self.model.active_pane()).cloned();
-        let miller = source.as_ref().and_then(|p| p.read(cx).state.miller);
+        let (miller, address_bar) = source.as_ref().map_or((None, None), |p| {
+            let state = &p.read(cx).state;
+            (state.miller, state.address_bar)
+        });
         let id = self.alloc_pane();
         // A new tab on the source pane's own folder is seeded with its rows,
         // view and sort, and selects the row its listing will pick, so it
@@ -1716,6 +1725,7 @@ impl WorkspaceView {
             _ => self.initial_pane_state(path, cx),
         };
         state.miller = miller;
+        state.address_bar = address_bar;
         if let Some(expanded) = peeks {
             state.peek = PeekSession::seeded(expanded);
         }
@@ -1871,6 +1881,14 @@ impl WorkspaceView {
                 if !self.active_pane().read(cx).holds_focus(window, cx) {
                     self.focus_active(window, cx);
                 }
+            }
+            // The active pane's own, saved with it (#2387); Settings holds
+            // what the other panes follow.
+            ToggleAddressBar => {
+                let shown = !self.effective_settings(cx).show_address_bar;
+                let pane = self.active_pane();
+                pane.update(cx, |p, _| p.state.address_bar = Some(shown));
+                self.persist_session(cx);
             }
             ToggleScmTreeView => {
                 AppState::update_settings(cx, |s| s.scm_tree_view = !s.scm_tree_view)
@@ -4711,13 +4729,11 @@ impl Render for WorkspaceView {
         // Every pane has its own navigation bar (`ExplorerPane.svelte`),
         // which shows the commit graph in place of the bar, not under it.
         let mut navs: HashMap<PaneId, AnyElement> = HashMap::new();
-        if settings.show_address_bar {
-            for id in &pane_ids {
-                let graph_shown = self.panes[id].read(cx).graph().is_some();
-                if !graph_shown {
-                    let bar = self.render_nav_bar(*id, &tk, &lt, window, cx);
-                    navs.insert(*id, bar);
-                }
+        for id in &pane_ids {
+            let graph_shown = self.panes[id].read(cx).graph().is_some();
+            if !graph_shown && self.shows_address_bar(*id, cx) {
+                let bar = self.render_nav_bar(*id, &tk, &lt, window, cx);
+                navs.insert(*id, bar);
             }
         }
         // A lone pane's bar heads the pane column; a split's sit in their panes.

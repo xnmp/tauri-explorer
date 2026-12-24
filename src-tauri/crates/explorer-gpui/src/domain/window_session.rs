@@ -33,6 +33,9 @@ pub struct SavedLeaf {
     /// pane chose its own views over the default one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_view: Option<String>,
+    /// The pane's own choice to show or hide its address bar (#2387).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address_bar: Option<bool>,
 }
 
 /// One persisted pane layout tree.
@@ -49,6 +52,7 @@ impl SavedNode {
             view: None,
             git_graph: None,
             file_view: None,
+            address_bar: None,
         })
     }
 
@@ -108,6 +112,7 @@ impl SavedTab {
                 view,
                 git_graph: None,
                 file_view: None,
+                address_bar: None,
             }),
             active_leaf: 0,
             name: None,
@@ -443,6 +448,7 @@ pub struct ClosedPaneRecord {
     pub path: String,
     pub view: ViewMode,
     pub file_view: Option<String>,
+    pub address_bar: Option<bool>,
     pub peeks: ExpandedPaths,
     pub closed_seq: u64,
 }

@@ -27,6 +27,7 @@ use crate::domain::paths;
 use crate::domain::toast::ToastKind;
 use crate::model::history;
 use crate::model::pane::PaneState;
+use crate::model::workspace::PaneId;
 use crate::ui::app_state::AppState;
 use crate::ui::button::Unavailable as _;
 use crate::ui::field;
@@ -85,14 +86,14 @@ impl WorkspaceView {
         self.file_picker.as_ref().map(|p| &p.request)
     }
 
-    /// The settings this window draws and loads by: a picker has its own
-    /// sidebar switch, always its address bar, and no status bar or
-    /// preview (`FilePicker.svelte`).
+    /// The settings this window draws and loads by, with the active pane's
+    /// address bar: a picker has its own sidebar switch, always its address
+    /// bar, and no status bar or preview (`FilePicker.svelte`).
     pub(crate) fn effective_settings(&self, cx: &App) -> crate::domain::settings::Settings {
         let mut settings = AppState::get(cx).settings.clone();
+        settings.show_address_bar = self.shows_address_bar(self.model.active_pane(), cx);
         if let Some(prefs) = self.picker_prefs() {
             settings.show_sidebar = prefs.show_sidebar;
-            settings.show_address_bar = true;
             settings.show_status_bar = false;
             settings.show_preview_pane = false;
         } else {
@@ -101,6 +102,17 @@ impl WorkspaceView {
             settings.show_preview_pane = pins.preview.unwrap_or(settings.show_preview_pane);
         }
         settings
+    }
+
+    /// Whether `pane` shows its address bar: its own choice, else the
+    /// setting (#2387). A picker's always does.
+    pub(crate) fn shows_address_bar(&self, pane: PaneId, cx: &App) -> bool {
+        self.file_picker.is_some()
+            || self
+                .panes
+                .get(&pane)
+                .and_then(|p| p.read(cx).state.address_bar)
+                .unwrap_or(AppState::get(cx).settings.show_address_bar)
     }
 
     /// The picker's panel switches as drawn.

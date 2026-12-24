@@ -844,7 +844,10 @@ fn entry(fx: &Fixture, name: &str) -> String {
     let root = explorer_gpui::domain::wire::canonicalize(fx._dir.path()).unwrap();
     format!(
         "entry-{}",
-        explorer_gpui::domain::wire::to_wire(&root.join(name))
+        // By component: Windows' paths have no `/`.
+        explorer_gpui::domain::wire::to_wire(
+            &root.join(name.split('/').collect::<std::path::PathBuf>())
+        )
     )
 }
 

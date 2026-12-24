@@ -201,7 +201,7 @@ fn fetch_avatar(url: &str) -> Result<Vec<u8>, ()> {
         .map_err(|_| ())?
         .body_mut()
         .with_config()
-        .limit((MAX_AVATAR_BYTES + 1) as u64)
+        .limit(MAX_AVATAR_BYTES as u64)
         .read_to_vec()
         .map_err(|_| ())
 }

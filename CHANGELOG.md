@@ -2,6 +2,34 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.53.0 — 2026-12-25
+
+Bevel, a 90s layout, and an address bar you can hide in one pane.
+
+### Added
+
+- The Bevel layout: raised panels with title bars, sunken lists, and scrollbars
+  with arrow buttons. It works with any colour theme (#2388).
+- The Classic colour theme, grey and navy, and the Pixel icon pack, which Bevel
+  suggests while Icon Theme follows the colour theme (#2388).
+
+### Changed
+
+- Toggle Address Bar shows or hides it in the pane you are in, not in every pane.
+  The app remembers it for each pane. The switch in Settings is for the panes
+  you have not changed (#2387).
+- Large folders sort by name two to three times faster in Danish, Norwegian,
+  Czech, Hungarian, Thai and other languages with their own letter order, and
+  filtering or re-sorting folders with accented names is faster in every
+  language (#2074).
+
+### Fixed
+
+- Windows: permanently deleting items from the Recycle Bin no longer stops
+  partway because a finished deletion was reported as uncertain (#2303).
+- Windows: helper programs can no longer be left suspended when security
+  software adds a thread to them (#2095).
+
 ## v0.52.1 — 2026-12-24
 
 Drag something to the edge of a pane to open it beside what you have.

@@ -1,7 +1,7 @@
 //! Attach a suspended launcher before it can create any descendants.
 use std::{cell::Cell, io, os::windows::io::AsRawHandle, process::Child};
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
+    Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, HANDLE, INVALID_HANDLE_VALUE},
     System::{
         Diagnostics::ToolHelp::*,
         JobObjects::*,
@@ -61,6 +61,9 @@ impl Job {
         }
         Ok(job)
     }
+    /// Puts a child created suspended (`CREATE_SUSPENDED`) in the job, then
+    /// resumes all its threads: one that security software added first must
+    /// not leave the primary thread suspended (#2095).
     pub fn attach_and_resume(&self, child: &mut Child) -> io::Result<()> {
         // SAFETY: Child retains this process handle. Its primary thread has
         // CREATE_SUSPENDED, so no descendant can escape before assignment.
@@ -77,28 +80,38 @@ impl Job {
             ..Default::default()
         };
         let result = (|| {
+            let mut resumed_any = false;
             let mut found = unsafe { Thread32First(snapshot, &mut entry) } != 0;
             while found {
                 if entry.th32OwnerProcessID == child.id() {
                     let thread =
                         unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
                     if thread.is_null() {
-                        return Err(io::Error::last_os_error());
-                    }
-                    let resumed = unsafe { ResumeThread(thread) };
-                    let error = if resumed == u32::MAX {
-                        Some(io::Error::last_os_error())
+                        let error = io::Error::last_os_error();
+                        // One that ended since the snapshot. The suspended
+                        // primary thread cannot have.
+                        if error.raw_os_error() != Some(ERROR_INVALID_PARAMETER as i32) {
+                            return Err(error);
+                        }
                     } else {
-                        None
-                    };
-                    unsafe {
-                        CloseHandle(thread);
+                        let resumed = unsafe { ResumeThread(thread) };
+                        let error = io::Error::last_os_error();
+                        unsafe {
+                            CloseHandle(thread);
+                        }
+                        if resumed == u32::MAX {
+                            return Err(error);
+                        }
+                        resumed_any = true;
                     }
-                    return error.map_or(Ok(()), Err);
                 }
                 found = unsafe { Thread32Next(snapshot, &mut entry) } != 0;
             }
-            Err(io::Error::other("Suspended process thread is unavailable"))
+            if resumed_any {
+                Ok(())
+            } else {
+                Err(io::Error::other("Suspended process thread is unavailable"))
+            }
         })();
         unsafe {
             CloseHandle(snapshot);
@@ -126,5 +139,104 @@ impl Job {
 impl Drop for Job {
     fn drop(&mut self) {
         self.terminate();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::System::{
+        LibraryLoader::{GetModuleHandleA, GetProcAddress},
+        Threading::{
+            CreateRemoteThread, SuspendThread, CREATE_NO_WINDOW, CREATE_SUSPENDED, INFINITE,
+        },
+    };
+
+    fn powershell(script: &str) -> Child {
+        Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
+            .spawn()
+            .unwrap()
+    }
+
+    /// The child's exit code once it ran in a job with `limits`.
+    fn exit_code(script: &str, limits: JobLimits) -> i32 {
+        let mut child = powershell(script);
+        let job = Job::with_limits(limits).unwrap();
+        job.attach_and_resume(&mut child).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                return status.code().unwrap();
+            }
+            assert!(Instant::now() < deadline, "{script:?} was never stopped");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_child_without_limits_runs_to_its_own_exit_code() {
+        assert_eq!(exit_code("exit 7", JobLimits::default()), 7);
+    }
+
+    #[test]
+    fn a_child_over_its_memory_limit_cannot_allocate() {
+        let script = "$ErrorActionPreference='Stop'; \
+                      try { $a = New-Object byte[] 1GB; exit 7 } catch { exit 8 }";
+        assert_eq!(exit_code(script, JobLimits::default()), 7);
+        let limits = JobLimits {
+            memory_bytes: Some(512 << 20),
+            ..Default::default()
+        };
+        assert_eq!(exit_code(script, limits), 8);
+    }
+
+    #[test]
+    fn a_child_over_its_cpu_limit_is_ended() {
+        let limits = JobLimits {
+            cpu_seconds: Some(2),
+            ..Default::default()
+        };
+        assert_ne!(exit_code("while ($true) {}", limits), 0);
+    }
+
+    /// #2095: a second thread added while the child is suspended.
+    #[test]
+    fn every_thread_of_the_child_is_resumed() {
+        let mut child = powershell("Start-Sleep -Seconds 60");
+        // SAFETY: kernel32 is mapped at one address in every process, so its
+        // `Sleep`, a valid thread routine, is the child's too.
+        let added = unsafe {
+            let kernel = GetModuleHandleA(c"kernel32.dll".as_ptr().cast());
+            let sleep = GetProcAddress(kernel, c"Sleep".as_ptr().cast()).unwrap();
+            CreateRemoteThread(
+                child.as_raw_handle(),
+                std::ptr::null(),
+                0,
+                Some(std::mem::transmute::<
+                    unsafe extern "system" fn() -> isize,
+                    unsafe extern "system" fn(*mut core::ffi::c_void) -> u32,
+                >(sleep)),
+                INFINITE as usize as *const _,
+                CREATE_SUSPENDED,
+                std::ptr::null_mut(),
+            )
+        };
+        assert!(!added.is_null(), "{}", io::Error::last_os_error());
+        let job = Job::new().unwrap();
+        job.attach_and_resume(&mut child).unwrap();
+        // The count before this call: 0 for a thread that was running.
+        let suspended = unsafe { SuspendThread(added) };
+        unsafe { CloseHandle(added) };
+        job.terminate();
+        child.wait().unwrap();
+        assert_eq!(suspended, 0, "the added thread was left suspended");
     }
 }

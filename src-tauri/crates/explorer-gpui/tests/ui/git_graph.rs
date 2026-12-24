@@ -5298,7 +5298,17 @@ fn rows_stack_at_the_fractional_pitch_with_their_lanes_abutting(cx: &mut TestApp
 #[gpui_kit::test]
 fn bevel_bars_leave_each_other_and_the_rows_clear(cx: &mut TestAppContext) {
     let (dir, root, _) = repo();
-    let fx = open_sized(cx, dir, root, 620., 260.);
+    // Rows past the window's height: three are not.
+    for i in 0..20 {
+        commit(
+            &root,
+            "n.txt",
+            &format!("{i}\n"),
+            &format!("n{i}"),
+            T0 + 1000 + i,
+        );
+    }
+    let fx = open_sized(cx, dir, root, 620., 400.);
     cx.update(|cx| {
         AppState::update_settings(cx, |s| s.layout_theme = "bevel".into());
         AppState::update_store(cx, |s| {
@@ -5309,8 +5319,16 @@ fn bevel_bars_leave_each_other_and_the_rows_clear(cx: &mut TestAppContext) {
     set_zoom(cx, &fx, 100);
     run(cx, &fx, CommandId::GitShowGraph);
     settle(cx, &fx);
-    let down = bounds_of(cx, &fx, "scroll-down");
-    let right = bounds_of(cx, &fx, "scroll-right");
+    // The sidebar can have a bar of its own.
+    let arrow = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(fx.handle, |_, w, _| {
+            w.within("git-graph").try_find(id).map(|e| e.bounds())
+        })
+        .unwrap()
+        .expect("the graph's own bar")
+    };
+    let down = arrow(cx, "scroll-down");
+    let right = arrow(cx, "scroll-right");
     assert!(!down.intersects(&right), "{down:?} {right:?}");
     let table = bounds_of(cx, &fx, "graph-table-scroll");
     assert!(table.bottom() <= right.top(), "{table:?} {right:?}");

@@ -2,6 +2,15 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.52.1 — 2026-12-24
+
+Drag something to the edge of a pane to open it beside what you have.
+
+### Added
+
+- Dragging a bookmark, a folder or an unfocused tab to a pane's edge opens it in
+  a new pane there. A highlight shows the half the new pane will take (#2369).
+
 ## v0.52.0 — 2026-12-24
 
 A new Terminal layout, panels that belong to each window, and copying to Google

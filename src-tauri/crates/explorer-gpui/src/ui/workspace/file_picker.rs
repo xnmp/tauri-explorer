@@ -27,6 +27,7 @@ use crate::domain::paths;
 use crate::domain::toast::ToastKind;
 use crate::model::history;
 use crate::model::pane::PaneState;
+use crate::model::workspace::PaneId;
 use crate::ui::app_state::AppState;
 use crate::ui::button::Unavailable as _;
 use crate::ui::field;
@@ -85,14 +86,14 @@ impl WorkspaceView {
         self.file_picker.as_ref().map(|p| &p.request)
     }
 
-    /// The settings this window draws and loads by: a picker has its own
-    /// sidebar switch, always its address bar, and no status bar or
-    /// preview (`FilePicker.svelte`).
+    /// The settings this window draws and loads by, with the active pane's
+    /// address bar: a picker has its own sidebar switch, always its address
+    /// bar, and no status bar or preview (`FilePicker.svelte`).
     pub(crate) fn effective_settings(&self, cx: &App) -> crate::domain::settings::Settings {
         let mut settings = AppState::get(cx).settings.clone();
+        settings.show_address_bar = self.shows_address_bar(self.model.active_pane(), cx);
         if let Some(prefs) = self.picker_prefs() {
             settings.show_sidebar = prefs.show_sidebar;
-            settings.show_address_bar = true;
             settings.show_status_bar = false;
             settings.show_preview_pane = false;
         } else {
@@ -101,6 +102,17 @@ impl WorkspaceView {
             settings.show_preview_pane = pins.preview.unwrap_or(settings.show_preview_pane);
         }
         settings
+    }
+
+    /// Whether `pane` shows its address bar: its own choice, else the
+    /// setting (#2387). A picker's always does.
+    pub(crate) fn shows_address_bar(&self, pane: PaneId, cx: &App) -> bool {
+        self.file_picker.is_some()
+            || self
+                .panes
+                .get(&pane)
+                .and_then(|p| p.read(cx).state.address_bar)
+                .unwrap_or(AppState::get(cx).settings.show_address_bar)
     }
 
     /// The picker's panel switches as drawn.
@@ -405,7 +417,7 @@ impl WorkspaceView {
                 .justify_center()
                 .w(tk.px(24.))
                 .h(tk.px(22.))
-                .rounded(tk.px(4.))
+                .rounded(tk.radius(4.))
                 .text_color(if on {
                     tk.c(|t| t.accent)
                 } else {
@@ -423,7 +435,7 @@ impl WorkspaceView {
                 .items_center()
                 .gap(tk.px(2.))
                 .p(tk.px(2.))
-                .rounded(tk.px(6.))
+                .rounded(tk.radius(6.))
                 .bg(tk.c(|t| t.control_fill))
                 .border_1()
                 .border_color(tk.c(|t| t.control_stroke))
@@ -548,7 +560,7 @@ impl WorkspaceView {
                                         .gap(tk.px(6.))
                                         .h(tk.px(24.))
                                         .px(tk.px(8.))
-                                        .rounded(tk.px(6.))
+                                        .rounded(tk.radius(6.))
                                         .border_1()
                                         .border_color(tk.c(|t| t.control_stroke))
                                         .bg(tk.c(|t| t.control_fill))
@@ -582,7 +594,7 @@ impl WorkspaceView {
                                         .items_center()
                                         .justify_center()
                                         .size(tk.px(26.))
-                                        .rounded(tk.px(6.))
+                                        .rounded(tk.radius(6.))
                                         .text_color(tk.c(|t| t.text_secondary))
                                         .hover(|d| d.bg(hsla(tk.t.hover)))
                                         .on_mouse_down(MouseButton::Left, |_, window, _| {

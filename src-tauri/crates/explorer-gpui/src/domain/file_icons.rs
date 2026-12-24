@@ -7,6 +7,7 @@
 use crate::domain::file_types::{self, IconCategory};
 
 mod packs;
+pub mod pixel;
 pub use packs::*;
 
 /// Every file identity the Material pack draws (`FILE_ICON_IDENTITIES`

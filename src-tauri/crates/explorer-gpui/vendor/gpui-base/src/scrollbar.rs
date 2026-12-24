@@ -802,6 +802,8 @@ pub struct ScrollbarStyles {
     /// The thumb while the pointer is over the box but not on the thumb
     /// (explorer-gpui patch); unset, the resting `thumb`.
     thumb_scroller_hover: Option<ScrollbarThumbStyle>,
+    /// Inset shadows on the thumb in every state (explorer-gpui patch).
+    thumb_edges: Vec<gpui::BoxShadow>,
 }
 
 impl ScrollbarStyles {
@@ -844,6 +846,13 @@ impl ScrollbarStyles {
         build: impl FnOnce(ScrollbarThumbStyle) -> ScrollbarThumbStyle,
     ) -> Self {
         self.thumb_active = build(self.thumb_active);
+        self
+    }
+
+    /// Inset shadows painted on the thumb in every state, a 3D edge
+    /// (explorer-gpui patch).
+    pub fn thumb_edges(mut self, edges: Vec<gpui::BoxShadow>) -> Self {
+        self.thumb_edges = edges;
         self
     }
 
@@ -1838,6 +1847,11 @@ impl Element for Scrollbar {
 
                         cx.paint_quad(
                             fill(painted_thumb_bounds, painted_thumb_bg).corner_radii(radius),
+                        );
+                        cx.paint_inset_shadows(
+                            painted_thumb_bounds,
+                            gpui::Corners::all(radius),
+                            &self.styles.thumb_edges,
                         );
                     };
                     // GPUI Fast keeps the layer bounds to record scroll layers.

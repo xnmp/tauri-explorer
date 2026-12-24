@@ -688,6 +688,12 @@ pub fn purge_exact(
     };
     let source =
         open().map_err(|error| windows_error("Could not open the Recycle Bin item", error))?;
+    // The `$R…` file or folder the item stands for. Only one seen here can
+    // later be seen gone.
+    let stored = shell_item_path(&source).and_then(|path| match path.symlink_metadata() {
+        Ok(_) => Ok(path),
+        Err(error) => Err(format!("{} before the purge: {error}", path.display())),
+    });
     let outcome = delete_shell_item(source, true);
     let Err(AppError::MutationUncertain(uncertain)) = outcome else {
         return outcome;
@@ -702,9 +708,16 @@ pub fn purge_exact(
             "{uncertain}; looking the item up again failed: {error} ({:#010x})",
             error.code().0
         ))),
-        Ok(_) => Err(AppError::MutationUncertain(format!(
-            "{uncertain}; the item is still in the Recycle Bin"
-        ))),
+        // The Shell can open an item whether or not its file is still there
+        // (#2303), so the file settles it.
+        Ok(_) => match stored.map(|path| (path.symlink_metadata().map(|_| ()), path)) {
+            Ok((Err(error), _)) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(TrashSuccess::default())
+            }
+            stored => Err(AppError::MutationUncertain(format!(
+                "{uncertain}; the item is still in the Recycle Bin, its file: {stored:?}"
+            ))),
+        },
     }
 }
 

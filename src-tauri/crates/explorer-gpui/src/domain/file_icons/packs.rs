@@ -22,6 +22,7 @@ pub enum IconPack {
     Classic,
     Minimal,
     Catppuccin,
+    Pixel,
 }
 
 impl IconPack {
@@ -31,6 +32,7 @@ impl IconPack {
             IconPack::Classic => "classic",
             IconPack::Minimal => "minimal",
             IconPack::Catppuccin => "catppuccin",
+            IconPack::Pixel => "pixel",
         }
     }
 
@@ -40,6 +42,7 @@ impl IconPack {
             "classic" => IconPack::Classic,
             "minimal" => IconPack::Minimal,
             "catppuccin" => IconPack::Catppuccin,
+            "pixel" => IconPack::Pixel,
             _ => return None,
         })
     }
@@ -74,6 +77,7 @@ pub const ICON_THEMES: &[(&str, &str, &str)] = &[
         "Catppuccin",
         "Soft pastel symbols, with light and dark palettes",
     ),
+    ("pixel", "Pixel", "16-color pixel art, like a 90s desktop"),
     (
         "default",
         "Follow Color Theme",
@@ -178,6 +182,8 @@ pub enum EntryArt {
     Folder(Folder),
     /// A Catppuccin file or folder.
     Catppuccin(Catppuccin),
+    /// A Pixel file or folder.
+    Pixel(super::pixel::Pixel),
 }
 
 /// An artwork file: its pack directory and name (`classic/badge.svg`).
@@ -364,6 +370,9 @@ impl EntryArt {
             .then(|| special_folders::special_folder_kind(name))
             .flatten();
         match pack {
+            IconPack::Pixel => {
+                EntryArt::Pixel(super::pixel::Pixel::of(t, name, is_dir, decoration))
+            }
             IconPack::Catppuccin => {
                 let id = if is_dir {
                     "folder"
@@ -464,6 +473,7 @@ impl EntryArt {
                     .as_deref(),
             )),
             EntryArt::Catppuccin(c) => c.svg(),
+            EntryArt::Pixel(p) => p.svg(),
         }
     }
 
@@ -474,6 +484,7 @@ impl EntryArt {
             EntryArt::Glyph(g) => g.pack,
             EntryArt::Folder(f) => f.pack,
             EntryArt::Catppuccin(_) => IconPack::Catppuccin,
+            EntryArt::Pixel(_) => IconPack::Pixel,
         }
     }
 
@@ -484,6 +495,7 @@ impl EntryArt {
                 *id == "html"
             }
             EntryArt::Glyph(g) => g.file == ("classic", "html"),
+            EntryArt::Pixel(p) => p.picture == super::pixel::Picture::Web,
             EntryArt::Folder(_) => false,
         }
     }

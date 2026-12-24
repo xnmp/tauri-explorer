@@ -17,10 +17,11 @@ use crate::ui::button::Unavailable as _;
 
 use crate::domain::address_anchor::{address_bar, AddressBar, AnchorKind};
 use crate::domain::commands::{available, Availability, CommandId};
+use crate::domain::file_icons::pixel::Picture;
 use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::ExpandedPaths;
 use crate::domain::git_graph::{LineDirection, PaletteTarget};
-use crate::domain::layout::LayoutTokens;
+use crate::domain::layout::{Frame, LayoutTokens};
 use crate::domain::preview::{DockMode, DockPosition};
 use crate::domain::settings::{Section, Settings};
 use crate::domain::status::{listing_summary, selection_summary, StatusItem};
@@ -38,6 +39,7 @@ use crate::ui::about::AboutView;
 use crate::ui::actions::{self, Run, WORKSPACE};
 use crate::ui::ai::{columns::AiColumnView, suggest::SuggestView};
 use crate::ui::app_state::AppState;
+use crate::ui::bevel;
 use crate::ui::cheatsheet::CheatsheetView;
 use crate::ui::content_search::{ContentSearchView, OpenMatch};
 use crate::ui::drives;
@@ -215,6 +217,20 @@ struct SplitOwner {
     epoch: u64,
     /// Each pane's frame title and foot, where the layout frames its files.
     captions: HashMap<PaneId, (SharedString, Option<SharedString>)>,
+}
+
+impl SplitOwner {
+    /// What pane `id`'s frame says.
+    fn frame_text(&self, id: PaneId, active: bool) -> Option<FrameText> {
+        let (title, foot) = self.captions.get(&id)?.clone();
+        Some(FrameText {
+            title,
+            foot,
+            active,
+            icon: Some(Picture::Folder),
+            ..Default::default()
+        })
+    }
 }
 
 pub use file_picker::Answer as PickerAnswer;
@@ -808,6 +824,7 @@ impl WorkspaceView {
         if let Some(id) = leaf.file_view {
             state.file_view_choice = Some(id).filter(|id| !id.is_empty());
         }
+        state.address_bar = leaf.address_bar;
         if let Some(expanded) = peeks.filter(|p| !p.is_empty()) {
             state.peek = PeekSession::seeded(expanded.clone());
         }
@@ -828,6 +845,7 @@ impl WorkspaceView {
                 view: None,
                 git_graph: None,
                 file_view: None,
+                address_bar: None,
             };
             return (leaf, ExpandedPaths::default());
         };
@@ -838,6 +856,7 @@ impl WorkspaceView {
             git_graph: pane.saved_graph(cx),
             file_view: Some(pane.state.file_view_choice.clone().unwrap_or_default())
                 .filter(|id| *id != AppState::get(cx).settings.default_file_view),
+            address_bar: pane.state.address_bar,
         };
         (leaf, pane.state.peek.expanded.clone())
     }
@@ -1601,6 +1620,7 @@ impl WorkspaceView {
                 path: st.path().to_string(),
                 view: st.view,
                 file_view: st.file_view_choice.clone(),
+                address_bar: st.address_bar,
                 peeks: st.peek.expanded.clone(),
                 closed_seq: AppState::next_close_seq(cx),
             };
@@ -1627,6 +1647,7 @@ impl WorkspaceView {
                 let mut state = self.initial_pane_state(&record.path, cx);
                 state.view = record.view;
                 state.file_view_choice = record.file_view;
+                state.address_bar = record.address_bar;
                 if !record.peeks.is_empty() {
                     state.peek = PeekSession::seeded(record.peeks);
                 }
@@ -1686,10 +1707,14 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         self.end_address_edit(window, cx);
-        // A new tab takes the Miller choice of the pane it opened from; a
-        // pane following Settings passes that on by having none (#1964).
+        // A new tab takes the Miller and address bar choices of the pane it
+        // opened from; a pane following Settings passes that on by having
+        // none (#1964, #2387).
         let source = self.panes.get(&self.model.active_pane()).cloned();
-        let miller = source.as_ref().and_then(|p| p.read(cx).state.miller);
+        let (miller, address_bar) = source.as_ref().map_or((None, None), |p| {
+            let state = &p.read(cx).state;
+            (state.miller, state.address_bar)
+        });
         let id = self.alloc_pane();
         // A new tab on the source pane's own folder is seeded with its rows,
         // view and sort, and selects the row its listing will pick, so it
@@ -1700,6 +1725,7 @@ impl WorkspaceView {
             _ => self.initial_pane_state(path, cx),
         };
         state.miller = miller;
+        state.address_bar = address_bar;
         if let Some(expanded) = peeks {
             state.peek = PeekSession::seeded(expanded);
         }
@@ -1855,6 +1881,14 @@ impl WorkspaceView {
                 if !self.active_pane().read(cx).holds_focus(window, cx) {
                     self.focus_active(window, cx);
                 }
+            }
+            // The active pane's own, saved with it (#2387); Settings holds
+            // what the other panes follow.
+            ToggleAddressBar => {
+                let shown = !self.effective_settings(cx).show_address_bar;
+                let pane = self.active_pane();
+                pane.update(cx, |p, _| p.state.address_bar = Some(shown));
+                self.persist_session(cx);
             }
             ToggleScmTreeView => {
                 AppState::update_settings(cx, |s| s.scm_tree_view = !s.scm_tree_view)
@@ -2960,18 +2994,16 @@ impl WorkspaceView {
                 let pane = self.panes[id].clone().into_any_element();
                 // Terminal frames the files, under the folder's name and
                 // over the cursor's place among them.
-                let pane = match (&lt.frame, owner.captions.get(id)) {
-                    (Some(frame), Some((title, foot))) => {
-                        let text = FrameText {
-                            title: title.clone(),
-                            foot: foot.clone(),
-                            active,
-                            flush: false,
-                        };
-                        layout::framed(pane, frame, text, tk, cx)
-                            .size_full()
-                            .into_any_element()
+                let text = owner.frame_text(*id, active);
+                let pane = match (&lt.frame, text) {
+                    // Bevel's title bar heads the navigation bar too, so
+                    // only the files' well is drawn here.
+                    (Some(Frame { bevel: Some(b), .. }), _) => {
+                        bevel::well(pane, b, tk).into_any_element()
                     }
+                    (Some(frame), Some(text)) => layout::framed(pane, frame, text, tk, cx)
+                        .size_full()
+                        .into_any_element(),
                     _ => pane,
                 };
                 // A split pane's section stop and navigation bar head its
@@ -2980,8 +3012,8 @@ impl WorkspaceView {
                 let head = heads.remove(id).unwrap_or_default();
                 let column = head.nav.is_some();
                 let mut kids: Vec<AnyElement> = head.section.into_iter().collect();
-                match head.nav {
-                    Some(nav) => kids.extend([
+                let content = match head.nav {
+                    Some(nav) => vec![
                         nav,
                         div()
                             .flex_1()
@@ -2989,8 +3021,20 @@ impl WorkspaceView {
                             .min_w_0()
                             .child(pane)
                             .into_any_element(),
-                    ]),
-                    None => kids.push(pane),
+                    ],
+                    None => vec![pane],
+                };
+                match tk
+                    .bevel
+                    .filter(|_| split)
+                    .zip(owner.frame_text(*id, active))
+                {
+                    Some((b, text)) => {
+                        let content = div().size_full().flex().flex_col().children(content);
+                        let framed = bevel::window(content, text, &b, tk).size_full();
+                        kids.push(framed.into_any_element());
+                    }
+                    None => kids.extend(content),
                 }
                 kids.extend(head.dialog);
                 let frame = div()
@@ -3401,7 +3445,7 @@ impl WorkspaceView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(tk.px(btn_radius))
+                .rounded(tk.radius(btn_radius))
                 .when_some(btn_border, |d, b| {
                     d.border(layout::len(tk, b.width))
                         .border_color(theme::hsla(b.color))
@@ -3436,11 +3480,14 @@ impl WorkspaceView {
                         }),
                     )
                 })
-                .gtk_tooltip(tip.clone())
-                .child(crate::ui::icons::artwork_image(
+                .gtk_tooltip(tip.clone());
+            let el = match &tk.bevel {
+                Some(b) => bevel::button(el, enabled, b, tk).child(bevel::glyph(icon, b, tk)),
+                None => el.child(crate::ui::icons::artwork_image(
                     crate::ui::icons::glyph(icon, tk.t.text_primary),
                     f32::from(tk.px(16.)),
-                ));
+                )),
+            };
             let key_stop = keyed::Stop {
                 id: SharedString::from(format!("nav-{pane_id}-{id}")),
                 radius: tk.px(btn_radius),
@@ -3537,7 +3584,7 @@ impl WorkspaceView {
                         .justify_center()
                         .relative()
                         .group("filter-clear")
-                        .rounded(tk.px(8.))
+                        .rounded(tk.radius(8.))
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
                         // The WebView's own 12px cross in
@@ -3588,7 +3635,7 @@ impl WorkspaceView {
                                         .px(tk.px(4.))
                                         .border_1()
                                         .border_color(tk.c(|t| t.divider))
-                                        .rounded(tk.px(3.))
+                                        .rounded(tk.radius(3.))
                                         .text_size(tk.text_px(11.))
                                         .text_color(tk.c(|t| t.text_primary))
                                         .child(key.test_text(key)),
@@ -3607,7 +3654,7 @@ impl WorkspaceView {
                             .py(tk.px(4.))
                             .border_1()
                             .border_color(tk.c(|t| t.divider))
-                            .rounded(tk.px(4.))
+                            .rounded(tk.radius(4.))
                             .bg(tk.c(|t| t.card.over(t.background)))
                             .shadow_md()
                             .text_size(tk.text_px(12.))
@@ -3761,7 +3808,7 @@ impl WorkspaceView {
                     .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                     .px(tk.px(8.))
                     .py(tk.px(3.))
-                    .rounded(tk.px(crumb_radius))
+                    .rounded(tk.radius(crumb_radius))
                     .whitespace_nowrap()
                     .cursor_pointer()
                     .on_prepaint({
@@ -3842,13 +3889,15 @@ impl WorkspaceView {
                     if ab.radius >= 999.0 {
                         d.rounded_full()
                     } else {
-                        d.rounded(tk.px(ab.radius))
+                        d.rounded(tk.radius(ab.radius))
                     }
                 })
                 .bg(bar_bg)
                 .border_1()
                 .border_color(bar_stroke)
-                .hover(move |s| s.bg(pill_hover).border_color(stroke_hover))
+                .when(tk.bevel.is_none(), |d| {
+                    d.hover(move |s| s.bg(pill_hover).border_color(stroke_hover))
+                })
                 .flex()
                 .items_center()
                 .gap(tk.px(ab.crumb_gap))
@@ -3860,6 +3909,13 @@ impl WorkspaceView {
                 .relative()
                 .when_some(ab.highlight, |d, c| {
                     d.child(field::top_highlight(c, ab.radius, tk))
+                })
+                .when_some(tk.bevel, |d, b| {
+                    d.border_0().bg(theme::hsla(b.well)).shadow(bevel::edge(
+                        bevel::Edge::Sunken,
+                        &b,
+                        tk,
+                    ))
                 })
                 .child(
                     canvas(
@@ -3886,7 +3942,7 @@ impl WorkspaceView {
                         .flex_none()
                         .px(tk.px(4.))
                         .py(tk.px(3.))
-                        .rounded(tk.px(crumb_radius))
+                        .rounded(tk.radius(crumb_radius))
                         .when_some(crumb_bg, |d, c| d.bg(c))
                         .text_color(tk.c(|t| t.text_tertiary))
                         // `.crumb { cursor: pointer }` (the anchor is one).
@@ -3894,9 +3950,11 @@ impl WorkspaceView {
                         .hover(move |s| s.bg(hover))
                         .role(Role::Button)
                         .aria_label(anchor_name)
-                        .child(crate::ui::icons::artwork_image(
-                            crate::ui::icons::glyph(anchor_icon, anchor_color),
-                            f32::from(tk.px(anchor_px)),
+                        .child(crate::ui::icons::named_image(
+                            anchor_icon,
+                            anchor_color,
+                            anchor_px,
+                            tk,
                         ))
                         // `.anchor-wsl-home-tux`: 9px, centred in the house.
                         .when(anchor_kind == AnchorKind::WslHome, |d| {
@@ -3947,7 +4005,7 @@ impl WorkspaceView {
                                     .on_prepaint(move |b, _, _| drawn.set(Some(b)))
                                     .px(tk.px(2.))
                                     .py(tk.px(4.))
-                                    .rounded(tk.px(3.))
+                                    .rounded(tk.radius(3.))
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(hover_fill))
                                     .when(open, |d| d.bg(caret_active))
@@ -4066,6 +4124,7 @@ impl WorkspaceView {
             .items_center()
             // `.navigation-bar`: 40px (Terminal 34px, Compact 32px).
             .gap(tk.px(6.))
+            .when(tk.bevel.is_some(), |d| d.mb(tk.px(bevel::EDGE)))
             .h(tk.px(lt.toolbar.height))
             .px(tk.px(lt.toolbar.pad_x))
             .py(tk.px(lt.toolbar.pad_y))
@@ -4077,7 +4136,7 @@ impl WorkspaceView {
             .child(center)
             .children(filter_pill);
         match &lt.frame {
-            Some(frame) => {
+            Some(frame) if frame.bevel.is_none() => {
                 let text = FrameText {
                     title: "Path".into(),
                     flush: true,
@@ -4087,7 +4146,7 @@ impl WorkspaceView {
                     .flex_none()
                     .into_any_element()
             }
-            None => bar.into_any_element(),
+            _ => bar.into_any_element(),
         }
     }
 
@@ -4170,14 +4229,24 @@ impl WorkspaceView {
             .status_bar
             .mono
             .then(|| crate::ui::layout::mono_font(lt, cx));
+        let sunk = tk.bevel;
+        // On the raised face, tertiary text would be too faint.
+        let detail = sunk.map_or_else(|| tk.c(|t| t.text_tertiary), |_| tk.c(|t| t.text_secondary));
+        let cell = |d: Div| match &sunk {
+            Some(b) => bevel::cell(b, tk).child(d),
+            None => d,
+        };
         let counts = div()
             .flex()
             .items_center()
-            .gap(tk.px(8.))
+            .gap(tk.px(if sunk.is_some() { 3. } else { 8. }))
             .flex_none()
             .whitespace_nowrap()
-            .child(status_item(listing, tk.c(|t| t.text_tertiary)))
+            .child(cell(status_item(listing, detail)))
             .children(selected.map(|sel| {
+                if sunk.is_some() {
+                    return cell(status_item(sel, detail));
+                }
                 div()
                     .flex()
                     .gap(tk.px(8.))
@@ -4210,7 +4279,7 @@ impl WorkspaceView {
             // `.status-bar`: 28px (Floating Islands 18px, Terminal 24px, Compact 20px/16px).
             .h(tk.px(lt.status_bar.height))
             .px(tk.px(lt.status_bar.pad_x))
-            .gap(tk.px(16.))
+            .gap(tk.px(if sunk.is_some() { 3. } else { 16. }))
             .text_size(tk.text_px(lt.status_bar.font_size))
             .when_some(status_mono, |d, f| d.font_family(f))
             .text_color(tk.c(|t| t.text_secondary))
@@ -4241,6 +4310,14 @@ impl WorkspaceView {
                     .child(counts)
                     .when(!hints, |d| d.flex_none())
                     .when(hints, |d| d.min_w_0().overflow_hidden())
+                    .when_some(sunk, |d, b| {
+                        d.when(hints, |d| d.flex_1())
+                            .h(tk.px(20.))
+                            .when(hints, |d| {
+                                d.px(tk.px(8.))
+                                    .shadow(bevel::edge(bevel::Edge::ThinSunken, &b, tk))
+                            })
+                    })
                     .whitespace_nowrap()
                     // `FileRecoveryNotice.svelte`: a `<button>` that opens
                     // File recovery.
@@ -4360,7 +4437,7 @@ impl WorkspaceView {
                             .pr(tk.px(8.))
                             .border_1()
                             .border_color(tk.c(|t| t.surface_stroke))
-                            .rounded(tk.px(12.))
+                            .rounded(tk.radius(12.))
                             .bg(tk.c(|t| t.background))
                             .shadow(vec![BoxShadow {
                                 color: theme::hsla(crate::domain::theme::Rgba::with_alpha(
@@ -4385,7 +4462,7 @@ impl WorkspaceView {
                                     .items_center()
                                     .border_1()
                                     .border_color(tk.c(|t| t.control_stroke))
-                                    .rounded(tk.px(8.))
+                                    .rounded(tk.radius(8.))
                                     .bg(tk.c(|t| t.hover))
                                     .text_color(primary)
                                     .cursor_pointer()
@@ -4498,10 +4575,8 @@ impl WorkspaceView {
         let size = size + layout::len(tk, lt.preview.border.map_or(0.0, |b| b.width)) * 2.;
         // A frame adds its own edges, and above and below its titles' room.
         let size = match (&lt.frame, position.is_vertical()) {
-            (Some(_), true) => {
-                size + px(2.) + tk.px(layout::FRAME_REACH + layout::FRAME_INSET) * 2.
-            }
-            (Some(_), false) => size + px(2.),
+            (Some(frame), true) => size + layout::frame_extra(frame, tk).1,
+            (Some(frame), false) => size + layout::frame_extra(frame, tk).0,
             (None, _) => size,
         };
         // A top or bottom dock keeps its preferred height but yields to the
@@ -4530,6 +4605,7 @@ impl WorkspaceView {
             Some(frame) => {
                 let text = FrameText {
                     title: "Preview".into(),
+                    icon: Some(Picture::Image),
                     ..Default::default()
                 };
                 place(layout::framed(slot, frame, text, tk, cx)).into_any_element()
@@ -4548,8 +4624,12 @@ impl WorkspaceView {
             files
         };
         // Stacked frames stand apart by their titles' reach.
-        let stacked = lt.frame.is_some() && position.is_vertical();
-        let gap = if stacked { 0.0 } else { lt.gap };
+        let reaches = lt.frame.is_some_and(|f| layout::frame_reach(&f) > 0.0);
+        let gap = if reaches && position.is_vertical() {
+            0.0
+        } else {
+            lt.gap
+        };
         let row = div().flex().flex_1().min_h_0().min_w_0().gap(tk.px(gap));
         let body = match position {
             DockPosition::Right => row.child(files).child(slot),
@@ -4649,13 +4729,11 @@ impl Render for WorkspaceView {
         // Every pane has its own navigation bar (`ExplorerPane.svelte`),
         // which shows the commit graph in place of the bar, not under it.
         let mut navs: HashMap<PaneId, AnyElement> = HashMap::new();
-        if settings.show_address_bar {
-            for id in &pane_ids {
-                let graph_shown = self.panes[id].read(cx).graph().is_some();
-                if !graph_shown {
-                    let bar = self.render_nav_bar(*id, &tk, &lt, window, cx);
-                    navs.insert(*id, bar);
-                }
+        for id in &pane_ids {
+            let graph_shown = self.panes[id].read(cx).graph().is_some();
+            if !graph_shown && self.shows_address_bar(*id, cx) {
+                let bar = self.render_nav_bar(*id, &tk, &lt, window, cx);
+                navs.insert(*id, bar);
             }
         }
         // A lone pane's bar heads the pane column; a split's sit in their panes.
@@ -4824,6 +4902,13 @@ impl Render for WorkspaceView {
             .child(div().flex_1().min_h_0().min_w_0().child(tree))
             // An outline paints over the box's content.
             .children(ring);
+        let framed = tk.bevel.filter(|_| !split);
+        let pane = match framed.zip(owner.frame_text(active_id, true)) {
+            Some((b, text)) => bevel::window(pane, text, &b, &tk)
+                .flex_1()
+                .into_any_element(),
+            None => pane.into_any_element(),
+        };
         let files = if split {
             files
         } else {

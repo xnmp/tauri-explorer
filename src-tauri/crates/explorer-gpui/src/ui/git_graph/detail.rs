@@ -73,7 +73,7 @@ pub(super) fn inline_card(id: &'static str, tk: &Tokens) -> base::ObservedElemen
         .py(tk.px(10.))
         .mr(tk.px(12.))
         .mb(tk.px(6.))
-        .rounded(tk.px(RADIUS_SM))
+        .rounded(tk.radius(RADIUS_SM))
         .border_1()
         .border_color(tk.c(|t| t.divider))
         .bg(tk.c(|t| t.background))
@@ -421,7 +421,7 @@ impl GitGraphView {
                         .relative()
                         .w_full()
                         .h(tk.px(box_h))
-                        .rounded(tk.px(RADIUS_SM))
+                        .rounded(tk.radius(RADIUS_SM))
                         .border_1()
                         .border_color(if focused { accent } else { tk.c(|t| t.divider) })
                         .bg(tk.c(|t| t.background))
@@ -464,7 +464,7 @@ impl GitGraphView {
                             .px(tk.px(12.))
                             .py(tk.px(4.))
                             .line_height(tk.px(DETAIL_LINE))
-                            .rounded(tk.px(RADIUS_SM))
+                            .rounded(tk.radius(RADIUS_SM))
                             .bg(fade(accent))
                             .text_color(fade(white()))
                             .text_size(tk.text_px(DETAIL_TEXT))
@@ -488,7 +488,7 @@ impl GitGraphView {
         // `.detail-files { overflow-y: auto }` under the global 8px bar: the
         // list leaves the gutter once it overflows and the bar always shows.
         let guttered = crate::ui::scrollbar::shows(&self.detail_files_scroll, true);
-        let gutter = tk.px(tk.t.scrollbar().gutter);
+        let gutter = tk.px(tk.scrollbar().gutter);
         let this = &*self;
         let file_list = || {
             div()
@@ -602,7 +602,7 @@ impl GitGraphView {
                                                 .letter_spacing(px(0.))
                                                 .ml_auto()
                                                 .px(tk.px(6.))
-                                                .rounded(tk.px(3.))
+                                                .rounded(tk.radius(3.))
                                                 .border_1()
                                                 .border_color(tk.c(|t| t.divider))
                                                 .text_color(tk.c(|t| t.text_secondary))
@@ -740,7 +740,7 @@ impl GitGraphView {
                 .group("graph-stage-btn")
                 .flex_none()
                 .p(tk.px(2.))
-                .rounded(tk.px(RADIUS_SM))
+                .rounded(tk.radius(RADIUS_SM))
                 .opacity(0.)
                 .group_hover("graph-file-row", |s| s.opacity(1.))
                 .hover(move |s| s.bg(hover))
@@ -813,7 +813,7 @@ impl GitGraphView {
                             .ml(-tk.px(4.))
                             .mr(tk.px(if working_staged.is_some() { -4. } else { 4. }))
                             .line_height(tk.px(DETAIL_LINE))
-                            .rounded(tk.px(RADIUS_SM))
+                            .rounded(tk.radius(RADIUS_SM))
                             .min_w_0()
                             .cursor_pointer()
                             .when(is_open, |d| d.bg(hover))
@@ -925,7 +925,7 @@ fn render_file_diff(state: &FileDiffState, tk: &Tokens, mono: &SharedString) -> 
         .my(tk.px(4.))
         .max_h(tk.px(240.))
         .overflow_y_scroll()
-        .rounded(tk.px(4.))
+        .rounded(tk.radius(4.))
         .border_1()
         .border_color(tk.c(|t| t.divider))
         .bg(tk.c(|t| t.background))

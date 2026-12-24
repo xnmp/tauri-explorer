@@ -21,6 +21,7 @@ use crate::domain::settings::{
 };
 use crate::ui::actions::Run;
 use crate::ui::app_state::AppState;
+use crate::ui::bevel;
 use crate::ui::field::{Field, TextField};
 use crate::ui::keybindings::KeybindingsView;
 use crate::ui::plugins_dialog::PluginsView;
@@ -69,7 +70,7 @@ pub(crate) fn text_button(
     // stroke lies over the button's own fill.
     let hover = tk.c(|t| t.control_fill_secondary);
     let label: SharedString = label.into();
-    div()
+    let button = div()
         .id(id)
         .flex_none()
         .flex()
@@ -77,7 +78,7 @@ pub(crate) fn text_button(
         .justify_center()
         .px(tk.px(12.))
         .py(tk.px(6.))
-        .rounded(tk.px(RADIUS_SM))
+        .rounded(tk.radius(RADIUS_SM))
         .border_1()
         .border_color(tk.c(|t| t.control_stroke))
         .bg(tk.c(|t| t.control_fill))
@@ -89,7 +90,11 @@ pub(crate) fn text_button(
         .whitespace_nowrap()
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .child(label.clone().test_text(label))
+        .child(label.clone().test_text(label));
+    match &tk.bevel {
+        Some(b) => bevel::button(button, true, b, tk).border_color(transparent_black()),
+        None => button,
+    }
 }
 
 /// `.shortcuts-link`: a [`text_button`] 8px deep at normal weight.
@@ -107,7 +112,7 @@ fn link_button(
 /// The box round a row's own control: small radius, control fill, and the
 /// control stroke, or the accent while `active` (focused, recording).
 fn control_box<E: Styled>(el: E, active: bool, tk: &Tokens) -> E {
-    el.rounded(tk.px(RADIUS_SM))
+    el.rounded(tk.radius(RADIUS_SM))
         .border_1()
         .border_color(if active {
             tk.c(|t| t.accent)
@@ -158,7 +163,7 @@ pub(crate) fn close_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(tk.px(RADIUS_SM))
+        .rounded(tk.radius(RADIUS_SM))
         .text_color(tk.c(|t| t.text_secondary))
         .cursor_pointer()
         .hover(move |s| s.bg(hover).text_color(primary))
@@ -209,7 +214,7 @@ pub(crate) fn dialog_sidebar(id: &'static str, narrow: bool, tk: &Tokens) -> Sta
 
 /// The radius inside a dialog card's 1px border.
 fn card_corner(tk: &Tokens) -> Pixels {
-    tk.px(RADIUS_LG) - px(1.)
+    (tk.radius(RADIUS_LG) - px(1.)).max(px(0.))
 }
 
 /// One entry of a dialog's sidebar.
@@ -231,7 +236,7 @@ pub(crate) fn sidebar_link(
         .gap(tk.px(if narrow { 6. } else { 10. }))
         .h(tk.px(if narrow { 28. } else { 34. }))
         .px(tk.px(if narrow { 8. } else { 10. }))
-        .rounded(tk.px(RADIUS_SM))
+        .rounded(tk.radius(RADIUS_SM))
         .text_size(tk.text_px(13.))
         .text_color(tk.c(|t| t.text_primary))
         .whitespace_nowrap()
@@ -935,7 +940,7 @@ impl SettingsView {
                     .test_support()
                     .px(tk.px(4.))
                     .py(tk.px(2.))
-                    .rounded(tk.px(RADIUS_SM))
+                    .rounded(tk.radius(RADIUS_SM))
                     .text_size(tk.text_px(13.))
                     .text_color(tk.c(|t| t.text_secondary))
                     .cursor_pointer()
@@ -1456,7 +1461,7 @@ impl SettingsView {
                                     .flex_col()
                                     .border_1()
                                     .border_color(tk.c(|t| t.divider.over(t.background)))
-                                    .rounded(tk.px(12.))
+                                    .rounded(tk.radius(12.))
                                     .bg(tk.c(|t| t.control_fill_tertiary.over(t.background)))
                                     .children(card_rows),
                             )
@@ -1653,7 +1658,7 @@ fn render_app_icons(tk: &Tokens, window: &Window, cx: &mut Context<SettingsView>
                 .gap(tk.px(4.))
                 .w(tk.px(68.))
                 .py(tk.px(6.))
-                .rounded(tk.px(RADIUS_SM))
+                .rounded(tk.radius(RADIUS_SM))
                 .border_1()
                 .border_color(if on { accent } else { transparent_black() })
                 .cursor_pointer()
@@ -1742,7 +1747,7 @@ pub(crate) fn dropdown<V: 'static>(
         .pl(tk.px(12.))
         .pr(tk.px(28.))
         .py(tk.px(6.))
-        .rounded(tk.px(RADIUS_SM))
+        .rounded(tk.radius(RADIUS_SM))
         .border_1()
         .border_color(if open {
             tk.c(|t| t.accent)
@@ -1802,7 +1807,7 @@ pub(crate) fn dropdown<V: 'static>(
                     .max_h(tk.px(440.).min(room))
                     .overflow_y_scroll()
                     .p(tk.px(4.))
-                    .rounded(tk.px(RADIUS_SM))
+                    .rounded(tk.radius(RADIUS_SM))
                     .bg(tk.c(|t| t.background))
                     .border_1()
                     .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
@@ -1821,7 +1826,7 @@ pub(crate) fn dropdown<V: 'static>(
                                 .gap(tk.px(8.))
                                 .px(tk.px(10.))
                                 .py(tk.px(5.))
-                                .rounded(tk.px(4.))
+                                .rounded(tk.radius(4.))
                                 .text_size(tk.text_px(13.))
                                 .text_color(tk.c(|t| t.text_primary))
                                 .whitespace_nowrap()
@@ -1884,7 +1889,11 @@ fn switch(id: SharedString, on: bool, (w, h, k): (f32, f32, f32), tk: &Tokens) -
         .px(tk.px(3.))
         .cursor_pointer()
         .child(crate::ui::motion::transition(
-            div().absolute().inset_0().rounded(tk.px(h / 2.)).border_1(),
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(tk.radius(h / 2.))
+                .border_1(),
             "toggle-track",
             on,
             move |track, t| {
@@ -1993,7 +2002,7 @@ impl Render for SettingsView {
             .pr(tk.px(if shortcuts {
                 pad_x
             } else {
-                pad_x + tk.t.scrollbar().gutter
+                pad_x + tk.scrollbar().gutter
             }))
             .children(sections_body)
             .when(reset_all, |d| {

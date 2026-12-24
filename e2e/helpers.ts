@@ -49,7 +49,7 @@ export const HOME_URL = "/?path=/home/user";
 
 /** Every built-in theme id (src/lib/themes/*.css). */
 export const BUILT_IN_THEMES = [
-  "aurora", "catppuccin", "dark", "desert", "gruvbox", "hacker",
+  "aurora", "catppuccin", "classic", "dark", "desert", "gruvbox", "hacker",
   "horizon", "light", "nord", "ocean-blue", "solarized-light", "tahoe",
 ] as const;
 

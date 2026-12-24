@@ -629,6 +629,52 @@ gruvbox dark=true
   git-conflicted #f87171ff
   git-renamed #60a5faff
   git-typechange #c084fcff
+classic dark=false
+  shadow-dialog [Some(ShadowLayer { x: 3, y: 3, blur: 0, spread: 0, color: Rgba(0, 0, 0, 89), inset: false }), None]
+  icons IconColors { file_tint: None, categories: [None, None, None, None, None, None], link_arrow: None, suggestion: Material }
+  accent #000080ff
+  accent-light #1084d0ff
+  text-primary #000000ff
+  text-secondary #262626ff
+  text-tertiary #404040ff
+  text-on-accent #ffffffff
+  background-solid #ffffffff
+  background-card #ffffffe6
+  background-card-secondary #e0e0e0b3
+  background-acrylic #d4d4d4fa
+  subtle-fill-secondary #00008014
+  subtle-fill-tertiary #0000800d
+  divider #00000033
+  control-stroke #00000066
+  control-stroke-secondary #00000080
+  control-fill #ffffffe6
+  control-fill-secondary #e0e0e0cc
+  surface-stroke #00000059
+  surface-stroke-flyout #00000073
+  control-fill-tertiary #c8c8c8b3
+  accent-dark #000060ff
+  system-critical #b00000ff
+  system-success #006400ff
+  system-caution #7a4f00ff
+  icon-folder #ffd75eff
+  icon-git-badge #1084d0ff
+  icon-git-badge-glyph #ffffffff
+  address-bar-bg #0000000a
+  address-bar-stroke #0000001f
+  address-bar-bg-hover #0000000f
+  address-bar-stroke-hover #0000002e
+  focus-stroke-outer #000080ff
+  system-critical-text #a00000ff
+  system-success-text #006400ff
+  system-caution-text #6b4500ff
+  accent-text #000080ff
+  git-modified #985405ff
+  git-added #010101ff
+  git-untracked #13773aff
+  git-deleted #b91c1cff
+  git-conflicted #b91c1cff
+  git-renamed #1d4ed8ff
+  git-typechange #7e22ceff
 spellings dark=true
   shadow-dialog [Some(ShadowLayer { x: 0, y: 1, blur: 2, spread: 3, color: Rgba(1, 2, 3, 102), inset: true }), Some(ShadowLayer { x: 0, y: 0, blur: 10, spread: 0, color: Rgba(255, 255, 255, 136), inset: false })]
   icons IconColors { file_tint: Some(Rgba(171, 205, 239, 255)), categories: [None, None, None, None, None, None], link_arrow: None, suggestion: Catppuccin }

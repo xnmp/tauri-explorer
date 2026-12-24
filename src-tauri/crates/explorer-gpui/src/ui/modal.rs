@@ -18,7 +18,9 @@ use gpui_kit::*;
 
 use crate::domain::dialog::Span;
 use crate::domain::theme::{Rgba, ThemeTokens};
+use crate::ui::bevel;
 use crate::ui::button::{self, Family as Buttons};
+use crate::ui::layout::FrameText;
 use crate::ui::theme::{hsla, modal_backdrop, Tokens};
 
 pub(crate) const RADIUS_SM: f32 = 8.;
@@ -76,6 +78,14 @@ impl Card {
 
     /// Fill, stroke, radius, and shadow for this card under the active theme.
     pub fn chrome(self, tk: &Tokens) -> Chrome {
+        if let Some(b) = &tk.bevel {
+            return Chrome {
+                fill: hsla(b.face),
+                stroke: transparent_black(),
+                radius: 0.,
+                shadow: bevel::edge(bevel::Edge::Raised, b, tk),
+            };
+        }
         let t = &tk.t;
         let fill = self.fill_rgba(t);
         let stroke = if self.is_acrylic() {
@@ -130,9 +140,9 @@ pub(crate) fn backdrop<V: 'static>(
 /// Applies [`Card`] radius, fill, 1px stroke, and shadow to `el`.
 pub(crate) fn paint<E: Styled>(el: E, look: Card, tk: &Tokens) -> E {
     let chrome = look.chrome(tk);
-    el.rounded(tk.px(chrome.radius))
+    el.rounded(tk.radius(chrome.radius))
         .bg(chrome.fill)
-        .border_1()
+        .border(tk.bevel.map_or(px(1.), |_| tk.px(bevel::EDGE)))
         .border_color(chrome.stroke)
         .shadow(chrome.shadow)
 }
@@ -333,7 +343,7 @@ impl DialogFrame {
                     .test_support()
                     .px(tk.px(8.))
                     .py(tk.px(4.))
-                    .rounded(tk.px(RADIUS_SM))
+                    .rounded(tk.radius(RADIUS_SM))
                     .text_size(tk.text_px(18.))
                     .line_height(relative(1.0))
                     .text_color(tk.c(|t| t.text_tertiary))
@@ -343,6 +353,13 @@ impl DialogFrame {
                     .child("\u{d7}".test_text("\u{d7}"))
             });
             let title_text = title.to_string();
+            // A dialog in a layout with title bars has one too.
+            let sunk = tk.bevel;
+            let ink = sunk.map(|b| hsla(b.caption_ink));
+            let close_btn = close_btn.map(|btn| match &sunk {
+                Some(b) => bevel::caption_button(btn, b, &tk),
+                None => btn,
+            });
             el = el.child(
                 div()
                     .id(SharedString::from(format!("{}-header", self.id)))
@@ -356,6 +373,7 @@ impl DialogFrame {
                     .py(tk.px(14.))
                     .border_b_1()
                     .border_color(tk.c(|t| t.divider))
+                    .map(|d| bevel::header(d, &tk))
                     .child(
                         div()
                             .min_w_0()
@@ -367,16 +385,16 @@ impl DialogFrame {
                                 div()
                                     .id(SharedString::from(format!("{}-title", self.id)))
                                     .test_support()
-                                    .text_size(tk.text_px(16.))
+                                    .text_size(tk.text_px(if sunk.is_some() { 13. } else { 16. }))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(primary)
+                                    .text_color(ink.unwrap_or(primary))
                                     .child(title.test_text(title_text)),
                             )
                             .children(self.subtitle.map(|sub| {
                                 let sub_text = sub.to_string();
                                 div()
                                     .text_size(tk.text_px(12.))
-                                    .text_color(tk.c(|t| t.text_secondary))
+                                    .text_color(ink.unwrap_or(tk.c(|t| t.text_secondary)))
                                     .child(sub.test_text(sub_text))
                             })),
                     )
@@ -885,15 +903,23 @@ impl ModalView {
 
     fn header(&self, centred: bool, tk: &Tokens) -> AnyElement {
         let text = self.spec.title.clone();
-        let title = div().id("modal-title").test_support().min_w_0().child(
+        // A title bar has said it already.
+        let title =
             div()
-                .text_size(tk.text_px(16.))
-                .line_height(tk.px(24.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(tk.c(|t| t.text_primary))
-                .when(centred, |d| d.text_center())
-                .child(text.clone().test_text(text)),
-        );
+                .id("modal-title")
+                .test_support()
+                .min_w_0()
+                .when(tk.bevel.is_none(), |d| {
+                    d.child(
+                        div()
+                            .text_size(tk.text_px(16.))
+                            .line_height(tk.px(24.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tk.c(|t| t.text_primary))
+                            .when(centred, |d| d.text_center())
+                            .child(text.clone().test_text(text)),
+                    )
+                });
         let mb = if centred { 8. } else { 14. };
         match self.spec.icon {
             Icon::Critical => div()
@@ -982,7 +1008,7 @@ impl ModalView {
                 .mt(tk.px(8.))
                 .py(tk.px(8.))
                 .px(tk.px(12.))
-                .rounded(tk.px(RADIUS_SM))
+                .rounded(tk.radius(RADIUS_SM))
                 .bg(hsla(Rgba(0, 120, 212, 15).over(base)))
                 .border_1()
                 .border_color(hsla(Rgba(0, 120, 212, 38).over(base)))
@@ -998,7 +1024,7 @@ impl ModalView {
                 .mt(tk.px(8.))
                 .py(tk.px(8.))
                 .px(tk.px(12.))
-                .rounded(tk.px(RADIUS_SM))
+                .rounded(tk.radius(RADIUS_SM))
                 .bg(hsla(t.hover.over(base)))
                 .max_h(tk.px(120.))
                 .overflow_y_scroll()
@@ -1035,7 +1061,7 @@ impl ModalView {
                 .test_support()
                 .mt(tk.px(12.))
                 .p(tk.px(12.))
-                .rounded(tk.px(RADIUS_SM))
+                .rounded(tk.radius(RADIUS_SM))
                 .bg(hsla(t.hover.over(base)))
                 .flex()
                 .flex_col()
@@ -1166,14 +1192,26 @@ impl Render for ModalView {
             .max_w(tk.px(max_w))
             .max_h(tk.px(max_h))
             .p(tk.px(24.))
-            .rounded(tk.px(chrome.radius))
+            .rounded(tk.radius(chrome.radius))
             .bg(chrome.fill)
             .border_1()
             .border_color(chrome.stroke)
             .shadow(chrome.shadow)
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(self.header(centred, &tk))
+            .children(tk.bevel.map(|b| {
+                let text = FrameText {
+                    title: self.spec.title.clone().into(),
+                    active: true,
+                    ..Default::default()
+                };
+                let out = -tk.px(23.);
+                bevel::caption(text, &b, &tk).mt(out).mx(out).mb(tk.px(16.))
+            }))
+            // Under a title bar only an icon still needs the row.
+            .when(tk.bevel.is_none() || self.spec.icon != Icon::None, |d| {
+                d.child(self.header(centred, &tk))
+            })
             .child(
                 div()
                     .id("modal-body")

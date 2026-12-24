@@ -306,7 +306,7 @@ fn paint_highlight(rect: Rect, alpha: f32, window: &mut Window, cx: &App) {
     let pane = &lt.split_active;
     // A framed layout's lines stand short of the pane's box by the reach of
     // the titles set in them.
-    let reach = lt.frame.as_ref().map_or(0.0, |_| layout::FRAME_REACH);
+    let reach = lt.frame.as_ref().map_or(0.0, layout::frame_reach);
     let shown = bounds(rect).extend(Edges {
         top: -tk.px(reach),
         bottom: -tk.px(reach),

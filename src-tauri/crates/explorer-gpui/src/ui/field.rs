@@ -433,7 +433,7 @@ impl RenderOnce for TextField {
             .items_center()
             .min_w_0()
             .bg(hsla(fill))
-            .rounded(tk.px(look.radius))
+            .rounded(tk.radius(look.radius))
             .border_1()
             .border_color(hsla(stroke))
             .text_color(tk.c(|t| t.text_primary))
@@ -443,6 +443,9 @@ impl RenderOnce for TextField {
             .when(!self.disabled && !look.accent_at_rest, |d| {
                 d.hover(move |s| s.bg(hsla(hover)))
             });
+        if !self.invalid {
+            frame = crate::ui::bevel::field(frame, &tk);
+        }
         frame.style().refine(&self.style);
         frame
             .py(tk.px(pad_y))
@@ -553,7 +556,7 @@ pub fn pill(
     chrome: PillChrome,
     tk: &Tokens,
 ) -> Stateful<Div> {
-    div()
+    let pill = div()
         .id(id)
         .relative()
         .flex()
@@ -565,14 +568,15 @@ pub fn pill(
             if b.radius >= 999. {
                 d.rounded_full()
             } else {
-                d.rounded(tk.px(b.radius))
+                d.rounded(tk.radius(b.radius))
             }
         })
         .bg(hsla(chrome.fill))
         .border_1()
         .border_color(hsla(chrome.stroke))
         .text_size(tk.text_px(PILL_TEXT))
-        .text_color(tk.c(|t| t.text_primary))
+        .text_color(tk.c(|t| t.text_primary));
+    crate::ui::bevel::field(pill, tk)
 }
 
 /// Compatibility no-op stub; native GPUI pills use clean borders instead of

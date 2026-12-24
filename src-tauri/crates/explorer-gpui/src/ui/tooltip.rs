@@ -72,7 +72,7 @@ impl Render for Tooltip {
             .attach(cursor, Anchor::BottomCenter)
             .anchor(Anchor::TopCenter)
             .snap_to_window()
-            .child(
+            .child(crate::ui::bevel::tip(
                 div()
                     .id("tooltip")
                     .test_support()
@@ -94,7 +94,8 @@ impl Render for Tooltip {
                             .text_color(hsla(tk.t.text_primary))
                             .child(text.clone().test_text(text)),
                     ),
-            )
+                &tk,
+            ))
     }
 }
 

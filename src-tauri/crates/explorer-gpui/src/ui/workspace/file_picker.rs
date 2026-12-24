@@ -417,7 +417,7 @@ impl WorkspaceView {
                 .justify_center()
                 .w(tk.px(24.))
                 .h(tk.px(22.))
-                .rounded(tk.px(4.))
+                .rounded(tk.radius(4.))
                 .text_color(if on {
                     tk.c(|t| t.accent)
                 } else {
@@ -435,7 +435,7 @@ impl WorkspaceView {
                 .items_center()
                 .gap(tk.px(2.))
                 .p(tk.px(2.))
-                .rounded(tk.px(6.))
+                .rounded(tk.radius(6.))
                 .bg(tk.c(|t| t.control_fill))
                 .border_1()
                 .border_color(tk.c(|t| t.control_stroke))
@@ -560,7 +560,7 @@ impl WorkspaceView {
                                         .gap(tk.px(6.))
                                         .h(tk.px(24.))
                                         .px(tk.px(8.))
-                                        .rounded(tk.px(6.))
+                                        .rounded(tk.radius(6.))
                                         .border_1()
                                         .border_color(tk.c(|t| t.control_stroke))
                                         .bg(tk.c(|t| t.control_fill))
@@ -594,7 +594,7 @@ impl WorkspaceView {
                                         .items_center()
                                         .justify_center()
                                         .size(tk.px(26.))
-                                        .rounded(tk.px(6.))
+                                        .rounded(tk.radius(6.))
                                         .text_color(tk.c(|t| t.text_secondary))
                                         .hover(|d| d.bg(hsla(tk.t.hover)))
                                         .on_mouse_down(MouseButton::Left, |_, window, _| {

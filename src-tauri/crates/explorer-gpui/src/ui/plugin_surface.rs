@@ -910,7 +910,7 @@ impl PluginSurfaceView {
             .gap(tk.px(8.))
             .px(tk.px(12.))
             .py(tk.px(10.))
-            .rounded(tk.px(RADIUS_SM))
+            .rounded(tk.radius(RADIUS_SM))
             .border_1()
             .border_color(border)
             .bg(bg)
@@ -968,7 +968,7 @@ impl PluginSurfaceView {
                     .flex()
                     .border_1()
                     .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-                    .rounded(tk.px(RADIUS_SM))
+                    .rounded(tk.radius(RADIUS_SM))
                     .overflow_hidden()
                     .child(
                         div()
@@ -1009,7 +1009,7 @@ impl PluginSurfaceView {
                 .p(tk.px(14.))
                 .border_1()
                 .border_color(tk.c(|t| t.divider.over(t.background)))
-                .rounded(tk.px(8.))
+                .rounded(tk.radius(8.))
                 .bg(tk.c(|t| t.control_fill_tertiary.over(t.background)))
                 .when_some(title.clone(), |d, t| {
                     d.child(
@@ -1425,7 +1425,7 @@ impl PluginSurfaceView {
                     .gap(tk.px(2.))
                     .px(tk.px(10.))
                     .py(tk.px(8.))
-                    .rounded(tk.px(RADIUS_SM))
+                    .rounded(tk.radius(RADIUS_SM))
                     .border_1()
                     .border_color(if item.selected {
                         sel_border
@@ -1722,7 +1722,7 @@ impl PluginSurfaceView {
             .gap(tk.px(6.))
             .h(tk.px(if look == Look::Chip { 30. } else { 34. }))
             .px(tk.px(10.))
-            .rounded(tk.px(RADIUS_SM))
+            .rounded(tk.radius(RADIUS_SM))
             .border_1()
             .border_color(if open {
                 tk.c(|t| t.accent)
@@ -1823,7 +1823,7 @@ impl PluginSurfaceView {
                 .gap(tk.px(12.))
                 .px(tk.px(10.))
                 .py(tk.px(6.))
-                .rounded(tk.px(4.))
+                .rounded(tk.radius(4.))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
         };
@@ -1921,7 +1921,7 @@ impl PluginSurfaceView {
                     .min_w(tk.px(if self.find.is_some() { 300. } else { 180. }))
                     .max_h(tk.px(360.).min(room))
                     .p(tk.px(4.))
-                    .rounded(tk.px(RADIUS_SM))
+                    .rounded(tk.radius(RADIUS_SM))
                     .bg(tk.c(|t| t.background))
                     .border_1()
                     .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
@@ -1981,7 +1981,7 @@ impl PluginSurfaceView {
                 .w_full()
                 .flex()
                 .flex_col()
-                .rounded(tk.px(8.))
+                .rounded(tk.radius(8.))
                 .border_1()
                 .border_color(tk.c(|t| t.control_stroke))
                 .bg(tk.c(|t| t.control_fill))
@@ -2056,7 +2056,7 @@ impl PluginSurfaceView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(tk.px(RADIUS_SM))
+                .rounded(tk.radius(RADIUS_SM))
                 .border_1()
                 .border_color(tk.c(|t| t.control_stroke))
                 .bg(tk.c(|t| t.control_fill))
@@ -2167,7 +2167,7 @@ impl PluginSurfaceView {
             .test_support()
             .w_full()
             .flex()
-            .rounded(tk.px(8.))
+            .rounded(tk.radius(8.))
             .when(!disabled, |d| {
                 let eid = zid.clone();
                 let fill = tk.c(|t| t.accent.mix(t.background, 14.0));
@@ -2207,7 +2207,7 @@ impl PluginSurfaceView {
                     .items_center()
                     .justify_center()
                     .gap(tk.px(6.))
-                    .rounded(tk.px(8.))
+                    .rounded(tk.radius(8.))
                     .border_1()
                     .border_dashed()
                     .border_color(tk.c(|t| t.text_tertiary))
@@ -2238,7 +2238,7 @@ impl PluginSurfaceView {
         zone.flex_col()
             .gap(tk.px(6.))
             .p(tk.px(10.))
-            .rounded(tk.px(RADIUS_SM))
+            .rounded(tk.radius(RADIUS_SM))
             .border_1()
             .border_color(tk.c(|t| t.control_stroke.over(t.background)))
             .bg(tk.c(|t| t.card_secondary.over(t.background)))
@@ -2302,7 +2302,7 @@ impl PluginSurfaceView {
                     .gap(tk.px(8.))
                     .px(tk.px(8.))
                     .py(tk.px(4.))
-                    .rounded(tk.px(RADIUS_SM))
+                    .rounded(tk.radius(RADIUS_SM))
                     .bg(tk.c(|t| t.control_fill.over(t.background)))
                     .child(
                         div()
@@ -2456,13 +2456,13 @@ impl PluginSurfaceView {
             .relative()
             .flex_none()
             .size(tk.px(TILE))
-            .rounded(tk.px(8.))
+            .rounded(tk.radius(8.))
             .overflow_hidden()
             .bg(tk.c(|t| t.control_fill_secondary.over(t.background)))
             .child(match picture {
                 Some(image) => img(image)
                     .size_full()
-                    .rounded(tk.px(8.))
+                    .rounded(tk.radius(8.))
                     .object_fit(ObjectFit::Cover)
                     .into_any_element(),
                 None => div()
@@ -2694,7 +2694,7 @@ impl Render for TileGhost {
         let tk = Tokens::get(cx);
         div()
             .size(tk.px(TILE * 0.7))
-            .rounded(tk.px(8.))
+            .rounded(tk.radius(8.))
             .overflow_hidden()
             .opacity(0.85)
             .bg(tk.c(|t| t.control_fill_secondary.over(t.background)))
@@ -3008,7 +3008,7 @@ impl Render for PluginSurfaceView {
                 .track_scroll(&self.scroll)
                 .p(tk.px(20.))
                 .pr(tk.px(if gutter {
-                    20. + tk.t.scrollbar().gutter
+                    20. + tk.scrollbar().gutter
                 } else {
                     20.
                 }))

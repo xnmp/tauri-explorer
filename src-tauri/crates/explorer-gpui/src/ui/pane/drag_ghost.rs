@@ -204,7 +204,7 @@ fn stack(
                 .min_w(tk.px(geometry::BADGE))
                 .h(tk.px(geometry::BADGE))
                 .px(tk.px(geometry::BADGE_PAD))
-                .rounded(tk.px(geometry::BADGE / 2.0))
+                .rounded(tk.radius(geometry::BADGE / 2.0))
                 .bg(tk.c(|t| t.accent))
                 .text_color(white())
                 .text_size(tk.text_px(geometry::BADGE_FONT))

@@ -204,11 +204,12 @@ fn panes(cx: &mut TestAppContext, fx: &Fixture) -> Vec<Entity<PaneView>> {
     })
 }
 
-const PACKS: [IconPack; 4] = [
+const PACKS: [IconPack; 5] = [
     IconPack::Material,
     IconPack::Classic,
     IconPack::Minimal,
     IconPack::Catppuccin,
+    IconPack::Pixel,
 ];
 
 /// `default-file-icons.spec`, `special-folder-icons.spec` and
@@ -538,6 +539,7 @@ fn switch_icon_theme_previews_commits_and_reverts(cx: &mut TestAppContext) {
             "Classic",
             "Minimal",
             "Catppuccin",
+            "Pixel",
             "Follow Color Theme"
         ]
     );
@@ -560,7 +562,7 @@ fn switch_icon_theme_previews_commits_and_reverts(cx: &mut TestAppContext) {
             .unwrap();
         assert_eq!(icons.len(), 4, "row {i}: four {row_pack:?} samples");
         // The saved choice (Follow Color Theme) is the selected row.
-        let option = if i == 4 {
+        let option = if i == PACKS.len() {
             gpui_kit::ElementId::Name("theme-option-selected".into())
         } else {
             gpui_kit::ElementId::NamedInteger("theme-option".into(), i as u64)
@@ -581,7 +583,7 @@ fn switch_icon_theme_previews_commits_and_reverts(cx: &mut TestAppContext) {
     }
 
     keys(cx, &fx, "up");
-    assert_eq!(pack(cx, &fx), IconPack::Catppuccin, "previewed live");
+    assert_eq!(pack(cx, &fx), IconPack::Pixel, "previewed live");
     assert_eq!(
         cx.read(|cx| AppState::get(cx).settings.icon_theme.clone()),
         "default",
@@ -897,7 +899,7 @@ fn a_plugins_file_icon_wins_over_every_pack(cx: &mut TestAppContext) {
         "off"
     );
     assert_eq!(
-        found_in(cx, &fx, &game, &mark(IconPack::Catppuccin)).len(),
+        found_in(cx, &fx, &game, &mark(PACKS[PACKS.len() - 1])).len(),
         1
     );
     assert!(!type_text(cx, "final-game.demorec").contains(&"Demo recording".to_string()));
@@ -933,20 +935,20 @@ fn an_icon_preview_belongs_to_its_window_and_ends_with_it(cx: &mut TestAppContex
     keys(cx, &fx, "up");
     common::settle(cx, other, 3);
     assert!(
-        marks_in(cx, fx.handle, IconPack::Catppuccin) > 0,
+        marks_in(cx, fx.handle, IconPack::Pixel) > 0,
         "previewed here"
     );
-    assert_eq!(marks_in(cx, other, IconPack::Catppuccin), 0, "not there");
+    assert_eq!(marks_in(cx, other, IconPack::Pixel), 0, "not there");
     assert!(marks_in(cx, other, IconPack::Material) > 0);
 
     cx.update_window(fx.handle, |_, w, _| w.remove_window())
         .unwrap();
     common::settle(cx, other, 3);
-    assert_eq!(marks_in(cx, other, IconPack::Catppuccin), 0);
+    assert_eq!(marks_in(cx, other, IconPack::Pixel), 0);
     assert!(marks_in(cx, other, IconPack::Material) > 0);
     let (next, _) = open_window(cx, &start);
     common::settle(cx, next, 3);
-    assert_eq!(marks_in(cx, next, IconPack::Catppuccin), 0, "a new window");
+    assert_eq!(marks_in(cx, next, IconPack::Pixel), 0, "a new window");
     assert!(marks_in(cx, next, IconPack::Material) > 0);
     assert_eq!(saved_icon_theme(&fx), None, "nothing saved");
 }

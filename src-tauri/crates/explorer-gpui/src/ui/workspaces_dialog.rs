@@ -16,6 +16,7 @@ use crate::domain::window_session::{
     remove_workspace, rename_workspace, save_workspace, workspace_meta,
 };
 use crate::ui::app_state::AppState;
+use crate::ui::bevel;
 use crate::ui::button;
 use crate::ui::field::{Field, TextField};
 use crate::ui::modal::{Card, DialogFrame, RADIUS_SM};
@@ -225,7 +226,7 @@ impl WorkspacesView {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(tk.px(RADIUS_SM))
+            .rounded(tk.radius(RADIUS_SM))
             .text_size(tk.text_px(14.))
             .text_color(tk.c(|t| t.text_tertiary))
             .cursor_pointer()
@@ -325,7 +326,7 @@ impl WorkspacesView {
                 .gap(tk.px(8.))
                 .px(tk.px(12.))
                 .py(tk.px(8.))
-                .rounded(tk.px(RADIUS_SM))
+                .rounded(tk.radius(RADIUS_SM))
                 .hover(move |s| s.bg(hover))
                 .child(info)
                 .child(
@@ -409,13 +410,14 @@ impl Render for WorkspacesView {
             .py(tk.px(16.))
             .border_b_1()
             .border_color(tk.c(|t| t.divider))
+            .map(|d| bevel::header(d, &tk))
             .child(
                 div()
                     .id("workspaces-title")
                     .test_support()
-                    .text_size(tk.text_px(16.))
+                    .text_size(tk.text_px(if tk.bevel.is_some() { 13. } else { 16. }))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(tk.c(|t| t.text_primary))
+                    .text_color(tk.c(|t| tk.bevel.map_or(t.text_primary, |b| b.caption_ink)))
                     .child(title.test_text(title)),
             )
             .child(
@@ -425,13 +427,17 @@ impl Render for WorkspacesView {
                     .test_support()
                     .px(tk.px(8.))
                     .py(tk.px(4.))
-                    .rounded(tk.px(RADIUS_SM))
+                    .rounded(tk.radius(RADIUS_SM))
                     .text_size(tk.text_px(20.))
                     .line_height(tk.px(crate::domain::dialog::webkit_normal_line(20., tk.scale)))
                     .text_color(tk.c(|t| t.text_tertiary))
                     .cursor_pointer()
                     .hover(move |s| s.bg(close_hover).text_color(primary))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close)))
+                    .map(|d| match &tk.bevel {
+                        Some(b) => bevel::caption_button(d, b, &tk),
+                        None => d,
+                    })
                     .child("\u{d7}".test_text("\u{d7}")),
             );
         let body = div()

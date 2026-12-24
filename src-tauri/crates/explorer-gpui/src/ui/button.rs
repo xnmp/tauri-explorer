@@ -8,6 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::theme::{Rgba, ThemeTokens};
+use crate::ui::bevel;
 use crate::ui::theme::{hsla, Tokens};
 
 /// Button caller family (retained for call-site clarity; all families share
@@ -164,7 +165,7 @@ pub fn sized_frame_enabled(
             m.min_w = 0.;
         }
     }
-    div()
+    let frame = div()
         .id(id)
         .relative()
         .flex_none()
@@ -175,7 +176,7 @@ pub fn sized_frame_enabled(
         .min_w(tk.px(m.min_w))
         .py(tk.px(m.py))
         .px(tk.px(m.px))
-        .rounded(tk.px(m.radius))
+        .rounded(tk.radius(m.radius))
         .border_1()
         .border_color(p.stroke)
         .bg(p.fill)
@@ -192,7 +193,21 @@ pub fn sized_frame_enabled(
                 .when_some(p.active, |d, a| d.active(move |s| s.bg(a)))
         })
         .when(!enabled, |d| d.opacity(0.5).cursor_not_allowed())
-        .when(size == Size::Crop, |d| d.h(tk.px(32.)))
+        .when(size == Size::Crop, |d| d.h(tk.px(32.)));
+    let Some(b) = &tk.bevel else { return frame };
+    // Every push button is the face; the main one has a dark outline and a
+    // dangerous one its colour in the label.
+    let main = matches!(kind, Kind::Primary | Kind::Danger);
+    bevel::button(frame, enabled, b, tk)
+        .border_color(if main {
+            hsla(b.dark)
+        } else {
+            transparent_black()
+        })
+        .text_color(hsla(match kind {
+            Kind::Danger => tk.t.critical,
+            _ => b.idle_ink,
+        }))
 }
 
 /// Disabled styling for buttons: dims the element, switches to `not-allowed`
@@ -222,7 +237,7 @@ pub fn focus_ring(family: Family, tk: &Tokens) -> impl IntoElement {
         .left(-out)
         .right(-out)
         .bottom(-out)
-        .rounded(tk.px((m.radius + edge).max(0.)))
+        .rounded(tk.radius((m.radius + edge).max(0.)))
         .border(tk.px(2.))
         .border_color(tk.c(|t| t.focus_stroke))
 }

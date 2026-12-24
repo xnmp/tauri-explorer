@@ -1,0 +1,77 @@
+/**
+ * Classic Theme (#2388)
+ *
+ * Grey, white and navy, after 90s desktops. Made for the Bevel layout, whose
+ * shades the --bevel-* variables set; it works with every other layout too.
+ */
+
+[data-theme="classic"] {
+  color-scheme: light;
+
+  --theme-name: "Classic";
+  --theme-description: "Grey, white and navy, like a 90s desktop";
+  --theme-order: 12;
+
+  --accent: #000080;
+  --accent-light: #1084d0;
+  --accent-dark: #000060;
+  --accent-text: #000080;
+
+  --text-primary: #000000;
+  --text-secondary: #262626;
+  --text-tertiary: #404040;
+  --text-on-accent: #ffffff;
+
+  --background-solid: #ffffff;
+  --background-mica: rgba(255, 255, 255, 0.98);
+  --background-acrylic: rgba(212, 212, 212, 0.98);
+  --background-card: rgba(255, 255, 255, 0.9);
+  --background-card-secondary: rgba(224, 224, 224, 0.7);
+  --miller-bg: rgba(224, 224, 224, 0.5);
+
+  --surface-stroke: rgba(0, 0, 0, 0.35);
+  --surface-stroke-flyout: rgba(0, 0, 0, 0.45);
+  --divider: rgba(0, 0, 0, 0.2);
+
+  --control-fill: rgba(255, 255, 255, 0.9);
+  --control-fill-secondary: rgba(224, 224, 224, 0.8);
+  --control-fill-tertiary: rgba(200, 200, 200, 0.7);
+  --control-fill-disabled: rgba(224, 224, 224, 0.5);
+
+  --subtle-fill: transparent;
+  --subtle-fill-secondary: rgba(0, 0, 128, 0.08);
+  --subtle-fill-tertiary: rgba(0, 0, 128, 0.05);
+
+  --control-stroke: rgba(0, 0, 0, 0.4);
+  --control-stroke-secondary: rgba(0, 0, 0, 0.5);
+
+  --focus-stroke-outer: #000080;
+  --focus-stroke-inner: #ffffff;
+
+  --system-critical: #b00000;
+  --system-critical-text: #a00000;
+  --system-success: #006400;
+  --system-success-text: #006400;
+  --system-caution: #7a4f00;
+  --system-caution-text: #6b4500;
+
+  --shadow-flyout: 2px 2px 0 rgba(0, 0, 0, 0.35);
+  --shadow-dialog: 3px 3px 0 rgba(0, 0, 0, 0.35);
+  --shadow-tooltip: 1px 1px 0 rgba(0, 0, 0, 0.35);
+  --shadow-card: none;
+  --shadow-subtle: none;
+  --mica-overlay: none;
+
+  --icon-folder: #ffd75e;
+  --icon-git-badge: #1084d0;
+
+  --scrollbar-radius: 0px;
+
+  --bevel-face: #c0c0c0;
+  --bevel-light: #ffffff;
+  --bevel-soft: #dfdfdf;
+  --bevel-shade: #808080;
+  --bevel-dark: #000000;
+  --bevel-caption-end: #1084d0;
+  --bevel-caption-idle: #a0a0a0;
+}

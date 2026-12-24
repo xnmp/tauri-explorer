@@ -780,7 +780,7 @@ impl PaneView {
             device_scale: 1.0,
             reveal_owner: None,
             zoom: Tokens::get(cx).scale,
-            gutter: Tokens::get(cx).t.scrollbar().gutter,
+            gutter: Tokens::get(cx).scrollbar().gutter,
             layout: None,
             miller_hoisted: false,
             scm_resize: inline_panel::PanelResize::new(cx),
@@ -3073,7 +3073,7 @@ impl PaneView {
                             .gap(tk.px(8.))
                             .px(tk.px(8.))
                             .py(tk.px(3.))
-                            .rounded(tk.px(6.))
+                            .rounded(tk.radius(6.))
                             .bg(tk.c(|t| t.acrylic.over(t.background)))
                             .border_1()
                             .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
@@ -4593,11 +4593,11 @@ impl PaneView {
             el.bg(sel_bg)
                 .border_1()
                 .border_color(sel_ring.unwrap_or_else(transparent_black))
-                .rounded(tk.px(row_radius))
+                .rounded(tk.radius(row_radius))
         } else {
             el.border_1()
                 .border_color(transparent_black())
-                .rounded(tk.px(row_radius))
+                .rounded(tk.radius(row_radius))
                 .when(!marquee, |el| el.hover(move |s| s.bg(hover)))
                 .when_some(row_rule, |el, c| {
                     el.shadow(vec![BoxShadow {
@@ -4639,7 +4639,7 @@ impl PaneView {
             .absolute()
             .inset_0()
             .border(px(1.))
-            .rounded(tk.px(radius));
+            .rounded(tk.radius(radius));
         match self.state.drawn_view() {
             ViewMode::Details => mark
                 .bg(Hsla::from(rgba(0x0078d40a)))
@@ -4682,7 +4682,8 @@ impl PaneView {
             .right(offset)
             .border_1()
             .border_color(hsla(edge_color))
-            .rounded(tk.px(if self.state.drawn_view() == ViewMode::Tiles {
+            .when(tk.bevel.is_some(), |d| d.border_dashed())
+            .rounded(tk.radius(if self.state.drawn_view() == ViewMode::Tiles {
                 tile_radius
             } else {
                 row_radius
@@ -5038,7 +5039,7 @@ impl PaneView {
             .items_center()
             .border_1()
             .border_color(transparent_black())
-            .rounded(tk.px(radius))
+            .rounded(tk.radius(radius))
             .bg(tk.c(|t| t.accent.mix_transparent(15.0)))
     }
 
@@ -5211,6 +5212,13 @@ impl PaneView {
             .bg(hdr_bg)
             .border_b_1()
             .border_color(hdr_rule)
+            .when_some(tk.bevel, |d, b| {
+                d.border_b_0().shadow(crate::ui::bevel::edge(
+                    crate::ui::bevel::Edge::Raised,
+                    &b,
+                    tk,
+                ))
+            })
             // A right-click anywhere on the header opens the column menu,
             // not the folder's menu.
             .on_mouse_down(
@@ -5251,7 +5259,7 @@ impl PaneView {
                     // Compact's `[data-region="column-header"] button`
                     // padding misses Type's `<div>`.
                     .py(tk.px(if sorts { btn_pad_y } else { 4. }))
-                    .rounded(tk.px(btn_radius))
+                    .rounded(tk.radius(btn_radius))
                     .text_size(tk.text_px(11.))
                     // `.column-header { letter-spacing:
                     // var(--letter-spacing-wide) }` on the `<button>` (the
@@ -5271,7 +5279,7 @@ impl PaneView {
                     } else {
                         FontWeight::NORMAL
                     })
-                    .text_color(if active {
+                    .text_color(if active || tk.bevel.is_some() {
                         primary
                     } else {
                         tk.c(|t| t.text_tertiary)
@@ -5347,7 +5355,8 @@ impl PaneView {
                 } else if active_sep {
                     resize_tok.map_or(tk.t.accent, |r| r.hot)
                 } else {
-                    header_separator(&tk.t)
+                    tk.bevel
+                        .map_or_else(|| header_separator(&tk.t), |b| b.shade)
                 };
                 let sep_left = px(4.0 - (sep_width - 1.0) / 2.0);
                 div()
@@ -5404,6 +5413,18 @@ impl PaneView {
                                     .rounded(px(2.))
                                     .bg(hsla(sep_color)),
                             )
+                            // Etched beside it, the lit side of the groove.
+                            .when_some(tk.bevel.filter(|_| !active_sep), |d, b| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .left(sep_left + px(1.))
+                                        .top(relative(0.2))
+                                        .bottom(relative(0.2))
+                                        .w(px(1.))
+                                        .bg(hsla(b.light)),
+                                )
+                            })
                             .track_focus(&self.column_focus[i])
                             .when(self.separator_ring == Some(i), |el| {
                                 el.child(
@@ -5597,16 +5618,30 @@ impl PaneView {
                 count as f32 * self.state.row_metrics.details_row * tk.scale,
             ),
             (f32::from(area.width), f32::from(area.height - header_h)),
-            tk.t.scrollbar().gutter * tk.scale,
+            tk.scrollbar().gutter * tk.scale,
         );
+        let (corner, square) = crate::ui::scrollbar::corner(v_gutter && h_gutter, tk);
         let bars = div()
             .absolute()
             .inset_0()
+            // The header's own end over the vertical bar, which the sideways
+            // scroller stops short of.
+            .when_some(tk.bevel.filter(|_| v_gutter && h_gutter), |d, b| {
+                d.child(
+                    crate::ui::bevel::raised(div(), &b, tk)
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .w(corner)
+                        .h(header_h),
+                )
+            })
+            .child(square)
             .child(
                 div()
                     .absolute()
                     .top(header_h)
-                    .bottom_0()
+                    .bottom(corner)
                     .left_0()
                     .right_0()
                     .child(crate::ui::scrollbar::vertical(
@@ -5615,10 +5650,8 @@ impl PaneView {
                         tk,
                     )),
             )
-            .child(crate::ui::scrollbar::horizontal(
-                "details-hbar",
-                &self.details_hscroll,
-                tk,
+            .child(div().absolute().inset_0().right(corner).child(
+                crate::ui::scrollbar::horizontal("details-hbar", &self.details_hscroll, tk),
             ));
         // The vertical bar's gutter keeps rows short of the bar, which owns
         // the presses there. A grid that fits takes it out of the rows' port
@@ -5627,7 +5660,7 @@ impl PaneView {
         // (PIX-4(k)); a wider grid takes it out of the sideways scroller, so
         // rows scrolled sideways never pass under the bar.
         let gutter = if v_gutter {
-            tk.px(tk.t.scrollbar().gutter)
+            tk.px(tk.scrollbar().gutter)
         } else {
             px(0.)
         };
@@ -5672,7 +5705,7 @@ impl PaneView {
                             .mr(port_gutter)
                             .overflow_hidden()
                             .relative()
-                            .when(h_gutter, |d| d.mb(tk.px(tk.t.scrollbar().gutter)))
+                            .when(h_gutter, |d| d.mb(tk.px(tk.scrollbar().gutter)))
                             .child(self.scroller_probe())
                             .child(
                                 // A sideways wheel or swipe belongs to the
@@ -6420,7 +6453,7 @@ fn clipboard_badge(path: &str, cut: bool, tk: &Tokens) -> AnyElement {
         .test_support()
         .flex_none()
         .size(tk.px(16.))
-        .rounded(tk.px(3.))
+        .rounded(tk.radius(3.))
         .bg(if cut {
             tk.c(|t| t.caution)
         } else {
@@ -6512,7 +6545,7 @@ impl Render for PaneView {
             self.reveal_cursor();
         }
         self.zoom = tk.scale;
-        self.gutter = tk.t.scrollbar().gutter;
+        self.gutter = tk.scrollbar().gutter;
         let list_bounds = self.list_bounds.clone();
         // Rows record the cursor's bounds as they paint; a cursor scrolled
         // out of view leaves none. Likewise every painted entry and the

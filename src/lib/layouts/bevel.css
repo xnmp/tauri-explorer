@@ -1,0 +1,214 @@
+/*
+ * @name Bevel
+ * @description Raised grey panels with title bars and sunken lists, like a 90s desktop.
+ *
+ * Built-in layout theme of the native app (#2388). Chrome is one raised face
+ * with two-tone edges; what holds content (file list, sidebar, address bar,
+ * terminal) is a sunken well in the theme's own background. Each panel has a
+ * title bar, and only the focused pane's is in the accent.
+ *
+ * Every shade derives from the colour theme, so any theme works. A theme may
+ * set the --bevel-* variables to choose its own (Classic does).
+ */
+
+:root {
+  --layout-gap: 3px;
+  --layout-inset: 3px;
+  --layout-radius: 0px;
+  --layout-shadow: none;
+  --layout-border: none;
+  --layout-row-height: 24px;
+
+  --layout-bevel-face: var(--bevel-face, color-mix(in srgb, var(--background-solid) 86%, var(--text-primary)));
+  --layout-bevel-light: var(--bevel-light, light-dark(#ffffff, color-mix(in srgb, var(--layout-bevel-face) 76%, #ffffff)));
+  --layout-bevel-soft: var(--bevel-soft, light-dark(color-mix(in srgb, var(--layout-bevel-face) 55%, #ffffff), color-mix(in srgb, var(--layout-bevel-face) 90%, #ffffff)));
+  --layout-bevel-shade: var(--bevel-shade, light-dark(color-mix(in srgb, var(--layout-bevel-face) 64%, #000000), color-mix(in srgb, var(--layout-bevel-face) 60%, #000000)));
+  --layout-bevel-dark: var(--bevel-dark, color-mix(in srgb, var(--layout-bevel-face) 28%, #000000));
+  --layout-bevel-well: var(--background-solid);
+  --layout-caption-end: var(--bevel-caption-end, color-mix(in srgb, var(--accent) 80%, var(--layout-bevel-face)));
+  --layout-caption-idle: var(--bevel-caption-idle, color-mix(in srgb, var(--layout-bevel-face) 88%, #000000));
+  --layout-caption-idle-ink: var(--text-primary);
+
+  --layout-surface: var(--layout-bevel-well);
+  --layout-chrome-surface: var(--layout-bevel-well);
+  --layout-app-surface: var(--layout-bevel-face);
+  --layout-hairline: var(--layout-bevel-shade);
+  --miller-bg: transparent;
+  --scm-panel-surface: var(--layout-bevel-well);
+
+  --layout-frame: 1px solid var(--layout-bevel-shade);
+  --layout-frame-active: 1px solid var(--accent);
+  --layout-frame-title: var(--text-primary);
+
+  --layout-status-hints: on;
+  --layout-sidebar-dividers: none;
+  --resize-line: transparent;
+}
+
+/* The suggestion applies while Icon Theme follows the colour theme. */
+:root[data-layout-base="bevel"] {
+  --theme-icon-pack: pixel;
+}
+
+:root,
+:root body,
+:root [data-region="app"] {
+  background: var(--layout-bevel-face);
+}
+
+:root [data-region="app"] {
+  backdrop-filter: none;
+}
+
+/* Tabs: raised, the active one joined to the window below it. */
+:root [data-region="titlebar"] {
+  height: 34px;
+  background: transparent;
+  box-shadow: none;
+}
+
+:root [data-region="titlebar"]::before,
+:root [data-region="tab"]::before,
+:root [data-region="tab"]::after,
+:root [data-region="tab-fillet"] {
+  display: none;
+}
+
+:root [data-region="tab-strip"] {
+  padding-left: 6px;
+}
+
+:root [data-region="tab"] {
+  height: 29px;
+  border: none;
+  border-radius: 3px 3px 0 0;
+  background: transparent;
+  color: var(--text-primary);
+}
+
+:root [data-region="tab"][aria-selected="true"] {
+  border: none;
+  background: var(--layout-bevel-face);
+  box-shadow: none;
+  color: var(--text-primary);
+}
+
+/* Sidebar: a tree in a well. */
+:root [data-region="sidebar-body"] {
+  background: var(--layout-bevel-well);
+  box-shadow: none;
+}
+
+:root [data-region="sidebar-section-header"] {
+  padding: 5px 6px 3px;
+  border-radius: 0;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: none;
+}
+
+:root [data-region="sidebar-item"] {
+  min-height: 23px;
+  padding: 0 6px;
+  border-radius: 0;
+}
+
+:root [data-region="sidebar-item"][aria-current="page"] {
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+
+:root [data-region="panes"],
+:root [data-region="pane"],
+:root [data-region="panes"][data-split] [data-region="pane"] {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* The title bars say which pane is focused, so the other keeps its ink. */
+:root [data-region="panes"][data-split] [data-region="pane"] {
+  opacity: 1;
+}
+
+:root [data-region="toolbar"] {
+  height: 34px;
+  padding: 0 2px;
+  background: transparent;
+  border-bottom-color: transparent;
+}
+
+:root [data-region="toolbar"] button {
+  border-radius: 0;
+}
+
+:root [data-region="toolbar"] > div:not([data-region]) > button {
+  width: 26px;
+  height: 26px;
+}
+
+:root [data-region="address-bar"] {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 0;
+  background: var(--layout-bevel-well);
+  box-shadow: none;
+}
+
+:root [data-region="column-header"] {
+  min-height: 22px;
+  padding: 0 16px;
+  background: var(--layout-bevel-face);
+  border-bottom-color: transparent;
+}
+
+:root [data-region="column-header"] button {
+  padding: 4px 8px;
+  border-radius: 0;
+  font-weight: var(--font-weight-normal);
+  text-transform: none;
+}
+
+/* Rows: a selected one is a solid accent bar in every view. */
+:root [data-region="row"] {
+  border-radius: 0;
+}
+
+:root [data-region="row"] [data-cell="date"],
+:root [data-region="row"] [data-cell="size"],
+:root [data-region="row"] [data-cell="length"],
+:root [data-region="row"] [data-cell="resolution"] {
+  font-family: inherit;
+  font-size: 12px;
+}
+
+:root [data-region="file-list"] [data-region="row"][aria-selected="true"],
+:root [data-region="file-list"] [data-region="row"][aria-selected="true"]:hover {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--text-on-accent);
+}
+
+:root [data-region="file-list"] [data-region="row"][aria-selected="true"]:focus-visible {
+  outline-color: var(--text-on-accent);
+  outline-offset: -2px;
+}
+
+:root [data-region="preview-body"] {
+  border-left: none;
+}
+
+:root [data-region="terminal"] {
+  margin: 0 3px 3px;
+  border: none;
+}
+
+:root [data-region="status-bar"] {
+  height: 26px;
+  padding: 0 4px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12px;
+}

@@ -22,11 +22,14 @@ use gpui_kit::*;
 
 use super::{FocusReturn, TabAction, WorkspaceView};
 use crate::domain::commands::{display_shortcut, CommandId};
+use crate::domain::file_icons::pixel::Picture;
+use crate::domain::file_icons::IconPack;
 use crate::domain::tab_reorder;
 use crate::domain::tab_strip::{self, SearchableTab, StripLayout, TAB_ACTIVE_MIN_WIDTH, TAB_BLEED};
 use crate::domain::{paths, titlebar, wire};
 use crate::ui::actions;
 use crate::ui::app_state::AppState;
+use crate::ui::bevel;
 use crate::ui::icons;
 use crate::ui::keyed;
 use crate::ui::pane::{folder_drop, EntryDrag, FolderDest, TrashDrag};
@@ -723,7 +726,7 @@ impl WorkspaceView {
                         .pl(tk.px(10.))
                         .pr(tk.px(8.))
                         .overflow_hidden()
-                        .rounded(tk.px(6.))
+                        .rounded(tk.radius(6.))
                         .opacity(0.5)
                         .bg(tk.c(|t| t.control_fill_secondary.over(t.tab_strip_shade())))
                         .text_size(tk.text_px(13.))
@@ -977,7 +980,7 @@ impl WorkspaceView {
                 .test_support()
                 .px(tk.px(10.))
                 .py(tk.px(6.))
-                .rounded(tk.px(8.))
+                .rounded(tk.radius(8.))
                 .text_size(tk.text_px(13.))
                 .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                 .text_color(if enabled {
@@ -1419,7 +1422,7 @@ impl WorkspaceView {
                                             .left(inset(i == active + 1))
                                             .right(inset(i + 1 == active))
                                             .bottom(tk.px(3.))
-                                            .rounded(tk.px(pill_radius))
+                                            .rounded(tk.radius(pill_radius))
                                             .bg(pill)
                                             .invisible()
                                             .group_hover("tab", |s| s.visible()),
@@ -1577,6 +1580,12 @@ impl WorkspaceView {
                                 .bg(divider)
                                 .opacity(0.5),
                         )
+                    })
+                    // A raised tab with no lower edge; the one shown stands
+                    // taller and over the line the others sit on.
+                    .when_some(tk.bevel, |d, b| {
+                        d.shadow(bevel::tab_edge(&b, tk))
+                            .when(!selected, |d| d.h(tk.px(tab_h - 3.)).mb(tk.px(1.)))
                     })
                     .when_some(right_rule_here, |d, rule| {
                         d.child(
@@ -1806,6 +1815,12 @@ impl WorkspaceView {
                 .text_color(tk.c(|t| t.text_tertiary))
                 .hover(move |s| s.bg(pill).border_color(stroke).text_color(primary))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .when_some(tk.bevel, |d, b| {
+                    bevel::button(d, true, &b, tk)
+                        .border_0()
+                        .size(tk.px(22.))
+                        .mb(tk.px(4.))
+                })
         };
         // `.new-tab-btn` and `.tab-picker-btn` are `<button>`s.
         let stop = |id: &'static str| keyed::Stop {
@@ -1820,7 +1835,12 @@ impl WorkspaceView {
                 None => "New Tab".to_string(),
             })
             .relative()
-            .child(Icon::new(IconName::Plus).with_size(tk.px(14.)));
+            .child(match &tk.bevel {
+                Some(b) => bevel::glyph("plus", b, tk),
+                None => Icon::new(IconName::Plus)
+                    .with_size(tk.px(14.))
+                    .into_any_element(),
+            });
         let new_tab = keyed::control(
             new_tab,
             stop("new-tab"),
@@ -1957,6 +1977,16 @@ impl WorkspaceView {
         )
         .text_color(tk.c(|t| t.text_secondary))
         .children(seam)
+        // The lit edge the tabs stand on, which the one shown covers.
+        .children(tk.bevel.map(|b| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(tk.px(1.))
+                .bg(crate::ui::theme::hsla(b.light))
+        }))
         .child(tab_area)
         .children(window_chrome::controls(tk, window, cx))
         .test_support();
@@ -2171,7 +2201,7 @@ fn tab_ghost_chip(icon: AnyElement, title: String, tk: &Tokens) -> AnyElement {
         .pl(tk.px(10.))
         .pr(tk.px(12.))
         .py(tk.px(4.))
-        .rounded(tk.px(6.))
+        .rounded(tk.radius(6.))
         .opacity(0.92)
         .bg(tk.c(|t| t.card.over(t.background)))
         .border_1()
@@ -2244,7 +2274,7 @@ fn tab_track(t: &crate::domain::layout::TabTrack, tk: &Tokens) -> AnyElement {
         .right(tk.px(-t.overhang[1]))
         .bottom_0()
         .h(tk.px(t.height))
-        .rounded(tk.px(t.radius))
+        .rounded(tk.radius(t.radius))
         .bg(crate::ui::theme::hsla(t.fill))
         .when_some(t.border, |d, b| {
             d.border(crate::ui::layout::len(tk, b.width))
@@ -2266,6 +2296,9 @@ fn tab_icon(label: &TabLabel, selected: bool, tk: &Tokens, cx: &App) -> AnyEleme
             if crate::domain::special_folders::special_folder_kind(folder).is_some() =>
         {
             icons::entry_icon(tk, folder, true, false, false, 16., cx).into_any_element()
+        }
+        TabLabel::Plain { .. } if tk.icon_pack == IconPack::Pixel => {
+            icons::artwork_image(icons::picture(Picture::Folder, tk), size).into_any_element()
         }
         TabLabel::Plain { .. } => {
             icons::artwork_image(label.artwork(tk, cx), size).into_any_element()
@@ -2313,7 +2346,7 @@ fn split_icon(split: &titlebar::SplitTabLabel, selected: bool, tk: &Tokens) -> A
                     .top(tk.px(y + 1.4))
                     .w(tk.px((w - 2.8).max(0.5)))
                     .h(tk.px((h - 2.8).max(0.5)))
-                    .rounded(tk.px(0.6))
+                    .rounded(tk.radius(0.6))
                     .bg(accent.opacity(0.6)),
             );
         }
@@ -2349,7 +2382,7 @@ fn split_icon(split: &titlebar::SplitTabLabel, selected: bool, tk: &Tokens) -> A
             .top(tk.px(FRAME.1 - STROKE / 2.))
             .w(tk.px(FRAME.2 + STROKE))
             .h(tk.px(FRAME.3 + STROKE))
-            .rounded(tk.px(2. + STROKE / 2.))
+            .rounded(tk.radius(2. + STROKE / 2.))
             .border(tk.px(STROKE))
             .border_color(accent),
     )

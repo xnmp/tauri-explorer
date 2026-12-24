@@ -118,9 +118,9 @@ fn a_hung_child_is_killed_at_its_deadline_and_retried_when_shown_again() {
     let scratch = tempfile::tempdir().unwrap();
     // Real time: the child is killed by a wall-clock deadline, so the test
     // keeps one, but sized so a loaded machine cannot starve the redraw below
-    // (its own child must start and draw inside a fresh deadline). The upper
-    // bound on the kill stays 10x the longest wait.
-    let worker = worker(scratch.path(), Duration::from_secs(3));
+    // (its own child must start and draw inside a fresh deadline: 3 s was
+    // too short on a full Windows runner).
+    let worker = worker(scratch.path(), Duration::from_secs(8));
     let source = svg("<!--te-fault:hang-once:a-->");
     worker.want(1, Some("a"));
     let started = Instant::now();

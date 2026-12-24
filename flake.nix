@@ -84,6 +84,7 @@
           pkgs.cmake
           pkgs.nasm
           pkgs.perl # libaom (vendored, for AVIF) configures with Perl
+          pkgs.python3 # stylo (HTML previews) generates its properties with Python
           pkgs.patchelf
           pkgs.pkg-config
         ];

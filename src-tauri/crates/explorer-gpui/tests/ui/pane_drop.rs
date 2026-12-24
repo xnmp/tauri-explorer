@@ -231,7 +231,9 @@ fn folder(cx: &mut TestAppContext, fx: &Fixture, pane: PaneId) -> String {
         ws.pane(pane).unwrap().read(cx).state.path().to_string()
     });
     let root = common::wire(&fx.root);
+    // As the tests spell it: Windows' paths have backslashes.
     path.trim_start_matches(&root)
+        .replace('\\', "/")
         .trim_start_matches('/')
         .to_string()
 }

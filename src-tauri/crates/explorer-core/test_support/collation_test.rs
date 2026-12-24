@@ -177,20 +177,20 @@ fn fast_path_agrees_with_the_collator_on_ascii_names() {
 /// The languages whose CLDR collation differs from root, with the variants
 /// `Intl.Collator` takes from a plain locale tag.
 const TAILORED: &[&str] = &[
-    "af", "am", "ar", "as", "az", "be", "bn", "bs", "ceb", "cs", "cy", "da", "de-AT", "dsb", "ee",
-    "el", "eo", "es", "et", "fa", "fi", "fil", "fo", "fr-CA", "fy", "gl", "gu", "ha", "haw", "he",
-    "hi", "hr", "hsb", "hu", "hy", "ig", "is", "ja", "ka", "kk", "kl", "km", "kn", "ko", "kok",
-    "lkt", "ln", "lt", "lv", "mk", "ml", "mr", "mt", "my", "nb", "ne", "nn", "no", "om", "or",
-    "pa", "pl", "ps", "ro", "ru", "se", "si", "sk", "sl", "smn", "sq", "sr", "sr-Latn", "sv", "ta",
-    "te", "th", "tk", "tn", "to", "tr", "ug", "uk", "ur", "uz", "vi", "wae", "wo", "yi", "yo",
-    "zh", "zh-TW",
+    "af", "am", "ar", "as", "az", "be", "bn", "br", "bs", "ceb", "cs", "cy", "da", "de-AT", "dsb",
+    "ee", "el", "eo", "es", "et", "fa", "fi", "fil", "fo", "fr-CA", "fy", "gl", "gu", "ha", "haw",
+    "he", "hi", "hr", "hsb", "hu", "hy", "ig", "is", "ja", "ka", "kk", "kl", "km", "kn", "ko",
+    "kok", "lkt", "ln", "lt", "lv", "mk", "ml", "mr", "mt", "my", "nb", "ne", "nn", "no", "om",
+    "or", "pa", "pl", "ps", "ro", "ru", "se", "si", "sk", "sl", "smn", "sq", "sr", "sr-Latn", "sv",
+    "ta", "te", "th", "tk", "tn", "to", "tr", "ug", "uk", "ur", "uz", "vi", "wae", "wo", "yi",
+    "yo", "zh", "zh-TW",
 ];
 
 /// #2074: the pairs a locale contracts are left to the collator, and that is
 /// enough for units of three characters (Hungarian "dzs", "ccs") too.
 #[test]
 fn three_character_names_agree_with_every_tailored_locale() {
-    let letters: Vec<u8> = (b'a'..=b'z').chain(*b" -.0").collect();
+    let letters: Vec<u8> = (b'a'..=b'z').chain(*b" -.0'").collect();
     let mut names = Vec::new();
     for &x in &letters {
         for &y in &letters {
@@ -241,6 +241,18 @@ fn the_rank_table_leaves_out_only_what_a_locale_orders_otherwise() {
     // Danish "aa" sorts as "å", Czech "ch" after "h"; Thai ignores "-".
     assert!(!decides("da", "Aarhus", "Abc") && decides("en", "Aarhus", "Abc"));
     assert!(!decides("cs", "chata", "cena") && decides("en", "chata", "cena"));
+    // Breton "c'h" follows "ch"; neither "c'" nor "'h" is a unit.
+    let br = NameCollator::new(&locale("br"));
+    let names = ["c't", "can", "cz", "chapel", "c'hoar", "dor"];
+    let table = NameKeys::default();
+    let keys = NameSortKeys::new(&br, names.len(), &table);
+    for (i, a) in names.iter().enumerate() {
+        for (j, b) in names.iter().enumerate() {
+            // By key, as sorts compare: ICU4X's `compare` skips the common
+            // "c'" and then misses the unit in "c'h" vs "c't".
+            assert_eq!(keys.compare_wire(i, a, j, b), i.cmp(&j), "{a} vs {b}");
+        }
+    }
     assert!(!decides("th", "a-b", "ab") && decides("en", "a-b", "ab"));
 }
 
@@ -265,6 +277,7 @@ fn an_arena_builds_each_collation_key_once() {
     let arena = builder.build();
     let key = |i: usize| arena.name_key_ptr(i);
     assert_eq!(key(0), None, "none before a sort needs one");
+    let unsorted = arena.memory_bytes();
     let mut all = arena.filter_indices(true, "");
     arena.sort_indices(SortSpec::default(), &mut all);
     let built: Vec<_> = (0..3).map(key).collect();
@@ -273,6 +286,7 @@ fn an_arena_builds_each_collation_key_once() {
     arena.sort_indices(SortSpec::default(), &mut filtered);
     assert_eq!(filtered, [0, 2]);
     assert_eq!((0..3).map(key).collect::<Vec<_>>(), built, "none rebuilt");
+    assert!(arena.memory_bytes() > unsorted, "the keys count");
 }
 
 #[test]

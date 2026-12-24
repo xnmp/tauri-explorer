@@ -137,10 +137,11 @@ impl NameCollator {
     /// one unit.
     #[inline]
     fn contracts(&self, name: &[u8], i: usize) -> bool {
-        match (&self.contractions, name.get(i..i + 2)) {
-            (Some(table), Some(&[x, y])) => table[usize::from(x & 0x7F)] >> (y & 0x7F) & 1 != 0,
-            _ => false,
-        }
+        let Some(table) = &self.contractions else {
+            return false;
+        };
+        matches!(name.get(i..i + 2), Some(&[x, y])
+            if table[usize::from(x & 0x7F)] >> (y & 0x7F) & 1 != 0)
     }
 
     /// Packs the ranks of the first 7 bytes of `name` into bits 55..0 (big
@@ -216,6 +217,12 @@ impl NameCollator {
 pub struct NameKeys(OnceLock<Box<[LazyKey]>>);
 
 impl NameKeys {
+    pub(crate) fn memory_bytes(&self) -> usize {
+        let Some(keys) = self.0.get() else { return 0 };
+        let built = keys.iter().filter_map(OnceLock::get).map(|key| key.len());
+        std::mem::size_of_val(&**keys) + built.sum::<usize>()
+    }
+
     #[cfg(test)]
     pub(crate) fn built(&self, slot: usize) -> Option<&[u8]> {
         self.0.get()?[slot].get().map(|key| &**key)
@@ -305,24 +312,28 @@ type Contractions = Box<[u128; 128]>;
 ///
 /// * a character it ignores, or tells from its neighbour only at a secondary
 ///   level (Thai punctuation), gets no rank;
-/// * a pair that sorts as one unit ("aa" in Danish, "ch" in Czech) is listed
-///   in `contractions`.
+/// * a pair that sorts as one unit ("aa" in Danish, "ch" in Czech), or is part
+///   of one ("c'h" in Breton), is listed in `contractions`.
 ///
 /// Then proves the rest is the collator's order: every name of one or two
 /// characters, in rank-lexicographic order without those pairs, must compare
 /// strictly increasing; otherwise nothing is ranked. Assumes that a unit of
 /// three ASCII characters ends in a listed pair (Hungarian "dzs" in "zs",
-/// "ccs" in "cs"), which holds for CLDR's tailorings
+/// "ccs" in "cs") or is one round an apostrophe, which holds for CLDR's tailorings
 /// (`three_character_names_agree_with_every_tailored_locale`).
 fn derive_ascii_order(collator: &CollatorBorrowed<'_>) -> AsciiOrder {
     let less = |a: &[u8], b: &[u8]| collator.compare_utf8(a, b) == Ordering::Less;
     // A unit sorts before its first character, or after every name that
     // starts with that character: U+FFFF has the highest weight there is.
-    // Only letters form units; the proof below would refuse any other.
-    let is_unit = |x: u8, y: u8| {
-        x.is_ascii_alphabetic()
-            && y.is_ascii_alphabetic()
-            && (!less(&[x], &[x, y]) || !less(&[x, y], &[x, 0xEF, 0xBF, 0xBF]))
+    // Only letters form units, some round an apostrophe (Breton "c'h").
+    let is_unit =
+        |name: &[u8]| !less(&name[..1], name) || !less(name, &[name[0], 0xEF, 0xBF, 0xBF]);
+    let letters = || b'a'..=b'z';
+    let joins = |x: u8, y: u8| match (x.is_ascii_alphabetic(), y.is_ascii_alphabetic()) {
+        (true, true) => is_unit(&[x, y]),
+        (true, false) => y == b'\'' && letters().any(|z| is_unit(&[x, y, z])),
+        (false, true) => x == b'\'' && letters().any(|w| is_unit(&[w, x, y])),
+        (false, false) => false,
     };
     let mut chars: Vec<u8> = PRINTABLE
         .filter(|b| !b.is_ascii_uppercase() && less(b"", &[*b]))
@@ -342,7 +353,7 @@ fn derive_ascii_order(collator: &CollatorBorrowed<'_>) -> AsciiOrder {
     let mut contractions: Option<Contractions> = None;
     let mut previous = Vec::new();
     for &x in &chars {
-        let (units, seconds): (Vec<u8>, Vec<u8>) = chars.iter().partition(|&&y| is_unit(x, y));
+        let (units, seconds): (Vec<u8>, Vec<u8>) = chars.iter().partition(|&&y| joins(x, y));
         for y in units {
             let table = contractions.get_or_insert_with(|| Box::new([0; 128]));
             for x in [x, x.to_ascii_uppercase()] {

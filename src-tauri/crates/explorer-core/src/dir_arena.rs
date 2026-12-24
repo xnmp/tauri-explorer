@@ -557,6 +557,7 @@ impl DirArena {
                 .iter()
                 .map(|(_, s)| std::mem::size_of::<(u32, Box<str>)>() + s.len())
                 .sum::<usize>()
+            + self.name_keys.memory_bytes()
     }
 
     /// Construct from pre-populated raw SoA vectors (used by `OsVfs` parallel scan).

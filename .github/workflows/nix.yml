@@ -11,6 +11,7 @@ on:
       - "flake.lock"
       - "src-tauri/crates/explorer-gpui/Cargo.toml"
       - "src-tauri/crates/explorer-gpui/Cargo.lock"
+      - "src-tauri/crates/explorer-gpui/rust-toolchain.toml"
       - ".github/workflows/nix.yml"
   schedule:
     - cron: "41 4 * * *"

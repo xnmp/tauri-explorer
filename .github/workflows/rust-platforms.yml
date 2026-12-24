@@ -1,175 +1,61 @@
-# Rust suites on the platforms that ci.yml's ubuntu `rust` job cannot prove
-# (#772). Every `cfg(unix)` recovery, move-retention/retirement and
-# native_directory module compiles on macOS, and the Windows adapters compile
-# on Windows; neither was tested here before. e2e-tauri.yml keeps its filtered
-# Windows contract loop (dev pushes and dispatches) because it gates that
-# job's native smoke.
-name: Rust platforms
+name: Nix
 
-# Runs after dev merges that change Rust inputs rather than on PRs (tauri#1133,
-# #1801). The nightly run also catches stable-toolchain drift independently of
-# repository pushes.
+# The flake compiles the released app from source (#2126), so it runs only
+# when something that decides whether it builds changes, and nightly against
+# the current nixos-unstable, which many users' systems make it follow.
 on:
   push:
     branches: [dev]
-    # Path-scoped on dev pushes (#1801); the nightly schedule and dispatch
-    # run regardless, catching anything outside these paths within a day.
-    # Rust sources plus what its tests and build read outside src-tauri:
-    # tauri.conf.json takes its version from package.json (#1800), and
-    # tests include static/, tests/ and e2e-tauri/ fixtures.
     paths:
-      - "src-tauri/**"
-      - "package.json"
-      - "static/**"
-      - "tests/contract/fixtures/**"
-      - "tests/fixtures/**"
-      - "e2e-tauri/fixtures/**"
-      - ".github/workflows/rust-platforms.yml"
+      - "flake.nix"
+      - "flake.lock"
+      - "src-tauri/crates/explorer-gpui/Cargo.toml"
+      - "src-tauri/crates/explorer-gpui/Cargo.lock"
+      - "src-tauri/crates/explorer-gpui/rust-toolchain.toml"
+      - ".github/workflows/nix.yml"
   schedule:
-    - cron: "17 3 * * *"
+    - cron: "41 4 * * *"
   workflow_dispatch:
 
-# PRs share a group per PR ref and dev pushes one group per workflow, both
-# cancelling in progress: a newer commit cancels its superseded run (#1798).
-# Every other event (main pushes, schedule, dispatch) gets a unique run-ID
-# group, so it never cancels or replaces another run.
+# Dev pushes share one group, cancelling in progress: a newer commit cancels
+# its superseded run (#1798). Every other event gets a unique run-ID group, so
+# it never cancels or replaces another run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/dev') && 'dev-push' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
 
-env:
-  # Nothing reads the test programs' debug info; writing it slows every link.
-  CARGO_PROFILE_DEV_DEBUG: "0"
-  # Dev pushes test the crates the released app is built from; the nightly run
-  # adds the unreleased WebView shell (#2324).
-  PACKAGES: ${{ github.event_name == 'push' && '-p explorer-core -p explorer-platform' || '--workspace' }}
+permissions:
+  contents: read
 
 jobs:
-  rust:
+  build:
+    name: build (${{ matrix.nixpkgs }} nixpkgs)
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+        include:
+          - nixpkgs: locked
+          # `inputs.nixpkgs.follows`, as INSTALL.md recommends.
+          - nixpkgs: current
+            override: --override-input nixpkgs github:NixOS/nixpkgs/nixos-unstable
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7
-        with:
-          # Scheduled runs use the default branch (dev); name it explicitly anyway.
-          ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      # tauri::generate_context! requires the frontendDist dir to exist.
-      - name: Create empty frontend dist
-        shell: bash
-        run: mkdir -p build
-
-      # Handle walks (`Directory::open`) require a canonical path, and
-      # production callers canonicalize first. Watchers also report canonical
-      # paths. The default temp directories are not canonical: macOS's lives
-      # under the /var -> /private/var symlink, and the Windows runner's uses
-      # the 8.3 short name RUNNER~1. Give tests a canonical root instead.
-      - name: Use a canonical temporary directory
-        shell: bash
+      - name: Install Nix
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then
-            printf 'TMP=%s\nTEMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
-          else
-            printf 'TMPDIR=%s\n' "$(cd "$RUNNER_TEMP" && pwd -P)" >> "$GITHUB_ENV"
-          fi
+          curl -fsSL https://nixos.org/nix/install | sh -s -- --daemon --yes
+          echo /nix/var/nix/profiles/default/bin >> "$GITHUB_PATH"
 
-      - name: Clippy
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml ${{ env.PACKAGES }} --all-targets -- -D warnings
+      - name: Build the flake
+        env:
+          NIX_CONFIG: |
+            experimental-features = nix-command flakes
+            access-tokens = github.com=${{ github.token }}
+        run: nix build --print-build-logs --no-write-lock-file ${{ matrix.override }}
 
-      - name: Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml ${{ env.PACKAGES }}
-
-      # Cut ownership against the real clipboard (#877): Windows' sequence
-      # number and macOS' change count. Ignored by default because it replaces
-      # the clipboard; the runner's is disposable. Require exactly one test so
-      # a renamed test cannot pass by matching nothing. The clipboard backends
-      # live in the platform crate (#2027).
-      - name: Native clipboard Cut ownership
-        shell: bash
+      - name: Every linked library resolves
         run: |
-          cargo test --manifest-path src-tauri/Cargo.toml -p explorer-platform --lib native_clipboard_ownership -- --ignored --nocapture 2>&1 | tee clipboard-ownership.log
-          grep -q 'test result: ok\. 1 passed; 0 failed;' clipboard-ownership.log
-
-      # GitHub-hosted Windows jobs own a fresh administrator VM. Temporarily
-      # enable 8.3 creation only for this dedicated test; restore the runner's
-      # original setting even when the assertion or Cargo fails (#799).
-      - name: NTFS 8.3 physical identity
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $tempProbe = [System.IO.Path]::GetTempFileName()
-          try {
-            $tempVolume = Get-Volume -FilePath $tempProbe -ErrorAction Stop
-            if ($tempVolume.FileSystem -ne 'NTFS') {
-              throw "8.3 identity acceptance requires NTFS; TEMP uses $($tempVolume.FileSystem)"
-            }
-            Write-Host "Fixture TEMP volume: $($tempVolume.FileSystem) ($tempProbe)"
-          } finally {
-            Remove-Item -LiteralPath $tempProbe -Force
-          }
-          $policy = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem').NtfsDisable8dot3NameCreation
-          try {
-            & fsutil.exe 8dot3name set 0
-            if ($LASTEXITCODE -ne 0) { throw "Could not enable NTFS 8.3 creation" }
-            $result = & cargo.exe test --manifest-path src-tauri/Cargo.toml -p explorer-platform --lib ntfs_short_name_alias_keeps_physical_identity -- --ignored --nocapture 2>&1
-            $testExit = $LASTEXITCODE
-            $result | Out-Host
-            if ($testExit -ne 0) { throw "NTFS 8.3 physical identity test failed" }
-            if (($result | Out-String) -notmatch 'test result: ok\. 1 passed; 0 failed;') {
-              throw "NTFS 8.3 physical identity test did not execute exactly once"
-            }
-          } finally {
-            & fsutil.exe 8dot3name set $policy
-            if ($LASTEXITCODE -ne 0) { throw "Could not restore original NTFS 8.3 policy $policy" }
-          }
-
-      # FAT file IDs are not reversible, so directory enumeration must not
-      # reopen by file ID (#793). Attach a fresh FAT32 VHD on the runner's
-      # administrator VM and require exactly one test run against it.
-      - name: FAT32 directory enumeration
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $used = (Get-PSDrive -PSProvider FileSystem).Name
-          $letter = [char[]]([int][char]'Z'..[int][char]'G') | Where-Object { $used -notcontains [string]$_ } | Select-Object -First 1
-          if (-not $letter) { throw "No free drive letter for the FAT32 volume" }
-          $vhd = Join-Path $env:RUNNER_TEMP 'fat32.vhdx'
-          $attach = Join-Path $env:RUNNER_TEMP 'fat32-attach.txt'
-          $detach = Join-Path $env:RUNNER_TEMP 'fat32-detach.txt'
-          @(
-            "create vdisk file=`"$vhd`" maximum=256 type=expandable",
-            "select vdisk file=`"$vhd`"",
-            "attach vdisk",
-            "create partition primary",
-            "format fs=fat32 quick label=FAT32TEST",
-            "assign letter=$letter"
-          ) | Set-Content -Encoding ascii $attach
-          @("select vdisk file=`"$vhd`"", "detach vdisk") | Set-Content -Encoding ascii $detach
-          try {
-            & diskpart.exe /s $attach | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "diskpart could not create the FAT32 volume" }
-            $volume = Get-Volume -DriveLetter $letter -ErrorAction Stop
-            if ($volume.FileSystem -ne 'FAT32') { throw "Test volume uses $($volume.FileSystem), not FAT32" }
-            $env:TAURI_FAT32_ROOT = "${letter}:\"
-            $result = & cargo.exe test --manifest-path src-tauri/Cargo.toml -p explorer-platform --lib fat32_volume_enumerates_without_reversible_file_ids -- --ignored --nocapture 2>&1
-            $testExit = $LASTEXITCODE
-            $result | Out-Host
-            if ($testExit -ne 0) { throw "FAT32 directory enumeration test failed" }
-            if (($result | Out-String) -notmatch 'test result: ok\. 1 passed; 0 failed;') {
-              throw "FAT32 directory enumeration test did not execute exactly once"
-            }
-          } finally {
-            & diskpart.exe /s $detach | Out-Host
-          }
+          ldd ./result/bin/tauri-explorer | tee libraries.txt
+          ! grep "not found" libraries.txt

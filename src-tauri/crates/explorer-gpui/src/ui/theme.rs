@@ -115,15 +115,61 @@ impl Tokens {
     /// The tokens `window` draws with: [`Tokens::get`], in the icon pack
     /// its Switch Icon Theme... picker previews, if it shows one.
     pub fn in_window(window: &Window, cx: &App) -> Tokens {
-        let mut tk = Tokens::get(cx);
         if let Some(pack) = cx
             .try_global::<IconPreviews>()
             .and_then(|p| p.0.get(&window.window_handle().window_id()))
             .and_then(Weak::upgrade)
         {
-            tk.icon_pack = *pack;
+            return Tokens::in_pack(*pack, window, cx);
+        }
+        let choice = &AppState::get(cx).settings.icon_theme;
+        Tokens::in_pack(Tokens::chosen_pack(choice, window, cx), window, cx)
+    }
+
+    /// The pack the Icon Theme `choice` draws in `window`. A layout's
+    /// suggestion (Terminal's outlines) stands in for the colour theme's
+    /// where the choice follows it.
+    pub fn chosen_pack(choice: &str, window: &Window, cx: &App) -> IconPack {
+        let suggested = crate::ui::layout::tokens(window, cx).icons.map(|i| i.pack);
+        pack_for(
+            choice,
+            suggested.unwrap_or(Tokens::get(cx).t.icons.suggestion),
+        )
+    }
+
+    /// [`Tokens::get`] drawing `pack`, in the layout's ink where the pack is
+    /// the one it suggests.
+    pub fn in_pack(pack: IconPack, window: &Window, cx: &App) -> Tokens {
+        let mut tk = Tokens::get(cx);
+        tk.icon_pack = pack;
+        if let Some(icons) = crate::ui::layout::tokens(window, cx).icons {
+            if icons.pack == pack {
+                tk.tint_icons(icons.ink);
+            }
         }
         tk
+    }
+
+    fn tint_icons(&mut self, ink: Rgba) {
+        self.t.folder = ink;
+        self.t.icons.file_tint = Some(ink);
+    }
+
+    /// The tokens for content on a solid accent bar whose text is `ink` (a
+    /// selected row, `RowSelection::fg`): text and accents take the ink, and
+    /// what knocks out to the background shows the accent.
+    pub fn on_accent(mut self, ink: Rgba) -> Tokens {
+        if self.t.icons.file_tint.is_some() {
+            self.tint_icons(ink);
+        }
+        let accent = self.t.accent;
+        self.t.background = accent;
+        self.t.text_on_accent = accent;
+        self.t.accent = ink;
+        self.t.text_primary = ink;
+        self.t.text_secondary = ink;
+        self.t.text_tertiary = ink;
+        self
     }
 
     /// A design-pixel length scaled by zoom.
@@ -172,9 +218,13 @@ pub struct ActiveTheme {
 
 impl Global for ActiveTheme {}
 
-/// The family the UI text draws in: the active theme's `--font-family`
+/// The family the UI text draws in: the layout's monospace where it sets all
+/// text in one, else the active theme's `--font-family`
 /// ([`ActiveTheme::font`]), else [`UI_FONT`].
 pub fn ui_font_family(cx: &App) -> SharedString {
+    if let Some(mono) = crate::ui::layout::text_font(cx) {
+        return mono;
+    }
     cx.try_global::<ActiveTheme>()
         .map(|t| t.font.clone())
         .filter(|f| !f.is_empty())

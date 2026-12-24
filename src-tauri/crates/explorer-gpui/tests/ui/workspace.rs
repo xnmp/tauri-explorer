@@ -7083,41 +7083,31 @@ fn set_drives(cx: &mut TestAppContext, drives: Vec<explorer_platform::files::dri
     });
 }
 
-/// PX-H9 (`FilesSidebarView.svelte:703-716`): `.drive-name` is `flex: 1;
-/// min-width: 0` with an ellipsis and `.drive-detail` `flex-shrink: 0`, so
-/// a long drive name gives way to "Not mounted", which stays whole inside
-/// the row (parity run 2026-12-09-222847: the WebView's "PROMETHE…").
+/// PX-H9, #2379: a long drive name is cut before the "not mounted" icon, which
+/// stays whole inside the row and leaves the name most of the width.
 #[gpui_kit::test]
-fn a_long_drive_name_gives_way_to_its_not_mounted_label(cx: &mut TestAppContext) {
+fn a_long_drive_name_gives_way_to_its_not_mounted_icon(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let name = "PROMETHEUS EXTERNAL BACKUP VOLUME 2026";
     let mut drive = removable(None);
     drive.name = name.into();
     set_drives(cx, vec![drive]);
     settle(cx, &fx);
-    let sidebar = find_bounds(cx, &fx, "sidebar");
-    let painted = |cx: &mut TestAppContext, text: &str| {
-        with_window(cx, &fx, |w, _| {
-            gpui_kit::base::test_support::texts(w)
-                .into_iter()
-                .find(|t| t.visible() && t.text() == text)
-                .map(|t| t.bounds())
-        })
-        .unwrap_or_else(|| panic!("{text:?} painted"))
-    };
-    let (label, detail) = (painted(cx, name), painted(cx, "Not mounted"));
-    let row = with_window(cx, &fx, |w, _| {
-        w.try_find("side-Drives-0")
-            .or_else(|| w.try_find("side-Removable-0"))
-            .map(|e| e.bounds())
-    });
+    let label = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.visible() && t.text() == name)
+            .map(|t| t.bounds())
+    })
+    .expect("the name");
+    let row = find_bounds(cx, &fx, "side-Removable Drives-0");
+    let icon = find_bounds(cx, &fx, "side-unmounted-Removable Drives-0");
+    assert_eq!(icon.size, size(px(14.), px(14.)));
+    assert!(icon.right() <= row.right(), "{icon:?} in {row:?}");
+    assert!(label.right() <= icon.left(), "{label:?} / {icon:?}");
     assert!(
-        detail.right() <= sidebar.right() - px(4.) + px(0.5),
-        "the label stays inside the sidebar: {detail:?} in {sidebar:?} (row {row:?})"
-    );
-    assert!(
-        label.right() <= detail.left() + px(0.5),
-        "the name ends before the label: {label:?} / {detail:?}"
+        label.size.width > row.size.width * 0.6,
+        "{label:?} in {row:?}"
     );
 }
 

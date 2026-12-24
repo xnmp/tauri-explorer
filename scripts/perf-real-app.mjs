@@ -122,7 +122,9 @@ function waitForPort(port, timeoutMs = 15_000) {
 }
 
 /** Runs in the page: arm observers, dispatch the input, resolve with timings. */
-function measureInPage(spec, done) {
+async function measureInPage(spec) {
+  let done;
+  const measured = new Promise((resolve) => { done = resolve; });
   const shown = () => document.querySelector(".pane-tree:not(.retained)") ?? document;
   const firstRowPath = () => shown().querySelector(".entry-item[data-path]")?.getAttribute("data-path") ?? null;
   const statusPath = () => document.querySelector(".status-path")?.getAttribute("title") ?? null;
@@ -181,7 +183,7 @@ function measureInPage(spec, done) {
       failure: `trigger target missing: ${JSON.stringify(spec.trigger)}`,
       state: { statusPath: statusPath(), rows: [...shown().querySelectorAll(".entry-item[data-path]")].slice(0, 8).map((row) => row.getAttribute("data-path")) },
     });
-    return;
+    return measured;
   }
   observer.observe(document.body, {
     subtree: true, childList: true, characterData: true,
@@ -193,6 +195,7 @@ function measureInPage(spec, done) {
   } else {
     target.click();
   }
+  return measured;
 }
 
 /**
@@ -215,13 +218,15 @@ function gcPressureInPage(mb) {
 }
 
 /** Runs in the page: scroll the Details viewport one step per frame. */
-function scrollInPage(frames, step, done) {
+async function scrollInPage(frames, step) {
   const viewport = (document.querySelector(".pane-tree:not(.retained)") ?? document).querySelector(".virtual-viewport");
-  if (!viewport) { done({ failure: "no virtual viewport" }); return; }
+  if (!viewport) return { failure: "no virtual viewport" };
   viewport.scrollTop = 0;
   const stamps = [];
   const start = viewport.scrollTop;
   let i = 0;
+  let done;
+  const measured = new Promise((resolve) => { done = resolve; });
   const tick = (ts) => {
     stamps.push(ts);
     if (i++ < frames) {
@@ -238,6 +243,7 @@ function scrollInPage(frames, step, done) {
     }
   };
   requestAnimationFrame(tick);
+  return measured;
 }
 
 /** The forked app process: our binary, carrying this run's private profile. */
@@ -420,7 +426,7 @@ async function main() {
 
     const measure = async (scenario, size, spec, record = true) => {
       const loadavg = os.loadavg();
-      const result = await browser.executeAsync(measureInPage, { timeoutMs: options.probeTimeoutMs, ...spec });
+      const result = await browser.execute(measureInPage, { timeoutMs: options.probeTimeoutMs, ...spec });
       if (result.failure) throw new Error(`${scenario} (${size}): ${result.failure} ${JSON.stringify(result.state ?? {})}`);
       if (spec.kind === "dir") {
         const raw = await browser.execute(() => document.documentElement.dataset.listingTrace ?? null);
@@ -522,7 +528,7 @@ async function main() {
       await measure("sort-by-name", navLabel, { kind: "sort", column: "name", trigger: { type: "click", selector: ".pane-tree:not(.retained) .column-header.name-column" } }, record);
       if (record) {
         const loadavg = os.loadavg();
-        const scroll = await browser.executeAsync(scrollInPage, options.scrollFrames, options.scrollStep);
+        const scroll = await browser.execute(scrollInPage, options.scrollFrames, options.scrollStep);
         if (scroll.failure) throw new Error(`scroll: ${scroll.failure}`);
         samples.push({ scenario: "scroll", size: navLabel, loadavg1: loadavg[0], ...scroll });
       }

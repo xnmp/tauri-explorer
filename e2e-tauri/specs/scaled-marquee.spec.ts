@@ -145,9 +145,11 @@ const screenshotDirectory = path.resolve(
   "screenshots/fix/756-drag-selection-hit-boxes-seem-broken-again-when-zoomed",
 );
 async function capture(name: string) {
-  await browser.executeAsync((done) =>
-    requestAnimationFrame(() => requestAnimationFrame(() => done())),
-  );
+  await browser.execute(async () => {
+    await new Promise<void>((done) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => done())),
+    );
+  });
   fs.mkdirSync(screenshotDirectory, { recursive: true });
   execFileSync("grim", [
     "-o",
@@ -294,11 +296,11 @@ function intersecting(geometry: Awaited<ReturnType<typeof measureDrag>>) {
               await setAppZoom(zoom);
               await command(`${mode[0].toUpperCase() + mode.slice(1)} View`);
               await $(`.${mode}-view`).waitForDisplayed();
-              await browser.executeAsync((done) =>
-                requestAnimationFrame(() =>
-                  requestAnimationFrame(() => done()),
-                ),
-              );
+              await browser.execute(async () => {
+                await new Promise<void>((done) =>
+                  requestAnimationFrame(() => requestAnimationFrame(() => done())),
+                );
+              });
               const tree = JSON.parse(
                 execFileSync(
                   swaymsg,
@@ -668,9 +670,11 @@ function intersecting(geometry: Awaited<ReturnType<typeof measureDrag>>) {
         await setAppZoom(150);
         await command(`${mode[0].toUpperCase() + mode.slice(1)} View`);
         await $(`.${mode}-view`).waitForDisplayed();
-        await browser.executeAsync((done) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => done())),
-        );
+        await browser.execute(async () => {
+          await new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          );
+        });
         const geometry = await measureDrag();
         expect(geometry.appZoom).toBe("150%");
         const expected = intersecting(geometry);
@@ -835,9 +839,11 @@ function intersecting(geometry: Awaited<ReturnType<typeof measureDrag>>) {
             ).some((e) => Number(e.dataset.index) > 25),
           ),
         );
-        await browser.executeAsync((done) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => done())),
-        );
+        await browser.execute(async () => {
+          await new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          );
+        });
         const expected = await browser.execute(() => {
           const r = document
             .querySelector(".marquee-rect")!

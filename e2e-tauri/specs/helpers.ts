@@ -94,7 +94,7 @@ const pageLabel = () => browser.execute(() => document.documentElement.dataset.e
 
 /** Run one `e2e-window-operation` in the current page and return its result. */
 export async function windowOperation(op: string, target?: string, token = crypto.randomUUID()): Promise<unknown> {
-  const observed = await browser.executeAsync<
+  const observed = await browser.execute<
     RendererWaitResult<WindowOperationResponse>, [WindowOperationWaitRequest]
   >(waitForWindowOperation, { token, op, target, timeoutMs: 20_000 });
   if (!observed.ok) throw new Error(observed.reason);

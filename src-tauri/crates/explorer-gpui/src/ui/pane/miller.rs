@@ -446,6 +446,17 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active = entry.path == active_child;
+        // The layout's solid bar (Terminal), or an accent wash.
+        let wash = tk.c(|t| t.accent.mix_transparent(14.0));
+        let bar = self
+            .layout
+            .as_ref()
+            .and_then(|lt| lt.row_style.other_selected.fg)
+            .filter(|_| active)
+            .map(|ink| (tk.c(|t| t.accent), tk.on_accent(ink)));
+        let tk = &bar.map_or(*tk, |(_, on)| on);
+        let fill = bar.map_or(wash, |(fill, _)| fill);
+        let radius = tk.px(if bar.is_some() { 0. } else { 8. });
         // Ghosted as in the file list: hidden, known empty, or cut.
         let look = super::Ghost::of(
             miller::is_hidden(&entry.name),
@@ -496,7 +507,7 @@ impl PaneView {
             .py(tk.px(4.))
             .border_1()
             .border_color(transparent_black())
-            .rounded(tk.px(8.))
+            .rounded(radius)
             .text_size(tk.text_px(13.))
             // `.col-entry` is a `<button>`.
             .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
@@ -505,8 +516,7 @@ impl PaneView {
             .cursor_pointer()
             .map(|d| {
                 if active {
-                    d.bg(tk.c(|t| t.accent.mix_transparent(14.0)))
-                        .font_weight(FontWeight::MEDIUM)
+                    d.bg(fill).font_weight(FontWeight::MEDIUM)
                 } else {
                     d.hover(move |s| s.bg(hover))
                 }

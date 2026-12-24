@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use common::paint::painted_quads;
 use explorer_gpui::domain::commands::CommandId;
-use explorer_gpui::domain::layout::{DEFAULT_ID, FLOATING_ISLANDS_ID};
+use explorer_gpui::domain::layout::{DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID};
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
 use explorer_gpui::ui::actions::Run;
@@ -491,7 +491,7 @@ fn split_panes_are_separate_islands(cx: &mut TestAppContext) {
 fn split_panes_stand_a_pane_divider_apart_in_every_layout(cx: &mut TestAppContext) {
     for (layout, want) in [
         (DEFAULT_ID, 6.),
-        ("hairline-ledger", 6.),
+        (TERMINAL_ID, 6.),
         ("soft-cards", 6.),
         (FLOATING_ISLANDS_ID, 8.),
     ] {
@@ -844,7 +844,10 @@ fn entry(fx: &Fixture, name: &str) -> String {
     let root = explorer_gpui::domain::wire::canonicalize(fx._dir.path()).unwrap();
     format!(
         "entry-{}",
-        explorer_gpui::domain::wire::to_wire(&root.join(name))
+        // By component: Windows' paths have no `/`.
+        explorer_gpui::domain::wire::to_wire(
+            &root.join(name.split('/').collect::<std::path::PathBuf>())
+        )
     )
 }
 
@@ -959,66 +962,298 @@ fn the_column_header_is_as_tall_as_webkit_lays_its_buttons_and_divs(cx: &mut Tes
     }
 }
 
-/// `hairline-ledger.css`: square ruled tabs and buttons, square colour
-/// markers for the sidebar's icons, 28px rows, and a selected Details row
-/// that inverts ink and background; a selected List entry is ruled in the
-/// accent instead.
+/// The first drawn text reading `text`, inside the element `within`.
+fn text_in(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    within: &'static str,
+    text: &str,
+) -> Option<gpui_kit::base::test_support::TextSnapshot> {
+    let id = ElementId::from(within);
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.path().contains(&id) && t.text() == text)
+    })
+    .unwrap()
+}
+
+/// The 1px lines painted in `colour`, as (left, top, right, bottom) in
+/// window pixels.
+fn lines_in(cx: &mut TestAppContext, fx: &Fixture, colour: gpui_kit::Hsla) -> Vec<[f32; 4]> {
+    let (painted, scale) = quads(cx, fx);
+    painted
+        .iter()
+        .filter(|q| {
+            q.background
+                .as_solid()
+                .is_some_and(|c| common::paint::same(c, colour))
+        })
+        .map(|q| {
+            let b = q.bounds;
+            let (x, y) = (b.origin.x.0 / scale, b.origin.y.0 / scale);
+            let (w, h) = (b.size.width.0 / scale, b.size.height.0 / scale);
+            [x, y, x + w, y + h]
+        })
+        .filter(|[x, y, r, b]| (r - x - 1.).abs() < 0.6 || (b - y - 1.).abs() < 0.6)
+        .collect()
+}
+
+/// `terminal.css` (#2362): the panels are framed and line up, each frame
+/// broken round its title, and the focused pane's is in the accent with the
+/// cursor's place in its bottom edge.
 #[gpui_kit::test]
-fn hairline_ledger_draws_its_ruled_square_components(cx: &mut TestAppContext) {
-    let fx = fixture_with(cx, 1200., "hairline-ledger", |s| {
-        s.show_window_controls = true;
+fn terminal_frames_line_up_and_break_round_their_titles(cx: &mut TestAppContext) {
+    for zoom in [100u32, 125] {
+        let z = zoom as f32 / 100.;
+        let fx = fixture_with(cx, 1200., TERMINAL_ID, |s| {
+            s.theme = "dark".into();
+            s.show_window_controls = true;
+        });
+        set_zoom(cx, &fx, zoom);
+        click(cx, &fx, SharedString::from(entry(&fx, "notes.md")));
+        let t = cx
+            .update_window(fx.handle, |_, w, cx| ui::layout::tokens(w, cx))
+            .unwrap();
+        let frame = t.frame.expect("Terminal frames its panels");
+        let folder = {
+            let root = explorer_gpui::domain::wire::canonicalize(fx._dir.path()).unwrap();
+            common::wire(&root)
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        let texts = cx
+            .update_window(fx.handle, |_, w, _| gpui_kit::base::test_support::texts(w))
+            .unwrap();
+        let title = |text: &str| {
+            texts
+                .iter()
+                .find(|t| t.text() == text && t.bounds().top() > px(20. * z))
+                .unwrap_or_else(|| panic!("{text} in a frame"))
+                .bounds()
+        };
+        let (places, path) = (title("Places"), title("Path"));
+        assert!(
+            near(places.center().y, f32::from(path.center().y)),
+            "the top frames line up: {places:?} {path:?}"
+        );
+        let rest = lines_in(cx, &fx, ui::theme::hsla(frame.line));
+        let lit = lines_in(cx, &fx, ui::theme::hsla(frame.active));
+        // No line runs through a title.
+        for (at, lines) in [
+            (places, &rest),
+            (path, &rest),
+            (title(&folder), &lit),
+            (title("3 of 4"), &lit),
+        ] {
+            let (x, y) = (f32::from(at.center().x), f32::from(at.center().y));
+            let level: Vec<_> = lines
+                .iter()
+                .filter(|[_, t, _, b]| (t - y).abs() < 2. && b - t < 2.)
+                .collect();
+            assert!(level.len() >= 2, "{at:?}: a line on each side of the title");
+            assert!(
+                level.iter().all(|[l, _, r, _]| x < *l || x > *r),
+                "{at:?}: a line crosses the title: {level:?}"
+            );
+        }
+        // The sidebar's frame and the focused pane's end on one line.
+        let bottom = |lines: &[[f32; 4]]| lines.iter().fold(0f32, |m, l| m.max(l[3]));
+        assert!(
+            (bottom(&rest) - bottom(&lit)).abs() < 0.6,
+            "at {zoom}%: {} and {}",
+            bottom(&rest),
+            bottom(&lit)
+        );
+    }
+}
+
+/// The accent marks what is selected: a solid bar under an entry in every
+/// view, and under the current folder's bookmark, with text that reads on it.
+#[gpui_kit::test]
+fn terminal_marks_the_selection_and_the_current_folder(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1200., TERMINAL_ID, |s| {
         s.zoom_level = 100.;
         s.theme = "light".into();
     });
-    let t = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
-    assert!((height(cx, &fx, ("tab", 0usize)) - 34.).abs() <= 0.5);
-    assert!((height(cx, &fx, "nav-bar") - 36.).abs() <= 0.5);
-    assert!((height(cx, &fx, "status-bar") - 24.).abs() <= 0.5);
-    let marker = get(cx, &fx, "side-marker-Bookmarks-0");
-    assert!(near(marker.size.width, 8.) && near(marker.size.height, 8.));
+    let theme = cx.read(|cx| ui::theme::Tokens::get(cx).t);
+    let accent = ui::theme::hsla(theme.accent);
     let row = entry(&fx, "notes.md");
-    assert!((height(cx, &fx, SharedString::from(row.clone())) - 28.).abs() <= 0.5);
-    let (painted, scale) = quads(cx, &fx);
-    // A square 1px rule: GPUI paints a square border as its four edges,
-    // each the button's quad masked to a 1px strip.
-    let b = get(cx, &fx, "back");
-    let edges: Vec<&Quad> = painted
-        .iter()
-        .filter(|q| {
-            (q.bounds.origin.x.0 - f32::from(b.origin.x) * scale).abs() < 0.5
-                && (q.bounds.origin.y.0 - f32::from(b.origin.y) * scale).abs() < 0.5
-                && !q.background.is_transparent()
-                && (q.content_mask.bounds.size.width.0 - scale).abs() < 0.01
-        })
-        .collect();
-    assert_eq!(edges.len(), 2, "the back button's left and right rules");
-    assert!(
-        edges.iter().all(|q| q.corner_radii.top_left.0 == 0.0),
-        "square nav buttons"
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        run(cx, &fx, view);
+        click(cx, &fx, SharedString::from(row.clone()));
+        let (painted, scale) = quads(cx, &fx);
+        let bar = fill_of(&painted, scale, get_id(cx, &fx, &row)).expect("the entry's fill");
+        assert!(
+            common::paint::same(solid(&bar), accent),
+            "{view:?}: {bar:?}"
+        );
+        assert_eq!(bar.corner_radii.top_left.0, 0.0, "{view:?}: a square bar");
+    }
+    let bookmark = |cx: &mut TestAppContext, i: usize| {
+        let b = find(cx, &fx, SharedString::from(format!("side-Bookmarks-{i}")))
+            .unwrap_or_else(|| panic!("bookmark {i}"));
+        let (painted, scale) = quads(cx, &fx);
+        fill_of(&painted, scale, b).is_some_and(|q| common::paint::same(solid(&q), accent))
+    };
+    let marked = |cx: &mut TestAppContext| (0..4).filter(|i| bookmark(cx, *i)).count();
+    assert_eq!(marked(cx), 0, "home is no bookmark");
+    let docs = common::wire(
+        &explorer_gpui::domain::wire::canonicalize(fx._dir.path())
+            .unwrap()
+            .join("Documents"),
     );
-    click(cx, &fx, SharedString::from(row.clone()));
-    let (painted, scale) = quads(cx, &fx);
-    let sel = fill_of(&painted, scale, get_id(cx, &fx, &row)).expect("the selected row's fill");
-    assert!(
-        common::paint::same(solid(&sel), explorer_gpui::ui::theme::hsla(t.text_primary)),
-        "a selected Details row inverts: {:?}",
-        sel.background
-    );
-    assert_eq!(sel.corner_radii.top_left.0, 0.0, "square rows");
-    assert!(
-        sel.border_widths.left.0 == 0.0 || sel.border_color.is_transparent(),
-        "no accent bar"
-    );
+    cx.update(|cx| fx.ws.update(cx, |ws, cx| ws.navigate_active(&docs, cx)));
+    settle(cx, &fx);
+    assert_eq!(marked(cx), 1, "Documents is where the pane is");
 }
 
-/// PIX-3(l), `ledger-tabs-3` (run 2026-12-14-041742): an inactive ledger
-/// tab pads 16px before its icon, the active keeps `.tab.active`'s 12px;
-/// the active title is medium (`[aria-selected]`), not `.tab.active`'s
-/// semibold, which drew bold. Default keeps 12px and semibold.
+/// The status bar names keys as they are bound, and a hint that does not
+/// fit a narrow window is dropped whole.
 #[gpui_kit::test]
-fn ledger_tabs_take_its_padding_and_a_medium_active_title(cx: &mut TestAppContext) {
+fn terminal_key_hints_follow_the_bindings_and_never_clip(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., TERMINAL_ID);
+    set_zoom(cx, &fx, 100);
+    for what in ["open", "commands", "rename", "preview"] {
+        assert!(text_in(cx, &fx, "status-hints", what).is_some(), "{what}");
+    }
+    assert!(text_in(cx, &fx, "status-hints", "F2").is_some());
+    for width in [1200., 700., 420.] {
+        let fx = fixture(cx, width, TERMINAL_ID);
+        set_zoom(cx, &fx, 100);
+        let hints = get(cx, &fx, "status-hints");
+        for what in ["open", "commands", "rename", "preview"] {
+            let Some(t) = text_in(cx, &fx, "status-hints", what) else {
+                continue;
+            };
+            let b = t.bounds();
+            let shown = b.top() < hints.bottom();
+            assert!(
+                !shown || b.right() <= hints.right() + px(0.5),
+                "{width}: {what} is cut at {hints:?}: {b:?}"
+            );
+        }
+    }
+}
+
+/// The count set in the frame's bottom edge hangs half inside it: a list
+/// scrolled to its end stops clear of the digits, which are the selection
+/// bar's own colour.
+#[gpui_kit::test]
+fn terminal_keeps_the_last_row_clear_of_the_count(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., TERMINAL_ID);
+    set_zoom(cx, &fx, 100);
+    let root = explorer_gpui::domain::wire::canonicalize(fx._dir.path()).unwrap();
+    let deep = root.join("Documents");
+    for i in 0..60 {
+        fs::write(deep.join(format!("f{i:02}.txt")), "x").unwrap();
+    }
+    let deep = common::wire(&deep);
+    cx.update(|cx| fx.ws.update(cx, |ws, cx| ws.navigate_active(&deep, cx)));
+    settle(cx, &fx);
+    for view in [CommandId::ViewDetails, CommandId::ViewList] {
+        run(cx, &fx, view);
+        cx.simulate_keystrokes(fx.handle, "ctrl-end");
+        settle(cx, &fx);
+        let last = get_id(cx, &fx, &entry(&fx, "Documents/f59.txt"));
+        let count = cx
+            .update_window(fx.handle, |_, w, _| {
+                gpui_kit::base::test_support::texts(w)
+                    .into_iter()
+                    .find(|t| t.text() == "60 of 60")
+            })
+            .unwrap()
+            .expect("the count of the last file");
+        // 12px digits reach 4.5px above the line they are centred on.
+        let digits = f32::from(count.bounds().center().y) - 4.5;
+        assert!(
+            f32::from(last.bottom()) <= digits,
+            "{view:?}: {last:?} runs into {:?}",
+            count.bounds()
+        );
+    }
+}
+
+/// Miller's columns are part of the pane: their open folder is the layout's
+/// solid bar and their icons the layout's.
+#[gpui_kit::test]
+fn terminal_draws_miller_columns_in_its_own_look(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1200., TERMINAL_ID, |s| s.zoom_level = 100.);
+    let root = explorer_gpui::domain::wire::canonicalize(fx._dir.path()).unwrap();
+    let docs = common::wire(&root.join("Documents"));
+    cx.update(|cx| fx.ws.update(cx, |ws, cx| ws.navigate_active(&docs, cx)));
+    run(cx, &fx, CommandId::ToggleMillerColumns);
+    let accent = cx.read(|cx| ui::theme::hsla(ui::theme::Tokens::get(cx).t.accent));
+    let open = get_id(cx, &fx, &format!("miller-entry-{docs}"));
+    let (painted, scale) = quads(cx, &fx);
+    let bar = fill_of(&painted, scale, open).expect("the open folder's fill");
+    assert!(common::paint::same(solid(&bar), accent), "{bar:?}");
+    assert_eq!(bar.corner_radii.top_left.0, 0.0);
+}
+
+/// Icon Theme's "follow the colour theme" is Terminal's outlines in every
+/// place that resolves it, and still the colour theme's elsewhere; a pack
+/// chosen by hand stays.
+#[gpui_kit::test]
+fn terminal_suggests_its_icons_only_while_the_choice_follows(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::file_icons::IconPack;
+    use explorer_gpui::ui::theme::Tokens;
+    let mut drawn = |layout: &str, choice: &'static str| {
+        let fx = fixture_with(cx, 1200., layout, move |s| s.icon_theme = choice.into());
+        cx.update_window(fx.handle, |_, w, cx| {
+            let pack = Tokens::in_window(w, cx).icon_pack;
+            assert_eq!(
+                pack,
+                Tokens::chosen_pack(choice, w, cx),
+                "the picker agrees"
+            );
+            pack
+        })
+        .unwrap()
+    };
+    assert_eq!(drawn(TERMINAL_ID, "default"), IconPack::Minimal);
+    assert_eq!(drawn(TERMINAL_ID, "material"), IconPack::Material);
+    assert_ne!(drawn(DEFAULT_ID, "default"), IconPack::Minimal);
+}
+
+/// Without the path bar nothing else names the whole path, so the status bar
+/// keeps it and drops the hints.
+#[gpui_kit::test]
+fn terminal_keeps_the_path_in_the_status_bar_without_a_path_bar(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1200., TERMINAL_ID, |s| s.show_address_bar = false);
+    assert!(find(cx, &fx, "status-hints").is_none());
+    assert!(find(cx, &fx, "status-path").is_some());
+}
+
+/// Over a Background Image a Terminal title ends in an ellipsis, as the bare
+/// body has no one colour to fade into; Default keeps its fade.
+#[gpui_kit::test]
+fn only_terminal_drops_the_title_fade_over_a_wallpaper(cx: &mut TestAppContext) {
+    for (layout, fades) in [(TERMINAL_ID, false), (DEFAULT_ID, true)] {
+        let fx = fixture_with(cx, 1200., layout, |s| {
+            s.show_window_controls = true;
+            s.background_image = "/nowhere/wall.png".into();
+        });
+        assert_eq!(
+            find(cx, &fx, ("tab-fade", 0usize)).is_some(),
+            fades,
+            "{layout}"
+        );
+    }
+}
+
+/// Default's and Terminal's tabs pad 12px before their icon, and the active
+/// title is semibold.
+#[gpui_kit::test]
+fn tabs_pad_their_icon_and_embolden_the_active_title(cx: &mut TestAppContext) {
     for (layout, inactive_pad, weight) in [
-        ("hairline-ledger", 16., gpui_kit::FontWeight::MEDIUM),
+        (TERMINAL_ID, 12., gpui_kit::FontWeight::SEMIBOLD),
         (DEFAULT_ID, 12., gpui_kit::FontWeight::SEMIBOLD),
     ] {
         let fx = fixture_with(cx, 1200., layout, |s| {
@@ -1290,16 +1525,12 @@ fn an_inactive_tab_title_fades_into_what_is_painted_beneath_it(cx: &mut TestAppC
     }
 }
 
-/// A hovered Hairline Ledger tab paints no pill and no wash
-/// (`hairline-ledger.css` hides `::before` and sets no hover background),
-/// so its title fades into the same strip as at rest; the shell faded it
-/// into the hover pill's colour, a block the ledger never draws. (The
-/// ledger's strip is the seam raster, not quads, so the fade's colour is
-/// compared with itself at rest.)
+/// A hovered Terminal tab paints no pill and no wash, so its title fades
+/// into the same body as at rest, not into a pill's colour.
 #[gpui_kit::test]
-fn a_hovered_ledger_tab_fades_into_the_strip_it_shows_at_rest(cx: &mut TestAppContext) {
+fn a_hovered_terminal_tab_fades_into_the_strip_it_shows_at_rest(cx: &mut TestAppContext) {
     use gpui_kit::point;
-    let fx = fixture_with(cx, 1200., "hairline-ledger", |s| {
+    let fx = fixture_with(cx, 1200., TERMINAL_ID, |s| {
         s.show_window_controls = true;
         s.zoom_level = 100.;
     });
@@ -1325,19 +1556,13 @@ fn a_hovered_ledger_tab_fades_into_the_strip_it_shows_at_rest(cx: &mut TestAppCo
     );
 }
 
-/// `hairline-ledger.css` closes the strip's gaps (`gap: 0` on
-/// `[data-region="tab-strip"]` and its tablist). Headless WebKit lays three
-/// 220px tabs out at 0, 220 and 440 and New tab, after its 4px margin, at
-/// 664; Default's 1px gaps give 0, 221, 442 and 667 (tab boxes from the
-/// first tab's left edge; `tabfade-notes.md`). The shell kept Default's
-/// gaps, so the ledger's active third tab stood 2px right
-/// (`ledger-tabs-3`, run 2026-12-14-095856).
+/// Default's tabs stand 1px apart: headless WebKit lays three 220px tabs out
+/// at 0, 221 and 442, and New tab at 667 (tab boxes from the first tab's left
+/// edge; `tabfade-notes.md`).
 #[gpui_kit::test]
-fn ledger_tabs_abut_where_webkit_lays_them_out(cx: &mut TestAppContext) {
-    for (layout, want) in [
-        ("hairline-ledger", [220., 440., 664.]),
-        (DEFAULT_ID, [221., 442., 667.]),
-    ] {
+fn tabs_stand_where_webkit_lays_them_out(cx: &mut TestAppContext) {
+    {
+        let (layout, want) = (DEFAULT_ID, [221., 442., 667.]);
         for zoom in [100u32, 140] {
             let fx = fixture_with(cx, 1600., layout, |s| s.show_window_controls = true);
             run(cx, &fx, CommandId::NewTab);
@@ -1870,12 +2095,12 @@ fn soft_cards_card_edges_lie_over_the_window_body(cx: &mut TestAppContext) {
     }
 }
 
-/// Hairline Ledger hides `[data-region="tab"]::before`, which is the hover
+/// Terminal hides `[data-region="tab"]::before`, which is the hover
 /// pill: hovering an inactive tab paints nothing more there. Default's
 /// pill shows, with `--radius-sm` corners.
 #[gpui_kit::test]
 fn the_hover_pill_follows_the_layout(cx: &mut TestAppContext) {
-    for (layout, pill) in [("hairline-ledger", false), (DEFAULT_ID, true)] {
+    for (layout, pill) in [(TERMINAL_ID, false), (DEFAULT_ID, true)] {
         let fx = fixture_with(cx, 1200., layout, |s| s.zoom_level = 100.);
         run(cx, &fx, CommandId::NewTab);
         let tab = common::paint::f32_bounds(get_tab(cx, &fx, 0));
@@ -2062,7 +2287,7 @@ fn outline_tokens(
 }
 
 /// `expectStatic` for a seam drawn as a raster (Default's flat filleted seam,
-/// Hairline Ledger's square seam on its paper, Floating Islands' rounded one),
+/// Floating Islands' rounded one),
 /// on the pixels the strip paints for this frame's tab and viewport:
 ///
 /// - outline: outside the tab's hole and feet (and the surface's rounded
@@ -2156,18 +2381,14 @@ fn expect_outline(cx: &mut TestAppContext, fx: &Fixture, active: usize, what: &s
 }
 
 /// The matrix's cells on Linux, where no material shows: Default and
-/// Hairline Ledger in both themes, Floating Islands in both themes, and at
-/// compact density Default in both themes, Floating Islands light and
-/// Hairline Ledger dark (RN-2 closed: regular-density Floating Islands).
-const OUTLINE_CELLS: [OutlineCell; 10] = [
+/// Floating Islands in both themes, and at compact density Default in both
+/// themes and Floating Islands light.
+const OUTLINE_CELLS: [OutlineCell; 7] = [
     outline_cell(DEFAULT_ID, "light", false),
     outline_cell(DEFAULT_ID, "dark", false),
-    outline_cell("hairline-ledger", "light", false),
-    outline_cell("hairline-ledger", "dark", false),
     outline_cell(DEFAULT_ID, "light", true),
     outline_cell(DEFAULT_ID, "dark", true),
     outline_cell(FLOATING_ISLANDS_ID, "light", true),
-    outline_cell("hairline-ledger", "dark", true),
     outline_cell(FLOATING_ISLANDS_ID, "light", false),
     outline_cell(FLOATING_ISLANDS_ID, "dark", false),
 ];

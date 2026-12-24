@@ -168,6 +168,14 @@ fn cloud_gdrive(path: &str) -> Drive {
     }
 }
 
+/// Whether the first removable drive's row draws its "not mounted" icon.
+fn unmounted_icon(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    cx.update_window(fx.handle, |_, w, _| {
+        w.try_find("side-unmounted-Removable Drives-0").is_some()
+    })
+    .unwrap()
+}
+
 #[gpui_kit::test]
 fn linux_volume_sidebar_discovers_mounts_reports_errors_and_removes_volumes(
     cx: &mut TestAppContext,
@@ -189,10 +197,9 @@ fn linux_volume_sidebar_discovers_mounts_reports_errors_and_removes_volumes(
     });
     settle(cx, &fx);
 
-    // Discovered unmounted drive shows "Not mounted"; hot-inserted SD Card appears.
-    let visible = texts(cx, &fx);
-    assert!(visible.iter().any(|t| t == "USB Backup"));
-    assert!(visible.iter().any(|t| t == "Not mounted"));
+    // The unmounted drive has its icon; hot-inserted SD Card appears.
+    assert!(texts(cx, &fx).iter().any(|t| t == "USB Backup"));
+    assert!(unmounted_icon(cx, &fx));
 
     cx.update(|cx| {
         cx.global_mut::<AppState>().drives.push(unmounted(
@@ -204,7 +211,7 @@ fn linux_volume_sidebar_discovers_mounts_reports_errors_and_removes_volumes(
     settle(cx, &fx);
     assert!(texts(cx, &fx).iter().any(|t| t == "SD Card"));
 
-    // Mount error surfaces in a toast, keeps "Not mounted" and current directory.
+    // Mount error surfaces in a toast, keeps the icon and current directory.
     *fx.mount_error.borrow_mut() = Some("Not authorized to mount USB Backup".into());
     click(cx, &fx, SharedString::from("side-Removable Drives-0"));
     let toasts = fx.ws.read_with(cx, |ws, _| ws.toasts());
@@ -215,12 +222,14 @@ fn linux_volume_sidebar_discovers_mounts_reports_errors_and_removes_volumes(
         "expected mount error toast, got: {toasts:?}"
     );
     assert!(texts(cx, &fx).iter().any(|t| t == "Documents"));
+    assert!(unmounted_icon(cx, &fx));
     assert_eq!(fx.mount_calls.borrow().len(), 1);
 
-    // Successful mount navigates to the volume and clears "Not mounted".
+    // Successful mount navigates to the volume and clears the icon.
     *fx.mount_error.borrow_mut() = None;
     click(cx, &fx, SharedString::from("side-Removable Drives-0"));
     assert!(texts(cx, &fx).iter().any(|t| t == "photo.jpg"));
+    assert!(!unmounted_icon(cx, &fx));
     assert_eq!(fx.mount_calls.borrow().len(), 2);
 
     // Clicking the now-mounted volume navigates directly without calling mount again.
@@ -501,7 +510,7 @@ fn recycle_bin_sidebar_row_uses_amber_icon(cx: &mut TestAppContext) {
 }
 
 /// #2232: while a drive mounts, its row says "Mounting…" with a spinner in
-/// place of "Not mounted", a progress notice stays up, and a second click
+/// place of its unmounted icon, a progress notice stays up, and a second click
 /// does not start a second mount. Both clear when the mount settles, by
 /// success or failure.
 #[gpui_kit::test]
@@ -526,7 +535,7 @@ fn a_drive_row_shows_a_spinner_while_it_mounts(cx: &mut TestAppContext) {
         });
     });
     let row = SharedString::from("side-Removable Drives-0");
-    assert!(texts(cx, &fx).iter().any(|t| t == "Not mounted"));
+    assert!(unmounted_icon(cx, &fx));
     let spinner = |cx: &mut TestAppContext| {
         cx.update_window(fx.handle, |_, w, _| {
             w.try_find("side-mount-spinner-Removable Drives-0")
@@ -539,7 +548,7 @@ fn a_drive_row_shows_a_spinner_while_it_mounts(cx: &mut TestAppContext) {
     click(cx, &fx, row.clone());
     let shown = texts(cx, &fx);
     assert!(shown.iter().any(|t| t == "Mounting\u{2026}"), "{shown:?}");
-    assert!(!shown.iter().any(|t| t == "Not mounted"), "{shown:?}");
+    assert!(!unmounted_icon(cx, &fx));
     assert!(spinner(cx), "the row draws its spinner");
     let toasts = fx.ws.read_with(cx, |ws, _| ws.toasts());
     assert!(
@@ -554,7 +563,7 @@ fn a_drive_row_shows_a_spinner_while_it_mounts(cx: &mut TestAppContext) {
     release.send(Err("Not authorized".into())).unwrap();
     settle(cx, &fx);
     let shown = texts(cx, &fx);
-    assert!(shown.iter().any(|t| t == "Not mounted"), "{shown:?}");
+    assert!(unmounted_icon(cx, &fx));
     assert!(!shown.iter().any(|t| t == "Mounting\u{2026}"), "{shown:?}");
     assert!(!spinner(cx));
     let toasts = fx.ws.read_with(cx, |ws, _| ws.toasts());

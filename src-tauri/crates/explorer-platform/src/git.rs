@@ -853,7 +853,7 @@ pub async fn git_trash_untracked(repo_path: String, paths: Vec<String>) -> Resul
         // Trash owns the platform worker: Windows Shell operations cannot inherit
         // whichever COM apartment an unrelated pooled Git task left behind.
         let outcome = crate::files::trash::move_multiple_to_trash(absolute_paths).await?;
-        match outcome.error() {
+        match outcome.failure_message() {
             None => Ok(()),
             Some(error) if !outcome.uncertain.is_empty() => Err(AppError::MutationUncertain(error)),
             Some(error) => Err(AppError::Other(error)),

@@ -35,9 +35,9 @@ async function chooser() {
 }
 
 async function capture(name: string) {
-  await browser.executeAsync(done => {
+  await browser.execute(async () => {
     const element = document.querySelector('.modal-overlay') ?? document.querySelector('.context-menu');
-    Promise.all(element?.getAnimations({ subtree: true }).filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})) ?? []).then(() => done());
+    await Promise.all(element?.getAnimations({ subtree: true }).filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})) ?? []);
   });
   await browser.saveScreenshot(`${proof}/${name}.png`);
 }

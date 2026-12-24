@@ -1180,8 +1180,10 @@ impl WorkspaceView {
         // island raster does (`ui::layout::raster_seam`).
         let lt = crate::ui::layout::tokens(window, cx);
         // Over a window material what lies beneath a title is see-through,
-        // so no overlay colour can fade into it (`tab_title`).
-        let faded = crate::ui::layout::window_material(window, cx).is_none();
+        // so no overlay colour can fade into it (`tab_title`), and so it is
+        // over a wallpaper where the tabs stand on the bare body (Terminal).
+        let faded = crate::ui::layout::window_material(window, cx).is_none()
+            && !(lt.frame.is_some() && lt.backdrop.shown());
         let raster = crate::ui::layout::raster_seam(&lt);
         let base_row = lt.tab.base_row;
         let bar_h = lt.tab.titlebar_height;
@@ -1192,6 +1194,7 @@ impl WorkspaceView {
         let fillets_on = lt.tab.fillets;
         let active_accent_bar = lt.tab.active_accent_bar;
         let active_border = lt.tab.active_border;
+        let rest_border = lt.tab.border;
         let active_top_width = lt.tab.active_top_width;
         let active_shadows = lt.tab.active_shadows.clone();
         let right_rule = lt.tab.right_rule;
@@ -1243,8 +1246,10 @@ impl WorkspaceView {
         } else if let Some(fill) = lt.tab.active_fill {
             crate::ui::theme::hsla(fill.over(body))
         } else {
-            tk.c(|t| t.card.over(t.background))
+            // A tab without a fill of its own (Terminal) shows the body.
+            crate::ui::theme::hsla(body)
         };
+        let filled = !raster && lt.tab.active_fill.is_some();
         let strip = if raster {
             lt.tab.shade.over(under_tab)
         } else if lt.tab.shade.3 > 0 {
@@ -1272,6 +1277,7 @@ impl WorkspaceView {
         let pill = tk.c(|t| t.control_fill_secondary.over(t.tab_strip_shade()));
         let divider = tk.c(|t| t.divider.over(t.tab_strip_shade()));
         let primary = tk.c(|t| t.text_primary);
+        let active_text = lt.tab.active_text.map_or(primary, crate::ui::theme::hsla);
         let file_drop = self.file_drop_tab(window, cx);
         self.tabs.drop_boxes.borrow_mut().clear();
         let lift = crate::ui::layout::len(tk, 1.);
@@ -1291,7 +1297,7 @@ impl WorkspaceView {
                     && i + 1 != active
                     && i + 1 < count
                     && dragged.is_none();
-                let ledger_rule =
+                let right_rule_here =
                     right_rule.filter(|_| !selected && i + 1 != active && dragged.is_none());
                 let tip: SharedString = wire::display(&path).into();
                 let tab_id = self.model.tabs()[i].id;
@@ -1352,7 +1358,7 @@ impl WorkspaceView {
                             } else {
                                 px(0.)
                             };
-                            d.when(!raster, |d| d.bg(pane_fill))
+                            d.when(filled, |d| d.bg(pane_fill))
                                 .child(
                                     // Pinned to the tab's corner: an absolute
                                     // child sits inside its parent's top border,
@@ -1383,7 +1389,7 @@ impl WorkspaceView {
                                     d.shadow(crate::ui::layout::shadows(tk, &active_shadows))
                                 })
                                 .font_weight(active_weight)
-                                .text_color(primary)
+                                .text_color(active_text)
                         } else {
                             // `.tab:hover::before`: a pill inset 4/2/3/2px
                             // (the 2px top border included). Beside the
@@ -1392,6 +1398,10 @@ impl WorkspaceView {
                             let inset =
                                 |beside: bool| tk.px(if beside && fillets_on { 10. } else { 2. });
                             d.when(active_accent_bar, |d| d.border_color(transparent_black()))
+                                .when_some(rest_border, |d, b| {
+                                    d.border(crate::ui::layout::len(tk, b.width))
+                                        .border_color(crate::ui::theme::hsla(b.color))
+                                })
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(inactive_text)
                                 .hover(move |s| {
@@ -1568,7 +1578,7 @@ impl WorkspaceView {
                                 .opacity(0.5),
                         )
                     })
-                    .when_some(ledger_rule, |d, rule| {
+                    .when_some(right_rule_here, |d, rule| {
                         d.child(
                             div()
                                 .absolute()

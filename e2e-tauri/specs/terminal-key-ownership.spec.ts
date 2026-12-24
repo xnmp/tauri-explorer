@@ -5,7 +5,7 @@ async function terminalText(): Promise<string> {
   return domText(".terminal-panel .xterm-rows");
 }
 
-async function focusTerminalInput(input: ReturnType<typeof $>): Promise<void> {
+async function focusTerminalInput(input: WebdriverIO.Element): Promise<void> {
   await browser.execute((element: HTMLElement) => element.focus(), input);
   await browser.waitUntil(() => input.isFocused(), {
     timeout: 2_000,

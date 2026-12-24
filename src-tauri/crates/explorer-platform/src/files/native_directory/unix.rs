@@ -329,6 +329,60 @@ impl Directory {
         }
     }
 
+    /// [`Self::rename_to`], also where the filesystem has no exclusive rename
+    /// (an rclone mount, #2108). For entries that no recovery journal tracks:
+    /// a journaled move probes for the exclusive rename and refuses without it.
+    #[cfg(target_os = "linux")]
+    pub fn rename_new(
+        &self,
+        source: &OsStr,
+        target_directory: &Self,
+        target: &OsStr,
+    ) -> io::Result<()> {
+        match self.rename_to(source, target_directory, target) {
+            Err(error)
+                if error.raw_os_error().is_some_and(
+                    crate::files::recovery::move_capability_model::unsupported_exclusive_rename,
+                ) =>
+            {
+                self.rename_checked(source, target_directory, target)
+            }
+            result => result,
+        }
+    }
+
+    /// Renames once `target` is seen to be free. An entry that another program
+    /// makes in between is replaced: claiming the name with an empty file
+    /// first would prevent that, but rclone then lost the renamed file, whose
+    /// upload raced the claim's (#2108).
+    #[cfg(target_os = "linux")]
+    pub(in crate::files) fn rename_checked(
+        &self,
+        source: &OsStr,
+        target_directory: &Self,
+        target: &OsStr,
+    ) -> io::Result<()> {
+        if target_directory.entry_exists(target)? {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let source = native_name(source)?;
+        let target = native_name(target)?;
+        // SAFETY: owned descriptors and terminated names remain valid for the syscall.
+        let result = unsafe {
+            libc::renameat(
+                self.file.as_raw_fd(),
+                source.as_ptr(),
+                target_directory.file.as_raw_fd(),
+                target.as_ptr(),
+            )
+        };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+
     /// Whether the effective identity may unlink entries here: write and search
     /// on this retained descriptor, including ACLs and read-only mounts. Advisory
     /// preflight only; the later unlink still makes the authoritative decision.

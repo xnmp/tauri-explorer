@@ -767,10 +767,20 @@ impl SettingsView {
         &mut self,
         key: SettingKey,
         value: SettingValue,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        AppState::update_settings(cx, |s| *s = s.with(key, value));
+        // The sidebar is this window's (#2372).
+        match (
+            key,
+            value,
+            crate::ui::workspace_of(window.window_handle(), cx),
+        ) {
+            (SettingKey::ShowSidebar, SettingValue::Bool(shown), Some(workspace)) => {
+                workspace.update(cx, |ws, cx| ws.set_sidebar(shown, cx))
+            }
+            (key, value, _) => AppState::update_settings(cx, |s| *s = s.with(key, value)),
+        }
         cx.notify();
     }
 
@@ -1168,7 +1178,13 @@ impl SettingsView {
     ) -> AnyElement {
         let key = row.key;
         let id = row.id();
-        let value = AppState::get(cx).settings.get(key);
+        let own = (key == SettingKey::ShowSidebar)
+            .then(|| crate::ui::workspace_of(window.window_handle(), cx))
+            .flatten();
+        let value = match own {
+            Some(workspace) => workspace.read(cx).effective_settings(cx).get(key),
+            None => AppState::get(cx).settings.get(key),
+        };
         match (row.control, value) {
             (Control::Toggle, SettingValue::Bool(on)) => {
                 toggle(SharedString::from(format!("setting-toggle-{id}")), on, tk)
@@ -1945,10 +1961,6 @@ impl Render for SettingsView {
         let pad_x = if narrow { 16.0 } else { 24.0 };
         // The shortcut list scrolls itself.
         let shortcuts = self.shows_shortcuts();
-        // Reserved for the plugins before their packages are listed.
-        let gutter = !shortcuts
-            && (shown_sections.iter().any(|(s, _)| *s == Section::Plugins)
-                || crate::ui::scrollbar::shows(&self.scroll, true));
         let sections_body: Vec<Div> = shown_sections
             .iter()
             .enumerate()
@@ -1976,10 +1988,12 @@ impl Render for SettingsView {
             .flex_col()
             .pt(tk.px(4.))
             .pl(tk.px(pad_x))
-            .pr(tk.px(if gutter {
-                pad_x + tk.t.scrollbar().gutter
-            } else {
+            // Room for the scrollbar whether it shows or not, so the rows
+            // stay put from one section to the next (#2373).
+            .pr(tk.px(if shortcuts {
                 pad_x
+            } else {
+                pad_x + tk.t.scrollbar().gutter
             }))
             .children(sections_body)
             .when(reset_all, |d| {

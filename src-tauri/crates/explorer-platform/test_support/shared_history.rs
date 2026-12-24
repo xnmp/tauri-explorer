@@ -219,6 +219,24 @@ fn independent_processes_observe_changes_without_losing_concurrent_writes() {
     }
 }
 
+/// #2329: a write waits out another process's hold on a slow disk instead of
+/// being lost as "database is locked".
+#[test]
+fn a_write_waits_for_a_lock_held_for_seconds() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("history.sqlite");
+    store::access(&database, Some(Seed::default()), None).unwrap();
+    let holder = rusqlite::Connection::open(&database).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        holder.execute_batch("COMMIT").unwrap();
+    });
+    let written = store::access(&database, None, Some(recent("/file", 1.0)));
+    release.join().unwrap();
+    assert_eq!(written.unwrap().recent[0].path, "/file");
+}
+
 #[test]
 fn stale_pruning_does_not_remove_reused_paths_even_with_the_same_timestamp() {
     let directory = tempfile::tempdir().unwrap();

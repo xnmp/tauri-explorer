@@ -16,7 +16,9 @@ struct Keys {
 
 impl Keys {
     fn new() -> Self {
-        let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        // The kind the release key is, and the one the updater verifies.
+        let algorithm = minisign::KeyAlgorithm::Ed25519;
+        let kp = minisign::KeyPair::generate_unencrypted_keypair(algorithm).unwrap();
         Self {
             pk: kp.pk,
             sk: kp.sk,

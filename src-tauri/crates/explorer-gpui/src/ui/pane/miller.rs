@@ -404,7 +404,7 @@ impl PaneView {
                         .track_scroll(&scroll)
                         .px(tk.px(4.))
                         .when(crate::ui::scrollbar::shows(&scroll, true), |d| {
-                            d.pr(tk.px(4. + tk.t.scrollbar().gutter))
+                            d.pr(tk.px(4. + tk.scrollbar().gutter))
                         })
                         .pb(tk.px(4.))
                         .flex()
@@ -516,7 +516,7 @@ impl PaneView {
                     .test_support()
                     .absolute()
                     .inset_0()
-                    .rounded(tk.px(8.))
+                    .rounded(tk.radius(8.))
                     .border(tk.px(2.))
                     .border_color(tk.c(|t| t.focus_stroke))
             }))

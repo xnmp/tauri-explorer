@@ -1180,7 +1180,7 @@ impl PreviewView {
             .items_center()
             .gap(tk.px(8.))
             .p(tk.px(4.))
-            .rounded(tk.px(4.))
+            .rounded(tk.radius(4.))
             .when_some(file.path.clone(), |d, path| {
                 d.cursor_pointer()
                     .hover(move |s| s.bg(hover))
@@ -1193,7 +1193,7 @@ impl PreviewView {
                 div()
                     .flex_none()
                     .size(tk.px(SIDE))
-                    .rounded(tk.px(3.))
+                    .rounded(tk.radius(3.))
                     .overflow_hidden()
                     .bg(hover)
                     .children(
@@ -1335,7 +1335,7 @@ impl PreviewView {
                 .track_scroll(&self.sections_scroll)
                 .when(
                     crate::ui::scrollbar::shows(&self.sections_scroll, true),
-                    |d| d.pr(tk.px(tk.t.scrollbar().gutter)),
+                    |d| d.pr(tk.px(tk.scrollbar().gutter)),
                 )
                 .child(
                     div()
@@ -1435,7 +1435,7 @@ impl PreviewView {
     fn text_padding<E: Styled>(d: E, gutter: bool, tk: &Tokens) -> E {
         let d = d.p(tk.px(16.));
         if gutter {
-            d.pr(tk.px(16. + tk.t.scrollbar().gutter))
+            d.pr(tk.px(16. + tk.scrollbar().gutter))
         } else {
             d
         }
@@ -1542,7 +1542,7 @@ impl PreviewView {
             .line_height(relative(markdown::LINE_HEIGHT))
             .border_1()
             .border_color(tk.c(|t| t.divider))
-            .rounded(tk.px(8.))
+            .rounded(tk.radius(8.))
             .bg(tk.c(|t| t.hover))
             .min_h(card)
             .flex()
@@ -1724,7 +1724,7 @@ impl PreviewView {
                             // The rows end at the gutter, as an `overflow: auto`
                             // box's content does beside its bar.
                             let width = scroll.0.borrow().last_item_size.and_then(|s| {
-                                let gutter = tk_rows.px(tk_rows.t.scrollbar().gutter);
+                                let gutter = tk_rows.px(tk_rows.scrollbar().gutter);
                                 (s.contents.height > s.item.height).then(|| s.item.width - gutter)
                             });
                             range
@@ -1827,7 +1827,7 @@ impl PreviewView {
             // `.preview-image`: `--radius-sm` and `--shadow-card` docked,
             // square fullscreen.
             .when(!fullscreen, |d| {
-                d.rounded(tk.px(crate::ui::settings::RADIUS_SM))
+                d.rounded(tk.radius(crate::ui::settings::RADIUS_SM))
                     .shadow(vec![
                         BoxShadow {
                             color: hsla(0., 0., 0., 0.06),
@@ -2138,7 +2138,7 @@ impl PreviewView {
             .restrict_scroll_to_axis()
             .track_scroll(&self.csv_scroll)
             .when(crate::ui::scrollbar::shows(&self.csv_scroll, false), |d| {
-                d.pb(tk.px(tk.t.scrollbar().gutter))
+                d.pb(tk.px(tk.scrollbar().gutter))
             })
             .text_size(tk.text_px(font))
             .line_height(tk.px(16.))

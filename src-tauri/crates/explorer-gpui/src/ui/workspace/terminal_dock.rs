@@ -6,6 +6,7 @@
 use gpui_kit::*;
 
 use super::WorkspaceView;
+use crate::domain::file_icons::pixel::Picture;
 use crate::domain::toast::ToastKind;
 use crate::ui::app_state::AppState;
 use crate::ui::layout::FrameText;
@@ -169,6 +170,7 @@ impl WorkspaceView {
             Some(frame) => {
                 let text = FrameText {
                     title: "Terminal".into(),
+                    icon: Some(Picture::Shell),
                     ..Default::default()
                 };
                 place(crate::ui::layout::framed(island, frame, text, tk, cx))

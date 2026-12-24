@@ -403,6 +403,7 @@ pub const BUILTIN_CSS: &[(&str, &str)] = embedded_themes![
     "catppuccin.css",
     "nord.css",
     "gruvbox.css",
+    "classic.css",
 ];
 
 /// The themes the app can draw: the bundled ones, then user themes
@@ -752,7 +753,8 @@ mod tests {
                 "horizon",
                 "catppuccin",
                 "nord",
-                "gruvbox"
+                "gruvbox",
+                "classic"
             ]
         );
         assert_eq!(catalog.resolve("nord", false).name, "Nord");
@@ -889,7 +891,7 @@ mod tests {
             Tone::TypeChange,
         ];
         let catalog = ThemeCatalog::default();
-        assert_eq!(catalog.themes().len(), 12);
+        assert_eq!(catalog.themes().len(), 13);
         for def in catalog.themes() {
             for premium in [false, true] {
                 let t = catalog.tokens_for(&def.id, def.dark, premium);

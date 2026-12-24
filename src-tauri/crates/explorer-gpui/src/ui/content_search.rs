@@ -375,7 +375,7 @@ impl ContentSearchView {
             .flex()
             .flex_col()
             .justify_center()
-            .rounded(tk.px(8.))
+            .rounded(tk.radius(8.))
             .overflow_hidden()
             .map(|d| {
                 if selected {
@@ -406,7 +406,7 @@ impl ContentSearchView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(tk.px(3.))
+                                .rounded(tk.radius(3.))
                                 .child(
                                     Icon::new(if expanded {
                                         IconName::ChevronDown
@@ -454,7 +454,7 @@ impl ContentSearchView {
                         div()
                             .flex_none()
                             .px(tk.px(6.))
-                            .rounded(tk.px(8.))
+                            .rounded(tk.radius(8.))
                             .line_height(tk.px(18.))
                             .text_size(tk.text_px(11.))
                             .map(|d| {
@@ -602,7 +602,7 @@ fn option_button(
         .items_center()
         .px(tk.px(8.))
         .py(tk.px(4.))
-        .rounded(tk.px(crate::ui::modal::RADIUS_SM))
+        .rounded(tk.radius(crate::ui::modal::RADIUS_SM))
         .border_1()
         .line_height(tk.px(12. * NORMAL_LINE))
         .font_family(mono)
@@ -672,7 +672,7 @@ impl Render for ContentSearchView {
             this.dismiss(cx)
         })
         .child(
-            modal_card("content-search", tk.px(700.), &tk)
+            modal_card("content-search", "Search in Files", tk.px(700.), &tk)
                 .max_w(max_w)
                 .max_h(vh(80.))
                 .capture_key_down(cx.listener(Self::key))
@@ -759,7 +759,7 @@ impl Render for ContentSearchView {
                                                 .px(tk.px(12.))
                                                 .py(tk.px(6.))
                                                 .line_height(tk.px(13. * NORMAL_LINE))
-                                                .rounded(tk.px(crate::ui::modal::RADIUS_SM))
+                                                .rounded(tk.radius(crate::ui::modal::RADIUS_SM))
                                                 .bg(tk.c(|t| t.accent))
                                                 .text_color(tk.c(|t| t.text_on_accent))
                                                 .text_size(tk.text_px(13.))
@@ -899,7 +899,7 @@ impl Render for ContentSearchView {
                         .py(tk.px(10.))
                         .bg(card2)
                         // GPUI does not clip to the card's corners.
-                        .rounded_b(tk.px(crate::ui::modal::RADIUS_LG - 1.))
+                        .rounded_b(tk.radius(crate::ui::modal::RADIUS_LG - 1.))
                         .border_t_1()
                         .border_color(divider)
                         .child(

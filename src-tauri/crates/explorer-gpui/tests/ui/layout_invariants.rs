@@ -606,7 +606,13 @@ const MODES: [Mode; 4] = [Mode::Details, Mode::List, Mode::Tiles, Mode::Miller];
 const WIDTHS: [f32; 7] = [280., 360., 480., 640., 900., 1280., 1920.];
 const ZOOMS: [u32; 3] = [100, 150, 50];
 /// Every built-in layout theme (`domain::layout::LayoutCatalog`).
-const LAYOUTS: &[&str] = &["default", "floating-islands", "soft-cards", "terminal"];
+const LAYOUTS: &[&str] = &[
+    "default",
+    "floating-islands",
+    "soft-cards",
+    "terminal",
+    "bevel",
+];
 
 // ── The rename box (batch RN) ─────────────────────────────────────────────
 
@@ -853,7 +859,8 @@ fn sweep() -> Sweep {
 /// zoom, mode, peek), rotating, so every width meets every mode, zoom and
 /// folder across the windows. The layout theme rotates per group the same
 /// way; the windows' groups start 3 apart, so across the four windows a
-/// group's configurations meet every layout once. `Sweep::Full` takes every
+/// group's configurations meet four of the five layouts, a different four
+/// each time. `Sweep::Full` takes every
 /// width, `Sweep::All` every width in every layout.
 fn cases(sweep: Sweep, window: usize, core: bool) -> Vec<Case> {
     let mut out = Vec::new();
@@ -985,11 +992,14 @@ fn run_case(
 }
 
 /// Every sweep but the sample runs every configuration; `full` puts each in
-/// every layout across the four windows (each window's groups start three
-/// apart, so a group's layouts differ by window), `all` in every window.
+/// a different layout in each of the four windows (their groups start three
+/// apart), `all` in every layout in every window.
 #[test]
-fn the_full_sweep_meets_every_layout_in_every_configuration() {
-    for (sweep, per_window) in [(Sweep::Full, 1), (Sweep::All, LAYOUTS.len())] {
+fn the_wider_sweeps_run_every_configuration_across_the_layouts() {
+    for (sweep, per_window, across) in [
+        (Sweep::Full, 1, 4),
+        (Sweep::All, LAYOUTS.len(), LAYOUTS.len()),
+    ] {
         let mut seen = std::collections::HashMap::<String, Vec<&str>>::new();
         for window in 0..4 {
             for c in cases(sweep, window, window == 0) {
@@ -1006,11 +1016,7 @@ fn the_full_sweep_meets_every_layout_in_every_configuration() {
             assert_eq!(layouts.len(), 4 * per_window, "{sweep:?} {config}");
             layouts.sort();
             layouts.dedup();
-            assert_eq!(
-                layouts.len(),
-                LAYOUTS.len(),
-                "{sweep:?} {config}: {layouts:?}"
-            );
+            assert_eq!(layouts.len(), across, "{sweep:?} {config}: {layouts:?}");
         }
     }
 }

@@ -107,7 +107,7 @@ impl WorkspaceView {
                 .w_full()
                 .px(tk.px(8.))
                 .py(tk.px(5.))
-                .rounded(tk.px(4.))
+                .rounded(tk.radius(4.))
                 .text_size(tk.text_px(12.))
                 // `.history-item` is a `<button>`.
                 .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)

@@ -7,8 +7,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::theme::Rgba;
+use crate::ui::bevel;
 use crate::ui::theme::{hsla, Tokens};
 
 /// A scroller whose offset is a model value (CSS px from the top, shared
@@ -52,13 +55,7 @@ pub fn vertical<H: ScrollbarHandle + Clone>(
     handle: &H,
     tk: &Tokens,
 ) -> impl IntoElement {
-    overlay(
-        id,
-        Scrollbar::vertical(handle),
-        shows(handle, true),
-        true,
-        tk,
-    )
+    overlay(id, Scrollbar::vertical(handle), handle, true, tk)
 }
 
 /// A horizontal scrollbar laid over the box it is a child of.
@@ -67,13 +64,7 @@ pub fn horizontal<H: ScrollbarHandle + Clone>(
     handle: &H,
     tk: &Tokens,
 ) -> impl IntoElement {
-    overlay(
-        id,
-        Scrollbar::horizontal(handle),
-        shows(handle, false),
-        false,
-        tk,
-    )
+    overlay(id, Scrollbar::horizontal(handle), handle, false, tk)
 }
 
 /// Whether the bar along that axis shows: its content overflows the
@@ -94,19 +85,36 @@ fn overflows(content: f32, viewport: f32) -> bool {
     content.round() > viewport.round()
 }
 
-fn overlay(
+fn overlay<H: ScrollbarHandle + Clone>(
     id: impl Into<ElementId>,
     bar: Scrollbar,
-    showing: bool,
+    handle: &H,
     vertical: bool,
     tk: &Tokens,
 ) -> impl IntoElement {
+    let scroller = handle.clone();
     Overlay {
         id: id.into(),
         bar,
-        showing,
+        showing: shows(handle, vertical),
+        step: Rc::new(move |by| scroller.set_offset(stepped(&scroller, vertical, by))),
         vertical,
         tk: *tk,
+    }
+}
+
+/// How far an arrow button scrolls (design pixels).
+const ARROW_STEP: f32 = 48.0;
+
+/// `handle`'s offset moved `by` along the axis, kept within its content.
+fn stepped<H: ScrollbarHandle>(handle: &H, vertical: bool, by: Pixels) -> Point<Pixels> {
+    let (at, content) = (handle.offset(), handle.content_size());
+    let viewport = handle.viewport_bounds().size;
+    let moved = |at: Pixels, room: Pixels| (at - by).clamp(-room.max(px(0.)), px(0.));
+    if vertical {
+        point(at.x, moved(at.y, content.height - viewport.height))
+    } else {
+        point(moved(at.x, content.width - viewport.width), at.y)
     }
 }
 
@@ -119,19 +127,26 @@ struct Overlay {
     id: ElementId,
     bar: Scrollbar,
     showing: bool,
+    /// Scrolls by a distance (the arrow buttons).
+    step: Rc<dyn Fn(Pixels)>,
     vertical: bool,
     tk: Tokens,
 }
 
 impl RenderOnce for Overlay {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let margin = self
-            .tk
-            .px(crate::ui::layout::tokens(window, cx).radius * 1.2);
+        let margin = match self.tk.bevel {
+            // The arrow buttons' room.
+            Some(_) => self.tk.px(self.tk.scrollbar().gutter),
+            None => self
+                .tk
+                .px(crate::ui::layout::tokens(window, cx).radius * 1.2),
+        };
         bar_overlay(
             self.id,
             self.bar.track_margin(margin),
             self.showing,
+            self.step,
             self.vertical,
             &self.tk,
         )
@@ -142,27 +157,75 @@ fn bar_overlay(
     id: ElementId,
     bar: Scrollbar,
     showing: bool,
+    step: Rc<dyn Fn(Pixels)>,
     vertical: bool,
     tk: &Tokens,
 ) -> impl IntoElement {
-    let spec = tk.t.scrollbar();
+    let spec = tk.scrollbar();
     let gutter = tk.px(spec.gutter);
     let rest = tk.px(spec.rest_width);
     let wide = tk.px(spec.hover_width);
     let mid = tk.px(spec.scroller_width);
     let inset = |w: Pixels| (gutter - w) / 2.;
-    let (rest_bg, hover_bg) = (hsla(spec.rest_color), hsla(spec.hover_color));
-    let scroller_bg = hsla(spec.scroller_color);
+    let thumb = |c: Rgba| hsla(tk.bevel.map_or(c, |b| b.face));
+    let (rest_bg, hover_bg) = (thumb(spec.rest_color), thumb(spec.hover_color));
+    let scroller_bg = thumb(spec.scroller_color);
     // The strip the bar owns while it shows. Content must stay out of it;
     // the layout-invariant tests find it as `scrollbar-strip`.
     let strip = showing.then(|| {
         let strip = div().id("scrollbar-strip").test_support().absolute();
-        if vertical {
+        let strip = if vertical {
             strip.top_0().bottom_0().right_0().w(gutter)
         } else {
             strip.left_0().right_0().bottom_0().h(gutter)
+        };
+        // The dithered track of a bar with 3D edges.
+        strip.when_some(tk.bevel, |d, b| {
+            let dither = checkerboard(hsla(b.light), f32::from(tk.px(1.)));
+            d.bg(hsla(b.face)).child(div().size_full().bg(dither))
+        })
+    });
+    let arrows = tk.bevel.filter(|_| showing).map(|b| {
+        let arrow = |id: &'static str, glyph: &'static str, by: f32| {
+            let (step, by) = (step.clone(), tk.px(by.abs()) * by.signum());
+            let el = div().id(id).test_support().absolute().size(gutter);
+            bevel::button(el, true, &b, tk)
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    step(by);
+                    window.refresh();
+                })
+                .child(bevel::glyph(glyph, &b, tk))
+        };
+        if vertical {
+            [
+                arrow("scroll-up", "scroll-up", -ARROW_STEP)
+                    .top_0()
+                    .right_0(),
+                arrow("scroll-down", "scroll-down", ARROW_STEP)
+                    .bottom_0()
+                    .right_0(),
+            ]
+        } else {
+            [
+                arrow("scroll-left", "scroll-left", -ARROW_STEP)
+                    .bottom_0()
+                    .left_0(),
+                arrow("scroll-right", "scroll-right", ARROW_STEP)
+                    .bottom_0()
+                    .right_0(),
+            ]
         }
     });
+    let edges = tk
+        .bevel
+        .map(|b| bevel::edge(bevel::Edge::Raised, &b, tk))
+        .unwrap_or_default();
+    let radius = if tk.bevel.is_some() { px(0.) } else { gutter };
     div()
         .id(id)
         .test_support()
@@ -173,28 +236,30 @@ fn bar_overlay(
             bar.mode(ScrollbarMode::Always)
                 .viewport_from_layout()
                 .styles(move |s| {
-                    s.track(|t| t.bg(transparent_black()).width(gutter))
+                    s.thumb_edges(edges)
+                        .track(|t| t.bg(transparent_black()).width(gutter))
                         .track_hover(|t| t.bg(transparent_black()))
                         .track_active(|t| {
                             t.bg(transparent_black()).border_color(transparent_black())
                         })
-                        .thumb(|t| t.bg(rest_bg).width(rest).inset(inset(rest)).radius(gutter))
+                        .thumb(|t| t.bg(rest_bg).width(rest).inset(inset(rest)).radius(radius))
                         // The pointer anywhere over the scroller (not on the
                         // thumb): `:hover::-webkit-scrollbar-thumb`.
                         .thumb_scroller_hover(|t| {
                             t.bg(scroller_bg)
                                 .width(mid)
                                 .inset(inset(mid))
-                                .radius(gutter)
+                                .radius(radius)
                         })
                         .thumb_hover(|t| {
-                            t.bg(hover_bg).width(wide).inset(inset(wide)).radius(gutter)
+                            t.bg(hover_bg).width(wide).inset(inset(wide)).radius(radius)
                         })
                         .thumb_active(|t| {
-                            t.bg(hover_bg).width(wide).inset(inset(wide)).radius(gutter)
+                            t.bg(hover_bg).width(wide).inset(inset(wide)).radius(radius)
                         })
                 }),
         )
+        .children(arrows.into_iter().flatten())
 }
 
 /// `content` filling its box with a vertical bar over its right edge.
@@ -225,6 +290,20 @@ pub fn with_horizontal<H: ScrollbarHandle + Clone>(
         .child(content)
         .child(horizontal(id, handle, tk))
         .into_any_element()
+}
+
+/// The square two opaque bars leave between them, of a side that is zero
+/// where the bars are only thumbs and may cross.
+pub fn corner(both: bool, tk: &Tokens) -> (Pixels, Div) {
+    let face = tk.bevel.filter(|_| both);
+    let side = face.map_or(px(0.), |_| tk.px(tk.scrollbar().gutter));
+    let square = div()
+        .absolute()
+        .right_0()
+        .bottom_0()
+        .size(side)
+        .when_some(face, |d, b| d.bg(hsla(b.face)));
+    (side, square)
 }
 
 /// Which gutters a two-way scroller reserves, from its content and viewport

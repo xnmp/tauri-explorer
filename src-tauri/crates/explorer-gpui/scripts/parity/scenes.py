@@ -629,6 +629,32 @@ layout_scene("softcards-split", "Soft Cards, split panes", {"layoutTheme": "soft
              expect={"regions": ["sidebar", "pane 1", "pane 2"]},
              steps=palette("Split Pane Right"),
              notes="Each pane its own card with its own navigation bar.")
+# Bevel (#2388) is the native app's alone, so there is no WebView capture to
+# compare: run it with `run_parity.py --apps gpui`.
+BEVEL = {"layoutTheme": "bevel", "theme": "classic", "iconTheme": "default", "zoomLevel": 100, "showSidebar": True,
+         "showWindowControls": True,
+         "columnVisibility": {"size": True, "date": True, "type": True, "resolution": False}}
+BEVEL_SIZE = (1240, 760)
+layout_scene("bevel-details", "Bevel, Classic", BEVEL, size=BEVEL_SIZE, path="explorer-demo-repo",
+             steps=select("src"), notes="Raised panels with title bars; the sidebar's tree and the files in wells.")
+layout_scene("bevel-split", "Bevel, split panes and terminal", BEVEL, size=BEVEL_SIZE,
+             steps=palette("Split Pane Right") + palette("Toggle Terminal") + [("wait", 2.5)],
+             notes="Only the focused pane's title bar is in the accent.")
+layout_scene("bevel-tiles", "Bevel, Tiles and preview", BEVEL, size=BEVEL_SIZE, settings=PREVIEW,
+             steps=view("tiles") + select("landscape"), final_wait=2.0)
+layout_scene("bevel-dark", "Bevel, Nord", BEVEL, size=BEVEL_SIZE, settings={"theme": "nord"},
+             steps=select("notes"), notes="The edges and title bars take the theme's own colours.")
+layout_scene("bevel-menu", "Bevel, context menu", BEVEL, size=BEVEL_SIZE,
+             steps=select("notes") + [("pointer", "move", 330, 330, "click", "right"), ("wait", 1.0),
+                                      ("pointer", "move", 400, 430), ("wait", 0.8)])
+layout_scene("bevel-palette", "Bevel, command palette", BEVEL, size=BEVEL_SIZE,
+             steps=[("key", "ctrl+shift+p"), ("wait", 1.2)])
+layout_scene("bevel-tabs", "Bevel, two tabs and List", BEVEL, size=BEVEL_SIZE,
+             steps=[("key", "ctrl+t"), ("wait", 1.0)] + view("list"))
+layout_scene("bevel-settings", "Bevel, Settings", BEVEL, size=BEVEL_SIZE,
+             steps=[("key", "ctrl+comma"), ("wait", 1.5)])
+layout_scene("bevel-dialog", "Bevel, a dialog", BEVEL, size=BEVEL_SIZE,
+             steps=palette("Workspaces: Manage...") + [("wait", 1.0)])
 # Compact is flush: the checks are the rules.
 FLUSH_RULES = {"rules": ["sidebar|pane", "status bar top"]}
 layout_scene("compact-main", "Default layout, Compact density", {"layoutTheme": "default"},

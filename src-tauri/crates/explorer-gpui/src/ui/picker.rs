@@ -37,6 +37,14 @@ pub enum PickerKind {
 }
 
 impl PickerKind {
+    /// What its title bar says, where the layout has one.
+    fn title(self) -> &'static str {
+        match self {
+            PickerKind::QuickOpen => "Quick Open",
+            PickerKind::Commands => "Command Palette",
+        }
+    }
+
     /// The empty field's prompt (`QuickOpen.svelte`, `CommandPalette.svelte`).
     pub fn placeholder(self) -> &'static str {
         match self {
@@ -791,7 +799,7 @@ impl Picker {
             .items_center()
             .gap(tk.px(12.))
             .px(tk.px(12.))
-            .rounded(tk.px(12.))
+            .rounded(tk.radius(12.))
             .text_size(tk.text_px(14.))
             .map(|d| {
                 if selected {
@@ -1028,7 +1036,7 @@ impl Picker {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(tk.px(4.))
+                        .rounded(tk.radius(4.))
                         .cursor_pointer()
                         .opacity(if selected { 1.0 } else { 0.0 })
                         .group_hover("picker-row", |s| s.opacity(1.0))
@@ -1130,6 +1138,7 @@ pub(crate) fn modal_backdrop<V: 'static>(
 /// elevation shadow, occlusion, and left-press propagation stop.
 pub(crate) fn modal_card(
     id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
     width: Pixels,
     tk: &Tokens,
 ) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
@@ -1140,20 +1149,33 @@ pub(crate) fn modal_card(
         spread_radius: -tk.px(12.),
         inset: false,
     };
-    div()
+    let card = div()
         .id(id)
-        .test_support()
         .w(width)
         .max_w(relative(0.9))
         .flex()
         .flex_col()
-        .rounded(tk.px(16.))
+        .rounded(tk.radius(16.))
         .bg(tk.c(|t| t.background))
         .border_1()
         .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
         .shadow(vec![shadow])
         .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+    let card = crate::ui::bevel::card(card, tk).test_support();
+    match &tk.bevel {
+        // The list and field keep their own ground under the title bar.
+        Some(b) => {
+            let text = crate::ui::layout::FrameText {
+                title: title.into(),
+                active: true,
+                ..Default::default()
+            };
+            card.bg(crate::ui::theme::hsla(b.well))
+                .child(crate::ui::bevel::caption(text, b, tk))
+        }
+        None => card,
+    }
 }
 
 /// Shared `"CURRENT"` pill used in option and theme pickers.
@@ -1169,7 +1191,7 @@ pub(crate) fn current_badge(id: impl Into<ElementId>, selected: bool, tk: &Token
         .flex_none()
         .px(tk.px(6.))
         .py(tk.px(2.))
-        .rounded(tk.px(4.))
+        .rounded(tk.radius(4.))
         .text_size(tk.text_px(10.))
         .letter_spacing(tk.tracking(0.05, 10.))
         .line_height(tk.px(10. * NORMAL_LINE))
@@ -1448,7 +1470,7 @@ impl Render for Picker {
         let content_h = rows_h + 2.0 * LIST_PADDING;
         let list_h = content_h.min(LIST_MAX);
         let gutter = if content_h > LIST_MAX {
-            tk.t.scrollbar().gutter
+            tk.scrollbar().gutter
         } else {
             0.0
         };
@@ -1488,7 +1510,7 @@ impl Render for Picker {
         modal_backdrop("picker-backdrop", top, cx, |this, _, cx| this.dismiss(cx)).child(
             // `.command-palette` / `.quick-open`: 600px, the solid
             // background, a surface stroke, 16px radius.
-            modal_card("picker", tk.px(600.), &tk)
+            modal_card("picker", self.kind.title(), tk.px(600.), &tk)
                 // The dialog's `onmousemove={(e) => pointer.track(..)}`.
                 .on_mouse_move(
                     cx.listener(|this, e: &MouseMoveEvent, _, cx| {
@@ -1635,7 +1657,7 @@ impl Render for Picker {
                         .py(tk.px(10.))
                         .bg(tk.c(|t| t.card_secondary.over(t.background)))
                         // GPUI clips to rectangles: round with the box.
-                        .rounded_b(tk.px(15.))
+                        .rounded_b(tk.radius(15.))
                         .border_t_1()
                         .border_color(tk.c(|t| t.divider.over(t.background))),
                 ),

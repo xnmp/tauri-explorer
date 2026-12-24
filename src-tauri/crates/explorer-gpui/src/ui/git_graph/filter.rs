@@ -441,7 +441,7 @@ impl GitGraphView {
                                 div()
                                     .flex_none()
                                     .px(tk.px(3.))
-                                    .rounded(tk.px(3.))
+                                    .rounded(tk.radius(3.))
                                     .border_1()
                                     .border_color(tk.c(|t| t.divider))
                                     .text_size(tk.text_px(11.))
@@ -500,7 +500,7 @@ impl GitGraphView {
             .px(tk.px(4.))
             .when(
                 crate::ui::scrollbar::shows(&self.filter_list_scroll, true),
-                |d| d.pr(tk.px(4. + tk.t.scrollbar().gutter)),
+                |d| d.pr(tk.px(4. + tk.scrollbar().gutter)),
             )
             .pb(tk.px(6.))
             .children(rows);
@@ -515,7 +515,7 @@ impl GitGraphView {
             .max_h(tk.px(320.))
             .flex()
             .flex_col()
-            .rounded(tk.px(crate::ui::modal::RADIUS_SM))
+            .rounded(tk.radius(crate::ui::modal::RADIUS_SM))
             .border_1()
             .border_color(tk.c(|t| t.divider))
             .bg(tk.c(|t| t.background))
@@ -546,7 +546,7 @@ impl GitGraphView {
                             .justify_center()
                             .px(tk.px(12.))
                             .py(tk.px(5.))
-                            .rounded(tk.px(6.))
+                            .rounded(tk.radius(6.))
                             .border_1()
                             .border_color(tk.c(|t| t.divider))
                             .bg(tk.c(|t| t.hover))

@@ -149,7 +149,7 @@ impl SidebarResize {
                         div()
                             .w_full()
                             .h(tk.px(len))
-                            .rounded(tk.px(grip.girth))
+                            .rounded(tk.radius(grip.girth))
                             .bg(crate::ui::theme::hsla(colour)),
                     )
             }

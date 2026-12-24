@@ -419,7 +419,7 @@ impl FolderPreview {
                 }
                 let fade_id = ElementId::from(img_id.clone());
                 photo
-                    .rounded(tk.px(2.))
+                    .rounded(tk.radius(2.))
                     .bg(tk.c(|t| t.hover.over(t.card)))
                     .shadow_sm()
                     .children(layers.into_iter().flat_map(|layers| {
@@ -598,7 +598,7 @@ impl Layers {
             .relative()
             .size(tk.px(side))
             .flex_none()
-            .rounded(tk.px(radius))
+            .rounded(tk.radius(radius))
             .bg(tk.c(|t| t.hover.over(t.card)))
             .children(layers)
             .into_any_element()
@@ -664,12 +664,12 @@ fn cover_image(
         .size(tk.px(side))
         .flex_none()
         .overflow_hidden()
-        .rounded(tk.px(radius))
+        .rounded(tk.radius(radius))
         .child(
             img(ImageSource::Render(image))
                 .size(tk.px(side))
                 .aspect_ratio(1.0)
-                .rounded(tk.px(radius))
+                .rounded(tk.radius(radius))
                 .object_fit(ObjectFit::Cover)
                 .id(id)
                 .test_support(),

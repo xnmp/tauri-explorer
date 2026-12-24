@@ -119,7 +119,7 @@ impl CheatsheetView {
                                 .items_center()
                                 .h(px(2. + 18.5 * tk.scale))
                                 .px(tk.px(6.))
-                                .rounded(tk.px(4.))
+                                .rounded(tk.radius(4.))
                                 .border_1()
                                 .border_color(tk.c(|t| t.control_stroke.over(t.background)))
                                 .bg(tk.c(|t| t.pressed.over(t.background)))
@@ -142,7 +142,7 @@ impl Render for CheatsheetView {
         let width = (f32::from(window.viewport_size().width) / tk.scale - 48.).min(MODAL_MAX_WIDTH);
         let hover = tk.c(|t| t.text_primary);
         let extra_right = if crate::ui::scrollbar::shows(&self.scroll, true) {
-            tk.t.scrollbar().gutter
+            tk.scrollbar().gutter
         } else {
             0.
         };

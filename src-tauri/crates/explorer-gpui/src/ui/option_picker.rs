@@ -33,6 +33,7 @@ const LIST_PADDING: f32 = 8.;
 const LIST_MAX: f32 = 300.;
 
 pub struct OptionPicker {
+    title: SharedString,
     pub input: Entity<InputState>,
     list: OptionList,
     scroll: ScrollHandle,
@@ -73,6 +74,7 @@ impl OptionPicker {
             },
         );
         let picker = Self {
+            title: title.to_string().into(),
             input,
             list: OptionList::new(options),
             scroll: ScrollHandle::new(),
@@ -157,7 +159,7 @@ impl Render for OptionPicker {
                     .items_center()
                     .gap(tk.px(12.))
                     .px(tk.px(12.))
-                    .rounded(tk.px(8.))
+                    .rounded(tk.radius(8.))
                     .cursor_pointer()
                     .when(is_selected, |d| {
                         d.bg(tk.c(|t| t.accent)).text_color(on_accent)
@@ -197,7 +199,7 @@ impl Render for OptionPicker {
             this.pointer_moved = true;
         }))
         .child(
-            modal_card("option-picker", tk.px(450.), &tk)
+            modal_card("option-picker", self.title.clone(), tk.px(450.), &tk)
                 .capture_key_down(cx.listener(Self::key))
                 .child(
                     div()

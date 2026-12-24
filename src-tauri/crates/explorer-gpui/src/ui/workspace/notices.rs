@@ -295,6 +295,9 @@ impl WorkspaceView {
             Some(explorer_platform::update_check::system_updater::SystemUpdater::Arch) => {
                 " Run arch_install.sh again to update."
             }
+            Some(explorer_platform::update_check::system_updater::SystemUpdater::Nix) => {
+                " Update it with Nix (nix profile upgrade, or your flake's inputs)."
+            }
             None => "",
         };
         let text = if offer.ready {

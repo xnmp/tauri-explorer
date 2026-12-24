@@ -13,6 +13,7 @@ const pathScoped = [
   "windows-installer.yml",
   "rust-platforms.yml",
   "linux-repos.yml",
+  "nix.yml",
 ];
 // The WebView shell's suites, and one that repeats others: by hand only (#2306).
 const manual = [
@@ -288,6 +289,7 @@ describe("dev-push path filters (#1801)", () => {
       "src-tauri/tests/fixtures/red32.avif", "package.json"],
     "windows-installer.yml": ["windows_install.ps1", "README.md", "tests/windows-install-script.test.ts", "package.json", "bun.lock"],
     "linux-repos.yml": ["packaging/linux-repos/deb-postinst.sh", "src-tauri/tauri.linux-repos.conf.json"],
+    "nix.yml": ["flake.nix", "flake.lock", "src-tauri/crates/explorer-gpui/Cargo.lock"],
   };
 
   it("covers every path-scoped suite", () => {

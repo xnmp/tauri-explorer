@@ -472,7 +472,7 @@ fn turning_auto_update_off_keeps_updates_notify_only(cx: &mut TestAppContext) {
 }
 
 /// `e2e/update-notice.spec.ts` (#2001): when a system package manager owns
-/// the install, the notify-only notice names apt, dnf or arch_install.sh.
+/// the install, the notify-only notice names apt, dnf, arch_install.sh or Nix (#2126).
 #[gpui_kit::test]
 fn package_managed_update_notice_names_system_updater(cx: &mut TestAppContext) {
     for (updater, expected) in [
@@ -487,6 +487,10 @@ fn package_managed_update_notice_names_system_updater(cx: &mut TestAppContext) {
         (
             SystemUpdater::Arch,
             "Tauri Explorer 9.9.9 is available. Run arch_install.sh again to update.",
+        ),
+        (
+            SystemUpdater::Nix,
+            "Tauri Explorer 9.9.9 is available. Update it with Nix (nix profile upgrade, or your flake's inputs).",
         ),
     ] {
         let fx = fixture(

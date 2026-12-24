@@ -22,15 +22,24 @@ pub enum SystemUpdater {
     Dnf,
     /// `arch_install.sh`, which repacks the `.deb` as `tauri-explorer-bin`.
     Arch,
+    /// The flake or profile that installed it (#2126).
+    Nix,
 }
+
+/// Where every Nix install runs from.
+const NIX_STORE: &str = "/nix/store";
 
 pub fn detect(facts: &InstallFacts) -> Option<SystemUpdater> {
     detect_with(facts, |path| std::fs::read_to_string(path).ok())
 }
 
 /// The same for an executable without Tauri's bundle metadata (the native
-/// shell): a copy under `/usr` came from a system package.
+/// shell): a copy under `/usr` came from a system package, one in the Nix
+/// store from Nix.
 pub fn detect_for_executable(exe: &std::path::Path) -> Option<SystemUpdater> {
+    if exe.starts_with(NIX_STORE) {
+        return Some(SystemUpdater::Nix);
+    }
     if Os::current() != Os::Linux || !exe.starts_with("/usr") {
         return None;
     }
@@ -119,6 +128,17 @@ mod tests {
             detect_among(Bundle::Deb, &[(PACMAN_CONFIG, "[options]")]),
             Some(SystemUpdater::Arch)
         );
+    }
+
+    #[test]
+    fn a_copy_in_the_nix_store_updates_through_nix() {
+        let detect = |exe: &str| detect_for_executable(std::path::Path::new(exe));
+        assert_eq!(
+            detect("/nix/store/0c1p-tauri-explorer-0.52.1/bin/tauri-explorer"),
+            Some(SystemUpdater::Nix)
+        );
+        assert_eq!(detect("/nix/storefront/tauri-explorer"), None);
+        assert_eq!(detect("/home/ada/nix/store/tauri-explorer"), None);
     }
 
     #[test]

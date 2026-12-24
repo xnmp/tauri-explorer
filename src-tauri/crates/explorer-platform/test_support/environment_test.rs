@@ -156,6 +156,7 @@ fn install_classification_never_depends_on_user_names() {
         ("linux", &appimage, "/tmp/.mount_tauriX/usr/bin/tauri-explorer", Install::AppImage),
         ("linux", &flatpak, "/app/bin/tauri-explorer", Install::Flatpak),
         ("linux", &none, "/usr/bin/tauri-explorer", Install::SystemPackage),
+        ("linux", &none, "/nix/store/0c1p-tauri-explorer-0.52.1/bin/tauri-explorer", Install::Nix),
         ("linux", &none, "/home/alice/src/te/src-tauri/target/release/tauri-explorer", Install::SourceBuild),
         ("linux", &none, "/home/alice/bin/tauri-explorer", Install::Other),
         ("macos", &none, "/Applications/tauri-explorer.app/Contents/MacOS/tauri-explorer", Install::Applications),

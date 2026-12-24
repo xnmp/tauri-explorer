@@ -1,0 +1,60 @@
+name: Nix
+
+# The flake compiles the released app from source (#2126), so it runs only
+# when something that decides whether it builds changes, and nightly against
+# the current nixos-unstable, which many users' systems make it follow.
+on:
+  push:
+    branches: [dev]
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+      - "src-tauri/crates/explorer-gpui/Cargo.toml"
+      - "src-tauri/crates/explorer-gpui/Cargo.lock"
+      - ".github/workflows/nix.yml"
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+# Dev pushes share one group, cancelling in progress: a newer commit cancels
+# its superseded run (#1798). Every other event gets a unique run-ID group, so
+# it never cancels or replaces another run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/dev') && 'dev-push' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.nixpkgs }} nixpkgs)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nixpkgs: locked
+          # `inputs.nixpkgs.follows`, as INSTALL.md recommends.
+          - nixpkgs: current
+            override: --override-input nixpkgs github:NixOS/nixpkgs/nixos-unstable
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Nix
+        run: |
+          curl -fsSL https://nixos.org/nix/install | sh -s -- --daemon --yes
+          echo /nix/var/nix/profiles/default/bin >> "$GITHUB_PATH"
+
+      - name: Build the flake
+        env:
+          NIX_CONFIG: |
+            experimental-features = nix-command flakes
+            access-tokens = github.com=${{ github.token }}
+        run: nix build --print-build-logs --no-write-lock-file ${{ matrix.override }}
+
+      - name: Every linked library resolves
+        run: |
+          ldd ./result/bin/tauri-explorer | tee libraries.txt
+          ! grep "not found" libraries.txt

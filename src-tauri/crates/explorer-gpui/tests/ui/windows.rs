@@ -967,12 +967,14 @@ fn restored_split_tab_loads_both_panes_and_survives_tab_switch(cx: &mut TestAppC
                                 view: Some(mode),
                                 git_graph: None,
                                 file_view: None,
+                                address_bar: None,
                             })),
                             second: Box::new(SavedNode::Leaf(SavedLeaf {
                                 path: s(&downloads),
                                 view: Some(mode),
                                 git_graph: None,
                                 file_view: None,
+                                address_bar: None,
                             })),
                         },
                         active_leaf: 1,
@@ -2186,6 +2188,7 @@ fn a_graph_hidden_while_its_flag_is_off_is_kept_and_comes_back(cx: &mut TestAppC
                     view: None,
                     git_graph: Some(repo.clone()),
                     file_view: None,
+                    address_bar: None,
                 }),
                 active_leaf: 0,
                 name: None,
@@ -4313,4 +4316,77 @@ fn a_torn_off_window_starts_bare(cx: &mut TestAppContext) {
     let (plain, _) = new_window(cx, &[fx.handle, torn]);
     settle(cx, plain);
     assert_eq!(panels(cx, plain), [true; 3]);
+}
+
+/// #2387: Toggle Address Bar changes the active pane alone. The choice stays
+/// with the pane when it is closed and reopened and across a restart, a split
+/// of it starts with it, and Settings moves the panes that have none.
+#[gpui_kit::test]
+fn the_address_bar_toggles_in_one_pane_only(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = explorer_gpui::domain::wire::canonicalize(dir.path()).unwrap();
+    let store = root.join("gpui-state.json");
+    cx.executor().allow_parking();
+    let launch = |cx: &mut TestAppContext| {
+        let (handle, _) = cx
+            .update(|cx| {
+                let mut state = AppState::new(Some(store.clone()));
+                state.blocking = BlockingPool::Executor;
+                state.home = s(&root);
+                state.watcher = Rc::new(ManualWatcher::default());
+                state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+                ui::init(state, cx);
+                cx.set_reduce_motion(true);
+                ui::open_session_windows(None, cx)
+            })
+            .into_iter()
+            .next()
+            .unwrap();
+        settle(cx, handle);
+        handle
+    };
+    // Which halves of the window show an address bar.
+    let bars = |cx: &mut TestAppContext, h: AnyWindowHandle| {
+        cx.update_window(h, |_, w, _| {
+            let middle = w.viewport_size().width / 2.;
+            let mut halves = [false; 2];
+            for bar in w.find_all("nav-bar") {
+                halves[usize::from(bar.bounds().center().x > middle)] = true;
+            }
+            halves
+        })
+        .unwrap()
+    };
+    let win = launch(cx);
+    // The panes' middle is the window's without the sidebar.
+    run(cx, win, CommandId::ToggleSidebar);
+    run(cx, win, CommandId::SplitRight);
+    assert_eq!(bars(cx, win), [true, true]);
+
+    run(cx, win, CommandId::ToggleAddressBar);
+    assert_eq!(bars(cx, win), [true, false], "only the active pane's goes");
+    assert!(cx.read(|cx| AppState::get(cx).settings.show_address_bar));
+
+    let setting = |cx: &mut TestAppContext, on: bool| {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.show_address_bar = on));
+        settle(cx, win);
+    };
+    setting(cx, false);
+    assert_eq!(bars(cx, win), [false, false], "the other follows Settings");
+    setting(cx, true);
+    assert_eq!(bars(cx, win), [true, false]);
+
+    run(cx, win, CommandId::ClosePane);
+    keys(cx, win, "ctrl-shift-t");
+    assert_eq!(bars(cx, win), [true, false], "a reopened pane keeps it");
+
+    let _ = cx.update_window(win, |_, w, _| w.remove_window());
+    cx.run_until_parked();
+    let win = launch(cx);
+    assert_eq!(bars(cx, win), [true, false], "a restart keeps it");
+
+    run(cx, win, CommandId::SplitDown);
+    assert_eq!(bars(cx, win), [true, false], "a split starts with it");
+    run(cx, win, CommandId::ToggleAddressBar);
+    assert_eq!(bars(cx, win), [true, true], "and the toggle brings it back");
 }

@@ -606,10 +606,11 @@ fn hiding_the_address_bar_retires_ctrl_l(cx: &mut TestAppContext) {
         names(cx, &fx).contains(&".hidden".to_string()),
         "keys still reach the list"
     );
-    // A:066: the palette's Toggle Address Bar brings it back and stores it.
+    // A:066: the palette's Toggle Address Bar brings it back, in this pane
+    // only (#2387).
     run(cx, &fx, CommandId::ToggleAddressBar);
     assert!(exists(cx, &fx, "breadcrumbs") && exists(cx, &fx, "back"));
-    assert_eq!(settings_file(&fx)["showAddressBar"], Value::Bool(true));
+    assert_eq!(settings_file(&fx)["showAddressBar"], Value::Bool(false));
 }
 
 #[gpui_kit::test]
@@ -3860,13 +3861,15 @@ fn the_super_alt_split_keys_and_alt_m_chords_work_and_read_as_the_webview(cx: &m
     keys(cx, &fx, "ctrl-m");
     assert_eq!(active_rect(cx).0, count + 1, "Ctrl+M adds a pane at once");
 
-    let address =
-        |cx: &mut TestAppContext| cx.read(|cx| AppState::get(cx).settings.show_address_bar);
-    let shown = address(cx);
+    let bars = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, _| w.find_all("nav-bar").len())
+            .unwrap()
+    };
+    let shown = bars(cx);
     keys(cx, &fx, "alt-m d");
-    assert_eq!(address(cx), !shown, "Alt+M D toggles the address bar");
+    assert_eq!(bars(cx), shown - 1, "Alt+M D hides the pane's address bar");
     keys(cx, &fx, "alt-m d");
-    assert_eq!(address(cx), shown);
+    assert_eq!(bars(cx), shown);
 
     keys(cx, &fx, "ctrl-/");
     let texts = texts_in(cx, &fx, "cheatsheet");

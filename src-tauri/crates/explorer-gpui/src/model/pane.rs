@@ -296,6 +296,9 @@ pub struct PaneState {
     /// This pane's Miller layer count, or `None` while it follows Settings
     /// (`millerLayersOverride`, #229, #1964).
     pub miller: Option<u8>,
+    /// Whether this pane shows its address bar (#2387), or `None` while it
+    /// follows Settings.
+    pub address_bar: Option<bool>,
     /// The Details and List row geometry, from Settings (row thumbnails,
     /// #1465): every row height, cursor reveal and List slot reads it.
     pub row_metrics: RowMetrics,
@@ -353,6 +356,7 @@ impl PaneState {
             peek_now: Instant::now(),
             settled: None,
             miller: None,
+            address_bar: None,
             row_metrics: RowMetrics::default(),
             tile_layout: TileLayout::default(),
             file_view_choice: None,
@@ -385,6 +389,7 @@ impl PaneState {
         pane.sorts = source.sorts.clone();
         pane.carried = source.carried;
         pane.miller = source.miller;
+        pane.address_bar = source.address_bar;
         pane.row_metrics = source.row_metrics;
         pane.tile_layout = source.tile_layout;
         pane.file_view_choice = source.file_view_choice.clone();

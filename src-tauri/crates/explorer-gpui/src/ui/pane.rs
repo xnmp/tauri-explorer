@@ -76,6 +76,7 @@ mod virtual_folder;
 
 pub use bin::BinAction;
 pub(crate) use bin::TrashDrag;
+pub(crate) use marquee::rect;
 
 pub const LIST_COLUMN: f32 = 260.0;
 pub const LIST_GAP: f32 = 16.0;
@@ -339,6 +340,15 @@ impl EntryDrag {
     /// What the drag carries; empty until it starts.
     pub fn paths(&self) -> &[PathBuf] {
         self.paths.get().map_or(&[], Vec::as_slice)
+    }
+
+    /// The folder it carries, if that is all: what a pane's edge opens in a
+    /// new pane (`ui::workspace::pane_drop`).
+    pub(crate) fn lone_folder(&self) -> Option<&Path> {
+        match self.paths() {
+            [folder] if self.folder => Some(folder),
+            _ => None,
+        }
     }
 
     /// What the drag carries, as a folder drop decides by it.

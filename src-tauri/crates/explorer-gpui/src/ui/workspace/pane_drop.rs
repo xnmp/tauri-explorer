@@ -1,0 +1,331 @@
+//! A bookmark, a folder or one of this window's other tabs dropped on a
+//! pane's edge opens in a new pane there (#2369). Which side, where and how
+//! the highlight moves is `domain::pane_drop`.
+//!
+//! What is lit is worked out anew each frame, from the drag in flight and
+//! the boxes and drop targets that frame placed, and a release opens a pane
+//! only from a lit place. So a drag that ends any other way lights nothing,
+//! and a pane never lights while a folder under the pointer would take the
+//! drop.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gpui_kit::*;
+
+use super::tabs::DraggedTab;
+use super::WorkspaceView;
+use crate::domain::layout::Panel;
+use crate::domain::marquee::Rect;
+use crate::domain::pane_drop::{self, Glow, Middle};
+use crate::domain::pane_reveal::Reveal;
+use crate::domain::wire;
+use crate::model::pane::PaneState;
+use crate::model::workspace::{PaneId, Side};
+use crate::ui::layout;
+use crate::ui::mutations;
+use crate::ui::pane::EntryDrag;
+use crate::ui::sidebar::BookmarkDrag;
+use crate::ui::theme::{hsla, Tokens};
+
+#[derive(Default)]
+pub(super) struct PaneDrop {
+    /// Each pane of the active tab and its box, as this frame placed it. A
+    /// lone pane whose Miller columns stand in an island of their own has
+    /// two: a split takes the columns back in.
+    boxes: Rc<RefCell<Vec<(PaneId, Rect)>>>,
+    lit: Option<NewPane>,
+    glow: Glow,
+}
+
+/// Where a release opens a new pane: beside which one, on which side, and
+/// the box it will take.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct NewPane {
+    beside: PaneId,
+    side: Side,
+    rect: Rect,
+}
+
+/// What the drag in flight opens there.
+enum Dragged {
+    Folder(String),
+    Tab(u64),
+}
+
+impl PaneDrop {
+    pub(super) fn begin_frame(&self) {
+        self.boxes.borrow_mut().clear();
+    }
+
+    /// Records `el`, drawn as `panel`, as (part of) `pane`'s box.
+    pub(super) fn record<E: gpui_kit::base::ElementExt>(
+        &self,
+        el: E,
+        pane: PaneId,
+        panel: &Panel,
+        tk: &Tokens,
+    ) -> E {
+        let boxes = self.boxes.clone();
+        let border = layout::len(tk, panel.border.map_or(0.0, |b| b.width));
+        // What it is told is the box inside the border.
+        el.on_prepaint(move |b, _, _| {
+            let whole = crate::ui::pane::rect(b.dilate(border));
+            boxes.borrow_mut().push((pane, whole));
+        })
+    }
+
+    /// The pane at `at` and its whole box.
+    fn pane_at(&self, at: (f32, f32)) -> Option<(PaneId, Rect)> {
+        let boxes = self.boxes.borrow();
+        let (pane, _) = *boxes.iter().find(|(_, b)| b.contains(at))?;
+        let whole = (boxes.iter().filter(|(id, _)| *id == pane))
+            .map(|(_, b)| *b)
+            .reduce(|a, b| {
+                Rect::new(
+                    a.left.min(b.left),
+                    a.top.min(b.top),
+                    a.right.max(b.right),
+                    a.bottom.max(b.bottom),
+                )
+            })?;
+        Some((pane, whole))
+    }
+}
+
+impl WorkspaceView {
+    /// What the drag in flight opens in a new pane of this window, and what
+    /// the middle of a pane does with it.
+    fn opens_in_pane(&self, cx: &Context<Self>) -> Option<(Dragged, Middle)> {
+        if let Some(d) = cx.active_drag_value::<BookmarkDrag>() {
+            return (d.source == cx.weak_entity())
+                .then(|| (Dragged::Folder(d.path.clone()), Middle::Splits));
+        }
+        if let Some(d) = cx.active_drag_value::<EntryDrag>() {
+            let folder = d.lone_folder().filter(|_| d.client == self.client)?;
+            return Some((Dragged::Folder(wire::to_wire(folder)), Middle::Keeps));
+        }
+        let tab = cx
+            .active_drag_value::<DraggedTab>()?
+            .pulled_off(&cx.weak_entity())
+            .filter(|&tab| tab != self.model.active_tab().id)?;
+        Some((Dragged::Tab(tab), Middle::Keeps))
+    }
+
+    /// Where a release at `at` opens a new pane, if it does.
+    fn new_pane_at(
+        &self,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<NewPane> {
+        let (_, middle) = self.opens_in_pane(cx)?;
+        if self.file_picker.is_some() || self.modal_open(cx) {
+            return None;
+        }
+        let point = (f32::from(at.x), f32::from(at.y));
+        let (beside, area) = self.pane_drop.pane_at(point)?;
+        if self.dialog_pane(cx) == Some(beside) {
+            return None;
+        }
+        if cx.active_drag_value::<EntryDrag>().is_some() {
+            let on_crumb = (self.nav_measures.get(&beside))
+                .is_some_and(|m| m.crumb_boxes.borrow().iter().any(|b| b.contains(&at)));
+            if on_crumb || self.panes.get(&beside)?.read(cx).has_drop_target(at) {
+                return None;
+            }
+        }
+        let tk = Tokens::in_window(window, cx);
+        let lit = self.pane_drop.lit.filter(|l| l.beside == beside);
+        let side = pane_drop::side_at(&area, point, middle, lit.map(|l| l.side), tk.scale)?;
+        let gap = tk.px(layout::tokens(window, cx).pane_divider / 2.0) * 2.;
+        let rect = pane_drop::new_pane(&area, side, f32::from(gap));
+        Some(NewPane { beside, side, rect })
+    }
+
+    /// Whether a release at `at` would open a new pane.
+    pub(crate) fn opens_new_pane(
+        &self,
+        at: Point<Pixels>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> bool {
+        self.new_pane_at(at, window, cx).is_some()
+    }
+
+    /// The box the highlight stands for, once it has glided there.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new_pane_highlight(&self) -> Option<Bounds<Pixels>> {
+        self.pane_drop.lit.map(|l| bounds(l.rect))
+    }
+
+    /// The highlight as painted at `now`, and its opacity.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new_pane_glow(&self, now: std::time::Instant) -> Option<(Bounds<Pixels>, f32)> {
+        self.pane_drop.glow.at(now).map(|(r, a)| (bounds(r), a))
+    }
+
+    /// The highlight, over the panes, and the release that opens one.
+    /// Painted last in the window, so it sees every box this frame placed
+    /// and hears a release before anything under it.
+    pub(super) fn pane_drop_layer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (placed, released) = (cx.weak_entity(), cx.weak_entity());
+        canvas(
+            move |_, window, cx| {
+                let at = window.mouse_position();
+                let now = cx.background_executor().now();
+                let still = cx.reduce_motion();
+                let glow = placed.update(cx, |ws, cx| {
+                    ws.pane_drop.lit = ws.new_pane_at(at, window, cx);
+                    let drop = &mut ws.pane_drop;
+                    drop.glow.aim(drop.lit.map(|l| l.rect), now);
+                    if still {
+                        drop.glow.settle();
+                    }
+                    (drop.glow.at(now), drop.glow.running(now))
+                });
+                let (shown, running) = glow.unwrap_or_default();
+                if running {
+                    window.request_animation_frame();
+                }
+                shown
+            },
+            move |_, shown, window, cx| {
+                if let Some((rect, alpha)) = shown {
+                    paint_highlight(rect, alpha, window, cx);
+                }
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble || e.button != MouseButton::Left {
+                        return;
+                    }
+                    let opened =
+                        released.update(cx, |ws, cx| ws.drop_in_new_pane(e.position, window, cx));
+                    if opened.unwrap_or(false) {
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    /// The drag released at `at` opens a new pane there, if one was lit.
+    fn drop_in_new_pane(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.pane_drop.lit.is_none() {
+            return false;
+        }
+        let (Some(place), Some((dragged, _))) =
+            (self.new_pane_at(at, window, cx), self.opens_in_pane(cx))
+        else {
+            return false;
+        };
+        mutations::cancel_drag(window, cx);
+        self.finish_closing(window, cx);
+        self.end_address_edit(window, cx);
+        match dragged {
+            Dragged::Folder(path) => self.split_at(place.beside, &path, place.side, window, cx),
+            Dragged::Tab(tab) => self.merge_tab(tab, place.beside, place.side, window, cx),
+        }
+        true
+    }
+
+    /// Opens `path` in a new pane on `side` of `beside`, with its view.
+    fn split_at(
+        &mut self,
+        beside: PaneId,
+        path: &str,
+        side: Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = self.panes.get(&beside).map(|p| &p.read(cx).state) else {
+            return;
+        };
+        let state = (source.clone_seed(path)).unwrap_or_else(|| PaneState::split_at(source, path));
+        self.open_beside(beside, state, side, window, cx);
+    }
+
+    /// Moves the tab `id`, all its live panes in their layout, beside a pane
+    /// of the active tab.
+    fn merge_tab(
+        &mut self,
+        id: u64,
+        beside: PaneId,
+        side: Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let was_active = self.model.active_pane();
+        if !self.model.merge_tab(id, beside, side) {
+            return;
+        }
+        // What closed in the moved tab reopens beside its old neighbours.
+        let into = self.model.active_tab().id;
+        for closed in self.closed_panes.iter_mut().filter(|c| c.tab_id == id) {
+            closed.tab_id = into;
+        }
+        self.tabs.clear_reveal();
+        self.show_split(beside, was_active, window, cx);
+    }
+
+    /// The active tab has just split off its active pane from `beside`: it
+    /// is revealed, takes the keyboard and is saved in the session.
+    pub(super) fn show_split(
+        &mut self,
+        beside: PaneId,
+        was_active: PaneId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dimming.set((beside == was_active).then_some(beside));
+        self.reveal = (!cx.reduce_motion()).then(|| Reveal::new(beside, self.model.active_pane()));
+        self.focus_active(window, cx);
+        self.persist_session(cx);
+    }
+}
+
+fn bounds(r: Rect) -> Bounds<Pixels> {
+    Bounds::from_corners(
+        point(px(r.left), px(r.top)),
+        point(px(r.right), px(r.bottom)),
+    )
+}
+
+/// A lit split pane's corners and edge, in the accent, round the pane's own
+/// surface tinted with it. What it covers fades behind it, so the drag's
+/// ghost, plain text, reads over a full list.
+fn paint_highlight(rect: Rect, alpha: f32, window: &mut Window, cx: &App) {
+    let tk = Tokens::in_window(window, cx);
+    let lt = layout::tokens(window, cx);
+    let pane = &lt.split_active;
+    // A framed layout's lines stand short of the pane's box by the reach of
+    // the titles set in them.
+    let reach = lt.frame.as_ref().map_or(0.0, |_| layout::FRAME_REACH);
+    let shown = bounds(rect).extend(Edges {
+        top: -tk.px(reach),
+        bottom: -tk.px(reach),
+        ..Default::default()
+    });
+    let fade = |mut c: Hsla| {
+        c.a *= alpha;
+        c
+    };
+    // A layout that frames its panes itself gives them no edge.
+    let edge = pane.border.map_or(0.0, |b| b.width).max(1.0);
+    let accent = tk.t.accent;
+    let surface = accent.mix(pane.fill.over(tk.t.background), 15.0);
+    window.paint_quad(quad(
+        shown,
+        layout::len(&tk, pane.radius),
+        fade(hsla(surface.mix_transparent(80.0))),
+        layout::len(&tk, edge),
+        fade(hsla(accent)),
+        BorderStyle::Solid,
+    ));
+}

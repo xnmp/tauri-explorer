@@ -65,6 +65,7 @@ mod caret_picker;
 mod file_picker;
 mod history_menu;
 mod notices;
+mod pane_drop;
 mod tabs;
 mod terminal_dock;
 
@@ -92,6 +93,8 @@ struct NavMeasure {
     /// Back's and Forward's bounds: the history popup hangs below the one
     /// right-clicked.
     history_anchors: std::rc::Rc<std::cell::Cell<[Option<Bounds<Pixels>>; 2]>>,
+    /// The breadcrumbs' boxes this frame: entries drop into their folders.
+    crumb_boxes: std::rc::Rc<std::cell::RefCell<Vec<Bounds<Pixels>>>>,
 }
 
 impl Default for NavMeasure {
@@ -100,6 +103,7 @@ impl Default for NavMeasure {
             crumbs: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
             nav: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
             history_anchors: Default::default(),
+            crumb_boxes: Default::default(),
         }
     }
 }
@@ -250,6 +254,8 @@ pub struct WorkspaceView {
     reveal_facing: std::cell::Cell<Option<(bool, bool)>>,
     /// The source's frame style this frame, which its held part reuses.
     reveal_panel: std::rc::Rc<std::cell::RefCell<Option<crate::domain::layout::Panel>>>,
+    /// The new pane a drag over this window would open (#2369).
+    pane_drop: pane_drop::PaneDrop,
     /// Bumped when the window loses focus, dropping any split divider drag
     /// (`PaneSplit.svelte` cancels on `blur`).
     split_epoch: u64,
@@ -519,6 +525,7 @@ impl WorkspaceView {
             reveal_frame: Default::default(),
             reveal_facing: Default::default(),
             reveal_panel: Default::default(),
+            pane_drop: Default::default(),
             preview,
             _preview_sub: preview_sub,
             overlay: None,
@@ -1719,14 +1726,23 @@ impl WorkspaceView {
                 },
             );
         let state = PaneState::split_from(&source.read(cx).state);
+        self.open_beside(source_id, state, side, window, cx);
+    }
+
+    /// Opens a pane with `state` on `side` of `beside`, and focuses it.
+    fn open_beside(
+        &mut self,
+        beside: PaneId,
+        state: PaneState,
+        side: Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let was_active = self.model.active_pane();
         let id = self.alloc_pane();
         self.insert_pane(id, state, true, window, cx);
-        self.model.split(source_id, id, side);
-        self.dimming.set(Some(source_id));
-        self.reveal =
-            (!cx.reduce_motion()).then(|| crate::domain::pane_reveal::Reveal::new(source_id, id));
-        self.focus_active(window, cx);
-        self.persist_session(cx);
+        self.model.split(beside, id, side);
+        self.show_split(beside, was_active, window, cx);
     }
 
     // ── Command routing ───────────────────────────────────────────────────
@@ -3016,6 +3032,7 @@ impl WorkspaceView {
                     if self.dimming.get() == Some(*id) {
                         self.dimming.set(None);
                     }
+                    let frame = self.pane_drop.record(frame, *id, &lit, &tk);
                     crate::ui::motion::transition_from(
                         frame,
                         SharedString::from(format!("pane-activation-{id}")),
@@ -3075,15 +3092,16 @@ impl WorkspaceView {
                 let half = tk.px(lt.pane_divider / 2.0);
                 let row = *axis == Axis::Row;
                 // The split a reveal runs in: (source first, eased share).
+                // A tab dropped beside the source brings all its panes.
                 let reveal = self
                     .reveal_frame
                     .get()
                     .and_then(
                         |(source, pane, eased, closing)| match (&**first, &**second) {
-                            (Node::Leaf(a), Node::Leaf(b)) if (*a, *b) == (source, pane) => {
+                            (Node::Leaf(a), b) if *a == source && b.contains(pane) => {
                                 Some((true, eased, closing))
                             }
-                            (Node::Leaf(a), Node::Leaf(b)) if (*a, *b) == (pane, source) => {
+                            (a, Node::Leaf(b)) if *b == source && a.contains(pane) => {
                                 Some((false, eased, closing))
                             }
                             _ => None,
@@ -3334,6 +3352,7 @@ impl WorkspaceView {
         let pane = self.panes[&id].clone();
         let active = id == self.model.active_pane();
         let measure = self.nav_measures.get(&id).cloned().unwrap_or_default();
+        measure.crumb_boxes.borrow_mut().clear();
         let (path, can_back, can_fwd, can_up) = {
             let s = &pane.read(cx).state;
             (
@@ -3745,6 +3764,10 @@ impl WorkspaceView {
                     .rounded(tk.px(crumb_radius))
                     .whitespace_nowrap()
                     .cursor_pointer()
+                    .on_prepaint({
+                        let boxes = measure.crumb_boxes.clone();
+                        move |b, _, _| boxes.borrow_mut().push(b)
+                    })
                     .hover(move |s| s.bg(hover))
                     .map(|d| {
                         if current {
@@ -4691,6 +4714,7 @@ impl Render for WorkspaceView {
             self.reveal = None;
         }
         self.reveal_frame.set(reveal);
+        self.pane_drop.begin_frame();
         self.reveal_facing.set(None);
         let tree = self.render_node(
             &tab.root,
@@ -4727,6 +4751,7 @@ impl Render for WorkspaceView {
                 .flex_none()
                 .h_full()
                 .overflow_hidden();
+            let island = self.pane_drop.record(island, active_id, &lt.miller, &tk);
             layout::panel(island, &lt.miller, lt.app.color, &tk)
                 .child(columns)
                 .into_any_element()
@@ -4802,6 +4827,7 @@ impl Render for WorkspaceView {
         let files = if split {
             files
         } else {
+            let files = self.pane_drop.record(files, active_id, &lt.panes, &tk);
             layout::panel(files, &lt.panes, lt.app.color, &tk)
         }
         .child(pane)
@@ -5014,6 +5040,7 @@ impl Render for WorkspaceView {
             .children(toasts.map(|t| deferred(t).with_priority(4)))
             .children(history_menu)
             .child(self.caret.host())
+            .child(self.pane_drop_layer(cx))
     }
 }
 

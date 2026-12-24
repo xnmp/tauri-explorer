@@ -363,15 +363,7 @@ impl PaneState {
 
     /// A pane opened from `source`: same location and view options.
     pub fn split_from(source: &PaneState) -> Self {
-        let mut pane = Self::new(source.path());
-        pane.show_hidden = source.show_hidden;
-        pane.view = source.view;
-        pane.sorts = source.sorts.clone();
-        pane.carried = source.carried;
-        pane.miller = source.miller;
-        pane.row_metrics = source.row_metrics;
-        pane.tile_layout = source.tile_layout;
-        pane.file_view_choice = source.file_view_choice.clone();
+        let mut pane = Self::split_at(source, source.path());
         pane.labels = source.labels.clone();
         if let Some(listing) = &source.listing {
             pane.install(PaneModel::new(
@@ -382,6 +374,20 @@ impl PaneState {
             ));
             pane.select_first_unless_chosen();
         }
+        pane
+    }
+
+    /// A pane at `path` with `source`'s view options.
+    pub fn split_at(source: &PaneState, path: &str) -> Self {
+        let mut pane = Self::new(path);
+        pane.show_hidden = source.show_hidden;
+        pane.view = source.view;
+        pane.sorts = source.sorts.clone();
+        pane.carried = source.carried;
+        pane.miller = source.miller;
+        pane.row_metrics = source.row_metrics;
+        pane.tile_layout = source.tile_layout;
+        pane.file_view_choice = source.file_view_choice.clone();
         pane
     }
 

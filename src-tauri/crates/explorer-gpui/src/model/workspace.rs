@@ -28,26 +28,26 @@ impl Node {
         self.leaves().into_iter().copied().collect()
     }
 
-    fn contains(&self, pane: PaneId) -> bool {
+    pub(crate) fn contains(&self, pane: PaneId) -> bool {
         match self {
             Node::Leaf(id) => *id == pane,
             Node::Split { first, second, .. } => first.contains(pane) || second.contains(pane),
         }
     }
 
-    fn split_leaf(&mut self, target: PaneId, new: PaneId, side: Side) -> bool {
+    fn split_leaf(&mut self, target: PaneId, new: &Node, side: Side) -> bool {
         match self {
             Node::Leaf(id) if *id == target => {
                 let (first, second) = if side.before() {
-                    (new, target)
+                    (new.clone(), Node::Leaf(target))
                 } else {
-                    (target, new)
+                    (Node::Leaf(target), new.clone())
                 };
                 *self = Node::Split {
                     axis: side.axis(),
                     ratio: 0.5,
-                    first: Box::new(Node::Leaf(first)),
-                    second: Box::new(Node::Leaf(second)),
+                    first: Box::new(first),
+                    second: Box::new(second),
                 };
                 true
             }
@@ -310,7 +310,7 @@ impl Workspace {
         let placed = tab
             .root
             .reinsert_against(sibling_leaves, new_pane, side, ratio)
-            || tab.root.split_leaf(tab.active, new_pane, side);
+            || tab.root.split_leaf(tab.active, &Node::Leaf(new_pane), side);
         if !placed {
             return false;
         }
@@ -436,11 +436,30 @@ impl Workspace {
             return false;
         };
         let tab = &mut self.tabs[t];
-        if !tab.root.split_leaf(target, new, side) {
+        if !tab.root.split_leaf(target, &Node::Leaf(new), side) {
             return false;
         }
         tab.active = new;
         self.active = t;
+        true
+    }
+
+    /// Moves the tab `id` into the active one: its whole layout splits
+    /// `target` on `side`, and its active pane takes the focus. The active
+    /// tab keeps its own name if it has one. False when `target` is not in
+    /// the active tab, or `id` is that tab.
+    pub fn merge_tab(&mut self, id: u64, target: PaneId, side: Side) -> bool {
+        let Some(from) = self.tab_by_id(id).filter(|&t| t != self.active) else {
+            return false;
+        };
+        let moved = self.tabs[from].clone();
+        let tab = &mut self.tabs[self.active];
+        if !tab.root.split_leaf(target, &moved.root, side) {
+            return false;
+        }
+        tab.active = moved.active;
+        tab.name = tab.name.take().or(moved.name);
+        self.close_tab(from);
         true
     }
 
@@ -661,6 +680,29 @@ mod tests {
         assert_eq!(w.collapse_to_active(), vec![1, 2]);
         assert_eq!(w.active_tab().panes(), [4]);
         assert_eq!(w.close_surface(), Closed::Window(vec![4]));
+    }
+
+    #[test]
+    fn a_tab_merges_whole_into_a_pane_of_the_active_one() {
+        let mut w = Workspace::new(1);
+        w.split(1, 2, Side::Right);
+        w.rename_tab(0, "Pair");
+        w.new_tab(3);
+        w.split(3, 4, Side::Down);
+        let (pair, here) = (w.tabs()[0].id, w.tabs()[1].id);
+        assert!(!w.merge_tab(here, 3, Side::Left), "not into itself");
+        assert!(!w.merge_tab(pair, 1, Side::Left), "not beside its own pane");
+        assert_eq!(w.tabs().len(), 2);
+
+        assert!(w.merge_tab(pair, 4, Side::Left));
+        assert_eq!(w.tabs().len(), 1);
+        assert_eq!(w.active_tab().id, here, "the active tab stays active");
+        assert_eq!(w.active_tab().panes(), [3, 1, 2, 4]);
+        assert_eq!(w.active_pane(), 2, "the moved tab's active pane");
+        assert_eq!(w.active_tab().name.as_deref(), Some("Pair"));
+        let rects = w.active_tab().root.rects();
+        assert_eq!(rects[1], (1, 0.0, 0.5, 0.25, 0.5));
+        assert_eq!(rects[3], (4, 0.5, 0.5, 0.5, 0.5));
     }
 
     #[test]

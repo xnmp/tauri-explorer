@@ -494,6 +494,68 @@ fn a_recent_folder_pins_on_bookmarks_and_never_moves(cx: &mut TestAppContext) {
     assert!(fx.root.join("recent").is_dir());
 }
 
+/// A system folder, a mounted drive and the Recycle Bin drag to a pane like
+/// any bookmark (#2401), and do nothing on Bookmarks.
+#[gpui_kit::test]
+fn every_sidebar_place_opens_in_a_pane_and_never_pins(cx: &mut TestAppContext) {
+    use explorer_gpui::model::trash::LOCATION;
+    use explorer_platform::files::drives::{CloudProvider, Drive, DriveKind};
+    for place in ["Downloads", "Recycle Bin", "Google Drive"] {
+        let fx = fixture(cx, 240., 100.);
+        let cloud = wire(&fx.root.join("delta"));
+        cx.update(|cx| {
+            let state = cx.global_mut::<AppState>();
+            state.settings.show_recycle_bin = true;
+            state.drives.push(Drive {
+                name: "Google Drive".into(),
+                path: Some(cloud.clone()),
+                device_id: None,
+                kind: DriveKind::Cloud,
+                detail: None,
+                provider: Some(CloudProvider::GoogleDrive),
+            });
+            cx.refresh_windows();
+        });
+        settle(cx, &fx);
+        let (id, folder) = match place {
+            "Downloads" => (row(cx, &fx, place), wire(&fx.root.join(place))),
+            "Recycle Bin" => (row(cx, &fx, place), LOCATION.to_string()),
+            _ => ("side-Cloud & Remote-0".to_string(), cloud),
+        };
+        opens_in_a_pane_and_never_pins(cx, &fx, &id, &folder);
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
+fn opens_in_a_pane_and_never_pins(cx: &mut TestAppContext, fx: &Fixture, id: &str, folder: &str) {
+    let from = at(cx, fx, id).center();
+    let alpha = row(cx, fx, "alpha");
+    let before = bookmarks(cx);
+    for onto in ["side-header-Bookmarks", alpha.as_str()] {
+        let onto = at(cx, fx, onto).center();
+        hold(cx, fx, from, onto);
+        assert_eq!(
+            cursor(cx),
+            Some(CursorStyle::OperationNotAllowed),
+            "{folder}"
+        );
+        assert_eq!(hint(cx, fx), None);
+        release(cx, fx, onto);
+        assert_eq!(bookmarks(cx), before, "neither pinned nor reordered");
+    }
+
+    let pane = grab(at(cx, fx, &entry(fx, "alpha")));
+    hold(cx, fx, from, pane);
+    assert_eq!(cursor(cx), Some(CursorStyle::Arrow), "{folder}");
+    release(cx, fx, pane);
+    let opened = (fx.ws).read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).state.path().to_string()
+    });
+    assert_eq!(opened, folder, "in a new pane");
+    assert_eq!(bookmarks(cx), before);
+}
+
 /// The Bookmarks section stays clean while its drop feedback shows, at
 /// every sidebar width and zoom it meets: rows and header inside the
 /// section, none overlapping, the hint inside the header.

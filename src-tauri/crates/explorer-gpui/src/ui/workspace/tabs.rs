@@ -84,6 +84,9 @@ pub(super) struct TabStrip {
     /// The tab (by id) under a left press and where the press was, until it
     /// is released or travels far enough to drag ([`DraggedTab`]).
     press: Option<(u64, Point<Pixels>)>,
+    /// The active tab (by id) once a drag pulls it off the strip: the tab
+    /// behind it shows until the drag ends (#2401).
+    lifted: Option<u64>,
     /// Edge scrolling while a tab is dragged; dropping it stops the scroll.
     edge: Option<Task<()>>,
     search: Option<(Entity<TabSearch>, Subscription)>,
@@ -499,9 +502,36 @@ impl WorkspaceView {
             window.start_window_move();
         } else if pulled_down || !contains(window, e.position) {
             dragged.floating.set(true);
+            self.show_tab_behind(dragged.tab, window, cx);
         } else {
             self.start_edge_scroll(window, cx);
         }
+    }
+
+    /// The active tab `tab` has been pulled off the strip: the tab behind it
+    /// shows, so its panes take the drop (`pane_drop`).
+    fn show_tab_behind(&mut self, tab: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.model.active_tab().id != tab {
+            return;
+        }
+        if let Some(behind) = self.model.tab_behind(self.model.active_index()) {
+            self.tabs.lifted = Some(tab);
+            self.activate_and_reveal(behind, FocusReturn::Ordinary, window, cx);
+        }
+    }
+
+    /// Once its drag is over, a lifted tab that is still in this window
+    /// comes back to the front, however the drag ended. Asked every frame.
+    pub(super) fn settle_lifted_tab(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.lifted.is_none() || cx.active_drag_value::<DraggedTab>().is_some() {
+            return;
+        }
+        cx.defer_in(window, |this, window, cx| {
+            let lifted = this.tabs.lifted.take();
+            if let Some(index) = lifted.and_then(|tab| this.model.tab_by_id(tab)) {
+                this.activate_and_reveal(index, FocusReturn::Ordinary, window, cx);
+            }
+        });
     }
 
     /// While a dragged tab is held near an end of an overflowing strip,

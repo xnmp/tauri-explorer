@@ -407,6 +407,17 @@ impl Workspace {
             .expect("active tab still present");
     }
 
+    /// The tab that shows once the one at `index` is gone, as
+    /// [`Self::close_tab`] picks it.
+    pub fn tab_behind(&self, index: usize) -> Option<usize> {
+        let right = index + 1;
+        if right < self.tabs.len() {
+            Some(right)
+        } else {
+            index.checked_sub(1)
+        }
+    }
+
     /// Closes a tab: its right neighbour activates, or the left one when it
     /// was last. Closing the last tab closes the window.
     pub fn close_tab(&mut self, index: usize) -> Closed {

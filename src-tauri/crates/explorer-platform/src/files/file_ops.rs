@@ -286,7 +286,7 @@ pub fn execute_entry_impl(plan: EntryPlan) -> Result<FileMutationReceipt, AppErr
             let parent = target
                 .parent()
                 .ok_or_else(|| AppError::InvalidPath(target.display().to_string()))?;
-            StagedEntry::prepare(parent, |payload| {
+            StagedEntry::prepare_file(parent, |payload| {
                 let mut writer = fs::OpenOptions::new()
                     .write(true)
                     .create_new(true)
@@ -585,6 +585,19 @@ fn copy_entry_inner_with(
     Ok(receipt)
 }
 
+/// Stages what `build` makes of `source`: a file, or a folder or link.
+fn stage_like(
+    source: &Path,
+    dest_dir: &Path,
+    build: impl FnOnce(&Path) -> Result<(), AppError>,
+) -> Result<StagedEntry, AppError> {
+    if fs::symlink_metadata(source)?.is_file() {
+        StagedEntry::prepare_file(dest_dir, build)
+    } else {
+        StagedEntry::prepare(dest_dir, build)
+    }
+}
+
 fn stage_copy(
     source: &Path,
     dest_dir: &Path,
@@ -593,7 +606,7 @@ fn stage_copy(
 ) -> Result<StagedEntry, AppError> {
     #[cfg(not(target_os = "linux"))]
     let _ = observation;
-    StagedEntry::prepare(dest_dir, |payload| {
+    stage_like(source, dest_dir, |payload| {
         #[cfg(target_os = "linux")]
         if let Some(observation) = observation {
             use super::native_directory::Directory;
@@ -802,7 +815,7 @@ pub fn cross_device_move(
     target: &Path,
     cleanup: impl FnOnce(&Path) -> Result<(), AppError>,
 ) -> Result<Option<FileMutationRecovery>, AppError> {
-    StagedEntry::prepare(destination, |payload| {
+    stage_like(source, destination, |payload| {
         copy_recursively(source, payload, &mut detached_tracker())
     })?
     .publish(target)?;

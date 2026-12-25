@@ -770,12 +770,22 @@ pub(super) fn assert_tree_reaped(pids: &Path) {
         .map(|pid| pid.parse().unwrap())
         .collect();
     assert_eq!(owned.len(), 3);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    // Each process loops until it is killed, so a leaked one outlasts any
+    // deadline. A killed one can take seconds to go on a busy disk.
+    let deadline = Instant::now() + Duration::from_secs(30);
     while owned.iter().any(|pid| running(*pid)) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
-    let survivors: Vec<_> = owned.iter().filter(|pid| running(**pid)).collect();
-    for pid in &survivors {
+    let survivors: Vec<_> = owned
+        .iter()
+        .filter(|pid| running(**pid))
+        .map(|pid| {
+            // Its state and what it waits in, where the system says.
+            let about = |what: &str| fs::read_to_string(format!("/proc/{pid}/{what}"));
+            (pid, about("stat").ok(), about("wchan").ok())
+        })
+        .collect();
+    for (pid, ..) in &survivors {
         unsafe { libc::kill(**pid, libc::SIGKILL) };
     }
     assert!(

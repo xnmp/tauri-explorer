@@ -699,7 +699,9 @@ impl PaneView {
         let key_path = card.path.clone();
         let most = list_flow::grip_key_rows(GripKey::End, start, content, rows, limit);
         let pill = match &tk.bevel {
-            Some(b) => bevel::grip(b, tk),
+            Some(b) => bevel::raised(div(), b, tk)
+                .w(tk.px(38.))
+                .h(tk.px(bevel::GRIP)),
             None => div()
                 .w(tk.px(38.))
                 .h(tk.px(4.))
@@ -846,7 +848,8 @@ impl PaneView {
                         .h(tk.px(slot))
                         .children(self.branches(
                             card.start + offset,
-                            17.0,
+                            carets,
+                            if carets { 17.0 } else { 18.0 },
                             folder_peek::LIST_INDENT,
                             tk,
                         ))
@@ -875,7 +878,7 @@ impl PaneView {
             .w_full()
             .h(tk.px(visible as f32 * slot))
             .overflow_hidden()
-            .rounded_b(tk.radius(8.))
+            .rounded_b(tk.fixed_radius(8.))
             .on_scroll(cx.listener(move |this, e: &ScrollEvent, w, cx| {
                 // A card's wheel stops the event: release the keyboard
                 // reveal's hold on the scroll here.

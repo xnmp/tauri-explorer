@@ -1582,7 +1582,7 @@ impl PreviewView {
                             div()
                                 .px(px(5. * z))
                                 .py(px(z))
-                                .rounded(tk.bevel.map_or(px(9999.), |_| px(0.)))
+                                .rounded(tk.fixed_radius(9999.))
                                 .bg(tk.c(|t| t.pressed))
                                 .text_color(tk.c(|t| t.text_primary))
                                 .child(v.clone().test_text(v.clone()))
@@ -1710,7 +1710,7 @@ impl PreviewView {
                         .mb(tk.px(6.))
                         .px(tk.px(8.))
                         .py(tk.px(5.))
-                        .rounded(tk.radius(4.))
+                        .rounded(tk.fixed_radius(4.))
                         .border_1()
                         .border_color(tk.c(|t| t.divider))
                         .bg(tk.c(|t| t.hover))
@@ -2157,9 +2157,20 @@ impl PreviewView {
             })
             .font_weight(FontWeight::SEMIBOLD);
         let gutter = tk.px(tk.scrollbar().gutter);
-        let down = crate::ui::scrollbar::shows(&self.text_scroll, true);
-        let across = crate::ui::scrollbar::shows(&self.csv_scroll, false);
-        let head = tk.px(preview::csv_row_height(&table.header));
+        let height = |cells: &[String]| tk.px(preview::csv_row_height(cells));
+        let head = height(&table.header);
+        // From the table's own size: what the scrollers last measured has the
+        // bars' room in it, or is another file's.
+        let tall = (table.rows.iter()).fold(head, |sum, cells| sum + height(cells));
+        let view = self.csv_scroll.bounds().size;
+        let (down, across) = match view.width > px(0.) {
+            true => crate::ui::scrollbar::gutters(
+                (f32::from(tk.px(total)), f32::from(tall)),
+                (f32::from(view.width), f32::from(view.height)),
+                f32::from(gutter),
+            ),
+            false => (false, false),
+        };
         let foot = if across { gutter } else { px(0.) };
         let (square, corner) = crate::ui::scrollbar::corner(down && across, tk);
         let body = div()
@@ -2209,8 +2220,8 @@ impl PreviewView {
                     .absolute()
                     .top(head)
                     .bottom(foot)
+                    .left_0()
                     .right_0()
-                    .w(gutter)
                     .child(crate::ui::scrollbar::vertical(
                         "csv-vbar",
                         &self.text_scroll,
@@ -2677,10 +2688,7 @@ impl PreviewView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(
-                        tk.bevel
-                            .map_or(px(crate::ui::settings::RADIUS_SM), |_| px(0.)),
-                    )
+                    .rounded(tk.fixed_radius(crate::ui::settings::RADIUS_SM))
                     .border_1()
                     .border_color(tk.c(|t| t.control_stroke))
                     .cursor_pointer()

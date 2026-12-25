@@ -489,6 +489,9 @@ impl PreviewView {
                 }
             })
             .map(|d| crate::ui::bevel::push(d, true, false, tk))
+            .when(danger && tk.bevel.is_some(), |d| {
+                d.text_color(tk.c(|t| t.status_text.critical))
+            })
             .child(label.test_text(label));
         let press = keyed::press(cx, move |this, _, cx| this.request(request.clone(), cx));
         keyed::control(button, button_stop(id.into(), tk), press, tk, window, cx).into_any_element()
@@ -662,6 +665,9 @@ impl PreviewView {
             })
             .cursor_pointer()
             .map(|d| crate::ui::bevel::push(d, true, false, tk))
+            .when(danger && tk.bevel.is_some(), |d| {
+                d.text_color(tk.c(|t| t.status_text.critical))
+            })
             .child(label.test_text(label));
         let press = keyed::press(cx, move |this, _, cx| {
             this.request(DiffRequest::Op(op, Some(patch.clone())), cx)

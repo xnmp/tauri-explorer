@@ -582,13 +582,14 @@ impl PaneView {
     pub(super) fn guides(
         &self,
         row: usize,
+        carets: bool,
         base: f32,
         indent: f32,
         row_height: f32,
         tk: &Tokens,
     ) -> Vec<AnyElement> {
         if tk.bevel.is_some() {
-            return self.branches(row, base, indent, tk);
+            return self.branches(row, carets, base, indent, tk);
         }
         let Some(tree) = self.state.tree() else {
             return Vec::new();
@@ -620,6 +621,7 @@ impl PaneView {
     pub(super) fn branches(
         &self,
         row: usize,
+        carets: bool,
         base: f32,
         indent: f32,
         tk: &Tokens,
@@ -642,9 +644,10 @@ impl PaneView {
             let x = base + (r.depth() - 1) as f32 * indent;
             // To its fold box, or past where that would be to its icon.
             let reach = match r {
-                PeekRow::Entry { can_peek: true, .. } | PeekRow::LineageGroup { .. } => {
-                    indent - bevel::FOLD / 2.0
-                }
+                PeekRow::Entry { can_peek: true, .. } if carets => indent - bevel::FOLD / 2.0,
+                PeekRow::LineageGroup { .. } => indent - bevel::FOLD / 2.0,
+                // With no room for one, its icon is that much nearer.
+                _ if !carets => indent - bevel::FOLD,
                 _ => indent + bevel::FOLD / 2.0,
             };
             out.push(line(x).top(relative(0.5)).h(dot).w(tk.px(reach)));
@@ -710,6 +713,7 @@ impl PaneView {
         match at {
             Some(row) => el.relative().h_full().children(self.guides(
                 row,
+                self.carets_shown(cx),
                 if self.carets_shown(cx) { 30.0 } else { 26.0 },
                 geometry.indent,
                 metrics.details_row,

@@ -4871,7 +4871,7 @@ impl PaneView {
                 deco.chip_at_end = true;
                 let name = self.name_cell_with(pos, &texts, editing, &tk, deco, cx);
                 let guides = if peek {
-                    self.guides(vix, if carets { 30.0 } else { 26.0 }, folder_peek::DETAILS_INDENT, row_h, &tk)
+                    self.guides(vix, carets, if carets { 30.0 } else { 26.0 }, folder_peek::DETAILS_INDENT, row_h, &tk)
                 } else {
                     Vec::new()
                 };

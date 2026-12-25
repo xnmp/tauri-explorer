@@ -907,7 +907,7 @@ impl PaneView {
             .top(tk.px(group_top + b.top))
             .w(tk.px(b.width))
             .h(tk.px(b.height))
-            .rounded(tk.bevel.map_or(px(tile_panels::R_PANEL), |_| px(0.)))
+            .rounded(tk.fixed_radius(tile_panels::R_PANEL))
             // The surface is its outline's, painted under the row.
             .overflow_hidden()
             .on_scroll(cx.listener(move |this, e: &ScrollEvent, w, cx| {
@@ -1010,13 +1010,13 @@ impl PaneView {
             .w(tk.px(38.))
             .h(tk.px(4.))
             .rounded(tk.radius(2.))
-            .bg(tk.c(|t| t.text_tertiary.mix_transparent(35.0)))
-            .group_hover("tile-grip", |s| {
-                s.bg(tk.c(|t| t.text_tertiary.mix_transparent(70.0)))
-            })
-            .when_some(tk.bevel, |mut d, b| {
-                d.interactivity().clear_pointer_styles();
-                bevel::raised(d, &b, tk).h(tk.px(8.))
+            .map(|d| match &tk.bevel {
+                Some(b) => bevel::raised(d, b, tk).h(tk.px(bevel::GRIP)),
+                None => d
+                    .bg(tk.c(|t| t.text_tertiary.mix_transparent(35.0)))
+                    .group_hover("tile-grip", |s| {
+                        s.bg(tk.c(|t| t.text_tertiary.mix_transparent(70.0)))
+                    }),
             });
         // PS-39a, `gripKeyHeight`: an arrow moves the far edge one tile row.
         let on_key = move |this: &mut Self, key, cx: &mut Context<Self>| {

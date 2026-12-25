@@ -1061,7 +1061,7 @@ impl VideoPlayer {
         });
         let stop = keyed::Stop {
             id: id.into(),
-            radius: u(4.),
+            radius: tk.bevel.map_or(u(4.), |_| px(0.)),
             keys: keyed::Keys::Button,
             click: true,
         };

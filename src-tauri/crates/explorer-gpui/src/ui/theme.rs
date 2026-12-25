@@ -208,6 +208,11 @@ impl Tokens {
         }
     }
 
+    /// A corner radius that zoom leaves alone, none in a layout with 3D edges.
+    pub fn fixed_radius(&self, v: f32) -> Pixels {
+        self.bevel.map_or(px(v), |_| px(0.))
+    }
+
     /// A type size scaled by zoom, unrounded (`FRAC-R1`): WebKit sets 13px
     /// text at 140% in 18.2px, where [`Self::px`] gives 18. Glyph advances
     /// scale with it; a line box sized from it (GPUI rounds a text line to

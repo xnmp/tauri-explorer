@@ -295,10 +295,8 @@ pub fn sheet(soft: BoxShadow, tk: &Tokens) -> BoxShadow {
     }
 }
 
-/// The grip that resizes a panel by its edge: a small raised bar.
-pub fn grip(b: &Bevel, tk: &Tokens) -> Div {
-    raised(div(), b, tk).w(tk.px(38.)).h(tk.px(8.))
-}
+/// The height of the raised bar that resizes a panel by its edge.
+pub const GRIP: f32 = 8.0;
 
 /// A sunken cell of the status bar.
 pub fn cell(b: &Bevel, tk: &Tokens) -> Div {

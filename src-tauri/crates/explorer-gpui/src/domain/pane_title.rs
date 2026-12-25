@@ -54,11 +54,13 @@ impl Place {
 }
 
 /// One device pixel of the curve: how much of it the pane's edge covers, and
-/// how much the fill inside that edge does.
+/// how much the fill inside that edge does. The last of a column is all fill,
+/// and stands for the `rows` from there down.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pixel {
     pub x: usize,
     pub y: usize,
+    pub rows: usize,
     pub edge: f32,
     pub fill: f32,
 }
@@ -83,9 +85,13 @@ pub fn curve(raise: usize, width: usize, stroke: usize) -> Vec<Pixel> {
                 out.push(Pixel {
                     x,
                     y,
+                    rows: if fill < 1.0 { 1 } else { raise + stroke - y },
                     edge: covered - fill,
                     fill,
                 });
+            }
+            if fill >= 1.0 {
+                break;
             }
         }
     }

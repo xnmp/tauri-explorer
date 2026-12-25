@@ -44,6 +44,12 @@ impl PaneTitle {
         tk.px(self.place.room)
     }
 
+    /// Where the pane's box starts at its left, under what the title keeps
+    /// above it.
+    pub fn corner(&self, tk: &Tokens) -> Pixels {
+        tk.px(self.place.room - self.place.raise)
+    }
+
     /// `el`, the pane's content, inside the edge that [`Self::boxed`] paints.
     pub fn content<E: Styled>(&self, el: E, panel: &Panel, tk: &Tokens) -> E {
         let border = panel.border.map_or(px(0.), |b| layout::len(tk, b.width));
@@ -172,7 +178,10 @@ fn paint(
     };
     let raise = whole(tk.px(place.raise));
     let width = whole(tk.px(place.curve()));
-    let stroke = p.border.map_or(0., |(w, _)| whole(w).max(1.));
+    // As thick as GPUI strokes a border: half a device pixel rounds down.
+    let stroke = p
+        .border
+        .map_or(0., |(w, _)| (f32::from(w) * device - 0.5).ceil().max(1.));
     // The fill down to the content, and where that starts.
     let crown = head.map_or(p.fill, |c| over_any(c, p.fill));
     let start = top + stroke + whole(tk.px(place.inset));
@@ -192,6 +201,11 @@ fn paint(
     let rect = |l: f32, t: f32, r: f32, b: f32| {
         Bounds::from_corners(point(at(l), at(t)), point(at(r), at(b)))
     };
+    // A mask grows to whole device pixels: from just inside its edges, so
+    // that no rounding error takes in a pixel more.
+    let mask = |l: f32, t: f32, r: f32, b: f32| ContentMask {
+        bounds: rect(l + 0.25, t + 0.25, r - 0.25, b - 0.25),
+    };
     let mut radii = Corners::all(p.radius);
     match facing {
         Some((true, true)) => (radii.top_right, radii.bottom_right) = (px(0.), px(0.)),
@@ -200,8 +214,8 @@ fn paint(
         Some((false, false)) => (radii.top_left, radii.top_right) = (px(0.), px(0.)),
         None => {}
     }
-    let part = |top: f32, seen: Bounds<Pixels>, color: Rgba, window: &mut Window| {
-        window.with_content_mask(Some(ContentMask { bounds: seen }), |window| {
+    let part = |top: f32, seen: ContentMask<Pixels>, color: Rgba, window: &mut Window| {
+        window.with_content_mask(Some(seen), |window| {
             let whole = rect(left, top, right, bottom);
             let inner = rect(left + stroke, top + stroke, right - stroke, bottom - stroke);
             window.paint_drop_shadows(whole, radii, &p.shadows);
@@ -218,8 +232,8 @@ fn paint(
         });
     };
     let body = |top: f32, [l, t, r, b]: [f32; 4], window: &mut Window| {
-        part(top, rect(l, t, r, start), crown, window);
-        part(top, rect(l, start, r, b), p.fill, window);
+        part(top, mask(l, t, r, start), crown, window);
+        part(top, mask(l, start, r, b), p.fill, window);
     };
     // Shadows fall past the box: the outer pieces reach as far as they do.
     const FAR: f32 = 4096.;
@@ -235,9 +249,9 @@ fn paint(
     let (high, wide) = (raise as usize, (to - from) as usize);
     for x in 0..wide {
         // The shadow follows the curve down.
-        let seen = rect(from + x as f32, top - FAR, from + x as f32 + 1., inside);
+        let seen = mask(from + x as f32, top - FAR, from + x as f32 + 1., inside);
         let level = top - raise + pane_title::level(x, high, wide);
-        window.with_content_mask(Some(ContentMask { bounds: seen }), |window| {
+        window.with_content_mask(Some(seen), |window| {
             window.paint_drop_shadows(rect(left, level, right, bottom), radii, &p.shadows);
         });
     }
@@ -246,6 +260,6 @@ fn paint(
         let covered = dot.edge + dot.fill;
         let color = mix_premultiplied(edge, crown, dot.fill / covered);
         let color = color.mix_transparent(covered * 100.);
-        window.paint_quad(fill(rect(x, y, x + 1., y + 1.), hsla(color)));
+        window.paint_quad(fill(rect(x, y, x + 1., y + dot.rows as f32), hsla(color)));
     }
 }

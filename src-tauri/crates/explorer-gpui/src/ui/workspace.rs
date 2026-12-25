@@ -218,8 +218,6 @@ struct SplitOwner {
     epoch: u64,
     /// Each pane's title and frame foot.
     captions: HashMap<PaneId, (SharedString, Option<SharedString>)>,
-    /// Show Folder Title.
-    titles: bool,
 }
 
 impl SplitOwner {
@@ -227,11 +225,7 @@ impl SplitOwner {
     fn frame_text(&self, id: PaneId, active: bool) -> Option<FrameText> {
         let (title, foot) = self.captions.get(&id)?.clone();
         Some(FrameText {
-            title: if self.titles {
-                title
-            } else {
-                Default::default()
-            },
+            title,
             foot,
             active,
             icon: Some(Picture::Folder),
@@ -2989,7 +2983,7 @@ impl WorkspaceView {
         let shown = AppState::get(cx).settings.show_folder_title
             && lt.frame.is_none()
             && !self.shows_address_bar(id, cx);
-        shown.then(|| PaneTitle::new(lt, self.panes[&id].read(cx).header_fill()))
+        shown.then(|| PaneTitle::new(lt, self.panes[&id].read(cx).header_fill(cx)))
     }
 
     fn title_label(
@@ -3074,16 +3068,27 @@ impl WorkspaceView {
                     .relative()
                     .overflow_hidden()
                     .when(column, |d| d.flex().flex_col());
+                // The reveal's source: its corners on the new pane's
+                // side are cut square, as the held frame's clip cuts
+                // them, and its style lends the held part its look.
+                let held = self
+                    .reveal_frame
+                    .get()
+                    .filter(|(source, _, _, closing)| source == id && !closing)
+                    .and(self.reveal_facing.get());
                 // A title stands on the pane's edge, so the frame, which
                 // clips, goes inside a box that holds both.
                 let title = self.pane_title(*id, lt, cx).filter(|_| split);
                 let (frame, kids) = match &title {
                     Some(title) => {
                         let content = title.content(frame, &lt.split_active, tk).children(kids);
-                        let kids = vec![
-                            content.into_any_element(),
-                            self.title_label(title, *id, active, tk, cx),
-                        ];
+                        let label = self.title_label(title, *id, active, tk, cx);
+                        let label = match held {
+                            // The held frame lies over this edge.
+                            Some((false, false)) => deferred(label).into_any_element(),
+                            _ => label,
+                        };
+                        let kids = vec![content.into_any_element(), label];
                         let slot = div()
                             .id(SharedString::from(format!("pane-slot-{id}")))
                             .test_support()
@@ -3112,14 +3117,6 @@ impl WorkspaceView {
                     let (lift, edge) = (h.opacity, h.border.map(|b| b.color));
                     let (under, tk) = (lt.app.color, *tk);
                     let was_lit = active || self.dimming.get() == Some(*id);
-                    // The reveal's source: its corners on the new pane's
-                    // side are cut square, as the held frame's clip cuts
-                    // them, and its style lends the held part its look.
-                    let held = self
-                        .reveal_frame
-                        .get()
-                        .filter(|(source, _, _, closing)| source == id && !closing)
-                        .and(self.reveal_facing.get());
                     let lend = held.map(|_| self.reveal_panel.clone());
                     if self.dimming.get() == Some(*id) {
                         self.dimming.set(None);
@@ -3208,10 +3205,10 @@ impl WorkspaceView {
                             _ => None,
                         },
                     );
-                // A titled source's box starts under the room for its title.
-                let room = (self.reveal_frame.get())
-                    .and_then(|(source, ..)| self.pane_title(source, lt, cx))
-                    .map(|title| title.room(tk));
+                // A titled source's box starts under the room for its title,
+                // or, at a raised corner, not as far down.
+                let title = (self.reveal_frame.get())
+                    .and_then(|(source, ..)| self.pane_title(source, lt, cx));
                 if let Some((source_first, _, false)) = reveal {
                     self.reveal_facing.set(Some((row, source_first)));
                 }
@@ -3351,7 +3348,10 @@ impl WorkspaceView {
                                 .line
                                 .map(|c| (c, lt.split_divider.rest_width)),
                             lt.app.color,
-                            room.filter(|_| row).unwrap_or_default(),
+                            title.map_or(px(0.), |title| match (row, source_first) {
+                                (true, false) => title.corner(tk),
+                                _ => title.room(tk),
+                            }),
                             *tk,
                         ))
                         .into_any_element(),
@@ -4834,13 +4834,16 @@ impl Render for WorkspaceView {
             this: cx.entity().downgrade(),
             tab: tab.id,
             epoch: self.split_epoch,
-            titles: settings.show_folder_title,
             captions: pane_ids
                 .iter()
                 .map(|id| {
                     // The count in a frame's foot is the status bar's kind
                     // of detail, and goes with it.
                     let (title, foot) = self.panes[id].read(cx).caption();
+                    let title = match settings.show_folder_title {
+                        true => title,
+                        false => SharedString::default(),
+                    };
                     (*id, (title, foot.filter(|_| settings.show_status_bar)))
                 })
                 .collect(),
@@ -4975,7 +4978,7 @@ impl Render for WorkspaceView {
             .children(ring);
         let framed = tk.bevel.filter(|_| !split);
         // Untitled, a lone pane needs no other mark of the focus.
-        let pane = match framed.zip(owner.frame_text(active_id, owner.titles)) {
+        let pane = match framed.zip(owner.frame_text(active_id, settings.show_folder_title)) {
             Some((b, text)) => bevel::window(pane, text, &b, &tk)
                 .flex_1()
                 .into_any_element(),
@@ -5620,6 +5623,7 @@ fn end_pending_chord(window: &mut Window, cx: &mut App) {
 /// the clip, as the WebView's `clip-path` cuts it), and the divider's line
 /// travelling with that edge. `incoming` is the new pane's frame, placed
 /// this frame; `facing` is (the split is a row, the source comes first).
+/// `room` is what the source's title keeps above its box.
 #[allow(clippy::too_many_arguments)]
 fn held_frame(
     incoming: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
@@ -5638,8 +5642,10 @@ fn held_frame(
             let (Some(mut i), Some(p)) = (incoming.get(), panel.borrow().clone()) else {
                 return;
             };
-            i.origin.y += room;
-            i.size.height -= room;
+            if row {
+                i.origin.y += room;
+                i.size.height -= room;
+            }
             let (start, extent) = if row {
                 (i.origin.x, i.size.width)
             } else {
@@ -5660,7 +5666,7 @@ fn held_frame(
                 ((start - gap - bw, edge), edge)
             } else {
                 let edge = start + extent + gap - c;
-                ((edge, start + extent + gap + bw), edge - gap)
+                ((edge, start + extent + gap + room + bw), edge - gap)
             };
             let span = |lo: Pixels, hi: Pixels| {
                 if row {

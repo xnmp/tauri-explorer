@@ -5814,9 +5814,12 @@ impl PaneView {
             || (self.state.is_empty() && self.state.edit.is_none() && !self.state.shows_file_view())
     }
 
-    /// The column header's fill, while the pane starts with one.
-    pub(super) fn header_fill(&self) -> Option<crate::domain::theme::Rgba> {
-        let listed = !self.shows_placeholder()
+    /// The column header's fill, while one runs along the pane's whole top:
+    /// not beside Miller columns or the SCM panel.
+    pub(super) fn header_fill(&self, cx: &App) -> Option<crate::domain::theme::Rgba> {
+        let listed = (self.miller_hoisted || self.miller_specs(cx).is_empty())
+            && self.scm_panel(cx).is_none()
+            && !self.shows_placeholder()
             && self.graph().is_none()
             && !self.holds_for_file_view()
             && !self.state.shows_file_view();

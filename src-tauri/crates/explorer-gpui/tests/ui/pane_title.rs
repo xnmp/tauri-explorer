@@ -317,3 +317,67 @@ fn terminal_counts_only_with_the_status_bar(cx: &mut TestAppContext) {
     run(cx, &fx, CommandId::ToggleStatusBar);
     assert!(has_text(cx, &fx, count));
 }
+
+/// The pieces a titled pane's box is painted in meet at every zoom: none
+/// covers a pixel of another, which would darken a translucent fill, and
+/// their edge is as thick as every other pane's.
+#[gpui_kit::test]
+fn the_pieces_of_a_titled_pane_never_overlap(cx: &mut TestAppContext) {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID] {
+        for zoom in [70., 90., 100., 110., 125., 130., 150.] {
+            let fx = fixture(cx, layout, 1280., |s| s.zoom_level = zoom);
+            run(cx, &fx, CommandId::SplitRight);
+            let pane = active(cx, &fx);
+            let slot = find(cx, &fx, format!("pane-slot-{pane}")).unwrap();
+            let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+            let whole = |v: Pixels| (f32::from(v) * scale).round();
+            let (left, right) = (whole(slot.left()), whole(slot.right()));
+            let pieces: Vec<_> = quads
+                .iter()
+                .filter(|q| {
+                    let b = q.bounds;
+                    q.border_widths.top.0 > 0.
+                        && (b.left().0 - left).abs() < 0.1
+                        && (b.right().0 - right).abs() < 0.1
+                })
+                .collect();
+            let case = format!("{layout} at {zoom}");
+            assert!(pieces.len() >= 3, "{case}: {}", pieces.len());
+            let stroke = (zoom as f32 / 100. * scale - 0.5).ceil().max(1.);
+            for q in &pieces {
+                assert_eq!(q.border_widths.top.0, stroke, "{case}: the edge");
+            }
+            for y in whole(slot.top()) as i32..whole(slot.top()) as i32 + 120 {
+                for x in left as i32..right as i32 {
+                    let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let over = pieces.iter().filter(|q| {
+                        [q.bounds, q.content_mask.bounds].iter().all(|b| {
+                            b.left().0 < x && x < b.right().0 && b.top().0 < y && y < b.bottom().0
+                        })
+                    });
+                    assert!(over.count() <= 1, "{case}: twice at {x}, {y}");
+                }
+            }
+            cx.update_window(fx.handle, |_, w, _| w.remove_window())
+                .unwrap();
+        }
+    }
+}
+
+/// The column header's fill runs on up round the title, but not over the
+/// Miller columns beside the list, which it does not head.
+#[gpui_kit::test]
+fn the_header_fill_stays_off_the_miller_columns(cx: &mut TestAppContext) {
+    let fx = fixture(cx, DEFAULT_ID, 1280., |s| s.theme = "dark".into());
+    run(cx, &fx, CommandId::SplitRight);
+    let pane = active(cx, &fx);
+    let tinted = |cx: &mut TestAppContext| {
+        let b = find(cx, &fx, format!("pane-frame-{pane}")).unwrap();
+        let over = colour(cx, &fx, point(b.right() - px(40.), b.top() + px(4.)));
+        let under = colour(cx, &fx, point(b.right() - px(40.), b.bottom() - px(8.)));
+        !common::paint::same(over, under)
+    };
+    assert!(tinted(cx), "over the list alone");
+    run(cx, &fx, CommandId::ToggleMillerColumns);
+    assert!(!tinted(cx), "beside Miller columns");
+}

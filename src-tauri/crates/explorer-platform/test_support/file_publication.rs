@@ -303,3 +303,122 @@ fn a_drive_without_hard_links_anchors_the_payload_itself() {
     assert_eq!(anchor.file_name().unwrap(), "trace-anchor");
     assert_eq!(fs::read_to_string(anchor).unwrap(), "crop");
 }
+
+/// #2415: on a remote mount a file is staged as a hidden file, with no
+/// directory made or removed, and keeps what staging promises.
+#[test]
+fn a_bare_file_is_staged_without_a_directory() {
+    let parent = tempfile::tempdir().unwrap();
+    let names = || {
+        let mut names: Vec<_> = fs::read_dir(parent.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    let stage = |text: &'static str| {
+        StagedEntry::prepare_bare_file(parent.path(), |payload| {
+            let mut file = fs::File::create_new(payload)?;
+            io::Write::write_all(&mut file, text.as_bytes())?;
+            Ok(())
+        })
+    };
+    let target = parent.path().join("a.txt");
+
+    let staged = stage("first").unwrap();
+    assert!(matches!(names().as_slice(), [only] if only.starts_with(STAGE_PREFIX)));
+    assert!(staged.payload.is_file());
+    #[cfg(target_os = "linux")]
+    assert_eq!(staged.publish_observed(&target).unwrap().path, target);
+    #[cfg(not(target_os = "linux"))]
+    staged.publish(&target).unwrap();
+    assert_eq!(names(), ["a.txt"]);
+
+    // An existing destination stays, and a failed or dropped copy leaves
+    // nothing behind.
+    assert!(stage("second").unwrap().publish(&target).is_err());
+    #[cfg(target_os = "linux")]
+    assert!(stage("second").unwrap().publish_observed(&target).is_err());
+    let failed = StagedEntry::prepare_bare_file(parent.path(), |payload| {
+        fs::write(payload, "part")?;
+        Err(AppError::Other("cancelled".into()))
+    });
+    assert_eq!(failed.err().unwrap().to_string(), "cancelled");
+    assert!(StagedEntry::prepare_bare_file(parent.path(), |_| {
+        Err(AppError::Other("never written".into()))
+    })
+    .is_err());
+    drop(stage("dropped").unwrap());
+    assert_eq!(names(), ["a.txt"]);
+    assert_eq!(fs::read_to_string(&target).unwrap(), "first");
+}
+
+/// A copy that fails after its folder was moved says that its file is left.
+#[cfg(unix)]
+#[test]
+fn a_bare_file_left_in_a_moved_folder_is_reported() {
+    let parent = tempfile::tempdir().unwrap();
+    let folder = parent.path().join("folder");
+    fs::create_dir(&folder).unwrap();
+    let failed = StagedEntry::prepare_bare_file(&folder, |payload| {
+        fs::write(payload, "part")?;
+        fs::rename(&folder, parent.path().join("moved"))?;
+        Err(AppError::Other("cancelled".into()))
+    });
+    let message = failed.err().unwrap().to_string();
+    assert!(message.starts_with("cancelled; unfinished staging data remains"));
+}
+
+/// A local copy keeps its private directory.
+#[test]
+fn a_local_file_is_staged_in_a_private_directory() {
+    let parent = tempfile::tempdir().unwrap();
+    let staged =
+        StagedEntry::prepare_file(parent.path(), |payload| Ok(fs::write(payload, "local")?))
+            .unwrap();
+    assert_ne!(staged.directory(), fs::canonicalize(parent.path()).unwrap());
+    assert_eq!(staged.payload.file_name().unwrap(), "payload");
+}
+
+/// #2415, on a real rclone mount: copying many files makes no directory, and
+/// each reaches the backend whole. With a local folder as the backend:
+/// `rclone mount /backend /mnt --daemon --vfs-cache-mode full -vv --log-file /log`, then
+/// `RCLONE_MOUNT=/mnt RCLONE_BACKEND=/backend cargo test -p explorer-platform -- --ignored rclone_uploads`,
+/// and look in the log for `Mkdir` and `Rmdir`.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs an rclone mount in RCLONE_MOUNT and its backend in RCLONE_BACKEND"]
+fn rclone_uploads_every_copied_file_whole() {
+    use crate::files::file_ops;
+    let var = |name: &str| PathBuf::from(std::env::var_os(name).expect(name));
+    let (mount, backend) = (var("RCLONE_MOUNT"), var("RCLONE_BACKEND"));
+    assert!(crate::files::is_remote_mount(&mount));
+    let local = tempfile::tempdir().unwrap();
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    let body = |i: usize| format!("{i} ").repeat(1 + i * 97);
+    for i in 0..150 {
+        let source = local.path().join(format!("f{i}.txt"));
+        fs::write(&source, body(i)).unwrap();
+        file_ops::ordinary_copy_for_test(text(&source), text(&mount), None).unwrap();
+    }
+    let missing = || {
+        (0..150)
+            .filter(|i| {
+                fs::read_to_string(backend.join(format!("f{i}.txt"))).ok() != Some(body(*i))
+            })
+            .count()
+    };
+    for _ in 0..60 {
+        if missing() == 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    assert_eq!(missing(), 0, "files not whole on the backend");
+    assert_eq!(
+        fs::read_dir(&backend).unwrap().count(),
+        150,
+        "nothing else is there"
+    );
+}

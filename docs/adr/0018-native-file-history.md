@@ -129,6 +129,15 @@ file was tried and rejected, because rclone then lost 1 to 4% of the renamed
 files. Journaled moves and replacements still probe and refuse on such a
 filesystem (ADR 0020), as does trash restore.
 
+Amendment (#2415): on such a remote mount a payload that is a file is staged as a
+hidden file in the destination, without the private directory. Making and removing
+a directory are requests to the service, which rclone retries with growing pauses
+while the service throttles it; the file itself stays in rclone's cache. It is
+still created exclusively, published under a free name only and removed after a
+failure. What is lost is the 0700 directory round it, which a remote mount does
+not enforce. Folders, links and the overwrite path's recovery directory are
+unchanged.
+
 These are OS namespace guarantees, not durable transaction recovery. See the
 [Linux rename contract](https://man7.org/linux/man-pages/man2/renameat2.2.html),
 [Apple's rename contract](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/rename.2),

@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 use crate::error::AppError;
 
+const STAGE_PREFIX: &str = ".tauri-explorer-stage-";
+
 pub fn private_directory(parent: &Path, prefix: &str) -> io::Result<tempfile::TempDir> {
     let mut builder = tempfile::Builder::new();
     builder.prefix(prefix);
@@ -22,15 +24,53 @@ pub fn private_directory(parent: &Path, prefix: &str) -> io::Result<tempfile::Te
     builder.tempdir_in(parent)
 }
 
+/// What holds an unpublished payload, and is cleaned up with it.
+enum Stage {
+    /// A private directory with the payload inside.
+    Directory(tempfile::TempDir),
+    /// The payload itself, a hidden file in the destination.
+    File(tempfile::TempPath),
+}
+
+impl Stage {
+    fn close(self) -> io::Result<()> {
+        match self {
+            Self::Directory(directory) => directory.close(),
+            Self::File(file) => {
+                let folder = file.parent().map(Path::to_owned);
+                match file.close() {
+                    // Published, or never written. Unless the folder itself
+                    // was moved: the file is still in it.
+                    Err(error)
+                        if error.kind() == io::ErrorKind::NotFound
+                            && folder.is_some_and(|folder| folder.exists()) =>
+                    {
+                        Ok(())
+                    }
+                    result => result,
+                }
+            }
+        }
+    }
+
+    fn keep(self) {
+        match self {
+            Self::Directory(directory) => drop(directory.keep()),
+            Self::File(file) => drop(file.keep()),
+        }
+    }
+}
+
 pub struct StagedEntry {
-    directory: Option<tempfile::TempDir>,
+    stage: Option<Stage>,
     payload: PathBuf,
     retain_trace_anchor: bool,
 }
 
 impl StagedEntry {
-    fn directory(&self) -> &tempfile::TempDir {
-        self.directory.as_ref().expect("staged directory is owned")
+    /// The folder the payload is in.
+    fn directory(&self) -> &Path {
+        self.payload.parent().expect("a payload has a parent")
     }
 
     /// Keep a second name for the staged inode until Trace commits a terminal
@@ -48,7 +88,7 @@ impl StagedEntry {
         &self,
         link: impl FnOnce(&Path, &Path) -> io::Result<()>,
     ) -> io::Result<PathBuf> {
-        let anchor = self.directory().path().join("trace-anchor");
+        let anchor = self.directory().join("trace-anchor");
         match link(&self.payload, &anchor) {
             Ok(()) => Ok(anchor),
             Err(error) if no_hard_links(&error) => Ok(self.payload.clone()),
@@ -75,10 +115,52 @@ impl StagedEntry {
         // Retain a physical namespace from creation onward. A user-facing
         // symlink alias must not redirect later payload writes or cleanup.
         let parent = std::fs::canonicalize(parent)?;
-        let directory = private_directory(&parent, ".tauri-explorer-stage-")?;
+        let directory = private_directory(&parent, STAGE_PREFIX)?;
+        let payload = directory.path().join("payload");
+        Self::build(Stage::Directory(directory), payload, build)
+    }
+
+    /// [`Self::prepare`] for a payload that is a file. On a remote mount it is
+    /// staged without a directory: making and removing one are requests that
+    /// the copy would wait for, for as long as the service throttles them,
+    /// while rclone keeps the file itself in its cache (#2415).
+    pub fn prepare_file(
+        parent: &Path,
+        build: impl FnOnce(&Path) -> Result<(), AppError>,
+    ) -> Result<Self, AppError> {
+        if super::is_remote_mount(parent) {
+            Self::prepare_bare_file(parent, build)
+        } else {
+            Self::prepare(parent, build)
+        }
+    }
+
+    fn prepare_bare_file(
+        parent: &Path,
+        build: impl FnOnce(&Path) -> Result<(), AppError>,
+    ) -> Result<Self, AppError> {
+        let parent = std::fs::canonicalize(parent)?;
+        // Only the name is taken here: `build` creates the file, exclusively.
+        let file = tempfile::Builder::new()
+            .prefix(STAGE_PREFIX)
+            .make_in(&parent, |path| match std::fs::symlink_metadata(path) {
+                Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error),
+            })?
+            .into_temp_path();
+        let payload = file.to_path_buf();
+        Self::build(Stage::File(file), payload, build)
+    }
+
+    fn build(
+        stage: Stage,
+        payload: PathBuf,
+        build: impl FnOnce(&Path) -> Result<(), AppError>,
+    ) -> Result<Self, AppError> {
         let staged = Self {
-            payload: directory.path().join("payload"),
-            directory: Some(directory),
+            stage: Some(stage),
+            payload,
             retain_trace_anchor: false,
         };
         match build(&staged.payload) {
@@ -113,7 +195,8 @@ impl StagedEntry {
             file_identity::{of_file, version_at},
             native_directory::Directory,
         };
-        let stage = Directory::open(self.directory().path())?;
+        let stage = Directory::open(self.directory())?;
+        let staged_name = self.payload.file_name().expect("a payload has a name");
         let parent_path =
             std::fs::canonicalize(target.parent().ok_or_else(|| {
                 AppError::InvalidPath("Copy publication requires a parent".into())
@@ -126,7 +209,12 @@ impl StagedEntry {
             ));
         }
         let physical_parent = parent.path()?;
-        if stage.path()?.parent() != Some(physical_parent.as_path()) {
+        let stage_path = stage.path()?;
+        let staged_in = match self.stage {
+            Some(Stage::File(_)) => Some(stage_path.as_path()),
+            _ => stage_path.parent(),
+        };
+        if staged_in != Some(physical_parent.as_path()) {
             return Err(AppError::Other(
                 "Copy destination changed during staging".into(),
             ));
@@ -138,10 +226,11 @@ impl StagedEntry {
         let publication = super::mutation::PublishedEntry {
             path: physical_parent.join(name),
             parent: identity,
-            version: version_at(&stage, std::ffi::OsStr::new("payload"))?,
+            version: version_at(&stage, staged_name)?,
         };
+        let staged_name = staged_name.to_owned();
         self.publish_with(target, |_, _| {
-            stage.rename_new(std::ffi::OsStr::new("payload"), &parent, name)?;
+            stage.rename_new(&staged_name, &parent, name)?;
             Ok(publication)
         })
     }
@@ -174,10 +263,10 @@ impl StagedEntry {
                 );
             }
         }
-        let staging_path = self.directory().path().to_owned();
-        if let Err(error) = self.close_directory() {
+        let staging_path = self.directory().to_owned();
+        if let Err(error) = self.close_stage() {
             log::warn!(
-                "Published {} but could not remove empty staging directory {}: {error}",
+                "Published {} but could not remove its staging in {}: {error}",
                 target.display(),
                 staging_path.display()
             );
@@ -186,8 +275,8 @@ impl StagedEntry {
     }
 
     fn abort(mut self, cause: AppError) -> AppError {
-        let staging_path = self.directory().path().to_owned();
-        match self.close_directory() {
+        let staging_path = self.directory().to_owned();
+        match self.close_stage() {
             Ok(()) => cause,
             Err(cleanup) => AppError::Other(format!(
                 "{cause}; unfinished staging data remains at {}: {cleanup}",
@@ -196,13 +285,13 @@ impl StagedEntry {
         }
     }
 
-    fn close_directory(&mut self) -> io::Result<()> {
-        let directory = self.directory.take().expect("staged directory is owned");
+    fn close_stage(&mut self) -> io::Result<()> {
+        let stage = self.stage.take().expect("the stage is owned");
         if self.retain_trace_anchor {
-            let _ = directory.keep();
+            stage.keep();
             Ok(())
         } else {
-            directory.close()
+            stage.close()
         }
     }
 }
@@ -210,8 +299,8 @@ impl StagedEntry {
 impl Drop for StagedEntry {
     fn drop(&mut self) {
         if self.retain_trace_anchor {
-            if let Some(directory) = self.directory.take() {
-                let _ = directory.keep();
+            if let Some(stage) = self.stage.take() {
+                stage.keep();
             }
         }
     }

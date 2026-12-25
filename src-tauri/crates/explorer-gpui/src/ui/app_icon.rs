@@ -1,6 +1,6 @@
 //! Applies the app icon setting to the running app (#2316): each window's
 //! icon and the user's shortcuts on Windows, the Dock's on macOS, the user's
-//! icon theme on Linux. The packaged icon stays Sunset.
+//! launcher entry on Linux (#2408). The packaged icon stays Sunset.
 
 use gpui_kit::*;
 
@@ -54,7 +54,12 @@ pub struct Desktop;
 impl Host for Desktop {
     fn app(&self, icon: AppIcon) {
         let Some(data) = dirs::data_dir() else { return };
-        if let Err(e) = crate::model::app_icon::sync_theme(&data, icon) {
+        // The base directory specification's default for an unset or empty one.
+        let system = std::env::var_os("XDG_DATA_DIRS")
+            .filter(|dirs| !dirs.is_empty())
+            .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+        let system: Vec<_> = std::env::split_paths(&system).collect();
+        if let Err(e) = crate::model::app_icon::sync_desktop(&data, &system, icon) {
             log::warn!("could not change the app icon: {e}");
         }
     }

@@ -138,7 +138,8 @@ fn has_text(cx: &mut TestAppContext, fx: &Fixture, text: &str) -> bool {
 }
 
 /// One toggle for every layout. Those that frame their panes title them
-/// whatever the address bar does; the others only in its place.
+/// whatever the address bar does; the others only in its place. None does
+/// where the tab already names a lone pane's folder (#2409).
 #[gpui_kit::test]
 fn one_toggle_titles_the_panes_of_every_layout(cx: &mut TestAppContext) {
     for (layout, framed) in [
@@ -176,7 +177,7 @@ fn the_toggle_titles(
     }
     let case = format!("{layout}, address bar {address_bar}, split {split}, strip {strip}");
     let count = |cx: &mut TestAppContext| named(cx, &fx, "proj").len();
-    let titles = match framed || !address_bar {
+    let titles = match (framed || !address_bar) && (split || !strip) {
         true => 1 + usize::from(split),
         false => 0,
     };
@@ -187,6 +188,97 @@ fn the_toggle_titles(
     assert_eq!(count(cx), titles, "{case}: on again");
     cx.update_window(fx.handle, |_, w, _| w.remove_window())
         .unwrap();
+}
+
+/// The title comes and goes with the tab strip and the split, as tabs and
+/// panes open and close (#2409).
+#[gpui_kit::test]
+fn a_title_shows_only_while_no_tab_says_the_same(cx: &mut TestAppContext) {
+    for layout in [
+        DEFAULT_ID,
+        FLOATING_ISLANDS_ID,
+        SOFT_CARDS_ID,
+        TERMINAL_ID,
+        BEVEL_ID,
+    ] {
+        let fx = fixture(cx, layout, 1280., |s| s.show_window_controls = false);
+        let mut titles = |id: Option<CommandId>, expected: usize, case: &str| {
+            if let Some(id) = id {
+                run(cx, &fx, id);
+            }
+            let shown = named(cx, &fx, "proj").len();
+            assert_eq!(shown, expected, "{layout}: {case}");
+        };
+        titles(None, 1, "one tab, no strip");
+        titles(Some(CommandId::NewTab), 0, "two tabs");
+        titles(Some(CommandId::SplitRight), 2, "split");
+        titles(Some(CommandId::ClosePane), 0, "back to one pane");
+        titles(Some(CommandId::CloseTab), 1, "back to one tab");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
+/// Default's title has one background, the pane's, above the edge as under
+/// it, and the edge's line fades out on its way there (#2411).
+#[gpui_kit::test]
+fn a_title_that_breaks_the_edge_stands_on_one_background(cx: &mut TestAppContext) {
+    for (theme, zoom, translucency) in [
+        ("light", 100., false),
+        ("dark", 125., false),
+        ("light", 200., true),
+    ] {
+        let fx = fixture(cx, DEFAULT_ID, 1280., |s| {
+            s.theme = theme.into();
+            s.zoom_level = zoom;
+            s.translucency = translucency;
+        });
+        run(cx, &fx, CommandId::SplitRight);
+        for pane in panes(cx, &fx) {
+            let case = format!("{theme} at {zoom}, pane {pane}");
+            let k = zoom as f32 / 100.;
+            let title = find(cx, &fx, format!("pane-title-{pane}")).unwrap();
+            let frame = find(cx, &fx, format!("pane-frame-{pane}")).unwrap();
+            // Between the icon and the name.
+            let x = title.left() + px(16. * k);
+            let over = colour(cx, &fx, point(x, title.top() + px(1.)));
+            let under = colour(cx, &fx, point(x, title.bottom() - px(1.)));
+            assert!(
+                common::paint::same(over, under),
+                "{case}: {over:?} {under:?}"
+            );
+            // The focused pane's glow goes on over the name.
+            let above = point(title.center().x, title.top() - px(2.5 * k));
+            let glows = cx
+                .update_window(fx.handle, |_, w, _| {
+                    let scale = w.scale_factor();
+                    let at = above.scale(scale);
+                    w.painted_shadows().iter().any(|s| {
+                        let (glow, seen) = (s.shape_bounds, s.content_mask.bounds);
+                        s.color.a > 0. && glow.contains(&at) && seen.contains(&at)
+                    })
+                })
+                .unwrap();
+            assert_eq!(glows, pane == active(cx, &fx), "{case}: the glow");
+            // The line, from the title on: never a step.
+            let line: Vec<Hsla> = (0..24)
+                .map(|i| title.right() + px((6. + i as f32) * k))
+                .map(|x| colour(cx, &fx, point(x, frame.top() + px(0.5))))
+                .collect();
+            let far = |a: Hsla, b: Hsla| {
+                let (a, b) = (a.to_rgb(), b.to_rgb());
+                (a.r - b.r).abs() + (a.g - b.g).abs() + (a.b - b.b).abs() + (a.a - b.a).abs()
+            };
+            let whole = far(line[0], line[23]);
+            assert!(whole > 0.02, "{case}: there is a line");
+            for pair in line.windows(2) {
+                let step = far(pair[0], pair[1]);
+                assert!(step < 0.25 * whole, "{case}: a step of {step} of {whole}");
+            }
+        }
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
 }
 
 /// The address bar is each pane's own, and so is the title in its place.

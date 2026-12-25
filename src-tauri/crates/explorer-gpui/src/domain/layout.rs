@@ -1051,7 +1051,7 @@ body, [data-region="app"] {
 }
 [data-region="pane"]:not([data-active]):hover {
   opacity: 0.9;
-  border-color: var(--text-tertiary);
+  border-color: color-mix(in srgb, var(--text-tertiary) 45%, transparent);
 }
 
 /* PreviewPane.svelte */
@@ -2806,6 +2806,9 @@ mod tests {
             .find(|s| s.spread == 3.0 && s.blur == 0.0 && !s.inset)
             .expect("a 3px halo");
         assert_eq!(halo.color, theme.accent.mix_transparent(8.0));
+        // Nor does the other pane outshine it under the pointer (#2411).
+        let hovered = t.split_hover.border.expect("a hovered edge").color;
+        assert!(hovered.3 as f32 * t.split_hover.opacity <= edge.3 as f32);
     }
 
     #[test]

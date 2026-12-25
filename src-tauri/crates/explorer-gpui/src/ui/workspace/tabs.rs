@@ -1184,6 +1184,17 @@ impl WorkspaceView {
             .collect()
     }
 
+    /// Whether the tab strip shows. A file picker has a header in its place.
+    pub(super) fn shows_tab_strip(&self, cx: &App) -> bool {
+        let app = AppState::get(cx);
+        let held_open = titlebar::title_row_held_open(
+            self.integrated_title_bar,
+            app.settings.show_window_controls,
+            app.window_os.is_mac(),
+        );
+        self.file_picker.is_none() && titlebar::show_tab_strip(self.model.tabs().len(), held_open)
+    }
+
     /// The title row: a 38px bar in the strip shade with the tabs on its
     /// bottom edge, the active tab cut out of the shade in the pane colour
     /// under a 2px accent edge, New tab and (when tabs crowd) tab search
@@ -1197,12 +1208,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let count = self.model.tabs().len();
-        let held_open = titlebar::title_row_held_open(
-            self.integrated_title_bar,
-            AppState::get(cx).settings.show_window_controls,
-            AppState::get(cx).window_os.is_mac(),
-        );
-        let shown = titlebar::show_tab_strip(count, held_open);
+        let shown = self.shows_tab_strip(cx);
         // Tabs opened or closed under a drag end it, as does the strip
         // going away.
         if self

@@ -1,6 +1,6 @@
 //! The folder title on a pane whose address bar is hidden (#2402): the
-//! folder's icon and name on the pane's top edge. The edge's line breaks
-//! round it, or, where the layout raises its titles
+//! folder's icon and name on the pane's top edge. The edge's line fades out
+//! round it, where the pane's fill rises behind the name, or, where the layout raises its titles
 //! (`--layout-title-raise`), the pane's corner rises to hold it.
 //!
 //! The pane's box is then painted here, not by `ui::layout::panel`: in
@@ -14,7 +14,7 @@ use gpui_kit::base::{ElementExt as _, TestTextExt as _};
 use gpui_kit::*;
 
 use crate::domain::layout::{mix_premultiplied, over_any, LayoutTokens, Panel};
-use crate::domain::pane_title::{self, Place, CLEAR, HEIGHT};
+use crate::domain::pane_title::{self, Place, CLEAR, FADE, HEIGHT, TAB, TAB_RADIUS};
 use crate::domain::theme::Rgba;
 use crate::ui::icons;
 use crate::ui::layout::{self, Painted};
@@ -214,38 +214,70 @@ fn paint(
         Some((false, false)) => (radii.top_left, radii.top_right) = (px(0.), px(0.)),
         None => {}
     }
-    let part = |top: f32, seen: ContentMask<Pixels>, color: Rgba, window: &mut Window| {
-        window.with_content_mask(Some(seen), |window| {
-            let whole = rect(left, top, right, bottom);
-            let inner = rect(left + stroke, top + stroke, right - stroke, bottom - stroke);
-            window.paint_drop_shadows(whole, radii, &p.shadows);
-            window.paint_quad(quad(
-                whole,
-                radii,
-                hsla(color),
-                at(stroke),
-                p.border.map_or(transparent_black(), |(_, c)| hsla(c)),
-                BorderStyle::Solid,
-            ));
-            let inside = radii.map(|r| (*r - at(stroke)).max(px(0.)));
-            window.paint_inset_shadows(inner, inside, &p.insets);
-        });
-    };
+    let line = p.border.map_or(transparent_black(), |(_, c)| hsla(c));
+    let part =
+        |top: f32, seen: ContentMask<Pixels>, color: Rgba, line: Hsla, window: &mut Window| {
+            window.with_content_mask(Some(seen), |window| {
+                let whole = rect(left, top, right, bottom);
+                let inner = rect(left + stroke, top + stroke, right - stroke, bottom - stroke);
+                window.paint_drop_shadows(whole, radii, &p.shadows);
+                window.paint_quad(quad(
+                    whole,
+                    radii,
+                    hsla(color),
+                    at(stroke),
+                    line,
+                    BorderStyle::Solid,
+                ));
+                let inside = radii.map(|r| (*r - at(stroke)).max(px(0.)));
+                window.paint_inset_shadows(inner, inside, &p.insets);
+            });
+        };
     let body = |top: f32, [l, t, r, b]: [f32; 4], window: &mut Window| {
-        part(top, mask(l, t, r, start), crown, window);
-        part(top, mask(l, start, r, b), p.fill, window);
+        part(top, mask(l, t, r, start), crown, line, window);
+        part(top, mask(l, start, r, b), p.fill, line, window);
     };
     // Shadows fall past the box: the outer pieces reach as far as they do.
     const FAR: f32 = 4096.;
     let (inside, beyond) = (top + stroke, bottom + FAR);
+    if raise == 0. {
+        // The line's straight run on each side fades out towards the title.
+        let run = |corner: Pixels, room: f32| (room - whole(corner)).clamp(0., whole(tk.px(FADE)));
+        let (before, after) = (
+            run(radii.top_left, from - left),
+            run(radii.top_right, right - to),
+        );
+        let (first, last) = (from - before, to + after);
+        body(top, [left - FAR, top - FAR, first, beyond], window);
+        body(top, [last, top - FAR, right + FAR, beyond], window);
+        body(top, [first, inside, last, beyond], window);
+        for (start, steps, towards) in [(first, before, true), (to, after, false)] {
+            for x in 0..steps as usize {
+                let share = (x as f32 + 0.5) / steps;
+                let share = if towards { 1. - share } else { share };
+                let x = start + x as f32;
+                let seen = mask(x, top - FAR, x + 1., inside);
+                part(top, seen, crown, line.opacity(share), window);
+            }
+        }
+        // The pane's shadows go on round the fill that rises behind the name.
+        let tab = rect(from, top - whole(tk.px(TAB)), to, inside);
+        let radius = tk.px(TAB_RADIUS);
+        let radii = Corners {
+            top_left: radius,
+            top_right: radius,
+            ..Default::default()
+        };
+        window.with_content_mask(
+            Some(mask(left - FAR, top - FAR, right + FAR, top)),
+            |window| window.paint_drop_shadows(tab, radii, &p.shadows),
+        );
+        window.paint_quad(fill(tab, hsla(crown)).corner_radii(radii));
+        return;
+    }
     body(top - raise, [left - FAR, top - FAR, from, beyond], window);
     body(top, [to, top - FAR, right + FAR, beyond], window);
     body(top - raise, [from, inside, to, beyond], window);
-
-    if raise == 0. {
-        window.paint_quad(fill(rect(from, top, to, inside), hsla(crown)));
-        return;
-    }
     let (high, wide) = (raise as usize, (to - from) as usize);
     for x in 0..wide {
         // The shadow follows the curve down.

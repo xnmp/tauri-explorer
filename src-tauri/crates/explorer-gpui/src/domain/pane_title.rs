@@ -21,10 +21,22 @@ pub const HEIGHT: f32 = 16.0;
 /// Clear of the title on each side: before its line starts again, or before
 /// a raised corner starts down.
 pub const CLEAR: f32 = 7.0;
-/// What a raised corner keeps from whatever is above it.
-const ABOVE: f32 = 4.0;
+/// What a raised corner keeps from whatever is above it (#2414).
+const ABOVE: f32 = 6.0;
+/// Where the title breaks the edge's line, the pane's fill rises this far
+/// behind it, so one background holds the whole name (#2411). It is rounded by
+/// [`TAB_RADIUS`], and the line fades out over [`FADE`] on its way there.
+pub const TAB: f32 = HEIGHT / 2.0 + 1.0;
+pub const TAB_RADIUS: f32 = 5.0;
+pub const FADE: f32 = 10.0;
 /// How wide the curve down from a raised corner is, for its height.
 const CURVE: f32 = 2.2;
+
+/// Whether a pane has its title (#2409): the tab already names a lone pane's
+/// folder where the strip shows.
+pub fn adds_a_name(panes: usize, tab_strip: bool) -> bool {
+    panes > 1 || !tab_strip
+}
 
 impl Place {
     /// For a layout whose panes have `gap` free above them.
@@ -42,7 +54,8 @@ impl Place {
                 raise: 0.0,
                 room: 13.0,
                 inset: 7.0,
-                left: 19.0,
+                // In line with the first column's name.
+                left: 24.0,
                 top: -HEIGHT / 2.0,
             }
         }
@@ -164,6 +177,13 @@ mod tests {
         assert!(curve(0, 0, 1).is_empty());
     }
 
+    #[test]
+    fn a_title_shows_only_where_no_tab_says_the_same() {
+        assert!(!adds_a_name(1, true), "the tab names it");
+        assert!(adds_a_name(1, false), "no strip");
+        assert!(adds_a_name(2, true) && adds_a_name(2, false), "a split");
+    }
+
     /// A raised corner never reaches what is above the pane.
     #[test]
     fn a_raised_corner_has_room_whatever_the_gap() {
@@ -171,6 +191,6 @@ mod tests {
             let p = Place::new(9.0, gap);
             assert!(p.room + gap - p.raise >= ABOVE, "gap {gap}: {p:?}");
         }
-        assert_eq!(Place::new(9.0, 8.0).room, 5.0);
+        assert_eq!(Place::new(9.0, 8.0).room, 7.0);
     }
 }

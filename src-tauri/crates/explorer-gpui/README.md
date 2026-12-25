@@ -233,12 +233,13 @@ is rounded. It suggests the Pixel icons (`domain::file_icons::pixel`, drawn as
 text grids).
 
 Show Folder Title (#2402, on by default; "Toggle Folder Title") names each
-pane's folder in every layout. A layout with a frame (Terminal, Bevel) puts
+pane's folder in every layout, where no tab already says it: in a split, or
+while the tab strip is hidden (`domain::pane_title::adds_a_name`, #2409). A layout with a frame (Terminal, Bevel) puts
 it there whatever the address bar does; with it off, Bevel's focused split
 pane takes the caption's colour round its box instead. The others show it only
 while that pane's address bar is hidden, on the pane's own edge
-(`ui::pane_title`, geometry in `domain::pane_title`): the edge's line breaks
-round it or, with `--layout-title-raise` (Floating Islands, Soft Cards), the
+(`ui::pane_title`, geometry in `domain::pane_title`): the edge's line fades
+out round it, where the pane's fill rises behind the name, or, with `--layout-title-raise` (Floating Islands, Soft Cards), the
 pane's corner rises to hold it. The cursor's place in Terminal's bottom edge
 ("1 of 8") shows with the status bar.
 

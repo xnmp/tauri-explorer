@@ -1077,8 +1077,13 @@ impl PaneView {
         let disk = move || {
             // The tab labels a folder inside a repository by its root
             // (`repoRootCache`); each load re-resolves it, so a watcher
-            // reload after `git init` or a removed `.git` updates the tab.
-            let scope = crate::model::git::scope(&scan_path);
+            // reload after `git init` or a removed `.git` updates the tab. Not
+            // on a remote mount, where finding it takes longer than the listing
+            // and starts reading the repository ahead.
+            let remote = explorer_platform::files::is_remote_mount(&native(&scan_path));
+            let scope = (!remote)
+                .then(|| crate::model::git::scope(&scan_path))
+                .flatten();
             // A navigation's request and outcome are logged (L:497); the
             // watcher's and refresh's re-reads are not navigation.
             let started = std::time::Instant::now();

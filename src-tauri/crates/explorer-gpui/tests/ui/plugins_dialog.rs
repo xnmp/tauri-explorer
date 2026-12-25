@@ -2019,3 +2019,86 @@ fn a_dialog_closed_while_covered_is_not_restored(cx: &mut TestAppContext) {
     fx.settle(cx);
     assert!(shown(cx).is_none());
 }
+
+/// `openFolder` shows the folder in the active pane. What is not a folder, or
+/// a package that declares an older protocol, is reported and leaves the pane
+/// where it was.
+#[gpui_kit::test]
+fn a_plugin_opens_a_folder_in_the_active_pane_or_says_why_not(cx: &mut TestAppContext) {
+    use explorer_platform::installed_plugins::ui_protocol::{UiEffect, UI_PROTOCOL_VERSION};
+    let packages = Memory::default();
+    let named = |id: &str, protocol| Package {
+        sdk_version: 4,
+        ui_protocol: Some(protocol),
+        contributes: Some(Default::default()),
+        ..package(id, id, "1.0.0", true)
+    };
+    packages.0.lock().unwrap().packages = vec![named("new", UI_PROTOCOL_VERSION), named("old", 3)];
+    let fx = with_packages(cx, packages);
+    let start = path_of(&fx, cx);
+    let other = tempfile::tempdir().unwrap();
+    let folder = other.path().join("a folder");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("file"), "x").unwrap();
+    let mut open = |package: &str, path: &str| {
+        let effect = UiEffect::OpenFolder { path: path.into() };
+        let ws = fx.ws.clone();
+        fx.with_window(cx, |w, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.apply_plugin_effects(package.into(), vec![effect], w, cx)
+            })
+        });
+        fx.settle(cx);
+        let said = fx.toasts(cx).last().map(|(_, text)| text.clone());
+        (path_of(&fx, cx), said.unwrap_or_default())
+    };
+    let folder = folder.to_str().unwrap().to_string();
+
+    let (now, said) = open("old", &folder);
+    assert_eq!(now, start);
+    assert!(said.contains("requires uiProtocol 4"), "{said}");
+    for not_a_folder in [
+        &format!("{folder}/file"),
+        &format!("{folder}/gone"),
+        "a",
+        "",
+    ] {
+        let (now, said) = open("new", not_a_folder);
+        assert_eq!(now, start, "{not_a_folder}");
+        let expected = format!("{not_a_folder} is not a folder");
+        assert!(said.contains(&expected), "{not_a_folder}: {said}");
+    }
+    let (now, _) = open("new", &format!("{folder}/"));
+    assert_eq!(now, folder);
+}
+
+fn path_of(fx: &Fixture, cx: &mut TestAppContext) -> String {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).state.path().to_string()
+    })
+}
+
+/// Only enabled packages that declare a startup method have it called.
+#[gpui_kit::test]
+fn startup_methods_of_enabled_packages_are_called(cx: &mut TestAppContext) {
+    use explorer_platform::installed_plugins::ui_protocol::{Contributes, UI_PROTOCOL_VERSION};
+    let packages = Memory::default();
+    let named = |id: &str, enabled, method: Option<&str>| Package {
+        sdk_version: 4,
+        ui_protocol: Some(UI_PROTOCOL_VERSION),
+        contributes: Some(Contributes {
+            startup_method: method.map(Into::into),
+            ..Default::default()
+        }),
+        ..package(id, id, "1.0.0", enabled)
+    };
+    packages.0.lock().unwrap().packages = vec![
+        named("a", true, Some("begin")),
+        named("b", false, Some("begin")),
+        named("c", true, None),
+    ];
+    let fx = with_packages(cx, packages.clone());
+    cx.update(explorer_gpui::ui::plugins::run_startup_methods);
+    fx.settle(cx);
+    assert_eq!(packages.0.lock().unwrap().calls, ["invoke a begin"]);
+}

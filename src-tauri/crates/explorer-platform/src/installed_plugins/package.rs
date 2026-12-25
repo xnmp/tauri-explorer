@@ -286,8 +286,11 @@ impl Manifest {
         }
         super::service_graph::validate_declarations(self)?;
         if let Some(contributes) = &self.contributes {
-            if self.ui_protocol.is_none() {
+            let Some(protocol) = self.ui_protocol else {
                 return Err(invalid("Plugin contributes requires uiProtocol"));
+            };
+            if contributes.startup_method.is_some() && protocol < 4 {
+                return Err(invalid("startupMethod requires uiProtocol 4"));
             }
             contributes.validate()?;
         }
@@ -430,9 +433,6 @@ pub(super) fn prepare(root: &Path, archive: &Path) -> Result<Installed, AppError
     let digest = hex::encode(Sha256::digest(&bytes));
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))
         .map_err(|error| invalid(format!("Invalid plugin archive: {error}")))?;
-    if zip.len() != 4 {
-        return Err(invalid("Plugin archive contains undeclared entries"));
-    }
     let manifest: Manifest = {
         let mut entry = zip
             .by_name("manifest.json")
@@ -446,6 +446,9 @@ pub(super) fn prepare(root: &Path, archive: &Path) -> Result<Installed, AppError
             .map_err(|error| invalid(format!("Invalid plugin manifest: {error}")))?
     };
     manifest.validate()?;
+    if zip.len() != manifest.files.len() + 1 {
+        return Err(invalid("Plugin archive contains undeclared entries"));
+    }
     fs::create_dir_all(root.join("payloads"))?;
     let staging = tempfile::Builder::new()
         .prefix(".install-")
@@ -851,6 +854,39 @@ pub(super) mod tests {
             .collect(),
         };
         assert!(native_only.validate().is_ok());
+
+        // Only what the manifest declares, and no fewer files.
+        let pack = |names: &[&str]| {
+            let mut manifest = native_only.clone();
+            let payload = b"0123456789";
+            manifest.files.get_mut("backend/worker").unwrap().sha256 =
+                hex::encode(Sha256::digest(payload));
+            let path = profile.path().join("native.teplugin");
+            let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+            let options = zip::write::SimpleFileOptions::default();
+            zip.start_file("manifest.json", options).unwrap();
+            serde_json::to_writer(&mut zip, &manifest).unwrap();
+            for name in names {
+                zip.start_file(*name, options).unwrap();
+                zip.write_all(payload).unwrap();
+            }
+            zip.finish().unwrap();
+            path
+        };
+        let installed = prepare(&root, &pack(&["backend/worker"])).unwrap();
+        assert!(backend_path(&root, &installed).is_ok());
+        assert!(prepare(&root, &pack(&[])).is_err());
+        assert!(prepare(&root, &pack(&["backend/worker", "extra"])).is_err());
+
+        // A startup method came with uiProtocol 4.
+        let mut startup = native_only.clone();
+        startup.contributes = Some(Contributes {
+            startup_method: Some("startup".into()),
+            ..Default::default()
+        });
+        assert!(startup.validate().is_ok());
+        startup.ui_protocol = Some(3);
+        assert!(startup.validate().is_err());
 
         // SDK 4 without either web frontend or uiProtocol is refused.
         let mut neither = native_only.clone();

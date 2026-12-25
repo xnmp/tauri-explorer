@@ -100,11 +100,14 @@ pub fn vanished_fallback(path: &str) -> Option<String> {
 }
 
 /// A listing's scan options (`dir_listing.rs`): a `.git` marker counts
-/// only when libgit2 opens it (L:609), and a network or WSL share is not
-/// probed at all, since each child's stat is a remote round trip and the
-/// mark only decorates an icon (L:480, `should_probe_git_repos`).
+/// only when libgit2 opens it (L:609), and a network or WSL share or a
+/// remote mount is not probed at all, since each child's stat is a remote
+/// round trip and the mark only decorates an icon (L:480,
+/// `should_probe_git_repos`).
 pub fn listing_scan_options(dir: &str) -> ScanOptions {
-    let probe = !explorer_platform::files::is_network_share(std::path::Path::new(dir));
+    use explorer_platform::files::{is_network_share, is_remote_mount};
+    let native = crate::domain::wire::native(dir);
+    let probe = !is_network_share(&native) && !is_remote_mount(&native);
     ScanOptions {
         probe_git_repos: probe,
         git_repo_validator: probe.then(|| {

@@ -111,7 +111,7 @@ impl PaneView {
         // freeze the window.
         let pending = AppState::get(cx)
             .watcher
-            .registration(&crate::domain::wire::native(folder));
+            .preview_registration(&crate::domain::wire::native(folder));
         let registration = AppState::spawn_registration(cx, pending);
         let listed = Rc::new(Cell::new(listed));
         let (path, drawn) = (folder.to_string(), listed.clone());

@@ -1,5 +1,5 @@
-//! A bookmark, a folder or one of this window's other tabs dropped on a
-//! pane's edge opens in a new pane there (#2369). Which side, where and how
+//! A sidebar place, a folder or one of this window's tabs that is not showing
+//! dropped on a pane's edge opens in a new pane there (#2369). Which side, where and how
 //! the highlight moves is `domain::pane_drop`.
 //!
 //! What is lit is worked out anew each frame, from the drag in flight and

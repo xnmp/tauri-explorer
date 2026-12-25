@@ -407,8 +407,8 @@ impl Workspace {
             .expect("active tab still present");
     }
 
-    /// The tab that shows once the one at `index` is gone, as
-    /// [`Self::close_tab`] picks it.
+    /// The tab that shows once the one at `index` is gone: its right
+    /// neighbour, or the left one when it is last.
     pub fn tab_behind(&self, index: usize) -> Option<usize> {
         let right = index + 1;
         if right < self.tabs.len() {
@@ -418,20 +418,22 @@ impl Workspace {
         }
     }
 
-    /// Closes a tab: its right neighbour activates, or the left one when it
-    /// was last. Closing the last tab closes the window.
+    /// Closes a tab, showing the one behind it if it was active. Closing the
+    /// last tab closes the window.
     pub fn close_tab(&mut self, index: usize) -> Closed {
         if index >= self.tabs.len() {
             return Closed::Nothing;
         }
-        if self.tabs.len() == 1 {
+        let Some(behind) = self.tab_behind(index) else {
             return Closed::Window(self.tabs[0].panes());
-        }
-        let removed = self.tabs.remove(index).panes();
-        if index < self.active || (index == self.active && self.active == self.tabs.len()) {
-            self.active = self.active.saturating_sub(1);
-        }
-        Closed::Panes(removed)
+        };
+        let next = if index == self.active {
+            behind
+        } else {
+            self.active
+        };
+        self.active = next - usize::from(index < next);
+        Closed::Panes(self.tabs.remove(index).panes())
     }
 
     pub fn focus_pane(&mut self, pane: PaneId) {

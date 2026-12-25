@@ -26,8 +26,8 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::InputEvent as _;
 use gpui_kit::{
     point, px, size, AnyWindowHandle, AppContext as _, Bounds, CursorStyle, ElementId, Entity,
-    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    SharedString, TestAppContext, WindowBounds, WindowOptions,
+    FileDropEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, SharedString, TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;
 
@@ -510,6 +510,55 @@ fn the_active_tab_comes_back_when_its_drag_comes_to_nothing(cx: &mut TestAppCont
     // Its session names it too.
     let saved = cx.update(|cx| AppState::get(cx).store.session[0].active_tab);
     assert_eq!(saved, 0);
+}
+
+/// On Wayland the compositor takes over a drag that leaves the window, and
+/// hands it back when it returns: the tab behind shows throughout.
+#[gpui_kit::test]
+fn the_tab_behind_stays_while_the_active_tab_is_dragged_out_and_back(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.set_start_external_drag_result(fx.handle, true);
+    let first = active(cx, &fx);
+    open_tab(cx, &fx, "docs");
+    let docs = active(cx, &fx);
+    let area = pane_column(cx, &fx);
+    let to = edge(area, Side::Left, 24.);
+    let send = |cx: &mut TestAppContext, e: FileDropEvent| {
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.dispatch_event(PlatformInput::FileDrop(e), cx)
+        })
+        .unwrap();
+        settle(cx, &fx);
+    };
+
+    let outside = point(area.center().x, px(-40.));
+    hold_tab(cx, &fx, 1, outside);
+    assert!(!cx.update(|cx| cx.has_active_drag()), "the compositor's");
+    assert_eq!(active(cx, &fx), first, "outside");
+    for _ in 0..2 {
+        send(
+            cx,
+            FileDropEvent::Entered {
+                position: to,
+                paths: Default::default(),
+            },
+        );
+        assert_eq!(active(cx, &fx), first, "back");
+        assert!(lit(cx, &fx).is_some(), "the edge lights");
+        send(cx, FileDropEvent::Exited);
+        assert_eq!(active(cx, &fx), first, "outside again");
+    }
+    send(
+        cx,
+        FileDropEvent::Entered {
+            position: to,
+            paths: Default::default(),
+        },
+    );
+    send(cx, FileDropEvent::Submit { position: to });
+    send(cx, FileDropEvent::Ended);
+    assert_eq!(panes(cx, &fx), [docs, first]);
+    assert_eq!((tab_count(cx, &fx), cx.windows().len()), (1, 1));
 }
 
 #[gpui_kit::test]

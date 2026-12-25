@@ -73,6 +73,7 @@ pub mod open_with;
 pub mod option_picker;
 pub mod pane_drop;
 pub mod pane_reveal;
+pub mod pane_title;
 pub mod pane_tree;
 pub mod panel_resize;
 pub mod paths;

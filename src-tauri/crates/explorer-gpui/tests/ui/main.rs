@@ -41,6 +41,7 @@ mod navigation_log;
 mod open_with;
 mod os_drag;
 mod pane_drop;
+mod pane_title;
 mod pdf_preview;
 mod peek;
 mod plugin_file_view;

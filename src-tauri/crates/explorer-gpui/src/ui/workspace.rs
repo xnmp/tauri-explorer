@@ -50,6 +50,7 @@ use crate::ui::keyed;
 use crate::ui::layout::{self, FrameText};
 use crate::ui::open_with::OpenWithView;
 use crate::ui::pane::{EntryDrag, PaneEvent, PaneView};
+use crate::ui::pane_title::PaneTitle;
 use crate::ui::picker::{Picker, PickerEvent, PickerKind};
 use crate::ui::plugin_surface::PluginSurfaceView;
 use crate::ui::preview::{self, PreviewEvent, PreviewView};
@@ -215,8 +216,10 @@ struct SplitOwner {
     this: WeakEntity<WorkspaceView>,
     tab: u64,
     epoch: u64,
-    /// Each pane's frame title and foot, where the layout frames its files.
+    /// Each pane's title and frame foot.
     captions: HashMap<PaneId, (SharedString, Option<SharedString>)>,
+    /// Show Folder Title.
+    titles: bool,
 }
 
 impl SplitOwner {
@@ -224,7 +227,11 @@ impl SplitOwner {
     fn frame_text(&self, id: PaneId, active: bool) -> Option<FrameText> {
         let (title, foot) = self.captions.get(&id)?.clone();
         Some(FrameText {
-            title,
+            title: if self.titles {
+                title
+            } else {
+                Default::default()
+            },
             foot,
             active,
             icon: Some(Picture::Folder),
@@ -2976,6 +2983,28 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    /// The title on pane `id`'s edge, where it has one: the layout does not
+    /// frame it, and its address bar does not name the folder (#2402).
+    fn pane_title(&self, id: PaneId, lt: &LayoutTokens, cx: &App) -> Option<PaneTitle> {
+        let shown = AppState::get(cx).settings.show_folder_title
+            && lt.frame.is_none()
+            && !self.shows_address_bar(id, cx);
+        shown.then(|| PaneTitle::new(lt, self.panes[&id].read(cx).header_fill()))
+    }
+
+    fn title_label(
+        &self,
+        title: &PaneTitle,
+        id: PaneId,
+        active: bool,
+        tk: &Tokens,
+        cx: &App,
+    ) -> AnyElement {
+        let pane = self.panes[&id].read(cx);
+        let path = wire::display(pane.state.path()).into();
+        title.label(id, pane.caption().0, path, active, tk)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn render_node(
         &self,
@@ -3045,6 +3074,25 @@ impl WorkspaceView {
                     .relative()
                     .overflow_hidden()
                     .when(column, |d| d.flex().flex_col());
+                // A title stands on the pane's edge, so the frame, which
+                // clips, goes inside a box that holds both.
+                let title = self.pane_title(*id, lt, cx).filter(|_| split);
+                let (frame, kids) = match &title {
+                    Some(title) => {
+                        let content = title.content(frame, &lt.split_active, tk).children(kids);
+                        let kids = vec![
+                            content.into_any_element(),
+                            self.title_label(title, *id, active, tk, cx),
+                        ];
+                        let slot = div()
+                            .id(SharedString::from(format!("pane-slot-{id}")))
+                            .test_support()
+                            .size_full()
+                            .relative();
+                        (slot, kids)
+                    }
+                    None => (frame, kids),
+                };
                 // `.explorer-pane`: a 1px border that only a split colours
                 // (the layout's split pane box: Default's accent or divider
                 // edge, Floating Islands' island). A lone pane's border is
@@ -3061,7 +3109,7 @@ impl WorkspaceView {
                     // transition starts from the hovered value, so the lift
                     // holds until the pane is lit rather than dipping first.
                     let h = &lt.split_hover;
-                    let (lift, edge) = (h.opacity, h.border.map(|b| theme::hsla(b.color)));
+                    let (lift, edge) = (h.opacity, h.border.map(|b| b.color));
                     let (under, tk) = (lt.app.color, *tk);
                     let was_lit = active || self.dimming.get() == Some(*id);
                     // The reveal's source: its corners on the new pane's
@@ -3076,7 +3124,9 @@ impl WorkspaceView {
                     if self.dimming.get() == Some(*id) {
                         self.dimming.set(None);
                     }
-                    let frame = self.pane_drop.record(frame, *id, &lit, &tk);
+                    // The box round a titled pane has no border of its own.
+                    let whole = lit.border.filter(|_| title.is_none());
+                    let frame = self.pane_drop.record(frame, *id, whole, &tk);
                     crate::ui::motion::transition_from(
                         frame,
                         SharedString::from(format!("pane-activation-{id}")),
@@ -3088,19 +3138,26 @@ impl WorkspaceView {
                                 *cell.borrow_mut() = Some(p.clone());
                             }
                             let square = px(0.);
-                            layout::panel(frame, &p, under, &tk)
-                                .when_some(held, |d, facing| match facing {
-                                    (true, true) => d.rounded_tr(square).rounded_br(square),
-                                    (true, false) => d.rounded_tl(square).rounded_bl(square),
-                                    (false, true) => d.rounded_bl(square).rounded_br(square),
-                                    (false, false) => d.rounded_tl(square).rounded_tr(square),
-                                })
+                            let rest = edge.filter(|_| !active);
+                            let frame = match &title {
+                                Some(title) => title.boxed(frame, &p, under, held, rest, &tk),
+                                None => layout::panel(frame, &p, under, &tk).when_some(
+                                    held,
+                                    |d, facing| match facing {
+                                        (true, true) => d.rounded_tr(square).rounded_br(square),
+                                        (true, false) => d.rounded_tl(square).rounded_bl(square),
+                                        (false, true) => d.rounded_bl(square).rounded_br(square),
+                                        (false, false) => d.rounded_tl(square).rounded_tr(square),
+                                    },
+                                ),
+                            };
+                            frame
                                 .when(p.opacity < 1.0, |d| d.opacity(p.opacity))
                                 .when(!active || t < 1.0, |d| {
                                     d.hover(move |s| {
                                         let s = s.opacity(lift.max(p.opacity));
-                                        match edge.filter(|_| !active) {
-                                            Some(c) => s.border_color(c),
+                                        match rest {
+                                            Some(c) => s.border_color(theme::hsla(c)),
                                             None => s,
                                         }
                                     })
@@ -3151,6 +3208,10 @@ impl WorkspaceView {
                             _ => None,
                         },
                     );
+                // A titled source's box starts under the room for its title.
+                let room = (self.reveal_frame.get())
+                    .and_then(|(source, ..)| self.pane_title(source, lt, cx))
+                    .map(|title| title.room(tk));
                 if let Some((source_first, _, false)) = reveal {
                     self.reveal_facing.set(Some((row, source_first)));
                 }
@@ -3290,6 +3351,7 @@ impl WorkspaceView {
                                 .line
                                 .map(|c| (c, lt.split_divider.rest_width)),
                             lt.app.color,
+                            room.filter(|_| row).unwrap_or_default(),
                             *tk,
                         ))
                         .into_any_element(),
@@ -4772,10 +4834,15 @@ impl Render for WorkspaceView {
             this: cx.entity().downgrade(),
             tab: tab.id,
             epoch: self.split_epoch,
+            titles: settings.show_folder_title,
             captions: pane_ids
                 .iter()
-                .filter(|_| lt.frame.is_some())
-                .map(|id| (*id, self.panes[id].read(cx).caption()))
+                .map(|id| {
+                    // The count in a frame's foot is the status bar's kind
+                    // of detail, and goes with it.
+                    let (title, foot) = self.panes[id].read(cx).caption();
+                    (*id, (title, foot.filter(|_| settings.show_status_bar)))
+                })
                 .collect(),
         };
         let now = cx.background_executor().now();
@@ -4829,7 +4896,7 @@ impl Render for WorkspaceView {
                 .flex_none()
                 .h_full()
                 .overflow_hidden();
-            let island = self.pane_drop.record(island, active_id, &lt.miller, &tk);
+            let island = (self.pane_drop).record(island, active_id, lt.miller.border, &tk);
             layout::panel(island, &lt.miller, lt.app.color, &tk)
                 .child(columns)
                 .into_any_element()
@@ -4883,6 +4950,7 @@ impl Render for WorkspaceView {
                 self.pane_section_stop(active_id, (clip.max(0.0), edge), &tk, window, cx);
             (Some(stop), ring)
         };
+        let title = self.pane_title(active_id, &lt, cx).filter(|_| !split);
         let pane = div()
             .id("explorer-pane")
             .test_support()
@@ -4894,8 +4962,11 @@ impl Render for WorkspaceView {
             .min_h_0()
             .min_w_0()
             // Framed panels line up with the sidebar's instead.
+            // Under a title nothing parts them from it.
             .when(!split && lt.frame.is_none(), |d| {
-                d.border_1().border_color(transparent_black())
+                d.border_1()
+                    .border_color(transparent_black())
+                    .when(title.is_some(), |d| d.border_t_0())
             })
             .children(section)
             .children(nav)
@@ -4903,19 +4974,32 @@ impl Render for WorkspaceView {
             // An outline paints over the box's content.
             .children(ring);
         let framed = tk.bevel.filter(|_| !split);
-        let pane = match framed.zip(owner.frame_text(active_id, true)) {
+        // Untitled, a lone pane needs no other mark of the focus.
+        let pane = match framed.zip(owner.frame_text(active_id, owner.titles)) {
             Some((b, text)) => bevel::window(pane, text, &b, &tk)
                 .flex_1()
                 .into_any_element(),
             None => pane.into_any_element(),
         };
         let files = if split {
-            files
+            files.child(pane)
         } else {
-            let files = self.pane_drop.record(files, active_id, &lt.panes, &tk);
-            layout::panel(files, &lt.panes, lt.app.color, &tk)
+            let whole = lt.panes.border.filter(|_| title.is_none());
+            let files = self.pane_drop.record(files, active_id, whole, &tk);
+            match title {
+                Some(title) => {
+                    let content = div().flex().flex_col().flex_1().min_h_0().min_w_0();
+                    let content = title.content(content, &lt.panes, &tk).child(pane);
+                    let label = self.title_label(&title, active_id, true, &tk, cx);
+                    (title
+                        .boxed(files, &lt.panes, lt.app.color, None, None, &tk)
+                        .relative())
+                    .child(content)
+                    .child(label)
+                }
+                None => layout::panel(files, &lt.panes, lt.app.color, &tk).child(pane),
+            }
         }
-        .child(pane)
         .into_any_element();
         let (body, fullscreen) = self.render_preview_dock(files, &settings, &tk, &lt, window, cx);
         let terminal = self.render_terminal(&tk, &lt, cx);
@@ -5545,14 +5629,17 @@ fn held_frame(
     panel: std::rc::Rc<std::cell::RefCell<Option<crate::domain::layout::Panel>>>,
     line: Option<(crate::domain::theme::Rgba, f32)>,
     under: crate::domain::theme::Rgba,
+    room: Pixels,
     tk: Tokens,
 ) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |_, _, window, _| {
-            let (Some(i), Some(p)) = (incoming.get(), panel.borrow().clone()) else {
+            let (Some(mut i), Some(p)) = (incoming.get(), panel.borrow().clone()) else {
                 return;
             };
+            i.origin.y += room;
+            i.size.height -= room;
             let (start, extent) = if row {
                 (i.origin.x, i.size.width)
             } else {

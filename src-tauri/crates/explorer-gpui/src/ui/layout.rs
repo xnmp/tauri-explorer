@@ -220,7 +220,50 @@ pub fn shadows(tk: &Tokens, list: &[Shadow]) -> Vec<BoxShadow> {
 /// go on its first child, a layer filling the padding box, which paints
 /// before the panel's content as CSS paints them before its children.
 pub fn panel<E: Styled + ParentElement>(el: E, p: &Panel, under: Rgba, tk: &Tokens) -> E {
-    let radius = len(tk, p.radius);
+    let Painted {
+        fill,
+        radius,
+        border,
+        shadows: mut own,
+        insets: mut inset,
+    } = painted(p, under, tk);
+    let mut el = el.bg(hsla(fill)).rounded(radius);
+    if let Some((width, color)) = border {
+        el = el.border(width).border_color(hsla(color));
+    }
+    let border = border.map_or(px(0.0), |(width, _)| width);
+    if border <= px(0.0) {
+        own.append(&mut inset);
+    }
+    if !own.is_empty() {
+        el = el.shadow(own);
+    }
+    if !inset.is_empty() {
+        el = el.child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .rounded((radius - border).max(px(0.0)))
+                .shadow(inset),
+        );
+    }
+    el
+}
+
+/// What a [`Panel`] paints at the zoom, over the window body.
+#[derive(Debug, Clone)]
+pub struct Painted {
+    pub fill: Rgba,
+    pub radius: Pixels,
+    pub border: Option<(Pixels, Rgba)>,
+    pub shadows: Vec<BoxShadow>,
+    pub insets: Vec<BoxShadow>,
+}
+
+pub fn painted(p: &Panel, under: Rgba, tk: &Tokens) -> Painted {
     // Over an opaque window body, composite `p.fill` over `under`; over a
     // translucent native-material body (`under.3 < 255`), paint `p.fill` with
     // its own alpha so the window material shows through.
@@ -229,7 +272,6 @@ pub fn panel<E: Styled + ParentElement>(el: E, p: &Panel, under: Rgba, tk: &Toke
     } else {
         over_any(p.fill, under)
     };
-    let mut el = el.bg(hsla(fill)).rounded(radius);
     let (mut inset, outer): (Vec<Shadow>, Vec<Shadow>) =
         p.shadows.iter().cloned().partition(|s| s.inset);
     if let Some(hi) = p.top_highlight {
@@ -242,8 +284,7 @@ pub fn panel<E: Styled + ParentElement>(el: E, p: &Panel, under: Rgba, tk: &Toke
             color: hi,
         });
     }
-    let border = p.border.map(|b| len(tk, b.width)).unwrap_or(px(0.0));
-    if let Some(b) = p.border {
+    let border = p.border.map(|b| {
         // GPUI blends a border over its quad's own fill. Where a child
         // paints the card inside the border (`Panel::edge_fill`), the
         // WebView's edge lies over the container's fill instead: give the
@@ -252,28 +293,15 @@ pub fn panel<E: Styled + ParentElement>(el: E, p: &Panel, under: Rgba, tk: &Toke
             Some(edge) if under.3 == 255 => over_any(b.color, over_any(edge, under)),
             _ => b.color,
         };
-        el = el.border(border).border_color(hsla(color));
+        (len(tk, b.width), color)
+    });
+    Painted {
+        fill,
+        radius: len(tk, p.radius),
+        border,
+        shadows: shadows(tk, &outer),
+        insets: shadows(tk, &inset),
     }
-    let mut own = outer;
-    if border <= px(0.0) {
-        own.append(&mut inset);
-    }
-    if !own.is_empty() {
-        el = el.shadow(shadows(tk, &own));
-    }
-    if !inset.is_empty() {
-        el = el.child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .rounded((radius - border).max(px(0.0)))
-                .shadow(shadows(tk, &inset)),
-        );
-    }
-    el
 }
 
 /// How far a frame's title reaches above its top edge, and a foot below its
@@ -286,7 +314,8 @@ pub const FRAME_INSET: f32 = 5.0;
 
 /// What sits in a frame's edges: the panel's `title` in the top one and a
 /// `foot` in the bottom one. A frame without a bottom reach (`flush`) ends at
-/// its own bottom edge, as the panel under it brings its own top reach.
+/// its own bottom edge, as the panel under it brings its own top reach. An
+/// empty title is not drawn (#2402).
 #[derive(Default)]
 pub struct FrameText {
     pub title: SharedString,
@@ -369,8 +398,9 @@ pub fn framed(el: impl IntoElement, f: &Frame, text: FrameText, tk: &Tokens, cx:
         .child(
             edge()
                 .top_0()
-                .child(stub())
-                .child(label(text.title))
+                .when(!text.title.is_empty(), |d| {
+                    d.child(stub()).child(label(text.title))
+                })
                 .child(run()),
         )
         // The bottom edge's line is its box's lowest pixel inside the frame.

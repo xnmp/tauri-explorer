@@ -714,6 +714,31 @@ fn the_highlight_is_the_new_panes_box_in_every_layout(cx: &mut TestAppContext) {
     }
 }
 
+/// A pane titled on its edge (#2402) splits into two that are too: the
+/// highlight is the box each stands in with its title.
+#[gpui_kit::test]
+fn the_highlight_covers_a_titled_pane_with_its_title(cx: &mut TestAppContext) {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID] {
+        for side in SIDES {
+            let fx = fixture_with(cx, |s| {
+                s.layout_theme = layout.into();
+                s.show_address_bar = false;
+            });
+            let case = format!("{layout}, {side:?}");
+            let from = bookmark(cx, &fx);
+            let to = edge(pane_column(cx, &fx), side, 40.);
+            hold(cx, &fx, from, to);
+            let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+            release(cx, &fx, to);
+            let new = active(cx, &fx);
+            let slot = named(cx, &fx, format!("pane-slot-{new}"));
+            assert_same_box(highlight, slot, &case);
+            cx.update_window(fx.handle, |_, w, _| w.remove_window())
+                .unwrap();
+        }
+    }
+}
+
 /// It is painted in the theme's accent, with a split pane's corners.
 #[gpui_kit::test]
 fn the_highlight_wears_the_layouts_corners_and_the_accent(cx: &mut TestAppContext) {

@@ -29,6 +29,9 @@
      tab-to-card gap. */
   --layout-inset: var(--layout-gap) var(--layout-gap) 0 var(--layout-gap);
   --layout-radius: 8px;
+  /* A pane's folder title is part of its card: the corner rises round it
+     (native app, #2402). */
+  --layout-title-raise: 9px;
   --layout-border: 1px solid var(--soft-cards-edge);
   --layout-shadow: none;
   --layout-surface: linear-gradient(var(--background-card), var(--background-card)), var(--background-solid);

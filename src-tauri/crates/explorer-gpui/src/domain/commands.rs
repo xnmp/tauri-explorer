@@ -50,6 +50,7 @@ pub enum CommandId {
     ToggleManuallyHidden,
     ToggleSidebar,
     ToggleAddressBar,
+    ToggleFolderTitle,
     ToggleStatusBar,
     ToggleWindowControls,
     TogglePreviewPane,
@@ -622,6 +623,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         View,
         "alt-m d"
     ),
+    // Not in the WebView, which has no pane titles (#2402).
+    cmd!(
+        ToggleFolderTitle,
+        "view.toggleFolderTitle",
+        "Toggle Folder Title",
+        View,
+        ["pane title", "caption"]
+    ),
     cmd!(
         TogglePreviewPane,
         "view.togglePreviewPane",
@@ -1137,6 +1146,7 @@ pub const SETTING_TOGGLES: &[(CommandId, crate::domain::settings::SettingKey)] =
         (C::ToggleHidden, K::ShowHidden),
         (C::ToggleWindowControls, K::ShowWindowControls),
         (C::ToggleAddressBar, K::ShowAddressBar),
+        (C::ToggleFolderTitle, K::ShowFolderTitle),
         (C::TogglePreviewInfo, K::ShowPreviewInfo),
         (C::ToggleStatusBar, K::ShowStatusBar),
         (C::ToggleGitStatus, K::GitStatus),

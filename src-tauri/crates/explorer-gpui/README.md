@@ -228,6 +228,16 @@ set, `Tokens::radius` is 0 and `Tokens::scrollbar` is the 16px bar with arrow
 buttons. It suggests the Pixel icons (`domain::file_icons::pixel`, drawn as
 text grids).
 
+Show Folder Title (#2402, on by default; "Toggle Folder Title") names each
+pane's folder in every layout. A layout with a frame (Terminal, Bevel) puts
+it there whatever the address bar does; with it off, Bevel's focused split
+pane takes the caption's colour round its box instead. The others show it only
+while that pane's address bar is hidden, on the pane's own edge
+(`ui::pane_title`, geometry in `domain::pane_title`): the edge's line breaks
+round it or, with `--layout-title-raise` (Floating Islands, Soft Cards), the
+pane's corner rises to hold it. The cursor's place in Terminal's bottom edge
+("1 of 8") shows with the status bar.
+
 Soft Cards' and Terminal's component restyles (tab shapes, row insets,
 selection) and Compact's row and chrome heights come from `LayoutTokens`
 too. Each split pane has its own navigation bar, and without the sidebar

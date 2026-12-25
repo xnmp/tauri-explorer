@@ -11,6 +11,7 @@ use std::rc::Rc;
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::layout::{BEVEL_ID, DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID};
 use explorer_gpui::domain::settings::Settings;
+use explorer_gpui::domain::titlebar::WindowOs;
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::model::workspace::PaneId;
 use explorer_gpui::ui;
@@ -54,6 +55,9 @@ fn fixture(
         state.blocking = ui::app_state::BlockingPool::Executor;
         state.home = home;
         state.watcher = Rc::new(ManualWatcher::default());
+        // macOS never draws the window controls that hold a lone tab's strip
+        // open, so the tests that ask for the strip name another system.
+        state.window_os = WindowOs::Linux;
         state.settings.layout_theme = layout.into();
         state.settings.show_address_bar = false;
         settings(&mut state.settings);
@@ -151,7 +155,7 @@ fn one_toggle_titles_the_panes_of_every_layout(cx: &mut TestAppContext) {
     ] {
         for address_bar in [false, true] {
             for split in [false, true] {
-                // macOS draws no window controls, so a lone tab hides the strip.
+                // Without window controls, as on macOS, a lone tab hides the strip.
                 for strip in [false, true] {
                     the_toggle_titles(cx, layout, framed, address_bar, split, strip);
                 }

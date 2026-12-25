@@ -2,6 +2,29 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.54.1 — 2026-12-26
+
+Tidier folder titles, and no waiting for Google Drive when you copy a small file
+to it.
+
+### Changed
+
+- Folder titles show only when they add something: in a split, or while the tab
+  strip is hidden. A lone pane whose tab is visible has none (#2409).
+
+### Fixed
+
+- Default's folder titles look finished: the focused pane's glow runs on round
+  the name, the name has one even background, and the edge fades out beside it.
+  Pointing at another pane no longer makes its edge stand out more than the
+  focused one's (#2411).
+- Floating Islands and Soft Cards leave a little more room above a folder title
+  (#2414).
+- Copying a file to an rclone or GVfs mount no longer waits for a temporary folder
+  to be made and removed there, which could take half a minute on a busy Google
+  Drive (#2415).
+- Linux: App Icon set to Classic also shows in docks built on Qt (#2408).
+
 ## v0.54.0 — 2026-12-25
 
 A small folder title for each pane, more things to drag to a pane's edge, and a

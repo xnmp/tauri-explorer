@@ -5471,6 +5471,9 @@ impl WorkspaceView {
                         self.reveal_job_output(path, window, cx);
                     }
                 }
+                UiEffect::OpenFolder { path } => {
+                    self.open_plugin_folder(&package_id, path, window, cx)
+                }
                 UiEffect::OpenImageEditor { path, tool_id } => {
                     let tool = (!tool_id.is_empty()).then_some(tool_id);
                     self.open_image_editor_for(Some(path), tool, window, cx);
@@ -5492,7 +5495,42 @@ impl WorkspaceView {
                 }
             }
         }
-        let _ = package_id;
+    }
+
+    /// A plugin's `openFolder`: shows the folder at `path` in the pane that is
+    /// active now, or says why not and leaves the pane alone.
+    fn open_plugin_folder(
+        &mut self,
+        package_id: &str,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let owner = format!("pkg:{package_id}");
+        if crate::ui::plugins::ui_protocol_of(package_id, cx) < Some(4) {
+            let error = "openFolder requires uiProtocol 4";
+            return crate::ui::plugins::report_failure(&owner, error, window, cx);
+        }
+        // Off the UI thread: the folder can sit on a hung mount.
+        let is_dir = AppState::spawn_blocking(cx, {
+            let native = wire::native(&path);
+            move || native.is_absolute() && native.is_dir()
+        });
+        let pane = self.active_pane().downgrade();
+        cx.spawn_in(window, async move |_, cx| {
+            let is_dir = is_dir.await;
+            let _ = cx.update(|window, cx| {
+                if !is_dir {
+                    let error = format!("{} is not a folder", wire::display(&path));
+                    return crate::ui::plugins::report_failure(&owner, &error, window, cx);
+                }
+                let _ = pane.update(cx, |pane, cx| {
+                    pane.hide_graph(window, cx);
+                    pane.navigate_exact(&path, cx);
+                });
+            });
+        })
+        .detach();
     }
 
     /// "Crop Image…" for the active pane's one croppable image.

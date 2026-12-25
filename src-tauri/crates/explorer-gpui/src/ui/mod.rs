@@ -983,6 +983,7 @@ pub fn run(launch: Launch) {
             explorer_platform::portal::start_portal_service(host, claimed);
             return;
         }
+        plugins::run_startup_methods(cx);
         // Unclean-exit detection (#1686): main process only, so after
         // the portal branch; hand-offs exit before `run`.
         if explorer_platform::session_marker::enabled() {

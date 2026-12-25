@@ -9,8 +9,11 @@ use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use explorer_core::dir_arena::DirArena;
+use explorer_core::CoreError;
+use explorer_platform::files::is_remote_mount;
 use explorer_platform::files::search_watch::native_watcher;
 use explorer_platform::files::watch_observation::{Mode, Notice, Observation};
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
@@ -115,12 +118,21 @@ pub fn repo_change_is_relevant(root: &Path, paths: &[PathBuf]) -> bool {
 /// filesystem's later registrations, releases and recovery, and no other
 /// filesystem's (DV2-R2).
 ///
+/// A remote mount ([`is_remote_mount`]) reports no change made on the other
+/// machine, so its worker also lists each watched folder there every
+/// [`REMOTE_POLL`] and announces one that differs. Views hear that as any
+/// other change: an unchanged folder costs them nothing.
+///
 /// Repository watches are recursive and must hear content edits, which the
 /// platform's recursive observation (names only, for the search cache)
 /// drops, so each repository root keeps its own native watcher ([`follow`]),
 /// shared by every view on it as the WebView's git watch keeps one per
 /// repository.
 pub struct NotifyWatcher;
+
+/// How often a remote mount's watched folders are listed. A mount that
+/// caches its listings shows a change only once its own cache expires.
+pub const REMOTE_POLL: Duration = Duration::from_secs(5);
 
 impl DirWatcher for NotifyWatcher {
     fn watch(&self, dir: &Path) -> Option<(WatchGuard, Changes)> {
@@ -148,6 +160,15 @@ impl DirWatcher for NotifyWatcher {
 enum Kind {
     Folder,
     Repo,
+}
+
+/// What a remote folder held when it was last listed; the error is whether it
+/// was gone.
+type Listing = Result<DirArena, bool>;
+
+fn list(dir: &Path) -> Listing {
+    crate::model::pane::read_listing(&crate::domain::wire::to_wire(dir))
+        .map_err(|e| matches!(e, CoreError::NotFound(_)))
 }
 
 /// Which filesystem a directory is on: `st_dev`, or elsewhere a hash of
@@ -280,6 +301,10 @@ impl Shared {
     /// platform refuses a repository.
     fn watch(&self, kind: Kind, path: &Path) -> Option<(WatchGuard, Changes)> {
         let (path, id) = resolve(path)?;
+        // It would read every folder of a remote work tree to hear nothing.
+        if kind == Kind::Repo && is_remote_mount(&path) {
+            return None;
+        }
         let (tx, rx) = unbounded();
         let registered = self.attach(kind, path, id, std::slice::from_ref(&tx));
         let listener = Listener(tx);
@@ -296,6 +321,9 @@ impl Shared {
         id: DeviceId,
         senders: &[UnboundedSender<()>],
     ) -> bool {
+        // Before the caller reads the folder, so a later poll sees what
+        // changed since that read.
+        let mut listing = (kind == Kind::Folder && is_remote_mount(&path)).then(|| list(&path));
         loop {
             let device = self.device(id);
             let mut native = lock(&device.native);
@@ -314,7 +342,12 @@ impl Shared {
                 // reports the folder changed once it watches it
                 // (`Notice::Restored`), so no read goes unheard.
                 Kind::Folder => {
-                    if native.watched.insert(path.clone()) {
+                    if !native.watched.contains_key(&path) {
+                        let polled = listing.take().map(Arc::new);
+                        if polled.is_some() {
+                            let _ = device.wake.send(());
+                        }
+                        native.watched.insert(path.clone(), polled);
                         if let Err(e) = native.folders.add(&path, true) {
                             log::debug!("watch on {} will retry: {e}", path.display());
                         }
@@ -353,8 +386,9 @@ impl Shared {
 /// block), never by a native callback.
 struct Native {
     folders: Observation,
-    /// The folders `folders` watches for a listener.
-    watched: HashSet<PathBuf>,
+    /// The folders `folders` watches for a listener, each on a remote mount
+    /// with its last listing.
+    watched: HashMap<PathBuf, Option<Arc<Listing>>>,
     repos: HashMap<PathBuf, StopOnDrop>,
     /// Out of the registry: it watched nothing and its worker ended.
     retired: bool,
@@ -401,7 +435,7 @@ impl Device {
         let device = Arc::new(Self {
             native: Mutex::new(Native {
                 folders,
-                watched: HashSet::new(),
+                watched: HashMap::new(),
                 repos: HashMap::new(),
                 retired: false,
             }),
@@ -414,6 +448,7 @@ impl Device {
             .stack_size(256 * 1024)
             .spawn(move || {
                 let mut due: Option<Instant> = None;
+                let mut poll_at: Option<Instant> = None;
                 loop {
                     match due {
                         Some(at) => {
@@ -428,6 +463,8 @@ impl Device {
                         ControlFlow::Continue(next) => due = next,
                         ControlFlow::Break(()) => return,
                     }
+                    poll_at = worker.poll(poll_at, id, &listeners);
+                    due = due.into_iter().chain(poll_at).min();
                 }
             });
         if let Err(e) = started {
@@ -452,7 +489,9 @@ impl Device {
         // directory now, maybe on another filesystem: it leaves this one, and
         // its listeners register again where its path leads, off this lock
         // (resolving the path can block on the new filesystem).
-        for dir in watched.extract_if(|dir| points.iter().any(|point| dir.starts_with(point))) {
+        for (dir, _) in
+            watched.extract_if(|dir, _| points.iter().any(|point| dir.starts_with(point)))
+        {
             let _ = folders.remove(&dir);
             let key = (Kind::Folder, id, dir.clone());
             let senders = lock(listeners).remove(&key).unwrap_or_default();
@@ -470,7 +509,7 @@ impl Device {
             });
             listeners.keys().cloned().collect()
         };
-        watched.retain(|dir| {
+        watched.retain(|dir, _| {
             let keep = heard.contains(&(Kind::Folder, id, dir.clone()));
             if !keep {
                 // Forgotten even when the unwatch fails: the observation
@@ -491,6 +530,44 @@ impl Device {
             folders.maintain(now);
         }
         ControlFlow::Continue(folders.next_work_at(Instant::now()))
+    }
+
+    /// Lists the remote folders once `at` is due and announces those that
+    /// changed; returns when to list them next, `None` with none to list. The
+    /// lock is not held meanwhile: a listing blocks as long as its mount does.
+    fn poll(&self, at: Option<Instant>, id: DeviceId, listeners: &Listeners) -> Option<Instant> {
+        let polled = || -> Vec<(PathBuf, Arc<Listing>)> {
+            let native = lock(&self.native);
+            let watched = native.watched.iter();
+            watched
+                .filter_map(|(dir, listing)| Some((dir.clone(), listing.clone()?)))
+                .collect()
+        };
+        let folders = polled();
+        let started = Instant::now();
+        if folders.is_empty() {
+            return None;
+        }
+        match at {
+            None => return Some(started + REMOTE_POLL),
+            Some(at) if at > started => return Some(at),
+            Some(_) => {}
+        }
+        for (dir, last) in folders {
+            let now = list(&dir);
+            // A folder that cannot be read just now (the network went) says
+            // nothing about what is in it; one that is gone does.
+            if now == *last || matches!(now, Err(false)) {
+                continue;
+            }
+            if let Some(listing) = lock(&self.native).watched.get_mut(&dir) {
+                *listing = Some(Arc::new(now));
+            }
+            announce(listeners, (Kind::Folder, id, dir));
+        }
+        // A slow mount is not kept busy: it rests ten times as long as it worked.
+        let ended = Instant::now();
+        Some(ended + REMOTE_POLL.max((ended - started) * 10))
     }
 }
 
@@ -962,6 +1039,44 @@ mod tests {
             outcome.is_ok(),
             "a healthy folder's watch did not land while another filesystem's was stuck"
         );
+    }
+
+    /// A folder on a remote mount, whose changes made elsewhere the platform
+    /// never reports (here: none is asked for), is listed when due and
+    /// announced only when it differs from the last look.
+    #[test]
+    fn a_remote_folder_is_announced_when_a_look_finds_it_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap();
+        let listeners = super::Listeners::default();
+        let device = super::Device::start(u64::MAX - 1, listeners.clone());
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        let key = (super::Kind::Folder, u64::MAX - 1, path.clone());
+        super::lock(&listeners).insert(key, vec![tx]);
+        let look = |at| device.poll(at, u64::MAX - 1, &listeners);
+        assert_eq!(look(Some(Instant::now())), None, "nothing to list");
+        let listing = Some(super::Arc::new(super::list(&path)));
+        super::lock(&device.native)
+            .watched
+            .insert(path.clone(), listing);
+
+        let now = Instant::now();
+        assert!(look(None).unwrap() >= now + super::REMOTE_POLL);
+        assert!(look(Some(now)).unwrap() >= now + super::REMOTE_POLL);
+        assert!(rx.try_recv().is_err(), "an unchanged folder was announced");
+
+        std::fs::write(path.join("new.txt"), "x").unwrap();
+        let later = Some(now + Duration::from_secs(60));
+        assert_eq!(look(later), later);
+        assert!(rx.try_recv().is_err(), "listed before it was due");
+        look(Some(now));
+        assert!(rx.try_recv().is_ok(), "the new file was not announced");
+        look(Some(now));
+        assert!(rx.try_recv().is_err(), "one change was announced twice");
+
+        std::fs::remove_dir_all(&path).unwrap();
+        look(Some(now));
+        assert!(rx.try_recv().is_ok(), "the folder's end was not announced");
     }
 
     /// A view closed while its folder moves to the filesystem mounted over

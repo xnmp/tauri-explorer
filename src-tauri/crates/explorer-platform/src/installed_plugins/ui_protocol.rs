@@ -16,8 +16,9 @@ use serde_json::Value;
 /// grouped and searchable selects, menus and thumbnail drop zones. Version 3
 /// added file views (`file_view`), choosing where to save a file, reorderable
 /// drop zones, an image editor tool's own form and right-click menus on
-/// compact selects. Every addition is optional, so older packages still run.
-pub const UI_PROTOCOL_VERSION: u32 = 3;
+/// compact selects. Version 4 added opening a folder and a method run once at
+/// startup. Every addition is optional, so older packages still run.
+pub const UI_PROTOCOL_VERSION: u32 = 4;
 
 /// Whether this host renders a package written for UI protocol `version`.
 pub fn supports_ui_protocol(version: u32) -> bool {
@@ -63,6 +64,11 @@ pub struct Contributes {
     pub image_editor_tools: Vec<ImageEditorToolDecl>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_views: Vec<FileViewDecl>,
+    /// A method the host calls once, when the app starts, for work the user
+    /// asked to have done then. Its reply's effects are not carried out: no
+    /// window asked for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_method: Option<String>,
 }
 
 #[derive(Clone, Debug, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -899,6 +905,11 @@ pub enum UiEffect {
     RevealFile {
         path: String,
     },
+    /// Open the folder at `path` in the active pane (version 4). A path that
+    /// is not a folder is reported and leaves the pane where it was.
+    OpenFolder {
+        path: String,
+    },
     OpenImageEditor {
         path: String,
         #[serde(rename = "toolId")]
@@ -1045,6 +1056,11 @@ impl Contributes {
             check_label(&view.title, "file view title")?;
             check_id(&view.surface_id, "surface")?;
         }
+        if let Some(method) = &self.startup_method {
+            if !super::package::rpc_method(method) {
+                return Err(invalid("Invalid startup RPC method"));
+            }
+        }
         Ok(())
     }
 }
@@ -1090,6 +1106,7 @@ pub(super) fn validate_effects(effects: &[UiEffect]) -> Result<(), AppError> {
                 }
             }
             UiEffect::RevealFile { path } => check_text(path, "reveal path")?,
+            UiEffect::OpenFolder { path } => check_text(path, "folder path")?,
             UiEffect::OpenImageEditor { path, tool_id } => {
                 check_text(path, "editor path")?;
                 check_id(tool_id, "image editor tool")?;

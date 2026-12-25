@@ -306,6 +306,25 @@ impl MountTable {
     }
 }
 
+/// Whether `path` is on a FUSE mount of remote storage
+/// (`Mount::is_remote_fuse`): the kernel reports no change made on the other
+/// machine, and a read may be a network round trip. Blocks on a hung mount.
+pub fn is_remote_mount(path: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    return fs::canonicalize(path).is_ok_and(|path| {
+        trash_mounts::MountSnapshot::read().is_ok_and(|mounts| {
+            mounts
+                .resolve_by_path(&path)
+                .is_some_and(|m| m.is_remote_fuse())
+        })
+    });
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 #[cfg(test)]
 mod entry_tests {
     use super::*;

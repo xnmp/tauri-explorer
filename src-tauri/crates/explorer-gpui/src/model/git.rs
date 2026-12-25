@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use explorer_platform::error::AppError;
+use explorer_platform::files::is_remote_mount;
 use explorer_platform::git_badge_status::get_git_status_sync;
 use explorer_platform::git_common::open_repo_at;
 use explorer_platform::{git, git_actions, git_scm};
@@ -79,8 +80,13 @@ pub struct BadgeSnapshot {
 }
 
 /// Blocking: `git status` for the badges of `dir`'s direct entries (folders
-/// roll up their highest-precedence child). `Err` only when cancelled.
+/// roll up their highest-precedence child). `Err` only when cancelled. None
+/// on a remote mount: a status reads every folder of the work tree, each a
+/// round trip (over 100 s for a 0.3 s status at 30 ms, #2413).
 pub fn load_badges(dir: &str, cancelled: &AtomicBool) -> Result<BadgeSnapshot, String> {
+    if is_remote_mount(&crate::domain::wire::native(dir)) {
+        return Ok(BadgeSnapshot::default());
+    }
     let response = get_git_status_sync(dir, cancelled).map_err(|e| e.to_string())?;
     if !response.is_git_repo {
         return Ok(BadgeSnapshot::default());

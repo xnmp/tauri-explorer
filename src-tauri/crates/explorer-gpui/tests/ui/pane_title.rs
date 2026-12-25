@@ -113,22 +113,19 @@ fn active(cx: &mut TestAppContext, fx: &Fixture) -> PaneId {
     fx.ws.read_with(cx, |ws, _| ws.workspace().active_pane())
 }
 
-/// The texts drawn right of the sidebar and under the tabs that say `name`.
+/// The texts drawn among the panes that say `name`: not the sidebar's, nor
+/// the tab strip's, which is not always there.
 fn named(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> Vec<Bounds<Pixels>> {
-    let left = common_left(cx, fx);
+    let panes = find(cx, fx, "pane-column".into()).expect("the panes");
     cx.update_window(fx.handle, |_, w, _| {
         gpui_kit::base::test_support::texts(w)
             .into_iter()
             .filter(|t| t.visible() && t.text() == name)
             .map(|t| t.bounds())
-            .filter(|b| b.left() > left && b.top() > px(36.) && b.top() < px(780.))
+            .filter(|b| panes.contains(&b.center()))
             .collect()
     })
     .unwrap()
-}
-
-fn common_left(cx: &mut TestAppContext, fx: &Fixture) -> Pixels {
-    find(cx, fx, "sidebar-container".into()).map_or(px(0.), |b| b.right())
 }
 
 fn has_text(cx: &mut TestAppContext, fx: &Fixture, text: &str) -> bool {
@@ -153,32 +150,57 @@ fn one_toggle_titles_the_panes_of_every_layout(cx: &mut TestAppContext) {
     ] {
         for address_bar in [false, true] {
             for split in [false, true] {
-                let fx = fixture(cx, layout, 1280., |s| s.show_address_bar = address_bar);
-                if split {
-                    run(cx, &fx, CommandId::SplitRight);
+                // macOS draws no window controls, so a lone tab hides the strip.
+                for strip in [false, true] {
+                    the_toggle_titles(cx, layout, framed, address_bar, split, strip);
                 }
-                let case = format!("{layout}, address bar {address_bar}, split {split}");
-                let count = |cx: &mut TestAppContext| named(cx, &fx, "proj").len();
-                let titles = match framed || !address_bar {
-                    true => 1 + usize::from(split),
-                    false => 0,
-                };
-                assert_eq!(count(cx), titles, "{case}");
-                run(cx, &fx, CommandId::ToggleFolderTitle);
-                assert_eq!(count(cx), 0, "{case}: off");
-                run(cx, &fx, CommandId::ToggleFolderTitle);
-                assert_eq!(count(cx), titles, "{case}: on again");
-                cx.update_window(fx.handle, |_, w, _| w.remove_window())
-                    .unwrap();
             }
         }
     }
 }
 
+fn the_toggle_titles(
+    cx: &mut TestAppContext,
+    layout: &str,
+    framed: bool,
+    address_bar: bool,
+    split: bool,
+    strip: bool,
+) {
+    let fx = fixture(cx, layout, 1280., |s| {
+        s.show_address_bar = address_bar;
+        s.show_window_controls = strip;
+    });
+    if split {
+        run(cx, &fx, CommandId::SplitRight);
+    }
+    let case = format!("{layout}, address bar {address_bar}, split {split}, strip {strip}");
+    let count = |cx: &mut TestAppContext| named(cx, &fx, "proj").len();
+    let titles = match framed || !address_bar {
+        true => 1 + usize::from(split),
+        false => 0,
+    };
+    assert_eq!(count(cx), titles, "{case}");
+    run(cx, &fx, CommandId::ToggleFolderTitle);
+    assert_eq!(count(cx), 0, "{case}: off");
+    run(cx, &fx, CommandId::ToggleFolderTitle);
+    assert_eq!(count(cx), titles, "{case}: on again");
+    cx.update_window(fx.handle, |_, w, _| w.remove_window())
+        .unwrap();
+}
+
 /// The address bar is each pane's own, and so is the title in its place.
 #[gpui_kit::test]
 fn a_split_titles_each_pane_with_its_own_folder(cx: &mut TestAppContext) {
-    let fx = fixture(cx, FLOATING_ISLANDS_ID, 1280., |_| {});
+    for strip in [false, true] {
+        each_pane_has_its_own_title(cx, strip);
+    }
+}
+
+fn each_pane_has_its_own_title(cx: &mut TestAppContext, strip: bool) {
+    let fx = fixture(cx, FLOATING_ISLANDS_ID, 1280., |s| {
+        s.show_window_controls = strip;
+    });
     run(cx, &fx, CommandId::SplitRight);
     go(cx, &fx, "docs");
     let [left, right] = panes(cx, &fx)[..] else {

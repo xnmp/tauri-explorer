@@ -2745,6 +2745,9 @@ fn a_bar_shows_as_soon_as_its_content_is_measured(cx: &mut TestAppContext) {
             div().size_full().p(px(50.)).child(list)
         }
     }
+    // `ui::init` starts work on the platform runtime, which wakes GPUI's
+    // scheduler from its own threads.
+    cx.executor().allow_parking();
     let handle = cx.update(|cx| {
         ui::init(AppState::new(None), cx);
         cx.set_reduce_motion(true);

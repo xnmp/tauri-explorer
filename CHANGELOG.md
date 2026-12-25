@@ -17,6 +17,10 @@ more thorough Bevel.
 - System folders such as Documents, Google Drive and other cloud and remote
   places, mounted drives and the Recycle Bin can be dragged from the sidebar to
   a pane, as bookmarks and recent folders can (#2401).
+- Folders on a remote mount (rclone or GVfs) show changes made on the other
+  machine within a few seconds (#2413).
+- Plugins can open a folder in the active pane, run a method as the app starts,
+  and be installed without a web frontend (#2413).
 
 ### Changed
 
@@ -24,6 +28,8 @@ more thorough Bevel.
   rest of the window, with dotted tree lines, plus and minus boxes and real
   buttons (#2403).
 - Terminal: the "1 of 8" count shows only while the status bar is on (#2402).
+- Git status and Source Control are not read automatically on a remote mount,
+  where they could take minutes (#2413).
 
 ### Fixed
 

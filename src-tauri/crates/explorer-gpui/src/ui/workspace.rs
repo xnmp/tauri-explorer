@@ -2977,12 +2977,17 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    /// Whether the shown tab's panes are titled, in any layout (#2409).
+    fn titles_panes(&self, cx: &App) -> bool {
+        let panes = self.model.active_tab().panes().len();
+        AppState::get(cx).settings.show_folder_title
+            && crate::domain::pane_title::adds_a_name(panes, self.shows_tab_strip(cx))
+    }
+
     /// The title on pane `id`'s edge, where it has one: the layout does not
     /// frame it, and its address bar does not name the folder (#2402).
     fn pane_title(&self, id: PaneId, lt: &LayoutTokens, cx: &App) -> Option<PaneTitle> {
-        let shown = AppState::get(cx).settings.show_folder_title
-            && lt.frame.is_none()
-            && !self.shows_address_bar(id, cx);
+        let shown = self.titles_panes(cx) && lt.frame.is_none() && !self.shows_address_bar(id, cx);
         shown.then(|| PaneTitle::new(lt, self.panes[&id].read(cx).header_fill(cx)))
     }
 
@@ -4831,6 +4836,7 @@ impl Render for WorkspaceView {
         } else {
             HashMap::new()
         };
+        let titled = self.titles_panes(cx);
         let owner = SplitOwner {
             this: cx.entity().downgrade(),
             tab: tab.id,
@@ -4841,7 +4847,7 @@ impl Render for WorkspaceView {
                     // The count in a frame's foot is the status bar's kind
                     // of detail, and goes with it.
                     let (title, foot) = self.panes[id].read(cx).caption();
-                    let title = match settings.show_folder_title {
+                    let title = match titled {
                         true => title,
                         false => SharedString::default(),
                     };
@@ -4979,7 +4985,7 @@ impl Render for WorkspaceView {
             .children(ring);
         let framed = tk.bevel.filter(|_| !split);
         // Untitled, a lone pane needs no other mark of the focus.
-        let pane = match framed.zip(owner.frame_text(active_id, settings.show_folder_title)) {
+        let pane = match framed.zip(owner.frame_text(active_id, titled)) {
             Some((b, text)) => bevel::window(pane, text, &b, &tk)
                 .flex_1()
                 .into_any_element(),

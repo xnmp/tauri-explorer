@@ -1006,10 +1006,8 @@ fn lines_in(cx: &mut TestAppContext, fx: &Fixture, colour: gpui_kit::Hsla) -> Ve
 #[gpui_kit::test]
 fn terminal_frames_line_up_and_break_round_their_titles(cx: &mut TestAppContext) {
     for zoom in [100u32, 125] {
-        let z = zoom as f32 / 100.;
         let fx = fixture_with(cx, 1200., TERMINAL_ID, |s| {
             s.theme = "dark".into();
-            s.show_window_controls = true;
         });
         set_zoom(cx, &fx, zoom);
         click(cx, &fx, SharedString::from(entry(&fx, "notes.md")));
@@ -1031,7 +1029,7 @@ fn terminal_frames_line_up_and_break_round_their_titles(cx: &mut TestAppContext)
         let title = |text: &str| {
             texts
                 .iter()
-                .find(|t| t.text() == text && t.bounds().top() > px(20. * z))
+                .find(|t| t.text() == text)
                 .unwrap_or_else(|| panic!("{text} in a frame"))
                 .bounds()
         };

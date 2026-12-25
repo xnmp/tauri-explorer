@@ -509,7 +509,7 @@ import { nextRemovableRoot } from "$lib/domain/drives";
 
   .explorer-pane.inactive:hover {
     opacity: 0.9;
-    border-color: var(--text-tertiary);
+    border-color: color-mix(in srgb, var(--text-tertiary) 45%, transparent);
   }
 
   .pane-content {

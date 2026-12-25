@@ -1248,7 +1248,7 @@ pub const ROWS: &[SettingRow] = &[
         Appearance,
         Some("Window"),
         "Show Folder Title",
-        "Name each pane's folder on its edge. Terminal and Bevel always do; other layouts do while the address bar is hidden",
+        "Name each pane's folder on its edge, in a split or while the tab strip is hidden. Layouts that draw no frame (all but Terminal and Bevel) show it only without the address bar",
         ["pane title", "caption", "header"],
         TOGGLE
     ),

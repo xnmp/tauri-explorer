@@ -52,6 +52,9 @@ pub struct Settings {
     pub default_file_view: String,
     pub show_sidebar: bool,
     pub show_address_bar: bool,
+    /// Panes are titled with their folder (#2402): always where the layout
+    /// frames them, elsewhere while their address bar is hidden.
+    pub show_folder_title: bool,
     pub show_status_bar: bool,
     /// Minimise / maximise / close in the title row (off macOS). Off, a
     /// lone single-pane tab hides the whole row (`domain::titlebar`).
@@ -233,6 +236,7 @@ impl Default for Settings {
             default_file_view: String::new(),
             show_sidebar: true,
             show_address_bar: true,
+            show_folder_title: true,
             show_status_bar: true,
             show_window_controls: true,
             integrated_title_bar: false,
@@ -324,7 +328,13 @@ pub fn webview_defaults() -> serde_json::Map<String, serde_json::Value> {
         Ok(serde_json::Value::Object(m)) => m,
         _ => serde_json::Map::new(),
     };
-    for gpui_only in ["sidebarWidth", "millerWidth", "scmPanelWidth", "appIcon"] {
+    for gpui_only in [
+        "sidebarWidth",
+        "millerWidth",
+        "scmPanelWidth",
+        "appIcon",
+        "showFolderTitle",
+    ] {
         map.remove(gpui_only);
     }
     map.insert(
@@ -335,11 +345,15 @@ pub fn webview_defaults() -> serde_json::Map<String, serde_json::Value> {
 }
 
 /// What this shell's Reset All writes: the WebView's defaults and the
-/// default app icon, a preference only this shell has. Panel sizes, which it
+/// defaults of the preferences only this shell has. Panel sizes, which it
 /// also keeps to itself, survive a reset as the WebView's do.
 pub fn reset_defaults() -> serde_json::Map<String, serde_json::Value> {
     let mut map = webview_defaults();
     map.insert("appIcon".into(), Settings::default().app_icon.into());
+    map.insert(
+        "showFolderTitle".into(),
+        Settings::default().show_folder_title.into(),
+    );
     map
 }
 
@@ -758,6 +772,7 @@ define_setting_keys! {
         RowThumbnails("row-thumbnails") => row_thumbnails,
         ShowSidebar("show-sidebar") => show_sidebar,
         ShowAddressBar("show-address-bar") => show_address_bar,
+        ShowFolderTitle("show-folder-title") => show_folder_title,
         ShowStatusBar("show-status-bar") => show_status_bar,
         ShowWindowControls("show-window-controls") => show_window_controls,
         IntegratedTitleBar("integrated-title-bar") => integrated_title_bar,
@@ -1226,6 +1241,15 @@ pub const ROWS: &[SettingRow] = &[
         "Show the path bar above the file list",
         search: "Display the breadcrumb/path bar above the file list",
         [],
+        TOGGLE
+    ),
+    row!(
+        ShowFolderTitle,
+        Appearance,
+        Some("Window"),
+        "Show Folder Title",
+        "Name each pane's folder on its edge. Terminal and Bevel always do; other layouts do while the address bar is hidden",
+        ["pane title", "caption", "header"],
         TOGGLE
     ),
     row!(
@@ -1817,6 +1841,8 @@ mod tests {
                     "Thumbnails in Details and List",
                     "Show Sidebar",
                     "Show Address Bar",
+                    // This shell's own (#2402).
+                    "Show Folder Title",
                     "Show Status Bar",
                     "Show Window Controls",
                     "Zoom",

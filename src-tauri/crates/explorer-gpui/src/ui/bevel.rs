@@ -195,16 +195,19 @@ pub fn caption(text: FrameText, b: &Bevel, tk: &Tokens) -> Observed {
         )
 }
 
-/// `content` in a raised box under its title bar.
+/// `content` in a raised box under its title bar. Without a title it has no
+/// bar, and the focused one is marked by its box instead (#2402).
 pub fn window(content: impl IntoElement, text: FrameText, b: &Bevel, tk: &Tokens) -> Div {
+    let titled = !text.title.is_empty();
     raised(div(), b, tk)
+        .when(!titled && text.active, |d| d.bg(hsla(b.caption.0)))
         .relative()
         .flex()
         .flex_col()
         .min_w_0()
         .min_h_0()
         .p(tk.px(PAD))
-        .child(caption(text, b, tk))
+        .when(titled, |d| d.child(caption(text, b, tk)))
         .child(
             div()
                 .flex_1()

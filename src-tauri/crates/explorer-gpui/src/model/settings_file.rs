@@ -1300,7 +1300,7 @@ mod tests {
             "pluginsEnabled": {"ai-rename": false}, "terminalShortcuts": {"x": "y"},
             "defaultFileView": "trace", "pluginColumnVisibility": {"c": true},
             "columnVisibility": {"date": false}, "tabTitleGitRoot": false,
-            "showHidden": true, "sidebarWidth": 300, "millerWidth": 333,
+            "showFolderTitle": false, "showHidden": true, "sidebarWidth": 300, "millerWidth": 333,
             "customExtra": {"kept": 1}, "settingsVersion": 3
         });
         write(&path, before.clone());
@@ -1310,8 +1310,9 @@ mod tests {
         // The WebView's result, from its DEFAULT_SETTINGS.
         let mut expected = before.as_object().unwrap().clone();
         expected.extend(crate::domain::settings::webview_defaults());
-        // This shell's own preference is reset with them.
+        // This shell's own preferences are reset with them.
         expected.insert("appIcon".into(), json!("sunset"));
+        expected.insert("showFolderTitle".into(), json!(true));
         assert_eq!(after, Value::Object(expected));
         for (key, want) in [
             ("zoomLevel", json!(100)),

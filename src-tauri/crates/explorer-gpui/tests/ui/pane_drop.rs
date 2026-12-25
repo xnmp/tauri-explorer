@@ -837,6 +837,72 @@ fn the_highlight_is_the_new_panes_box_in_every_layout(cx: &mut TestAppContext) {
     }
 }
 
+/// A pane titled on its edge (#2402) splits into two that are too: the
+/// highlight is the box each stands in with its title.
+#[gpui_kit::test]
+fn the_highlight_covers_a_titled_pane_with_its_title(cx: &mut TestAppContext) {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID] {
+        for side in SIDES {
+            let fx = fixture_with(cx, |s| {
+                s.layout_theme = layout.into();
+                s.show_address_bar = false;
+            });
+            let case = format!("{layout}, {side:?}");
+            let from = bookmark(cx, &fx);
+            let to = edge(pane_column(cx, &fx), side, 40.);
+            hold(cx, &fx, from, to);
+            let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+            release(cx, &fx, to);
+            let new = active(cx, &fx);
+            let slot = named(cx, &fx, format!("pane-slot-{new}"));
+            assert_same_box(highlight, slot, &case);
+            cx.update_window(fx.handle, |_, w, _| w.remove_window())
+                .unwrap();
+        }
+    }
+}
+
+/// While a pane opens above a titled one, the part of the old pane it has not
+/// taken yet reaches down to that pane's box, over the title's room.
+#[gpui_kit::test]
+fn a_pane_opening_above_a_titled_one_leaves_no_gap(cx: &mut TestAppContext) {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID] {
+        let fx = fixture_with(cx, |s| {
+            s.layout_theme = layout.into();
+            s.show_address_bar = false;
+        });
+        let source = active(cx, &fx);
+        let from = bookmark(cx, &fx);
+        let to = edge(pane_column(cx, &fx), Side::Up, 40.);
+        hold(cx, &fx, from, to);
+        cx.update(|cx| cx.set_reduce_motion(false));
+        let up = MouseUpEvent {
+            button: MouseButton::Left,
+            position: to,
+            click_count: 1,
+            ..Default::default()
+        };
+        send(cx, &fx, up.to_platform_input());
+        tick(cx, &fx, Duration::from_millis(40));
+        let slot = named(cx, &fx, format!("pane-slot-{source}"));
+        let box_top = named(cx, &fx, format!("pane-frame-{source}")).top();
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        let held = quads
+            .iter()
+            .map(|q| common::paint::f32_bounds_scaled(q.bounds, scale))
+            .filter(|b| (b.size.width - f32::from(slot.size.width)).abs() < 1.)
+            .find(|b| b.top() < f32::from(slot.top()) - 1. && b.bottom() > f32::from(slot.top()));
+        let held = held.unwrap_or_else(|| panic!("{layout}: the held part"));
+        assert!(
+            held.bottom() >= f32::from(box_top),
+            "{layout}: {held:?} ends above {box_top:?}"
+        );
+        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
 /// It is painted in the theme's accent, with a split pane's corners.
 #[gpui_kit::test]
 fn the_highlight_wears_the_layouts_corners_and_the_accent(cx: &mut TestAppContext) {

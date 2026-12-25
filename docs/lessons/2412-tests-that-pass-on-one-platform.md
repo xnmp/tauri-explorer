@@ -28,3 +28,9 @@ the survivor was waiting in.
 
 **Rule.** A deadline that guards against "never" can be long: a process that
 loops for ever or a lane that is blocked still fails it.
+
+**And once more for v0.54.1.** The table for #2409 asked for a shown strip through
+`show_window_controls`, which macOS ignores. GitHub had no Mac for the release
+commit, so `release-gate` passed without that result; the log of the superseded
+run before it had the failure. A test of the window's chrome sets
+`AppState::window_os`, and with `WindowOs::Mac` Linux shows what a Mac will.

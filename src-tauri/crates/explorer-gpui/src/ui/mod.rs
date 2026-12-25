@@ -39,6 +39,7 @@ pub mod open_with;
 pub mod opened;
 pub mod option_picker;
 pub mod pane;
+mod pane_title;
 pub mod picker;
 pub mod plugin_keys;
 pub mod plugin_surface;

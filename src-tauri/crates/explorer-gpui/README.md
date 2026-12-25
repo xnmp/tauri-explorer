@@ -225,7 +225,11 @@ Bevel (#2388) is this shell's own too. Its stylesheet sets
 `Tokens::bevel`; `ui::bevel` draws every edge, title bar, push button and
 well from it, and a view asks `tk.bevel`, never the layout's id. While it is
 set, `Tokens::radius` is 0 and `Tokens::scrollbar` is the 16px bar with arrow
-buttons. It suggests the Pixel icons (`domain::file_icons::pixel`, drawn as
+buttons. A bar over or under content is `bevel::strip`, a flat button takes
+`bevel::push`, a tree's lines are `bevel::dots` and its toggle
+`bevel::fold_box`, and a plain line on the content is `bevel::ink`, never the
+edge's shade, which a dark theme's well hides. Nothing there fades, glows or
+is rounded. It suggests the Pixel icons (`domain::file_icons::pixel`, drawn as
 text grids).
 
 Show Folder Title (#2402, on by default; "Toggle Folder Title") names each

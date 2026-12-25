@@ -21,6 +21,7 @@ use crate::domain::navigation::{NavKey, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::{paths, wire};
 use crate::ui::a11y_probe::probe;
 use crate::ui::app_state::AppState;
+use crate::ui::bevel;
 use crate::ui::scrollbar::{self, ModelScroll};
 use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
@@ -670,6 +671,8 @@ impl PaneView {
             .gtk_tooltip(title)
             // The button, not the row under it, takes the press.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .map(|d| bevel::push(d, true, false, tk))
+            .when(tk.bevel.is_some(), |d| d.h(tk.px(16.)).px(tk.px(6.)))
             .child(label.clone().test_text(label))
     }
 
@@ -695,12 +698,22 @@ impl PaneView {
         let dragging = self.peek.grip.as_ref().is_some_and(|g| g.path == card.path);
         let key_path = card.path.clone();
         let most = list_flow::grip_key_rows(GripKey::End, start, content, rows, limit);
-        let pill = div()
-            .w(tk.px(38.))
-            .h(tk.px(4.))
-            .rounded(px(2.))
-            .bg(tk.c(|t| t.text_tertiary))
-            .opacity(if dragging { 0.7 } else { 0.35 });
+        let pill = match &tk.bevel {
+            Some(b) => bevel::raised(div(), b, tk)
+                .w(tk.px(38.))
+                .h(tk.px(bevel::GRIP)),
+            None => div()
+                .w(tk.px(38.))
+                .h(tk.px(4.))
+                .rounded(px(2.))
+                .bg(tk.c(|t| t.text_tertiary))
+                .opacity(if dragging { 0.7 } else { 0.35 }),
+        };
+        // On the frame, where the card has one.
+        let (grip_bottom, more_bottom) = match tk.bevel {
+            Some(_) => (-7., -8.),
+            None => (-5., -7.),
+        };
         let on_key = move |this: &mut Self, key, cx: &mut Context<Self>| {
             let next = list_flow::grip_key_rows(key, start, content, this.flow_rows(), limit);
             if next != start {
@@ -719,7 +732,7 @@ impl PaneView {
                 tk,
                 cx,
             )
-            .bottom(tk.px(-5.))
+            .bottom(tk.px(grip_bottom))
             .left(tk.px(COLUMN_WIDTH / 2.0 - 26.0))
             // GPUI runs the last listener first: this one before the grip's
             // own, which stops the press.
@@ -756,7 +769,7 @@ impl PaneView {
             out.push(
                 self.more_button(&card.path, more, title, tk)
                     .absolute()
-                    .bottom(tk.px(-7.))
+                    .bottom(tk.px(more_bottom))
                     .left(tk.px(COLUMN_WIDTH / 2.0 + 30.0))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_list_stage(&target, Some(stage), cx)
@@ -792,6 +805,8 @@ impl PaneView {
             .rows
             .groups
             .iter()
+            // Each row draws its own part of a tree's dotted lines.
+            .filter(|_| tk.bevel.is_none())
             .filter(|g| {
                 g.start_row >= card.start && g.end_row <= card.end && g.end_row > g.start_row
             })
@@ -831,6 +846,13 @@ impl PaneView {
                         .right(gutter)
                         .top(tk.px(offset as f32 * slot - top))
                         .h(tk.px(slot))
+                        .children(self.branches(
+                            card.start + offset,
+                            carets,
+                            if carets { 17.0 } else { 18.0 },
+                            folder_peek::LIST_INDENT,
+                            tk,
+                        ))
                         .child(el)
                         .into_any_element(),
                 )
@@ -856,7 +878,7 @@ impl PaneView {
             .w_full()
             .h(tk.px(visible as f32 * slot))
             .overflow_hidden()
-            .rounded_b(px(8.))
+            .rounded_b(tk.fixed_radius(8.))
             .on_scroll(cx.listener(move |this, e: &ScrollEvent, w, cx| {
                 // A card's wheel stops the event: release the keyboard
                 // reveal's hold on the scroll here.
@@ -884,7 +906,14 @@ impl PaneView {
                 },
                 tk,
             ))
-            .children(fades);
+            .children(fades)
+            .children(tk.bevel.map(|b| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .border(tk.px(1.))
+                    .border_color(bevel::ink(&b))
+            }));
         // A press in the card between rows is not the list's background.
         let body = self.claim_press(body, cx);
         self.drop_into(body, card.path.clone(), cx)

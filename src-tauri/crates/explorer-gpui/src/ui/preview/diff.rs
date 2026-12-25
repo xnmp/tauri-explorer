@@ -295,7 +295,7 @@ impl PreviewView {
             .whitespace_nowrap()
             .overflow_hidden()
             .text_ellipsis()
-            .child(badge.to_uppercase().test_text(badge));
+            .child(chrome::badge_text(&badge, tk).test_text(badge));
         // `.diff-actions`: 6px apart in 6px 12px, wrapping.
         let actions_el = div()
             .id("diff-actions")
@@ -308,6 +308,7 @@ impl PreviewView {
             .py(tk.px(6.))
             .border_b_1()
             .border_color(divider)
+            .map(|d| crate::ui::bevel::strip(d, tk))
             .children(actions);
         let lines_el = div()
             .id("preview-diff-lines")
@@ -487,6 +488,10 @@ impl PreviewView {
                     s.bg(hover).text_color(primary)
                 }
             })
+            .map(|d| crate::ui::bevel::push(d, true, false, tk))
+            .when(danger && tk.bevel.is_some(), |d| {
+                d.text_color(tk.c(|t| t.status_text.critical))
+            })
             .child(label.test_text(label));
         let press = keyed::press(cx, move |this, _, cx| this.request(request.clone(), cx));
         keyed::control(button, button_stop(id.into(), tk), press, tk, window, cx).into_any_element()
@@ -659,6 +664,10 @@ impl PreviewView {
                 tk.c(|t| t.text_secondary)
             })
             .cursor_pointer()
+            .map(|d| crate::ui::bevel::push(d, true, false, tk))
+            .when(danger && tk.bevel.is_some(), |d| {
+                d.text_color(tk.c(|t| t.status_text.critical))
+            })
             .child(label.test_text(label));
         let press = keyed::press(cx, move |this, _, cx| {
             this.request(DiffRequest::Op(op, Some(patch.clone())), cx)
@@ -673,7 +682,7 @@ impl PreviewView {
 fn button_stop(id: SharedString, tk: &Tokens) -> keyed::Stop {
     keyed::Stop {
         id,
-        radius: tk.px(crate::ui::modal::RADIUS_SM),
+        radius: tk.radius(crate::ui::modal::RADIUS_SM),
         keys: keyed::Keys::Button,
         click: true,
     }

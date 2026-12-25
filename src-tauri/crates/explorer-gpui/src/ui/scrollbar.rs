@@ -6,6 +6,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -93,10 +94,12 @@ fn overlay<H: ScrollbarHandle + Clone>(
     tk: &Tokens,
 ) -> impl IntoElement {
     let scroller = handle.clone();
+    let (seen, showing) = (handle.clone(), shows(handle, vertical));
     Overlay {
         id: id.into(),
         bar,
-        showing: shows(handle, vertical),
+        showing,
+        settled: Rc::new(move || showing || !shows(&seen, vertical)),
         step: Rc::new(move |by| scroller.set_offset(stepped(&scroller, vertical, by))),
         vertical,
         tk: *tk,
@@ -127,6 +130,10 @@ struct Overlay {
     id: ElementId,
     bar: Scrollbar,
     showing: bool,
+    /// Whether this frame's content, once laid out, has the bar it needs. Only
+    /// a missing one is a fault to redraw for: its room can narrow the content
+    /// to fit again, and going back would then never end.
+    settled: Rc<dyn Fn() -> bool>,
     /// Scrolls by a distance (the arrow buttons).
     step: Rc<dyn Fn(Pixels)>,
     vertical: bool,
@@ -142,6 +149,7 @@ impl RenderOnce for Overlay {
                 .tk
                 .px(crate::ui::layout::tokens(window, cx).radius * 1.2),
         };
+        let settled = self.settled;
         bar_overlay(
             self.id,
             self.bar.track_margin(margin),
@@ -150,6 +158,13 @@ impl RenderOnce for Overlay {
             self.vertical,
             &self.tk,
         )
+        // The strip, the arrows and the content's room for them were chosen
+        // from the last frame's sizes.
+        .on_prepaint(move |_, window, _| {
+            if !settled() {
+                crate::ui::redraw_after_frame(window);
+            }
+        })
     }
 }
 
@@ -160,7 +175,7 @@ fn bar_overlay(
     step: Rc<dyn Fn(Pixels)>,
     vertical: bool,
     tk: &Tokens,
-) -> impl IntoElement {
+) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
     let spec = tk.scrollbar();
     let gutter = tk.px(spec.gutter);
     let rest = tk.px(spec.rest_width);

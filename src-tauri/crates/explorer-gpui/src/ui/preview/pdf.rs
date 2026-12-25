@@ -950,13 +950,16 @@ impl PdfViewer {
                 // transparent until its page is drawn.
                 .when_some(drawn, |d, (image, links)| {
                     d.bg(gpui_kit::white())
-                        .shadow(vec![BoxShadow {
-                            color: hsla(0., 0., 0., 0.2),
-                            offset: point(px(0.), px(unit)),
-                            blur_radius: px(6. * unit),
-                            spread_radius: px(0.),
-                            inset: false,
-                        }])
+                        .shadow(vec![crate::ui::bevel::sheet(
+                            BoxShadow {
+                                color: hsla(0., 0., 0., 0.2),
+                                offset: point(px(0.), px(unit)),
+                                blur_radius: px(6. * unit),
+                                spread_radius: px(0.),
+                                inset: false,
+                            },
+                            &tk,
+                        )])
                         .child(
                             img(ImageSource::Render(image))
                                 .object_fit(ObjectFit::Fill)

@@ -71,29 +71,33 @@ pub struct Row {
 
 /// What a row is to a drag (`FilesSidebarView.svelte`): system folders and
 /// user bookmarks are `.bookmark-drop-target`s, a user bookmark also
-/// reorders, and a Recent folder drags to be pinned.
+/// reorders, and a Recent folder drags to be pinned. Every row with a
+/// folder drags to a pane (#2401): system folders, mounted drives and the
+/// Recycle Bin (`Place`) only there, and an unmounted drive (`None`) not at
+/// all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowDrag {
     None,
-    Target,
+    Place,
+    System,
     Bookmark,
     Recent,
 }
 
 impl RowDrag {
     fn is_target(self) -> bool {
-        matches!(self, RowDrag::Target | RowDrag::Bookmark)
+        matches!(self, RowDrag::System | RowDrag::Bookmark)
     }
 }
 
-/// A sidebar row being dragged: a user bookmark (`reorders`) moves among
-/// the bookmarks, found by its path at the drop; a Recent folder pins on
-/// Bookmarks. Over a pane it opens in a new one (`workspace::pane_drop`);
+/// A sidebar row being dragged: a user bookmark moves among the bookmarks,
+/// found by its path at the drop; a Recent folder pins on Bookmarks; any
+/// other row does nothing there. Over a pane it opens in a new one (`workspace::pane_drop`);
 /// no drop can move the folder (`nativeCopyPolicy: "link"`).
 #[derive(Clone, Debug)]
 pub struct BookmarkDrag {
     pub path: String,
-    pub reorders: bool,
+    pub row: RowDrag,
     /// The window it was dragged in.
     pub source: WeakEntity<WorkspaceView>,
 }
@@ -152,7 +156,11 @@ fn drive_rows(drives: &[Drive], cloud: bool) -> Vec<Row> {
             detail: d.path.as_ref().and(d.detail.clone()),
             mount: d.path.is_none().then(|| d.device_id.clone()).flatten(),
             button: true,
-            drag: RowDrag::None,
+            drag: if d.path.is_some() {
+                RowDrag::Place
+            } else {
+                RowDrag::None
+            },
         })
         .collect()
 }
@@ -182,7 +190,7 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             detail: None,
             mount: None,
             button: false,
-            drag: RowDrag::Target,
+            drag: RowDrag::System,
         })
         .collect();
     bookmarks.extend(store.bookmarks.iter().map(|p| {
@@ -212,7 +220,7 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             detail: None,
             mount: None,
             button: true,
-            drag: RowDrag::None,
+            drag: RowDrag::Place,
         });
     }
     let mut out = vec![Section {
@@ -614,8 +622,8 @@ pub fn render(
                                         let cursor = if ws.opens_new_pane(at, window, cx) {
                                             CursorStyle::Arrow
                                         } else {
-                                            let reorder = e.drag(cx).reorders;
-                                            drop::drag_cursor(reorder, e.bounds.contains(&at))
+                                            let row = e.drag(cx).row;
+                                            drop::drag_cursor(row, e.bounds.contains(&at))
                                         };
                                         if cx.active_drag_cursor_style() != Some(cursor) {
                                             cx.set_active_drag_cursor_style(cursor, window);
@@ -960,8 +968,9 @@ fn drop_hint(hint: &str, tk: &Tokens) -> Div {
 
 /// A row's part in drags: drop-target rows take drops and show the
 /// `.drop-target` ring under one; a user bookmark drags to reorder (dimmed
-/// while it does, the row it would land on drawing the insertion line) and
-/// a Recent folder drags to be pinned, both carrying the entry ghost.
+/// while it does, the row it would land on drawing the insertion line), a
+/// Recent folder drags to be pinned and any other row only to a pane, all
+/// carrying the entry ghost.
 #[allow(clippy::too_many_arguments)]
 fn drag_row<E>(
     el: E,
@@ -992,19 +1001,17 @@ where
         });
         el = drop::drop_target(el, Some((kind, path.clone())), cx);
     }
-    let reorders = match kind {
-        RowDrag::Bookmark => true,
-        RowDrag::Recent => false,
-        _ => return el,
-    };
-    let (dragging, lands_here) = if reorders {
+    if kind == RowDrag::None {
+        return el;
+    }
+    let (dragging, lands_here) = if kind == RowDrag::Bookmark {
         over.reorder(i, &path, cx)
     } else {
         (false, false)
     };
     let drag = BookmarkDrag {
         path,
-        reorders,
+        row: kind,
         source: cx.weak_entity(),
     };
     el.when(dragging, |d| d.opacity(0.5))

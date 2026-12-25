@@ -85,7 +85,9 @@ impl Over {
     /// it (`.user-bookmark.drop-target`'s insertion line).
     pub(super) fn reorder(self, place: usize, path: &str, cx: &App) -> (bool, bool) {
         match cx.active_drag_value::<BookmarkDrag>() {
-            Some(d) if d.reorders => (d.path == path, d.path != path && self.row == Some(place)),
+            Some(d) if d.row == RowDrag::Bookmark => {
+                (d.path == path, d.path != path && self.row == Some(place))
+            }
             _ => (false, false),
         }
     }
@@ -110,7 +112,15 @@ pub(super) fn ringed<E: InteractiveElement>(
     })
     .drag_over::<TrashDrag>(move |s, _, _, _| ring(s))
     .drag_over::<ExternalPaths>(move |s, _, _, _| ring(s))
-    .drag_over::<BookmarkDrag>(move |s, d, _, _| if d.reorders { s } else { ring(s) })
+    .drag_over::<BookmarkDrag>(
+        move |s, d, _, _| {
+            if d.row == RowDrag::Recent {
+                ring(s)
+            } else {
+                s
+            }
+        },
+    )
 }
 
 /// What the drag in flight drops on Bookmarks; `None` when they take
@@ -123,7 +133,7 @@ fn active_source(cx: &App) -> Option<Source> {
         return Some(Source::Trash);
     }
     if let Some(d) = cx.active_drag_value::<BookmarkDrag>() {
-        return (!d.reorders).then_some(Source::Folders);
+        return (d.row == RowDrag::Recent).then_some(Source::Folders);
     }
     let paths = cx.active_drag_value::<ExternalPaths>()?.paths();
     Some(mutations::os_drag_kind(paths, cx))
@@ -149,12 +159,13 @@ fn pin(paths: &[PathBuf], cx: &mut App) {
 /// The drag's cursor while a sidebar row is dragged
 /// (`use-sidebar-drag.svelte.ts`): `copy` over Bookmarks for a Recent
 /// folder, `move` for a reorder (the HTML5 drag's `dropEffect: move`), and
-/// `not-allowed` elsewhere but over a pane it would split.
-pub(super) fn drag_cursor(reorder: bool, inside: bool) -> CursorStyle {
-    match (inside, reorder) {
-        (false, _) => CursorStyle::OperationNotAllowed,
-        (true, false) => CursorStyle::DragCopy,
-        (true, true) => CursorStyle::Move,
+/// `not-allowed` elsewhere but over a pane it would split. Bookmarks
+/// take no other row.
+pub(super) fn drag_cursor(row: RowDrag, inside: bool) -> CursorStyle {
+    match row {
+        RowDrag::Recent if inside => CursorStyle::DragCopy,
+        RowDrag::Bookmark if inside => CursorStyle::Move,
+        _ => CursorStyle::OperationNotAllowed,
     }
 }
 
@@ -189,11 +200,11 @@ pub(super) fn drop_target<E: InteractiveElement>(
             }
         },
     );
-    el.on_drop(move |d: &BookmarkDrag, _, cx| match &row {
-        _ if !d.reorders => AppState::update_store(cx, |s| {
+    el.on_drop(move |d: &BookmarkDrag, _, cx| match (d.row, &row) {
+        (RowDrag::Recent, _) => AppState::update_store(cx, |s| {
             s.add_bookmark(&d.path);
         }),
-        Some((RowDrag::Bookmark, onto)) => AppState::update_store(cx, |s| {
+        (RowDrag::Bookmark, Some((RowDrag::Bookmark, onto))) => AppState::update_store(cx, |s| {
             s.bookmarks = bookmark_drop::reorder(&s.bookmarks, &d.path, onto)
         }),
         _ => {}

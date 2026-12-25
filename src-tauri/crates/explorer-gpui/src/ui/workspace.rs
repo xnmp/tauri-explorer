@@ -5516,6 +5516,7 @@ impl WorkspaceView {
             let native = wire::native(&path);
             move || native.is_absolute() && native.is_dir()
         });
+        let from = self.active_pane().read(cx).state.path().to_string();
         let pane = self.active_pane().downgrade();
         cx.spawn_in(window, async move |_, cx| {
             let is_dir = is_dir.await;
@@ -5525,8 +5526,12 @@ impl WorkspaceView {
                     return crate::ui::plugins::report_failure(&owner, &error, window, cx);
                 }
                 let _ = pane.update(cx, |pane, cx| {
-                    pane.hide_graph(window, cx);
-                    pane.navigate_exact(&path, cx);
+                    // The user went elsewhere while the folder was slow.
+                    if pane.state.path() == from {
+                        pane.hide_graph(window, cx);
+                        let path = paths::normalize_input(&path, None);
+                        pane.navigate_exact(&path, cx);
+                    }
                 });
             });
         })

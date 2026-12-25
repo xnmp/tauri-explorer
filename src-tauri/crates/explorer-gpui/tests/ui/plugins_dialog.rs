@@ -2065,9 +2065,10 @@ fn a_plugin_opens_a_folder_in_the_active_pane_or_says_why_not(cx: &mut TestAppCo
     ] {
         let (now, said) = open("new", not_a_folder);
         assert_eq!(now, start, "{not_a_folder}");
-        assert!(said.contains("is not a folder"), "{said}");
+        let expected = format!("{not_a_folder} is not a folder");
+        assert!(said.contains(&expected), "{not_a_folder}: {said}");
     }
-    let (now, _) = open("new", &folder);
+    let (now, _) = open("new", &format!("{folder}/"));
     assert_eq!(now, folder);
 }
 

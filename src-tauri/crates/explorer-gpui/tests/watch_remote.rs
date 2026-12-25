@@ -115,11 +115,27 @@ fn a_hung_mount_holds_up_no_folder_elsewhere_and_is_heard_again_later() {
     assert!(heard(&mut rx, REMOTE_POLL * 3), "a change once it answers");
 }
 
+/// A screen of folder tiles would be a screen of folders listed again and
+/// again; one that a view also lists is looked at.
+#[test]
+#[ignore = "needs rclone and FUSE"]
+fn a_folder_drawn_only_as_a_preview_is_not_looked_at() {
+    let mount = Mount::new();
+    let watch = (NotifyWatcher.preview_registration(&mount.near()).work)();
+    let (_guard, mut rx) = watch.expect("watched");
+    std::fs::write(mount.far().join("two.txt"), "2").unwrap();
+    assert!(!heard(&mut rx, REMOTE_POLL * 5 / 2));
+    let (_listed, _rx) = NotifyWatcher.watch(&mount.near()).expect("watched");
+    std::fs::write(mount.far().join("three.txt"), "3").unwrap();
+    assert!(heard(&mut rx, REMOTE_POLL * 5 / 2));
+}
+
 /// Git reads a whole work tree, folder by folder: not over a network unasked.
 #[test]
 #[ignore = "needs rclone and FUSE"]
 fn git_is_not_read_on_a_remote_mount_and_is_on_the_folder_itself() {
-    use explorer_gpui::model::{git::load_badges, pane::read_listing};
+    use explorer_gpui::model::git::{load_badges, load_scm};
+    use explorer_gpui::model::pane::read_listing;
     let mount = Mount::new();
     let repo = mount.far().join("repo");
     git2::Repository::init(&repo).unwrap();
@@ -133,6 +149,12 @@ fn git_is_not_read_on_a_remote_mount_and_is_on_the_folder_itself() {
     let badges = |dir: &PathBuf| load_badges(dir.to_str().unwrap(), &AtomicBool::new(false));
     assert_eq!(badges(&repo).unwrap().statuses.len(), 1);
     assert_eq!(badges(&near).unwrap(), Default::default());
+    let scm = |dir: &PathBuf| {
+        let scans = explorer_gpui::model::status_scan::StatusScans::default();
+        load_scm(&scans, dir.to_str().unwrap(), Instant::now())
+    };
+    assert!(scm(&repo).is_ok());
+    assert!(scm(&near).unwrap_err().contains("remote folder"));
     assert!(NotifyWatcher.watch_repo(&repo).is_some());
     assert!(NotifyWatcher.watch_repo(&near).is_none());
     let marked = |dir: PathBuf| {

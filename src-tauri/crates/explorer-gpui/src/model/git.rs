@@ -313,12 +313,16 @@ pub struct ScmSnapshot {
 
 /// Blocking: the repository status for the panel of a pane showing `dir`,
 /// through the scan it shares with the git graph's Uncommitted Changes row
-/// (A:203): one that started at or after `floor`.
+/// (A:203): one that started at or after `floor`. Refused on a remote mount,
+/// as in [`load_badges`]: every change there would start another scan.
 pub fn load_scm(
     scans: &crate::model::status_scan::StatusScans,
     dir: &str,
     floor: std::time::Instant,
 ) -> Result<ScmSnapshot, String> {
+    if is_remote_mount(&crate::domain::wire::native(dir)) {
+        return Err("Git status is not read in a remote folder: it can take minutes.".into());
+    }
     let Some(scope) = scope(dir) else {
         return Ok(ScmSnapshot {
             summary: git_scm::map_non_repo(),

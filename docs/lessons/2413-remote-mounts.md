@@ -15,13 +15,15 @@ rescan stays with `domain::refresh` and no view knows about remote folders. The
 other end is the mount's: keep its listing cache under 5 s.
 
 **Tried first and wrong.** Announcing remote folders on a timer. Every tick
-would also have read the folder previews and Git status again.
+would also have read the folder previews and Git status again. Folder tiles
+keep their ordinary watch only, or a screen of them would be listed each time.
 
 **Automatic Git work.** Measured through `rclone mount` over a real `sshd` with a
 30 ms round trip, on this repository: `git status` over 100 s (0.26 s locally),
 a recursive watch's walk of its folders over 20 s, and a `.git` probe in each of
 200 listed folders over 20 s, on top of 0.4 s for the listing. None of the three runs on
-a remote mount now. Thumbnails stayed: a 2 MB photo takes 0.5 s in the
+a remote mount now, and the Source Control panel says so instead of starting a
+scan at every change. Thumbnails stayed: a 2 MB photo takes 0.5 s in the
 background and holds nothing up.
 
 **Also found.** An SDK 4 package without a web frontend passed its manifest

@@ -73,6 +73,13 @@ pub trait DirWatcher {
     /// [`DirWatcher::watch`] as work for a blocking pool.
     fn registration(&self, dir: &Path) -> PendingWatch;
 
+    /// [`DirWatcher::registration`] for a folder whose preview alone is drawn.
+    /// Its folder's listing already shows the changes that matter, so on a
+    /// remote mount it is not looked at itself: a screen of them would be.
+    fn preview_registration(&self, dir: &Path) -> PendingWatch {
+        self.registration(dir)
+    }
+
     /// Watches a repository's whole work tree (and its `.git`), as the
     /// WebView's git watch does (`git_watch/target.rs`): reports every change
     /// except access and git's own lock-file churn. Blocks on the root's
@@ -119,7 +126,7 @@ pub fn repo_change_is_relevant(root: &Path, paths: &[PathBuf]) -> bool {
 /// filesystem's (DV2-R2).
 ///
 /// A remote mount ([`is_remote_mount`]) reports no change made on the other
-/// machine, so its worker also lists each watched folder there every
+/// machine, so its worker also lists each folder a view lists there every
 /// [`REMOTE_POLL`] and announces one that differs. Views hear that as any
 /// other change: an unchanged folder costs them nothing.
 ///
@@ -133,10 +140,17 @@ pub struct NotifyWatcher;
 /// How often a remote mount's watched folders are listed. A mount that
 /// caches its listings shows a change only once its own cache expires.
 pub const REMOTE_POLL: Duration = Duration::from_secs(5);
+/// The longest rest between two looks, however slow the last one was.
+const REMOTE_POLL_MAX: Duration = Duration::from_secs(60);
 
 impl DirWatcher for NotifyWatcher {
     fn watch(&self, dir: &Path) -> Option<(WatchGuard, Changes)> {
-        shared().watch(Kind::Folder, dir)
+        shared().watch(Kind::Folder, dir, true)
+    }
+
+    fn preview_registration(&self, dir: &Path) -> PendingWatch {
+        let dir = dir.to_path_buf();
+        PendingWatch::ready(move || shared().watch(Kind::Folder, &dir, false))
     }
 
     fn registration(&self, dir: &Path) -> PendingWatch {
@@ -152,7 +166,7 @@ impl DirWatcher for NotifyWatcher {
     /// The recursive registration walks the whole tree, so it runs on the
     /// watch's own thread.
     fn watch_repo(&self, root: &Path) -> Option<(WatchGuard, Changes)> {
-        shared().watch(Kind::Repo, root)
+        shared().watch(Kind::Repo, root, false)
     }
 }
 
@@ -298,15 +312,16 @@ impl Shared {
 
     /// A listener on `path`'s shared watch, registering it natively if it
     /// is the first. `None` when `path` is not a directory now, or the
-    /// platform refuses a repository.
-    fn watch(&self, kind: Kind, path: &Path) -> Option<(WatchGuard, Changes)> {
+    /// platform refuses a repository. `look` asks for a remote folder to be
+    /// listed regularly.
+    fn watch(&self, kind: Kind, path: &Path, look: bool) -> Option<(WatchGuard, Changes)> {
         let (path, id) = resolve(path)?;
         // It would read every folder of a remote work tree to hear nothing.
         if kind == Kind::Repo && is_remote_mount(&path) {
             return None;
         }
         let (tx, rx) = unbounded();
-        let registered = self.attach(kind, path, id, std::slice::from_ref(&tx));
+        let registered = self.attach(kind, path, id, std::slice::from_ref(&tx), look);
         let listener = Listener(tx);
         registered.then(|| (WatchGuard(Box::new(listener)), rx))
     }
@@ -320,10 +335,11 @@ impl Shared {
         path: PathBuf,
         id: DeviceId,
         senders: &[UnboundedSender<()>],
+        look: bool,
     ) -> bool {
         // Before the caller reads the folder, so a later poll sees what
         // changed since that read.
-        let mut listing = (kind == Kind::Folder && is_remote_mount(&path)).then(|| list(&path));
+        let mut listing = (look && is_remote_mount(&path)).then(|| Arc::new(list(&path)));
         loop {
             let device = self.device(id);
             let mut native = lock(&device.native);
@@ -342,12 +358,13 @@ impl Shared {
                 // reports the folder changed once it watches it
                 // (`Notice::Restored`), so no read goes unheard.
                 Kind::Folder => {
-                    if !native.watched.contains_key(&path) {
-                        let polled = listing.take().map(Arc::new);
-                        if polled.is_some() {
-                            let _ = device.wake.send(());
-                        }
-                        native.watched.insert(path.clone(), polled);
+                    let new = !native.watched.contains_key(&path);
+                    let seen = native.watched.entry(path.clone()).or_default();
+                    if seen.is_none() && listing.is_some() {
+                        *seen = listing.take();
+                        let _ = device.wake.send(());
+                    }
+                    if new {
                         if let Err(e) = native.folders.add(&path, true) {
                             log::debug!("watch on {} will retry: {e}", path.display());
                         }
@@ -371,7 +388,7 @@ impl Shared {
     /// only told: its view re-reads it and finds it missing.
     fn rejoin(&self, path: PathBuf, senders: Vec<UnboundedSender<()>>) {
         if let Some((path, id)) = resolve(&path) {
-            self.attach(Kind::Folder, path, id, &senders);
+            self.attach(Kind::Folder, path, id, &senders, true);
         }
         for tx in &senders {
             let _ = tx.unbounded_send(());
@@ -386,8 +403,8 @@ impl Shared {
 /// block), never by a native callback.
 struct Native {
     folders: Observation,
-    /// The folders `folders` watches for a listener, each on a remote mount
-    /// with its last listing.
+    /// The folders `folders` watches for a listener, with the last listing of
+    /// each that is looked at.
     watched: HashMap<PathBuf, Option<Arc<Listing>>>,
     repos: HashMap<PathBuf, StopOnDrop>,
     /// Out of the registry: it watched nothing and its worker ended.
@@ -536,14 +553,11 @@ impl Device {
     /// changed; returns when to list them next, `None` with none to list. The
     /// lock is not held meanwhile: a listing blocks as long as its mount does.
     fn poll(&self, at: Option<Instant>, id: DeviceId, listeners: &Listeners) -> Option<Instant> {
-        let polled = || -> Vec<(PathBuf, Arc<Listing>)> {
-            let native = lock(&self.native);
-            let watched = native.watched.iter();
-            watched
-                .filter_map(|(dir, listing)| Some((dir.clone(), listing.clone()?)))
-                .collect()
-        };
-        let folders = polled();
+        let folders: Vec<(PathBuf, Arc<Listing>)> = lock(&self.native)
+            .watched
+            .iter()
+            .filter_map(|(dir, listing)| Some((dir.clone(), listing.clone()?)))
+            .collect();
         let started = Instant::now();
         if folders.is_empty() {
             return None;
@@ -555,19 +569,23 @@ impl Device {
         }
         for (dir, last) in folders {
             let now = list(&dir);
-            // A folder that cannot be read just now (the network went) says
-            // nothing about what is in it; one that is gone does.
-            if now == *last || matches!(now, Err(false)) {
+            if now == *last {
                 continue;
             }
+            // One that cannot be read just now (the network went) keeps what
+            // is drawn; once it is read again, a view that failed to is told.
+            let unreadable = matches!(now, Err(false));
             if let Some(listing) = lock(&self.native).watched.get_mut(&dir) {
                 *listing = Some(Arc::new(now));
             }
-            announce(listeners, (Kind::Folder, id, dir));
+            if !unreadable {
+                announce(listeners, (Kind::Folder, id, dir));
+            }
         }
-        // A slow mount is not kept busy: it rests ten times as long as it worked.
+        // A slow mount is not kept busy: it rests longer than it worked.
         let ended = Instant::now();
-        Some(ended + REMOTE_POLL.max((ended - started) * 10))
+        let rest = ((ended - started) * 10).clamp(REMOTE_POLL, REMOTE_POLL_MAX);
+        Some(ended + rest)
     }
 }
 
@@ -1073,6 +1091,23 @@ mod tests {
         assert!(rx.try_recv().is_ok(), "the new file was not announced");
         look(Some(now));
         assert!(rx.try_recv().is_err(), "one change was announced twice");
+
+        // After an outage a view that failed to read meanwhile is told.
+        let unread = Some(super::Arc::new(Err(false)));
+        super::lock(&device.native)
+            .watched
+            .insert(path.clone(), unread);
+        look(Some(now));
+        assert!(rx.try_recv().is_ok(), "its return was not announced");
+
+        // The worker looks by itself once woken.
+        std::fs::write(path.join("later.txt"), "x").unwrap();
+        device.wake.send(()).unwrap();
+        let deadline = Instant::now() + super::REMOTE_POLL * 3;
+        while rx.try_recv().is_err() {
+            assert!(Instant::now() < deadline, "the worker never looked");
+            std::thread::sleep(Duration::from_millis(50));
+        }
 
         std::fs::remove_dir_all(&path).unwrap();
         look(Some(now));

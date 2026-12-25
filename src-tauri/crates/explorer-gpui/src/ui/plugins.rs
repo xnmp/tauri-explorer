@@ -172,6 +172,7 @@ pub fn refresh_installed_packages(cx: &mut App) {
 pub fn run_startup_methods(cx: &mut App) {
     let packages = AppState::get(cx).packages.clone();
     cx.spawn(async move |_| {
+        let mut calls = Vec::new();
         for pkg in packages.list().await.unwrap_or_default() {
             let declared = pkg.contributes.as_ref();
             let method = declared.and_then(|c| c.startup_method.clone());
@@ -180,10 +181,14 @@ pub fn run_startup_methods(cx: &mut App) {
             };
             let params = serde_json::json!({});
             let call = packages.invoke("startup".into(), pkg.id.clone(), method, params);
-            if let Err(e) = call.await {
-                log::warn!("plugin {} did not run its startup method: {e}", pkg.id);
-            }
+            calls.push(async move {
+                if let Err(e) = call.await {
+                    log::warn!("plugin {} did not run its startup method: {e}", pkg.id);
+                }
+            });
         }
+        // Together: one that is slow delays no other.
+        futures::future::join_all(calls).await;
     })
     .detach();
 }

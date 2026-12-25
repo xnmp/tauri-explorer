@@ -1,4 +1,4 @@
-//! Bookmarks, Miller folders and unfocused tabs dropped on a pane's edge
+//! Bookmarks, Miller folders and tabs dropped on a pane's edge
 //! open in a new pane there (#2369): the right folder, side and pane, a
 //! highlight exactly where the pane then stands, and nothing lit or changed
 //! by any other release.
@@ -26,8 +26,8 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::InputEvent as _;
 use gpui_kit::{
     point, px, size, AnyWindowHandle, AppContext as _, Bounds, CursorStyle, ElementId, Entity,
-    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    SharedString, TestAppContext, WindowBounds, WindowOptions,
+    FileDropEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, SharedString, TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;
 
@@ -439,16 +439,139 @@ fn a_tab_dropped_in_the_middle_is_still_a_window(cx: &mut TestAppContext) {
     assert_eq!(cx.windows().len(), 2, "a window of its own");
 }
 
+fn active_tab(cx: &mut TestAppContext, fx: &Fixture) -> usize {
+    fx.ws.read_with(cx, |ws, _| ws.workspace().active_index())
+}
+
+/// Pulled off, the active tab shows the tab behind it, which it then joins
+/// (#2401): the right neighbour, or the left one for the last tab.
 #[gpui_kit::test]
-fn the_focused_tab_lights_no_edge(cx: &mut TestAppContext) {
+fn the_active_tab_opens_beside_the_tab_behind_it(cx: &mut TestAppContext) {
+    for (dragged, behind) in [(0, 1), (1, 2), (2, 1)] {
+        for side in SIDES {
+            let fx = fixture_without_controls(cx);
+            let case = format!("tab {dragged}, {side:?}");
+            open_tab(cx, &fx, "docs");
+            open_tab(cx, &fx, "work/other");
+            show_tab(cx, &fx, behind);
+            let old = active(cx, &fx);
+            show_tab(cx, &fx, dragged);
+            let moving = active(cx, &fx);
+            let entity = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+
+            let to = edge(pane_column(cx, &fx), side, 24.);
+            hold_tab(cx, &fx, dragged, to);
+            assert_eq!(active_tab(cx, &fx), behind, "{case}: the tab behind shows");
+            assert_eq!(tab_count(cx, &fx), 3, "{case}: nothing moves yet");
+            let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+            release(cx, &fx, to);
+
+            assert_eq!(tab_count(cx, &fx), 2, "{case}: it left the strip");
+            assert_eq!(cx.windows().len(), 1, "{case}: no window");
+            assert_eq!(panes(cx, &fx).len(), 2, "{case}");
+            assert_side(cx, &fx, (moving, old), side, &case);
+            let box_ = frame(cx, &fx, moving);
+            assert_same_box(highlight, box_, &case);
+            let now = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+            assert_eq!(now, entity, "{case}: the same live pane");
+            cx.update_window(fx.handle, |_, w, _| w.remove_window())
+                .unwrap();
+        }
+    }
+}
+
+/// A drag that leaves the active tab in its window leaves it in front.
+#[gpui_kit::test]
+fn the_active_tab_comes_back_when_its_drag_comes_to_nothing(cx: &mut TestAppContext) {
     let fx = fixture(cx);
+    let first = active(cx, &fx);
     open_tab(cx, &fx, "docs");
+    let docs = active(cx, &fx);
     let to = edge(pane_column(cx, &fx), Side::Left, 24.);
+
     hold_tab(cx, &fx, 1, to);
-    assert_eq!(lit(cx, &fx), None);
+    assert_eq!(active(cx, &fx), first);
     cx.simulate_keystrokes(fx.handle, "escape");
     settle(cx, &fx);
-    assert_eq!(tab_count(cx, &fx), 2);
+    assert_eq!((lit(cx, &fx), active(cx, &fx)), (None, docs), "Escape");
+    release(cx, &fx, to);
+    assert_eq!((active(cx, &fx), tab_count(cx, &fx)), (docs, 2), "Escape");
+
+    // Off the strip, and back onto it before the first tab.
+    let home = find(cx, &fx, ("tab", 0usize)).unwrap();
+    let before = point(home.left() + px(12.), home.center().y);
+    hold_tab(cx, &fx, 1, to);
+    move_to(cx, &fx, to, before);
+    release(cx, &fx, before);
+    assert_eq!(active(cx, &fx), docs, "back on the strip");
+    assert_eq!(active_tab(cx, &fx), 0, "where it was dropped");
+    assert_eq!((tab_count(cx, &fx), cx.windows().len()), (2, 1));
+
+    // Its session names it too.
+    let saved = cx.update(|cx| AppState::get(cx).store.session[0].active_tab);
+    assert_eq!(saved, 0);
+}
+
+/// On Wayland the compositor takes over a drag that leaves the window, and
+/// hands it back when it returns: the tab behind shows throughout.
+#[gpui_kit::test]
+fn the_tab_behind_stays_while_the_active_tab_is_dragged_out_and_back(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.set_start_external_drag_result(fx.handle, true);
+    let first = active(cx, &fx);
+    open_tab(cx, &fx, "docs");
+    let docs = active(cx, &fx);
+    let area = pane_column(cx, &fx);
+    let to = edge(area, Side::Left, 24.);
+    let send = |cx: &mut TestAppContext, e: FileDropEvent| {
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.dispatch_event(PlatformInput::FileDrop(e), cx)
+        })
+        .unwrap();
+        settle(cx, &fx);
+    };
+
+    let outside = point(area.center().x, px(-40.));
+    hold_tab(cx, &fx, 1, outside);
+    assert!(!cx.update(|cx| cx.has_active_drag()), "the compositor's");
+    assert_eq!(active(cx, &fx), first, "outside");
+    for _ in 0..2 {
+        send(
+            cx,
+            FileDropEvent::Entered {
+                position: to,
+                paths: Default::default(),
+            },
+        );
+        assert_eq!(active(cx, &fx), first, "back");
+        assert!(lit(cx, &fx).is_some(), "the edge lights");
+        send(cx, FileDropEvent::Exited);
+        assert_eq!(active(cx, &fx), first, "outside again");
+    }
+    send(
+        cx,
+        FileDropEvent::Entered {
+            position: to,
+            paths: Default::default(),
+        },
+    );
+    send(cx, FileDropEvent::Submit { position: to });
+    send(cx, FileDropEvent::Ended);
+    assert_eq!(panes(cx, &fx), [docs, first]);
+    assert_eq!((tab_count(cx, &fx), cx.windows().len()), (1, 1));
+}
+
+#[gpui_kit::test]
+fn the_active_tab_dropped_in_the_middle_is_still_a_window(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let first = active(cx, &fx);
+    open_tab(cx, &fx, "docs");
+    let to = pane_column(cx, &fx).center();
+    hold_tab(cx, &fx, 1, to);
+    assert_eq!(lit(cx, &fx), None);
+    release(cx, &fx, to);
+    assert_eq!((tab_count(cx, &fx), cx.windows().len()), (1, 2));
+    assert_eq!(panes(cx, &fx), [first]);
 }
 
 // ── Splits ───────────────────────────────────────────────────────────────
@@ -711,6 +834,72 @@ fn the_highlight_is_the_new_panes_box_in_every_layout(cx: &mut TestAppContext) {
                     .unwrap();
             }
         }
+    }
+}
+
+/// A pane titled on its edge (#2402) splits into two that are too: the
+/// highlight is the box each stands in with its title.
+#[gpui_kit::test]
+fn the_highlight_covers_a_titled_pane_with_its_title(cx: &mut TestAppContext) {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID] {
+        for side in SIDES {
+            let fx = fixture_with(cx, |s| {
+                s.layout_theme = layout.into();
+                s.show_address_bar = false;
+            });
+            let case = format!("{layout}, {side:?}");
+            let from = bookmark(cx, &fx);
+            let to = edge(pane_column(cx, &fx), side, 40.);
+            hold(cx, &fx, from, to);
+            let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+            release(cx, &fx, to);
+            let new = active(cx, &fx);
+            let slot = named(cx, &fx, format!("pane-slot-{new}"));
+            assert_same_box(highlight, slot, &case);
+            cx.update_window(fx.handle, |_, w, _| w.remove_window())
+                .unwrap();
+        }
+    }
+}
+
+/// While a pane opens above a titled one, the part of the old pane it has not
+/// taken yet reaches down to that pane's box, over the title's room.
+#[gpui_kit::test]
+fn a_pane_opening_above_a_titled_one_leaves_no_gap(cx: &mut TestAppContext) {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID] {
+        let fx = fixture_with(cx, |s| {
+            s.layout_theme = layout.into();
+            s.show_address_bar = false;
+        });
+        let source = active(cx, &fx);
+        let from = bookmark(cx, &fx);
+        let to = edge(pane_column(cx, &fx), Side::Up, 40.);
+        hold(cx, &fx, from, to);
+        cx.update(|cx| cx.set_reduce_motion(false));
+        let up = MouseUpEvent {
+            button: MouseButton::Left,
+            position: to,
+            click_count: 1,
+            ..Default::default()
+        };
+        send(cx, &fx, up.to_platform_input());
+        tick(cx, &fx, Duration::from_millis(40));
+        let slot = named(cx, &fx, format!("pane-slot-{source}"));
+        let box_top = named(cx, &fx, format!("pane-frame-{source}")).top();
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        let held = quads
+            .iter()
+            .map(|q| common::paint::f32_bounds_scaled(q.bounds, scale))
+            .filter(|b| (b.size.width - f32::from(slot.size.width)).abs() < 1.)
+            .find(|b| b.top() < f32::from(slot.top()) - 1. && b.bottom() > f32::from(slot.top()));
+        let held = held.unwrap_or_else(|| panic!("{layout}: the held part"));
+        assert!(
+            held.bottom() >= f32::from(box_top),
+            "{layout}: {held:?} ends above {box_top:?}"
+        );
+        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
     }
 }
 

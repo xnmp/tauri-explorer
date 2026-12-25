@@ -117,7 +117,25 @@ nix run github:xnmp/tauri-explorer          # build + launch, no install
 nix profile install github:xnmp/tauri-explorer  # install to your profile
 ```
 
-`nix build github:xnmp/tauri-explorer` produces the same app at `./result/bin/tauri-explorer`.
+`nix build github:xnmp/tauri-explorer` produces the same app at `./result/bin/tauri-explorer`. Nix compiles it from source, so the first build takes a while.
+
+In a NixOS or Home Manager flake, make it follow your system's nixpkgs. The app loads your system's graphics drivers, and a copy built with an older glibc than theirs cannot open a window:
+
+```nix
+inputs.tauri-explorer = {
+  url = "github:xnmp/tauri-explorer";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+# then add to environment.systemPackages or home.packages:
+#   inputs.tauri-explorer.packages.${system}.default
+```
+
+To update, run one of these. The app tells you when there is a new version.
+
+```bash
+nix profile upgrade tauri-explorer   # installed to your profile
+nix flake update tauri-explorer      # in your flake; then rebuild as usual
+```
 
 For local development, `nix develop` (or `.envrc` + [direnv](https://direnv.net/)) drops you into a shell with the Rust toolchain and every system library the app needs — no distro package install required:
 

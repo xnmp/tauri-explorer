@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use explorer_platform::error::AppError;
+use explorer_platform::files::is_remote_mount;
 use explorer_platform::git_badge_status::get_git_status_sync;
 use explorer_platform::git_common::open_repo_at;
 use explorer_platform::{git, git_actions, git_scm};
@@ -79,8 +80,13 @@ pub struct BadgeSnapshot {
 }
 
 /// Blocking: `git status` for the badges of `dir`'s direct entries (folders
-/// roll up their highest-precedence child). `Err` only when cancelled.
+/// roll up their highest-precedence child). `Err` only when cancelled. None
+/// on a remote mount: a status reads every folder of the work tree, each a
+/// round trip (over 100 s for a 0.3 s status at 30 ms, #2413).
 pub fn load_badges(dir: &str, cancelled: &AtomicBool) -> Result<BadgeSnapshot, String> {
+    if is_remote_mount(&crate::domain::wire::native(dir)) {
+        return Ok(BadgeSnapshot::default());
+    }
     let response = get_git_status_sync(dir, cancelled).map_err(|e| e.to_string())?;
     if !response.is_git_repo {
         return Ok(BadgeSnapshot::default());
@@ -307,12 +313,16 @@ pub struct ScmSnapshot {
 
 /// Blocking: the repository status for the panel of a pane showing `dir`,
 /// through the scan it shares with the git graph's Uncommitted Changes row
-/// (A:203): one that started at or after `floor`.
+/// (A:203): one that started at or after `floor`. Refused on a remote mount,
+/// as in [`load_badges`]: every change there would start another scan.
 pub fn load_scm(
     scans: &crate::model::status_scan::StatusScans,
     dir: &str,
     floor: std::time::Instant,
 ) -> Result<ScmSnapshot, String> {
+    if is_remote_mount(&crate::domain::wire::native(dir)) {
+        return Err("Git status is not read in a remote folder: it can take minutes.".into());
+    }
     let Some(scope) = scope(dir) else {
         return Ok(ScmSnapshot {
             summary: git_scm::map_non_repo(),

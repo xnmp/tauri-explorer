@@ -37,6 +37,7 @@ pub enum Install {
     Flatpak,
     Snap,
     SystemPackage,
+    Nix,
     Homebrew,
     Applications,
     Translocated,
@@ -54,6 +55,7 @@ impl Install {
             Install::Flatpak => "Flatpak",
             Install::Snap => "Snap",
             Install::SystemPackage => "system package",
+            Install::Nix => "Nix",
             Install::Homebrew => "Homebrew",
             Install::Applications => "app bundle in Applications",
             // Gatekeeper runs quarantined apps from a randomized read-only
@@ -297,6 +299,8 @@ pub fn classify_install(os: &str, env_set: &dyn Fn(&str) -> bool, exe: Option<&s
                 Install::Flatpak
             } else if env_set("SNAP") {
                 Install::Snap
+            } else if path.starts_with("/nix/store/") {
+                Install::Nix
             } else if source_build {
                 Install::SourceBuild
             } else if path.starts_with("/usr/") || path.starts_with("/opt/") {

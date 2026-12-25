@@ -195,16 +195,19 @@ pub fn caption(text: FrameText, b: &Bevel, tk: &Tokens) -> Observed {
         )
 }
 
-/// `content` in a raised box under its title bar.
+/// `content` in a raised box under its title bar. Without a title it has no
+/// bar, and the focused one is marked by its box instead (#2402).
 pub fn window(content: impl IntoElement, text: FrameText, b: &Bevel, tk: &Tokens) -> Div {
+    let titled = !text.title.is_empty();
     raised(div(), b, tk)
+        .when(!titled && text.active, |d| d.bg(hsla(b.caption.0)))
         .relative()
         .flex()
         .flex_col()
         .min_w_0()
         .min_h_0()
         .p(tk.px(PAD))
-        .child(caption(text, b, tk))
+        .when(titled, |d| d.child(caption(text, b, tk)))
         .child(
             div()
                 .flex_1()
@@ -250,6 +253,51 @@ pub fn field<E: Styled>(el: E, tk: &Tokens) -> E {
         .border_color(transparent_black())
 }
 
+/// `el`, a bar over or under content, as a raised one where the layout has
+/// edges.
+pub fn strip<E: Styled>(el: E, tk: &Tokens) -> E {
+    match &tk.bevel {
+        Some(b) => raised(el, b, tk).border_0(),
+        None => el,
+    }
+}
+
+/// `el`, a flat push button, as a raised one where the layout has edges.
+/// `down` keeps it sunken, for a toggle that is on.
+pub fn push<E: StatefulInteractiveElement + Styled>(
+    el: E,
+    enabled: bool,
+    down: bool,
+    tk: &Tokens,
+) -> E {
+    let Some(b) = &tk.bevel else { return el };
+    let el = button(el, enabled, b, tk)
+        .border_color(transparent_black())
+        .text_color(hsla(b.idle_ink));
+    match down {
+        true => el.shadow(edge(Edge::Sunken, b, tk)),
+        false => el,
+    }
+}
+
+/// The line round a sheet of paper: a plain dark one where the layout has
+/// edges, else the `soft` shadow.
+pub fn sheet(soft: BoxShadow, tk: &Tokens) -> BoxShadow {
+    match &tk.bevel {
+        Some(b) => BoxShadow {
+            color: hsla(b.dark),
+            offset: Point::default(),
+            blur_radius: px(0.),
+            spread_radius: tk.px(1.),
+            inset: false,
+        },
+        None => soft,
+    }
+}
+
+/// The height of the raised bar that resizes a panel by its edge.
+pub const GRIP: f32 = 8.0;
+
 /// A sunken cell of the status bar.
 pub fn cell(b: &Bevel, tk: &Tokens) -> Div {
     div()
@@ -277,10 +325,28 @@ pub fn blocks(tk: &Tokens) -> Div {
         .children((0..64).map(|_| block()))
 }
 
-/// The box that folds a tree's branch: a minus while it is open.
-pub fn fold_box(open: bool, b: &Bevel, tk: &Tokens) -> Observed {
+/// The ink of a plain line on the content: a dark theme's edges are too close
+/// to its well to be one.
+pub fn ink(b: &Bevel) -> Hsla {
+    hsla(b.idle_ink.over(b.well).mix(b.well, 45.))
+}
+
+/// A tree's dotted line.
+pub fn dots(b: &Bevel, tk: &Tokens) -> Background {
+    checkerboard(ink(b), f32::from(tk.px(1.)))
+}
+
+/// The side of a tree's [`fold_box`], and of the larger one on a tile.
+pub const FOLD: f32 = 9.0;
+pub const TILE_FOLD: f32 = 13.0;
+
+/// The box that folds a tree's branch, `side` wide (an odd number): a minus
+/// while it is open.
+pub fn fold_box(open: bool, side: f32, b: &Bevel, tk: &Tokens) -> Observed {
     let bar = || div().absolute().bg(hsla(b.idle_ink));
-    let (side, near, mid) = (tk.px(9.), tk.px(2.), tk.px(4.));
+    let near = tk.px((side / 4.).round());
+    let mid = tk.px((side - 1.) / 2.);
+    let side = tk.px(side);
     let line = px(tk.scale.round().max(1.));
     div()
         .id("fold-box")
@@ -290,13 +356,7 @@ pub fn fold_box(open: bool, b: &Bevel, tk: &Tokens) -> Observed {
         .flex_none()
         .size(side)
         .bg(hsla(b.well))
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .border(line)
-                .border_color(hsla(b.shade)),
-        )
+        .child(div().absolute().inset_0().border(line).border_color(ink(b)))
         .child(bar().left(near).right(near).top(mid).h(line))
         .when(!open, |d| {
             d.child(bar().top(near).bottom(near).left(mid).w(line))
@@ -306,12 +366,7 @@ pub fn fold_box(open: bool, b: &Bevel, tk: &Tokens) -> Observed {
 /// `row` on its tree's dotted line, the `last` one ending it.
 pub fn branch(row: impl IntoElement, last: bool, b: &Bevel, tk: &Tokens) -> Div {
     let dot = tk.px(1.);
-    let line = || {
-        div()
-            .absolute()
-            .left(tk.px(6.))
-            .bg(checkerboard(hsla(b.shade), f32::from(dot)))
-    };
+    let line = || div().absolute().left(tk.px(6.)).bg(dots(b, tk));
     div()
         .relative()
         .pl(tk.px(18.))

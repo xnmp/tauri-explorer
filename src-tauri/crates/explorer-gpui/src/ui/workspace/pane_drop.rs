@@ -1,5 +1,5 @@
-//! A bookmark, a folder or one of this window's other tabs dropped on a
-//! pane's edge opens in a new pane there (#2369). Which side, where and how
+//! A sidebar place, a folder or one of this window's tabs that is not showing
+//! dropped on a pane's edge opens in a new pane there (#2369). Which side, where and how
 //! the highlight moves is `domain::pane_drop`.
 //!
 //! What is lit is worked out anew each frame, from the drag in flight and
@@ -15,7 +15,7 @@ use gpui_kit::*;
 
 use super::tabs::DraggedTab;
 use super::WorkspaceView;
-use crate::domain::layout::Panel;
+use crate::domain::layout::Stroke;
 use crate::domain::marquee::Rect;
 use crate::domain::pane_drop::{self, Glow, Middle};
 use crate::domain::pane_reveal::Reveal;
@@ -58,16 +58,16 @@ impl PaneDrop {
         self.boxes.borrow_mut().clear();
     }
 
-    /// Records `el`, drawn as `panel`, as (part of) `pane`'s box.
+    /// Records `el`, with `border` round it, as (part of) `pane`'s box.
     pub(super) fn record<E: gpui_kit::base::ElementExt>(
         &self,
         el: E,
         pane: PaneId,
-        panel: &Panel,
+        border: Option<Stroke>,
         tk: &Tokens,
     ) -> E {
         let boxes = self.boxes.clone();
-        let border = layout::len(tk, panel.border.map_or(0.0, |b| b.width));
+        let border = layout::len(tk, border.map_or(0.0, |b| b.width));
         // What it is told is the box inside the border.
         el.on_prepaint(move |b, _, _| {
             let whole = crate::ui::pane::rect(b.dilate(border));

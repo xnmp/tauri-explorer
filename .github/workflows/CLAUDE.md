@@ -6,7 +6,7 @@ into dev; PRs into main run only `release-gate.yml`.
 `ci.yml` and `gpui-platforms.yml` (the released app's suites and packages on
 every OS) gate releases and run on every dev push without path filters. The
 non-gating suites (`pathScoped` in `tests/ci-trigger-policy.test.ts`: Rust
-platforms, Windows installer, Linux package repositories) run on a dev push only
+platforms, Windows installer, Linux package repositories, Nix) run on a dev push only
 when it changes their inputs (push `paths`), plus a nightly `schedule` on dev
 and manual dispatch (#1801). The WebView shell is no longer released (#2281), so
 its suites (`manual`: macOS Smoke, macOS Native UI, Windows soak, native

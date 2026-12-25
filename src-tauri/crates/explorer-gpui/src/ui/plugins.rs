@@ -167,6 +167,38 @@ pub fn refresh_installed_packages(cx: &mut App) {
     .detach();
 }
 
+/// Calls the startup method of every enabled package that declares one: once,
+/// as the app starts.
+pub fn run_startup_methods(cx: &mut App) {
+    let packages = AppState::get(cx).packages.clone();
+    cx.spawn(async move |_| {
+        let mut calls = Vec::new();
+        for pkg in packages.list().await.unwrap_or_default() {
+            let declared = pkg.contributes.as_ref();
+            let method = declared.and_then(|c| c.startup_method.clone());
+            let Some(method) = method.filter(|_| pkg.enabled && pkg.has_native_ui()) else {
+                continue;
+            };
+            let params = serde_json::json!({});
+            let call = packages.invoke("startup".into(), pkg.id.clone(), method, params);
+            calls.push(async move {
+                if let Err(e) = call.await {
+                    log::warn!("plugin {} did not run its startup method: {e}", pkg.id);
+                }
+            });
+        }
+        // Together: one that is slow delays no other.
+        futures::future::join_all(calls).await;
+    })
+    .detach();
+}
+
+/// The UI protocol version an installed package declares.
+pub fn ui_protocol_of(package_id: &str, cx: &App) -> Option<u32> {
+    let packages = &AppState::get(cx).plugins.installed_packages;
+    packages.iter().find(|p| p.id == package_id)?.ui_protocol
+}
+
 /// Replaces all installed-package contributions in `AppState::plugins` from
 /// `packages`. Built-in plugin registrations are untouched.
 pub fn sync_installed_packages(packages: Vec<Package>, cx: &mut App) {

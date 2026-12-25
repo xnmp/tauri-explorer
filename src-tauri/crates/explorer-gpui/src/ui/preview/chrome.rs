@@ -10,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::theme::Rgba;
+use crate::ui::bevel;
 use crate::ui::keyed;
 use crate::ui::theme::Tokens;
 
@@ -61,10 +62,12 @@ impl ToolButton {
                     .hover(|s| s.bg(tk.c(|t| t.hover)).text_color(tk.c(|t| t.text_primary)))
             })
             .relative()
+            .map(|d| bevel::push(d, self.enabled, self.pressed, tk))
+            .when(tk.bevel.is_some(), |d| d.h(u(24.)))
             .child(self.glyph.test_text(self.glyph));
         let stop = keyed::Stop {
             id: self.id.into(),
-            radius: u(4.),
+            radius: tk.bevel.map_or(u(4.), |_| px(0.)),
             keys: keyed::Keys::Button,
             click: true,
         };
@@ -81,7 +84,7 @@ pub(super) fn toolbar(
     u: impl Fn(f32) -> Pixels,
     tk: &Tokens,
 ) -> ObservedElement<Stateful<Div>> {
-    div()
+    let el = div()
         .id(id)
         .test_support()
         .aria_label(label)
@@ -94,7 +97,8 @@ pub(super) fn toolbar(
         .py(u(pad_y))
         .border_b_1()
         .border_color(tk.c(|t| t.divider))
-        .bg(tk.c(|t| t.card_secondary))
+        .bg(tk.c(|t| t.card_secondary));
+    bevel::strip(el, tk)
 }
 
 /// `.preview-filename`: the header's 14px semibold name, on one line.
@@ -131,4 +135,24 @@ pub(super) fn type_badge(
         .font_weight(FontWeight::MEDIUM)
         .text_color(crate::ui::theme::hsla(color))
         .bg(crate::ui::theme::hsla(fill))
+        // Plain text where the layout has 3D edges.
+        .when_some(tk.bevel, |d, b| {
+            d.px(px(0.))
+                .py(px(0.))
+                .rounded(px(0.))
+                .bg(transparent_black())
+                .text_size(tk.text_px(11.))
+                .letter_spacing(px(0.))
+                .line_height(relative(1.3))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(crate::ui::theme::hsla(b.idle_ink))
+        })
+}
+
+/// A [`type_badge`]'s words.
+pub(super) fn badge_text(text: &str, tk: &Tokens) -> SharedString {
+    match tk.bevel {
+        Some(_) => text.to_string().into(),
+        None => text.to_uppercase().into(),
+    }
 }

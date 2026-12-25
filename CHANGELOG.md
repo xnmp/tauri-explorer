@@ -2,6 +2,43 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.54.0 — 2026-12-25
+
+A small folder title for each pane, more things to drag to a pane's edge, and a
+more thorough Bevel.
+
+### Added
+
+- Show Folder Title, on by default. While the address bar is hidden, each pane
+  has its folder's name on its top edge. In Terminal and Bevel it shows or hides
+  the title they already draw. It is in Settings and the command palette (#2402).
+- Drag the tab you are on to a pane's edge: it lifts off and shows the tab
+  behind it, so you can drop it there (#2401).
+- System folders such as Documents, Google Drive and other cloud and remote
+  places, mounted drives and the Recycle Bin can be dragged from the sidebar to
+  a pane, as bookmarks and recent folders can (#2401).
+- Folders on a remote mount (rclone or GVfs) show changes made on the other
+  machine within a few seconds (#2413).
+- Plugins can open a folder in the active pane, run a method as the app starts,
+  and be installed without a web frontend (#2413).
+
+### Changed
+
+- Bevel: folders you peek into and the preview pane have the same 3D edges as the
+  rest of the window, with dotted tree lines, plus and minus boxes and real
+  buttons (#2403).
+- Terminal: the "1 of 8" count shows only while the status bar is on (#2402).
+- Git status and Source Control are not read automatically on a remote mount,
+  where they could take minutes (#2413).
+
+### Fixed
+
+- A long preview could be missing its scrollbar's track until you moved the
+  pointer over it (#2403).
+- Tall CSV previews have a vertical scrollbar (#2403).
+- Copies installed with Nix are told to update with Nix, and the flake builds
+  again (#2126).
+
 ## v0.53.0 — 2026-12-25
 
 Bevel, a 90s layout, and an address bar you can hide in one pane.

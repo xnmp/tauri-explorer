@@ -4,6 +4,10 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -11,15 +15,27 @@
       self,
       nixpkgs,
       flake-utils,
+      rust-overlay,
     }:
     flake-utils.lib.eachDefaultSystem (
       system:
       let
-        pkgs = import nixpkgs { inherit system; };
+        pkgs = import nixpkgs {
+          inherit system;
+          overlays = [ rust-overlay.overlays.default ];
+        };
         lib = pkgs.lib;
 
         cargoToml = lib.importTOML ./src-tauri/Cargo.toml;
         version = cargoToml.package.version;
+
+        # The version the app's crate pins: nixpkgs' own is often older than
+        # gpui needs (#2126).
+        rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./src-tauri/crates/explorer-gpui/rust-toolchain.toml;
+        rustPlatform = pkgs.makeRustPlatform {
+          cargo = rustToolchain;
+          rustc = rustToolchain;
+        };
 
         isLinux = pkgs.stdenv.hostPlatform.isLinux;
 
@@ -68,12 +84,13 @@
           pkgs.cmake
           pkgs.nasm
           pkgs.perl # libaom (vendored, for AVIF) configures with Perl
+          pkgs.python3 # stylo (HTML previews) generates its properties with Python
           pkgs.patchelf
           pkgs.pkg-config
         ];
       in
       {
-        packages.default = pkgs.rustPlatform.buildRustPackage (finalAttrs: {
+        packages.default = rustPlatform.buildRustPackage (finalAttrs: {
           pname = "tauri-explorer";
           inherit version;
 
@@ -86,7 +103,7 @@
           cargoBuildFlags = [ "--bin" "explorer-gpui" ];
 
           # bindgen (Wayland, ALSA and codec bindings) needs libclang.
-          nativeBuildInputs = nativeBuildTools ++ [ pkgs.rustPlatform.bindgenHook ];
+          nativeBuildInputs = nativeBuildTools ++ [ rustPlatform.bindgenHook ];
           buildInputs = lib.optionals isLinux gpuiLinuxDeps;
 
           # Newer nixpkgs cargo hooks force system C libraries; build the
@@ -129,10 +146,7 @@
           packages = [
             pkgs.bun
             pkgs.nodejs # a couple of scripts/*.mjs shell out to `node` directly
-            pkgs.rustc
-            pkgs.cargo
-            pkgs.rustfmt
-            pkgs.clippy
+            rustToolchain
           ]
           ++ nativeBuildTools
           ++ lib.optionals isLinux (gpuiLinuxDeps ++ tauriLinuxDeps ++ [ pkgs.wrapGAppsHook4 ]);

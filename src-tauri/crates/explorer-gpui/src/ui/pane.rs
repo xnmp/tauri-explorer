@@ -1077,8 +1077,13 @@ impl PaneView {
         let disk = move || {
             // The tab labels a folder inside a repository by its root
             // (`repoRootCache`); each load re-resolves it, so a watcher
-            // reload after `git init` or a removed `.git` updates the tab.
-            let scope = crate::model::git::scope(&scan_path);
+            // reload after `git init` or a removed `.git` updates the tab. Not
+            // on a remote mount, where finding it takes longer than the listing
+            // and starts reading the repository ahead.
+            let remote = explorer_platform::files::is_remote_mount(&native(&scan_path));
+            let scope = (!remote)
+                .then(|| crate::model::git::scope(&scan_path))
+                .flatten();
             // A navigation's request and outcome are logged (L:497); the
             // watcher's and refresh's re-reads are not navigation.
             let started = std::time::Instant::now();
@@ -4871,7 +4876,7 @@ impl PaneView {
                 deco.chip_at_end = true;
                 let name = self.name_cell_with(pos, &texts, editing, &tk, deco, cx);
                 let guides = if peek {
-                    self.guides(vix, if carets { 30.0 } else { 26.0 }, folder_peek::DETAILS_INDENT, row_h, &tk)
+                    self.guides(vix, carets, if carets { 30.0 } else { 26.0 }, folder_peek::DETAILS_INDENT, row_h, &tk)
                 } else {
                     Vec::new()
                 };
@@ -5812,6 +5817,22 @@ impl PaneView {
             || self.state.error().is_some()
             || self.state.listing().is_none()
             || (self.state.is_empty() && self.state.edit.is_none() && !self.state.shows_file_view())
+    }
+
+    /// The column header's fill, while one runs along the pane's whole top:
+    /// not beside Miller columns or the SCM panel.
+    pub(super) fn header_fill(&self, cx: &App) -> Option<crate::domain::theme::Rgba> {
+        let listed = (self.miller_hoisted || self.miller_specs(cx).is_empty())
+            && self.scm_panel(cx).is_none()
+            && !self.shows_placeholder()
+            && self.graph().is_none()
+            && !self.holds_for_file_view()
+            && !self.state.shows_file_view();
+        self.layout
+            .as_ref()
+            .filter(|_| listed && self.state.drawn_view() == ViewMode::Details)?
+            .column_header
+            .fill
     }
 
     fn render_placeholder(

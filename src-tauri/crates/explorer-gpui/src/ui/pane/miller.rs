@@ -372,8 +372,18 @@ impl PaneView {
             .whitespace_nowrap()
             .overflow_hidden()
             .text_ellipsis()
+            // The list's column headers, where the layout has 3D edges.
+            .map(|d| crate::ui::bevel::strip(d, tk))
+            .when_some(tk.bevel, |d, b| {
+                d.letter_spacing(px(0.))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(crate::ui::theme::hsla(b.idle_ink))
+            })
             .child({
-                let name = spec.name.to_uppercase();
+                let name = match tk.bevel {
+                    Some(_) => spec.name.clone(),
+                    None => spec.name.to_uppercase(),
+                };
                 name.clone().test_text(name)
             });
         let body = match entries {

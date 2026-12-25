@@ -2652,6 +2652,140 @@ fn bevel_scrolls_by_its_arrow_buttons_and_stops_at_the_ends(cx: &mut TestAppCont
     );
 }
 
+/// An open List card in Bevel is cut off plainly, its scrollbar whole, and
+/// its grip and "+N more" button stand on its lower edge; a soft layout fades
+/// it out instead.
+#[gpui_kit::test]
+fn a_bevel_card_has_a_hard_edge_with_its_controls_on_it(cx: &mut TestAppContext) {
+    for (layout, soft) in [("bevel", false), (DEFAULT_ID, true)] {
+        let fx = fixture_with(cx, 1200., layout, |s| s.zoom_level = 100.);
+        let root = explorer_gpui::domain::wire::canonicalize(fx._dir.path()).unwrap();
+        for i in 0..15 {
+            fs::write(root.join(format!("Documents/file-{i:02}.txt")), "x").unwrap();
+        }
+        run(cx, &fx, CommandId::ViewList);
+        let docs = explorer_gpui::domain::wire::to_wire(&root.join("Documents"));
+        let id = |what: &str| SharedString::from(format!("{what}-{docs}"));
+        click(cx, &fx, id("caret"));
+        let card = find(cx, &fx, id("list-card")).expect("the card");
+        assert_eq!(
+            find(cx, &fx, id("list-card-fade-bottom")).is_some(),
+            soft,
+            "{layout}: the fade"
+        );
+        if !soft {
+            for control in ["list-grip", "list-more"] {
+                let b = find(cx, &fx, id(control)).expect(control);
+                assert!(
+                    near(b.center().y, f32::from(card.bottom())),
+                    "{control} {b:?} on {card:?}"
+                );
+            }
+        }
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
+/// Bevel's preview has the file's name and kind in a bar as wide as the
+/// pane, the kind in plain words, and its details in another under it.
+#[gpui_kit::test]
+fn bevel_heads_the_preview_with_a_bar_and_plain_words(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1200., "bevel", |s| {
+        s.zoom_level = 100.;
+        s.show_preview_pane = true;
+    });
+    let notes = SharedString::from(entry(&fx, "notes.md"));
+    click(cx, &fx, notes);
+    settle(cx, &fx);
+    let texts: Vec<String> = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .iter()
+                .filter(|t| t.path().contains(&ElementId::from("preview-type")))
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap();
+    assert_eq!(texts, ["Markdown Document"]);
+    let (head, info) = (get(cx, &fx, "preview-header"), get(cx, &fx, "preview-info"));
+    assert!(
+        near(head.left(), f32::from(info.left())) && near(head.right(), f32::from(info.right()))
+    );
+}
+
+/// A scroller whose content is first measured as it is laid out (Markdown,
+/// in the preview) shows its bar at once, without another reason to redraw,
+/// and does not redraw for ever.
+#[gpui_kit::test]
+fn a_bar_shows_as_soon_as_its_content_is_measured(cx: &mut TestAppContext) {
+    use gpui_kit::{
+        div, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
+        Styled as _,
+    };
+    struct Scroller {
+        scroll: gpui_kit::ScrollHandle,
+        height: f32,
+    }
+    impl gpui_kit::Render for Scroller {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            let tk = explorer_gpui::ui::theme::Tokens::get(cx);
+            let list = div()
+                .id("list")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(div().h(px(self.height)));
+            let list = explorer_gpui::ui::scrollbar::with_vertical(list, "bar", &self.scroll, &tk);
+            // Clear of the pointer, whose hover redraws too.
+            div().size_full().p(px(50.)).child(list)
+        }
+    }
+    // `ui::init` starts work on the platform runtime, which wakes GPUI's
+    // scheduler from its own threads.
+    cx.executor().allow_parking();
+    let handle = cx.update(|cx| {
+        ui::init(AppState::new(None), cx);
+        cx.set_reduce_motion(true);
+        cx.open_window(WindowOptions::default(), move |_, cx| {
+            cx.new(|_| Scroller {
+                scroll: Default::default(),
+                height: 20.,
+            })
+        })
+        .expect("window")
+    });
+    // How many callbacks waited for the next frame: a redraw is one.
+    let frame = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, w, cx| w.simulate_next_frame(cx))
+            .unwrap()
+    };
+    let rest = |cx: &mut TestAppContext| (0..5).map(|_| frame(cx)).last();
+    assert_eq!(rest(cx), Some(0), "at rest");
+    handle
+        .update(cx, |view, _, cx| {
+            view.height = 5000.;
+            cx.notify();
+        })
+        .unwrap();
+    assert!(
+        frame(cx) > 0,
+        "the frame that finds the overflow asks for another"
+    );
+    assert_eq!(rest(cx), Some(0), "at rest again");
+    let strip = cx.update_window(handle.into(), |_, w, _| {
+        w.try_find("scrollbar-strip").is_some()
+    });
+    assert!(strip.unwrap(), "the bar");
+}
+
 /// Like Terminal, Bevel suggests an icon pack only while Icon Theme follows
 /// the colour theme, and colours nothing but the chrome: the theme stays.
 #[gpui_kit::test]

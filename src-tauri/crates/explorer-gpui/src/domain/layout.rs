@@ -661,6 +661,10 @@ pub struct LayoutTokens {
     /// owns it): a single-pane tab without the sidebar hoists its Miller
     /// columns into their own left island (`millerHoistedToIsland`, #434).
     pub hoists_miller: bool,
+    /// How far a pane's corner rises round its folder title
+    /// (`--layout-title-raise`); 0, and the title breaks the pane's edge
+    /// instead (`domain::pane_title`).
+    pub title_raise: f32,
     pub scm: Panel,
     /// `[data-region="scm"]`'s margin: top, right, bottom, left.
     pub scm_margin: [f32; 4],
@@ -2312,6 +2316,10 @@ impl LayoutTokens {
             miller,
             miller_fill: r.fill(&[region!("miller")]),
             hoists_miller: islands,
+            title_raise: r
+                .var_px("layout-title-raise")
+                .unwrap_or(0.0)
+                .clamp(0.0, 24.0),
             scm: r.lit(region!("scm" "::after"), r.panel(&[SCM])),
             scm_margin: r.edges(&[SCM], "margin").unwrap_or([0.0; 4]),
             terminal,

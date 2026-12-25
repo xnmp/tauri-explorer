@@ -655,6 +655,7 @@ pub fn native_checkbox_colors(t: &ThemeTokens, checked: bool) -> (Rgba, Rgba) {
 /// `accent-color`).
 pub fn native_checkbox(checked: bool, size: f32, tk: &Tokens) -> Div {
     let (fill, stroke) = native_checkbox_colors(&tk.t, checked);
+    let tick = tk.bevel.map_or(Rgba::hex(0xffffff), |b| b.idle_ink);
     div()
         .flex_none()
         .size(tk.px(size))
@@ -665,11 +666,14 @@ pub fn native_checkbox(checked: bool, size: f32, tk: &Tokens) -> Div {
         .border_1()
         .bg(hsla(fill))
         .border_color(hsla(stroke))
+        .when_some(tk.bevel, |d, b| {
+            crate::ui::bevel::sunken(d, &b, tk).border_color(transparent_black())
+        })
         .when(checked, |d| {
             d.child(
                 gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Check)
                     .size(tk.px(size - 3.))
-                    .text_color(hsla(Rgba::hex(0xffffff))),
+                    .text_color(hsla(tick)),
             )
         })
 }
@@ -722,7 +726,7 @@ fn render_tasks(list: &TaskList, font: f32, window: &Window, cx: &App) -> AnyEle
                         native_checkbox(checked, TASK_BOX, &tk)
                             .id(("md-task-box", task))
                             .test_support()
-                            .opacity(TASK_BOX_OPACITY),
+                            .when(tk.bevel.is_none(), |d| d.opacity(TASK_BOX_OPACITY)),
                     )
             });
             div()

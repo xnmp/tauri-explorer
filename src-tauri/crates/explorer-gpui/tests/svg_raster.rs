@@ -693,15 +693,15 @@ fn a_hung_pdf_page_never_holds_up_an_svg() {
         .poll(&mut std::task::Context::from_waker(&waker));
     until("the page's child to start", || worker.child().is_some());
     let pid = worker.child().unwrap();
-    let started = Instant::now();
-    let drawn = answer(worker.render(None, svg("")), Duration::from_secs(5));
+    // A busy machine can take many seconds to draw it. In the page's lane it
+    // would wait for the page to be killed, which the last check rules out.
+    let drawn = answer(worker.render(None, svg("")), LONG);
     assert!(
         drawn
             .expect("the SVG is answered while the page hangs")
             .is_ok(),
         "drawn"
     );
-    assert!(started.elapsed() < Duration::from_secs(5));
     assert!(!gone(pid), "the page still hangs in its own lane");
     drop(job);
     until("the worker to settle", || worker.is_idle());

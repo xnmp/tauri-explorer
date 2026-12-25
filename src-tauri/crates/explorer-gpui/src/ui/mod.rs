@@ -39,6 +39,7 @@ pub mod open_with;
 pub mod opened;
 pub mod option_picker;
 pub mod pane;
+mod pane_title;
 pub mod picker;
 pub mod plugin_keys;
 pub mod plugin_surface;
@@ -982,6 +983,7 @@ pub fn run(launch: Launch) {
             explorer_platform::portal::start_portal_service(host, claimed);
             return;
         }
+        plugins::run_startup_methods(cx);
         // Unclean-exit detection (#1686): main process only, so after
         // the portal branch; hand-offs exit before `run`.
         if explorer_platform::session_marker::enabled() {

@@ -22,7 +22,9 @@ set. The shell draws the tree and sends events back.**
 1. **Contributions are static.** The manifest's `contributes` lists commands,
    context-menu items, settings sections, dialogs, Preview info and image-editor
    tools, with a selection predicate the host evaluates itself. Menus and the
-   palette therefore never start a backend.
+   palette therefore never start a backend. One that must act by itself, such as
+   connecting something the user wants connected, names a `startupMethod`, which
+   the host calls once as the app starts.
 2. **The control set** is the `UiNode` enum:
    - layout: column, row, split pane, card, divider;
    - content: heading, text, badge, banner, key-value list, list, spinner, empty
@@ -36,9 +38,9 @@ set. The shell draws the tree and sends events back.**
 3. **The backend owns the state.** `ui.open` returns a view, each `ui.event`
    returns the next one, and the backend can push an update. Whatever the host
    must do is one of a fixed set of effects (`UiEffect`): close, toast, open a
-   dialog, settings or the image editor, reveal a file, refresh folders or jobs,
-   start jobs. A job started this way belongs to the Jobs panel, and outlives its
-   dialog.
+   dialog, settings or the image editor, reveal a file, open a folder, refresh
+   folders or jobs, start jobs. A job started this way belongs to the Jobs panel,
+   and outlives its dialog.
 4. **Everything is validated and bounded** before it is drawn: depth, node
    count, options, text length. A secret field is write-only; its value is
    cleared on submit and never sent back.
@@ -49,7 +51,9 @@ set. The shell draws the tree and sends events back.**
    drawing half of it. Changing or removing something takes a new SDK version.
    Version 2 added fixed heights, header actions, composer toolbars, compact
    fields, grouped and searchable selects, menus, image tiles and job starts.
-   Version 3 added right-click menus on compact selects.
+   Version 3 added right-click menus on compact selects. Version 4 added the
+   `openFolder` effect, which the host refuses to a package that declares an
+   older version, and `startupMethod`.
 6. **SDK v3 packages migrate by describing their surfaces from their backend.**
    A v4 package may still carry a web frontend for the WebView shell; the native
    shell ignores it. Without `uiProtocol` a package keeps its jobs and services

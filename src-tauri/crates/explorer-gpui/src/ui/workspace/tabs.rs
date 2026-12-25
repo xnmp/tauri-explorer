@@ -8,7 +8,7 @@
 //! routes the pointer and paints.
 
 use std::cell::Cell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use crate::ui::tooltip::TooltipExt as _;
@@ -84,6 +84,10 @@ pub(super) struct TabStrip {
     /// The tab (by id) under a left press and where the press was, until it
     /// is released or travels far enough to drag ([`DraggedTab`]).
     press: Option<(u64, Point<Pixels>)>,
+    /// The active tab (by id) once a drag pulls it off the strip: the tab
+    /// behind it shows until the drag, whose [`DraggedTab::floating`] this
+    /// watches, is gone (#2401).
+    lifted: Option<(u64, Weak<Cell<bool>>)>,
     /// Edge scrolling while a tab is dragged; dropping it stops the scroll.
     edge: Option<Task<()>>,
     search: Option<(Entity<TabSearch>, Subscription)>,
@@ -499,9 +503,44 @@ impl WorkspaceView {
             window.start_window_move();
         } else if pulled_down || !contains(window, e.position) {
             dragged.floating.set(true);
+            self.show_tab_behind(&dragged, window, cx);
         } else {
             self.start_edge_scroll(window, cx);
         }
+    }
+
+    /// `dragged` has been pulled off the strip: if it is the active tab, the
+    /// one behind it shows, so its panes take the drop (`pane_drop`).
+    fn show_tab_behind(
+        &mut self,
+        dragged: &DraggedTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.model.active_tab().id != dragged.tab {
+            return;
+        }
+        if let Some(behind) = self.model.tab_behind(self.model.active_index()) {
+            self.tabs.lifted = Some((dragged.tab, Rc::downgrade(&dragged.floating)));
+            self.activate_and_reveal(behind, FocusReturn::Ordinary, window, cx);
+        }
+    }
+
+    /// Once its drag is over, a lifted tab that is still in this window
+    /// comes back to the front, however the drag ended. Asked every frame.
+    /// The app's active drag does not tell: on Wayland a drag outside the
+    /// window is the compositor's, and may yet come back.
+    pub(super) fn settle_lifted_tab(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let lifted = self.tabs.lifted.as_ref();
+        if lifted.is_none_or(|(_, drag)| drag.strong_count() > 0) {
+            return;
+        }
+        cx.defer_in(window, |this, window, cx| {
+            let lifted = this.tabs.lifted.take();
+            if let Some(index) = lifted.and_then(|(tab, _)| this.model.tab_by_id(tab)) {
+                this.activate_and_reveal(index, FocusReturn::Ordinary, window, cx);
+            }
+        });
     }
 
     /// While a dragged tab is held near an end of an overflowing strip,

@@ -4773,6 +4773,7 @@ impl Render for WorkspaceView {
                 ));
             }
         }
+        self.settle_lifted_tab(window, cx);
         let tk = Tokens::in_window(window, cx);
         window.set_rem_size(tk.px(16.));
         let lt = layout::tokens(window, cx);

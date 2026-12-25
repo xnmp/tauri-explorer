@@ -1606,7 +1606,9 @@ fn vertical_and_desktop_tab_tear_off_gestures_select_moved_path(cx: &mut TestApp
             })
             .unwrap();
         let target = if gesture == "vertical" {
-            point(tab_pos.x + px(15.), tab_pos.y + px(100.))
+            // Clear of the pane's edges, which would take the tab (#2401).
+            cx.update_window(fx.handle, |_, w, _| w.find("pane-column").bounds().center())
+                .unwrap()
         } else {
             // Outside the 1000px-wide window horizontally onto the desktop.
             point(px(1400.), tab_pos.y)

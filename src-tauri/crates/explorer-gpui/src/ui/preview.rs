@@ -32,6 +32,7 @@ use crate::model::preview::{
 };
 use crate::model::LockExt;
 use crate::ui::app_state::AppState;
+use crate::ui::bevel;
 use crate::ui::icons::entry_icon;
 use crate::ui::keyed;
 use crate::ui::markdown;
@@ -1022,6 +1023,8 @@ impl PreviewView {
         let accent = tk.t.accent;
         Some(
             div()
+                .id("preview-header")
+                .test_support()
                 .flex()
                 .min_w_0()
                 // `.preview-header`'s rule stays in a top or bottom dock,
@@ -1045,6 +1048,10 @@ impl PreviewView {
                         .px(tk.px(info_inset(true)))
                         .py(tk.px(8.)),
                 })
+                .when(tk.bevel.is_some() && row_limit.is_none(), |d| {
+                    d.gap(tk.px(1.)).px(tk.px(10.)).py(tk.px(7.))
+                })
+                .map(|d| bevel::strip(d, tk))
                 .child(
                     chrome::file_name(tk)
                         .aria_label(name.clone())
@@ -1063,7 +1070,10 @@ impl PreviewView {
                             None => d.max_w_full(),
                             Some(_) => d.whitespace_nowrap(),
                         })
-                        .child(badge.to_uppercase()),
+                        .child({
+                            let text = chrome::badge_text(&badge, tk);
+                            text.clone().test_text(text)
+                        }),
                 )
                 .into_any_element(),
         )
@@ -1097,6 +1107,8 @@ impl PreviewView {
             .when(!vertical, |d| {
                 d.border_t_1().border_color(tk.c(|t| t.divider))
             })
+            .map(|d| bevel::strip(d, tk))
+            .when(tk.bevel.is_some() && !vertical, |d| d.py(tk.px(5.)))
             .text_size(tk.text_px(11.))
             .line_height(relative(1.5))
             .whitespace_nowrap()
@@ -1116,6 +1128,10 @@ impl PreviewView {
                             .when(i < last, |d| {
                                 d.border_b_1().border_color(tk.c(|t| t.divider))
                             })
+                            // One block of lines, as in a properties sheet.
+                            .when(tk.bevel.is_some(), |d| {
+                                d.px(tk.px(10.)).py(tk.px(2.)).border_b_0()
+                            })
                     })
                     .child(
                         div()
@@ -1125,7 +1141,10 @@ impl PreviewView {
                             )))
                             .test_support()
                             .flex_none()
-                            .text_color(tk.c(|t| t.text_tertiary))
+                            .text_color(tk.c(|t| match tk.bevel {
+                                Some(b) => b.idle_ink,
+                                None => t.text_tertiary,
+                            }))
                             .child(row.label),
                     )
                     .child(
@@ -1563,7 +1582,7 @@ impl PreviewView {
                             div()
                                 .px(px(5. * z))
                                 .py(px(z))
-                                .rounded_full()
+                                .rounded(tk.bevel.map_or(px(9999.), |_| px(0.)))
                                 .bg(tk.c(|t| t.pressed))
                                 .text_color(tk.c(|t| t.text_primary))
                                 .child(v.clone().test_text(v.clone()))
@@ -1691,7 +1710,7 @@ impl PreviewView {
                         .mb(tk.px(6.))
                         .px(tk.px(8.))
                         .py(tk.px(5.))
-                        .rounded(px(4.))
+                        .rounded(tk.radius(4.))
                         .border_1()
                         .border_color(tk.c(|t| t.divider))
                         .bg(tk.c(|t| t.hover))
@@ -1826,7 +1845,7 @@ impl PreviewView {
             .test_support()
             // `.preview-image`: `--radius-sm` and `--shadow-card` docked,
             // square fullscreen.
-            .when(!fullscreen, |d| {
+            .when(!fullscreen && tk.bevel.is_none(), |d| {
                 d.rounded(tk.radius(crate::ui::settings::RADIUS_SM))
                     .shadow(vec![
                         BoxShadow {
@@ -2109,6 +2128,10 @@ impl PreviewView {
                         .overflow_hidden()
                         .border_r_1()
                         .border_color(tk.c(|t| t.divider))
+                        .when_some(tk.bevel.filter(|_| header), |d, b| {
+                            d.border_0()
+                                .shadow(bevel::edge(bevel::Edge::Raised, &b, tk))
+                        })
                         .when(!header, |d| {
                             d.border_b_1()
                                 .border_color(tk.c(|t| t.divider.mix_transparent(65.0)))
@@ -2129,7 +2152,16 @@ impl PreviewView {
             .bg(tk.c(|t| t.background))
             .border_b_1()
             .border_color(tk.c(|t| t.divider))
+            .when_some(tk.bevel, |d, b| {
+                d.border_0().bg(crate::ui::theme::hsla(b.face))
+            })
             .font_weight(FontWeight::SEMIBOLD);
+        let gutter = tk.px(tk.scrollbar().gutter);
+        let down = crate::ui::scrollbar::shows(&self.text_scroll, true);
+        let across = crate::ui::scrollbar::shows(&self.csv_scroll, false);
+        let head = tk.px(preview::csv_row_height(&table.header));
+        let foot = if across { gutter } else { px(0.) };
+        let (square, corner) = crate::ui::scrollbar::corner(down && across, tk);
         let body = div()
             .id("preview-csv")
             .test_support()
@@ -2137,9 +2169,7 @@ impl PreviewView {
             .overflow_x_scroll()
             .restrict_scroll_to_axis()
             .track_scroll(&self.csv_scroll)
-            .when(crate::ui::scrollbar::shows(&self.csv_scroll, false), |d| {
-                d.pb(tk.px(tk.scrollbar().gutter))
-            })
+            .pb(foot)
             .text_size(tk.text_px(font))
             .line_height(tk.px(16.))
             .text_color(tk.c(|t| t.text_secondary))
@@ -2148,7 +2178,8 @@ impl PreviewView {
                     .flex()
                     .flex_col()
                     .min_w_full()
-                    .w(tk.px(total))
+                    // The last column scrolls clear of the rows' bar.
+                    .w(tk.px(total) + if down { gutter } else { px(0.) })
                     .h_full()
                     .child(header)
                     .child(
@@ -2170,11 +2201,23 @@ impl PreviewView {
             .relative()
             .size_full()
             .child(body)
-            .child(crate::ui::scrollbar::horizontal(
-                "csv-hbar",
-                &self.csv_scroll,
-                tk,
+            .child(div().absolute().inset_0().right(square).child(
+                crate::ui::scrollbar::horizontal("csv-hbar", &self.csv_scroll, tk),
             ))
+            .child(
+                div()
+                    .absolute()
+                    .top(head)
+                    .bottom(foot)
+                    .right_0()
+                    .w(gutter)
+                    .child(crate::ui::scrollbar::vertical(
+                        "csv-vbar",
+                        &self.text_scroll,
+                        tk,
+                    )),
+            )
+            .child(corner)
             .into_any_element()
     }
 
@@ -2619,6 +2662,7 @@ impl PreviewView {
                     click: true,
                 };
                 let press = keyed::press(cx, |this, w, cx| this.set_fullscreen(false, w, cx));
+                let unzoomed = Tokens { scale: 1., ..tk };
                 // `.fullscreen-exit`: 28px, 12px from the corner, the
                 // subtle fill and control stroke. The fullscreen pane
                 // cancels the app zoom (`zoom: calc(1 / --app-zoom)`),
@@ -2633,16 +2677,22 @@ impl PreviewView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(crate::ui::settings::RADIUS_SM))
+                    .rounded(
+                        tk.bevel
+                            .map_or(px(crate::ui::settings::RADIUS_SM), |_| px(0.)),
+                    )
                     .border_1()
                     .border_color(tk.c(|t| t.control_stroke))
                     .cursor_pointer()
                     .text_color(tk.c(|t| t.text_secondary))
                     .bg(tk.c(|t| t.hover))
                     .gtk_tooltip("Exit full screen (Esc)")
-                    .child(Icon::new(IconName::X).with_size(px(14.)));
+                    .map(|d| bevel::push(d, true, false, &unzoomed))
+                    .child(match &tk.bevel {
+                        Some(b) => bevel::glyph("close", b, &unzoomed),
+                        None => Icon::new(IconName::X).with_size(px(14.)).into_any_element(),
+                    });
                 let early = div().id("preview-fullscreen-exit-stop").absolute().size_0();
-                let unzoomed = Tokens { scale: 1., ..tk };
                 keyed::control_split(early, button, stop, press, &unzoomed, window, cx)
             })
             .unzip();

@@ -1212,6 +1212,7 @@ impl ScmPanel {
                     .left(tk.px(i as f32 * 12. + 10.))
                     .w(px(1.))
                     .bg(tk.c(|t| t.divider))
+                    .when_some(tk.bevel, |d, b| d.bg(crate::ui::bevel::dots(&b, tk)))
                     .into_any_element()
             })
             .collect()

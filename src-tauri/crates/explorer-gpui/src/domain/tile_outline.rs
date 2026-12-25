@@ -58,6 +58,33 @@ impl Seg {
     }
 }
 
+/// `path` with its round corners square.
+pub fn squared(path: &[Seg]) -> Vec<Seg> {
+    let mut from = (0.0, 0.0);
+    let mut out = Vec::with_capacity(path.len());
+    for seg in path {
+        let corner = match *seg {
+            // A quarter circle leaves along x or along y.
+            Seg::Arc { sweep, to, .. } => {
+                let along_x = ((to.0 - from.0) * (to.1 - from.1) > 0.0) == sweep;
+                let corner = match along_x {
+                    true => (to.0, from.1),
+                    false => (from.0, to.1),
+                };
+                Some((corner, to))
+            }
+            Seg::Quad { ctrl, to } => Some((ctrl, to)),
+            _ => None,
+        };
+        match corner {
+            Some((c, to)) => out.extend([Seg::Line(c.0, c.1), Seg::Line(to.0, to.1)]),
+            None => out.push(*seg),
+        }
+        from = seg.end().unwrap_or(from);
+    }
+    out
+}
+
 /// The tab's horizontal extent and its far edge.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TabSpec {
@@ -821,6 +848,38 @@ mod tests {
         assert!(points(&path).contains(&(0.0, 8.0)), "straight up the side");
         let right = outline_path(0.0, 400.0, 120.0, 300.0, true, tab(310.0, 395.0, 0.0));
         assert!(points(&right).contains(&(400.0, 120.0)), "flush right");
+    }
+
+    /// Squared, a contour keeps its extent and turns only at right angles.
+    #[test]
+    fn a_squared_contour_has_no_curve_and_no_slant() {
+        for below in [true, false] {
+            let t = if below {
+                tab(40.0, 90.0, 0.0)
+            } else {
+                tab(40.0, 90.0, 120.0)
+            };
+            let path = outline_path(0.0, 200.0, 30.0, 100.0, below, t);
+            let extent = |path: &[Seg]| {
+                path.iter()
+                    .filter_map(Seg::end)
+                    .fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |e, (x, y)| {
+                        [e[0].min(x), e[1].min(y), e[2].max(x), e[3].max(y)]
+                    })
+            };
+            let square = squared(&path);
+            assert_eq!(extent(&square), extent(&path));
+            let ends: Vec<_> = square.iter().filter_map(Seg::end).collect();
+            for w in ends.windows(2) {
+                assert!(
+                    (w[0].0 - w[1].0).abs() < 1e-3 || (w[0].1 - w[1].1).abs() < 1e-3,
+                    "below {below}: {w:?} slants"
+                );
+            }
+            assert!(!square
+                .iter()
+                .any(|s| matches!(s, Seg::Arc { .. } | Seg::Quad { .. } | Seg::Cubic { .. })));
+        }
     }
 
     #[test]

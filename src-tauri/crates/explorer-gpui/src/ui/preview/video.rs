@@ -1052,6 +1052,7 @@ impl VideoPlayer {
                     .hover(|s| s.bg(tk.c(|t| t.hover)).text_color(tk.c(|t| t.text_primary)))
             })
             .when_some(title, |d, title| d.gtk_tooltip(title))
+            .map(|d| crate::ui::bevel::push(d, enabled, false, &tk))
             .child(glyph);
         let press = keyed::press(cx, move |this, window, cx| {
             if this.enabled(control) {
@@ -1608,6 +1609,7 @@ impl VideoPlayer {
             .border_t_1()
             .border_color(tk.c(|t| t.divider))
             .bg(solid(&tk))
+            .map(|d| crate::ui::bevel::strip(d, &tk))
             .on_click(|_, _, cx| cx.stop_propagation())
             .map(|d| {
                 if one_row {

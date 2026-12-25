@@ -399,6 +399,33 @@ pub struct PeekGroup {
     pub end_row: usize,
 }
 
+/// How far a tree's line goes in one row: on down to the next, or no further
+/// than the row, its group's last child.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchEnd {
+    Below,
+    Here,
+}
+
+/// The lines that cross row `row` of `rows`, one for each open group that has
+/// a child at or under it: the group folder's depth, and where the line ends.
+pub fn branches<I>(rows: &PeekRows<I>, row: usize) -> Vec<(usize, BranchEnd)> {
+    rows.groups
+        .iter()
+        .filter(|g| g.start_row <= row && row < g.end_row)
+        .filter_map(|g| {
+            let last = (g.start_row..g.end_row.min(rows.rows.len()))
+                .rev()
+                .find(|i| rows.rows[*i].depth() == g.depth + 1)?;
+            match row.cmp(&last) {
+                std::cmp::Ordering::Less => Some((g.depth, BranchEnd::Below)),
+                std::cmp::Ordering::Equal => Some((g.depth, BranchEnd::Here)),
+                std::cmp::Ordering::Greater => None,
+            }
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeekRows<I> {
     pub rows: Vec<PeekRow<I>>,
@@ -1194,5 +1221,43 @@ mod tests {
         // Large selections stay fast (was quadratic).
         let many: Vec<String> = (0..20_000).map(|i| format!("/r/f{i}")).collect();
         assert_eq!(operation_roots(&many).len(), 20_000);
+    }
+
+    /// A folder's line runs past an open child's own rows and stops at its
+    /// last child, not at the last row under it.
+    #[test]
+    fn a_branch_ends_at_its_folders_last_child() {
+        let row = |depth| PeekRow::<()>::State {
+            parent: String::new(),
+            depth,
+            message: String::new(),
+        };
+        let group = |depth, start_row, end_row| PeekGroup {
+            path: String::new(),
+            depth,
+            start_row,
+            end_row,
+        };
+        // a/ [ b/ [ x, y ], c/ [ z ] ], d
+        let rows = PeekRows {
+            rows: [0, 1, 2, 2, 1, 2, 0].map(row).into(),
+            groups: vec![group(0, 1, 6), group(1, 2, 4), group(1, 5, 6)],
+            entry_rows: Vec::new(),
+            open: Vec::new(),
+        };
+        use BranchEnd::{Below, Here};
+        let at: Vec<_> = (0..7).map(|i| branches(&rows, i)).collect();
+        assert_eq!(
+            at,
+            [
+                vec![],
+                vec![(0, Below)],
+                vec![(0, Below), (1, Below)],
+                vec![(0, Below), (1, Here)],
+                vec![(0, Here)],
+                vec![(1, Here)],
+                vec![],
+            ]
+        );
     }
 }

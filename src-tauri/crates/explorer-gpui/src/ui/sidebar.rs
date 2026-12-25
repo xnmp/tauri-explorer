@@ -499,7 +499,8 @@ pub fn render(
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(hover))
                                 .child(match &tk.bevel {
-                                    Some(b) => bevel::fold_box(expanded, b, tk).into_any_element(),
+                                    Some(b) => bevel::fold_box(expanded, bevel::FOLD, b, tk)
+                                        .into_any_element(),
                                     None => crate::ui::motion::chevron(
                                         "side-chevron",
                                         expanded,

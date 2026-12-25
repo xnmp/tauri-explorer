@@ -14,7 +14,7 @@ use gpui_kit::*;
 
 use super::{load_error, PaneEvent, PaneView, ToastKind};
 use crate::domain::commands::CommandId;
-use crate::domain::folder_peek::{self, PeekCapability, PeekRow};
+use crate::domain::folder_peek::{self, BranchEnd, PeekCapability, PeekRow};
 use crate::domain::list_flow::{self, GripKey};
 use crate::domain::navigation::ViewMode;
 use crate::domain::wire::native;
@@ -23,6 +23,7 @@ use crate::model::peek::filter_walk;
 use crate::model::trash;
 use crate::ui::a11y_probe::probe;
 use crate::ui::app_state::AppState;
+use crate::ui::bevel;
 use crate::ui::theme::Tokens;
 use crate::ui::watch_slot::{self, WatchSlot};
 
@@ -523,16 +524,18 @@ impl PaneView {
             .rounded(px(4.))
             .cursor_pointer()
             .text_color(tk.c(|t| t.text_secondary))
-            .hover(move |s| s.bg(hover))
             .gtk_tooltip(label.clone())
-            .child(
-                Icon::new(if expanded {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .with_size(tk.px(10.)),
-            );
+            .map(|d| match &tk.bevel {
+                Some(b) => d.child(bevel::fold_box(expanded, bevel::FOLD, b, tk)),
+                None => d.hover(move |s| s.bg(hover)).child(
+                    Icon::new(if expanded {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .with_size(tk.px(10.)),
+                ),
+            });
         Self::own_press(el, cx, move |this, cx| this.toggle_peek(&target, cx)).into_any_element()
     }
 
@@ -584,6 +587,9 @@ impl PaneView {
         row_height: f32,
         tk: &Tokens,
     ) -> Vec<AnyElement> {
+        if tk.bevel.is_some() {
+            return self.branches(row, base, indent, tk);
+        }
         let Some(tree) = self.state.tree() else {
             return Vec::new();
         };
@@ -607,6 +613,43 @@ impl PaneView {
                     .into_any_element()
             })
             .collect()
+    }
+
+    /// The [`Self::guides`] of a layout with 3D edges: a tree's dotted lines,
+    /// down past the group's rows to its last child, and out to each child.
+    pub(super) fn branches(
+        &self,
+        row: usize,
+        base: f32,
+        indent: f32,
+        tk: &Tokens,
+    ) -> Vec<AnyElement> {
+        let Some((tree, b)) = self.state.tree().zip(tk.bevel.as_ref()) else {
+            return Vec::new();
+        };
+        let dot = tk.px(1.);
+        let line = |x: f32| div().absolute().left(tk.px(x)).bg(bevel::dots(b, tk));
+        let mut out = Vec::new();
+        for (depth, end) in folder_peek::branches(&tree.rows, row) {
+            let x = base + depth as f32 * indent;
+            let down = line(x).top_0().w(dot);
+            out.push(match end {
+                BranchEnd::Below => down.bottom_0(),
+                BranchEnd::Here => down.h(relative(0.5)),
+            });
+        }
+        if let Some(r) = tree.rows.rows.get(row).filter(|r| r.depth() > 0) {
+            let x = base + (r.depth() - 1) as f32 * indent;
+            // To its fold box, or past where that would be to its icon.
+            let reach = match r {
+                PeekRow::Entry { can_peek: true, .. } | PeekRow::LineageGroup { .. } => {
+                    indent - bevel::FOLD / 2.0
+                }
+                _ => indent + bevel::FOLD / 2.0,
+            };
+            out.push(line(x).top(relative(0.5)).h(dot).w(tk.px(reach)));
+        }
+        out.into_iter().map(IntoElement::into_any_element).collect()
     }
 
     /// A peek's row that is no entry: a status or a lineage group. `at` is
@@ -807,7 +850,7 @@ impl PaneView {
 /// The mask of a List card or Tiles panel (`id`) `height` tall, its
 /// `content` scrolled to `top`: an edge with content scrolled past it fades
 /// out. GPUI has no alpha mask, so the opaque `surface` fades in over the
-/// content instead.
+/// content instead. A layout with 3D edges cuts the content off plainly.
 pub(super) fn scroll_fades(
     id: &str,
     path: &str,
@@ -815,6 +858,9 @@ pub(super) fn scroll_fades(
     surface: Hsla,
     tk: &Tokens,
 ) -> Vec<AnyElement> {
+    if tk.bevel.is_some() {
+        return Vec::new();
+    }
     let (above, below) = list_flow::scroll_fades(content, height, top);
     [("top", above), ("bottom", below)]
         .into_iter()

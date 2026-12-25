@@ -26,6 +26,7 @@ use crate::domain::tile_panels::{
     PANEL_PAD_NEAR,
 };
 use crate::ui::app_state::AppState;
+use crate::ui::bevel;
 use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
 use gpui_kit::assets::IconName;
@@ -622,22 +623,26 @@ impl PaneView {
             .flex()
             .items_center()
             .justify_center()
-            .rounded_full()
-            .border_1()
-            .border_color(if open {
-                accent
-            } else {
-                tk.c(|t| t.control_stroke)
-            })
-            .bg(tk.c(|t| t.background))
-            .text_color(if open {
-                accent
-            } else {
-                tk.c(|t| t.text_secondary)
-            })
             .cursor_pointer()
-            .hover(move |s| s.border_color(accent))
-            .child(Icon::new(icon).with_size(tk.px(11.)));
+            .map(|d| match &tk.bevel {
+                Some(b) => d.child(bevel::fold_box(open, bevel::TILE_FOLD, b, tk)),
+                None => d
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if open {
+                        accent
+                    } else {
+                        tk.c(|t| t.control_stroke)
+                    })
+                    .bg(tk.c(|t| t.background))
+                    .text_color(if open {
+                        accent
+                    } else {
+                        tk.c(|t| t.text_secondary)
+                    })
+                    .hover(move |s| s.border_color(accent))
+                    .child(Icon::new(icon).with_size(tk.px(11.))),
+            });
         Some(
             Self::own_press(el, cx, move |this, cx| this.toggle_peek(&target, cx))
                 .into_any_element(),
@@ -902,7 +907,7 @@ impl PaneView {
             .top(tk.px(group_top + b.top))
             .w(tk.px(b.width))
             .h(tk.px(b.height))
-            .rounded(px(tile_panels::R_PANEL))
+            .rounded(tk.bevel.map_or(px(tile_panels::R_PANEL), |_| px(0.)))
             // The surface is its outline's, painted under the row.
             .overflow_hidden()
             .on_scroll(cx.listener(move |this, e: &ScrollEvent, w, cx| {
@@ -947,6 +952,14 @@ impl PaneView {
                     .h(tk.px(14.))
                     .text_size(tk.text_px(10.))
                     .text_color(tk.c(|t| t.text_tertiary))
+                    // Clear of the panel's edge, which it stands on.
+                    .when_some(tk.bevel, |d, b| {
+                        d.px(tk.px(4.))
+                            .flex()
+                            .items_center()
+                            .bg(crate::ui::theme::hsla(b.well))
+                            .text_color(crate::ui::theme::hsla(b.idle_ink))
+                    })
                     .child(label.clone().test_text(label))
                     .into_any_element(),
             );
@@ -1000,6 +1013,10 @@ impl PaneView {
             .bg(tk.c(|t| t.text_tertiary.mix_transparent(35.0)))
             .group_hover("tile-grip", |s| {
                 s.bg(tk.c(|t| t.text_tertiary.mix_transparent(70.0)))
+            })
+            .when_some(tk.bevel, |mut d, b| {
+                d.interactivity().clear_pointer_styles();
+                bevel::raised(d, &b, tk).h(tk.px(8.))
             });
         // PS-39a, `gripKeyHeight`: an arrow moves the far edge one tile row.
         let on_key = move |this: &mut Self, key, cx: &mut Context<Self>| {
@@ -1122,12 +1139,16 @@ impl PaneView {
                     .justify_center()
                     .rounded(px(4.))
                     .text_color(tk.c(|t| t.text_secondary))
-                    .hover(move |s| s.bg(hover))
                     .cursor_pointer()
-                    .child(
-                        gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Close)
-                            .with_size(tk.px(10.)),
-                    )
+                    .map(|d| match &tk.bevel {
+                        Some(b) => {
+                            bevel::push(d, true, false, tk).child(bevel::glyph("close", b, tk))
+                        }
+                        None => d.hover(move |s| s.bg(hover)).child(
+                            gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Close)
+                                .with_size(tk.px(10.)),
+                        ),
+                    })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_peek(&close, cx))),
             );
@@ -1261,13 +1282,25 @@ use gpui_kit::component::Sizable as _;
 /// down the panel). Quiet at 78% unless emphasized. Decorative: it takes
 /// no input. The wrapper spans the contour, for tests.
 fn outline_element(o: &PanelOutline, group_top: f32, hot: bool, tk: &Tokens) -> AnyElement {
-    let outline = o.outline.clone();
+    let mut outline = o.outline.clone();
+    if tk.bevel.is_some() {
+        outline.path = tile_outline::squared(&outline.path);
+    }
     let (x0, top, bottom) = (outline.x0, outline.top, outline.bottom);
     let scale = tk.scale;
     let fill = tk.c(|t| t.pressed);
     let hair = tk.c(|t| t.surface_stroke);
     let accent = tk.c(|t| t.accent);
-    let opacity = if hot { 1.0 } else { 0.78 };
+    let opacity = if hot || tk.bevel.is_some() { 1.0 } else { 0.78 };
+    // With 3D edges it is one plain line with square corners.
+    let line = tk.bevel.map(|b| {
+        if hot {
+            crate::ui::theme::hsla(b.idle_ink)
+        } else {
+            bevel::ink(&b)
+        }
+    });
+    let hair = line.unwrap_or(hair);
     div()
         .id(SharedString::from(format!("tile-outline-{}", o.path)))
         .test_support()
@@ -1311,6 +1344,9 @@ fn outline_element(o: &PanelOutline, group_top: f32, hot: bool, tk: &Tokens) -> 
                     }
                     if let Some(p) = build(PathBuilder::stroke(px(scale))) {
                         window.paint_path(p, hair.opacity(opacity));
+                    }
+                    if line.is_some() {
+                        return;
                     }
                     // GPUI's gradients take two stops: the accent is painted
                     // band by band between its stops, each band masked to

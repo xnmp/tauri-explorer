@@ -56,7 +56,7 @@ fn open(cx: &mut TestAppContext, files: &[&str]) -> (Fixture, Calls, Memory) {
         let cells: serde_json::Map<String, Value> = (paths.into_iter())
             .filter(|p| !p.ends_with("b.rep"))
             .map(|p| {
-                let name = p.rsplit('/').next().unwrap().to_string();
+                let name = p.rsplit(['/', '\\']).next().unwrap().to_string();
                 (p, json!({"text": format!("Map of\u{202e} {name}")}))
             })
             .collect();
@@ -110,7 +110,9 @@ fn a_package_column_fills_in_the_files_it_is_for(cx: &mut TestAppContext) {
     let asked = calls.lock().unwrap().clone();
     assert_eq!(asked.len(), 1, "one call, not one a frame: {asked:?}");
     assert_eq!(asked[0]["column"], "map");
-    assert_eq!(asked[0]["directory"], fx.path(""));
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let folder = pane.read_with(cx, |p, _| p.state.path().to_string());
+    assert_eq!(asked[0]["directory"], folder);
     let mut paths: Vec<&str> = (asked[0]["paths"].as_array().unwrap().iter())
         .map(|p| p.as_str().unwrap())
         .collect();

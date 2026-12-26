@@ -5,13 +5,13 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
-use super::{Row, SidebarAction};
+use super::{row_menu, Row, SidebarAction};
 use crate::domain::dialog::Span;
 use crate::domain::layout::SidebarStyle;
-use crate::domain::menu::{MenuEntry, MenuItem};
+use crate::domain::menu::MenuEntry;
 use crate::ui::app_state::AppState;
 use crate::ui::field::{Field, TextField};
-use crate::ui::menus::{Dispatch, MenuCommand};
+use crate::ui::menus::MenuCommand;
 use crate::ui::modal::Card;
 use crate::ui::theme::Tokens;
 use crate::ui::workspace::WorkspaceView;
@@ -30,19 +30,9 @@ impl FolderRename {
     }
 }
 
-fn item(label: &str, action: SidebarAction) -> MenuEntry<MenuCommand> {
-    MenuEntry::Item(MenuItem::new(
-        label,
-        MenuCommand::Dispatch(Dispatch::new(action)),
-    ))
-}
-
 /// The sidebar's own menu, which its Bookmarks' menus end with.
 pub fn sidebar_menu() -> Vec<MenuEntry<MenuCommand>> {
-    vec![item(
-        "New Bookmark Folder",
-        SidebarAction::NewBookmarkFolder,
-    )]
+    row_menu(SidebarAction::NewBookmarkFolder)
 }
 
 /// `entries`, then the sidebar's own.
@@ -54,13 +44,9 @@ pub fn with_sidebar_menu(mut entries: Vec<MenuEntry<MenuCommand>>) -> Vec<MenuEn
 
 /// A bookmark folder's menu.
 pub fn folder_menu(name: &str) -> Vec<MenuEntry<MenuCommand>> {
-    with_sidebar_menu(vec![
-        item("Rename", SidebarAction::RenameBookmarkFolder(name.into())),
-        item(
-            "Delete Folder",
-            SidebarAction::DeleteBookmarkFolder(name.into()),
-        ),
-    ])
+    let mut entries = row_menu(SidebarAction::RenameBookmarkFolder(name.into()));
+    entries.extend(row_menu(SidebarAction::DeleteBookmarkFolder(name.into())));
+    with_sidebar_menu(entries)
 }
 
 /// The row of the folder being named: its field in the name's place.
@@ -118,8 +104,7 @@ impl WorkspaceView {
             st.set_selected_range(0..name.len(), cx);
         });
         let sub = cx.subscribe_in(&input, window, |ws, _, ev: &InputEvent, window, cx| {
-            let entered = matches!(ev, InputEvent::PressEnter { .. });
-            if !entered && !matches!(ev, InputEvent::Blur) {
+            if !matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 return;
             }
             let Some(rename) = ws.sidebar_rename.take() else {
@@ -127,8 +112,11 @@ impl WorkspaceView {
             };
             let typed = rename.input.read(cx).value().to_string();
             AppState::update_store(cx, |s| s.rename_bookmark_folder(&rename.name, &typed));
-            // A blur means something else has the keyboard already.
-            if entered {
+            // Unless something else has the keyboard by now. The field keeps
+            // it when its row goes, with the section folded or the sidebar
+            // hidden.
+            let own = rename.input.read(cx).focus_handle(cx);
+            if window.focused(cx).is_none_or(|f| f == own) {
                 ws.focus_active(window, cx);
             }
             cx.notify();
@@ -141,7 +129,8 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// Deletes the folder `name`, asking first if it holds any bookmark.
+    /// Deletes the folder `name`, asking first if it holds any bookmark, and
+    /// again if that is no longer what was asked about.
     pub(crate) fn delete_bookmark_folder(
         &mut self,
         name: &str,
@@ -152,6 +141,7 @@ impl WorkspaceView {
         let Some(folder) = store.bookmark_folders.iter().find(|f| f.name == name) else {
             return;
         };
+        let asked = folder.clone();
         let delete = SidebarAction::DeleteBookmarkFolder(name.into());
         let held = match folder.bookmarks.len() {
             0 => return super::handle(&delete, cx),
@@ -165,6 +155,7 @@ impl WorkspaceView {
                 " and {held} in it? The folders on your disk are not deleted."
             )),
         ];
+        let ws = cx.weak_entity();
         crate::ui::dialogs::confirm_cancel_first(
             Card::ScmConfirm,
             "Delete Bookmark Folder".into(),
@@ -172,7 +163,18 @@ impl WorkspaceView {
             "Delete".into(),
             window,
             cx,
-            move |_, cx| super::handle(&delete, cx),
+            move |window, cx| {
+                if AppState::get(cx).store.bookmark_folders.contains(&asked) {
+                    return super::handle(&delete, cx);
+                }
+                let name = asked.name.clone();
+                ws.update(cx, |_, cx| {
+                    cx.defer_in(window, move |ws, window, cx| {
+                        ws.delete_bookmark_folder(&name, window, cx)
+                    })
+                })
+                .ok();
+            },
         );
     }
 }

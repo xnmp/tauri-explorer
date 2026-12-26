@@ -2300,7 +2300,11 @@ impl LayoutTokens {
                 }),
             }
         };
+        let title_raise = r.var_px("layout-title-raise").unwrap_or(0.0);
+        let title_raise = title_raise.clamp(0.0, 24.0);
+        // A raised title stands on its pane's box.
         let flat_split = frame.is_none()
+            && title_raise <= 0.0
             && [&split_pane, &split_active, &split_hover]
                 .iter()
                 .all(|p| p.is_flat());
@@ -2328,10 +2332,7 @@ impl LayoutTokens {
             miller,
             miller_fill: r.fill(&[region!("miller")]),
             hoists_miller: islands,
-            title_raise: r
-                .var_px("layout-title-raise")
-                .unwrap_or(0.0)
-                .clamp(0.0, 24.0),
+            title_raise,
             scm: r.lit(region!("scm" "::after"), r.panel(&[SCM])),
             scm_margin: r.edges(&[SCM], "margin").unwrap_or([0.0; 4]),
             terminal,
@@ -2818,6 +2819,8 @@ mod tests {
         let css = include_str!("../../../../../docs/examples/layouts/roomy-cards.css");
         let cards = user_tokens(css, CTX);
         assert_eq!((cards.flat_split, cards.pane_divider), (false, 6.0));
+        let raised = user_tokens(":root { --layout-title-raise: 9px; }", CTX);
+        assert_eq!((raised.flat_split, raised.title_raise), (false, 9.0));
         let soft = tokens("soft-cards", "dark", CTX);
         let ring = soft.split_active.shadows.iter();
         let ring = ring.filter(|s| s.spread == 3.0 && s.blur == 0.0 && !s.inset);

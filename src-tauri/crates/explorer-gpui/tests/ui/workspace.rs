@@ -6179,7 +6179,10 @@ fn the_bookmarks_header_opens_the_webviews_section_menu(cx: &mut TestAppContext)
             && near(row.right(), menu.right() - px(5.), 0.5),
         "rows span the menu inside its 4px padding and 1px edge: {row:?} in {menu:?}"
     );
-    assert_eq!(texts_in(cx, &fx, "popup-menu"), ["Restore default folders"]);
+    assert_eq!(
+        texts_in(cx, &fx, "popup-menu"),
+        ["Restore default folders", "New Bookmark Folder"]
+    );
     let tk = cx.read(explorer_gpui::ui::theme::Tokens::get);
     let mid = f32::from(menu.center().y);
     let card = top_solid(cx, &fx, (f32::from(menu.left()) + 3., mid));
@@ -6214,7 +6217,10 @@ fn the_bookmarks_header_opens_the_webviews_section_menu(cx: &mut TestAppContext)
         |cx: &mut TestAppContext| texts_in(cx, &fx, "side-Bookmarks-0").into_iter().next();
     with_window(cx, &fx, |w, cx| w.right_click("side-Bookmarks-0", cx));
     settle(cx, &fx);
-    assert_eq!(texts_in(cx, &fx, "popup-menu"), ["Remove from Bookmarks"]);
+    assert_eq!(
+        texts_in(cx, &fx, "popup-menu"),
+        ["Remove from Bookmarks", "New Bookmark Folder"]
+    );
     with_window(cx, &fx, |w, cx| w.within("popup-menu").click(0usize, cx));
     settle(cx, &fx);
     assert_eq!(first_row(cx).as_deref(), Some("Documents"));

@@ -384,6 +384,8 @@ fn names_change_as_a_pane_starts_to_close(cx: &mut TestAppContext) {
         cx.dispatch_action(fx.handle, Run::keys(CommandId::ClosePane));
         cx.run_until_parked();
         assert_eq!(names(cx), (0, 1, 0), "{layout}: at once");
+        let line = find(cx, &fx, format!("pane-focus-line-{left}"));
+        assert!(line.is_none(), "{layout}: a lone pane marks no focus");
         assert_eq!(panes(cx, &fx), [left, right], "{layout}: still sliding");
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(400));

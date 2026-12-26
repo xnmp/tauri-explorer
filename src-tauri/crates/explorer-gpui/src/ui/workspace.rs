@@ -3146,6 +3146,9 @@ impl WorkspaceView {
                     None => (frame, kids),
                 };
                 let first = self.title_row(*id, &owner.this, active, tk, lt, cx);
+                // One of several that has no title to tell the focus.
+                let marks =
+                    first.is_none() && self.staying(self.model.active_tab()).panes().len() > 1;
                 // `.explorer-pane`: a 1px border that only a split colours
                 // (the layout's split pane box: Default's accent or divider
                 // edge, Floating Islands' island). A lone pane's border is
@@ -3199,7 +3202,7 @@ impl WorkspaceView {
                                 let edge = p.border.map_or(px(0.), |b| layout::len(&tk, b.width));
                                 // Without a title to tell the focus, as an
                                 // empty folder has nothing else that does.
-                                let line = first.is_none().then(|| {
+                                let line = marks.then(|| {
                                     let line = div().absolute().top_0().left_0().right_0();
                                     let id = format!("pane-focus-line-{pane_id}");
                                     line.id(SharedString::from(id))

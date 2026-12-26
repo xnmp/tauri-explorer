@@ -603,7 +603,7 @@ pub fn render(
                             if title == "Bookmarks" {
                                 // Without this, hiding a system folder would
                                 // be irreversible.
-                                header
+                                drop::header_target(header, hover)
                                     .on_mouse_down(
                                         MouseButton::Right,
                                         on_menu_press(&menu_host, MenuStyle::Section, move || {

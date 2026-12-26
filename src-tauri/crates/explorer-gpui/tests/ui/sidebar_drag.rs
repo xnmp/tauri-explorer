@@ -960,6 +960,22 @@ fn bookmark_folders_are_made_named_and_deleted_from_the_sidebar(cx: &mut TestApp
     settle(cx, &fx);
     assert_eq!(folders(cx), ["Play"]);
 
+    // Folding the section takes the field away: the name typed so far holds,
+    // and the files get the keyboard.
+    let play = spot(cx, "Play");
+    choose(cx, &fx, play, 0);
+    cx.simulate_input(fx.handle, "Play on");
+    click_id(cx, &fx, "side-header-Bookmarks");
+    assert_eq!(folders(cx), ["Play on"]);
+    let count = |cx: &mut TestAppContext| fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len());
+    let tabs = count(cx);
+    cx.simulate_keystrokes(fx.handle, "ctrl-t");
+    settle(cx, &fx);
+    assert_eq!(count(cx), tabs + 1, "shortcuts work");
+    click_id(cx, &fx, "side-header-Bookmarks");
+    cx.update(|cx| AppState::update_store(cx, |s| s.rename_bookmark_folder("Play on", "Play")));
+    settle(cx, &fx);
+
     let alpha = wire(&fx.root.join("alpha"));
     cx.update(|cx| AppState::update_store(cx, |s| s.file_bookmark(&alpha, Some("Play"))));
     settle(cx, &fx);
@@ -972,6 +988,23 @@ fn bookmark_folders_are_made_named_and_deleted_from_the_sidebar(cx: &mut TestApp
     }
     assert_eq!(bookmarks(cx), names(&fx, &["beta", "gamma"]));
     assert!(fx.root.join("alpha").is_dir(), "the folder itself stays");
+
+    // Another window files one more while the question is open: it is asked
+    // again, about both.
+    cx.update(|cx| {
+        AppState::update_store(cx, |s| {
+            let name = s.new_bookmark_folder();
+            s.file_bookmark("/one", Some(&name));
+        })
+    });
+    settle(cx, &fx);
+    let again = spot(cx, "New Folder");
+    choose(cx, &fx, again, 1);
+    cx.update(|cx| AppState::update_store(cx, |s| s.file_bookmark("/two", Some("New Folder"))));
+    click_id(cx, &fx, "confirm-ok");
+    assert_eq!(folders(cx), ["New Folder"], "not what was asked about");
+    click_id(cx, &fx, "confirm-ok");
+    assert_eq!(folders(cx), Vec::<String>::new());
     assert!(Store::load(&fx.store).bookmark_folders.is_empty(), "saved");
 }
 
@@ -1039,6 +1072,17 @@ fn bookmarks_drag_into_and_out_of_a_bookmark_folder(cx: &mut TestAppContext) {
         names(&fx, &["beta", "alpha", "gamma", "delta"])
     );
     assert_eq!(filed(cx), names(&fx, &["recent"]));
+
+    // Beside a bookmark in the folder, a dragged folder is filed too; let go
+    // of over the Recycle Bin, a bookmark stays where it was.
+    let (gamma, inner) = (grab(at(cx, &fx, &entry(&fx, "gamma"))), from(cx, "recent"));
+    hold(cx, &fx, gamma, inner);
+    release(cx, &fx, inner);
+    assert_eq!(filed(cx), names(&fx, &["recent", "gamma"]));
+    let (inner, bin) = (from(cx, "recent"), from(cx, "Recycle Bin"));
+    hold(cx, &fx, inner, bin);
+    release(cx, &fx, bin);
+    assert_eq!(filed(cx), names(&fx, &["recent", "gamma"]));
 
     let id = row(cx, &fx, "New Folder");
     click_id(cx, &fx, &id);

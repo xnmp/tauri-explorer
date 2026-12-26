@@ -428,10 +428,12 @@ impl Store {
         if to.is_empty() || to == name {
             return;
         }
-        let to = self.free_folder_name(to);
-        if let Some(f) = self.bookmark_folders.iter_mut().find(|f| f.name == name) {
-            f.name = to;
-        }
+        let Some(at) = self.bookmark_folders.iter().position(|f| f.name == name) else {
+            return;
+        };
+        // Its old name is free to it.
+        self.bookmark_folders[at].name.clear();
+        self.bookmark_folders[at].name = self.free_folder_name(to);
     }
 
     fn free_folder_name(&self, wanted: &str) -> String {
@@ -441,6 +443,13 @@ impl Store {
             .chain(numbered)
             .find(|name| !taken(name))
             .unwrap_or_default()
+    }
+
+    /// The folder the bookmark `path` is in, if it is in one.
+    pub fn folder_of(&self, path: &str) -> Option<String> {
+        let mut folders = self.bookmark_folders.iter();
+        let folder = folders.find(|f| f.bookmarks.iter().any(|b| b == path))?;
+        Some(folder.name.clone())
     }
 
     /// Moves the bookmark `path` to the end of `folder`, or of the loose
@@ -828,6 +837,7 @@ mod bookmark_folder_tests {
         s.rename_bookmark_folder("New Folder", "  Work ");
         s.rename_bookmark_folder("New Folder 2", "Work");
         s.rename_bookmark_folder("Work", "   ");
+        s.rename_bookmark_folder("Work 2", "Work");
         let names: Vec<_> = s.bookmark_folders.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["Work", "Work 2"]);
     }

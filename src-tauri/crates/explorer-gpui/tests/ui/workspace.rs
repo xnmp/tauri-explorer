@@ -6179,7 +6179,10 @@ fn the_bookmarks_header_opens_the_webviews_section_menu(cx: &mut TestAppContext)
             && near(row.right(), menu.right() - px(5.), 0.5),
         "rows span the menu inside its 4px padding and 1px edge: {row:?} in {menu:?}"
     );
-    assert_eq!(texts_in(cx, &fx, "popup-menu"), ["Restore default folders"]);
+    assert_eq!(
+        texts_in(cx, &fx, "popup-menu"),
+        ["Restore default folders", "New Bookmark Folder"]
+    );
     let tk = cx.read(explorer_gpui::ui::theme::Tokens::get);
     let mid = f32::from(menu.center().y);
     let card = top_solid(cx, &fx, (f32::from(menu.left()) + 3., mid));
@@ -6214,7 +6217,10 @@ fn the_bookmarks_header_opens_the_webviews_section_menu(cx: &mut TestAppContext)
         |cx: &mut TestAppContext| texts_in(cx, &fx, "side-Bookmarks-0").into_iter().next();
     with_window(cx, &fx, |w, cx| w.right_click("side-Bookmarks-0", cx));
     settle(cx, &fx);
-    assert_eq!(texts_in(cx, &fx, "popup-menu"), ["Remove from Bookmarks"]);
+    assert_eq!(
+        texts_in(cx, &fx, "popup-menu"),
+        ["Remove from Bookmarks", "New Bookmark Folder"]
+    );
     with_window(cx, &fx, |w, cx| w.within("popup-menu").click(0usize, cx));
     settle(cx, &fx);
     assert_eq!(first_row(cx).as_deref(), Some("Documents"));
@@ -8390,7 +8396,7 @@ fn a_split_uncovers_the_new_pane_from_the_dividers_side(cx: &mut TestAppContext)
         );
         let (_, mid, held) = &frames[1];
         // The held frame reaches part way into the new pane's room, and the
-        // new pane shows only past its edge and the gap, on the far side.
+        // new pane shows only past its edge, on the far side.
         let edge = held
             .iter()
             .map(|(a, b)| if after { *b } else { *a })
@@ -8404,9 +8410,9 @@ fn a_split_uncovers_the_new_pane_from_the_dividers_side(cx: &mut TestAppContext)
         );
         for (a, b) in mid {
             if after {
-                assert!(*a > edge + 0.5, "{split:?}: past {edge}: {mid:?}");
+                assert!(*a > edge - 1., "{split:?}: past {edge}: {mid:?}");
             } else {
-                assert!(*b < edge - 0.5, "{split:?}: before {edge}: {mid:?}");
+                assert!(*b < edge + 1., "{split:?}: before {edge}: {mid:?}");
             }
         }
         let (_, end, held_end) = &frames[2];

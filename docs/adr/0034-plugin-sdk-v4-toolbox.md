@@ -20,8 +20,8 @@ way to describe one.
 set. The shell draws the tree and sends events back.**
 
 1. **Contributions are static.** The manifest's `contributes` lists commands,
-   context-menu items, settings sections, dialogs, Preview info and image-editor
-   tools, with a selection predicate the host evaluates itself. Menus and the
+   context-menu items, settings sections, dialogs, Preview info, image-editor
+   tools, Details columns and file icons, with a selection predicate the host evaluates itself. Menus and the
    palette therefore never start a backend. One that must act by itself, such as
    connecting something the user wants connected, names a `startupMethod`, which
    the host calls once as the app starts.
@@ -53,7 +53,8 @@ set. The shell draws the tree and sends events back.**
    fields, grouped and searchable selects, menus, image tiles and job starts.
    Version 3 added right-click menus on compact selects. Version 4 added the
    `openFolder` effect, which the host refuses to a package that declares an
-   older version, and `startupMethod`.
+   older version, and `startupMethod`. Version 5 added `detailColumns` and
+   `fileIcons` (`docs/plugin-detail-columns.md` § SDK v4 packages).
 6. **SDK v3 packages migrate by describing their surfaces from their backend.**
    A v4 package may still carry a web frontend for the WebView shell; the native
    shell ignores it. Without `uiProtocol` a package keeps its jobs and services

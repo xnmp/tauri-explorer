@@ -140,13 +140,7 @@ pub enum Kind {
     MenuAction { group: MenuGroup, applies: Applies },
     /// A Details column (`registerDetailColumns`): its key is the column's
     /// id (settings and width key), its label the header.
-    Column {
-        width: f32,
-        /// Values the plugin states itself, for files with one extension
-        /// (`registerDetailColumns`' `applies` + `resolve`). The column is
-        /// offered only while such a file is listed.
-        fixed: Option<FixedCells>,
-    },
+    Column { width: f32, cells: Cells },
     /// An action in the Details header's column menu
     /// (`registerDetailColumnMenuItem`, #1884), after the column toggles.
     /// With `needs_column` it is disabled until its plugin has a column.
@@ -161,6 +155,54 @@ pub enum Kind {
     /// that wins over every icon pack, and the Type column's text. It runs
     /// nothing.
     FileIcon(FileIcon),
+}
+
+/// Where a column's cells come from. All but the agent's are for files with
+/// certain extensions, and offered only while such a file is listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cells {
+    /// The AI columns' folder agent.
+    Agent,
+    /// Values the plugin states itself (`registerDetailColumns`' `applies` +
+    /// `resolve`).
+    Fixed(FixedCells),
+    /// An installed package's backend (`ui::plugin_columns`, #2279).
+    Backend(BackendCells),
+}
+
+impl Cells {
+    /// Whether the column is for files with extension `ext`, in any case.
+    pub fn takes(&self, ext: &str) -> bool {
+        match self {
+            Cells::Agent => true,
+            Cells::Fixed(f) => f.extension.eq_ignore_ascii_case(ext),
+            Cells::Backend(b) => b.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackendCells {
+    pub package: String,
+    pub version: String,
+    /// The column's id in its package.
+    pub id: String,
+    pub extensions: Vec<String>,
+    pub method: String,
+}
+
+impl BackendCells {
+    pub fn applies(&self, name: &str) -> bool {
+        let ext = name.rsplit_once('.').map(|(_, e)| e);
+        ext.is_some_and(|e| self.extensions.iter().any(|x| x.eq_ignore_ascii_case(e)))
+    }
+}
+
+/// `text` as a plugin may have it drawn: without control characters, and at
+/// most `max` UTF-16 units.
+pub fn plain_text(text: &str, max: usize) -> String {
+    let plain: String = text.chars().filter(|c| !is_control(*c)).collect();
+    utf16_prefix(plain.trim(), max).to_string()
 }
 
 /// A column's own cell text by file name, for files ending in `.extension`.
@@ -281,8 +323,7 @@ impl FileIcon {
             format!(r#"<svg xmlns="http://www.w3.org/2000/svg"{}"#, &svg[4..])
         };
         let type_name = type_name
-            .map(|t| t.chars().filter(|c| !is_control(*c)).collect::<String>())
-            .map(|t| utf16_prefix(t.trim(), 64).to_string())
+            .map(|t| plain_text(t, 64))
             .filter(|t| !t.is_empty());
         Ok(FileIcon {
             extensions: exts,
@@ -431,7 +472,10 @@ impl<H: Clone> Registry<H> {
     /// first column that states one.
     pub fn plugin_length(&self, name: &str) -> Option<f64> {
         self.columns().into_iter().find_map(|c| match &c.kind {
-            Kind::Column { fixed: Some(f), .. } => f.length(name),
+            Kind::Column {
+                cells: Cells::Fixed(f),
+                ..
+            } => f.length(name),
             _ => None,
         })
     }

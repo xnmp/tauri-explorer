@@ -292,6 +292,11 @@ impl Manifest {
             if contributes.startup_method.is_some() && protocol < 4 {
                 return Err(invalid("startupMethod requires uiProtocol 4"));
             }
+            let by_type =
+                !contributes.detail_columns.is_empty() || !contributes.file_icons.is_empty();
+            if by_type && protocol < 5 {
+                return Err(invalid("detailColumns and fileIcons require uiProtocol 5"));
+            }
             contributes.validate()?;
         }
         if let Some(lineage) = &self.entry_lineage {
@@ -887,6 +892,35 @@ pub(super) mod tests {
         assert!(startup.validate().is_ok());
         startup.ui_protocol = Some(3);
         assert!(startup.validate().is_err());
+
+        // Details columns and file icons came with uiProtocol 5.
+        let column = |method: &str, extensions: &[&str]| {
+            serde_json::json!({
+                "id": "map", "label": "Map", "extensions": extensions, "method": method
+            })
+        };
+        let icon = |svg: &str| serde_json::json!({"id": "rep", "extensions": ["rep"], "svg": svg});
+        let with = |columns: serde_json::Value, icons: serde_json::Value, protocol| {
+            let mut m = native_only.clone();
+            let declared = serde_json::json!({"detailColumns": columns, "fileIcons": icons});
+            m.contributes = Some(serde_json::from_value(declared).unwrap());
+            m.ui_protocol = Some(protocol);
+            m.validate().is_ok()
+        };
+        let (map, svg) = (column("cells", &["rep"]), icon("<svg></svg>"));
+        let none = || serde_json::json!([]);
+        assert!(with(serde_json::json!([map]), serde_json::json!([svg]), 5));
+        assert!(!with(serde_json::json!([map]), none(), 4), "too new for 4");
+        assert!(!with(none(), serde_json::json!([svg]), 4), "too new for 4");
+        assert!(!with(serde_json::json!([map, map]), none(), 5), "twice");
+        for bad in [
+            column("not a method", &["rep"]),
+            column("cells", &[]),
+            column("cells", &[".rep"]),
+        ] {
+            assert!(!with(serde_json::json!([bad]), none(), 5), "{bad}");
+        }
+        assert!(!with(none(), serde_json::json!([icon("<html>")]), 5));
 
         // SDK 4 without either web frontend or uiProtocol is refused.
         let mut neither = native_only.clone();

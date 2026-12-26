@@ -1115,7 +1115,7 @@ impl WorkspaceView {
             .tabs()
             .iter()
             .map(|t| {
-                let rects = t.root.rects();
+                let rects = self.staying(t).rects();
                 (rects.len() > 1).then(|| titlebar::SplitTabLabel {
                     panes: rects
                         .iter()

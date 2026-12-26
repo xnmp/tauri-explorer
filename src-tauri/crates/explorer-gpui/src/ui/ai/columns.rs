@@ -33,7 +33,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 
 use crate::domain::ai_column::{self as rules, Change, Definition, Entry, Stored};
-use crate::domain::contributions::{Contribution, Kind, Registry};
+use crate::domain::contributions::{Cells, Contribution, Kind, Registry};
 use crate::domain::paths::directory_key;
 use crate::domain::toast::ToastKind;
 use crate::model::ai::{agent_caller, AgentRequest, AiError};
@@ -171,7 +171,7 @@ fn sync(cx: &mut App) {
             label: column.label.clone(),
             kind: Kind::Column {
                 width: COLUMN_WIDTH,
-                fixed: None,
+                cells: Cells::Agent,
             },
             handler: Rc::new(|_, _, _| Ok(())),
         });

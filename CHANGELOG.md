@@ -2,6 +2,29 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.55.0 — 2026-12-27
+
+Folders for your bookmarks, and a flatter Default layout for split panes.
+
+### Added
+
+- Bookmark folders. Right-click the sidebar and choose New Bookmark Folder, then
+  drag bookmarks, recent folders or folders from a pane into it. Click a folder to
+  open or close it, and right-click it to rename or delete it (#2426).
+- Plugins can add Details columns and file icons for their own file types (#2279).
+
+### Changed
+
+- Split panes in the Default layout are one flat surface divided by a line, not
+  cards with borders. The folder title is the first line inside each pane, and stays
+  readable in a pane without the focus. Where panes have no title, a line along the
+  top marks the focused one (#2425).
+
+### Fixed
+
+- Closing a pane changes the tab's name and the folder title at once, not after the
+  pane has slid away (#2424).
+
 ## v0.54.1 — 2026-12-26
 
 Tidier folder titles, and no waiting for Google Drive when you copy a small file

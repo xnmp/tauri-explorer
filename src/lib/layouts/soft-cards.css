@@ -243,6 +243,7 @@
 
 :root [data-region="panes"][data-split] [data-region="pane"][data-active] {
   border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  box-shadow: var(--shadow-card, 0 1px 3px rgba(0, 0, 0, 0.06)), 0 0 0 3px color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 /* The divider is the gap between cards, not a drawn line (its ::before,

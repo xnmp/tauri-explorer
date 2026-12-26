@@ -837,7 +837,15 @@ fn the_highlight_is_the_new_panes_box_in_every_layout(cx: &mut TestAppContext) {
     }
 }
 
-/// A pane titled on its edge (#2402) splits into two that are too: the
+/// A titled pane's whole box: where its title is raised, more than its frame.
+fn titled_box(cx: &mut TestAppContext, fx: &Fixture, layout: &str, pane: PaneId) -> Bounds<Pixels> {
+    match layout {
+        DEFAULT_ID => frame(cx, fx, pane),
+        _ => named(cx, fx, format!("pane-slot-{pane}")),
+    }
+}
+
+/// A titled pane (#2402) splits into two that are too: the
 /// highlight is the box each stands in with its title.
 #[gpui_kit::test]
 fn the_highlight_covers_a_titled_pane_with_its_title(cx: &mut TestAppContext) {
@@ -854,7 +862,7 @@ fn the_highlight_covers_a_titled_pane_with_its_title(cx: &mut TestAppContext) {
             let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
             release(cx, &fx, to);
             let new = active(cx, &fx);
-            let slot = named(cx, &fx, format!("pane-slot-{new}"));
+            let slot = titled_box(cx, &fx, layout, new);
             assert_same_box(highlight, slot, &case);
             cx.update_window(fx.handle, |_, w, _| w.remove_window())
                 .unwrap();
@@ -884,7 +892,7 @@ fn a_pane_opening_above_a_titled_one_leaves_no_gap(cx: &mut TestAppContext) {
         };
         send(cx, &fx, up.to_platform_input());
         tick(cx, &fx, Duration::from_millis(40));
-        let slot = named(cx, &fx, format!("pane-slot-{source}"));
+        let slot = titled_box(cx, &fx, layout, source);
         let box_top = named(cx, &fx, format!("pane-frame-{source}")).top();
         let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
         let held = quads
@@ -915,11 +923,13 @@ fn the_highlight_wears_the_layouts_corners_and_the_accent(cx: &mut TestAppContex
         let b = lit(cx, &fx).expect("lit");
         let accent = cx.update(|cx| Tokens::get(cx).c(|t| t.accent));
         let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        // A square box's edge is painted as strips, a round one's as a border.
         let radius = quads
             .iter()
             .find(|q| {
-                q.border_color == accent
-                    && q.border_widths.left.as_f32() > 0.
+                let edge = q.border_color == accent && q.border_widths.left.as_f32() > 0.;
+                let strip = q.background.as_solid() == Some(accent);
+                (edge || strip)
                     && (q.bounds.origin.x.as_f32() / scale - f32::from(b.left())).abs() < 1.
                     && (q.bounds.size.width.as_f32() / scale - f32::from(b.size.width)).abs() < 1.
             })
@@ -930,7 +940,7 @@ fn the_highlight_wears_the_layouts_corners_and_the_accent(cx: &mut TestAppContex
         cx.update_window(fx.handle, |_, w, _| w.remove_window())
             .unwrap();
     }
-    assert_eq!(radii, [8., 14.]);
+    assert_eq!(radii, [0., 14.]);
 }
 
 fn tick(cx: &mut TestAppContext, fx: &Fixture, time: Duration) {

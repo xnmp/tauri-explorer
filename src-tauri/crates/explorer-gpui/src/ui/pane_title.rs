@@ -1,9 +1,9 @@
 //! The folder title on a pane whose address bar is hidden (#2402): the
-//! folder's icon and name on the pane's top edge. The edge's line fades out
-//! round it, where the pane's fill rises behind the name, or, where the layout raises its titles
-//! (`--layout-title-raise`), the pane's corner rises to hold it.
+//! folder's icon and name. It is the pane's first line ([`row`], #2425), or,
+//! where the layout raises its titles (`--layout-title-raise`), it stands on
+//! the pane's top edge, whose corner rises to hold it ([`PaneTitle`]).
 //!
-//! The pane's box is then painted here, not by `ui::layout::panel`: in
+//! A raised pane's box is painted here, not by `ui::layout::panel`: in
 //! pieces beside each other, never one over another, so a translucent pane
 //! keeps one even fill. A layout with a frame titles its panes itself.
 
@@ -14,13 +14,69 @@ use gpui_kit::base::{ElementExt as _, TestTextExt as _};
 use gpui_kit::*;
 
 use crate::domain::layout::{mix_premultiplied, over_any, LayoutTokens, Panel};
-use crate::domain::pane_title::{self, Place, CLEAR, FADE, HEIGHT, TAB, TAB_RADIUS};
+use crate::domain::pane_title::{self, Place, CLEAR, HEIGHT};
 use crate::domain::theme::Rgba;
 use crate::ui::icons;
 use crate::ui::layout::{self, Painted};
 use crate::ui::theme::{hsla, Tokens};
 use crate::ui::tooltip::TooltipExt as _;
 
+/// The folder a title names, and whether its pane has the focus.
+pub struct Name {
+    pub pane: u64,
+    pub name: SharedString,
+    pub path: SharedString,
+    pub active: bool,
+}
+
+impl Name {
+    /// The icon and the name, cut short where the room ends.
+    fn draw(self, text: f32, icon: f32, tk: &Tokens) -> impl IntoElement {
+        let (ink, tint) = if self.active {
+            (tk.t.text_primary, tk.t.accent)
+        } else {
+            (tk.t.text_secondary, tk.t.text_tertiary)
+        };
+        div()
+            .id(SharedString::from(format!("pane-title-{}", self.pane)))
+            .test_support()
+            .aria_selected(self.active)
+            .min_w_0()
+            .h(tk.px(HEIGHT))
+            .flex()
+            .items_center()
+            .gap(tk.px(6.))
+            .text_size(tk.text_px(text))
+            .line_height(tk.px(HEIGHT))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(hsla(ink))
+            .gtk_tooltip(self.path)
+            .child(div().flex_none().child(icons::artwork_image(
+                icons::glyph("tab-folder", tint),
+                f32::from(tk.px(icon)),
+            )))
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(self.name.clone().test_text(self.name)),
+            )
+    }
+}
+
+/// The title as its pane's first line, on the pane's own fill.
+pub fn row(name: Name, tk: &Tokens) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .px(tk.px(14.))
+        .py(tk.px(9.))
+        .child(name.draw(13., 14., tk))
+}
+
+/// A title raised on its pane's edge.
 pub struct PaneTitle {
     place: Place,
     /// What the pane's content starts with, if not the pane's own fill: the
@@ -101,20 +157,8 @@ impl PaneTitle {
     }
 
     /// The title itself, over the pane's box.
-    pub fn label(
-        &self,
-        id: u64,
-        name: SharedString,
-        path: SharedString,
-        active: bool,
-        tk: &Tokens,
-    ) -> AnyElement {
+    pub fn label(&self, name: Name, tk: &Tokens) -> AnyElement {
         let place = self.place;
-        let (ink, tint) = if active {
-            (tk.t.text_primary, tk.t.accent)
-        } else {
-            (tk.t.text_secondary, tk.t.text_tertiary)
-        };
         let seen = self.label.clone();
         div()
             .absolute()
@@ -126,31 +170,9 @@ impl PaneTitle {
             .child(
                 div()
                     .on_prepaint(move |b, _, _| seen.set(Some(b)))
-                    .id(SharedString::from(format!("pane-title-{id}")))
-                    .test_support()
-                    .aria_selected(active)
                     .min_w_0()
-                    .h_full()
                     .flex()
-                    .items_center()
-                    .gap(tk.px(6.))
-                    .text_size(tk.text_px(12.))
-                    .line_height(tk.px(HEIGHT))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hsla(ink))
-                    .gtk_tooltip(path)
-                    .child(div().flex_none().child(icons::artwork_image(
-                        icons::glyph("tab-folder", tint),
-                        f32::from(tk.px(13.)),
-                    )))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(name.clone().test_text(name)),
-                    ),
+                    .child(name.draw(12., 13., tk)),
             )
             .into_any_element()
     }
@@ -189,12 +211,8 @@ fn paint(
     let clear = tk.px(CLEAR);
     // The pane's corner stands raised up to `from`; its own edge starts at
     // `to`.
-    let (from, to) = if raise > 0. {
-        let from = whole(label.right() + clear);
-        (from, from + width)
-    } else {
-        (whole(label.left() - clear), whole(label.right() + clear))
-    };
+    let from = whole(label.right() + clear);
+    let to = from + width;
     let from = from.clamp(left, right);
     let to = to.clamp(from, right);
 
@@ -240,41 +258,6 @@ fn paint(
     // Shadows fall past the box: the outer pieces reach as far as they do.
     const FAR: f32 = 4096.;
     let (inside, beyond) = (top + stroke, bottom + FAR);
-    if raise == 0. {
-        // The line's straight run on each side fades out towards the title.
-        let run = |corner: Pixels, room: f32| (room - whole(corner)).clamp(0., whole(tk.px(FADE)));
-        let (before, after) = (
-            run(radii.top_left, from - left),
-            run(radii.top_right, right - to),
-        );
-        let (first, last) = (from - before, to + after);
-        body(top, [left - FAR, top - FAR, first, beyond], window);
-        body(top, [last, top - FAR, right + FAR, beyond], window);
-        body(top, [first, inside, last, beyond], window);
-        for (start, steps, towards) in [(first, before, true), (to, after, false)] {
-            for x in 0..steps as usize {
-                let share = (x as f32 + 0.5) / steps;
-                let share = if towards { 1. - share } else { share };
-                let x = start + x as f32;
-                let seen = mask(x, top - FAR, x + 1., inside);
-                part(top, seen, crown, line.opacity(share), window);
-            }
-        }
-        // The pane's shadows go on round the fill that rises behind the name.
-        let tab = rect(from, top - whole(tk.px(TAB)), to, inside);
-        let radius = tk.px(TAB_RADIUS);
-        let radii = Corners {
-            top_left: radius,
-            top_right: radius,
-            ..Default::default()
-        };
-        window.with_content_mask(
-            Some(mask(left - FAR, top - FAR, right + FAR, top)),
-            |window| window.paint_drop_shadows(tab, radii, &p.shadows),
-        );
-        window.paint_quad(fill(tab, hsla(crown)).corner_radii(radii));
-        return;
-    }
     body(top - raise, [left - FAR, top - FAR, from, beyond], window);
     body(top, [to, top - FAR, right + FAR, beyond], window);
     body(top - raise, [from, inside, to, beyond], window);

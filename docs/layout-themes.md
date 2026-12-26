@@ -102,7 +102,7 @@ variables keep the Default value shown.
 | `--layout-inset` | `0px` | Padding around the panel area (any `padding` value). |
 | `--layout-frame`, `--layout-frame-active` | none | Native app only: a `1px solid <colour>` frame round each panel with its title in the top edge, and the focused pane's. They replace the panels' own borders. |
 | `--layout-frame-title` | the frame's colour | Native app only: the titles' colour. |
-| `--layout-title-raise` | `0px` | Native app only: how far a pane's top left corner rises round its folder title (Show Folder Title). At `0px` the title breaks the pane's top edge instead. A layout with a `--layout-frame` titles its panes itself. |
+| `--layout-title-raise` | `0px` | Native app only: how far a pane's top left corner rises round its folder title (Show Folder Title). At `0px` the title is the pane's first line instead. A layout with a `--layout-frame` titles its panes itself. |
 | `--layout-status-hints` | `off` | Native app only: `on` puts key hints in the status bar. |
 | `--layout-sidebar-dividers` | drawn | Native app only: `none` drops the rules between sidebar sections. |
 | `--layout-radius` | `0px` | Corner radius of the sidebar, pane area, preview island. |

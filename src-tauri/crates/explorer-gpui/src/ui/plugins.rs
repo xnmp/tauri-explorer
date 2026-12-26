@@ -20,8 +20,8 @@ use explorer_platform::installed_plugins::ui_protocol::{
 use gpui_kit::{App, WeakEntity, Window};
 
 use crate::domain::contributions::{
-    self, Applies, Contribution, FileIcon, InfoSection, Kind, MenuGroup, Owner, PreviewFor,
-    Registry,
+    self, Applies, BackendCells, Cells, Contribution, FileIcon, InfoSection, Kind, MenuGroup,
+    Owner, PreviewFor, Registry,
 };
 use crate::domain::toast::ToastKind;
 use crate::model::plugins::Package;
@@ -199,6 +199,9 @@ pub fn ui_protocol_of(package_id: &str, cx: &App) -> Option<u32> {
     packages.iter().find(|p| p.id == package_id)?.ui_protocol
 }
 
+/// A package column's width where it names none.
+const COLUMN_WIDTH: f32 = 120.;
+
 /// Replaces all installed-package contributions in `AppState::plugins` from
 /// `packages`. Built-in plugin registrations are untouched.
 pub fn sync_installed_packages(packages: Vec<Package>, cx: &mut App) {
@@ -253,6 +256,34 @@ pub fn sync_installed_packages(packages: Vec<Package>, cx: &mut App) {
                 },
                 handler,
             });
+        }
+        for column in &contributes.detail_columns {
+            let _ = host.registry.register(Contribution {
+                key: format!("{}:{}", pkg.id, column.id),
+                owner: owner_id.clone(),
+                label: column.label.clone(),
+                kind: Kind::Column {
+                    width: column.width.unwrap_or(COLUMN_WIDTH),
+                    cells: Cells::Backend(BackendCells {
+                        package: pkg.id.clone(),
+                        version: pkg.version.clone(),
+                        id: column.id.clone(),
+                        extensions: column.extensions.clone(),
+                        method: column.method.clone(),
+                    }),
+                },
+                handler: Rc::new(|_, _, _| Ok(())),
+            });
+        }
+        for icon in &contributes.file_icons {
+            let key = format!("{}:{}", pkg.id, icon.id);
+            let extensions: Vec<&str> = icon.extensions.iter().map(String::as_str).collect();
+            match FileIcon::new(&key, &extensions, &icon.svg, icon.type_name.as_deref()) {
+                Ok(drawn) => {
+                    let _ = host.registry.register(file_icon(&owner_id, &key, drawn));
+                }
+                Err(e) => log::warn!("{e}"),
+            }
         }
     }
     host.installed_packages = packages;

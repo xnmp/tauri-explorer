@@ -151,3 +151,39 @@ ctx.registerDetailColumns?.({
 
 The demo plugin (`src/lib/plugins/demo`) contributes Matchup and Map columns
 for its `.demorec` recordings in `demo://`.
+
+## SDK v4 packages
+
+The above is the web view's contract. A package for the native app (ADR 0034)
+declares its columns, and artwork for its files, in its manifest (#2279). Both
+need `uiProtocol` 5.
+
+```json
+"contributes": {
+  "detailColumns": [
+    { "id": "map", "label": "Map", "width": 180, "extensions": ["rep"], "method": "replayCells" }
+  ],
+  "fileIcons": [
+    { "id": "rep", "extensions": ["rep"], "svg": "<svg viewBox=\"0 0 16 16\">…</svg>", "typeName": "Replay" }
+  ]
+}
+```
+
+A column is offered while the folder lists a file with one of its extensions,
+and its backend is not started before that. The method is called with the files
+on screen, at most 64 at a time, and answers by path:
+
+```json
+{ "column": "map", "directory": "/games", "paths": ["/games/a.rep"] }
+{ "cells": { "/games/a.rep": { "text": "Fighting Spirit" } } }
+```
+
+- `column` lets one method serve several columns.
+- An answer is kept until the file's size or time changes, the package is
+  updated, or the app closes. A path left out, and every path of a failed call,
+  has an empty cell and is not asked about again before then.
+- Leaving the folder or hiding the column stops further calls. One under way is
+  not cancelled; its answer is kept.
+- Text is drawn plain, up to 512 characters. Columns cannot be sorted by, and
+  cannot fill in Length.
+- Extensions are lower case and without the dot. Matching ignores case.

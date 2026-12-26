@@ -17,8 +17,8 @@ use serde_json::Value;
 /// added file views (`file_view`), choosing where to save a file, reorderable
 /// drop zones, an image editor tool's own form and right-click menus on
 /// compact selects. Version 4 added opening a folder and a method run once at
-/// startup. Every addition is optional, so older packages still run.
-pub const UI_PROTOCOL_VERSION: u32 = 4;
+/// startup. Version 5 added Details columns and file icons. Every addition is optional, so older packages still run.
+pub const UI_PROTOCOL_VERSION: u32 = 5;
 
 /// Whether this host renders a package written for UI protocol `version`.
 pub fn supports_ui_protocol(version: u32) -> bool {
@@ -42,6 +42,7 @@ pub const MAX_PREVIEW_FILES: usize = 16;
 pub const MAX_TEXT_BYTES: usize = 16 * 1024;
 pub const MAX_LABEL_BYTES: usize = 256;
 pub const MAX_ID_BYTES: usize = 128;
+pub const MAX_ICON_SVG_BYTES: usize = 16 * 1024;
 
 // ---------------------------------------------------------------------------
 // Manifest contribution declarations (static, zero cold-start spawning)
@@ -64,11 +65,69 @@ pub struct Contributes {
     pub image_editor_tools: Vec<ImageEditorToolDecl>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_views: Vec<FileViewDecl>,
+    /// Version 5.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub detail_columns: Vec<DetailColumnDecl>,
+    /// Version 5.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub file_icons: Vec<FileIconDecl>,
     /// A method the host calls once, when the app starts, for work the user
     /// asked to have done then. Its reply's effects are not carried out: no
     /// window asked for them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub startup_method: Option<String>,
+}
+
+/// A Details column for files with some extensions, offered while the folder
+/// lists one. Its cells come from `method`, which is called with
+/// [`DetailCellsParams`] for the rows on screen and answers
+/// [`DetailCellsReply`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DetailColumnDecl {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f32>,
+    /// Lower case, without the dot.
+    pub extensions: Vec<String>,
+    pub method: String,
+}
+
+/// What a column's method is asked. `column` lets one method serve several.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetailCellsParams {
+    pub column: String,
+    pub directory: String,
+    pub paths: Vec<String>,
+}
+
+/// Its answer, by path; a path left out has an empty cell.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DetailCellsReply {
+    pub cells: std::collections::HashMap<String, DetailCell>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DetailCell {
+    pub text: String,
+}
+
+/// Artwork for files with some extensions, over any icon pack's, and the
+/// text of their Type column.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileIconDecl {
+    pub id: String,
+    /// Lower case, without the dot.
+    pub extensions: Vec<String>,
+    /// One `<svg>` element, at most 16 KiB.
+    pub svg: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -971,6 +1030,18 @@ pub(super) fn check_text(text: &str, what: &str) -> Result<(), AppError> {
     Ok(())
 }
 
+fn check_extensions(extensions: &[String]) -> Result<(), AppError> {
+    let valid = |e: &String| {
+        (1..=16).contains(&e.len())
+            && e.bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_+-".contains(&c))
+    };
+    if !(1..=32).contains(&extensions.len()) || !extensions.iter().all(valid) {
+        return Err(invalid("Invalid file extensions"));
+    }
+    Ok(())
+}
+
 fn check_action(action: &CommandAction) -> Result<(), AppError> {
     match action {
         CommandAction::OpenDialog { dialog_id, .. } => check_id(dialog_id, "dialog"),
@@ -1001,6 +1072,8 @@ impl Contributes {
             || self.preview_info.len() > 8
             || self.image_editor_tools.len() > 8
             || self.file_views.len() > 8
+            || self.detail_columns.len() > 16
+            || self.file_icons.len() > 32
         {
             return Err(invalid("Plugin contributes declaration exceeds limits"));
         }
@@ -1055,6 +1128,34 @@ impl Contributes {
             check_id(&view.id, "file view")?;
             check_label(&view.title, "file view title")?;
             check_id(&view.surface_id, "surface")?;
+        }
+        for (at, column) in self.detail_columns.iter().enumerate() {
+            check_id(&column.id, "details column")?;
+            check_label(&column.label, "details column label")?;
+            check_extensions(&column.extensions)?;
+            let earlier = &self.detail_columns[..at];
+            if earlier.iter().any(|c| c.id == column.id) {
+                return Err(invalid("Duplicate details column id"));
+            }
+            if (column.width).is_some_and(|w| !w.is_finite() || !(60.0..=4096.0).contains(&w)) {
+                return Err(invalid("Invalid details column width"));
+            }
+            if !super::package::rpc_method(&column.method) {
+                return Err(invalid("Invalid details column RPC method"));
+            }
+        }
+        for (at, icon) in self.file_icons.iter().enumerate() {
+            check_id(&icon.id, "file icon")?;
+            check_extensions(&icon.extensions)?;
+            if self.file_icons[..at].iter().any(|i| i.id == icon.id) {
+                return Err(invalid("Duplicate file icon id"));
+            }
+            if icon.svg.len() > MAX_ICON_SVG_BYTES || !icon.svg.trim_start().starts_with("<svg") {
+                return Err(invalid("Invalid file icon SVG"));
+            }
+            if let Some(name) = &icon.type_name {
+                check_label(name, "file icon type name")?;
+            }
         }
         if let Some(method) = &self.startup_method {
             if !super::package::rpc_method(method) {

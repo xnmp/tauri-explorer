@@ -1,13 +1,12 @@
 //! The folder title a pane carries while its address bar is hidden (#2402):
-//! where it sits on the pane's top edge, and the curve that joins a raised
-//! title to that edge. Pure: `ui::pane_title` paints it.
+//! when it shows, where a raised one stands on the pane's top edge, and the
+//! curve that joins it to that edge. Pure: `ui::pane_title` paints it.
 
-/// A title's place, in design px. `top` is from the pane's top edge and
-/// `left` from its left one.
+/// A raised title's place, in design px. `top` is from the pane's top edge
+/// and `left` from its left one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Place {
-    /// How far the pane's top left corner rises round the title; 0 where the
-    /// title breaks the edge's line instead.
+    /// How far the pane's top left corner rises round the title.
     pub raise: f32,
     /// Room kept above the pane's edge, and under it before the content.
     pub room: f32,
@@ -18,17 +17,10 @@ pub struct Place {
 
 /// The title's line.
 pub const HEIGHT: f32 = 16.0;
-/// Clear of the title on each side: before its line starts again, or before
-/// a raised corner starts down.
+/// Clear of the title at its right, before the raised corner starts down.
 pub const CLEAR: f32 = 7.0;
 /// What a raised corner keeps from whatever is above it (#2414).
 const ABOVE: f32 = 6.0;
-/// Where the title breaks the edge's line, the pane's fill rises this far
-/// behind it, so one background holds the whole name (#2411). It is rounded by
-/// [`TAB_RADIUS`], and the line fades out over [`FADE`] on its way there.
-pub const TAB: f32 = HEIGHT / 2.0 + 1.0;
-pub const TAB_RADIUS: f32 = 5.0;
-pub const FADE: f32 = 10.0;
 /// How wide the curve down from a raised corner is, for its height.
 const CURVE: f32 = 2.2;
 
@@ -41,23 +33,12 @@ pub fn adds_a_name(panes: usize, tab_strip: bool) -> bool {
 impl Place {
     /// For a layout whose panes have `gap` free above them.
     pub fn new(raise: f32, gap: f32) -> Self {
-        if raise > 0.0 {
-            Place {
-                raise,
-                room: (raise + ABOVE - gap).max(5.0),
-                inset: 9.0,
-                left: 14.0,
-                top: -5.0,
-            }
-        } else {
-            Place {
-                raise: 0.0,
-                room: 13.0,
-                inset: 7.0,
-                // In line with the first column's name.
-                left: 24.0,
-                top: -HEIGHT / 2.0,
-            }
+        Place {
+            raise,
+            room: (raise + ABOVE - gap).max(5.0),
+            inset: 9.0,
+            left: 14.0,
+            top: -5.0,
         }
     }
 

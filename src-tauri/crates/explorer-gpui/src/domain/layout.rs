@@ -418,6 +418,14 @@ pub fn mix_premultiplied(a: Rgba, b: Rgba, t: f32) -> Rgba {
 }
 
 impl Panel {
+    /// Whether nothing is drawn round the fill, nor its corners cut.
+    fn is_flat(&self) -> bool {
+        self.radius <= 0.0
+            && self.border.is_none_or(|b| b.color.3 == 0)
+            && self.shadows.is_empty()
+            && self.top_highlight.is_none()
+    }
+
     /// The panel `t` (0..1) of the way from `self` to `to`, as a CSS
     /// transition draws it (`ExplorerPane.svelte`'s border, box-shadow and
     /// opacity): colours in premultiplied sRGB, lengths linearly, a missing
@@ -628,8 +636,8 @@ pub struct LayoutTokens {
     pub gap: f32,
     /// The gutter between split panes (`--pane-divider-size`,
     /// `layoutStore.paneDividerSize`): 8px where panes float apart
-    /// (Floating Islands), 6px everywhere else; it is not `--layout-gap`,
-    /// which is 0 in Default (`pane-viewport.ts` `paneDividerSize`).
+    /// (Floating Islands), none where they are flat ([`Self::flat_split`])
+    /// and only the divider's line parts them, 6px everywhere else.
     pub pane_divider: f32,
     /// `.main-content`'s padding: top, right, bottom, left.
     pub inset: [f32; 4],
@@ -651,6 +659,9 @@ pub struct LayoutTokens {
     /// An inactive split pane under the pointer (`.explorer-pane.inactive:hover`):
     /// its opacity and border.
     pub split_hover: Panel,
+    /// Whether split panes are one surface, with nothing drawn round any of
+    /// them (Default). The inactive one's dimming then leaves its title be.
+    pub flat_split: bool,
     pub preview: Panel,
     pub miller: Panel,
     /// The Miller columns' own fill (`[data-region="miller"]`:
@@ -662,7 +673,7 @@ pub struct LayoutTokens {
     /// columns into their own left island (`millerHoistedToIsland`, #434).
     pub hoists_miller: bool,
     /// How far a pane's corner rises round its folder title
-    /// (`--layout-title-raise`); 0, and the title breaks the pane's edge
+    /// (`--layout-title-raise`); 0, and the title is the pane's first line
     /// instead (`domain::pane_title`).
     pub title_raise: f32,
     pub scm: Panel,
@@ -1030,28 +1041,20 @@ body, [data-region="app"] {
   font-size: 13px;
 }
 
-/* ExplorerPane.svelte: .explorer-pane, and in a split .active / .inactive: a
-   soft accent ring round the active pane (the maintainer's pick, 2026-12-20),
-   both panes rounded */
+/* ExplorerPane.svelte: .explorer-pane, and in a split .inactive. The panes of
+   a split are flat, one surface that lines divide (#2425); the WebView's are
+   cards with a ring round the active one. */
 [data-region="pane"] {
   background: var(--layout-surface, var(--pane-surface));
   border-radius: 0;
   border: 1px solid transparent;
   box-shadow: none;
 }
-[data-region="pane"][data-active] {
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  box-shadow: var(--shadow-card, 0 1px 3px rgba(0, 0, 0, 0.06)), 0 0 0 3px color-mix(in srgb, var(--accent) 8%, transparent);
-  border-radius: 8px;
-}
 [data-region="pane"]:not([data-active]) {
-  border-radius: 8px;
-  border-color: var(--divider);
   opacity: 0.7;
 }
 [data-region="pane"]:not([data-active]):hover {
   opacity: 0.9;
-  border-color: color-mix(in srgb, var(--text-tertiary) 45%, transparent);
 }
 
 /* PreviewPane.svelte */
@@ -2297,11 +2300,20 @@ impl LayoutTokens {
                 }),
             }
         };
+        let flat_split = frame.is_none()
+            && [&split_pane, &split_active, &split_hover]
+                .iter()
+                .all(|p| p.is_flat());
         LayoutTokens {
             id: def.id.clone(),
             base: def.base,
             gap: r.px(&[MAIN], "gap").unwrap_or(0.0),
-            pane_divider: if islands { 8.0 } else { 6.0 },
+            pane_divider: match (islands, flat_split) {
+                (true, _) => 8.0,
+                (false, true) => 0.0,
+                (false, false) => 6.0,
+            },
+            flat_split,
             inset,
             radius: r.var_px("layout-radius").unwrap_or(0.0),
             app,
@@ -2787,28 +2799,34 @@ mod tests {
         assert_eq!(z.radius, 14.0);
     }
 
-    /// The maintainer's pick 2026-12-20 (option A of the mocks): in a split
-    /// the active pane wears a soft ring, a 45% accent edge with a faint 3px
-    /// accent halo outside it, and both panes round their corners by 8px,
-    /// instead of a hard full-accent rectangle.
+    /// Default's split panes are flat and meet at the divider's line (#2425).
+    /// A layout that draws them as cards keeps a gutter, a user's too, and
+    /// Soft Cards keeps the ring that was the base's.
     #[test]
-    fn a_split_pane_is_lit_by_a_soft_ring() {
-        let themes = ThemeCatalog::default();
-        let theme = themes.tokens("dark", false);
-        let t = tokens(DEFAULT_ID, "dark", CTX);
-        let (lit, rest) = (&t.split_active, &t.split_pane);
-        assert_eq!((lit.radius, rest.radius), (8.0, 8.0));
-        let edge = lit.border.expect("an active edge").color;
-        assert_eq!(edge, theme.accent.mix_transparent(45.0));
-        let halo = lit
-            .shadows
-            .iter()
-            .find(|s| s.spread == 3.0 && s.blur == 0.0 && !s.inset)
-            .expect("a 3px halo");
-        assert_eq!(halo.color, theme.accent.mix_transparent(8.0));
-        // Nor does the other pane outshine it under the pointer (#2411).
-        let hovered = t.split_hover.border.expect("a hovered edge").color;
-        assert!(hovered.3 as f32 * t.split_hover.opacity <= edge.3 as f32);
+    fn only_a_split_with_nothing_drawn_round_its_panes_is_flat() {
+        let theme = ThemeCatalog::default().tokens("dark", false);
+        for (id, flat, gutter) in [
+            (DEFAULT_ID, true, 0.0),
+            ("soft-cards", false, 6.0),
+            (TERMINAL_ID, false, 6.0),
+            (BEVEL_ID, false, 6.0),
+            (FLOATING_ISLANDS_ID, false, 8.0),
+        ] {
+            let t = tokens(id, "dark", CTX);
+            assert_eq!((t.flat_split, t.pane_divider), (flat, gutter), "{id}");
+        }
+        let css = include_str!("../../../../../docs/examples/layouts/roomy-cards.css");
+        let cards = user_tokens(css, CTX);
+        assert_eq!((cards.flat_split, cards.pane_divider), (false, 6.0));
+        let soft = tokens("soft-cards", "dark", CTX);
+        let ring = soft.split_active.shadows.iter();
+        let ring = ring.filter(|s| s.spread == 3.0 && s.blur == 0.0 && !s.inset);
+        let colours: Vec<_> = ring.map(|s| s.color).collect();
+        assert_eq!(colours, [theme.accent.mix_transparent(8.0)]);
+        assert_eq!(
+            (soft.split_active.radius, soft.split_pane.radius),
+            (8.0, 8.0)
+        );
     }
 
     #[test]

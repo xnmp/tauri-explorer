@@ -484,13 +484,12 @@ fn split_panes_are_separate_islands(cx: &mut TestAppContext) {
 
 /// PIX-1213 (g) (`PaneContainer.svelte` `--pane-divider-size`,
 /// `pane-viewport.ts` `paneDividerSize`): the gutter between split panes is
-/// 6px in every layout but Floating Islands (8px). GPUI used `--layout-gap`,
-/// which Default sets to 0, so the panes met and the second pane's edge sat
-/// 3px (4px at 140%) left of the WebView's.
+/// 6px where they are boxes, but 8px in Floating Islands. Default's are flat
+/// and meet at the divider's line (#2425).
 #[gpui_kit::test]
 fn split_panes_stand_a_pane_divider_apart_in_every_layout(cx: &mut TestAppContext) {
     for (layout, want) in [
-        (DEFAULT_ID, 6.),
+        (DEFAULT_ID, 0.),
         (TERMINAL_ID, 6.),
         ("soft-cards", 6.),
         ("bevel", 6.),
@@ -506,53 +505,40 @@ fn split_panes_stand_a_pane_divider_apart_in_every_layout(cx: &mut TestAppContex
     }
 }
 
-/// `ExplorerPane.svelte`: in a split the inactive pane fades to 0.7 with a
-/// divider edge, and the pointer over it lifts it to 0.9 with a
-/// text-tertiary edge (`.explorer-pane.inactive:hover`, polish #35).
+/// `ExplorerPane.svelte`: in a split the inactive pane fades to 0.7, and the
+/// pointer over it lifts it to 0.9 (`.explorer-pane.inactive:hover`, polish
+/// #35). It has no edge to light in Default (#2425).
 #[gpui_kit::test]
 fn the_pointer_lifts_an_inactive_split_pane(cx: &mut TestAppContext) {
     let fx = fixture(cx, 1200., DEFAULT_ID);
     set_zoom(cx, &fx, 100);
     run(cx, &fx, CommandId::SplitRight);
-    // The box's edge paints after its fill, over the same bounds: strips
-    // of fill on square corners, a border on rounded ones.
-    let edge = |cx: &mut TestAppContext| {
+    let boxed = |cx: &mut TestAppContext| {
         let frame = get(cx, &fx, "pane-frame-1");
         let (painted, scale) = quads(cx, &fx);
         let device = |v: Pixels| (f32::from(v) * scale).round();
-        painted
-            .iter()
-            .rev()
-            .find(|q| {
-                q.bounds.origin.x.0.round() == device(frame.origin.x)
-                    && q.bounds.origin.y.0.round() == device(frame.origin.y)
-                    && q.bounds.size.width.0.round() == device(frame.size.width)
-            })
-            .map(|q| {
-                if q.border_widths.top.0 > 0.0 {
-                    q.border_color
-                } else {
-                    q.background.as_solid().unwrap_or_default()
-                }
-            })
-            .expect("the inactive pane's edge")
+        let own = painted.iter().filter(|q| {
+            q.bounds.origin.x.0.round() == device(frame.origin.x)
+                && q.bounds.origin.y.0.round() == device(frame.origin.y)
+                && q.bounds.size.width.0.round() == device(frame.size.width)
+        });
+        let (mut fill, mut edge) = (0f32, 0f32);
+        for q in own {
+            fill = fill.max(q.background.as_solid().unwrap_or_default().a);
+            if q.border_widths.top.0 > 0. {
+                edge = edge.max(q.border_color.a);
+            }
+        }
+        (fill, edge)
     };
-    let resting = edge(cx);
+    let resting = boxed(cx);
     cx.update_window(fx.handle, |_, w, cx| w.hover("pane-frame-1", cx))
         .unwrap();
     settle(cx, &fx);
-    let lifted = edge(cx);
-    let tertiary = cx.read(|cx| {
-        explorer_gpui::ui::theme::hsla(explorer_gpui::ui::theme::Tokens::get(cx).t.text_tertiary)
-    });
-    assert!(
-        lifted.a > resting.a + 0.1,
-        "0.7 -> 0.9: {resting:?} -> {lifted:?}"
-    );
-    assert!(
-        (lifted.h - tertiary.h).abs() < 0.02 && (lifted.l - tertiary.l).abs() < 0.02,
-        "a text-tertiary edge: {lifted:?} vs {tertiary:?}"
-    );
+    let lifted = boxed(cx);
+    assert!((resting.0 - 0.7).abs() < 0.01, "{resting:?}");
+    assert!((lifted.0 - 0.9).abs() < 0.01, "{lifted:?}");
+    assert_eq!((resting.1, lifted.1), (0., 0.), "no edge");
 }
 
 /// Switch Layout... previews as the selection moves, Escape restores the
@@ -2148,14 +2134,14 @@ fn the_hover_pill_follows_the_layout(cx: &mut TestAppContext) {
 /// Review round 4: the section stop's ring is `:focus-visible`'s inset
 /// outline on the pane's box (`outline-offset: -2px`), so it follows the
 /// box's corners: a split pane's own radius (`--layout-radius`: 14px in
-/// Floating Islands, 8px in Soft Cards and Default), and a lone
+/// Floating Islands, 8px in Soft Cards, none in Default), and a lone
 /// pane's square corners as the pane container's rounded clip cuts them
 /// (its radius less its 1px border). The ring covers the box to its outer
 /// edge, border included.
 #[gpui_kit::test]
 fn the_section_ring_follows_the_pane_boxs_corners(cx: &mut TestAppContext) {
     for (layout, lone, split) in [
-        (DEFAULT_ID, 0.0, 8.0),
+        (DEFAULT_ID, 0.0, 0.0),
         (FLOATING_ISLANDS_ID, 13.0, 14.0),
         ("soft-cards", 7.0, 8.0),
     ] {

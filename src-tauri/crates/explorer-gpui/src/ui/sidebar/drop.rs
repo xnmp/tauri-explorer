@@ -140,8 +140,9 @@ fn active_source(cx: &App) -> Option<Source> {
 }
 
 /// Bookmarks the dragged folders; dragged files are never bookmarked
-/// (`domain::bookmark_drop`).
-fn pin(paths: &[PathBuf], cx: &mut App) {
+/// (`domain::bookmark_drop`). Into bookmark folder `folder`, if it names one;
+/// else one that is a bookmark already stays where it is.
+fn pin(paths: &[PathBuf], folder: Option<&str>, cx: &mut App) {
     let dirs: Vec<String> = paths
         .iter()
         .filter(|p| p.is_dir())
@@ -150,7 +151,12 @@ fn pin(paths: &[PathBuf], cx: &mut App) {
     if !dirs.is_empty() {
         AppState::update_store(cx, |s| {
             for d in &dirs {
-                s.add_bookmark(d);
+                match folder {
+                    Some(_) => s.file_bookmark(d, folder),
+                    None => {
+                        s.add_bookmark(d);
+                    }
+                }
             }
         });
     }
@@ -186,7 +192,7 @@ pub(super) fn drop_target<E: InteractiveElement>(
         true,
         move |source, paths, window, cx| match bookmark_drop::action(source, folder.is_some()) {
             Some(Action::Pin) => {
-                pin(paths, cx);
+                pin(paths, None, cx);
                 None
             }
             Some(Action::Transfer | Action::Restore) => {
@@ -204,9 +210,51 @@ pub(super) fn drop_target<E: InteractiveElement>(
         (RowDrag::Recent, _) => AppState::update_store(cx, |s| {
             s.add_bookmark(&d.path);
         }),
-        (RowDrag::Bookmark, Some((RowDrag::Bookmark, onto))) => AppState::update_store(cx, |s| {
-            s.bookmarks = bookmark_drop::reorder(&s.bookmarks, &d.path, onto)
+        (RowDrag::Bookmark, Some((RowDrag::Bookmark, onto))) => {
+            AppState::update_store(cx, |s| s.move_bookmark_onto(&d.path, onto))
+        }
+        // Over the section's other space it leaves its folder.
+        (RowDrag::Bookmark, None) => AppState::update_store(cx, |s| {
+            if !s.bookmarks.contains(&d.path) && s.is_bookmarked(&d.path) {
+                s.file_bookmark(&d.path, None);
+            }
         }),
         _ => {}
+    })
+}
+
+/// Makes `el`, the bookmark folder `name`'s row, take bookmarks, recent
+/// folders and dragged folders, each filed in it, with `ring` round it under
+/// one (#2426).
+pub(super) fn folder_target<E: InteractiveElement>(
+    el: E,
+    name: String,
+    ring: impl Fn(StyleRefinement) -> StyleRefinement + Copy + 'static,
+) -> E {
+    let el = el
+        .drag_over::<EntryDrag>(move |s, d, _, _| if d.folder { ring(s) } else { s })
+        .drag_over::<ExternalPaths>(move |s, d, _, cx| {
+            match mutations::os_drag_kind(d.paths(), cx) {
+                Source::Folders => ring(s),
+                _ => s,
+            }
+        })
+        .drag_over::<BookmarkDrag>(move |s, d, _, _| match d.row {
+            RowDrag::Bookmark | RowDrag::Recent => ring(s),
+            _ => s,
+        });
+    let folder = name.clone();
+    let el = folder_drop(el, true, move |source, paths, window, cx| {
+        match source {
+            Source::Folders => pin(paths, Some(&folder), cx),
+            Source::Trash => mutations::trash_refused(TRASH_NEEDS_FOLDER, window, cx),
+            Source::Files | Source::OsFiles => {}
+        }
+        None
+    });
+    el.on_drop(move |d: &BookmarkDrag, _, cx| {
+        if matches!(d.row, RowDrag::Bookmark | RowDrag::Recent) {
+            AppState::update_store(cx, |s| s.file_bookmark(&d.path, Some(&name)));
+        }
     })
 }

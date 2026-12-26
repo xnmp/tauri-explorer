@@ -223,63 +223,174 @@ fn a_title_shows_only_while_no_tab_says_the_same(cx: &mut TestAppContext) {
     }
 }
 
-/// Default's title has one background, the pane's, above the edge as under
-/// it, and the edge's line fades out on its way there (#2411).
+/// Default's split is one flat surface (#2425): the panes meet at a 1px line,
+/// nothing is drawn round either, and the title is the pane's first line.
+/// The pane without the focus dims, but its title does not.
 #[gpui_kit::test]
-fn a_title_that_breaks_the_edge_stands_on_one_background(cx: &mut TestAppContext) {
-    for (theme, zoom, translucency) in [
-        ("light", 100., false),
-        ("dark", 125., false),
-        ("light", 200., true),
+fn default_splits_one_flat_surface(cx: &mut TestAppContext) {
+    for (theme, zoom, translucency, address_bar, view) in [
+        ("light", 100., false, false, CommandId::ViewDetails),
+        ("dark", 125., false, false, CommandId::ViewTiles),
+        ("light", 200., true, false, CommandId::ViewList),
+        ("dark", 100., true, true, CommandId::ViewDetails),
     ] {
         let fx = fixture(cx, DEFAULT_ID, 1280., |s| {
             s.theme = theme.into();
             s.zoom_level = zoom;
             s.translucency = translucency;
+            s.show_address_bar = address_bar;
         });
+        run(cx, &fx, view);
         run(cx, &fx, CommandId::SplitRight);
-        for pane in panes(cx, &fx) {
-            let case = format!("{theme} at {zoom}, pane {pane}");
-            let k = zoom as f32 / 100.;
-            let title = find(cx, &fx, format!("pane-title-{pane}")).unwrap();
-            let frame = find(cx, &fx, format!("pane-frame-{pane}")).unwrap();
-            // Between the icon and the name.
-            let x = title.left() + px(16. * k);
-            let over = colour(cx, &fx, point(x, title.top() + px(1.)));
-            let under = colour(cx, &fx, point(x, title.bottom() - px(1.)));
-            assert!(
-                common::paint::same(over, under),
-                "{case}: {over:?} {under:?}"
+        run(cx, &fx, CommandId::SplitDown);
+        let case = format!("{theme} at {zoom}, translucency {translucency}");
+        let k = zoom as f32 / 100.;
+        let ids = panes(cx, &fx);
+        let frames: Vec<_> = ids
+            .iter()
+            .map(|id| find(cx, &fx, format!("pane-frame-{id}")).unwrap())
+            .collect();
+        let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() <= 1.;
+        assert!(
+            near(frames[0].right(), frames[1].left()),
+            "{case}: side by side"
+        );
+        assert!(near(frames[1].bottom(), frames[2].top()), "{case}: stacked");
+        // Each pane's edge is its own fill, but where the line runs.
+        for (id, f) in ids.iter().zip(&frames) {
+            let inside = colour(cx, &fx, point(f.left() + px(3.), f.bottom() - px(9.)));
+            let corner = colour(
+                cx,
+                &fx,
+                point(f.right() - px(2. * k), f.bottom() - px(2. * k)),
             );
-            // The focused pane's glow goes on over the name.
-            let above = point(title.center().x, title.top() - px(2.5 * k));
-            let glows = cx
+            assert!(
+                common::paint::same(inside, corner),
+                "{case}, pane {id}: {inside:?} {corner:?}"
+            );
+        }
+        let lit = active(cx, &fx);
+        let shadows = cx
+            .update_window(fx.handle, |_, w, _| {
+                let scale = w.scale_factor();
+                let own = frames[2].scale(scale);
+                let of = |s: &&gpui_kit::Shadow| s.shape_bounds.intersects(&own);
+                w.painted_shadows().iter().filter(of).count()
+            })
+            .unwrap();
+        assert_eq!(shadows, 0, "{case}: no ring round the focused pane");
+        let fill = |cx: &mut TestAppContext, f: &Bounds<Pixels>| {
+            colour(cx, &fx, point(f.left() + px(3.), f.bottom() - px(9.)))
+        };
+        let (idle, focused) = (fill(cx, &frames[0]), fill(cx, &frames[2]));
+        assert_ne!(idle, focused, "{case}: the focused pane is lighter");
+        // Untitled, a line along its top tells the focus.
+        for id in &ids {
+            let line = find(cx, &fx, format!("pane-focus-line-{id}"));
+            assert_eq!(line.is_some(), address_bar && *id == lit, "{case}: {id}");
+        }
+        for (id, f) in ids.iter().zip(&frames) {
+            let title = find(cx, &fx, format!("pane-title-{id}"));
+            assert_eq!(title.is_none(), address_bar, "{case}, pane {id}");
+            let Some(title) = title else { continue };
+            assert!(
+                near(title.left(), f.left() + px(15. * k)),
+                "{case}: {title:?}"
+            );
+            assert!(
+                near(title.top(), f.top() + px(10. * k)),
+                "{case}: {title:?}"
+            );
+            let ink = cx
                 .update_window(fx.handle, |_, w, _| {
+                    let texts = gpui_kit::base::test_support::texts(w);
+                    let own = texts.iter().find(|t| title.contains(&t.bounds().center()));
+                    let ink = own.expect("the name").color();
                     let scale = w.scale_factor();
-                    let at = above.scale(scale);
-                    w.painted_shadows().iter().any(|s| {
-                        let (glow, seen) = (s.shape_bounds, s.content_mask.bounds);
-                        s.color.a > 0. && glow.contains(&at) && seen.contains(&at)
-                    })
+                    let icon = w.painted_images().into_iter().find(|i| {
+                        let b = common::paint::f32_bounds_scaled(i.bounds, scale);
+                        title.contains(&point(px(b.center().x), px(b.center().y)))
+                    });
+                    (ink, icon.expect("the icon").opacity)
                 })
                 .unwrap();
-            assert_eq!(glows, pane == active(cx, &fx), "{case}: the glow");
-            // The line, from the title on: never a step.
-            let line: Vec<Hsla> = (0..24)
-                .map(|i| title.right() + px((6. + i as f32) * k))
-                .map(|x| colour(cx, &fx, point(x, frame.top() + px(0.5))))
-                .collect();
-            let far = |a: Hsla, b: Hsla| {
-                let (a, b) = (a.to_rgb(), b.to_rgb());
-                (a.r - b.r).abs() + (a.g - b.g).abs() + (a.b - b.b).abs() + (a.a - b.a).abs()
-            };
-            let whole = far(line[0], line[23]);
-            assert!(whole > 0.02, "{case}: there is a line");
-            for pair in line.windows(2) {
-                let step = far(pair[0], pair[1]);
-                assert!(step < 0.25 * whole, "{case}: a step of {step} of {whole}");
-            }
+            let want = cx.update(|cx| match *id == lit {
+                true => Tokens::get(cx).t.text_primary,
+                false => Tokens::get(cx).t.text_secondary,
+            });
+            assert!(common::paint::same(ink.0, hsla(want)), "{case}: {ink:?}");
+            assert_eq!(ink.1, 1., "{case}: not dimmed");
         }
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
+/// A press on the title, inside its pane, makes that the active one.
+#[gpui_kit::test]
+fn a_press_on_a_title_in_its_pane_activates_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx, DEFAULT_ID, 1280., |_| {});
+    run(cx, &fx, CommandId::SplitRight);
+    let left = panes(cx, &fx)[0];
+    assert_ne!(active(cx, &fx), left);
+    let title = SharedString::from(format!("pane-title-{left}"));
+    cx.update_window(fx.handle, |_, w, cx| w.click(title, cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(active(cx, &fx), left);
+}
+
+/// The names change with the first frame of a closing pane, not once it has
+/// slid away (#2424): the tab names the one folder left, and the pane left
+/// has its title only where a lone pane has.
+#[gpui_kit::test]
+fn names_change_as_a_pane_starts_to_close(cx: &mut TestAppContext) {
+    for layout in [
+        DEFAULT_ID,
+        FLOATING_ISLANDS_ID,
+        SOFT_CARDS_ID,
+        TERMINAL_ID,
+        BEVEL_ID,
+    ] {
+        let fx = fixture(cx, layout, 1280., |s| s.show_window_controls = true);
+        run(cx, &fx, CommandId::SplitRight);
+        go(cx, &fx, "docs");
+        let [left, right] = panes(cx, &fx)[..] else {
+            panic!("two panes")
+        };
+        // The survivor's title, and the tab's names.
+        let names = |cx: &mut TestAppContext| {
+            cx.update_window(fx.handle, |_, w, cx| {
+                w.render_frame(cx);
+                let texts = gpui_kit::base::test_support::texts(w);
+                let count = |name: &str, among: Bounds<Pixels>| {
+                    let of = |t: &&gpui_kit::base::test_support::TextSnapshot| {
+                        t.visible() && t.text() == name && among.contains(&t.bounds().center())
+                    };
+                    texts.iter().filter(of).count()
+                };
+                let find = |id: &str| w.find(SharedString::from(id.to_string())).bounds();
+                let (panes, tabs) = (find("pane-column"), find("tab-strip"));
+                (
+                    count("proj", panes),
+                    count("proj", tabs),
+                    count("docs", tabs),
+                )
+            })
+            .unwrap()
+        };
+        assert_eq!(names(cx), (1, 1, 1), "{layout}: split");
+        cx.update(|cx| cx.set_reduce_motion(false));
+        cx.dispatch_action(fx.handle, Run::keys(CommandId::ClosePane));
+        cx.run_until_parked();
+        assert_eq!(names(cx), (0, 1, 0), "{layout}: at once");
+        assert_eq!(panes(cx, &fx), [left, right], "{layout}: still sliding");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+        assert_eq!(names(cx), (0, 1, 0), "{layout}: and after");
+        assert_eq!(panes(cx, &fx), [left], "{layout}: gone");
+        cx.update(|cx| cx.set_reduce_motion(true));
         cx.update_window(fx.handle, |_, w, _| w.remove_window())
             .unwrap();
     }
@@ -314,8 +425,8 @@ fn each_pane_has_its_own_title(cx: &mut TestAppContext, strip: bool) {
     assert!(find(cx, &fx, format!("pane-title-{left}")).is_some());
 }
 
-/// The title stands on the pane's edge, clear of the list under it and of
-/// the strip above, and a long name is cut short inside the pane.
+/// The title is in the pane, or stands on its edge, clear of the list under
+/// it and of the strip above, and a long name is cut short inside the pane.
 #[gpui_kit::test]
 fn a_title_keeps_inside_its_pane_at_every_size(cx: &mut TestAppContext) {
     for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID, SOFT_CARDS_ID] {
@@ -332,15 +443,25 @@ fn a_title_keeps_inside_its_pane_at_every_size(cx: &mut TestAppContext) {
                 let case = format!("{layout}, {width} at {zoom}, pane {pane}");
                 let title = find(cx, &fx, format!("pane-title-{pane}")).expect("a title");
                 let frame = find(cx, &fx, format!("pane-frame-{pane}")).unwrap();
-                let slot = find(cx, &fx, format!("pane-slot-{pane}")).unwrap();
+                let raised = layout != DEFAULT_ID;
+                let slot = match raised {
+                    true => find(cx, &fx, format!("pane-slot-{pane}")).unwrap(),
+                    false => frame,
+                };
                 assert!(
                     title.left() > slot.left() && title.right() < slot.right(),
                     "{case}: {title:?} in {slot:?}"
                 );
                 assert!(title.top() >= slot.top(), "{case}: under the strip");
-                assert!(
+                assert_eq!(
                     title.top() < frame.top() && title.bottom() > frame.top(),
+                    raised,
                     "{case}: on the edge, {title:?} {frame:?}"
+                );
+                let list = find(cx, &fx, format!("pane-{pane}")).expect("the files");
+                assert!(
+                    raised || title.bottom() <= list.top(),
+                    "{case}: {title:?} {list:?}"
                 );
                 let (surface, header) = cx
                     .update_window(fx.handle, |_, w, cx| {
@@ -364,16 +485,11 @@ fn colour(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>) -> Hsla {
     common::paint::composite_at(&quads, scale, p).into()
 }
 
-/// Default breaks the pane's top line round the title; Floating Islands and
-/// Soft Cards raise the pane's corner, filled as the pane is, with nothing
-/// drawn between the title and the list.
+/// Floating Islands and Soft Cards raise the pane's corner round the title,
+/// filled as the pane is, with nothing drawn between the title and the list.
 #[gpui_kit::test]
-fn the_edge_breaks_or_rises_round_the_title(cx: &mut TestAppContext) {
-    for (layout, raised) in [
-        (DEFAULT_ID, false),
-        (FLOATING_ISLANDS_ID, true),
-        (SOFT_CARDS_ID, true),
-    ] {
+fn the_corner_rises_round_the_title(cx: &mut TestAppContext) {
+    for layout in [FLOATING_ISLANDS_ID, SOFT_CARDS_ID] {
         let fx = fixture(cx, layout, 1280., |s| s.theme = "dark".into());
         run(cx, &fx, CommandId::SplitRight);
         let pane = active(cx, &fx);
@@ -399,7 +515,7 @@ fn the_edge_breaks_or_rises_round_the_title(cx: &mut TestAppContext) {
         let (over, right) = (edge_at(cx, gap), edge_at(cx, beyond.x).unwrap());
         assert_eq!(
             over.map(|y| right - y),
-            raised.then_some(px(9.)),
+            Some(px(9.)),
             "{layout}: the outline over the title"
         );
         cx.update_window(fx.handle, |_, w, _| w.remove_window())
@@ -441,7 +557,7 @@ fn terminal_counts_only_with_the_status_bar(cx: &mut TestAppContext) {
 /// their edge is as thick as every other pane's.
 #[gpui_kit::test]
 fn the_pieces_of_a_titled_pane_never_overlap(cx: &mut TestAppContext) {
-    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID] {
+    for layout in [SOFT_CARDS_ID, FLOATING_ISLANDS_ID] {
         for zoom in [70., 90., 100., 110., 125., 130., 150.] {
             let fx = fixture(cx, layout, 1280., |s| s.zoom_level = zoom);
             run(cx, &fx, CommandId::SplitRight);
@@ -486,7 +602,7 @@ fn the_pieces_of_a_titled_pane_never_overlap(cx: &mut TestAppContext) {
 /// Miller columns beside the list, which it does not head.
 #[gpui_kit::test]
 fn the_header_fill_stays_off_the_miller_columns(cx: &mut TestAppContext) {
-    let fx = fixture(cx, DEFAULT_ID, 1280., |s| s.theme = "dark".into());
+    let fx = fixture(cx, FLOATING_ISLANDS_ID, 1280., |s| s.theme = "dark".into());
     run(cx, &fx, CommandId::SplitRight);
     let pane = active(cx, &fx);
     let tinted = |cx: &mut TestAppContext| {

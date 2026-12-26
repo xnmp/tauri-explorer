@@ -34,7 +34,7 @@ use crate::domain::{paths, wire};
 use crate::model::pane::PaneState;
 use crate::model::peek::PeekSession;
 use crate::model::preview::preview_file_for;
-use crate::model::workspace::{Axis, Closed, Node, PaneId, Side, Workspace};
+use crate::model::workspace::{Axis, Closed, Node, PaneId, Side, Tab, Workspace};
 use crate::ui::about::AboutView;
 use crate::ui::actions::{self, Run, WORKSPACE};
 use crate::ui::ai::{columns::AiColumnView, suggest::SuggestView};
@@ -50,7 +50,7 @@ use crate::ui::keyed;
 use crate::ui::layout::{self, FrameText};
 use crate::ui::open_with::OpenWithView;
 use crate::ui::pane::{EntryDrag, PaneEvent, PaneView};
-use crate::ui::pane_title::PaneTitle;
+use crate::ui::pane_title::{self, PaneTitle};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind};
 use crate::ui::plugin_surface::PluginSurfaceView;
 use crate::ui::preview::{self, PreviewEvent, PreviewView};
@@ -317,6 +317,8 @@ pub struct WorkspaceView {
     _settings_subs: [Subscription; 6],
     /// Sidebar sections the user folded (by title), for this window.
     pub(crate) sidebar_collapsed: std::collections::HashSet<&'static str>,
+    /// The bookmark folder being named (#2426).
+    pub(crate) sidebar_rename: Option<sidebar::FolderRename>,
     /// The sidebar's resize handle: its drag, hover delay and focus.
     pub(crate) sidebar_resize: sidebar::SidebarResize,
     /// Tab strip measurements, scroll, search and the tab drag.
@@ -550,6 +552,7 @@ impl WorkspaceView {
             applied,
             _settings_subs: settings_subs,
             sidebar_collapsed: Default::default(),
+            sidebar_rename: None,
             sidebar_resize: sidebar::SidebarResize::new(window, cx),
             tabs: Default::default(),
             toasts: Default::default(),
@@ -1250,7 +1253,7 @@ impl WorkspaceView {
         crate::ui::pane::FocusRing::apply(self.ai.client, RowFocusRing::pane_switched, cx);
     }
 
-    fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_active_as(FocusReturn::Ordinary, window, cx);
     }
 
@@ -2550,7 +2553,7 @@ impl WorkspaceView {
         let candidates = crate::domain::ai_suggest::candidates(
             &parent,
             folders,
-            state.store.bookmarks.iter().cloned(),
+            state.store.all_bookmarks().cloned(),
         );
         let ctx = crate::ui::ai::suggest::Context {
             pane: pane.downgrade(),
@@ -2977,31 +2980,70 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// Whether the shown tab's panes are titled, in any layout (#2409).
-    fn titles_panes(&self, cx: &App) -> bool {
-        let panes = self.model.active_tab().panes().len();
+    /// The panes of `tab` as its names tell them: one that is closing is
+    /// still drawn (`closing`), but has left (#2424).
+    fn staying(&self, tab: &Tab) -> Node {
+        let left = self.closing.as_ref().map(|(pane, _)| *pane);
+        let staying = left.and_then(|pane| tab.root.clone().remove(pane));
+        staying.unwrap_or_else(|| tab.root.clone())
+    }
+
+    /// Whether pane `id` of the shown tab is titled, in any layout (#2409).
+    /// A closing pane keeps its title until it is covered.
+    fn titles_pane(&self, id: PaneId, cx: &App) -> bool {
+        let tab = self.model.active_tab();
+        let staying = self.staying(tab).panes();
+        let panes = match staying.contains(&id) {
+            true => staying.len(),
+            false => tab.panes().len(),
+        };
         AppState::get(cx).settings.show_folder_title
             && crate::domain::pane_title::adds_a_name(panes, self.shows_tab_strip(cx))
     }
 
-    /// The title on pane `id`'s edge, where it has one: the layout does not
-    /// frame it, and its address bar does not name the folder (#2402).
+    /// Whether pane `id` has a title of its own: the layout does not frame
+    /// it, and its address bar does not name the folder (#2402).
+    fn titles_itself(&self, id: PaneId, lt: &LayoutTokens, cx: &App) -> bool {
+        lt.frame.is_none() && self.titles_pane(id, cx) && !self.shows_address_bar(id, cx)
+    }
+
+    /// The title raised on pane `id`'s edge, where the layout has them so.
     fn pane_title(&self, id: PaneId, lt: &LayoutTokens, cx: &App) -> Option<PaneTitle> {
-        let shown = self.titles_panes(cx) && lt.frame.is_none() && !self.shows_address_bar(id, cx);
+        let shown = lt.title_raise > 0. && self.titles_itself(id, lt, cx);
         shown.then(|| PaneTitle::new(lt, self.panes[&id].read(cx).header_fill(cx)))
     }
 
-    fn title_label(
+    /// The title that is pane `id`'s first line, in every other layout
+    /// (#2425). Being in the pane, it makes it the active one.
+    fn title_row(
         &self,
-        title: &PaneTitle,
         id: PaneId,
+        this: &WeakEntity<Self>,
         active: bool,
         tk: &Tokens,
+        lt: &LayoutTokens,
         cx: &App,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
+        let shown = lt.title_raise <= 0. && self.titles_itself(id, lt, cx);
+        let this = this.clone();
+        shown.then(|| {
+            pane_title::row(self.title_name(id, active, cx), tk)
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    this.update(cx, |ws, cx| ws.activate_pane(id, window, cx))
+                        .ok();
+                })
+                .into_any_element()
+        })
+    }
+
+    fn title_name(&self, id: PaneId, active: bool, cx: &App) -> pane_title::Name {
         let pane = self.panes[&id].read(cx);
-        let path = wire::display(pane.state.path()).into();
-        title.label(id, pane.caption().0, path, active, tk)
+        pane_title::Name {
+            pane: id,
+            name: pane.caption().0,
+            path: wire::display(pane.state.path()).into(),
+            active,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3087,7 +3129,7 @@ impl WorkspaceView {
                 let (frame, kids) = match &title {
                     Some(title) => {
                         let content = title.content(frame, &lt.split_active, tk).children(kids);
-                        let label = self.title_label(title, *id, active, tk, cx);
+                        let label = title.label(self.title_name(*id, active, cx), tk);
                         let label = match held {
                             // The held frame lies over this edge.
                             Some((false, false)) => deferred(label).into_any_element(),
@@ -3103,6 +3145,7 @@ impl WorkspaceView {
                     }
                     None => (frame, kids),
                 };
+                let first = self.title_row(*id, &owner.this, active, tk, lt, cx);
                 // `.explorer-pane`: a 1px border that only a split colours
                 // (the layout's split pane box: Default's accent or divider
                 // edge, Floating Islands' island). A lone pane's border is
@@ -3127,8 +3170,10 @@ impl WorkspaceView {
                         self.dimming.set(None);
                     }
                     // The box round a titled pane has no border of its own.
-                    let whole = lit.border.filter(|_| title.is_none());
+                    let (flat, pane_id) = (lt.flat_split, *id);
+                    let whole = lit.border.filter(|_| title.is_none() && !flat);
                     let frame = self.pane_drop.record(frame, *id, whole, &tk);
+                    let lit_group = SharedString::from(format!("pane-lift-{id}"));
                     crate::ui::motion::transition_from(
                         frame,
                         SharedString::from(format!("pane-activation-{id}")),
@@ -3138,6 +3183,40 @@ impl WorkspaceView {
                             let p = inactive.mix(&lit, t);
                             if let Some(cell) = &lend {
                                 *cell.borrow_mut() = Some(p.clone());
+                            }
+                            // What fades of a pane, and lifts under the
+                            // pointer.
+                            let dims = |d: Div| {
+                                let to = lift.max(p.opacity);
+                                d.when(p.opacity < 1., |d| d.opacity(p.opacity))
+                                    .when(!active || t < 1., |d| {
+                                        d.group_hover(lit_group.clone(), move |s| s.opacity(to))
+                                    })
+                            };
+                            if flat {
+                                // The title stays readable in a dimmed pane.
+                                let fill = div().absolute().inset_0();
+                                let edge = p.border.map_or(px(0.), |b| layout::len(&tk, b.width));
+                                // Without a title to tell the focus, as an
+                                // empty folder has nothing else that does.
+                                let line = first.is_none().then(|| {
+                                    let line = div().absolute().top_0().left_0().right_0();
+                                    let id = format!("pane-focus-line-{pane_id}");
+                                    line.id(SharedString::from(id))
+                                        .test_support()
+                                        .h(tk.px(2.))
+                                        .bg(tk.c(|c| c.accent))
+                                        .opacity(t)
+                                });
+                                return frame
+                                    .group(lit_group.clone())
+                                    .flex()
+                                    .flex_col()
+                                    .p(edge)
+                                    .child(dims(layout::panel(fill, &p, under, &tk)))
+                                    .children(first)
+                                    .child(dims(under_title(column)).children(kids))
+                                    .children(line.filter(|_| t > 0.));
                             }
                             let square = px(0.);
                             let rest = edge.filter(|_| !active);
@@ -3164,7 +3243,14 @@ impl WorkspaceView {
                                         }
                                     })
                                 })
-                                .children(kids)
+                                .map(|d| match first {
+                                    Some(first) => d
+                                        .flex()
+                                        .flex_col()
+                                        .child(first)
+                                        .child(under_title(column).children(kids)),
+                                    None => d.children(kids),
+                                })
                         },
                     )
                     .into_any_element()
@@ -4836,7 +4922,6 @@ impl Render for WorkspaceView {
         } else {
             HashMap::new()
         };
-        let titled = self.titles_panes(cx);
         let owner = SplitOwner {
             this: cx.entity().downgrade(),
             tab: tab.id,
@@ -4847,7 +4932,7 @@ impl Render for WorkspaceView {
                     // The count in a frame's foot is the status bar's kind
                     // of detail, and goes with it.
                     let (title, foot) = self.panes[id].read(cx).caption();
-                    let title = match titled {
+                    let title = match self.titles_pane(*id, cx) {
                         true => title,
                         false => SharedString::default(),
                     };
@@ -4961,6 +5046,8 @@ impl Render for WorkspaceView {
             (Some(stop), ring)
         };
         let title = self.pane_title(active_id, &lt, cx).filter(|_| !split);
+        let owner_view = cx.entity().downgrade();
+        let first = (self.title_row(active_id, &owner_view, true, &tk, &lt, cx)).filter(|_| !split);
         let pane = div()
             .id("explorer-pane")
             .test_support()
@@ -4979,11 +5066,13 @@ impl Render for WorkspaceView {
                     .when(title.is_some(), |d| d.border_t_0())
             })
             .children(section)
+            .children(first)
             .children(nav)
             .child(div().flex_1().min_h_0().min_w_0().child(tree))
             // An outline paints over the box's content.
             .children(ring);
         let framed = tk.bevel.filter(|_| !split);
+        let titled = self.titles_pane(active_id, cx);
         // Untitled, a lone pane needs no other mark of the focus.
         let pane = match framed.zip(owner.frame_text(active_id, titled)) {
             Some((b, text)) => bevel::window(pane, text, &b, &tk)
@@ -5000,7 +5089,7 @@ impl Render for WorkspaceView {
                 Some(title) => {
                     let content = div().flex().flex_col().flex_1().min_h_0().min_w_0();
                     let content = title.content(content, &lt.panes, &tk).child(pane);
-                    let label = self.title_label(&title, active_id, true, &tk, cx);
+                    let label = title.label(self.title_name(active_id, true, cx), &tk);
                     (title
                         .boxed(files, &lt.panes, lt.app.color, None, None, &tk)
                         .relative())
@@ -5125,6 +5214,24 @@ impl Render for WorkspaceView {
                         crate::ui::sidebar::SidebarAction::EmptyTrash => {
                             let pane = this.active_pane();
                             pane.update(cx, |p, cx| p.empty_trash(window, cx));
+                        }
+                        // Once the menu has given the keyboard back: these take it.
+                        crate::ui::sidebar::SidebarAction::NewBookmarkFolder => {
+                            cx.defer_in(window, move |this, window, cx| {
+                                this.new_bookmark_folder(window, cx)
+                            });
+                        }
+                        crate::ui::sidebar::SidebarAction::RenameBookmarkFolder(name) => {
+                            let name = name.clone();
+                            cx.defer_in(window, move |this, window, cx| {
+                                this.rename_bookmark_folder(&name, window, cx)
+                            });
+                        }
+                        crate::ui::sidebar::SidebarAction::DeleteBookmarkFolder(name) => {
+                            let name = name.clone();
+                            cx.defer_in(window, move |this, window, cx| {
+                                this.delete_bookmark_folder(&name, window, cx)
+                            });
                         }
                         _ => crate::ui::sidebar::handle(a, cx),
                     }
@@ -5664,6 +5771,13 @@ fn end_pending_chord(window: &mut Window, cx: &mut App) {
     if let Some(focused) = focused {
         focused.focus(window, cx);
     }
+}
+
+/// A split pane's room for all but its title; `column` stacks a navigation
+/// bar on the files.
+fn under_title(column: bool) -> Div {
+    let el = div().relative().flex_1().min_h_0().w_full();
+    el.when(column, |d| d.flex().flex_col())
 }
 
 /// The held part of a split's source frame (RN-11,

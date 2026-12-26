@@ -24,7 +24,9 @@ use crate::ui::tooltip::TooltipExt as _;
 use crate::ui::workspace::{NavigateTo, WorkspaceView};
 
 mod drop;
+mod folders;
 mod resize;
+pub use folders::FolderRename;
 pub use resize::{SidebarDrag, SidebarResize};
 
 /// Sidebar row actions.
@@ -45,6 +47,11 @@ pub enum SidebarAction {
     /// The Recycle Bin row's menu: ask to delete everything in the Trash
     /// permanently (#2234).
     EmptyTrash,
+    /// Bookmark folders (#2426), by name.
+    NewBookmarkFolder,
+    RenameBookmarkFolder(String),
+    DeleteBookmarkFolder(String),
+    FoldBookmarkFolder(String),
 }
 
 /// One rendered row, built from the store and the filesystem.
@@ -67,6 +74,10 @@ pub struct Row {
     pub button: bool,
     /// What the row is to a drag (AUD-2).
     pub drag: RowDrag,
+    /// A bookmark folder (#2426), and whether it is open.
+    pub fold: Option<bool>,
+    /// A bookmark in a folder.
+    pub nested: bool,
 }
 
 /// What a row is to a drag (`FilesSidebarView.svelte`): system folders and
@@ -82,6 +93,8 @@ pub enum RowDrag {
     System,
     Bookmark,
     Recent,
+    /// A bookmark folder: it takes bookmarks, and is not dragged itself.
+    Folder,
 }
 
 impl RowDrag {
@@ -161,6 +174,8 @@ fn drive_rows(drives: &[Drive], cloud: bool) -> Vec<Row> {
             } else {
                 RowDrag::None
             },
+            fold: None,
+            nested: false,
         })
         .collect()
 }
@@ -191,9 +206,11 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             mount: None,
             button: false,
             drag: RowDrag::System,
+            fold: None,
+            nested: false,
         })
         .collect();
-    bookmarks.extend(store.bookmarks.iter().map(|p| {
+    let bookmark = |p: &String, nested: bool| {
         let label = wire::display(paths::basename(p));
         let (glyph, color) = crate::domain::special_folders::bookmark_icon(&label);
         Row {
@@ -206,8 +223,29 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             mount: None,
             button: false,
             drag: RowDrag::Bookmark,
+            fold: None,
+            nested,
         }
-    }));
+    };
+    bookmarks.extend(store.bookmarks.iter().map(|p| bookmark(p, false)));
+    for folder in &store.bookmark_folders {
+        bookmarks.push(Row {
+            label: folder.name.clone(),
+            path: String::new(),
+            glyph: "bookmark-folder",
+            color: None,
+            removable: None,
+            detail: None,
+            mount: None,
+            button: false,
+            drag: RowDrag::Folder,
+            fold: Some(!folder.collapsed),
+            nested: false,
+        });
+        if !folder.collapsed {
+            bookmarks.extend(folder.bookmarks.iter().map(|p| bookmark(p, true)));
+        }
+    }
     if state.settings.show_recycle_bin {
         // The in-app Recycle Bin location, listed through the platform
         // (L:863), never the raw `Trash/files` folder.
@@ -221,6 +259,8 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             mount: None,
             button: true,
             drag: RowDrag::Place,
+            fold: None,
+            nested: false,
         });
     }
     let mut out = vec![Section {
@@ -251,6 +291,8 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             mount: None,
             button: false,
             drag: RowDrag::Recent,
+            fold: None,
+            nested: false,
         })
         .collect();
     if !recent.is_empty() {
@@ -286,8 +328,19 @@ pub fn handle(action: &SidebarAction, cx: &mut App) {
             let n = *n;
             AppState::update_settings(cx, |s| s.recent_items_count = n)
         }
-        // Both need the window: the workspace runs them.
-        SidebarAction::MountDrive(_) | SidebarAction::EmptyTrash => {}
+        SidebarAction::DeleteBookmarkFolder(name) => {
+            AppState::update_store(cx, |s| s.bookmark_folders.retain(|f| f.name != *name))
+        }
+        SidebarAction::FoldBookmarkFolder(name) => AppState::update_store(cx, |s| {
+            for f in s.bookmark_folders.iter_mut().filter(|f| f.name == *name) {
+                f.collapsed = !f.collapsed;
+            }
+        }),
+        // These need the window: the workspace runs them.
+        SidebarAction::MountDrive(_)
+        | SidebarAction::EmptyTrash
+        | SidebarAction::NewBookmarkFolder
+        | SidebarAction::RenameBookmarkFolder(_) => {}
     }
 }
 
@@ -335,6 +388,10 @@ pub fn row_menu(action: SidebarAction) -> Vec<MenuEntry<MenuCommand>> {
         SidebarAction::SetRecentCount(_) => "Recent items to show",
         SidebarAction::MountDrive(_) => "Mount",
         SidebarAction::EmptyTrash => "Empty Recycle Bin\u{2026}",
+        SidebarAction::NewBookmarkFolder => "New Bookmark Folder",
+        SidebarAction::RenameBookmarkFolder(_) => "Rename",
+        SidebarAction::DeleteBookmarkFolder(_) => "Delete Folder",
+        SidebarAction::FoldBookmarkFolder(_) => "Open or Close",
     };
     vec![MenuEntry::Item(MenuItem::new(
         label,
@@ -550,7 +607,7 @@ pub fn render(
                                     .on_mouse_down(
                                         MouseButton::Right,
                                         on_menu_press(&menu_host, MenuStyle::Section, move || {
-                                            bookmarks_menu(any_hidden)
+                                            folders::with_sidebar_menu(bookmarks_menu(any_hidden))
                                         }),
                                     )
                                     .into_any_element()
@@ -602,6 +659,7 @@ pub fn render(
                                                 &menu_host,
                                                 &seen,
                                                 over,
+                                                ws.sidebar_rename.as_ref(),
                                                 window,
                                                 cx,
                                             );
@@ -641,7 +699,14 @@ pub fn render(
     // the resize handle (`Sidebar.svelte`, `ResizeHandle.svelte`).
     // The menu host sits under the action listener, as its menus dispatch
     // the rows' actions.
-    let body = div().size_full().child(body).child(menu_host);
+    let body = div()
+        .size_full()
+        .on_mouse_down(
+            MouseButton::Right,
+            on_menu_press(&menu_host, MenuStyle::Context, folders::sidebar_menu),
+        )
+        .child(body)
+        .child(menu_host);
     let container = div()
         .id("sidebar-container")
         .test_support()
@@ -715,6 +780,7 @@ fn render_row(
     menu_host: &Entity<MenuHost>,
     seen: &drop::Seen,
     over: drop::Over,
+    rename: Option<&FolderRename>,
     window: &mut Window,
     cx: &mut Context<WorkspaceView>,
 ) -> AnyElement {
@@ -739,6 +805,7 @@ fn render_row(
     let row_group = SharedString::from(format!("side-row-{section}-{i}"));
     let tip: SharedString = match &row.mount {
         Some(_) => format!("{} is not mounted. Click to mount it.", row.label).into(),
+        None if row.fold.is_some() => row.label.clone().into(),
         None => wire::display(&row.path).into(),
     };
     let icon_el: AnyElement = if style.square_markers {
@@ -758,13 +825,24 @@ fn render_row(
     } else {
         crate::ui::icons::named_image(row.glyph, color, glyph_slot(row.glyph), tk)
     };
+    if let Some(input) = rename.and_then(|r| r.field(&row)) {
+        return folders::rename_row(icon_el, &input, style, tk, cx);
+    }
     let radius = style.item_radius;
+    let folder = row.fold.map(|open| (row.label.clone(), open));
+    let pressed_folder = folder.clone();
     let dragged = (row.drag, row.path.clone(), row.label.clone());
     let press: keyed::Press = std::rc::Rc::new(move |window, cx| match &mount {
         Some(device) => {
             window.dispatch_action(Box::new(SidebarAction::MountDrive(device.clone())), cx)
         }
-        None => window.dispatch_action(Box::new(NavigateTo(target.clone())), cx),
+        None => match &pressed_folder {
+            Some((name, _)) => {
+                handle(&SidebarAction::FoldBookmarkFolder(name.clone()), cx);
+                window.refresh();
+            }
+            None => window.dispatch_action(Box::new(NavigateTo(target.clone())), cx),
+        },
     });
     let row_el = div()
         .id(id.clone())
@@ -776,6 +854,7 @@ fn render_row(
         .gap(tk.px(if tk.bevel.is_some() { 4. } else { 10. }))
         .min_h(px(style.item_min_height * tk.scale))
         .px(tk.px(style.item_pad_x))
+        .when(row.nested, |d| d.pl(tk.px(style.item_pad_x + NESTED)))
         .py(tk.px(style.item_pad_y))
         .rounded(tk.radius(style.item_radius))
         .text_size(tk.text_px(style.item_font_size))
@@ -808,6 +887,13 @@ fn render_row(
                     .child(row.label.clone().test_text(row.label)),
             ),
         )
+        .when_some(row.fold, |d, open| {
+            let id = SharedString::from(format!("side-fold-{section}-{i}"));
+            let ink = tk.c(|t| t.text_tertiary);
+            let chevron = crate::ui::motion::chevron(id, open, tk.px(12.), 1.25, ink);
+            d.aria_expanded(open)
+                .child(div().flex_none().child(chevron))
+        })
         .children(if mounting {
             // `DriveDetail.svelte`: a spinner and "Mounting…" replace the note.
             Some(
@@ -857,13 +943,28 @@ fn render_row(
     };
     let row_el = keyed::control(row_el, stop, press, tk, window, cx);
     let row_el = drag_row(row_el, i, dragged, radius, hover, seen, over, tk, cx);
+    if let Some((name, _)) = folder {
+        return row_el
+            .on_mouse_down(
+                MouseButton::Right,
+                on_menu_press(menu_host, MenuStyle::Context, move || {
+                    folders::folder_menu(&name)
+                }),
+            )
+            .into_any_element();
+    }
+    let bookmarks = section == "Bookmarks";
     match row.removable {
         Some(action) => row_el
             .child(remove_button(&row_group, action.clone(), tk, cx))
             .on_mouse_down(
                 MouseButton::Right,
                 on_menu_press(menu_host, MenuStyle::Context, move || {
-                    row_menu(action.clone())
+                    let entries = row_menu(action.clone());
+                    match bookmarks {
+                        true => folders::with_sidebar_menu(entries),
+                        false => entries,
+                    }
                 }),
             )
             .into_any_element(),
@@ -879,6 +980,9 @@ fn render_row(
         None => row_el.into_any_element(),
     }
 }
+
+/// How far in a folder's bookmarks stand.
+const NESTED: f32 = 14.;
 
 /// `.remove-bookmark`: an 18px cross over the row's right edge, drawn
 /// only while the row is hovered (it overlays, so the name never reflows).
@@ -989,17 +1093,21 @@ where
 {
     let accent = tk.c(|t| t.accent);
     let mut el = el;
+    let spread = tk.px(2.);
+    let ring = move |s: StyleRefinement| {
+        s.bg(hover).shadow(vec![BoxShadow {
+            color: accent,
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: spread,
+            inset: true,
+        }])
+    };
+    if kind == RowDrag::Folder {
+        return drop::folder_target(el, label, ring);
+    }
     if kind.is_target() {
-        let spread = tk.px(2.);
-        el = drop::ringed(el.on_prepaint(seen.record(Some(i))), &path, move |s| {
-            s.bg(hover).shadow(vec![BoxShadow {
-                color: accent,
-                offset: point(px(0.), px(0.)),
-                blur_radius: px(0.),
-                spread_radius: spread,
-                inset: true,
-            }])
-        });
+        el = drop::ringed(el.on_prepaint(seen.record(Some(i))), &path, ring);
         el = drop::drop_target(el, Some((kind, path.clone())), cx);
     }
     if kind == RowDrag::None {

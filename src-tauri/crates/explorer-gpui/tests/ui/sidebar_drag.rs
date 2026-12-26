@@ -863,3 +863,193 @@ fn a_miller_folder_dropped_on_bookmarks_is_pinned(cx: &mut TestAppContext) {
     );
     assert!(fx.root.join("delta").is_dir(), "pinning moves nothing");
 }
+
+/// What the Bookmarks list, each row's name with a mark for one in a folder.
+fn listed(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    let names: Vec<(Pixels, Pixels, String)> = cx
+        .update_window(fx.handle, |_, w, _| {
+            let texts = gpui_kit::base::test_support::texts(w);
+            let of = |t: &gpui_kit::base::test_support::TextSnapshot| {
+                let row = |id: &ElementId| id.to_string().starts_with("side-Bookmarks-");
+                t.visible() && t.path().iter().any(row)
+            };
+            let rows = texts.iter().filter(|t| of(t));
+            rows.map(|t| (t.bounds().top(), t.bounds().left(), t.text().to_string()))
+                .collect()
+        })
+        .unwrap();
+    let edge = names.iter().map(|n| n.1).fold(px(9999.), Pixels::min);
+    let mark = |left: Pixels| if left > edge + px(5.) { "- " } else { "" };
+    (names.into_iter())
+        .map(|(_, left, name)| format!("{}{name}", mark(left)))
+        .collect()
+}
+
+/// Right-clicks at `at` and picks the menu's row `ix` (rules count).
+fn choose(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>, ix: usize) {
+    let press = MouseDownEvent {
+        button: MouseButton::Right,
+        position: at,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    };
+    send(cx, fx, press.to_platform_input());
+    settle(cx, fx);
+    cx.update_window(fx.handle, |_, w, cx| w.within("popup-menu").click(ix, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn click_id(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
+    let id = SharedString::from(id.to_string());
+    cx.update_window(fx.handle, |_, w, cx| w.click(id, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+/// #2426: a right click anywhere in the sidebar offers a new bookmark folder,
+/// which is named in place; Escape keeps the name it had. Its menu renames
+/// it and deletes it: at once when empty, else after a question whose Cancel
+/// keeps it. Deleting takes its bookmarks, never the folders on disk.
+#[gpui_kit::test]
+fn bookmark_folders_are_made_named_and_deleted_from_the_sidebar(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 240., 100.);
+    let folders = |cx: &mut TestAppContext| -> Vec<String> {
+        cx.update(|cx| {
+            let folders = &AppState::get(cx).store.bookmark_folders;
+            folders.iter().map(|f| f.name.clone()).collect()
+        })
+    };
+    // The sidebar's empty room, under its last row.
+    let sidebar = at(cx, &fx, "sidebar-container");
+    let blank = gpui_kit::point(sidebar.center().x, sidebar.bottom() - px(12.));
+    choose(cx, &fx, blank, 0);
+    assert!(
+        find(cx, &fx, "bookmark-folder-rename").is_some(),
+        "named now"
+    );
+    cx.simulate_input(fx.handle, "Work");
+    cx.simulate_keystrokes(fx.handle, "enter");
+    settle(cx, &fx);
+    assert_eq!(folders(cx), ["Work"], "typed over the first name");
+    assert!(find(cx, &fx, "bookmark-folder-rename").is_none());
+    assert!(listed(cx, &fx).contains(&"Work".to_string()));
+
+    // Another from the header's menu, its name left as it is.
+    let header = at(cx, &fx, "side-header-Bookmarks").center();
+    choose(cx, &fx, header, 2);
+    cx.simulate_input(fx.handle, "x");
+    cx.simulate_keystrokes(fx.handle, "escape");
+    settle(cx, &fx);
+    assert_eq!(folders(cx), ["Work", "New Folder"]);
+
+    let spot = |cx: &mut TestAppContext, name: &str| {
+        let id = row(cx, &fx, name);
+        at(cx, &fx, &id).center()
+    };
+    let empty = spot(cx, "New Folder");
+    choose(cx, &fx, empty, 1);
+    assert!(find(cx, &fx, "confirm-ok").is_none(), "nothing to ask");
+    assert_eq!(folders(cx), ["Work"]);
+
+    let work = spot(cx, "Work");
+    choose(cx, &fx, work, 0);
+    cx.simulate_input(fx.handle, "Play");
+    cx.simulate_keystrokes(fx.handle, "enter");
+    settle(cx, &fx);
+    assert_eq!(folders(cx), ["Play"]);
+
+    let alpha = wire(&fx.root.join("alpha"));
+    cx.update(|cx| AppState::update_store(cx, |s| s.file_bookmark(&alpha, Some("Play"))));
+    settle(cx, &fx);
+    for (answer, left) in [("confirm-cancel", 1), ("confirm-ok", 0)] {
+        let play = spot(cx, "Play");
+        choose(cx, &fx, play, 1);
+        assert_eq!(folders(cx).len(), 1, "it asks first");
+        click_id(cx, &fx, answer);
+        assert_eq!(folders(cx).len(), left, "{answer}");
+    }
+    assert_eq!(bookmarks(cx), names(&fx, &["beta", "gamma"]));
+    assert!(fx.root.join("alpha").is_dir(), "the folder itself stays");
+    assert!(Store::load(&fx.store).bookmark_folders.is_empty(), "saved");
+}
+
+/// #2426: bookmarks, recent folders and folders from a pane drop into a
+/// bookmark folder, files do not; a bookmark drags out of it again; and a
+/// click folds it, which is remembered.
+#[gpui_kit::test]
+fn bookmarks_drag_into_and_out_of_a_bookmark_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 240., 100.);
+    cx.update(|cx| AppState::update_store(cx, |s| drop(s.new_bookmark_folder())));
+    settle(cx, &fx);
+    let filed = |cx: &mut TestAppContext| -> Vec<String> {
+        cx.update(|cx| {
+            AppState::get(cx).store.bookmark_folders[0]
+                .bookmarks
+                .clone()
+        })
+    };
+    let onto = |cx: &mut TestAppContext, from: Point<Pixels>, ring: bool, case: &str| {
+        let id = row(cx, &fx, "New Folder");
+        let to = at(cx, &fx, &id).center();
+        hold(cx, &fx, from, to);
+        assert_eq!(ringed(cx, &fx, &id), ring, "{case}");
+        release(cx, &fx, to);
+    };
+    let from = |cx: &mut TestAppContext, name: &str| {
+        let id = row(cx, &fx, name);
+        at(cx, &fx, &id).center()
+    };
+    let alpha = from(cx, "alpha");
+    onto(cx, alpha, true, "a bookmark");
+    let recent = at(cx, &fx, "side-Recent-0").center();
+    onto(cx, recent, true, "a recent folder");
+    let delta = grab(at(cx, &fx, &entry(&fx, "delta")));
+    onto(cx, delta, true, "a folder in the pane");
+    let notes = grab(at(cx, &fx, &entry(&fx, "notes.txt")));
+    onto(cx, notes, false, "a file");
+    assert_eq!(filed(cx), names(&fx, &["alpha", "recent", "delta"]));
+    assert_eq!(bookmarks(cx), names(&fx, &["beta", "gamma"]));
+    for n in ["alpha", "recent", "delta"] {
+        assert!(fx.root.join(n).is_dir(), "{n} stays on disk");
+    }
+    assert!(fx.root.join("notes.txt").is_file());
+    let shown = listed(cx, &fx);
+    let at_folder = shown.iter().position(|n| n == "New Folder").unwrap();
+    assert_eq!(
+        shown[at_folder + 1..at_folder + 4],
+        ["- alpha", "- recent", "- delta"],
+        "{shown:?}"
+    );
+
+    // Out again: onto a loose bookmark, and onto the section's header.
+    let (a, gamma) = (from(cx, "alpha"), from(cx, "gamma"));
+    hold(cx, &fx, a, gamma);
+    release(cx, &fx, gamma);
+    assert_eq!(bookmarks(cx), names(&fx, &["beta", "alpha", "gamma"]));
+    let (d, header) = (
+        from(cx, "delta"),
+        at(cx, &fx, "side-header-Bookmarks").center(),
+    );
+    hold(cx, &fx, d, header);
+    release(cx, &fx, header);
+    assert_eq!(
+        bookmarks(cx),
+        names(&fx, &["beta", "alpha", "gamma", "delta"])
+    );
+    assert_eq!(filed(cx), names(&fx, &["recent"]));
+
+    let id = row(cx, &fx, "New Folder");
+    click_id(cx, &fx, &id);
+    assert!(
+        !listed(cx, &fx).iter().any(|n| n.starts_with("- ")),
+        "folded"
+    );
+    assert!(
+        Store::load(&fx.store).bookmark_folders[0].collapsed,
+        "saved"
+    );
+    click_id(cx, &fx, &id);
+    assert!(listed(cx, &fx).contains(&"- recent".to_string()));
+}

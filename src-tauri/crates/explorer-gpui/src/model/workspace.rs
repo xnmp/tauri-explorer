@@ -59,7 +59,7 @@ impl Node {
     }
 
     /// Removes `pane`, promoting its sibling. `None` when the tree becomes empty.
-    fn remove(self, pane: PaneId) -> Option<Node> {
+    pub fn remove(self, pane: PaneId) -> Option<Node> {
         match self {
             Node::Leaf(id) if id == pane => None,
             leaf @ Node::Leaf(_) => Some(leaf),

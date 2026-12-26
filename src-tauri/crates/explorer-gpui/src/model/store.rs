@@ -68,10 +68,24 @@ pub struct RecentEntry {
     pub revision: u64,
 }
 
+/// A named folder of bookmarks in the sidebar (#2426).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BookmarkFolder {
+    /// Unique among the folders, which are known by it.
+    pub name: String,
+    pub bookmarks: Vec<String>,
+    pub collapsed: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Store {
     pub bookmarks: Vec<String>,
+    /// The user's bookmark folders (#2426), each with its bookmarks, which
+    /// are not in `bookmarks`.
+    #[serde(deserialize_with = "lenient_or_default")]
+    pub bookmark_folders: Vec<BookmarkFolder>,
     /// System bookmark rows the user removed ("Downloads", …).
     pub hidden_system_folders: Vec<String>,
     /// The shared history's folder frecency (`model::history`): it owns
@@ -380,8 +394,88 @@ impl Store {
         serde_json::to_vec_pretty(self).map_err(std::io::Error::other)
     }
 
+    /// Every bookmark: the loose ones, then each folder's. A path is in one
+    /// of these places only.
+    pub fn all_bookmarks(&self) -> impl Iterator<Item = &String> {
+        let filed = self.bookmark_folders.iter().flat_map(|f| &f.bookmarks);
+        self.bookmarks.iter().chain(filed)
+    }
+
     pub fn is_bookmarked(&self, path: &str) -> bool {
-        self.bookmarks.iter().any(|b| b == path)
+        self.all_bookmarks().any(|b| b == path)
+    }
+
+    /// The lists of bookmarks: the loose ones, then each folder's.
+    fn bookmark_lists(&mut self) -> impl Iterator<Item = &mut Vec<String>> {
+        let filed = self.bookmark_folders.iter_mut().map(|f| &mut f.bookmarks);
+        std::iter::once(&mut self.bookmarks).chain(filed)
+    }
+
+    /// Adds a folder, under a name no other has.
+    pub fn new_bookmark_folder(&mut self) -> String {
+        let name = self.free_folder_name("New Folder");
+        self.bookmark_folders.push(BookmarkFolder {
+            name: name.clone(),
+            ..Default::default()
+        });
+        name
+    }
+
+    /// Renames a folder, numbering a name another has; a blank one is no
+    /// change.
+    pub fn rename_bookmark_folder(&mut self, name: &str, to: &str) {
+        let to = to.trim();
+        if to.is_empty() || to == name {
+            return;
+        }
+        let to = self.free_folder_name(to);
+        if let Some(f) = self.bookmark_folders.iter_mut().find(|f| f.name == name) {
+            f.name = to;
+        }
+    }
+
+    fn free_folder_name(&self, wanted: &str) -> String {
+        let taken = |name: &str| self.bookmark_folders.iter().any(|f| f.name == name);
+        let numbered = (2..).map(|n| format!("{wanted} {n}"));
+        std::iter::once(wanted.to_string())
+            .chain(numbered)
+            .find(|name| !taken(name))
+            .unwrap_or_default()
+    }
+
+    /// Moves the bookmark `path` to the end of `folder`, or of the loose
+    /// ones, adding it if it is new.
+    pub fn file_bookmark(&mut self, path: &str, folder: Option<&str>) {
+        if folder.is_some_and(|name| !self.bookmark_folders.iter().any(|f| f.name == name)) {
+            return;
+        }
+        self.remove_bookmark(path);
+        let to = match folder {
+            Some(name) => self.bookmark_folders.iter_mut().find(|f| f.name == name),
+            None => None,
+        };
+        to.map_or(&mut self.bookmarks, |f| &mut f.bookmarks)
+            .push(path.to_string());
+    }
+
+    /// Moves the bookmark `path` to where `onto` stands, in whichever list
+    /// that is; nothing if either is gone.
+    pub fn move_bookmark_onto(&mut self, path: &str, onto: &str) {
+        if path == onto || !self.is_bookmarked(path) || !self.is_bookmarked(onto) {
+            return;
+        }
+        let (path, onto) = (path.to_string(), onto.to_string());
+        let list = self.bookmark_lists().find(|l| l.contains(&onto));
+        if let Some(list) = list.filter(|l| l.contains(&path)) {
+            *list = crate::domain::bookmark_drop::reorder(list, &path, &onto);
+            return;
+        }
+        self.remove_bookmark(&path);
+        for list in self.bookmark_lists() {
+            if let Some(at) = list.iter().position(|b| *b == onto) {
+                return list.insert(at, path);
+            }
+        }
     }
 
     pub fn add_bookmark(&mut self, path: &str) -> bool {
@@ -393,9 +487,9 @@ impl Store {
     }
 
     pub fn remove_bookmark(&mut self, path: &str) -> bool {
-        let before = self.bookmarks.len();
-        self.bookmarks.retain(|b| b != path);
-        before != self.bookmarks.len()
+        let had = self.is_bookmarked(path);
+        self.bookmark_lists().for_each(|l| l.retain(|b| b != path));
+        had
     }
 
     /// Hides a system folder row by its label; persisted with the store.
@@ -680,6 +774,81 @@ impl Writer {
     /// How many files this writer wrote.
     pub fn writes(&self) -> usize {
         self.writes.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+mod bookmark_folder_tests {
+    use super::Store;
+
+    fn store() -> Store {
+        let mut s = Store::default();
+        for b in ["/a", "/b", "/c"] {
+            s.add_bookmark(b);
+        }
+        s
+    }
+
+    fn filed(s: &Store, folder: usize) -> &[String] {
+        &s.bookmark_folders[folder].bookmarks
+    }
+
+    /// A bookmark is in one place, whichever way it got there.
+    #[test]
+    fn a_bookmark_moves_between_the_folders_and_the_loose_ones() {
+        let mut s = store();
+        let work = s.new_bookmark_folder();
+        s.file_bookmark("/b", Some(&work));
+        assert_eq!(
+            (s.bookmarks.join(" "), filed(&s, 0).join(" ")),
+            ("/a /c".into(), "/b".into())
+        );
+        assert!(s.is_bookmarked("/b"));
+        assert!(!s.add_bookmark("/b"), "it is bookmarked already");
+        s.file_bookmark("/new", Some(&work));
+        s.move_bookmark_onto("/a", "/new");
+        assert_eq!(filed(&s, 0), ["/b", "/a", "/new"]);
+        s.move_bookmark_onto("/new", "/b");
+        assert_eq!(filed(&s, 0), ["/new", "/b", "/a"], "within a folder");
+        s.move_bookmark_onto("/b", "/c");
+        assert_eq!(s.bookmarks, ["/b", "/c"], "out of it");
+        s.file_bookmark("/a", None);
+        assert_eq!(s.bookmarks, ["/b", "/c", "/a"]);
+        s.move_bookmark_onto("/a", "/gone");
+        s.file_bookmark("/a", Some("no such folder"));
+        assert_eq!(s.bookmarks, ["/b", "/c", "/a"], "no bookmark is lost");
+        assert!(s.remove_bookmark("/new") && !s.is_bookmarked("/new"));
+    }
+
+    #[test]
+    fn folder_names_are_unique_and_never_blank() {
+        let mut s = store();
+        assert_eq!(s.new_bookmark_folder(), "New Folder");
+        assert_eq!(s.new_bookmark_folder(), "New Folder 2");
+        s.rename_bookmark_folder("New Folder", "  Work ");
+        s.rename_bookmark_folder("New Folder 2", "Work");
+        s.rename_bookmark_folder("Work", "   ");
+        let names: Vec<_> = s.bookmark_folders.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["Work", "Work 2"]);
+    }
+
+    /// They are saved, and a file without them, or with something else in
+    /// their place, still loads.
+    #[test]
+    fn folders_are_saved_and_older_files_load() {
+        let mut s = store();
+        let work = s.new_bookmark_folder();
+        s.file_bookmark("/b", Some(&work));
+        let back: Store = serde_json::from_slice(&s.to_bytes().unwrap()).unwrap();
+        assert_eq!(back.bookmark_folders, s.bookmark_folders);
+        for file in [
+            r#"{"bookmarks":["/a"]}"#,
+            r#"{"bookmarks":["/a"],"bookmarkFolders":3}"#,
+        ] {
+            let old: Store = serde_json::from_str(file).unwrap();
+            assert_eq!(old.bookmarks, ["/a"]);
+            assert!(old.bookmark_folders.is_empty());
+        }
     }
 }
 

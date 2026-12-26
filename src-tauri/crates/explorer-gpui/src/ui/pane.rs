@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::domain::contributions::{Cells, Kind};
 use crate::domain::word_boundary::WordEdit;
 use crate::ui::tooltip::TooltipExt as _;
 use edit_field::{EditField, FieldLook};
@@ -123,6 +124,11 @@ impl LoadOrigin {
 
 use explorer_platform::load_diagnostics::LoadWatch;
 
+type ListedExtensions = (
+    std::sync::Arc<explorer_core::dir_arena::DirArena>,
+    Rc<std::collections::HashSet<String>>,
+);
+
 /// A plugin's Details column, as the registry offers it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PluginColumn {
@@ -130,8 +136,7 @@ pub struct PluginColumn {
     pub key: String,
     pub label: String,
     pub width: f32,
-    /// Cell text the plugin states itself (see `Kind::Column`).
-    pub fixed: Option<crate::domain::contributions::FixedCells>,
+    pub cells: Cells,
 }
 
 /// Details grid inset: `.column-headers` and `.file-item` pad 16px each
@@ -445,6 +450,8 @@ pub struct PaneView {
     /// The plugin columns offered this frame, after the built-ins in
     /// slot order, and the widths the user gave them, by key.
     plugin_columns: Vec<PluginColumn>,
+    /// [`Self::listed_extensions`] of the listing it was read from.
+    extensions: RefCell<Option<ListedExtensions>>,
     plugin_widths: std::collections::HashMap<String, f32>,
     /// Each column separator's Tab stop (`.column-resize-handle`
     /// `tabindex=0`), where the arrows, Home and End resize it.
@@ -788,6 +795,7 @@ impl PaneView {
             miller_ring: None,
             column_widths: Column::ALL.map(Column::default_width),
             plugin_columns: Vec::new(),
+            extensions: RefCell::default(),
             plugin_widths: Default::default(),
             column_focus: (0..COLUMN_COUNT)
                 .map(|_| cx.focus_handle().tab_stop(true))
@@ -2783,38 +2791,61 @@ impl PaneView {
     /// columns' `applies`: real files and folders only).
     fn offered_plugin_columns(&self, cx: &App) -> Vec<PluginColumn> {
         let barred = self.state.path().contains("://") || self.in_bin();
-        // Early exit: a render asks this for every fixed column.
-        let lists = |f: &crate::domain::contributions::FixedCells| {
-            self.state.listing().is_some_and(|l| {
-                let arena = l.arena();
-                (0..arena.len() as u32)
-                    .filter_map(|i| arena.row(i))
-                    .any(|r| f.applies(&wire::display(&r.name_wire())))
-            })
+        let columns = AppState::get(cx).plugins.registry.columns();
+        let by_type = columns.iter().any(|c| match &c.kind {
+            Kind::Column { cells, .. } => *cells != Cells::Agent,
+            _ => false,
+        });
+        let listed = match by_type {
+            true => self.listed_extensions(),
+            false => Default::default(),
         };
-        AppState::get(cx)
-            .plugins
-            .registry
-            .columns()
+        columns
             .into_iter()
             .filter_map(|c| match &c.kind {
-                crate::domain::contributions::Kind::Column { width, fixed } => {
-                    // A plugin's own cells: offered while a file they apply
-                    // to is listed; the AI columns: real folders only.
-                    let offered = match fixed {
-                        Some(f) => lists(f),
-                        None => !barred,
+                Kind::Column { width, cells } => {
+                    // Its files are listed, or for the AI columns any real
+                    // folder. A backend reads real files only.
+                    let offered = match cells {
+                        Cells::Agent => !barred,
+                        Cells::Fixed(_) => listed.iter().any(|e| cells.takes(e)),
+                        Cells::Backend(_) => !barred && listed.iter().any(|e| cells.takes(e)),
                     };
                     offered.then(|| PluginColumn {
                         key: c.key.clone(),
                         label: c.label.clone(),
                         width: width.clamp(PLUGIN_COLUMN_MIN, COLUMN_MAX_WIDTH),
-                        fixed: fixed.clone(),
+                        cells: cells.clone(),
                     })
                 }
                 _ => None,
             })
             .collect()
+    }
+
+    /// The extensions of the files listed, read once per listing: a render
+    /// asks for them.
+    fn listed_extensions(&self) -> Rc<std::collections::HashSet<String>> {
+        let Some(arena) = self.state.listing().map(|l| l.arena()) else {
+            return Default::default();
+        };
+        if let Some((of, known)) = &*self.extensions.borrow() {
+            if std::sync::Arc::ptr_eq(of, arena) {
+                return known.clone();
+            }
+        }
+        let mut found = std::collections::HashSet::new();
+        for row in (0..arena.len() as u32).filter_map(|i| arena.row(i)) {
+            let name = wire::display(&row.name_wire());
+            if let Some((_, ext)) = name.rsplit_once('.').filter(|_| !row.is_dir()) {
+                if !found.contains(ext) {
+                    found.insert(ext.to_string());
+                }
+            }
+        }
+        let found = Rc::new(found);
+        *self.extensions.borrow_mut() = Some((arena.clone(), found.clone()));
+        found
     }
 
     /// The plugin columns offered here (the column menu lists them).
@@ -5555,11 +5586,10 @@ impl PaneView {
                 ViewRow::Note(_) => None,
             })
             .collect();
-        // A plugin's own cells need no job; the rest are AI columns'.
         let (own, ai): (Vec<usize>, Vec<usize>) = ks
             .iter()
             .copied()
-            .partition(|&k| self.plugin_columns[k].fixed.is_some());
+            .partition(|&k| self.plugin_columns[k].cells != Cells::Agent);
         let keys: Vec<String> = ai
             .iter()
             .map(|&k| self.plugin_columns[k].key.clone())
@@ -5586,14 +5616,29 @@ impl PaneView {
         } else {
             crate::ui::ai::columns::cells(&request, cx)
         };
+        let own: Vec<(usize, Vec<Option<String>>)> = own
+            .into_iter()
+            .map(|k| {
+                let texts = match &self.plugin_columns[k].cells {
+                    Cells::Agent => Vec::new(),
+                    Cells::Fixed(f) => (rows.iter())
+                        .map(|row| f.cell(&row.name).map(str::to_string))
+                        .collect(),
+                    Cells::Backend(b) => {
+                        crate::ui::plugin_columns::cells(b, &rows, self.state.path(), cx)
+                    }
+                };
+                (k, texts)
+            })
+            .collect();
         rows.iter()
             .zip(values)
-            .map(|(row, values)| {
+            .enumerate()
+            .map(|(at, (row, values))| {
                 let mut cells: std::collections::HashMap<usize, Option<String>> =
                     ai.iter().copied().zip(values).collect();
-                for &k in &own {
-                    let fixed = self.plugin_columns[k].fixed.as_ref();
-                    cells.insert(k, fixed.and_then(|f| f.cell(&row.name).map(str::to_string)));
+                for (k, texts) in &own {
+                    cells.insert(*k, texts.get(at).cloned().flatten());
                 }
                 (row.path.clone(), cells)
             })

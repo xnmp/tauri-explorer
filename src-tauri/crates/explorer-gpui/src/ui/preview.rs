@@ -25,6 +25,7 @@ use crate::domain::preview::{
 };
 use crate::domain::preview_image_cache::{self, CachedImage, PreviewImageCache, Variant};
 use crate::domain::settings::Settings;
+use crate::domain::tab_reorder::DRAG_THRESHOLD;
 use crate::domain::video_player::KeyTarget;
 use crate::domain::wire;
 use crate::model::preview::{
@@ -41,6 +42,7 @@ use crate::ui::pane_grip::PaneGrip;
 use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
 use crate::ui::watch_slot::{self, Landing, WatchSlot};
+use gpui_kit::base::{GlobalState, TextSelection};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -202,6 +204,8 @@ pub struct PreviewView {
     resize_hover: crate::ui::layout::DelayedHover,
     /// What drags the pane to another dock (#2469).
     grip: Option<PaneGrip>,
+    /// Where a press on none of the pane's text or controls began.
+    pressed: Option<Point<Pixels>>,
     /// The content region's Tab stop (`role="region" tabindex="0"`, a
     /// scroller the keyboard scrolls, WCAG 2.1.1, #797).
     region_focus: FocusHandle,
@@ -345,6 +349,7 @@ impl PreviewView {
             resize_focus: cx.focus_handle().tab_stop(true),
             resize_hover: Default::default(),
             grip: None,
+            pressed: None,
             region_focus: cx.focus_handle().tab_stop(true),
             link_clicked: Arc::default(),
             document: None,
@@ -395,6 +400,62 @@ impl PreviewView {
     /// What drags the pane, while it is docked.
     fn grip(&self) -> Option<PaneGrip> {
         self.grip.clone().filter(|_| !self.fullscreen)
+    }
+
+    /// A press reached the pane: it can drag it (#2473) unless a control
+    /// claimed it ([`keyed::claim_press`]), or it selects text or extends
+    /// the selection.
+    fn press_empty(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fullscreen
+            || e.modifiers.shift
+            || GlobalState::is_text_selection_suppressed(cx)
+            || TextSelection::is_selectable_at(e.position, window, cx)
+        {
+            return;
+        }
+        GlobalState::suppress_text_selection(cx);
+        self.pressed = Some(e.position);
+    }
+
+    /// The pointer moved after [`Self::press_empty`]: far enough, and the
+    /// pane is dragged.
+    fn pull(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(from) = self.pressed else {
+            return;
+        };
+        if e.pressed_button != Some(MouseButton::Left) || cx.has_active_drag() {
+            self.pressed = None;
+            return;
+        }
+        if (e.position - from).magnitude() <= f64::from(DRAG_THRESHOLD) {
+            return;
+        }
+        self.pressed = None;
+        if let Some(grip) = self.grip() {
+            grip.start(window, cx);
+        }
+    }
+
+    /// Follows the pointer wherever it goes after a press on the pane.
+    fn pull_listeners(&self, cx: &Context<Self>) -> impl IntoElement {
+        let (moved, released) = (cx.weak_entity(), cx.weak_entity());
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        moved.update(cx, |p, cx| p.pull(e, window, cx)).ok();
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        released.update(cx, |p, _| p.pressed = None).ok();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
     }
 
     pub fn subject(&self) -> Option<&PreviewSubject> {
@@ -1082,7 +1143,6 @@ impl PreviewView {
                     .text_color(tk.c(|t| t.text_tertiary.mix_transparent(25.0))),
             )
             .child(text)
-            .when_some(self.grip(), |d, grip| grip.on(d))
             .into_any_element()
     }
 
@@ -1196,7 +1256,6 @@ impl PreviewView {
                             text.clone().test_text(text)
                         }),
                 )
-                .when_some(self.grip(), |d, grip| grip.on(d))
                 .into_any_element(),
         )
     }
@@ -1325,6 +1384,7 @@ impl PreviewView {
             .when_some(file.path.clone(), |d, path| {
                 d.cursor_pointer()
                     .hover(move |s| s.bg(hover))
+                    .on_mouse_down(MouseButton::Left, keyed::claim_press)
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(PreviewEvent::ShowFile(path.clone()));
                     }))
@@ -1454,6 +1514,7 @@ impl PreviewView {
                                     let btn_id = id(format!("-action-{}", act.id));
                                     crate::ui::settings::text_button(btn_id, act.label.clone(), tk)
                                         .test_support()
+                                        .on_mouse_down(MouseButton::Left, keyed::claim_press)
                                         .on_click(cx.listener(move |_, _, _, cx| {
                                             cx.emit(PreviewEvent::RunPluginAction {
                                                 package_id: pkg_id.clone(),
@@ -2901,6 +2962,8 @@ impl PreviewView {
             .size_full()
             .relative()
             .on_prepaint(move |b, _, _| frame_bounds.set(Some(b)))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_empty))
+            .child(self.pull_listeners(cx))
             // The separator's Tab stop, ahead of the content's as the
             // page's handle is (`PreviewPane.svelte`); the handle itself is
             // drawn after the content, over its edge.

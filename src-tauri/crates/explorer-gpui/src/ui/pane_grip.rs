@@ -34,11 +34,30 @@ impl PaneGrip {
 
     /// `el` drags the pane. A press that goes nowhere stays `el`'s click.
     pub fn on<E: StatefulInteractiveElement>(self, el: E) -> E {
-        el.on_drag(self, |grip, pointer, _, cx| {
-            cx.new(|_| match grip.moves {
-                Moves::Pane(_) => DragGhost::folder(&grip.name, pointer),
-                Moves::Preview => DragGhost::new(1, &grip.name, None, pointer),
-            })
-        })
+        el.on_drag(self, |grip, pointer, _, cx| cx.new(|_| grip.ghost(pointer)))
+    }
+
+    /// Starts the drag from a press the view followed itself.
+    pub fn start(self, window: &mut Window, cx: &mut App) {
+        let ghost = cx.new(|_| self.ghost(Point::default()));
+        cx.start_drag(AnyDrag {
+            view: ghost.into(),
+            // `AnyDrag` takes an `Arc`; the drag never leaves the UI thread.
+            #[allow(clippy::arc_with_non_send_sync)]
+            value: std::sync::Arc::new(self),
+            cursor_offset: Point::default(),
+            cursor_style: None,
+            external_payload_source: None,
+            on_unclaimed: None,
+            outside_image: None,
+        });
+        window.refresh();
+    }
+
+    fn ghost(&self, pointer: Point<Pixels>) -> DragGhost {
+        match self.moves {
+            Moves::Pane(_) => DragGhost::folder(&self.name, pointer),
+            Moves::Preview => DragGhost::new(1, &self.name, None, pointer),
+        }
     }
 }

@@ -1240,6 +1240,196 @@ fn the_preview_handle_leaves_the_separator_and_full_screen_alone(cx: &mut TestAp
     assert_eq!(find(cx, &fx, "preview-move"), None);
 }
 
+// ── From any empty space on the preview (#2473) ──────────────────────────
+
+const MARKDOWN: &str = "Alpha beta gamma\n\nend\n";
+
+/// Shows `name`, made of `bytes` (a folder without), in the preview.
+fn previewing(cx: &mut TestAppContext, name: &str, bytes: Option<&[u8]>, info: bool) -> Fixture {
+    let fx = with_preview(cx, PreviewGrip::Empty, |s| s.show_preview_info = info);
+    let path = fx.root.join("docs/inner").join(name);
+    match bytes {
+        Some(bytes) => fs::write(&path, bytes).unwrap(),
+        None => {
+            for child in ["child", "other"] {
+                fs::create_dir_all(path.join(child)).unwrap();
+            }
+        }
+    }
+    cx.dispatch_action(fx.handle, NavigateTo(common::wire(path.parent().unwrap())));
+    settle(cx, &fx);
+    cx.simulate_keystrokes(fx.handle, &name[..1]);
+    settle(cx, &fx);
+    assert_eq!(find(cx, &fx, "preview-empty"), None, "{name} is previewed");
+    fx
+}
+
+fn picture() -> Vec<u8> {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(300, 200, image::Rgba([90, 120, 200, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    png.into_inner()
+}
+
+/// The middle of the preview's text that contains `part`.
+fn preview_text(cx: &mut TestAppContext, fx: &Fixture, part: &str) -> Bounds<Pixels> {
+    let own = preview_box(cx, fx);
+    let texts = cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.text().contains(part) && own.contains(&t.bounds().center()))
+            .map(|t| t.bounds())
+            .collect::<Vec<_>>()
+    });
+    *texts
+        .unwrap()
+        .first()
+        .unwrap_or_else(|| panic!("{part:?} drawn in the preview"))
+}
+
+fn selected_text(cx: &mut TestAppContext, fx: &Fixture) -> String {
+    cx.update_window(fx.handle, |_, w, cx| {
+        gpui_kit::base::TextSelection::selected_text(w, cx)
+    })
+    .unwrap()
+}
+
+fn is_fullscreen(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    fx.ws
+        .read_with(cx, |ws, cx| ws.preview().read(cx).is_fullscreen())
+}
+
+/// Carries the preview from `from` to the bottom, then puts it back.
+fn assert_drags(cx: &mut TestAppContext, fx: &Fixture, from: Point<Pixels>, case: &str) {
+    let to = edge(dock_room(cx, fx), Side::Down, 30.);
+    hold(cx, fx, from, to);
+    let highlight = lit(cx, fx).unwrap_or_else(|| panic!("{case}: lit"));
+    release(cx, fx, to);
+    assert_eq!(position(cx), "bottom", "{case}");
+    assert_same_box(highlight, preview_box(cx, fx), case);
+    assert_eq!(selected_text(cx, fx), "", "{case}: selects nothing");
+    assert!(!is_fullscreen(cx, fx), "{case}: clicks nothing");
+    cx.update(|cx| {
+        AppState::update_settings(cx, |s| s.preview_pane_position = "right".into());
+    });
+    settle(cx, fx);
+}
+
+/// A press at `from` moved to `to` is not the preview's drag.
+fn assert_stays(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+    case: &str,
+) {
+    let before = position(cx);
+    hold(cx, fx, from, to);
+    assert!(cx.update(|cx| !cx.has_active_drag()), "{case}: no drag");
+    assert_eq!(lit(cx, fx), None, "{case}");
+    release(cx, fx, to);
+    assert_eq!(position(cx), before, "{case}");
+}
+
+/// Blank space below any file's content drags the preview, and so does
+/// content with nothing to select: plain text, code, cells, a folder's rows,
+/// a picture, the name and the details.
+#[gpui_kit::test]
+fn the_preview_drags_from_any_empty_space(cx: &mut TestAppContext) {
+    let png = picture();
+    let files: [(&str, Option<&[u8]>, &str); 6] = [
+        ("page.md", Some(MARKDOWN.as_bytes()), ""),
+        ("words.txt", Some(b"plain words"), "plain words"),
+        ("code.rs", Some(b"fn main() {}"), "main"),
+        ("table.csv", Some(b"name,size\nplum,3\n"), "plum"),
+        ("folder", None, ""),
+        ("image.png", Some(&png), ""),
+    ];
+    for (name, bytes, content) in files {
+        for info in [false, true] {
+            let fx = previewing(cx, name, bytes, info);
+            let case = |at: &str| format!("{name}, info {info}, {at}");
+            let area = find(cx, &fx, "preview-content").expect("content");
+            let below = edge(area, Side::Down, 12.);
+            assert_drags(cx, &fx, below, &case("below"));
+            assert_drags(cx, &fx, edge(area, Side::Right, 3.), &case("its margin"));
+            if !content.is_empty() {
+                let at = preview_text(cx, &fx, content).center();
+                assert_drags(cx, &fx, at, &case("on its content"));
+            }
+            if name == "folder" {
+                let row = find(cx, &fx, ("preview-folder-row", 0usize)).expect("a row");
+                assert_drags(cx, &fx, row.center(), &case("a folder's row"));
+            }
+            if info {
+                let header = find(cx, &fx, "preview-header").unwrap().center();
+                assert_drags(cx, &fx, header, &case("header"));
+                let details = find(cx, &fx, "preview-info").unwrap().center();
+                assert_drags(cx, &fx, details, &case("details"));
+            }
+            cx.update_window(fx.handle, |_, w, _| w.remove_window())
+                .unwrap();
+        }
+    }
+}
+
+/// Text that selects still does, and beside a short line there is no text.
+#[gpui_kit::test]
+fn text_that_selects_keeps_its_press_and_the_space_beside_it_drags(cx: &mut TestAppContext) {
+    let fx = previewing(cx, "page.md", Some(MARKDOWN.as_bytes()), false);
+    let line = preview_text(cx, &fx, "Alpha beta gamma");
+    let from = point(line.left() + px(2.), line.center().y);
+    let to = edge(dock_room(cx, &fx), Side::Down, 30.);
+    assert_stays(cx, &fx, from, to, "over the text");
+    let text = selected_text(cx, &fx);
+    assert!(text.contains("Alpha"), "selected {text:?}");
+
+    let area = find(cx, &fx, "preview-content").unwrap();
+    let short = preview_text(cx, &fx, "end");
+    let beside = point(area.right() - px(24.), short.center().y);
+    assert_drags(cx, &fx, beside, "beside a short line");
+}
+
+/// A picture's click opens it large; let go of where the preview would not
+/// move, the drag that began on it is no click. Large, nothing drags.
+#[gpui_kit::test]
+fn a_drag_from_a_picture_is_not_its_click(cx: &mut TestAppContext) {
+    let png = picture();
+    let fx = previewing(cx, "image.png", Some(&png), false);
+    let at = find(cx, &fx, "preview-image")
+        .expect("the picture")
+        .center();
+    let near = at + point(px(20.), px(8.));
+    hold(cx, &fx, at, near);
+    assert!(cx.update(|cx| cx.has_active_drag()));
+    release(cx, &fx, near);
+    assert!(!is_fullscreen(cx, &fx), "a drag");
+    assert_eq!(position(cx), "right");
+
+    // A shaky click is still one.
+    hold(cx, &fx, at, at + point(px(3.), px(2.)));
+    release(cx, &fx, at + point(px(3.), px(2.)));
+    settle(cx, &fx);
+    assert!(is_fullscreen(cx, &fx), "a click");
+    let area = find(cx, &fx, "preview-image-area").unwrap();
+    let from = edge(area, Side::Down, 8.);
+    assert_stays(cx, &fx, from, area.center(), "large");
+}
+
+/// A long text's scroll bar scrolls it.
+#[gpui_kit::test]
+fn the_previews_scroll_bar_keeps_its_press(cx: &mut TestAppContext) {
+    let long = "a line\n".repeat(400);
+    let fx = previewing(cx, "words.txt", Some(long.as_bytes()), false);
+    let bar = find(cx, &fx, "preview-text-vbar").expect("its bar");
+    let from = point(bar.right() - px(4.), bar.top() + px(12.));
+    let top = preview_text(cx, &fx, "a line").top();
+    assert_stays(cx, &fx, from, from + point(px(0.), px(120.)), "scrolls");
+    let scrolled = preview_text(cx, &fx, "a line").top();
+    assert!(scrolled < top, "{scrolled:?} above {top:?}");
+}
+
 // ── The highlight itself ─────────────────────────────────────────────────
 
 /// Its box is the new pane's in every layout and zoom, Miller columns in

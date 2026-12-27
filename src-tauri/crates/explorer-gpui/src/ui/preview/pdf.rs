@@ -609,7 +609,6 @@ impl PdfViewer {
     }
 
     fn mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        cx.stop_propagation();
         self.sync(cx);
         if !self.is_ready() {
             return;
@@ -617,6 +616,10 @@ impl PdfViewer {
         self.focus.focus(window, cx);
         let at = self.local(e.position);
         let link = self.link_under(at);
+        // A press with nothing to open or pan can drag the pane (#2473).
+        if self.fullscreen || link.is_some() || self.view.is_zoomed() {
+            cx.stop_propagation();
+        }
         if self.pointer.press(at, link, self.view.is_zoomed()) {
             cx.notify();
         }

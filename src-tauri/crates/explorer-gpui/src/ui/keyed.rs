@@ -8,6 +8,7 @@
 
 use std::rc::Rc;
 
+use gpui_kit::base::GlobalState;
 use gpui_kit::*;
 
 use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
@@ -208,10 +209,17 @@ fn keys<E: InteractiveElement>(
         })
 }
 
+/// A press that is a control's own: it leaves the keyboard where it was,
+/// selects no text and drags no pane under it.
+pub fn claim_press(_: &MouseDownEvent, window: &mut Window, cx: &mut App) {
+    window.prevent_default();
+    GlobalState::suppress_text_selection(cx);
+}
+
 /// A pointer press leaves the keyboard where it was; a click presses.
 fn pointer<E: StatefulInteractiveElement>(el: E, stop: &Stop, press: Press) -> E {
     let click = stop.click;
-    el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+    el.on_mouse_down(MouseButton::Left, claim_press)
         // Its keys press it; GPUI's own keyboard click would again, and
         // must not stop Space's release on its way to them.
         .on_click(move |e, window, cx| {

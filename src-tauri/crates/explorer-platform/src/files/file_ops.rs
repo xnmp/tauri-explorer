@@ -1790,7 +1790,15 @@ mod tests {
         }
         let meta = fs::symlink_metadata(&src).unwrap();
         let dst = dir.path().join("dst");
-        let mut tracker = detached_tracker();
+        // The first files take as long as a report's interval each, so that the
+        // thread in `big0` gets to run however busy the machine is.
+        let reports = std::sync::atomic::AtomicUsize::new(0);
+        let report = |_| {
+            if reports.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 200 {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        };
+        let mut tracker = detached_tracker().report_to(&report);
         let error = copy_with(&src, &dst, &meta, &mut tracker, Some(&FanOut::for_tests()))
             .expect_err("some files cannot be read");
         assert!(matches!(error, AppError::PermissionDenied(_)), "{error:?}");

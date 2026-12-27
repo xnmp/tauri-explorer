@@ -40,7 +40,7 @@ use crate::domain::wire::{self, native};
 use crate::domain::{file_types, paths};
 use crate::model::mutations::{self, TransferOutcome};
 use crate::model::pane::{
-    vanished_fallback, EntryVisibility, InlineEdit, LoadError, LoadRequest, PaneState,
+    vanished_fallback, EntryVisibility, InlineEdit, ListingView, LoadError, LoadRequest, PaneState,
 };
 use crate::model::trash::{self, TrashEntry};
 use crate::model::workspace::PaneId;
@@ -1082,7 +1082,7 @@ impl PaneView {
         let executor = cx.background_executor().clone();
         // The disk work runs on the blocking pool (a hung mount must not hold
         // one of GPUI's fixed threads); the test latency runs after it.
-        let disk = move || {
+        let disk = move |view: ListingView| {
             // The tab labels a folder inside a repository by its root
             // (`repoRootCache`); each load re-resolves it, so a watcher
             // reload after `git init` or a removed `.git` updates the tab. Not
@@ -1099,14 +1099,14 @@ impl PaneView {
                 log::info!("{}", diagnostics::navigation_requested(&scan_path));
             }
             let listing = crate::model::pane::read_listing(&scan_path)
-                .map(std::sync::Arc::new)
+                .map(|arena| view.prepare(std::sync::Arc::new(arena)))
                 .map_err(load_error);
             if !fall_back {
                 let elapsed = started.elapsed();
                 match &listing {
                     Ok(l) => log::info!(
                         "{}",
-                        diagnostics::navigation_completed(&scan_path, l.len(), elapsed)
+                        diagnostics::navigation_completed(&scan_path, l.arena().len(), elapsed)
                     ),
                     Err(e) => log::warn!(
                         "{}",
@@ -1157,7 +1157,10 @@ impl PaneView {
                 registered.await;
                 watch.borrow_mut().enter("native", executor.now());
             }
-            let Ok(disk) = this.update(cx, |_, cx| AppState::spawn_blocking(cx, disk)) else {
+            let Ok(disk) = this.update(cx, |this, cx| {
+                let view = this.state.listing_view();
+                AppState::spawn_blocking(cx, move || disk(view))
+            }) else {
                 return;
             };
             let (result, scope, ancestor) = disk.await;
@@ -1167,7 +1170,7 @@ impl PaneView {
             this.update(cx, |this, cx| {
                 let now = cx.background_executor().now();
                 let outcome = if result.is_ok() { "ok" } else { "error" };
-                let entries = result.as_ref().ok().map(|a| a.len() as u64);
+                let entries = result.as_ref().ok().map(|l| l.arena().len() as u64);
                 let record =
                     watch
                         .borrow_mut()
@@ -1187,7 +1190,7 @@ impl PaneView {
                 }
                 let published = result
                     .as_ref()
-                    .map(std::sync::Arc::clone)
+                    .map(|l| std::sync::Arc::clone(l.arena()))
                     .map_err(|e| match e {
                         LoadError::NotFound => "Folder not found".to_string(),
                         LoadError::Other(m) => m.clone(),
@@ -1210,11 +1213,11 @@ impl PaneView {
                     this.state.listing().map(|l| l.path_wire().to_string()) == Some(path.clone());
                 let confirmed = shown && !this.state.drawn_from_cache();
                 let unchanged = match (this.state.listing(), &result) {
-                    (Some(old), Ok(new)) => shown && **old.arena() == **new,
+                    (Some(old), Ok(new)) => shown && old.arena() == new.arena(),
                     _ => false,
                 };
                 let read = result.is_ok();
-                if this.state.apply_load(ticket, result) {
+                if this.state.apply_prepared(ticket, result) {
                     this.loading_reveal = (None, false);
                     if let Some((_, landing)) = this.on_landing.take_if(|(t, _)| *t == ticket) {
                         this.say_landed(landing, read, unchanged, cx);

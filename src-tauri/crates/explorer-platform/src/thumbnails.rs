@@ -12,12 +12,13 @@ use lru::LruCache;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+mod exif_preview;
 pub mod png_rows;
 pub mod preview_rendition;
 
@@ -481,9 +482,27 @@ fn is_jpeg(path: &Path) -> bool {
 
 fn decode_jpeg_scaled(path: &Path, target_size: u32) -> Result<image::DynamicImage, AppError> {
     check_image_file_size(path)?;
-    let jpeg_data = fs::read(path)?;
-    let rgb = UntrustedJpeg::new()?.decode_scaled(&jpeg_data, target_size)?;
+    let mut file = fs::File::open(path)?;
+    let mut jpeg = Vec::new();
+    Read::by_ref(&mut file)
+        .take(exif_preview::HEAD)
+        .read_to_end(&mut jpeg)?;
+    let rgb = match decode_exif_preview(&jpeg, target_size) {
+        Some(preview) => preview,
+        None => {
+            file.read_to_end(&mut jpeg)?;
+            UntrustedJpeg::new()?.decode_scaled(&jpeg, target_size)?
+        }
+    };
     Ok(image::DynamicImage::ImageRgb8(rgb))
+}
+
+fn decode_exif_preview(head: &[u8], target_size: u32) -> Option<image::RgbImage> {
+    let preview = exif_preview::find(head, target_size)?;
+    let decoded = UntrustedJpeg::new()
+        .and_then(|mut jpeg| jpeg.decode_scaled(preview.jpeg, target_size))
+        .ok()?;
+    preview.trimmed(decoded)
 }
 
 /// Most progressive scans a file may carry: libjpeg-turbo's recommendation

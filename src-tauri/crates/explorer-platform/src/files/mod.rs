@@ -59,6 +59,8 @@ pub mod mutation;
 pub mod native_directory;
 pub mod object_id;
 pub mod open_with;
+#[cfg(unix)]
+pub mod parallel_io;
 pub mod pdf_preview;
 pub mod permanent_delete;
 // Selections are admitted on Linux; other Unix platforms prepare one native

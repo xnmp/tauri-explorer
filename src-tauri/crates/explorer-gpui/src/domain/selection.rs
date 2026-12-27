@@ -46,11 +46,33 @@ pub struct ClickModifiers {
 
 #[derive(Debug, Clone, Default)]
 pub struct Selection {
-    /// Each selected path and when it was picked: later is larger, one
-    /// gesture's paths are equal.
-    selected: HashMap<String, u64>,
+    selected: Picks,
     anchor: Option<String>,
     cursor: Option<String>,
+}
+
+/// Each selected path and when it was picked: later is larger, one gesture's
+/// paths are equal.
+#[derive(Debug, Clone, Default)]
+struct Picks {
+    paths: HashMap<String, u64>,
+    /// Which paths these are: every edit takes a value no selection had, so
+    /// two equal revisions are the same paths. 0 while never picked.
+    revision: u64,
+}
+
+impl Picks {
+    fn edit(&mut self) -> &mut HashMap<String, u64> {
+        self.revision = next_pick();
+        &mut self.paths
+    }
+}
+
+impl std::ops::Deref for Picks {
+    type Target = HashMap<String, u64>;
+    fn deref(&self) -> &Self::Target {
+        &self.paths
+    }
 }
 
 /// The order of picks across every pane, so files picked in several panes can
@@ -105,7 +127,7 @@ impl Selection {
     /// Selects `path` as a folder's first entry, which nobody picked.
     pub fn select_default(&mut self, path: String) {
         self.clear();
-        self.selected.insert(path.clone(), 0);
+        self.selected.edit().insert(path.clone(), 0);
         self.anchor = Some(path.clone());
         self.cursor = Some(path);
     }
@@ -115,7 +137,7 @@ impl Selection {
     fn pick(&mut self, paths: impl IntoIterator<Item = String>) {
         let at = next_pick();
         for path in paths {
-            self.selected.entry(path).or_insert(at);
+            self.selected.edit().entry(path).or_insert(at);
         }
     }
 
@@ -129,6 +151,12 @@ impl Selection {
 
     pub fn is_empty(&self) -> bool {
         self.selected.is_empty()
+    }
+
+    /// Changes whenever the selected paths do, and never repeats: what is
+    /// worked out from them holds while it stays.
+    pub fn revision(&self) -> u64 {
+        self.selected.revision
     }
 
     pub fn cursor(&self) -> Option<&str> {
@@ -189,8 +217,8 @@ impl Selection {
 
     /// The file at `from` is at `to` now, selected as it was.
     pub fn follow(&mut self, from: &str, to: &str) {
-        if let Some(at) = self.selected.remove(from) {
-            self.selected.insert(to.to_string(), at);
+        if let Some(at) = self.selected.edit().remove(from) {
+            self.selected.edit().insert(to.to_string(), at);
         }
         for place in [&mut self.anchor, &mut self.cursor] {
             if place.as_deref() == Some(from) {
@@ -201,7 +229,7 @@ impl Selection {
 
     /// Adds `path` to the selection, or takes it out.
     pub fn toggle(&mut self, path: String) {
-        if self.selected.remove(&path).is_none() {
+        if self.selected.edit().remove(&path).is_none() {
             self.pick([path.clone()]);
         }
         self.anchor = Some(path.clone());
@@ -248,7 +276,7 @@ impl Selection {
     }
 
     pub fn clear(&mut self) {
-        self.selected.clear();
+        self.selected.edit().clear();
     }
 
     /// Moves the keyboard cursor (and range anchor) without selecting.
@@ -274,9 +302,9 @@ impl Selection {
             return self.selected.len() != before;
         }
         // What the band still covers keeps its place among the picks.
-        let before = std::mem::take(&mut self.selected);
+        let before = std::mem::take(self.selected.edit());
         let at = next_pick();
-        self.selected = paths
+        *self.selected.edit() = paths
             .into_iter()
             .map(|p| {
                 let picked = before.get(&p).copied().unwrap_or(at);
@@ -288,7 +316,9 @@ impl Selection {
 
     /// Drop selected paths that are no longer listed (deleted, filtered out).
     pub fn retain_listed<R: VisibleRows + ?Sized>(&mut self, rows: &R) {
-        self.selected.retain(|p, _| rows.index_of(p).is_some());
+        self.selected
+            .edit()
+            .retain(|p, _| rows.index_of(p).is_some());
     }
 
     /// After rows disappear (a peek closed, the tree flattened): a cursor

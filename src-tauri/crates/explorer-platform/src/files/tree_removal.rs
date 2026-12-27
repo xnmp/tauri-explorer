@@ -31,12 +31,15 @@ use super::{
     file_identity::{of_file, version_of_stat},
     native_directory::Directory,
     object_id::ObjectId,
+    parallel_io::FanOut,
 };
+use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use std::{
     ffi::{OsStr, OsString},
     io,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 /// Consecutive passes over one directory that list names but observe none of
@@ -107,6 +110,13 @@ pub trait Removal {
         Ok(())
     }
 
+    /// Threads to empty the just entered `root` on, ahead of the walk. Only
+    /// for a removal that admits everything below its root and unlinks it
+    /// plainly: these threads do not ask it.
+    fn fan_out(&self, _root: &Directory) -> Option<FanOut> {
+        None
+    }
+
     /// `directory` is now empty and is about to be unlinked.
     fn emptied(&mut self, _directory: &Directory) -> Result<(), Self::Error> {
         Ok(())
@@ -136,10 +146,72 @@ pub fn remove<R: Removal>(
         path: PathBuf::new(),
         removed: false,
     };
-    walk.run(container, name).map_err(|error| Partial {
-        error,
-        removed: walk.removed,
-    })
+    directory_mount(container)
+        .map_err(R::Error::from)
+        .and_then(|mount| {
+            let fence = Fence::for_root(mount, policy.mount_evidence);
+            walk.run(container, name, &fence)
+        })
+        .map_err(|error| Partial {
+            error,
+            removed: walk.removed,
+        })
+}
+
+/// Empties a tree on several threads before the walk goes through it. Every
+/// entry passes the same observation, fence and identity checks. The first
+/// failure stops it without a word: the walk meets that entry again, and is
+/// the one to report it.
+struct Ahead<'a> {
+    fence: &'a Fence,
+    policy: Policy,
+    fan_out: &'a FanOut,
+    removed: AtomicBool,
+}
+
+/// Admits and unlinks everything.
+struct Plain;
+
+impl Removal for Plain {
+    type Error = io::Error;
+}
+
+impl Ahead<'_> {
+    /// Empties `directory`, whose entries are at `depth`.
+    fn empty(&self, directory: &Directory, depth: usize) -> io::Result<()> {
+        let names = directory.entries()?.collect::<io::Result<Vec<_>>>()?;
+        names
+            .into_par_iter()
+            .try_for_each(|name| self.remove(directory, &name, depth))
+    }
+
+    fn remove(&self, directory: &Directory, name: &OsStr, depth: usize) -> io::Result<()> {
+        let mut unbounded = usize::MAX;
+        let mut walk = Walk {
+            policy: Policy {
+                max_depth: self.policy.max_depth.saturating_sub(depth - 1),
+                absent_root: AbsentRoot::Removed,
+                ..self.policy
+            },
+            entries: &mut unbounded,
+            removal: &mut Plain,
+            path: PathBuf::new(),
+            removed: false,
+        };
+        let Some(version) = walk.observe(directory, name, self.fence, 1)? else {
+            return Ok(());
+        };
+        let removed = if version.directory {
+            if let Some(_open) = self.fan_out.open() {
+                self.empty(&enter(directory, name, &version, self.fence)?, depth + 1)?;
+            }
+            walk.run(directory, name, self.fence)
+        } else {
+            walk.unlink(directory, name, false)
+        };
+        self.removed.fetch_or(walk.removed, Ordering::Relaxed);
+        removed
+    }
 }
 
 struct Walk<'a, R> {
@@ -152,9 +224,14 @@ struct Walk<'a, R> {
 }
 
 impl<R: Removal> Walk<'_, R> {
-    fn run(&mut self, container: &Directory, name: &OsStr) -> Result<(), R::Error> {
-        let root_fence = Fence::for_root(directory_mount(container)?, self.policy.mount_evidence);
-        let Some(root) = self.observe(container, name, &root_fence, 1)? else {
+    /// Removes `name`, which `root_fence` bounds, and everything beneath it.
+    fn run(
+        &mut self,
+        container: &Directory,
+        name: &OsStr,
+        root_fence: &Fence,
+    ) -> Result<(), R::Error> {
+        let Some(root) = self.observe(container, name, root_fence, 1)? else {
             return match self.policy.absent_root {
                 AbsentRoot::Removed => Ok(()),
                 AbsentRoot::Refused => Err(missing_root().into()),
@@ -163,11 +240,21 @@ impl<R: Removal> Walk<'_, R> {
         if !root.directory {
             return self.unlink(container, name, false);
         }
-        let mut current = enter(container, name, &root, &root_fence)?;
+        let mut current = enter(container, name, &root, root_fence)?;
         let fence = root_fence.below(directory_mount(&current)?);
         let mut current_object = root.object;
         self.path.push(name);
         self.removal.entering(&current, &self.path)?;
+        if let Some(fan_out) = self.removal.fan_out(&current) {
+            let ahead = Ahead {
+                fence: &fence,
+                policy: self.policy,
+                fan_out: &fan_out,
+                removed: AtomicBool::new(false),
+            };
+            let _ = fan_out.run(|| ahead.empty(&current, 2));
+            self.removed |= ahead.removed.into_inner();
+        }
         // Each frame is the parent's identity and this directory's name in it.
         let mut stack: Vec<(ObjectId, OsString)> = Vec::new();
         loop {
@@ -186,7 +273,7 @@ impl<R: Removal> Walk<'_, R> {
             self.path.pop();
             let Some((parent_object, child)) = stack.pop() else {
                 drop(current);
-                return self.unlink_emptied(container, name, current_object, &root_fence, true);
+                return self.unlink_emptied(container, name, current_object, root_fence, true);
             };
             let parent = current.open_parent()?;
             if of_file(&parent.file)? != parent_object {

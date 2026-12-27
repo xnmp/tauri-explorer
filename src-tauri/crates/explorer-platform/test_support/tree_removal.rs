@@ -29,6 +29,7 @@ struct Probe<'a> {
     before_unlink: UnlinkHook<'a>,
     emptied: EmptiedHook<'a>,
     admitted: Vec<(PathBuf, usize)>,
+    threads: bool,
 }
 
 fn probe<'a>() -> Probe<'a> {
@@ -37,10 +38,15 @@ fn probe<'a>() -> Probe<'a> {
         before_unlink: Box::new(|_, _| Ok(())),
         emptied: Box::new(|| Ok(())),
         admitted: Vec::new(),
+        threads: false,
     }
 }
 
 impl<'a> Probe<'a> {
+    fn on_threads(self, threads: bool) -> Self {
+        Self { threads, ..self }
+    }
+
     fn on_admit(self, admit: impl FnMut(&Entry<'_>) -> io::Result<()> + 'a) -> Self {
         Self {
             admit: Box::new(admit),
@@ -65,6 +71,10 @@ impl<'a> Probe<'a> {
 
 impl Removal for Probe<'_> {
     type Error = io::Error;
+
+    fn fan_out(&self, _: &Directory) -> Option<FanOut> {
+        self.threads.then(FanOut::for_tests)
+    }
 
     fn admit(&mut self, entry: &Entry<'_>) -> io::Result<()> {
         self.admitted.push((entry.relative.to_owned(), entry.depth));
@@ -587,7 +597,8 @@ fn a_bind_mount_inside_the_tree_is_never_entered() {
     use crate::files::mount_namespace::{require_private_namespace, BindMount};
     require_private_namespace();
     for evidence in [MountEvidence::Required, MountEvidence::DeviceFallback] {
-        for mounted_leaf in [false, true] {
+        for (mounted_leaf, threads) in [(false, false), (true, false), (false, true), (true, true)]
+        {
             let (_guard, base) = temp();
             let tree = base.join("tree");
             fs::create_dir(&tree).unwrap();
@@ -607,7 +618,8 @@ fn a_bind_mount_inside_the_tree_is_never_entered() {
                 ..STRICT
             };
 
-            let partial = run(&base, "tree", policy, &mut probe()).unwrap_err();
+            let mut removal = probe().on_threads(threads);
+            let partial = run(&base, "tree", policy, &mut removal).unwrap_err();
 
             assert!(
                 partial.error.to_string().contains("mount"),
@@ -680,4 +692,55 @@ fn a_mount_appearing_between_admission_and_entry_is_never_entered() {
             }
         }
     }
+}
+
+/// `folders` folders, each with a folder and a link to `outside`, of 5 files.
+fn forest(base: &Path, folders: usize) -> PathBuf {
+    fs::create_dir(base.join("outside")).unwrap();
+    fs::write(base.join("outside/kept"), b"kept").unwrap();
+    let tree = base.join("tree");
+    for folder in 0..folders {
+        let inner = tree.join(format!("{folder}/inner"));
+        fs::create_dir_all(&inner).unwrap();
+        for file in 0..5 {
+            fs::write(inner.join(format!("{file}")), b"x").unwrap();
+        }
+        symlink(base.join("outside"), inner.join("link")).unwrap();
+    }
+    tree
+}
+
+#[test]
+fn threads_empty_the_whole_tree_and_follow_no_link() {
+    let (_guard, base) = temp();
+    let tree = forest(&base, 40);
+    let mut removal = probe().on_threads(true);
+
+    run(&base, "tree", STRICT, &mut removal).unwrap_or_else(|p| panic!("{}", p.error));
+
+    assert!(!exists(&tree));
+    assert_eq!(fs::read(base.join("outside/kept")).unwrap(), b"kept");
+    // The walk that followed only met the root: the threads left it nothing.
+    assert!(removal.admitted.iter().all(|(_, depth)| *depth == 1));
+}
+
+/// What the threads could not remove, the walk reports as it always has, and
+/// says that some of the tree is gone.
+#[test]
+fn an_entry_the_threads_cannot_remove_is_reported_by_the_walk() {
+    let (_guard, base) = temp();
+    let tree = forest(&base, 40);
+    let mut deep = tree.join("7/inner");
+    for _ in 0..STRICT.max_depth {
+        deep.push("d");
+    }
+    fs::create_dir_all(&deep).unwrap();
+    let mut removal = probe()
+        .on_threads(true)
+        .on_unlink(|_, _| Err(io::Error::other("the walk has nothing to unlink before it")));
+
+    let partial = run(&base, "tree", STRICT, &mut removal).unwrap_err();
+
+    assert!(exists(&deep), "deeper than the limit");
+    assert!(partial.removed, "the threads removed the rest");
 }

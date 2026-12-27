@@ -3,14 +3,12 @@
 //! and hands results back through ticketed [`PaneState::apply_load`] calls,
 //! so a slow scan for an old location can never overwrite a newer one.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use explorer_core::{
-    DirArena, PaneModel, ReconcileOutcome, RowRef, ScanOptions, SortDirection, SortField, SortSpec,
-};
+use explorer_core::{DirArena, PaneModel, RowRef, ScanOptions, SortDirection, SortField, SortSpec};
 
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow, TreePlace};
 use crate::domain::history::NavHistory;
@@ -127,6 +125,24 @@ pub fn read_listing(dir: &str) -> Result<DirArena, explorer_core::CoreError> {
     Ok(arena)
 }
 
+/// How a pane shows a folder's entries: its order, dot-files or not, and
+/// the filter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListingView {
+    pub sort: SortSpec,
+    pub show_hidden: bool,
+    pub filter: String,
+}
+
+impl ListingView {
+    /// `arena` in this view, ready for a pane to show and look names up in:
+    /// sorting and indexing a big folder takes longer than a frame.
+    pub fn prepare(self, arena: Arc<DirArena>) -> PaneModel {
+        arena.prepare_lookups();
+        PaneModel::new(arena, self.sort, self.show_hidden, self.filter)
+    }
+}
+
 /// Reports a listing of `entries` entries read from disk, on the thread that
 /// read it, so a large one's transient scan memory goes back to the OS
 /// (L:1416). The app reports each encoded listing reply (`directory_wire`);
@@ -205,6 +221,9 @@ impl EntryVisibility {
     }
 }
 
+/// An entry the pane does not show, in [`PaneState::positions`].
+const HIDDEN: u32 = u32::MAX;
+
 #[derive(Debug, Clone)]
 pub struct PaneState {
     history: NavHistory,
@@ -222,8 +241,9 @@ pub struct PaneState {
     pub folders: FolderListings,
     /// [`Self::has_media_entries`] of the listing's arena, once asked.
     has_media: OnceCell<bool>,
-    /// Visible position by entry name for the current projection.
-    positions: HashMap<String, u32>,
+    /// Each listed entry's visible position ([`HIDDEN`] for none), by its
+    /// index in the listing.
+    positions: Vec<u32>,
     pending: Option<LoadRequest>,
     /// A navigation to the folder already shown: its load's ticket and the
     /// selection it started with. The listing it lands selects the first
@@ -314,6 +334,12 @@ pub struct PaneState {
     pub file_view: Option<crate::model::file_view::FileView>,
     /// Bumped whenever the shown entries or their order change.
     projection: u64,
+    /// Bumped with `projection`, and when the peek tree is built again: a
+    /// position names the same entry while it stays.
+    rows_revision: u64,
+    /// [`Self::selection_counts`] for a selection and rows revision: the
+    /// status bar reads them every frame.
+    counted: Cell<Option<((u64, u64), KindCounts)>>,
 }
 
 impl PaneState {
@@ -325,7 +351,7 @@ impl PaneState {
             from_cache: false,
             folders: FolderListings::default(),
             has_media: OnceCell::new(),
-            positions: HashMap::new(),
+            positions: Vec::new(),
             pending: None,
             reselect: None,
             next_ticket: 1,
@@ -365,6 +391,8 @@ impl PaneState {
             file_view_choice: None,
             file_view: None,
             projection: 0,
+            rows_revision: 0,
+            counted: Cell::new(None),
         }
     }
 
@@ -373,12 +401,11 @@ impl PaneState {
         let mut pane = Self::split_at(source, source.path());
         pane.labels = source.labels.clone();
         if let Some(listing) = &source.listing {
-            pane.install(PaneModel::new(
-                Arc::clone(listing.arena()),
-                source.sort(),
-                source.show_hidden,
-                String::new(),
-            ));
+            let view = ListingView {
+                filter: String::new(),
+                ..source.listing_view()
+            };
+            pane.install(view.prepare(Arc::clone(listing.arena())));
             pane.select_first_unless_chosen();
         }
         pane
@@ -551,12 +578,7 @@ impl PaneState {
         self.error = None;
         // A cached folder is never labeled: the bin is not cached.
         self.labels = None;
-        self.install(PaneModel::new(
-            arena,
-            self.sort(),
-            self.show_hidden,
-            self.effective_filter(),
-        ));
+        self.install(self.listing_view().prepare(arena));
         self.from_cache = true;
         self.rebuild_tree();
         self.select_first_unless_chosen();
@@ -582,9 +604,26 @@ impl PaneState {
         self.peek.mark_open_stale(&mut self.folders);
     }
 
+    /// The view the listing takes now, for the thread that reads it to
+    /// prepare ([`Self::apply_prepared`]).
+    pub fn listing_view(&self) -> ListingView {
+        ListingView {
+            sort: self.sort(),
+            show_hidden: self.show_hidden,
+            filter: self.effective_filter(),
+        }
+    }
+
     /// Applies a finished scan. Returns false for a stale ticket (superseded
     /// by a later navigation or refresh) or a scan of another directory.
     pub fn apply_load(&mut self, ticket: u64, result: Result<Arc<DirArena>, LoadError>) -> bool {
+        let view = self.listing_view();
+        self.apply_prepared(ticket, result.map(|arena| view.prepare(arena)))
+    }
+
+    /// [`Self::apply_load`] for a listing the reading thread already put in
+    /// this pane's view; one changed since is applied here.
+    pub fn apply_prepared(&mut self, ticket: u64, result: Result<PaneModel, LoadError>) -> bool {
         self.land(ticket, result, None)
     }
 
@@ -596,13 +635,17 @@ impl PaneState {
         arena: Arc<DirArena>,
         labels: Arc<Labels>,
     ) -> bool {
-        self.land(ticket, Ok(arena), Some(labels))
+        let view = ListingView {
+            filter: String::new(),
+            ..self.listing_view()
+        };
+        self.land(ticket, Ok(view.prepare(arena)), Some(labels))
     }
 
     fn land(
         &mut self,
         ticket: u64,
-        result: Result<Arc<DirArena>, LoadError>,
+        result: Result<PaneModel, LoadError>,
         labels: Option<Arc<Labels>>,
     ) -> bool {
         match &self.pending {
@@ -619,8 +662,8 @@ impl PaneState {
                 self.positions.clear();
                 self.tree = None;
             }
-            Ok(arena) => {
-                if arena.dir_path_wire() != request.path {
+            Ok(mut next) => {
+                if next.path_wire() != request.path {
                     self.pending = Some(request);
                     self.from_cache = was_cached;
                     return false;
@@ -635,19 +678,18 @@ impl PaneState {
                     .listing
                     .as_ref()
                     .is_some_and(|l| l.path_wire() == request.path);
+                let view = self.listing_view();
+                next.update_view(view.sort, view.show_hidden, view.filter);
                 if same_dir {
                     let listing = self.listing.as_mut().expect("checked above");
                     self.has_media.take();
-                    if listing.reconcile_arena(arena, usize::MAX) != ReconcileOutcome::Unchanged {
+                    // Entries not shown can move the shown ones' indices.
+                    let moved = listing.visible_order() != next.visible_order();
+                    if listing.replace(next) || moved {
                         self.rebuild_positions();
                     }
                 } else {
-                    self.install(PaneModel::new(
-                        arena,
-                        self.sort(),
-                        self.show_hidden,
-                        self.effective_filter(),
-                    ));
+                    self.install(next);
                 }
                 if let Some(listing) = &self.listing {
                     let arena = Arc::clone(listing.arena());
@@ -687,6 +729,7 @@ impl PaneState {
 
     fn rebuild_positions(&mut self) {
         self.projection += 1;
+        self.rows_revision += 1;
         self.positions.clear();
         // A changed listing outdates the metadata order until the pane
         // supplies the values again (before it next draws).
@@ -762,12 +805,9 @@ impl PaneState {
                 );
             }
             let order = self.shown.as_deref().unwrap_or(order);
-            self.positions.reserve(order.len());
+            self.positions.resize(arena.len(), HIDDEN);
             for (pos, &idx) in order.iter().enumerate() {
-                self.positions.insert(
-                    arena.row_unchecked(idx).name_wire().into_owned(),
-                    pos as u32,
-                );
+                self.positions[idx as usize] = pos as u32;
             }
         }
     }
@@ -1187,6 +1227,7 @@ impl PaneState {
     /// Re-projects the peek tree and drops selected rows it no longer
     /// shows. Remembered membership survives a capability of "none".
     fn rebuild_tree(&mut self) {
+        self.rows_revision += 1;
         self.grouped = None;
         let filtered = !self.effective_filter().trim().is_empty();
         let grouped = match (
@@ -1670,19 +1711,19 @@ impl PaneState {
 
     /// Whether the folder's listing has `path`, drawn or not.
     pub fn lists(&self, path: &str) -> bool {
-        self.listing.as_ref().is_some_and(|l| {
-            let arena = l.arena();
-            (0..arena.len()).any(|i| arena.row(i as u32).is_some_and(|r| r.path_wire() == path))
-        })
+        self.listing
+            .as_ref()
+            .is_some_and(|l| l.arena().index_of_path(path).is_some())
     }
 
     pub fn position_of(&self, path: &str) -> Option<usize> {
         if let Some(tree) = &self.tree {
             return tree.position_of(path);
         }
-        let listing = self.listing.as_ref()?;
-        let name = path.strip_prefix(listing.arena().path_prefix())?;
-        self.positions.get(name).map(|&p| p as usize)
+        let arena = self.listing.as_ref()?.arena();
+        let entry = arena.index_of_path(path)?;
+        let position = *self.positions.get(entry as usize)?;
+        (position != HIDDEN).then_some(position as usize)
     }
 
     /// The folder's own shown entries (hidden and filter rules applied, no
@@ -1726,7 +1767,24 @@ impl PaneState {
         })
     }
 
+    /// What is selected, by kind.
     pub fn selection_counts(&self) -> KindCounts {
+        // A file view's own files change apart from the rows.
+        if self.file_view.is_some() {
+            return self.count_selection();
+        }
+        let key = (self.selection.revision(), self.rows_revision);
+        if let Some((counted, counts)) = self.counted.get() {
+            if counted == key {
+                return counts;
+            }
+        }
+        let counts = self.count_selection();
+        self.counted.set(Some((key, counts)));
+        counts
+    }
+
+    fn count_selection(&self) -> KindCounts {
         let mut counts = KindCounts::default();
         for path in self.selection.iter() {
             if let Some(file) = self.loose_file(path) {
@@ -2446,6 +2504,105 @@ mod tests {
                 file_bytes: 2048
             }
         );
+    }
+
+    /// The totals the status bar asks for every frame follow everything that
+    /// changes them: the picks, a selected file that grew, a filter.
+    #[test]
+    fn status_counts_follow_the_selection_and_the_listing() {
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        let counts = |p: &PaneState| {
+            let c = p.selection_counts();
+            (c.folders, c.files, c.file_bytes)
+        };
+        p.selection.select_only("/root/a.txt".into());
+        assert_eq!(counts(&p), (0, 1, 10));
+        p.selection.select_only("/root/b.txt".into());
+        assert_eq!(counts(&p), (0, 1, 2048));
+        v.upsert_file("/root", "b.txt", 4096, 11);
+        let req = p.reload();
+        load(&mut p, &v, req);
+        assert_eq!(counts(&p), (0, 1, 4096));
+        p.select_all();
+        assert_eq!(counts(&p), (2, 2, 4106));
+        p.set_filter("a.txt");
+        assert_eq!(counts(&p).2, 10);
+        p.selection.clear();
+        assert_eq!(counts(&p), (0, 0, 0));
+    }
+
+    /// A listing is prepared in the view the pane had when its read began:
+    /// one the user changed meanwhile is the view it lands in.
+    #[test]
+    fn a_view_changed_during_a_read_is_the_one_it_lands_in() {
+        let v = vfs();
+        let mut p = PaneState::new("/root");
+        for _ in 0..2 {
+            let req = p.reload();
+            let prepared = p.listing_view().prepare(scan(&v, "/root").unwrap());
+            p.set_show_hidden(true);
+            p.click_sort(SortField::Size);
+            p.set_filter("t");
+            let wanted = {
+                let mut other = PaneState::new("/root");
+                other.set_show_hidden(true);
+                other.click_sort(SortField::Size);
+                while other.sort() != p.sort() {
+                    other.click_sort(SortField::Size);
+                }
+                let req = other.reload();
+                load(&mut other, &v, req);
+                other.set_filter("t");
+                names(&other)
+            };
+            assert!(p.apply_prepared(req.ticket, Ok(prepared)));
+            assert_eq!(names(&p), wanted);
+            for (i, name) in wanted.iter().enumerate() {
+                assert_eq!(p.position_of(&format!("/root/{name}")), Some(i));
+            }
+            p.set_show_hidden(false);
+            p.set_filter("");
+        }
+    }
+
+    /// A dot-file nobody sees still moves the entries listed after it: rows
+    /// kept across the refresh must name the same files.
+    #[test]
+    fn a_hidden_newcomer_leaves_every_row_its_own_file() {
+        let arena = |names: &[&str]| {
+            let mut b = explorer_core::DirArenaBuilder::with_capacity("/root".into(), 4);
+            for name in names {
+                let dot = name.starts_with('.');
+                b.push(
+                    name.as_bytes(),
+                    false,
+                    false,
+                    dot,
+                    true,
+                    None,
+                    1,
+                    None,
+                    0,
+                    None,
+                );
+            }
+            Arc::new(b.build())
+        };
+        let mut p = PaneState::new("/root");
+        let mut hidden = ManualHidden::default();
+        hidden.hide("/root", ["a.txt"]);
+        p.set_manual_hidden(&Arc::new(hidden), false);
+        let req = p.reload();
+        assert!(p.apply_load(req.ticket, Ok(arena(&["a.txt", "b.txt", "c.txt"]))));
+        assert_eq!(names(&p), ["b.txt", "c.txt"]);
+        let req = p.reload();
+        assert!(p.apply_load(req.ticket, Ok(arena(&[".new", "a.txt", "b.txt", "c.txt"]))));
+        assert_eq!(names(&p), ["b.txt", "c.txt"]);
+        assert_eq!(p.position_of("/root/c.txt"), Some(1));
+        assert_eq!(p.position_of("/root/a.txt"), None);
     }
 
     #[test]

@@ -12,7 +12,7 @@ struct TestProgress<'a> {
     files: Vec<PathBuf>,
     cancel_before_effect: bool,
     fail_after_first_advance: bool,
-    after_first_advance: Option<Box<dyn FnMut() + 'a>>,
+    after_first_advance: Option<Box<dyn FnMut() + Send + 'a>>,
 }
 
 impl CopyProgress for TestProgress<'_> {
@@ -482,6 +482,7 @@ fn filesystem_without_settable_modes_still_receives_the_copied_tree() {
         },
         &mut progress,
         false,
+        None,
         mode_unsupported,
     )
     .unwrap();
@@ -529,6 +530,7 @@ fn a_refused_mode_change_on_a_permission_model_still_fails_the_copy() {
         },
         &mut TestProgress::default(),
         false,
+        None,
         mode_denied,
     )
     .unwrap_err();
@@ -561,4 +563,138 @@ fn only_unsupported_mode_errors_are_tolerated() {
             Some(code)
         );
     }
+}
+
+/// A folder with 12 folders of 3 folders of 10 files, each its own bytes.
+fn forest(at: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for outer in 0..12 {
+        for inner in 0..3 {
+            let folder = PathBuf::from(format!("{outer}/{inner}"));
+            fs::create_dir_all(at.join(&folder)).unwrap();
+            for file in 0..10 {
+                let file = folder.join(format!("file-{file}"));
+                fs::write(at.join(&file), file.to_str().unwrap()).unwrap();
+                files.push(file);
+            }
+        }
+    }
+    files
+}
+
+fn copy_on_threads(
+    parents: &(Directory, Directory),
+    source: &Path,
+    progress: &mut TestProgress<'_>,
+) -> Result<CopyOutcome, AppError> {
+    let expected = version_at(&parents.0, OsStr::new("tree")).unwrap();
+    copy_with(
+        Source {
+            parent: &parents.0,
+            name: OsStr::new("tree"),
+            display_path: source,
+            expected: &expected,
+        },
+        Target {
+            parent: &parents.1,
+            name: OsStr::new("copy"),
+        },
+        progress,
+        false,
+        Some(FanOut::for_tests()),
+        set_native_mode,
+    )
+}
+
+#[test]
+fn a_copy_on_several_threads_is_the_same_tree_and_the_same_progress() {
+    let temporary = tempfile::tempdir().unwrap();
+    let parents = parents(temporary.path());
+    let source = temporary.path().join("source-parent/tree");
+    let files = forest(&source);
+    fs::write(source.join("large"), vec![7; COPY_BUFFER_BYTES * 2 + 3]).unwrap();
+    fs::set_permissions(source.join("3/1"), fs::Permissions::from_mode(0o500)).unwrap();
+    fs::set_permissions(source.join("4/1/file-2"), fs::Permissions::from_mode(0o741)).unwrap();
+    std::os::unix::fs::symlink("missing", source.join("5/link")).unwrap();
+    let mut progress = TestProgress::default();
+
+    let outcome = copy_on_threads(&parents, &source, &mut progress).unwrap();
+
+    let copy = temporary.path().join("target-parent/copy");
+    for file in &files {
+        assert_eq!(
+            fs::read_to_string(copy.join(file)).unwrap(),
+            file.to_str().unwrap()
+        );
+    }
+    assert_eq!(
+        fs::read(copy.join("large")).unwrap(),
+        fs::read(source.join("large")).unwrap()
+    );
+    let mode = |path: &str| fs::metadata(copy.join(path)).unwrap().permissions().mode() & 0o7777;
+    assert_eq!((mode("3/1"), mode("4/1/file-2")), (0o500, 0o741));
+    assert_eq!(
+        fs::read_link(copy.join("5/link")).unwrap(),
+        Path::new("missing")
+    );
+    assert_eq!(
+        outcome.version,
+        version_at(&parents.1, OsStr::new("copy")).unwrap()
+    );
+    let bytes: usize = files.iter().map(|f| f.to_str().unwrap().len()).sum();
+    assert_eq!(
+        progress.bytes as usize,
+        bytes + COPY_BUFFER_BYTES * 2 + 3 + "missing".len()
+    );
+    // So the fixture can be removed.
+    for tree in [&source, &copy] {
+        fs::set_permissions(tree.join("3/1"), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
+#[test]
+fn cancelling_a_copy_on_several_threads_ends_it() {
+    let temporary = tempfile::tempdir().unwrap();
+    let parents = parents(temporary.path());
+    let source = temporary.path().join("source-parent/tree");
+    let files = forest(&source);
+    let mut progress = TestProgress {
+        fail_after_first_advance: true,
+        ..Default::default()
+    };
+
+    let error = copy_on_threads(&parents, &source, &mut progress).unwrap_err();
+
+    assert!(error.to_string().contains("copy cancelled"), "{error}");
+    assert!(
+        progress.files.len() < files.len() / 2,
+        "{} of {} files were copied",
+        progress.files.len(),
+        files.len()
+    );
+}
+
+/// A file written to while the folder is copied fails the copy, whichever
+/// thread had it.
+#[test]
+fn a_copy_on_several_threads_refuses_a_source_that_changes() {
+    let temporary = tempfile::tempdir().unwrap();
+    let parents = parents(temporary.path());
+    let source = temporary.path().join("source-parent/tree");
+    let files = forest(&source);
+    let mut progress = TestProgress {
+        after_first_advance: Some(Box::new(|| {
+            for file in &files {
+                fs::write(source.join(file), "changed to something longer").unwrap();
+                fs::write(source.join(file).with_extension("new"), "new").unwrap();
+            }
+        })),
+        ..Default::default()
+    };
+
+    let error = copy_on_threads(&parents, &source, &mut progress).unwrap_err();
+
+    // Which check meets the change first depends on the thread.
+    let error = error.to_string();
+    assert!(error.contains("Copy source"), "{error}");
 }

@@ -112,13 +112,28 @@ pub trait Operations {
     ) -> std::io::Result<()> {
         directory.unlink(name, is_directory)
     }
+
+    /// Threads that may empty `payload` past [`Self::unlink`].
+    fn fan_out(
+        &self,
+        _payload: &super::native_directory::Directory,
+    ) -> Option<super::parallel_io::FanOut> {
+        None
+    }
 }
 
 #[cfg(unix)]
 struct Native;
 
 #[cfg(unix)]
-impl Operations for Native {}
+impl Operations for Native {
+    fn fan_out(
+        &self,
+        payload: &super::native_directory::Directory,
+    ) -> Option<super::parallel_io::FanOut> {
+        super::parallel_io::for_storage_of(&[payload])
+    }
+}
 
 // Selections are admitted on Linux only; other Unix platforms delete one path.
 #[cfg(unix)]
@@ -187,6 +202,10 @@ mod unix {
             is_directory: bool,
         ) -> io::Result<()> {
             self.operations.unlink(directory, name, is_directory)
+        }
+
+        fn fan_out(&self, root: &Directory) -> Option<super::super::parallel_io::FanOut> {
+            self.operations.fan_out(root)
         }
     }
 

@@ -1,12 +1,14 @@
 //! File CRUD operations: create, rename, copy, move, delete, symlink, estimate, read/write text.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 #[cfg(test)]
 use super::entry_plan::validate_entry_name;
 use super::entry_plan::EntryPlan;
+use super::parallel_io::{self, FanOut};
 use super::publication::{rename_noreplace, StagedEntry};
 use super::{
     mutation::{FileMutationReceipt, FileMutationRecovery},
@@ -15,6 +17,7 @@ use super::{
 use crate::error::AppError;
 use crate::progress::ProgressTracker;
 use log;
+use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
 /// Chunk size for streaming file copies. 1 MiB balances syscall overhead
 /// against how promptly a cancellation is observed mid-file.
@@ -106,58 +109,120 @@ fn copy_recursively(
     tracker: &mut ProgressTracker,
 ) -> Result<(), AppError> {
     let meta = fs::symlink_metadata(source)?;
-    let file_type = meta.file_type();
+    let fan_out = target
+        .parent()
+        .filter(|_| meta.is_dir())
+        .and_then(|folder| parallel_io::for_folders(&[source, folder]));
+    copy_with(source, target, &meta, tracker, fan_out.as_ref())
+}
 
-    if file_type.is_symlink() {
-        tracker.check_cancelled()?;
-        let link_target = fs::read_link(source)?;
-        recreate_symlink(&link_target, target, source)?;
-        // Count the link itself, exactly as estimate_path_size does.
-        tracker.advance(meta.len(), source)?;
-    } else if file_type.is_dir() {
+fn copy_with(
+    source: &Path,
+    target: &Path,
+    meta: &fs::Metadata,
+    tracker: &mut ProgressTracker,
+    fan_out: Option<&FanOut>,
+) -> Result<(), AppError> {
+    let copier = TreeCopier {
+        tracker: Mutex::new(tracker),
+        buffers: Mutex::default(),
+        fan_out,
+    };
+    let copy = || copier.copy(source, target, meta);
+    match fan_out {
+        Some(fan_out) => fan_out.run(copy),
+        None => copy(),
+    }
+}
+
+struct TreeCopier<'a, 'b> {
+    /// Told by whichever thread copies, one at a time.
+    tracker: Mutex<&'a mut ProgressTracker<'b>>,
+    /// Copy buffers no file is using.
+    buffers: Mutex<Vec<Vec<u8>>>,
+    fan_out: Option<&'a FanOut>,
+}
+
+impl TreeCopier<'_, '_> {
+    fn check_cancelled(&self) -> Result<(), AppError> {
+        lock(&self.tracker).check_cancelled()
+    }
+
+    fn advance(&self, bytes: u64, current_file: &Path) -> Result<(), AppError> {
+        lock(&self.tracker).advance(bytes, current_file)
+    }
+
+    fn copy(&self, source: &Path, target: &Path, meta: &fs::Metadata) -> Result<(), AppError> {
+        let file_type = meta.file_type();
+        if file_type.is_symlink() {
+            self.check_cancelled()?;
+            let link_target = fs::read_link(source)?;
+            recreate_symlink(&link_target, target, source)?;
+            // Count the link itself, exactly as estimate_path_size does.
+            self.advance(meta.len(), source)
+        } else if file_type.is_dir() {
+            self.copy_directory(source, target)
+        } else {
+            self.copy_file(source, target, meta)
+        }
+    }
+
+    fn copy_directory(&self, source: &Path, target: &Path) -> Result<(), AppError> {
         fs::create_dir(target)?;
-        for entry in fs::read_dir(source)? {
+        let copy_child = |entry: io::Result<fs::DirEntry>| {
             let entry = entry?;
-            tracker.check_cancelled()?;
-            copy_recursively(&entry.path(), &target.join(entry.file_name()), tracker)?;
+            self.check_cancelled()?;
+            let (from, to) = (entry.path(), target.join(entry.file_name()));
+            // Windows lists a folder with its entries' metadata.
+            self.copy(&from, &to, &entry.metadata()?)
+        };
+        let mut entries = fs::read_dir(source)?;
+        match self.fan_out.and_then(FanOut::open) {
+            Some(_open) => entries
+                .collect::<Vec<_>>()
+                .into_par_iter()
+                .try_for_each(copy_child)?,
+            None => entries.try_for_each(copy_child)?,
         }
         // Mirror the source directory's permissions onto the copy.
         if let Ok(perms) = fs::metadata(source).map(|m| m.permissions()) {
             let _ = fs::set_permissions(target, perms);
         }
-    } else {
-        copy_file_streamed(source, target, &meta, tracker)?;
+        Ok(())
     }
-    Ok(())
+
+    /// Copy a single regular file in `COPY_BUF_SIZE` chunks, advancing the
+    /// tracker (progress emit + cancel check) after each chunk. Preserves
+    /// permissions.
+    fn copy_file(&self, source: &Path, target: &Path, meta: &fs::Metadata) -> Result<(), AppError> {
+        let mut reader = fs::File::open(source)?;
+        let mut writer = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(target)?;
+        let mut buffer = lock(&self.buffers)
+            .pop()
+            .unwrap_or_else(|| vec![0; COPY_BUF_SIZE]);
+        loop {
+            self.check_cancelled()?;
+            let n = reader.read(&mut buffer)?;
+            if n == 0 {
+                break;
+            }
+            writer.write_all(&buffer[..n])?;
+            self.advance(n as u64, source)?;
+        }
+        lock(&self.buffers).push(buffer);
+        writer.flush()?;
+        // Preserve permission bits (e.g. +x), matching fs::copy semantics.
+        let _ = fs::set_permissions(target, meta.permissions());
+        Ok(())
+    }
 }
 
-/// Copy a single regular file in `COPY_BUF_SIZE` chunks, advancing `tracker`
-/// (progress emit + cancel check) after each chunk. Preserves permissions.
-fn copy_file_streamed(
-    source: &Path,
-    target: &Path,
-    source_meta: &fs::Metadata,
-    tracker: &mut ProgressTracker,
-) -> Result<(), AppError> {
-    let mut reader = fs::File::open(source)?;
-    let mut writer = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(target)?;
-    let mut buf = vec![0u8; COPY_BUF_SIZE];
-    loop {
-        tracker.check_cancelled()?;
-        let n = reader.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        writer.write_all(&buf[..n])?;
-        tracker.advance(n as u64, source)?;
-    }
-    writer.flush()?;
-    // Preserve permission bits (e.g. +x), matching fs::copy semantics.
-    let _ = fs::set_permissions(target, source_meta.permissions());
-    Ok(())
+/// A panic elsewhere already ends the copy; what it held is still sound.
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Recreate a symlink at `link_path` pointing at `link_target`. `original` is
@@ -874,27 +939,36 @@ fn walk_size(
     file_count: &mut u64,
     total_bytes: &mut u64,
 ) -> bool {
+    fs::symlink_metadata(path).map_or(true, |metadata| {
+        walk_size_of(path, &metadata, stop, file_count, total_bytes)
+    })
+}
+
+fn walk_size_of(
+    path: &Path,
+    metadata: &fs::Metadata,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+    file_count: &mut u64,
+    total_bytes: &mut u64,
+) -> bool {
     if stop.is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Relaxed)) {
         return false;
     }
-    let Ok(metadata) = fs::symlink_metadata(path) else {
-        return true;
-    };
-    let file_type = metadata.file_type();
-    if file_type.is_dir() {
-        if let Ok(entries) = fs::read_dir(path) {
-            for entry in entries.flatten() {
-                if !walk_size(&entry.path(), stop, file_count, total_bytes) {
-                    return false;
-                }
-            }
-        }
-    } else {
+    if !metadata.is_dir() {
         // Regular files and symlinks (counted as the link itself).
         *file_count += 1;
         *total_bytes += metadata.len();
+        return true;
     }
-    true
+    let Ok(entries) = fs::read_dir(path) else {
+        return true;
+    };
+    // Windows lists a folder with its entries' metadata.
+    entries.flatten().all(|entry| {
+        entry.metadata().map_or(true, |metadata| {
+            walk_size_of(&entry.path(), &metadata, stop, file_count, total_bytes)
+        })
+    })
 }
 
 /// Whether `path` is an entry of the wanted kind. `None` asks only that an
@@ -1585,6 +1659,90 @@ mod tests {
         let mut tb = 0u64;
         estimate_path_size(&copied, &mut fc, &mut tb);
         assert_eq!(fc, 1500, "all files should be copied");
+    }
+
+    /// `depth` folders of `files` files inside each other, and as many beside.
+    fn nested_tree(at: &Path, depth: usize, files: usize) {
+        fs::create_dir_all(at).unwrap();
+        for file in 0..files {
+            fs::write(at.join(format!("f{file}")), format!("{depth}/{file}")).unwrap();
+        }
+        fs::create_dir(at.join("empty")).unwrap();
+        if depth > 0 {
+            nested_tree(&at.join("deep"), depth - 1, files);
+            nested_tree(&at.join("beside"), 0, files);
+        }
+    }
+
+    /// Every entry below `at`, with a file's content.
+    fn contents(at: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
+        let mut found = std::collections::BTreeMap::new();
+        let mut folders = vec![at.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                let content = path.is_file().then(|| fs::read(&path).unwrap());
+                if content.is_none() {
+                    folders.push(path.clone());
+                }
+                found.insert(path.strip_prefix(at).unwrap().to_path_buf(), content);
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn several_threads_copy_a_tree_exactly_and_count_every_byte() {
+        let dir = tempdir().unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        nested_tree(&src, 20, 30);
+        let bytes = tree_bytes_until(&src, &AtomicBool::new(false)).unwrap();
+        let reported = std::sync::atomic::AtomicU64::new(0);
+        let report = |p: crate::progress::ByteProgress| {
+            reported.fetch_max(p.bytes_done, std::sync::atomic::Ordering::Relaxed);
+        };
+        let mut tracker = ProgressTracker::new(None, "", "", 0, bytes, None).report_to(&report);
+
+        let meta = fs::symlink_metadata(&src).unwrap();
+        copy_with(&src, &dst, &meta, &mut tracker, Some(&FanOut::for_tests())).unwrap();
+        // The next report carries everything the threads counted.
+        std::thread::sleep(std::time::Duration::from_millis(110));
+        tracker.advance(0, &src).unwrap();
+
+        assert_eq!(contents(&dst), contents(&src));
+        assert_eq!(reported.into_inner(), bytes);
+    }
+
+    #[test]
+    fn cancel_and_a_failing_file_stop_every_thread() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("src");
+        nested_tree(&src, 3, 200);
+        let meta = fs::symlink_metadata(&src).unwrap();
+        let cancelled = AtomicBool::new(false);
+        // Cancelled from the first report, so while files are being copied.
+        let report = |_| cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut tracker = ProgressTracker::new(None, "", "Copy cancelled", 0, 1, Some(&cancelled))
+            .report_to(&report);
+        let dst = dir.path().join("dst");
+        let error = copy_with(&src, &dst, &meta, &mut tracker, Some(&FanOut::for_tests()))
+            .expect_err("a cancelled copy ends");
+        assert!(error.to_string().contains("cancelled"), "got: {error}");
+        let copied = contents(&dst).values().flatten().count();
+        assert!(copied < 100, "{copied} files were copied after Cancel");
+
+        let error = copy_with(
+            &src,
+            &src.join("f0"),
+            &meta,
+            &mut detached_tracker(),
+            Some(&FanOut::for_tests()),
+        )
+        .expect_err("a folder cannot take a file's name");
+        assert!(
+            matches!(error, AppError::Io(_) | AppError::AlreadyExists(_)),
+            "{error:?}"
+        );
     }
 
     /// A symlink cycle inside a copied tree must not cause unbounded recursion:

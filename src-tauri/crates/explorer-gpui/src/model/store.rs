@@ -74,6 +74,9 @@ pub struct RecentEntry {
 pub struct BookmarkFolder {
     /// Unique among the folders, which are known by it.
     pub name: String,
+    /// The folder it is in, if it is in one (#2445).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
     pub bookmarks: Vec<String>,
     pub collapsed: bool,
 }
@@ -362,6 +365,7 @@ impl Store {
     }
 
     fn normalize(&mut self) {
+        self.sort_out_folders();
         self.session =
             crate::domain::window_session::normalize_session(std::mem::take(&mut self.session));
         self.closed_tabs = crate::domain::window_session::normalize_closed_tabs(std::mem::take(
@@ -411,14 +415,90 @@ impl Store {
         std::iter::once(&mut self.bookmarks).chain(filed)
     }
 
-    /// Adds a folder, under a name no other has.
-    pub fn new_bookmark_folder(&mut self) -> String {
+    /// Adds a folder, in `parent` if it names one, under a name no other has.
+    pub fn new_bookmark_folder(&mut self, parent: Option<&str>) -> String {
         let name = self.free_folder_name("New Folder");
         self.bookmark_folders.push(BookmarkFolder {
             name: name.clone(),
             ..Default::default()
         });
+        self.file_folder(&name, parent);
         name
+    }
+
+    /// The folders in `parent`, or the outermost ones.
+    pub fn folders_in<'a>(
+        &'a self,
+        parent: Option<&'a str>,
+    ) -> impl Iterator<Item = &'a BookmarkFolder> {
+        (self.bookmark_folders.iter()).filter(move |f| f.parent.as_deref() == parent)
+    }
+
+    /// The folder `name` and every one inside it.
+    pub fn folder_tree(&self, name: &str) -> Vec<&BookmarkFolder> {
+        let mut tree: Vec<_> = (self.bookmark_folders.iter())
+            .filter(|f| f.name == name)
+            .collect();
+        let mut at = 0;
+        while let Some(folder) = tree.get(at) {
+            let inside = self.folders_in(Some(&folder.name));
+            tree.extend(inside.collect::<Vec<_>>());
+            at += 1;
+        }
+        tree
+    }
+
+    /// Whether the folder `name` can move into `parent`: not into itself or
+    /// a folder inside it.
+    pub fn folder_fits(&self, name: &str, parent: &str) -> bool {
+        let known = self.bookmark_folders.iter().any(|f| f.name == parent);
+        known && self.folder_tree(name).iter().all(|f| f.name != parent)
+    }
+
+    /// Moves the folder `name` to the end of those in `parent`, or of the
+    /// outermost ones.
+    pub fn file_folder(&mut self, name: &str, parent: Option<&str>) {
+        if parent.is_some_and(|parent| !self.folder_fits(name, parent)) {
+            return;
+        }
+        let Some(at) = self.bookmark_folders.iter().position(|f| f.name == name) else {
+            return;
+        };
+        let mut folder = self.bookmark_folders.remove(at);
+        folder.parent = parent.map(str::to_string);
+        self.bookmark_folders.push(folder);
+    }
+
+    /// Deletes the folder `name` with all that is in it.
+    pub fn delete_bookmark_folder(&mut self, name: &str) {
+        let gone: Vec<String> = (self.folder_tree(name).iter())
+            .map(|f| f.name.clone())
+            .collect();
+        self.bookmark_folders.retain(|f| !gone.contains(&f.name));
+    }
+
+    /// Makes the folders of an edited file a tree: each has a name of its
+    /// own, and one whose parents do not lead outside (one is missing, or
+    /// they go round) comes out, as it would show nowhere.
+    fn sort_out_folders(&mut self) {
+        for at in 0..self.bookmark_folders.len() {
+            let name = std::mem::take(&mut self.bookmark_folders[at].name);
+            self.bookmark_folders[at].name = self.free_folder_name(&name);
+        }
+        for at in 0..self.bookmark_folders.len() {
+            let mut up = self.bookmark_folders[at].parent.as_ref();
+            let mut steps = 0;
+            while let Some(parent) = up {
+                steps += 1;
+                let mut folders = self.bookmark_folders.iter();
+                let found = folders.find(|f| f.name == *parent);
+                let Some(found) = found.filter(|_| steps <= self.bookmark_folders.len()) else {
+                    self.bookmark_folders[at].parent = None;
+                    break;
+                };
+                up = found.parent.as_ref();
+            }
+        }
     }
 
     /// Renames a folder, numbering a name another has; a blank one is no
@@ -433,7 +513,13 @@ impl Store {
         };
         // Its old name is free to it.
         self.bookmark_folders[at].name.clear();
-        self.bookmark_folders[at].name = self.free_folder_name(to);
+        let to = self.free_folder_name(to);
+        for inside in &mut self.bookmark_folders {
+            if inside.parent.as_deref() == Some(name) {
+                inside.parent = Some(to.clone());
+            }
+        }
+        self.bookmark_folders[at].name = to;
     }
 
     fn free_folder_name(&self, wanted: &str) -> String {
@@ -806,7 +892,7 @@ mod bookmark_folder_tests {
     #[test]
     fn a_bookmark_moves_between_the_folders_and_the_loose_ones() {
         let mut s = store();
-        let work = s.new_bookmark_folder();
+        let work = s.new_bookmark_folder(None);
         s.file_bookmark("/b", Some(&work));
         assert_eq!(
             (s.bookmarks.join(" "), filed(&s, 0).join(" ")),
@@ -832,8 +918,8 @@ mod bookmark_folder_tests {
     #[test]
     fn folder_names_are_unique_and_never_blank() {
         let mut s = store();
-        assert_eq!(s.new_bookmark_folder(), "New Folder");
-        assert_eq!(s.new_bookmark_folder(), "New Folder 2");
+        assert_eq!(s.new_bookmark_folder(None), "New Folder");
+        assert_eq!(s.new_bookmark_folder(None), "New Folder 2");
         s.rename_bookmark_folder("New Folder", "  Work ");
         s.rename_bookmark_folder("New Folder 2", "Work");
         s.rename_bookmark_folder("Work", "   ");
@@ -842,13 +928,71 @@ mod bookmark_folder_tests {
         assert_eq!(names, ["Work", "Work 2"]);
     }
 
+    /// #2445: folders go in folders, never round in a ring; renaming one
+    /// keeps what is in it, and deleting one takes it all.
+    #[test]
+    fn folders_nest() {
+        let mut s = store();
+        let work = s.new_bookmark_folder(None);
+        s.rename_bookmark_folder(&work, "Work");
+        let inner = s.new_bookmark_folder(Some("Work"));
+        let deep = s.new_bookmark_folder(Some(&inner));
+        s.file_bookmark("/b", Some(&deep));
+        s.file_folder("Work", Some(&deep));
+        s.file_folder("Work", Some("Work"));
+        s.file_folder("Work", Some("no such folder"));
+        s.rename_bookmark_folder("Work", "Play");
+        let inside = |s: &Store, folder: Option<&str>| -> Vec<String> {
+            s.folders_in(folder).map(|f| f.name.clone()).collect()
+        };
+        assert_eq!(inside(&s, None), ["Play"]);
+        assert_eq!(inside(&s, Some("Play")), [inner.as_str()]);
+        assert_eq!(s.folder_tree("Play").len(), 3);
+        s.file_folder(&deep, None);
+        assert_eq!(inside(&s, None), ["Play", deep.as_str()]);
+        s.file_folder(&deep, Some("Play"));
+        s.delete_bookmark_folder(&inner);
+        assert!(s.is_bookmarked("/b"), "beside it, not in it");
+        s.delete_bookmark_folder("Play");
+        assert!(s.bookmark_folders.is_empty() && !s.is_bookmarked("/b"));
+    }
+
+    /// Every folder of an edited file shows, once.
+    #[test]
+    fn folders_that_lead_nowhere_come_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state.json");
+        let folder = |name, parent| serde_json::json!({ "name": name, "parent": parent });
+        let folders = [
+            folder("a", "b"),
+            folder("b", "a"),
+            folder("c", "gone"),
+            folder("d", "d"),
+            folder("e", "c"),
+            folder("e", "e"),
+        ];
+        let json = serde_json::json!({ "bookmarkFolders": folders });
+        std::fs::write(&file, json.to_string()).unwrap();
+        let s = Store::load(&file);
+        let outer = s.folders_in(None).map(|f| f.name.clone());
+        let mut shown: Vec<String> = outer
+            .collect::<Vec<_>>()
+            .iter()
+            .flat_map(|f| s.folder_tree(f))
+            .map(|f| f.name.clone())
+            .collect();
+        shown.sort();
+        assert_eq!(shown, ["a", "b", "c", "d", "e", "e 2"]);
+    }
+
     /// They are saved, and a file without them, or with something else in
     /// their place, still loads.
     #[test]
     fn folders_are_saved_and_older_files_load() {
         let mut s = store();
-        let work = s.new_bookmark_folder();
+        let work = s.new_bookmark_folder(None);
         s.file_bookmark("/b", Some(&work));
+        s.new_bookmark_folder(Some(&work));
         let back: Store = serde_json::from_slice(&s.to_bytes().unwrap()).unwrap();
         assert_eq!(back.bookmark_folders, s.bookmark_folders);
         for file in [

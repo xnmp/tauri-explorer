@@ -430,6 +430,10 @@ pub fn file_menu_entries(
             ),
             Item(list_row(model, &cmd)),
             Item(tiles_row(model)),
+            Item(
+                cmd("Images", CommandId::ViewImages, "picture")
+                    .checked(model.view == ViewMode::Images && !model.file_view_shown()),
+            ),
         ];
         for (id, title, shown) in &model.file_views {
             out.push(Item(
@@ -1817,6 +1821,7 @@ mod tests {
                 "Details",
                 "List",
                 "Tiles",
+                "Images",
                 "Show hidden files",
                 "-",
                 empty.as_str(),
@@ -2098,6 +2103,7 @@ mod tests {
                 "Details",
                 "List",
                 "Tiles",
+                "Images",
                 "Show hidden files"
             ]
         );

@@ -2571,6 +2571,7 @@ dependencies = [
  "two-face",
  "unicode-normalization",
  "unicode-properties",
+ "unicode-segmentation",
  "url",
  "usvg 0.49.0",
  "windows-sys 0.61.2",

@@ -11,6 +11,7 @@ use explorer_platform::files::drives::{CloudProvider, Drive, DriveKind};
 use crate::domain::dialog::webkit_normal_line;
 use crate::domain::file_icons::pixel::Picture;
 use crate::domain::menu::{MenuEntry, MenuItem};
+use crate::domain::sidebar_mode::SidebarMode;
 use crate::domain::theme::Rgba;
 use crate::domain::{paths, wire};
 use crate::ui::app_state::AppState;
@@ -25,8 +26,11 @@ use crate::ui::workspace::{NavigateTo, WorkspaceView};
 
 mod drop;
 mod folders;
+mod rail;
 mod resize;
 pub use folders::FolderRename;
+use folders::SidebarMenu;
+pub use rail::{Card, Cards};
 pub use resize::{SidebarDrag, SidebarResize};
 
 /// Sidebar row actions.
@@ -47,11 +51,13 @@ pub enum SidebarAction {
     /// The Recycle Bin row's menu: ask to delete everything in the Trash
     /// permanently (#2234).
     EmptyTrash,
-    /// Bookmark folders (#2426), by name.
-    NewBookmarkFolder,
+    /// Bookmark folders (#2426), by name; a new one, in which (#2445).
+    NewBookmarkFolder(Option<String>),
     RenameBookmarkFolder(String),
     DeleteBookmarkFolder(String),
     FoldBookmarkFolder(String),
+    /// The sidebar's style (#2446).
+    SetMode(SidebarMode),
 }
 
 /// One rendered row, built from the store and the filesystem.
@@ -76,8 +82,8 @@ pub struct Row {
     pub drag: RowDrag,
     /// A bookmark folder (#2426), and whether it is open.
     pub fold: Option<bool>,
-    /// A bookmark in a folder.
-    pub nested: bool,
+    /// How many bookmark folders the row is in.
+    pub depth: usize,
 }
 
 /// What a row is to a drag (`FilesSidebarView.svelte`): system folders and
@@ -93,7 +99,8 @@ pub enum RowDrag {
     System,
     Bookmark,
     Recent,
-    /// A bookmark folder: it takes bookmarks, and is not dragged itself.
+    /// A bookmark folder: it takes bookmarks and other such folders. The
+    /// drag's `path` is its name.
     Folder,
 }
 
@@ -175,9 +182,57 @@ fn drive_rows(drives: &[Drive], cloud: bool) -> Vec<Row> {
                 RowDrag::None
             },
             fold: None,
-            nested: false,
+            depth: 0,
         })
         .collect()
+}
+
+fn bookmark_row(path: &str, depth: usize) -> Row {
+    let label = wire::display(paths::basename(path));
+    let (glyph, color) = crate::domain::special_folders::bookmark_icon(&label);
+    Row {
+        label,
+        path: path.into(),
+        glyph,
+        color: color.and_then(Rgba::parse),
+        removable: Some(SidebarAction::RemoveBookmark(path.into())),
+        detail: None,
+        mount: None,
+        button: false,
+        drag: RowDrag::Bookmark,
+        fold: None,
+        depth,
+    }
+}
+
+/// The bookmark folders in `parent`, or the outermost ones, each followed by
+/// its own rows while it is open: its bookmarks, then its folders (#2445).
+fn folder_rows(store: &crate::model::store::Store, parent: Option<&str>) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut waiting: Vec<_> = store.folders_in(parent).map(|f| (f, 0)).collect();
+    waiting.reverse();
+    while let Some((folder, depth)) = waiting.pop() {
+        rows.push(Row {
+            label: folder.name.clone(),
+            path: String::new(),
+            glyph: "bookmark-group",
+            color: None,
+            removable: None,
+            detail: None,
+            mount: None,
+            button: false,
+            drag: RowDrag::Folder,
+            fold: Some(!folder.collapsed),
+            depth,
+        });
+        if !folder.collapsed {
+            rows.extend(folder.bookmarks.iter().map(|p| bookmark_row(p, depth + 1)));
+            let at = waiting.len();
+            waiting.extend(store.folders_in(Some(&folder.name)).map(|f| (f, depth + 1)));
+            waiting[at..].reverse();
+        }
+    }
+    rows
 }
 
 /// The sidebar's sections, as the WebView lists them: Bookmarks (the
@@ -207,45 +262,11 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             button: false,
             drag: RowDrag::System,
             fold: None,
-            nested: false,
+            depth: 0,
         })
         .collect();
-    let bookmark = |p: &String, nested: bool| {
-        let label = wire::display(paths::basename(p));
-        let (glyph, color) = crate::domain::special_folders::bookmark_icon(&label);
-        Row {
-            label,
-            path: p.clone(),
-            glyph,
-            color: color.and_then(Rgba::parse),
-            removable: Some(SidebarAction::RemoveBookmark(p.clone())),
-            detail: None,
-            mount: None,
-            button: false,
-            drag: RowDrag::Bookmark,
-            fold: None,
-            nested,
-        }
-    };
-    bookmarks.extend(store.bookmarks.iter().map(|p| bookmark(p, false)));
-    for folder in &store.bookmark_folders {
-        bookmarks.push(Row {
-            label: folder.name.clone(),
-            path: String::new(),
-            glyph: "bookmark-folder",
-            color: None,
-            removable: None,
-            detail: None,
-            mount: None,
-            button: false,
-            drag: RowDrag::Folder,
-            fold: Some(!folder.collapsed),
-            nested: false,
-        });
-        if !folder.collapsed {
-            bookmarks.extend(folder.bookmarks.iter().map(|p| bookmark(p, true)));
-        }
-    }
+    bookmarks.extend(store.bookmarks.iter().map(|p| bookmark_row(p, 0)));
+    bookmarks.extend(folder_rows(store, None));
     if state.settings.show_recycle_bin {
         // The in-app Recycle Bin location, listed through the platform
         // (L:863), never the raw `Trash/files` folder.
@@ -260,7 +281,7 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             button: true,
             drag: RowDrag::Place,
             fold: None,
-            nested: false,
+            depth: 0,
         });
     }
     let mut out = vec![Section {
@@ -292,7 +313,7 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             button: false,
             drag: RowDrag::Recent,
             fold: None,
-            nested: false,
+            depth: 0,
         })
         .collect();
     if !recent.is_empty() {
@@ -329,17 +350,20 @@ pub fn handle(action: &SidebarAction, cx: &mut App) {
             AppState::update_settings(cx, |s| s.recent_items_count = n)
         }
         SidebarAction::DeleteBookmarkFolder(name) => {
-            AppState::update_store(cx, |s| s.bookmark_folders.retain(|f| f.name != *name))
+            AppState::update_store(cx, |s| s.delete_bookmark_folder(name))
         }
         SidebarAction::FoldBookmarkFolder(name) => AppState::update_store(cx, |s| {
             for f in s.bookmark_folders.iter_mut().filter(|f| f.name == *name) {
                 f.collapsed = !f.collapsed;
             }
         }),
+        SidebarAction::SetMode(mode) => {
+            AppState::update_settings(cx, |s| s.set_sidebar_mode(*mode))
+        }
         // These need the window: the workspace runs them.
         SidebarAction::MountDrive(_)
         | SidebarAction::EmptyTrash
-        | SidebarAction::NewBookmarkFolder
+        | SidebarAction::NewBookmarkFolder(_)
         | SidebarAction::RenameBookmarkFolder(_) => {}
     }
 }
@@ -388,10 +412,12 @@ pub fn row_menu(action: SidebarAction) -> Vec<MenuEntry<MenuCommand>> {
         SidebarAction::SetRecentCount(_) => "Recent items to show",
         SidebarAction::MountDrive(_) => "Mount",
         SidebarAction::EmptyTrash => "Empty Recycle Bin\u{2026}",
-        SidebarAction::NewBookmarkFolder => "New Bookmark Folder",
+        SidebarAction::NewBookmarkFolder(None) => "New Bookmark Folder",
+        SidebarAction::NewBookmarkFolder(Some(_)) => "New Folder Inside",
         SidebarAction::RenameBookmarkFolder(_) => "Rename",
         SidebarAction::DeleteBookmarkFolder(_) => "Delete Folder",
         SidebarAction::FoldBookmarkFolder(_) => "Open or Close",
+        SidebarAction::SetMode(mode) => mode.label(),
     };
     vec![MenuEntry::Item(MenuItem::new(
         label,
@@ -424,18 +450,54 @@ pub fn render(
 ) -> AnyElement {
     let menu_host = window.use_keyed_state("sidebar-menu-host", cx, |_, _| MenuHost::default());
     let lt = crate::ui::layout::tokens(window, cx);
+    let mode = ws.sidebar_mode(cx);
+    let narrow = mode != SidebarMode::Full;
     let state = AppState::get(cx);
-    let width = ws.sidebar_resize.width(state.settings.sidebar_width);
+    let width = ws.sidebar_resize.width(mode, state.settings.sidebar_width);
+    let full_width = state.settings.sidebar_width;
     let sections = sections(state, AppState::now_ms());
+    let card = ws.sidebar_card(cx);
+    let carded = card.as_ref().map(|card| match card {
+        Card::Recent => sections
+            .iter()
+            .find(|s| s.title == "Recent")
+            .map_or_else(Vec::new, |s| s.rows.clone()),
+        Card::Folder(name) => {
+            let folder = state
+                .store
+                .bookmark_folders
+                .iter()
+                .find(|f| f.name == *name);
+            let bookmarks = folder.into_iter().flat_map(|f| &f.bookmarks);
+            let mut rows: Vec<Row> = bookmarks.map(|p| bookmark_row(p, 0)).collect();
+            rows.extend(folder_rows(&state.store, Some(name)));
+            rows
+        }
+        Card::Naming(_) => Vec::new(),
+    });
+    let sections = match narrow {
+        true => rail::condensed(sections),
+        false => sections,
+    };
     let hover = tk.c(|t| t.hover.over(t.card.over(t.background)));
     let pressed = tk.c(|t| t.pressed.over(t.card.over(t.background)));
     let count = sections.len();
     let any_hidden = !state.store.hidden_system_folders.is_empty();
     let recent_count = state.settings.recent_items_count;
+    let own_menu = SidebarMenu {
+        mode: ws.picking().is_none().then_some(mode),
+        restores: narrow && any_hidden,
+    };
     // `.sidebar`: painted by the container below (the layout's sidebar
     // box: Default's pane surface, Floating Islands' structural island),
     // so a rounded island's corners are not squared by this scroller.
     let style = &lt.sidebar_style;
+    let look = RowLook {
+        mode,
+        height: style.item_min_height + 2.,
+        recent_count,
+        menu: own_menu,
+    };
     let heading = style
         .section_color
         .map_or_else(|| tk.c(|t| t.text_tertiary), crate::ui::theme::hsla);
@@ -444,7 +506,7 @@ pub fn render(
     let shown = ws.active_pane().read(cx).state.path().to_string();
     let marked = style.current.and_then(|_| {
         sections.iter().enumerate().find_map(|(s, section)| {
-            let open = !ws.sidebar_collapsed.contains(section.title);
+            let open = narrow || !ws.sidebar_collapsed.contains(section.title);
             let row = section
                 .rows
                 .iter()
@@ -474,10 +536,11 @@ pub fn render(
         .flex_col()
         .overflow_y_scroll()
         .track_scroll(&scroll)
-        .when(guttered, |d| d.pr(tk.px(tk.scrollbar().gutter)))
+        // A narrow style has no room beside its icons: the bar lies over them.
+        .when(guttered && !narrow, |d| d.pr(tk.px(tk.scrollbar().gutter)))
         .children(sections.into_iter().enumerate().map(|(si, section)| {
             let title = section.title;
-            let expanded = !ws.sidebar_collapsed.contains(title);
+            let expanded = narrow || !ws.sidebar_collapsed.contains(title);
             let bookmarks = title == "Bookmarks";
             let hint = drop_hint_text.filter(|_| bookmarks);
             // `.nav-section` (4px padding), preceded by a 1px divider
@@ -485,12 +548,12 @@ pub fn render(
             div()
                 .flex()
                 .flex_col()
-                .when(si > 0 && style.dividers, |d| {
+                .when(si > 0 && (narrow || style.dividers), |d| {
                     d.child(
                         div()
                             .h(px(1.))
-                            .mx(tk.px(12.))
-                            .my(tk.px(6.))
+                            .mx(tk.px(if narrow { 8. } else { 12. }))
+                            .my(tk.px(if narrow { 2. } else { 6. }))
                             .bg(tk.c(|t| t.divider)),
                     )
                 })
@@ -520,7 +583,7 @@ pub fn render(
                         })
                         // `.section-header`: 11px semibold uppercase
                         // tertiary with a chevron that turns when open.
-                        .child({
+                        .children((!narrow).then(|| {
                             let header = div()
                                 .id(SharedString::from(format!("side-header-{title}")))
                                 .test_support()
@@ -607,7 +670,7 @@ pub fn render(
                                     .on_mouse_down(
                                         MouseButton::Right,
                                         on_menu_press(&menu_host, MenuStyle::Section, move || {
-                                            folders::with_sidebar_menu(bookmarks_menu(any_hidden))
+                                            own_menu.after(bookmarks_menu(any_hidden))
                                         }),
                                     )
                                     .into_any_element()
@@ -624,7 +687,7 @@ pub fn render(
                             } else {
                                 header.into_any_element()
                             }
-                        })
+                        }))
                         .when(expanded, |d| {
                             let last = section.rows.len().saturating_sub(1);
                             d.child(
@@ -638,12 +701,11 @@ pub fn render(
                                     .flex()
                                     .flex_col()
                                     .justify_between()
-                                    .min_h(px(tk.scale
-                                        * (section.rows.len() as f32
-                                            * (style.item_min_height + 1.)
-                                            - 1.)
-                                            .max(0.)))
-                                    .pl(tk.px(4.))
+                                    .when(!narrow, |d| {
+                                        let rows = section.rows.len() as f32;
+                                        let height = rows * (style.item_min_height + 1.) - 1.;
+                                        d.min_h(px(tk.scale * height.max(0.))).pl(tk.px(4.))
+                                    })
                                     .children(section.rows.into_iter().enumerate().map(
                                         |(i, row)| {
                                             let row = render_row(
@@ -651,6 +713,7 @@ pub fn render(
                                                 i,
                                                 row,
                                                 marked == Some((si, i)),
+                                                look,
                                                 tk,
                                                 style,
                                                 mono.clone(),
@@ -659,11 +722,11 @@ pub fn render(
                                                 &menu_host,
                                                 &seen,
                                                 over,
-                                                ws.sidebar_rename.as_ref(),
+                                                ws,
                                                 window,
                                                 cx,
                                             );
-                                            match &tk.bevel {
+                                            match tk.bevel.as_ref().filter(|_| !narrow) {
                                                 Some(b) => bevel::branch(row, i == last, b, tk)
                                                     .into_any_element(),
                                                 None => row,
@@ -703,16 +766,63 @@ pub fn render(
         .size_full()
         .on_mouse_down(
             MouseButton::Right,
-            on_menu_press(&menu_host, MenuStyle::Context, folders::sidebar_menu),
+            on_menu_press(&menu_host, MenuStyle::Context, move || own_menu.entries()),
         )
+        .overflow_hidden()
+        .child(body);
+    let card = card.zip(carded).and_then(|(card, rows)| {
+        let place = ws.card_place(&card, window)?;
+        let look = RowLook {
+            mode: SidebarMode::Full,
+            ..look
+        };
+        let nowhere = drop::Seen::default();
+        let row = |(i, row): (usize, Row)| {
+            render_row(
+                "Card",
+                i,
+                row,
+                false,
+                look,
+                tk,
+                style,
+                mono.clone(),
+                hover,
+                pressed,
+                &menu_host,
+                &nowhere,
+                drop::Over::default(),
+                ws,
+                window,
+                cx,
+            )
+        };
+        let mut rows: Vec<AnyElement> = rows.into_iter().enumerate().map(row).collect();
+        let title = match &card {
+            Card::Recent => "Recent".to_string(),
+            Card::Folder(name) => name.clone(),
+            Card::Naming(_) => "Bookmark Folder".into(),
+        };
+        if let (Card::Naming(_), Some(rename)) = (&card, &ws.sidebar_rename) {
+            let icon = crate::ui::icons::named_image("bookmark-group", tk.t.folder, 16., tk);
+            let field = folders::rename_row(icon, &rename.input, 8., style, tk, cx);
+            rows.push(field);
+        }
+        Some(rail::card(
+            ws, title, rows, place, &menu_host, tk, window, cx,
+        ))
+    });
+    // The card stands before the menu, whose menus open over it.
+    let body = div()
+        .size_full()
         .child(body)
+        .children(card)
         .child(menu_host);
     let container = div()
         .id("sidebar-container")
         .test_support()
         .relative()
         .flex_none()
-        .w(tk.px(width))
         .h_full();
     let container = crate::ui::layout::panel(container, &lt.sidebar, lt.app.color, tk)
         .child(body)
@@ -740,11 +850,26 @@ pub fn render(
                 // alone (AUD-1b (12)).
                 .bg(crate::ui::theme::hsla(rule.color))
         }))
-        .children(ws.sidebar_resize.handle(tk, window, cx));
+        .children((ws.sidebar_resize).switch_outline(mode, tk.radius(style.item_radius), tk, cx))
+        .children((ws.sidebar_resize).handle(mode, ws.picking().is_none(), tk, window, cx));
+    // Its width glides between the styles, and follows a drag at once.
+    let (stand, scaled) = (mode.stand(), *tk);
+    let container = container.with_spring(
+        "sidebar-style-width",
+        crate::ui::motion::fast_spring(stand),
+        move |el, stand| {
+            let full = if mode == SidebarMode::Full {
+                width
+            } else {
+                full_width
+            };
+            el.w(scaled.px(SidebarMode::width_between(stand, full)))
+        },
+    );
     match &lt.frame {
         Some(frame) => {
             let text = FrameText {
-                title: "Places".into(),
+                title: if narrow { "".into() } else { "Places".into() },
                 icon: Some(Picture::Drive),
                 ..Default::default()
             };
@@ -754,6 +879,16 @@ pub fn render(
         }
         None => container.into_any_element(),
     }
+}
+
+/// How the rows of a sidebar are drawn: in which style, how high a narrow
+/// one's icon is, and what their menus need.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct RowLook {
+    mode: SidebarMode,
+    height: f32,
+    recent_count: usize,
+    menu: SidebarMenu,
 }
 
 /// The sidebar's edge rule: `default.css`'s inset hairline (the ink at 18%
@@ -772,6 +907,7 @@ fn render_row(
     i: usize,
     row: Row,
     current: bool,
+    look: RowLook,
     tk: &Tokens,
     style: &crate::domain::layout::SidebarStyle,
     mono: Option<SharedString>,
@@ -780,7 +916,7 @@ fn render_row(
     menu_host: &Entity<MenuHost>,
     seen: &drop::Seen,
     over: drop::Over,
-    rename: Option<&FolderRename>,
+    ws: &WorkspaceView,
     window: &mut Window,
     cx: &mut Context<WorkspaceView>,
 ) -> AnyElement {
@@ -803,12 +939,18 @@ fn render_row(
     let color = color.or(row.color).unwrap_or(tk.t.folder);
     let id = SharedString::from(format!("side-{section}-{i}"));
     let row_group = SharedString::from(format!("side-row-{section}-{i}"));
+    let narrow = look.mode != SidebarMode::Full;
+    let card = narrow.then(|| rail::card_of(section, &row)).flatten();
     let tip: SharedString = match &row.mount {
         Some(_) => format!("{} is not mounted. Click to mount it.", row.label).into(),
-        None if row.fold.is_some() => row.label.clone().into(),
+        None if row.path.is_empty() => row.label.clone().into(),
+        // The name shows nowhere else.
+        None if look.mode == SidebarMode::Icons => {
+            format!("{} \u{b7} {}", row.label, wire::display(&row.path)).into()
+        }
         None => wire::display(&row.path).into(),
     };
-    let icon_el: AnyElement = if style.square_markers {
+    let icon_el: AnyElement = if style.square_markers && look.mode != SidebarMode::Icons {
         div()
             .id(SharedString::from(format!("side-marker-{section}-{i}")))
             .test_support()
@@ -825,14 +967,27 @@ fn render_row(
     } else {
         crate::ui::icons::named_image(row.glyph, color, glyph_slot(row.glyph), tk)
     };
+    let rename = ws.sidebar_rename.as_ref().filter(|_| !narrow);
     if let Some(input) = rename.and_then(|r| r.field(&row)) {
-        return folders::rename_row(icon_el, &input, style, tk, cx);
+        return folders::rename_row(icon_el, &input, indent(row.depth, style), style, tk, cx);
     }
     let radius = style.item_radius;
     let folder = row.fold.map(|open| (row.label.clone(), open));
     let pressed_folder = folder.clone();
-    let dragged = (row.drag, row.path.clone(), row.label.clone());
+    let carries = match row.drag {
+        RowDrag::Folder => row.label.clone(),
+        _ => row.path.clone(),
+    };
+    let dragged = (row.drag, carries, row.label.clone());
+    let opens = card.clone().map(|card| (cx.weak_entity(), card));
     let press: keyed::Press = std::rc::Rc::new(move |window, cx| match &mount {
+        _ if opens.is_some() => {
+            if let Some((ws, card)) = &opens {
+                let card = card.clone();
+                ws.update(cx, |ws, cx| ws.toggle_card(card, window, cx))
+                    .ok();
+            }
+        }
         Some(device) => {
             window.dispatch_action(Box::new(SidebarAction::MountDrive(device.clone())), cx)
         }
@@ -849,91 +1004,101 @@ fn render_row(
         .test_support()
         .relative()
         .group(row_group.clone())
-        .flex()
-        .items_center()
-        .gap(tk.px(if tk.bevel.is_some() { 4. } else { 10. }))
-        .min_h(px(style.item_min_height * tk.scale))
-        .px(tk.px(style.item_pad_x))
-        .when(row.nested, |d| d.pl(tk.px(style.item_pad_x + NESTED)))
-        .py(tk.px(style.item_pad_y))
         .rounded(tk.radius(style.item_radius))
-        .text_size(tk.text_px(style.item_font_size))
         .when(row.button, |d| {
             d.letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
         })
         .when_some(mono, |d, f| d.font_family(f))
-        .line_height(relative(1.5))
         .text_color(tk.c(|t| t.text_primary))
         .cursor_pointer()
         .map(|d| match bar {
-            Some(_) if named.is_some() => d.aria_selected(true),
+            Some(_) if named.is_some() && !narrow => d.aria_selected(true),
             Some((fill, _)) => d.bg(crate::ui::theme::hsla(fill)).aria_selected(true),
             None => d.hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed)),
         })
-        .gtk_tooltip(tip.clone())
-        .child(icon_el)
-        .child(
-            div().flex_1().min_w_0().flex().child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .when(tk.bevel.is_some(), |d| d.px(tk.px(4.)))
-                    .when_some(named, |d, (fill, ink)| {
-                        d.bg(crate::ui::theme::hsla(fill))
-                            .text_color(crate::ui::theme::hsla(ink))
-                    })
-                    .child(row.label.clone().test_text(row.label)),
-            ),
-        )
-        .when_some(row.fold, |d, open| {
-            let id = SharedString::from(format!("side-fold-{section}-{i}"));
-            let ink = tk.c(|t| t.text_tertiary);
-            let chevron = crate::ui::motion::chevron(id, open, tk.px(12.), 1.25, ink);
-            d.aria_expanded(open)
-                .child(div().flex_none().child(chevron))
-        })
-        .children(if mounting {
-            // `DriveDetail.svelte`: a spinner and "Mounting…" replace the note.
-            Some(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(tk.px(4.))
-                    .text_size(tk.text_px(11.))
-                    .letter_spacing(tk.tracking(crate::ui::theme::WIDE_TRACKING_EM, 11.))
-                    .text_color(tk.c(|t| t.text_tertiary))
-                    .child(crate::ui::spinner::spinner(
-                        SharedString::from(format!("side-mount-spinner-{section}-{i}")),
-                        crate::ui::spinner::Size::Mount,
-                        tk,
-                    ))
-                    .child("Mounting\u{2026}".test_text("Mounting\u{2026}")),
-            )
-        } else if row.mount.is_some() {
-            // An icon, since the words left no room for the name (#2379).
-            let icon = glyph("not-mounted", tk.t.text_tertiary);
-            Some(
-                div().flex_none().child(
+        .gtk_tooltip(tip.clone());
+    let row_el = if narrow {
+        let open = card.as_ref().map(|c| ws.sidebar_card.is_open(c));
+        rail::narrow_row(row_el, icon_el, &row, color, look, &id, tk)
+            .aria_label(row.label.clone())
+            .when_some(open, |d, open| {
+                d.aria_expanded(open).when(open, |d| d.bg(hover))
+            })
+    } else {
+        row_el
+            .flex()
+            .items_center()
+            .gap(tk.px(if tk.bevel.is_some() { 4. } else { 10. }))
+            .min_h(px(style.item_min_height * tk.scale))
+            .px(tk.px(style.item_pad_x))
+            .when(row.depth > 0, |d| d.pl(tk.px(indent(row.depth, style))))
+            .py(tk.px(style.item_pad_y))
+            .text_size(tk.text_px(style.item_font_size))
+            .line_height(relative(1.5))
+            .child(icon_el)
+            .child(
+                div().flex_1().min_w_0().flex().child(
                     div()
-                        .id(SharedString::from(format!("side-unmounted-{section}-{i}")))
-                        .test_support()
-                        .child(artwork_image(icon, f32::from(tk.px(14.)))),
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .when(tk.bevel.is_some(), |d| d.px(tk.px(4.)))
+                        .when_some(named, |d, (fill, ink)| {
+                            d.bg(crate::ui::theme::hsla(fill))
+                                .text_color(crate::ui::theme::hsla(ink))
+                        })
+                        .child(row.label.clone().test_text(row.label.clone())),
                 ),
             )
-        } else {
-            row.detail.map(|detail| {
-                div()
-                    .flex_none()
-                    .text_size(tk.text_px(11.))
-                    // `.drive-detail { letter-spacing: var(--letter-spacing-wide) }`.
-                    .letter_spacing(tk.tracking(crate::ui::theme::WIDE_TRACKING_EM, 11.))
-                    .text_color(tk.c(|t| t.text_tertiary))
-                    .child(detail.clone().test_text(detail))
+            .when_some(row.fold, |d, open| {
+                let id = SharedString::from(format!("side-fold-{section}-{i}"));
+                let ink = tk.c(|t| t.text_tertiary);
+                let chevron = crate::ui::motion::chevron(id, open, tk.px(12.), 1.25, ink);
+                d.aria_expanded(open)
+                    .child(div().flex_none().child(chevron))
             })
-        });
+            .children(if mounting {
+                // `DriveDetail.svelte`: a spinner and "Mounting…" replace the note.
+                Some(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(tk.px(4.))
+                        .text_size(tk.text_px(11.))
+                        .letter_spacing(tk.tracking(crate::ui::theme::WIDE_TRACKING_EM, 11.))
+                        .text_color(tk.c(|t| t.text_tertiary))
+                        .child(crate::ui::spinner::spinner(
+                            SharedString::from(format!("side-mount-spinner-{section}-{i}")),
+                            crate::ui::spinner::Size::Mount,
+                            tk,
+                        ))
+                        .child("Mounting\u{2026}".test_text("Mounting\u{2026}")),
+                )
+            } else if row.mount.is_some() {
+                // An icon, since the words left no room for the name (#2379).
+                let icon = glyph("not-mounted", tk.t.text_tertiary);
+                Some(
+                    div().flex_none().child(
+                        div()
+                            .id(SharedString::from(format!("side-unmounted-{section}-{i}")))
+                            .test_support()
+                            .child(artwork_image(icon, f32::from(tk.px(14.)))),
+                    ),
+                )
+            } else {
+                row.detail.map(|detail| {
+                    div()
+                        .flex_none()
+                        .text_size(tk.text_px(11.))
+                        // `.drive-detail { letter-spacing: var(--letter-spacing-wide) }`.
+                        .letter_spacing(tk.tracking(crate::ui::theme::WIDE_TRACKING_EM, 11.))
+                        .text_color(tk.c(|t| t.text_tertiary))
+                        .child(detail.clone().test_text(detail))
+                })
+            })
+    };
     // `role="button" tabindex="0"`, pressed by its `onkeydown`.
     let stop = keyed::Stop {
         id,
@@ -943,26 +1108,42 @@ fn render_row(
     };
     let row_el = keyed::control(row_el, stop, press, tk, window, cx);
     let row_el = drag_row(row_el, i, dragged, radius, hover, seen, over, tk, cx);
+    let row_el = match card {
+        Some(card) => rail::card_icon(row_el, card, &ws.sidebar_card, cx),
+        None => row_el,
+    };
+    let own = look.menu;
+    if section == "Recent" && narrow {
+        let count = look.recent_count;
+        let press = on_menu_press(menu_host, MenuStyle::Section, move || {
+            own.after(recent_menu(count))
+        });
+        return row_el
+            .on_mouse_down(MouseButton::Right, press)
+            .into_any_element();
+    }
     if let Some((name, _)) = folder {
         return row_el
             .on_mouse_down(
                 MouseButton::Right,
                 on_menu_press(menu_host, MenuStyle::Context, move || {
-                    folders::folder_menu(&name)
+                    folders::folder_menu(&name, own)
                 }),
             )
             .into_any_element();
     }
-    let bookmarks = section == "Bookmarks";
+    let ends_with_own = narrow || section == "Bookmarks";
     match row.removable {
         Some(action) => row_el
-            .child(remove_button(&row_group, action.clone(), tk, cx))
+            .when(!narrow, |d| {
+                d.child(remove_button(&row_group, action.clone(), tk, cx))
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 on_menu_press(menu_host, MenuStyle::Context, move || {
                     let entries = row_menu(action.clone());
-                    match bookmarks {
-                        true => folders::with_sidebar_menu(entries),
+                    match ends_with_own {
+                        true => own.after(entries),
                         false => entries,
                     }
                 }),
@@ -972,8 +1153,12 @@ fn render_row(
         None if crate::model::trash::is_location(&target_path) => row_el
             .on_mouse_down(
                 MouseButton::Right,
-                on_menu_press(menu_host, MenuStyle::Context, || {
-                    row_menu(SidebarAction::EmptyTrash)
+                on_menu_press(menu_host, MenuStyle::Context, move || {
+                    let entries = row_menu(SidebarAction::EmptyTrash);
+                    match narrow {
+                        true => own.after(entries),
+                        false => entries,
+                    }
                 }),
             )
             .into_any_element(),
@@ -981,8 +1166,11 @@ fn render_row(
     }
 }
 
-/// How far in a folder's bookmarks stand.
-const NESTED: f32 = 14.;
+/// How far in a row stands that is in `depth` bookmark folders. The deepest
+/// stand together: a narrow sidebar still has room for their names.
+fn indent(depth: usize, style: &crate::domain::layout::SidebarStyle) -> f32 {
+    style.item_pad_x + 14. * depth.min(5) as f32
+}
 
 /// `.remove-bookmark`: an 18px cross over the row's right edge, drawn
 /// only while the row is hovered (it overlays, so the name never reflows).
@@ -1104,7 +1292,7 @@ where
         }])
     };
     if kind == RowDrag::Folder {
-        return drop::folder_target(el, label, ring);
+        el = drop::folder_target(el, label.clone(), ring);
     }
     if kind.is_target() {
         el = drop::ringed(el.on_prepaint(seen.record(Some(i))), &path, ring);

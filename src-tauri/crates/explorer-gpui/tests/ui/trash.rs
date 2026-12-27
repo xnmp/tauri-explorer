@@ -329,11 +329,12 @@ fn choose(cx: &mut TestAppContext, fx: &Fixture, label: &str) {
 /// The bin's background menu (`ContextMenu.svelte` with `inTrash` and no
 /// selection, PX6-N9): the file list's View section, then the Trash's
 /// "Open in System File Manager".
-const BIN_BACKGROUND: [&str; 7] = [
+const BIN_BACKGROUND: [&str; 8] = [
     "VIEW",
     "Details",
     "List",
     "Tiles",
+    "Images",
     "Show hidden files",
     "Empty Trash\u{2026}",
     "Open in System File Manager",
@@ -1198,7 +1199,7 @@ fn a_press_off_the_bins_rows_opens_its_background_menu(cx: &mut TestAppContext) 
             0,
             "the press cleared the selection"
         );
-        assert_bin_menu_clean(cx, &fx, zoom, 6);
+        assert_bin_menu_clean(cx, &fx, zoom, 7);
         press(cx, &fx, "escape");
     }
     cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 100.));

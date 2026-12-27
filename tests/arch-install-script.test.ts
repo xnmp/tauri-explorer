@@ -251,6 +251,24 @@ describe.skipIf(process.platform !== 'linux')('Arch installer release route', ()
     expect(stdout).toContain('already up to date');
   }));
 
+  it('offers to build a checkout newer than both the installed package and the release', async () => withInstaller(async ({ root, invokeDefault, calls }) => {
+    await writeFile(join(root, 'PKGBUILD'), 'pkgver=1.18.0\npkgrel=1\nepoch=1\n');
+    const environment = { RELEASE_JSON: releaseJson(), INSTALLED: 'tauri-explorer-bin 1:1.17.0-1' };
+    await expect(invokeDefault([], environment)).rejects.toThrow('this checkout is 1.18.0, newer than the latest release 1.17.0');
+    expect(await calls()).not.toContain('makepkg');
+
+    const { stdout } = await invokeDefault(['--yes'], environment);
+    expect(await calls()).toContain('makepkg');
+    expect(stdout).not.toContain('already up to date');
+  }));
+
+  it.each(['1:1.18.0-1', '1:1.19.0-1'])('leaves an installed %s alone when the checkout is 1.18.0', async (version) => withInstaller(async ({ root, invokeDefault, calls }) => {
+    await writeFile(join(root, 'PKGBUILD'), 'pkgver=1.18.0\npkgrel=1\nepoch=1\n');
+    const { stdout } = await invokeDefault(['--yes'], { RELEASE_JSON: releaseJson(), INSTALLED: `tauri-explorer ${version}` });
+    expect(await calls()).toEqual(['sudo -v']);
+    expect(stdout).toContain('already up to date');
+  }));
+
   it('refuses a release whose bytes differ from the published digest, and never offers a build', async () => withInstaller(async ({ invokeDefault, calls }) => {
     await expect(invokeDefault(['--yes'], { RELEASE_JSON: releaseJson(`sha256:${'0'.repeat(64)}`) })).rejects.toThrow('nothing was installed');
     expect(await calls()).toEqual(['sudo -v']);
@@ -406,7 +424,7 @@ fi
 echo makepkg >> "$INSTALL_CALLS"
 echo "$SOURCE_DATE_EPOCH" >> "$INSTALL_EPOCHS"
 epoch=$(sed -n 's/^epoch=//p' PKGBUILD)
-touch "tauri-explorer-\${epoch:+$epoch:}1.0.0-1-$(uname -m).pkg.tar.zst"
+touch "tauri-explorer-\${epoch:+$epoch:}$(sed -n 's/^pkgver=//p' PKGBUILD)-1-$(uname -m).pkg.tar.zst"
 `, { mode: 0o755 });
     await writeFile(join(root, 'bin/pgrep'), `#!/usr/bin/env bash
 [[ -n "\${RUNNING_PIDS:-}" ]] || exit 1

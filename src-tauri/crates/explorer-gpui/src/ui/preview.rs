@@ -36,6 +36,7 @@ use crate::ui::bevel;
 use crate::ui::icons::entry_icon;
 use crate::ui::keyed;
 use crate::ui::markdown;
+use crate::ui::modal;
 use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
 use crate::ui::watch_slot::{self, Landing, WatchSlot};
@@ -113,6 +114,44 @@ pub enum DiffRequest {
     Op(crate::domain::git::DiffOp, Option<String>),
 }
 
+/// `overlay`, over the whole window, as the dimmed ground of a large card
+/// that holds the fullscreen `preview` (#2435). A press beside it closes it.
+pub(super) fn large_card<E>(overlay: E, preview: Entity<PreviewView>, tk: &Tokens) -> AnyElement
+where
+    E: StatefulInteractiveElement + ParentElement + Styled + IntoElement,
+{
+    let chrome = modal::Card::ScmConfirm.chrome(tk);
+    let shown = preview.clone();
+    let card = modal::paint(div(), modal::Card::ScmConfirm, tk)
+        .id("preview-card")
+        .test_support()
+        .size_full()
+        .bg(solid_background(tk))
+        // The content is square: it stands inside the card's round corners.
+        .p(tk.radius(chrome.radius))
+        .occlude()
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .child(shown);
+    overlay
+        .bg(crate::ui::theme::modal_backdrop(tk.t.dark))
+        .child(modal::backdrop_blur(tk))
+        .px(relative(0.06))
+        .py(relative(0.04))
+        .child(card)
+        .on_click(move |e, window, cx| {
+            if !e.is_keyboard() {
+                preview.update(cx, |p, cx| p.set_fullscreen(false, window, cx));
+            }
+        })
+        .into_any_element()
+}
+
+/// `--background-solid`: opaque in a translucent window too (#391).
+fn solid_background(tk: &Tokens) -> Hsla {
+    let crate::domain::theme::Rgba(r, g, b, _) = tk.t.background;
+    crate::ui::theme::hsla(crate::domain::theme::Rgba(r, g, b, 255))
+}
+
 /// The concrete dock edge for the stored mode and the window's shape.
 pub fn dock_position(settings: &Settings, window: &Window) -> DockPosition {
     let vp = window.viewport_size();
@@ -141,6 +180,9 @@ pub struct PreviewView {
     /// (Markdown views, the CSV table) to the content they show.
     generation: u64,
     fullscreen: bool,
+    /// Fullscreen is drawn as a large card over the window, not all of it
+    /// (#2435). Only while fullscreen, or about to be.
+    modal: bool,
     focus: FocusHandle,
     text_scroll: ScrollHandle,
     /// The CSV table's sideways scroller (`.preview-csv`).
@@ -287,6 +329,7 @@ impl PreviewView {
             rendition_task: None,
             generation: 0,
             fullscreen: false,
+            modal: false,
             focus: cx.focus_handle(),
             text_scroll: ScrollHandle::new(),
             csv_scroll: ScrollHandle::new(),
@@ -364,6 +407,12 @@ impl PreviewView {
         }
     }
 
+    /// How far the text is scrolled.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn text_scroll_offset(&self) -> Point<Pixels> {
+        self.text_scroll.offset()
+    }
+
     /// The PDF viewer shown, if any.
     pub fn pdf(&self) -> Option<&Entity<pdf::PdfViewer>> {
         self.pdf.as_ref().map(|(_, viewer, _)| viewer)
@@ -377,6 +426,15 @@ impl PreviewView {
     /// A load (or its rendition) is still running.
     pub fn is_loading(&self) -> bool {
         self.state.is_loading() || self.rendition_task.is_some()
+    }
+
+    /// Whether the preview is a large card over the window.
+    pub fn is_modal(&self) -> bool {
+        self.modal
+    }
+
+    pub(super) fn set_modal(&mut self, on: bool) {
+        self.modal = on;
     }
 
     pub fn is_fullscreen(&self) -> bool {
@@ -509,6 +567,7 @@ impl PreviewView {
             // The file went away (deleted, deselected): leave fullscreen
             // and give the keyboard back to the file list.
             if std::mem::take(&mut self.fullscreen) {
+                self.modal = false;
                 cx.emit(PreviewEvent::ExitedFullscreen);
             }
         }
@@ -867,6 +926,7 @@ impl PreviewView {
                 self.remember(None, cx);
             }
         } else {
+            self.modal = false;
             cx.emit(PreviewEvent::ExitedFullscreen);
             self.fetch_missing_rendition(cx);
         }
@@ -2645,13 +2705,9 @@ impl PreviewView {
             .overflow_hidden()
             .map(|d| {
                 if self.fullscreen {
-                    // `.preview-pane.fullscreen`: an opaque
-                    // `--background-solid` backdrop over the whole window,
-                    // translucent window or not (#391).
-                    d.bg(tk.c(|t| {
-                        let crate::domain::theme::Rgba(r, g, b, _) = t.background;
-                        crate::domain::theme::Rgba(r, g, b, 255)
-                    }))
+                    // `.preview-pane.fullscreen`: an opaque backdrop over the
+                    // whole window.
+                    d.bg(solid_background(&tk))
                 } else {
                     // Docked, the layout's preview island paints the body's
                     // fill (`.preview-island`, `[data-region="preview-body"]`
@@ -2694,7 +2750,10 @@ impl PreviewView {
                     .cursor_pointer()
                     .text_color(tk.c(|t| t.text_secondary))
                     .bg(tk.c(|t| t.hover))
-                    .gtk_tooltip("Exit full screen (Esc)")
+                    .gtk_tooltip(match self.modal {
+                        true => "Close (Esc)",
+                        false => "Exit full screen (Esc)",
+                    })
                     .map(|d| bevel::push(d, true, false, &unzoomed))
                     .child(match &tk.bevel {
                         Some(b) => bevel::glyph("close", b, &unzoomed),

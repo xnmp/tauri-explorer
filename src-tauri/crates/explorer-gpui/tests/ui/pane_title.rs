@@ -194,6 +194,31 @@ fn the_toggle_titles(
         .unwrap();
 }
 
+/// #2443: panes on different folders of one name say which parent each is in,
+/// on their titles and in the split's tab, until they no longer clash.
+#[gpui_kit::test]
+fn panes_with_the_same_name_are_told_apart(cx: &mut TestAppContext) {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID] {
+        let fx = fixture(cx, layout, 1280., |s| s.show_window_controls = true);
+        for folder in ["one/src", "two/src"] {
+            fs::create_dir_all(fx.root.join(folder)).unwrap();
+        }
+        go(cx, &fx, "one/src");
+        run(cx, &fx, CommandId::SplitRight);
+        assert_eq!(named(cx, &fx, "src").len(), 2, "{layout}: one folder twice");
+        go(cx, &fx, "two/src");
+        for name in ["src \u{b7} one", "src \u{b7} two"] {
+            assert_eq!(named(cx, &fx, name).len(), 1, "{layout}: {name}");
+        }
+        let tab = fx.ws.read_with(cx, |ws, cx| ws.tab_pane_names(cx));
+        assert_eq!(tab, ["src \u{b7} one", "src \u{b7} two"], "{layout}");
+        go(cx, &fx, "docs");
+        assert_eq!(named(cx, &fx, "src").len(), 1, "{layout}: no clash");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
 /// The title comes and goes with the tab strip and the split, as tabs and
 /// panes open and close (#2409).
 #[gpui_kit::test]

@@ -678,7 +678,7 @@ pub fn discard_paths_with(
             // User-selected names are literal files, never globs (#1589).
             co.disable_pathspec_match(true);
             for p in &restore {
-                co.path(&*index_path(p));
+                co.path(&*index_path(p)).map_err(to_app_err)?;
             }
             repo.checkout_head(Some(&mut co))
                 .map_err(|e| effect_error(&restore.join("', '"), removed, to_app_err(e)))?;

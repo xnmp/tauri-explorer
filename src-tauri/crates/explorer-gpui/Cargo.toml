@@ -72,7 +72,7 @@ explorer-core = { path = "../explorer-core" }
 # Git, trash, removal, the Recycle Bin, drives and launching (shared with
 # the Tauri shell, #2022, #2024, #2028).
 explorer-platform = { path = "../explorer-platform" }
-git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
+git2 = { version = "0.22", default-features = false, features = ["vendored-libgit2"] }
 gpui-kit = "=0.12.0"
 anyhow = "1"
 # The runtime for explorer-platform's async services and blocking pool

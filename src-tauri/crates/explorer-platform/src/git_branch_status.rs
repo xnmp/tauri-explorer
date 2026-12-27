@@ -102,7 +102,7 @@ fn remote_names(repo: &Repository) -> Vec<String> {
         .remotes()
         .map(|list| {
             list.iter()
-                .filter_map(|name| name.ok().flatten().map(str::to_string))
+                .filter_map(|name| name.ok().map(str::to_string))
                 .collect()
         })
         .unwrap_or_default();

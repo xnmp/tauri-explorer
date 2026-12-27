@@ -197,6 +197,7 @@ pub fn commit_touches_path(
     let mut options = git2::DiffOptions::new();
     options
         .pathspec(crate::wire_path::decode_bytes(file_path)?.into_owned())
+        .map_err(to_app_err)?
         .disable_pathspec_match(true);
     let diff = repo
         .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(&mut options))
@@ -361,7 +362,7 @@ pub fn build_log(
         };
         if let Ok(branches) = repo.branches(branch_type) {
             for b in branches.flatten() {
-                if matches!(b.0.name(), Ok(Some(n)) if excluded.contains(n)) {
+                if matches!(b.0.name(), Ok(n) if excluded.contains(n)) {
                     continue;
                 }
                 if let Some(oid) = b.0.get().target() {
@@ -511,7 +512,7 @@ pub fn gather_branches(repo: &Repository) -> Vec<(String, Oid, bool)> {
     let mut out = Vec::new();
     if let Ok(branches) = repo.branches(None) {
         for (branch, btype) in branches.flatten() {
-            let Some(name) = branch.name().ok().flatten().map(str::to_string) else {
+            let Some(name) = branch.name().ok().map(str::to_string) else {
                 continue;
             };
             if name.ends_with("/HEAD") {
@@ -647,7 +648,7 @@ pub fn collect_refs(repo: &Repository) -> Result<GitRefs, AppError> {
 
     if let Ok(branches) = repo.branches(Some(git2::BranchType::Local)) {
         for b in branches.flatten() {
-            if let (Ok(Some(name)), Some(target)) = (b.0.name(), b.0.get().target()) {
+            if let (Ok(name), Some(target)) = (b.0.name(), b.0.get().target()) {
                 out.local_branches.push(GitRef {
                     name: name.to_string(),
                     target: target.to_string(),
@@ -657,7 +658,7 @@ pub fn collect_refs(repo: &Repository) -> Result<GitRefs, AppError> {
     }
     if let Ok(branches) = repo.branches(Some(git2::BranchType::Remote)) {
         for b in branches.flatten() {
-            if let (Ok(Some(name)), Some(target)) = (b.0.name(), b.0.get().target()) {
+            if let (Ok(name), Some(target)) = (b.0.name(), b.0.get().target()) {
                 if name.ends_with("/HEAD") {
                     continue;
                 }
@@ -669,7 +670,7 @@ pub fn collect_refs(repo: &Repository) -> Result<GitRefs, AppError> {
         }
     }
     if let Ok(names) = repo.tag_names(None) {
-        for name in names.iter().filter_map(|name| name.ok().flatten()) {
+        for name in names.iter().filter_map(Result::ok) {
             if let Ok(obj) = repo.revparse_single(name) {
                 // Peel annotated tags to their commit.
                 let target = obj
@@ -745,7 +746,8 @@ pub fn commit_file_diff(repo: &Repository, oid: &str, file_path: &str) -> Result
     let tree = commit.tree().map_err(|e| AppError::Other(e.to_string()))?;
     let parent_tree = commit.parent(0).ok().and_then(|p| p.tree().ok());
     let mut opts = git2::DiffOptions::new();
-    opts.pathspec(crate::wire_path::decode_bytes(file_path)?.into_owned());
+    opts.pathspec(crate::wire_path::decode_bytes(file_path)?.into_owned())
+        .map_err(to_app_err)?;
     // Rename detection needs the whole diff; a pathspec-limited diff shows a
     // rename as delete+add. Acceptable: the detail panel labels renames from
     // git_commit_files, this view just shows content changes.

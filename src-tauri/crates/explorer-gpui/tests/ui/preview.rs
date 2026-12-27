@@ -2154,6 +2154,62 @@ fn clicking_an_image_goes_fullscreen_where_arrows_step_files(cx: &mut TestAppCon
     assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
 }
 
+/// A left click at `at`.
+fn press_at(cx: &mut TestAppContext, fx: &Fixture, at: Point<gpui_kit::Pixels>) {
+    for event in [mouse_down(at), mouse_up(at)] {
+        with_window(cx, fx, |w, cx| w.dispatch_event(event, cx));
+    }
+    settle(cx, fx);
+}
+
+/// #2435: Ctrl+Enter shows the selected file in a large card, with the
+/// preview pane hidden or not. The keyboard scrolls it, a press beside it or
+/// Escape closes it, and the list has the keyboard again.
+#[gpui_kit::test]
+fn ctrl_enter_opens_a_large_preview_over_the_window(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("report.txt"), "line\n".repeat(500)).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    let open = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, _| w.try_find("preview-card").is_some())
+            .unwrap()
+    };
+    for docked in [false, true] {
+        if docked {
+            show_preview(cx, &fx);
+        }
+        select(cx, &fx, "rep");
+        for close in ["escape", "a press beside it"] {
+            keys(cx, &fx, "ctrl-enter");
+            assert!(open(cx) && preview(cx, &fx, |p| p.is_modal()), "{docked}");
+            let card = bounds(cx, &fx, "preview-card");
+            assert!(card.size.width > px(900.) && card.size.width < px(1200.));
+            assert!(card.size.height > px(600.) && card.size.height < px(800.));
+            let content = bounds(cx, &fx, "preview-pane");
+            assert!(card.contains(&content.origin) && card.contains(&content.bottom_right()));
+            let scrolled = |cx: &mut TestAppContext| preview(cx, &fx, |p| p.text_scroll_offset().y);
+            let before = scrolled(cx);
+            keys(cx, &fx, "down");
+            assert!(scrolled(cx) < before, "{docked}: the keyboard scrolls it");
+            assert_eq!(selected_name(cx, &fx), ["report.txt"]);
+            match close {
+                "escape" => keys(cx, &fx, "escape"),
+                _ => {
+                    press_at(cx, &fx, point(px(20.), px(400.)));
+                }
+            }
+            assert!(!open(cx), "{docked}: {close}");
+            assert!(!preview(cx, &fx, |p| p.is_modal() || p.is_fullscreen()));
+            let kept = preview(cx, &fx, |p| p.subject().is_some());
+            assert_eq!(kept, docked, "a hidden preview reads nothing");
+        }
+    }
+    keys(cx, &fx, "up");
+    assert_ne!(selected_name(cx, &fx), ["report.txt"], "the list's keys");
+}
+
 /// Fullscreen images zoom and pan (#219, #236): +/- zoom about the
 /// centre, 0 resets, arrows pan while zoomed instead of stepping files,
 /// Ctrl+wheel zooms keeping the point under the cursor, a drag pans, and

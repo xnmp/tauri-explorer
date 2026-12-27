@@ -999,7 +999,7 @@ fn a_dropdown_closes_on_escape_or_an_outside_click_without_choosing(cx: &mut Tes
     click(cx, &fx, "setting-select-default-view");
     assert_eq!(
         texts_in(cx, &fx, "setting-options-default-view"),
-        ["Details", "List", "Tiles"]
+        ["Details", "List", "Tiles", "Images"]
     );
     keys(cx, &fx, "escape");
     assert!(!exists(cx, &fx, "setting-options-default-view"));

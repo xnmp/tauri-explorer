@@ -244,6 +244,13 @@ pub fn transition<E: IntoElement + 'static>(
     transition_from(el, id, on, on, animate)
 }
 
+/// [`transition`]'s spring between numbers.
+pub fn fast_spring(to: f32) -> SpringAnimation<f32> {
+    SpringAnimation::new(TRANSITION_FAST)
+        .to(to)
+        .with_epsilon(0.01)
+}
+
 /// [`transition`] for an element first drawn in state `from`, which its
 /// state stood in before it was drawn (a pane that was lit before its
 /// split put a frame around it): it moves to `on` at once.

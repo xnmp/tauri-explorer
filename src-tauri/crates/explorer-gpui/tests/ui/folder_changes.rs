@@ -192,6 +192,7 @@ fn view_command(mode: ViewMode) -> CommandId {
         ViewMode::Details => CommandId::ViewDetails,
         ViewMode::List => CommandId::ViewList,
         ViewMode::Tiles => CommandId::ViewTiles,
+        ViewMode::Images => CommandId::ViewImages,
     }
 }
 

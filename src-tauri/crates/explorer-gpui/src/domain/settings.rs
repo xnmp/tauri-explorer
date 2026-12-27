@@ -14,6 +14,7 @@ use crate::domain::miller;
 use crate::domain::navigation::ViewMode;
 use crate::domain::preview::{clamp_dock_size, DockMode, DockPosition};
 use crate::domain::row_thumbnails::RowMetrics;
+use crate::domain::sidebar_mode::SidebarMode;
 use crate::domain::thumbnails::{ThumbnailSize, TileLayout};
 
 /// `navBarButtons`: which navigation buttons the address bar shows.
@@ -118,6 +119,10 @@ pub struct Settings {
     pub premium_theme: bool,
     /// This shell only (the WebView keeps its sidebar width elsewhere).
     pub sidebar_width: f32,
+    /// [`SidebarMode`], and the narrow one used last, which the full style
+    /// collapses to. This shell only.
+    pub sidebar_style: String,
+    pub sidebar_narrow_style: String,
     pub recent_items_count: usize,
     pub show_recycle_bin: bool,
     pub show_preview_pane: bool,
@@ -258,6 +263,8 @@ impl Default for Settings {
             compact: false,
             premium_theme: false,
             sidebar_width: 240.0,
+            sidebar_style: SidebarMode::Full.as_str().into(),
+            sidebar_narrow_style: SidebarMode::Icons.as_str().into(),
             recent_items_count: 6,
             show_recycle_bin: true,
             show_preview_pane: false,
@@ -330,6 +337,8 @@ pub fn webview_defaults() -> serde_json::Map<String, serde_json::Value> {
     };
     for gpui_only in [
         "sidebarWidth",
+        "sidebarStyle",
+        "sidebarNarrowStyle",
         "millerWidth",
         "scmPanelWidth",
         "appIcon",
@@ -350,6 +359,10 @@ pub fn webview_defaults() -> serde_json::Map<String, serde_json::Value> {
 pub fn reset_defaults() -> serde_json::Map<String, serde_json::Value> {
     let mut map = webview_defaults();
     map.insert("appIcon".into(), Settings::default().app_icon.into());
+    map.insert(
+        "sidebarStyle".into(),
+        Settings::default().sidebar_style.into(),
+    );
     map.insert(
         "showFolderTitle".into(),
         Settings::default().show_folder_title.into(),
@@ -519,6 +532,7 @@ impl Settings {
         match self.view_mode.as_str() {
             "list" => ViewMode::List,
             "tiles" => ViewMode::Tiles,
+            "images" => ViewMode::Images,
             _ => ViewMode::Details,
         }
     }
@@ -539,6 +553,7 @@ impl Settings {
         self.translucency_opacity =
             crate::domain::vibrancy_opacity::clamp_opacity_u32(self.translucency_opacity);
         self.sidebar_width = self.sidebar_width.clamp(180.0, 400.0);
+        self.set_sidebar_mode(self.sidebar_mode());
         self.recent_items_count = self.recent_items_count.min(RECENT_ITEMS_RANGE.1 as usize);
         self.list_view_columns = self.list_view_columns.min(6);
         self.miller_layers = miller::clamp_layers(self.miller_layers as i64);
@@ -608,9 +623,35 @@ impl Settings {
     /// "Toggle Miller Columns" restores.
     pub fn set_miller_layers(&mut self, n: i64) {
         self.miller_layers = miller::clamp_layers(n);
-        if self.miller_layers > 0 {
-            self.miller_layers_preferred = self.miller_layers;
+        self.prefer_miller_layers(self.miller_layers);
+    }
+
+    /// Makes a count above 0 the one "Toggle Miller Columns" restores.
+    pub fn prefer_miller_layers(&mut self, n: u8) {
+        if n > 0 {
+            self.miller_layers_preferred = n;
         }
+    }
+
+    pub fn sidebar_mode(&self) -> SidebarMode {
+        SidebarMode::parse(&self.sidebar_style)
+    }
+
+    /// The narrow style the full one collapses to.
+    pub fn narrow_sidebar_mode(&self) -> SidebarMode {
+        match SidebarMode::parse(&self.sidebar_narrow_style) {
+            SidebarMode::Full => SidebarMode::Icons,
+            narrow => narrow,
+        }
+    }
+
+    pub fn set_sidebar_mode(&mut self, mode: SidebarMode) {
+        self.sidebar_style = mode.as_str().into();
+        let narrow = match mode {
+            SidebarMode::Full => self.narrow_sidebar_mode(),
+            narrow => narrow,
+        };
+        self.sidebar_narrow_style = narrow.as_str().into();
     }
 
     pub fn thumbnail_size(&self) -> ThumbnailSize {
@@ -807,6 +848,7 @@ define_setting_keys! {
         Layout("layout") => layout_theme,
         ThumbnailSize("thumbnail-size") => thumbnail_size,
         DefaultView("default-view") => view_mode,
+        SidebarStyle("sidebar-style") => sidebar_style,
         PreviewPosition("preview-position") => preview_pane_position,
         IconTheme("icon-theme") => icon_theme,
         AppIcon("app-icon") => app_icon,
@@ -827,6 +869,9 @@ define_setting_keys! {
         RecentItems("recent-items") =>
             |s: &Settings| s.recent_items_count as f64,
             |s: &mut Settings, v: f64| s.recent_items_count = v.round() as usize,
+        MillerColumns("miller-columns") =>
+            |s: &Settings| s.miller_layers as f64,
+            |s: &mut Settings, v: f64| s.set_miller_layers(v.round() as i64),
         PreviewFontSize("preview-font-size") =>
             |s: &Settings| s.preview_font_size.round() as f64,
             |s: &mut Settings, v: f64| s.preview_font_size = v as f32,
@@ -1021,8 +1066,17 @@ pub const LAYOUT_OPTIONS: &[(&str, &str)] = &[
     ("terminal", "Terminal"),
     ("soft-cards", "Soft Cards"),
 ];
-pub const VIEW_OPTIONS: &[(&str, &str)] =
-    &[("details", "Details"), ("list", "List"), ("tiles", "Tiles")];
+pub const SIDEBAR_STYLE_OPTIONS: &[(&str, &str)] = &[
+    ("full", "Full"),
+    ("names", "Icons with Names"),
+    ("icons", "Icons Only"),
+];
+pub const VIEW_OPTIONS: &[(&str, &str)] = &[
+    ("details", "Details"),
+    ("list", "List"),
+    ("tiles", "Tiles"),
+    ("images", "Images"),
+];
 pub const THUMBNAIL_SIZE_OPTIONS: &[(&str, &str)] = &[
     ("small", "Small"),
     ("medium", "Medium"),
@@ -1234,6 +1288,15 @@ pub const ROWS: &[SettingRow] = &[
         TOGGLE
     ),
     row!(
+        SidebarStyle,
+        Appearance,
+        Some("Window"),
+        "Sidebar Style",
+        "Full, or a narrow strip of icons. Dragging the sidebar's edge switches too",
+        ["icons", "narrow", "collapse", "compact", "rail"],
+        Control::Select(SIDEBAR_STYLE_OPTIONS)
+    ),
+    row!(
         ShowAddressBar,
         Appearance,
         Some("Window"),
@@ -1410,6 +1473,19 @@ pub const ROWS: &[SettingRow] = &[
         search: "When a folder contains only one subfolder (and nothing else), descend into it automatically",
         [],
         TOGGLE
+    ),
+    row!(
+        MillerColumns,
+        Behavior,
+        Some("Navigation"),
+        "Miller Columns",
+        "Number of parent folders to list beside the files (0 to hide). A pane can still choose its own",
+        ["parent", "ancestor", "folders", "layers", "count"],
+        Control::Number {
+            min: 0,
+            max: miller::MAX_LAYERS as i64,
+            step: 1
+        }
     ),
     row!(
         MillerHideEmpty,
@@ -1840,6 +1916,7 @@ mod tests {
                     "Show File Names in Tiles",
                     "Thumbnails in Details and List",
                     "Show Sidebar",
+                    "Sidebar Style",
                     "Show Address Bar",
                     // This shell's own (#2402).
                     "Show Folder Title",
@@ -1860,6 +1937,7 @@ mod tests {
                     "Show Folder Peek Carets",
                     "Yazi-style Navigation",
                     "Auto-Enter Single Subfolder",
+                    "Miller Columns",
                     "Hide Empty Folders in Miller View",
                     "Recent Items in Sidebar",
                     "Recycle Bin in Sidebar",

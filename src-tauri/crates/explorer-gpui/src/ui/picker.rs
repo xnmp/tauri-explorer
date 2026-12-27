@@ -72,7 +72,29 @@ pub enum PickerEvent {
     OpenPath {
         path: String,
         is_dir: bool,
+        place: Place,
     },
+}
+
+/// Where Quick Open opens the chosen row (#2440): Enter here, Ctrl+Enter in
+/// a new tab, Alt+Enter in a new pane.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Place {
+    #[default]
+    Here,
+    NewTab,
+    NewPane,
+}
+
+impl Place {
+    /// The one Enter opens with `m` held, if it has one.
+    fn for_enter(m: Modifiers) -> Option<Place> {
+        match (m.control || m.platform, m.alt, m.shift) {
+            (true, false, false) => Some(Place::NewTab),
+            (false, true, false) => Some(Place::NewPane),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -127,9 +149,9 @@ pub struct Picker {
     history_revision: u64,
     _plugins: Option<Subscription>,
     _sub: Subscription,
-    /// Ctrl+Delete: the query field binds it (delete word), and bindings
-    /// run before key listeners, so Quick Open takes it first here.
-    _downvote_key: Option<Subscription>,
+    /// Ctrl+Delete and Enter with a modifier: the query field binds them, and
+    /// bindings run before key listeners, so Quick Open takes them first here.
+    _own_keys: Option<Subscription>,
 }
 
 impl EventEmitter<PickerEvent> for Picker {}
@@ -184,7 +206,7 @@ impl Picker {
                     }
                     this.query(&q, cx);
                 }
-                InputEvent::PressEnter { .. } => this.confirm(cx),
+                InputEvent::PressEnter { .. } => this.confirm(Place::Here, cx),
                 _ => {}
             },
         );
@@ -210,26 +232,29 @@ impl Picker {
             history_revision: 0,
             _plugins: None,
             _sub: sub,
-            _downvote_key: None,
+            _own_keys: None,
         };
         if kind == PickerKind::QuickOpen {
             let handle = window.window_handle();
             let this = cx.entity().downgrade();
-            picker._downvote_key = Some(cx.intercept_keystrokes(move |ev, window, cx| {
+            picker._own_keys = Some(cx.intercept_keystrokes(move |ev, window, cx| {
                 let k = &ev.keystroke;
                 let m = k.modifiers;
-                if window.window_handle() != handle
-                    || k.key != "delete"
-                    || !m.control
-                    || m.shift
-                    || m.alt
-                    || m.platform
-                {
+                let downvotes = k.key == "delete" && m.control && !(m.shift || m.alt || m.platform);
+                let opens = Place::for_enter(m).filter(|_| k.key == "enter");
+                if window.window_handle() != handle || !(downvotes || opens.is_some()) {
                     return;
                 }
                 let Some(this) = this.upgrade() else { return };
+                // A file picker has no other tab or pane to open.
+                if opens.is_some() && this.read(cx).scope.is_some() {
+                    return;
+                }
                 cx.stop_propagation();
-                this.update(cx, |p, cx| p.downvote(p.selected, cx));
+                this.update(cx, |p, cx| match opens {
+                    Some(place) => p.confirm(place, cx),
+                    None => p.downvote(p.selected, cx),
+                });
             }));
         }
         if kind == PickerKind::Commands {
@@ -634,7 +659,8 @@ impl Picker {
             .map(|e| (e.text(), e.color(&Tokens::get(cx))))
     }
 
-    pub fn confirm(&mut self, cx: &mut Context<Self>) {
+    /// Runs the highlighted row, or opens it in `place`.
+    pub fn confirm(&mut self, place: Place, cx: &mut Context<Self>) {
         self.search_task = None;
         // A query that is a path (`/…`, `~…`, on Windows `C:\…`) opens that
         // path directly.
@@ -650,8 +676,12 @@ impl Picker {
             });
             cx.spawn(async move |this, cx| {
                 let is_dir = stat.await;
-                this.update(cx, |_, cx| cx.emit(PickerEvent::OpenPath { path, is_dir }))
-                    .ok();
+                let open = PickerEvent::OpenPath {
+                    path,
+                    is_dir,
+                    place,
+                };
+                this.update(cx, |_, cx| cx.emit(open)).ok();
             })
             .detach();
             return;
@@ -667,6 +697,7 @@ impl Picker {
             Some(Item::Path(hit)) => cx.emit(PickerEvent::OpenPath {
                 path: hit.path,
                 is_dir: hit.is_dir,
+                place,
             }),
             None => {}
         }
@@ -811,7 +842,7 @@ impl Picker {
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = ix;
-                this.confirm(cx);
+                this.confirm(Place::Here, cx);
             }))
             .map(|d| match self.kind {
                 // `handleRowMouseMove`: a move over the row feeds the

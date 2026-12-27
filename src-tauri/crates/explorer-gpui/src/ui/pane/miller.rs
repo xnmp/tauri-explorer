@@ -99,9 +99,11 @@ impl PaneView {
     }
 
     /// `view.millerLayers0..3` and `view.toggleMillerColumns` on this pane.
+    /// The count chosen is saved for the next toggle, in any pane (#2436);
+    /// a file picker's column is its own switch.
     pub(super) fn run_miller(&mut self, id: CommandId, cx: &mut Context<Self>) {
         let settings = &AppState::get(cx).settings;
-        self.state.miller = Some(match id {
+        let layers = match id {
             CommandId::MillerLayers0 => 0,
             CommandId::MillerLayers1 => 1,
             CommandId::MillerLayers2 => 2,
@@ -111,7 +113,12 @@ impl PaneView {
                 settings.miller_layers,
                 settings.miller_layers_preferred,
             ),
-        });
+        };
+        self.state.miller = Some(layers);
+        let keep = self.state.picking().is_none();
+        if keep && layers > 0 && layers != settings.miller_layers_preferred {
+            AppState::update_settings(cx, |s| s.prefer_miller_layers(layers));
+        }
         self.sync_miller(cx);
     }
 

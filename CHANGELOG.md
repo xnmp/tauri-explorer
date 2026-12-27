@@ -2,6 +2,29 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.55.1 — 2026-12-27
+
+Faster copies and deletes of many files, and big folders that no longer hold up
+the window.
+
+### Changed
+
+- Linux, on solid-state disks: copying a folder of many small files is about six
+  times faster, and deleting one permanently two to six times (#2433).
+- Folders of tens of thousands of files no longer pause the window when they
+  load, when a file in them changes, or while many of them are selected (#2433).
+- Small tiles of camera photos appear at once: they use the preview the camera
+  stored in the photo (#2433).
+- Quick Open answers each key about twice as fast in big folders (#2433).
+- The app opens its first folder a little sooner (#2433).
+- Linux on X11: an idle window no longer wakes the processor 60 times a second
+  (#2433).
+
+### Fixed
+
+- In a folder where you have hidden files yourself, a new dot-file no longer
+  brings one of them back and pushes another file out of the list (#2433).
+
 ## v0.55.0 — 2026-12-27
 
 Folders for your bookmarks, and a flatter Default layout for split panes.

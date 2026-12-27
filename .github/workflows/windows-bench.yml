@@ -48,29 +48,29 @@ jobs:
           mkdir -p bin
           perf=src-tauri/crates/explorer-platform/examples/perf_ops.rs
           files=new/src-tauri/crates/explorer-platform/src/files
-          sed -i 's/", 7,/", 3,/' new/$perf
+          sed -i 's/", 7,/", 5,/' new/$perf
           build() { (cd $1/src-tauri && cargo build --release -p explorer-platform --example perf_ops) && cp $1/src-tauri/target/release/examples/perf_ops.exe bin/$2.exe; }
-          build new after1
           # The runner's virtual disk calls itself a spinning one: skip both apps' check.
           sed -i 's/seek_penalty(folder).is_ok_and(|penalty| !penalty)/{ let _ = seek_penalty(folder); true }/' $files/parallel_io.rs
           grep -q 'let _ = seek_penalty' $files/parallel_io.rs
           build new after
-          sed -i 's/Self::new(threads.min(MAX_THREADS))/{ let _ = threads; Self::new(MAX_THREADS) }/' $files/parallel_io.rs
-          grep -q 'let _ = threads' $files/parallel_io.rs
-          build new after8
+          # The previous version of the copy: read and written by us.
+          perl -0pi -e 's/#\[cfg\(not\(windows\)\)\](\r?\nuse)/$1/; s/#\[cfg\(not\(windows\)\)\](\r?\n    fn copy_file)/$1/; s/#\[cfg\(windows\)\](\r?\n    fn copy_file)/#[cfg(any())]$1/' $files/file_ops.rs
+          grep -q 'cfg(any())' $files/file_ops.rs
+          build new streamed
           cp new/$perf old/$perf
           build old before
           sed -i 's/let ssd = crate::windows::disk_seeks::seek_penalty(volume) == Some(false);/let ssd = { let _ = crate::windows::disk_seeks::seek_penalty(volume); true };/' arke/crates/platform/src/windows/fast_copy.rs
           grep -q 'let ssd = {' arke/crates/platform/src/windows/fast_copy.rs
           mkdir -p bench && cp -r new/.bench/arke bench/arke
-          sed -i 's/", 7,/", 3,/' bench/arke/src/main.rs
+          sed -i 's/", 7,/", 5,/' bench/arke/src/main.rs
           (cd bench/arke && cargo build --release) && cp bench/arke/target/release/arke-bench.exe bin/arke.exe
       - name: Bench
         if: ${{ !cancelled() }}
         timeout-minutes: 45
         run: |
           mkdir -p /c/bench
-          for round in 1 2 3; do for app in before after1 after after8 arke; do
+          for round in 1 2 3; do for app in before streamed after arke; do
             echo "== $app round $round"
             bin/$app.exe 'C:\bench' operations
           done; done

@@ -27,14 +27,15 @@ fn op(op: FileOp) {
         (fileops::perform_tracked(&op, None, &progress).0, progress.log.paths())
     }).unwrap();
     assert!(matches!(end, Ok(OpOutcome::Done)), "{end:?}");
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| eprintln!("arke ran: {log:?}"));
+    eprintln!("arke ran: {log:?}");
 }
 fn main() {
     let parent = std::env::args().nth(1).map_or_else(std::env::temp_dir, PathBuf::from);
     let root = tempfile::Builder::new().prefix("explorer-perf-").tempdir_in(parent).unwrap();
     let root = root.path();
     println!("solid state\t{}", arke_platform::windows::fast_copy::solid_state_at(root));
+    // On by default in the app.
+    arke_platform::windows::fast_copy::set_enabled(true);
     let source = tree(&root.join("tree"), 334);
     let big = root.join("big.bin");
     fs::write(&big, vec![7u8; 1 << 30]).unwrap();

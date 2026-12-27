@@ -1,7 +1,9 @@
 //! File CRUD operations: create, rename, copy, move, delete, symlink, estimate, read/write text.
 
 use std::fs;
-use std::io::{self, Read, Write};
+#[cfg(not(windows))]
+use std::io::Read;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use super::copy_state::CopyState;
@@ -109,6 +111,15 @@ fn copy_recursively(
     tracker: &mut ProgressTracker,
 ) -> Result<(), AppError> {
     let meta = fs::symlink_metadata(source)?;
+    // The physical path of the entry itself, a link included: `windows_copy`
+    // needs one. Staging already made the target's.
+    #[cfg(windows)]
+    let physical = source
+        .parent()
+        .zip(source.file_name())
+        .and_then(|(parent, name)| Some(fs::canonicalize(parent).ok()?.join(name)));
+    #[cfg(windows)]
+    let source = physical.as_deref().unwrap_or(source);
     let fan_out = target
         .parent()
         .filter(|_| meta.is_dir())
@@ -190,6 +201,7 @@ impl TreeCopier<'_, '_> {
 
     /// Copy a single regular file in chunks, advancing the tracker (progress
     /// emit + cancel check) after each chunk. Preserves permissions.
+    #[cfg(not(windows))]
     fn copy_file(&self, source: &Path, target: &Path) -> Result<(), AppError> {
         let mut reader = fs::File::open(source)?;
         let mut writer = fs::OpenOptions::new()
@@ -207,12 +219,16 @@ impl TreeCopier<'_, '_> {
         })?;
         writer.flush()?;
         // Preserve permission bits (e.g. +x), matching fs::copy semantics.
-        // Windows opens the file once more to set what most already have.
-        let permissions = reader.metadata()?.permissions();
-        if writer.metadata()?.permissions() != permissions {
-            let _ = fs::set_permissions(target, permissions);
-        }
+        let _ = fs::set_permissions(target, reader.metadata()?.permissions());
         Ok(())
+    }
+
+    /// The same by Windows itself.
+    #[cfg(windows)]
+    fn copy_file(&self, source: &Path, target: &Path) -> Result<(), AppError> {
+        super::windows_copy::copy_file(source, target, &mut |bytes| {
+            self.state.advance(bytes, source)
+        })
     }
 }
 

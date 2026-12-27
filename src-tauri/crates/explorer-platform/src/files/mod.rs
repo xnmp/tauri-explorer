@@ -92,6 +92,8 @@ pub mod tree_removal;
 pub mod video_info;
 pub mod watch_observation;
 #[cfg(windows)]
+pub mod windows_copy;
+#[cfg(windows)]
 pub mod windows_io;
 #[cfg(target_os = "windows")]
 pub mod windows_paths;

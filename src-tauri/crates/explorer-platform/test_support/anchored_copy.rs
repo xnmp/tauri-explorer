@@ -7,13 +7,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Told of the file just copied.
+type OnFile<'a> = Box<dyn FnMut(&Path) + Send + 'a>;
+
 #[derive(Default)]
 struct TestProgress<'a> {
     bytes: u64,
     files: Vec<PathBuf>,
     cancel_before_effect: bool,
     fail_after_first_advance: bool,
-    after_first_advance: Option<Box<dyn FnMut(&Path) + Send + 'a>>,
+    after_first_advance: Option<OnFile<'a>>,
 }
 
 impl CopyProgress for TestProgress<'_> {

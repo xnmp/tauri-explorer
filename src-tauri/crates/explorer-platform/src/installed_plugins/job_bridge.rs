@@ -46,8 +46,12 @@ const LOOP_INTERVAL: Duration = Duration::from_secs(2);
 const IDLE_INTERVAL: Duration = Duration::from_secs(60);
 /// Runs `pass`, which says whether it leaves anything to follow, until
 /// `closing`.
-fn run_passes(mut pass: impl FnMut() -> bool, closing: impl Fn() -> bool) {
-    let (lock, wake) = &LOOP_WAKE;
+fn run_passes(
+    signal: &(Mutex<u64>, Condvar),
+    mut pass: impl FnMut() -> bool,
+    closing: impl Fn() -> bool,
+) {
+    let (lock, wake) = signal;
     let mut seen = *lock.lock().unwrap_or_else(|e| e.into_inner());
     while !closing() {
         let interval = match pass() {
@@ -66,8 +70,11 @@ fn run_passes(mut pass: impl FnMut() -> bool, closing: impl Fn() -> bool) {
 }
 /// Ends both loops' wait.
 pub(super) fn wake() {
-    *LOOP_WAKE.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
-    LOOP_WAKE.1.notify_all();
+    signal(&LOOP_WAKE);
+}
+fn signal((lock, wake): &(Mutex<u64>, Condvar)) {
+    *lock.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    wake.notify_all();
 }
 pub(super) fn origin(label: &str) -> Result<String, AppError> {
     if label.len() > 64
@@ -429,7 +436,7 @@ pub(super) fn initialize() -> Result<(), AppError> {
                 .name("native-ai-settlement".into())
                 .spawn(|| {
                     let pass = || super::ai_operations::auto_reconcile() || backend::any_alive();
-                    run_passes(pass, backend::is_closing)
+                    run_passes(&LOOP_WAKE, pass, backend::is_closing)
                 })
                 .map_err(|_| error("Automatic AI worker could not start"))?,
         );
@@ -438,7 +445,7 @@ pub(super) fn initialize() -> Result<(), AppError> {
         .name("native-job-reconciler".into())
         .spawn(|| {
             let pass = || reconcile_jobs() || backend::any_alive();
-            run_passes(pass, backend::is_closing)
+            run_passes(&LOOP_WAKE, pass, backend::is_closing)
         })
         .map_err(|_| error("Background operation reconciliation worker could not start"))?;
     *reconciler = Some(worker);
@@ -1190,14 +1197,18 @@ mod loop_tests {
     #[test]
     fn a_loop_polls_only_while_something_is_left() {
         let (closing, left) = (AtomicBool::new(false), AtomicBool::new(true));
+        // Its own signal: other tests start backends in this process.
+        let own = (Mutex::new(0), Condvar::new());
         let (passed, passes) = mpsc::channel();
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 let pass = || {
+                    // Answered before the test hears of the pass and changes it.
+                    let more = left.load(Ordering::SeqCst);
                     passed.send(()).unwrap();
-                    left.load(Ordering::SeqCst)
+                    more
                 };
-                run_passes(pass, || closing.load(Ordering::SeqCst))
+                run_passes(&own, pass, || closing.load(Ordering::SeqCst))
             });
             let next = |wait: Duration| passes.recv_timeout(wait).is_ok();
             let soon = LOOP_INTERVAL * 5;
@@ -1205,10 +1216,10 @@ mod loop_tests {
             left.store(false, Ordering::SeqCst);
             let polled = next(soon);
             let rested = !next(LOOP_INTERVAL * 2);
-            wake();
+            signal(&own);
             let woken = next(soon);
             closing.store(true, Ordering::SeqCst);
-            wake();
+            signal(&own);
             assert_eq!([first, polled, rested, woken], [true; 4]);
         });
     }

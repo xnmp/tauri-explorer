@@ -1766,44 +1766,39 @@ mod tests {
         assert!(copied < 100, "{copied} files were copied after Cancel");
     }
 
-    /// One of the folders the threads are in has files that cannot be read:
-    /// the error must not wait for the others.
-    #[cfg(unix)]
+    /// The error must not wait for the folders beside it. Whichever folder the
+    /// first copied file is in loses its other files, so the thread already
+    /// there meets the error next: nothing here waits for another to start.
     #[test]
     fn a_file_that_fails_ends_the_copy_of_the_folders_beside_it() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempdir().unwrap();
         let src = dir.path().join("src");
-        for folder in 0..4 {
-            let big = src.join(format!("big{folder}"));
+        let names: Vec<_> = (0..4).map(|folder| format!("big{folder}")).collect();
+        for name in &names {
+            let big = src.join(name);
             fs::create_dir_all(&big).unwrap();
             for file in 0..2000 {
-                let path = big.join(format!("f{file}"));
-                fs::write(&path, "x").unwrap();
-                if folder == 0 && file % 10 == 0 {
-                    fs::set_permissions(&path, fs::Permissions::from_mode(0o0)).unwrap();
-                }
+                fs::write(big.join(format!("f{file}")), "x").unwrap();
             }
-        }
-        if fs::File::open(src.join("big0").join("f0")).is_ok() {
-            return; // root reads everything
         }
         let meta = fs::symlink_metadata(&src).unwrap();
         let dst = dir.path().join("dst");
-        // The first files take as long as a report's interval each, so that the
-        // thread in `big0` gets to run however busy the machine is.
-        let reports = std::sync::atomic::AtomicUsize::new(0);
-        let report = |_| {
-            if reports.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 200 {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
+        let once = std::sync::Once::new();
+        let report = |p: crate::progress::ByteProgress| {
+            once.call_once(|| {
+                let failing = Path::new(&p.current_file).parent().unwrap();
+                for file in 0..2000 {
+                    fs::remove_file(failing.join(format!("f{file}"))).unwrap();
+                }
+            });
         };
         let mut tracker = detached_tracker().report_to(&report);
         let error = copy_with(&src, &dst, &meta, &mut tracker, Some(&FanOut::for_tests()))
-            .expect_err("some files cannot be read");
-        assert!(matches!(error, AppError::PermissionDenied(_)), "{error:?}");
+            .expect_err("some files are gone");
+        assert!(!error.to_string().contains("Another part"), "{error:?}");
+        // Waiting for them would copy all of the other three.
         let copied = contents(&dst).values().flatten().count();
-        assert!(copied < 1500, "{copied} files were copied");
+        assert!(copied < 6000, "{copied} files were copied");
     }
 
     /// A symlink cycle inside a copied tree must not cause unbounded recursion:

@@ -25,6 +25,8 @@ pub enum Side {
 }
 
 impl Side {
+    pub const ALL: [Side; 4] = [Side::Left, Side::Right, Side::Up, Side::Down];
+
     pub(crate) fn axis(self) -> Axis {
         match self {
             Side::Left | Side::Right => Axis::Row,

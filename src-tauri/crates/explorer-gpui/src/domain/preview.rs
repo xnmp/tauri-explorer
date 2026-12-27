@@ -7,6 +7,8 @@
 
 use crate::domain::file_types::{self, extension, IconCategory};
 use crate::domain::format::format_size;
+use crate::domain::marquee::Rect;
+use crate::domain::pane_tree::Side;
 
 // ── Classification ────────────────────────────────────────────────────────
 
@@ -96,6 +98,19 @@ pub enum DockPosition {
 }
 
 impl DockPosition {
+    /// The sides of the panes it can stand on.
+    pub const SIDES: [Side; 3] = [Side::Right, Side::Down, Side::Up];
+
+    /// The dock on `side` of the panes; there is none on the left.
+    pub fn on(side: Side) -> Option<DockPosition> {
+        match side {
+            Side::Left => None,
+            Side::Right => Some(DockPosition::Right),
+            Side::Up => Some(DockPosition::Top),
+            Side::Down => Some(DockPosition::Bottom),
+        }
+    }
+
     pub fn is_vertical(self) -> bool {
         self != DockPosition::Right
     }
@@ -108,6 +123,16 @@ pub enum DockMode {
     Bottom,
     Top,
     Auto,
+}
+
+impl From<DockPosition> for DockMode {
+    fn from(position: DockPosition) -> DockMode {
+        match position {
+            DockPosition::Right => DockMode::Right,
+            DockPosition::Bottom => DockMode::Bottom,
+            DockPosition::Top => DockMode::Top,
+        }
+    }
 }
 
 impl DockMode {
@@ -164,6 +189,32 @@ pub fn auto_dock(width: f32, height: f32) -> DockPosition {
         DockPosition::Top
     } else {
         DockPosition::Bottom
+    }
+}
+
+/// The file area a top or bottom dock always leaves (#699), and the least
+/// height it takes itself, in design px.
+pub const DOCK_FILE_FLOOR: f32 = 120.0;
+pub const DOCK_LEAST: f32 = 4.0;
+
+/// The box a dock at `position` takes of `area`, `gap` from the panes it
+/// shares it with. `size`, its width or height, is what it asks for.
+pub fn dock_box(area: &Rect, position: DockPosition, size: f32, gap: f32, scale: f32) -> Rect {
+    let left = area.height() - gap - DOCK_FILE_FLOOR * scale;
+    let height = size.min(left.max(DOCK_LEAST * scale));
+    match position {
+        DockPosition::Right => Rect {
+            left: area.right - size,
+            ..*area
+        },
+        DockPosition::Bottom => Rect {
+            top: area.bottom - height,
+            ..*area
+        },
+        DockPosition::Top => Rect {
+            bottom: area.top + height,
+            ..*area
+        },
     }
 }
 
@@ -959,6 +1010,37 @@ mod tests {
         ];
         for (name, is_dir, kind) in cases {
             assert_eq!(classify(name, is_dir), kind, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_dock_takes_its_edge_and_yields_height_to_the_files() {
+        let area = Rect::new(100.0, 50.0, 1100.0, 650.0);
+        let at = |position, size| dock_box(&area, position, size, 8.0, 1.0);
+        let (right, bottom, top) = (DockPosition::Right, DockPosition::Bottom, DockPosition::Top);
+        assert_eq!(at(right, 240.0), Rect::new(860.0, 50.0, 1100.0, 650.0));
+        assert_eq!(at(bottom, 240.0), Rect::new(100.0, 410.0, 1100.0, 650.0));
+        assert_eq!(at(top, 240.0), Rect::new(100.0, 50.0, 1100.0, 290.0));
+        assert_eq!(at(bottom, 600.0).height(), 472.0, "the files keep 120");
+        assert_eq!(at(right, 600.0).height(), 600.0);
+        let zoomed = dock_box(&area, bottom, 600.0, 8.0, 1.5);
+        assert_eq!(zoomed.height(), 412.0, "by the zoom");
+        let short = Rect::new(0.0, 0.0, 400.0, 60.0);
+        assert_eq!(
+            dock_box(&short, top, 240.0, 8.0, 1.0).height(),
+            4.0,
+            "never nothing"
+        );
+    }
+
+    #[test]
+    fn each_dock_edge_is_a_side_of_the_panes() {
+        let docks = DockPosition::SIDES.map(DockPosition::on);
+        let all = [DockPosition::Right, DockPosition::Bottom, DockPosition::Top];
+        assert_eq!(docks, all.map(Some));
+        assert_eq!(DockPosition::on(Side::Left), None);
+        for position in all {
+            assert_eq!(DockMode::from(position).resolve(900.0, 900.0), position);
         }
     }
 

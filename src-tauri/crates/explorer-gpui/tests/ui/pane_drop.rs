@@ -1,6 +1,6 @@
 //! Bookmarks, Miller folders and tabs dropped on a pane's edge
 //! open in a new pane there (#2369), and another pane moves there (#2466): the right folder, side and pane, a
-//! highlight exactly where the pane then stands, and nothing lit or changed
+//! highlight exactly where the pane then stands (the preview too, #2469), and nothing lit or changed
 //! by any other release.
 
 use crate::common;
@@ -1029,6 +1029,215 @@ fn a_click_on_the_bar_is_still_a_click(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| !cx.has_active_drag()), "a lone pane");
     release(cx, &fx, area.center());
     assert_eq!(panes(cx, &fx), [pane]);
+}
+
+// ── The preview to another edge (#2469) ──────────────────────────────────
+
+/// What the preview is dragged by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PreviewGrip {
+    /// The dots at its top, over a file with the info rows hidden.
+    Handle,
+    /// The name over a file.
+    Header,
+    /// Nothing selected: the whole pane.
+    Empty,
+    /// The title in a framed layout's border.
+    Title,
+}
+
+fn with_preview(
+    cx: &mut TestAppContext,
+    grip: PreviewGrip,
+    settings: impl FnOnce(&mut Settings),
+) -> Fixture {
+    let fx = fixture_with(cx, |s| {
+        s.show_preview_pane = true;
+        s.show_preview_info = grip == PreviewGrip::Header;
+        settings(s);
+    });
+    if grip != PreviewGrip::Empty {
+        cx.simulate_keystrokes(fx.handle, "n o");
+        settle(cx, &fx);
+        let empty = find(cx, &fx, "preview-empty");
+        assert_eq!(empty, None, "notes.txt is previewed");
+    }
+    fx
+}
+
+fn preview_grip_at(cx: &mut TestAppContext, fx: &Fixture, grip: PreviewGrip) -> Point<Pixels> {
+    let id = match grip {
+        PreviewGrip::Handle => "preview-move",
+        PreviewGrip::Header => "preview-header",
+        PreviewGrip::Empty => "preview-empty",
+        PreviewGrip::Title => {
+            let texts = cx.update_window(fx.handle, |_, w, _| {
+                let texts = gpui_kit::base::test_support::texts(w);
+                let title = texts.into_iter().find(|t| t.text() == "Preview");
+                title.map(|t| t.bounds().center())
+            });
+            return texts.unwrap().expect("its title");
+        }
+    };
+    let grip = find(cx, fx, id).unwrap_or_else(|| panic!("{id} drawn"));
+    grip.center()
+}
+
+/// The preview's whole box, its frame with it.
+fn preview_box(cx: &mut TestAppContext, fx: &Fixture) -> Bounds<Pixels> {
+    let framed = find(cx, fx, "preview-box");
+    framed.or_else(|| find(cx, fx, "preview-dock")).unwrap()
+}
+
+/// The room the preview shares with the panes.
+fn dock_room(cx: &mut TestAppContext, fx: &Fixture) -> Bounds<Pixels> {
+    let main = find(cx, fx, "main-content").unwrap();
+    let column = pane_column(cx, fx);
+    column.union(&preview_box(cx, fx)).intersect(&main)
+}
+
+fn position(cx: &mut TestAppContext) -> String {
+    cx.update(|cx| AppState::get(cx).settings.preview_pane_position.clone())
+}
+
+fn preview_side(dock: &str) -> Side {
+    match dock {
+        "right" => Side::Right,
+        "bottom" => Side::Down,
+        _ => Side::Up,
+    }
+}
+
+/// Carries the preview from `from` to each other dock and drops it there:
+/// it lands in the box that was lit, and its position is saved.
+fn assert_docks(cx: &mut TestAppContext, fx: &Fixture, grip: PreviewGrip, case: &str) {
+    for dock in ["bottom", "top", "right", "top", "bottom", "right"] {
+        let case = format!("{case}, {grip:?} to {dock}");
+        let (before, tab) = (position(cx), panes(cx, fx));
+        let from = preview_grip_at(cx, fx, grip);
+        let to = edge(dock_room(cx, fx), preview_side(dock), 30.);
+        hold(cx, fx, from, to);
+        let highlight = lit(cx, fx).unwrap_or_else(|| panic!("{case}: lit"));
+        assert_eq!(position(cx), before, "{case}: nothing moves yet");
+        let cursor = cx.update(|cx| cx.active_drag_cursor_style());
+        assert_eq!(cursor, Some(CursorStyle::Arrow), "{case}: allowed there");
+        release(cx, fx, to);
+
+        assert_eq!(position(cx), dock, "{case}");
+        let (landed, files) = (preview_box(cx, fx), pane_column(cx, fx));
+        assert_same_box(highlight, landed, &case);
+        let beyond = match preview_side(dock) {
+            Side::Right => landed.left() >= files.right(),
+            Side::Down => landed.top() >= files.bottom(),
+            _ => landed.bottom() <= files.top(),
+        };
+        assert!(beyond, "{case}: {landed:?} beside {files:?}");
+        assert_eq!(panes(cx, fx), tab, "{case}: no pane opens");
+        assert_eq!((lit(cx, fx), glow(cx, fx)), (None, None), "{case}");
+        assert!(cx.update(|cx| !cx.has_active_drag()), "{case}: over");
+    }
+}
+
+#[gpui_kit::test]
+fn the_preview_docks_at_the_edge_it_is_dragged_to(cx: &mut TestAppContext) {
+    let layouts = [
+        DEFAULT_ID,
+        FLOATING_ISLANDS_ID,
+        "soft-cards",
+        TERMINAL_ID,
+        "bevel",
+    ];
+    for layout in layouts {
+        let framed = [TERMINAL_ID, "bevel"].contains(&layout);
+        let grips = [PreviewGrip::Handle, PreviewGrip::Header, PreviewGrip::Empty];
+        let title = framed.then_some(PreviewGrip::Title);
+        for grip in grips.into_iter().chain(title) {
+            let fx = with_preview(cx, grip, |s| s.layout_theme = layout.into());
+            assert_docks(cx, &fx, grip, layout);
+            cx.update_window(fx.handle, |_, w, _| w.remove_window())
+                .unwrap();
+        }
+    }
+}
+
+/// Zoomed, over a split and taller than the file list lets it be, it still
+/// lands in the lit box.
+#[gpui_kit::test]
+fn a_tall_preview_docks_in_the_box_that_was_lit(cx: &mut TestAppContext) {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID] {
+        let fx = with_preview(cx, PreviewGrip::Handle, |s| {
+            s.layout_theme = layout.into();
+            s.zoom_level = 140.;
+            s.preview_pane_height = 600.;
+        });
+        run(cx, &fx, CommandId::SplitDown);
+        cx.simulate_keystrokes(fx.handle, "n o");
+        settle(cx, &fx);
+        assert_docks(cx, &fx, PreviewGrip::Handle, layout);
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
+/// Over itself, at the edge it is on or off the panes the preview has
+/// nowhere to go; nor after Escape.
+#[gpui_kit::test]
+fn a_preview_that_would_not_move_lights_nothing(cx: &mut TestAppContext) {
+    let fx = with_preview(cx, PreviewGrip::Handle, |s| {
+        s.preview_pane_position = "auto".into();
+    });
+    let own = preview_box(cx, &fx);
+    let room = dock_room(cx, &fx);
+    let from = preview_grip_at(cx, &fx, PreviewGrip::Handle);
+    let side = find(cx, &fx, "sidebar").expect("sidebar").center();
+    let stays = [
+        own.center(),
+        edge(own, Side::Up, 40.),
+        point(own.left() - px(20.), room.center().y),
+        side,
+    ];
+    for at in stays {
+        hold(cx, &fx, from, at);
+        assert_eq!(lit(cx, &fx), None, "dark at {at:?}");
+        let cursor = cx.update(|cx| cx.active_drag_cursor_style());
+        assert_eq!(cursor, Some(CursorStyle::OperationNotAllowed));
+        release(cx, &fx, at);
+        assert_eq!(position(cx), "auto");
+    }
+    let to = edge(room, Side::Down, 40.);
+    hold(cx, &fx, from, to);
+    assert!(lit(cx, &fx).is_some());
+    cx.simulate_keystrokes(fx.handle, "escape");
+    settle(cx, &fx);
+    assert_eq!((lit(cx, &fx), glow(cx, &fx)), (None, None), "Escape");
+    release(cx, &fx, to);
+    assert_eq!(position(cx), "auto");
+
+    // Dropped, Auto gives way to the edge chosen.
+    hold(cx, &fx, from, to);
+    release(cx, &fx, to);
+    assert_eq!(position(cx), "bottom");
+}
+
+/// Below a bottom dock's separator the handle leaves it its press, and full
+/// screen has no handle.
+#[gpui_kit::test]
+fn the_preview_handle_leaves_the_separator_and_full_screen_alone(cx: &mut TestAppContext) {
+    let fx = with_preview(cx, PreviewGrip::Handle, |s| {
+        s.preview_pane_position = "bottom".into();
+    });
+    let own = preview_box(cx, &fx);
+    let at = point(own.center().x, own.top() + px(1.));
+    let to = point(at.x, at.y - px(50.));
+    hold(cx, &fx, at, to);
+    assert_eq!(lit(cx, &fx), None, "a resize");
+    release(cx, &fx, to);
+    assert_eq!(position(cx), "bottom");
+    let grown = preview_box(cx, &fx).size.height - own.size.height;
+    assert!((f32::from(grown) - 50.).abs() < 1., "{grown:?}");
+
+    run(cx, &fx, CommandId::OpenLargePreview);
+    assert_eq!(find(cx, &fx, "preview-move"), None);
 }
 
 // ── The highlight itself ─────────────────────────────────────────────────

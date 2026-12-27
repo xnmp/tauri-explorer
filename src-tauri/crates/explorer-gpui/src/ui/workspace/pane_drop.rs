@@ -1,7 +1,7 @@
 //! A sidebar place, a folder or one of this window's tabs that is not showing
 //! dropped on a pane's edge opens in a new pane there (#2369), and another pane of
-//! the tab moves there (#2466). Which side, where and how the highlight moves is
-//! `domain::pane_drop`.
+//! the tab moves there (#2466). The preview moves to another edge of them all
+//! (#2469). Which side, where and how the highlight moves is `domain::pane_drop`.
 //!
 //! What is lit is worked out anew each frame, from the drag in flight and
 //! the boxes and drop targets that frame placed, and a release opens a pane
@@ -9,7 +9,7 @@
 //! and a pane never lights while a folder under the pointer would take the
 //! drop.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui_kit::*;
@@ -20,13 +20,15 @@ use crate::domain::layout::Stroke;
 use crate::domain::marquee::Rect;
 use crate::domain::pane_drop::{self, Glow, Middle};
 use crate::domain::pane_reveal::Reveal;
+use crate::domain::preview::{dock_box, DockPosition};
 use crate::domain::wire;
 use crate::model::pane::PaneState;
 use crate::model::workspace::{PaneId, Side};
 use crate::ui::layout;
 use crate::ui::mutations;
 use crate::ui::pane::EntryDrag;
-use crate::ui::pane_grip::PaneGrip;
+use crate::ui::pane_grip::{Moves, PaneGrip};
+use crate::ui::preview;
 use crate::ui::sidebar::{BookmarkDrag, RowDrag};
 use crate::ui::theme::{hsla, Tokens};
 
@@ -36,15 +38,17 @@ pub(super) struct PaneDrop {
     /// lone pane whose Miller columns stand in an island of their own has
     /// two: a split takes the columns back in.
     boxes: Rc<RefCell<Vec<(PaneId, Rect)>>>,
+    /// The room the panes share with the docked preview, while it shows.
+    dock_room: Rc<Cell<Option<Rect>>>,
     lit: Option<NewPane>,
     glow: Glow,
 }
 
-/// Where a release opens a new pane, or moves one: beside which one, on
-/// which side, and the box it will take.
+/// Where a release opens a new pane, or moves one: beside which one (the
+/// preview goes beside them all), on which side, and the box it will take.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct NewPane {
-    beside: PaneId,
+    beside: Option<PaneId>,
     side: Side,
     rect: Rect,
 }
@@ -59,6 +63,13 @@ enum Dragged {
 impl PaneDrop {
     pub(super) fn begin_frame(&self) {
         self.boxes.borrow_mut().clear();
+        self.dock_room.set(None);
+    }
+
+    /// Records `el` as the room the panes share with the docked preview.
+    pub(super) fn record_dock_room<E: gpui_kit::base::ElementExt>(&self, el: E) -> E {
+        let room = self.dock_room.clone();
+        el.on_prepaint(move |b, _, _| room.set(Some(crate::ui::pane::rect(b))))
     }
 
     /// Records `el`, with `border` round it, as (part of) `pane`'s box.
@@ -109,8 +120,12 @@ impl WorkspaceView {
             return Some((Dragged::Folder(wire::to_wire(folder)), Middle::Keeps));
         }
         if let Some(d) = cx.active_drag_value::<PaneGrip>() {
-            return (d.source == cx.weak_entity())
-                .then_some((Dragged::Pane(d.pane), Middle::Splits));
+            return match d.moves {
+                Moves::Pane(pane) if d.source == cx.weak_entity() => {
+                    Some((Dragged::Pane(pane), Middle::Splits))
+                }
+                _ => None,
+            };
         }
         let tab = cx
             .active_drag_value::<DraggedTab>()?
@@ -126,11 +141,16 @@ impl WorkspaceView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Option<NewPane> {
-        let (dragged, middle) = self.opens_in_pane(cx)?;
         if self.file_picker.is_some() || self.modal_open(cx) {
             return None;
         }
         let point = (f32::from(at.x), f32::from(at.y));
+        if (cx.active_drag_value::<PaneGrip>())
+            .is_some_and(|d| d.moves == Moves::Preview && d.source == cx.weak_entity())
+        {
+            return self.preview_dock_at(point, window, cx);
+        }
+        let (dragged, middle) = self.opens_in_pane(cx)?;
         let (beside, area) = self.pane_drop.pane_at(point)?;
         if self.dialog_pane(cx) == Some(beside) {
             return None;
@@ -143,8 +163,15 @@ impl WorkspaceView {
             }
         }
         let tk = Tokens::in_window(window, cx);
-        let lit = self.pane_drop.lit.filter(|l| l.beside == beside);
-        let side = pane_drop::side_at(&area, point, middle, lit.map(|l| l.side), tk.scale)?;
+        let lit = self.pane_drop.lit.filter(|l| l.beside == Some(beside));
+        let side = pane_drop::side_at(
+            &area,
+            point,
+            &Side::ALL,
+            middle,
+            lit.map(|l| l.side),
+            tk.scale,
+        )?;
         let gap = tk.px(layout::tokens(window, cx).pane_divider / 2.0) * 2.;
         let gap = f32::from(gap);
         let rect = match dragged {
@@ -157,7 +184,40 @@ impl WorkspaceView {
             }
             Dragged::Folder(_) | Dragged::Tab(_) => pane_drop::new_pane(&area, side, gap),
         };
+        let beside = Some(beside);
         Some(NewPane { beside, side, rect })
+    }
+
+    /// Where a release of the preview at `at` docks it, if that moves it.
+    fn preview_dock_at(
+        &self,
+        at: (f32, f32),
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<NewPane> {
+        let room = self.pane_drop.dock_room.get()?;
+        let settings = self.effective_settings(cx);
+        let (tk, lt) = (Tokens::in_window(window, cx), layout::tokens(window, cx));
+        let dock = |position| {
+            let (size, gap) = self.dock_size(position, &settings, &tk, &lt, cx);
+            dock_box(&room, position, size.into(), gap.into(), tk.scale)
+        };
+        let now = preview::dock_position(&settings, window);
+        // A tall one covers most of the room, so over itself the window's
+        // edges still count: not the top, where its grips are.
+        let (sides, middle) = match dock(now).contains(at) {
+            true => (&[Side::Right, Side::Down][..], Middle::Keeps),
+            false => (&DockPosition::SIDES[..], Middle::Splits),
+        };
+        let lit = self.pane_drop.lit.map(|l| l.side);
+        let lit = lit.filter(|side| sides.contains(side));
+        let side = pane_drop::side_at(&room, at, sides, middle, lit, tk.scale)?;
+        let position = DockPosition::on(side).filter(|p| *p != now)?;
+        Some(NewPane {
+            beside: None,
+            side,
+            rect: dock(position),
+        })
     }
 
     /// Whether a release at `at` would open a new pane.
@@ -253,21 +313,29 @@ impl WorkspaceView {
         if self.pane_drop.lit.is_none() {
             return false;
         }
-        let (Some(place), Some((dragged, _))) =
-            (self.new_pane_at(at, window, cx), self.opens_in_pane(cx))
-        else {
+        let Some(place) = self.new_pane_at(at, window, cx) else {
+            return false;
+        };
+        let Some(beside) = place.beside else {
+            mutations::cancel_drag(window, cx);
+            if let Some(position) = DockPosition::on(place.side) {
+                self.dock_preview(|_| position.into(), cx);
+            }
+            return true;
+        };
+        let Some((dragged, _)) = self.opens_in_pane(cx) else {
             return false;
         };
         mutations::cancel_drag(window, cx);
         self.finish_closing(window, cx);
         self.end_address_edit(window, cx);
         match dragged {
-            Dragged::Folder(path) => self.split_at(place.beside, &path, place.side, window, cx),
-            Dragged::Tab(tab) => self.merge_tab(tab, place.beside, place.side, window, cx),
+            Dragged::Folder(path) => self.split_at(beside, &path, place.side, window, cx),
+            Dragged::Tab(tab) => self.merge_tab(tab, beside, place.side, window, cx),
             Dragged::Pane(pane) => {
                 let was_active = self.model.active_pane();
-                if self.model.move_pane(pane, place.beside, place.side) {
-                    self.show_split(place.beside, was_active, window, cx);
+                if self.model.move_pane(pane, beside, place.side) {
+                    self.show_split(beside, was_active, window, cx);
                 }
             }
         }

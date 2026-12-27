@@ -1338,19 +1338,7 @@ where
             )
         })
         .on_drag(drag, move |_, pointer, _, cx| {
-            let picture = crate::ui::pane::drag_ghost::GhostPicture {
-                name: label.clone(),
-                is_dir: true,
-                is_git: false,
-                is_symlink: false,
-                box_size: 16.,
-                glyph: 16.,
-                thumb: None,
-                folder: None,
-            };
-            cx.new(|_| {
-                crate::ui::pane::drag_ghost::DragGhost::new(1, &label, Some(picture), pointer)
-            })
+            cx.new(|_| crate::ui::pane::drag_ghost::DragGhost::folder(&label, pointer))
         })
 }
 

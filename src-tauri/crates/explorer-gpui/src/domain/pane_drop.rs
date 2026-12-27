@@ -1,5 +1,5 @@
 //! Dropping a folder or a tab on a pane's edge opens it in a new pane there
-//! (#2369): which side the pointer asks for, the box the new pane will take,
+//! (#2369), and dropping another pane moves it there (#2466): which side the pointer asks for, the box the new pane will take,
 //! and the highlight's motion over it. Pure: `ui::workspace::pane_drop`
 //! paints it.
 
@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::marquee::Rect;
 use super::pane_reveal;
-use super::pane_tree::Side;
+use super::pane_tree::{Axis, Node, Side};
 
 /// What the middle of a pane does with the drag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,31 +60,46 @@ pub fn side_at(
     (share(side) <= limit).then_some(side)
 }
 
+/// The two boxes a split at `ratio` makes of `area`, `gap` apart.
+fn halves(area: &Rect, axis: Axis, ratio: f32, gap: f32) -> (Rect, Rect) {
+    let half = gap / 2.0;
+    let (mut first, mut second) = (*area, *area);
+    match axis {
+        Axis::Row => {
+            let x = area.left + area.width() * ratio;
+            (first.right, second.left) = (x - half, x + half);
+        }
+        Axis::Column => {
+            let y = area.top + area.height() * ratio;
+            (first.bottom, second.top) = (y - half, y + half);
+        }
+    }
+    (first, second)
+}
+
 /// The box of a new pane on `side` of `area`: half of it, short of the
 /// middle by half the `gap` between split panes.
 pub fn new_pane(area: &Rect, side: Side, gap: f32) -> Rect {
-    let (x, y) = (
-        (area.left + area.right) / 2.0,
-        (area.top + area.bottom) / 2.0,
-    );
-    let half = gap / 2.0;
-    match side {
-        Side::Left => Rect {
-            right: x - half,
-            ..*area
-        },
-        Side::Right => Rect {
-            left: x + half,
-            ..*area
-        },
-        Side::Up => Rect {
-            bottom: y - half,
-            ..*area
-        },
-        Side::Down => Rect {
-            top: y + half,
-            ..*area
-        },
+    let (first, second) = halves(area, side.axis(), 0.5, gap);
+    match side.before() {
+        true => first,
+        false => second,
+    }
+}
+
+/// The box of `pane` in the layout `root` of `area`.
+pub fn pane_box<T: PartialEq>(root: &Node<T>, pane: &T, area: &Rect, gap: f32) -> Option<Rect> {
+    match root {
+        Node::Leaf(leaf) => (leaf == pane).then_some(*area),
+        Node::Split {
+            axis,
+            ratio,
+            first,
+            second,
+        } => {
+            let (a, b) = halves(area, *axis, *ratio, gap);
+            pane_box(first, pane, &a, gap).or_else(|| pane_box(second, pane, &b, gap))
+        }
     }
 }
 
@@ -217,6 +232,23 @@ mod tests {
             new_pane(&PANE, Side::Up, 6.0),
             Rect::new(100.0, 50.0, 1100.0, 347.0)
         );
+    }
+
+    #[test]
+    fn a_panes_box_allows_for_the_gutters_round_it() {
+        let split = |axis, ratio, first, second| Node::Split {
+            axis,
+            ratio,
+            first: Box::new(first),
+            second: Box::new(second),
+        };
+        let column = split(Axis::Column, 0.5, Node::Leaf(2), Node::Leaf(3));
+        let root = split(Axis::Row, 0.25, Node::Leaf(1), column);
+        let of = |pane| pane_box(&root, &pane, &PANE, 6.0);
+        assert_eq!(of(1), Some(Rect::new(100.0, 50.0, 347.0, 650.0)));
+        assert_eq!(of(2), Some(Rect::new(353.0, 50.0, 1100.0, 347.0)));
+        assert_eq!(of(3), Some(Rect::new(353.0, 353.0, 1100.0, 650.0)));
+        assert_eq!(of(4), None);
     }
 
     #[test]

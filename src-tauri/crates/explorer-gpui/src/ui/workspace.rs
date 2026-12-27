@@ -51,6 +51,7 @@ use crate::ui::keyed;
 use crate::ui::layout::{self, FrameText};
 use crate::ui::open_with::OpenWithView;
 use crate::ui::pane::{EntryDrag, PaneEvent, PaneView};
+use crate::ui::pane_grip::PaneGrip;
 use crate::ui::pane_title::{self, PaneTitle};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind, Place};
 use crate::ui::plugin_surface::PluginSurfaceView;
@@ -217,19 +218,22 @@ struct SplitOwner {
     this: WeakEntity<WorkspaceView>,
     tab: u64,
     epoch: u64,
-    /// Each pane's title and frame foot.
-    captions: HashMap<PaneId, (SharedString, Option<SharedString>)>,
+    /// Each pane's title, frame foot and grip.
+    captions: HashMap<PaneId, Caption>,
 }
+
+type Caption = (SharedString, Option<SharedString>, Option<PaneGrip>);
 
 impl SplitOwner {
     /// What pane `id`'s frame says.
     fn frame_text(&self, id: PaneId, active: bool) -> Option<FrameText> {
-        let (title, foot) = self.captions.get(&id)?.clone();
+        let (title, foot, grip) = self.captions.get(&id)?.clone();
         Some(FrameText {
             title,
             foot,
             active,
             icon: Some(Picture::Folder),
+            grip,
             ..Default::default()
         })
     }
@@ -3116,7 +3120,7 @@ impl WorkspaceView {
         let shown = lt.title_raise <= 0. && self.titles_itself(id, lt, cx);
         let this = this.clone();
         shown.then(|| {
-            pane_title::row(self.title_name(id, active, cx), tk)
+            pane_title::row(self.title_name(id, &this, active, cx), tk)
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     this.update(cx, |ws, cx| ws.activate_pane(id, window, cx))
                         .ok();
@@ -3148,13 +3152,30 @@ impl WorkspaceView {
         self.pane_names(&panes, cx).swap_remove(at).into()
     }
 
-    fn title_name(&self, id: PaneId, active: bool, cx: &App) -> pane_title::Name {
+    /// What drags pane `id` to another place in its tab, if it has one.
+    fn pane_grip(&self, id: PaneId, this: &WeakEntity<Self>, cx: &App) -> Option<PaneGrip> {
+        let panes = self.staying(self.model.active_tab()).panes();
+        (panes.len() > 1 && panes.contains(&id)).then(|| PaneGrip {
+            pane: id,
+            name: self.pane_name(id, cx),
+            source: this.clone(),
+        })
+    }
+
+    fn title_name(
+        &self,
+        id: PaneId,
+        this: &WeakEntity<Self>,
+        active: bool,
+        cx: &App,
+    ) -> pane_title::Name {
         let pane = self.panes[&id].read(cx);
         pane_title::Name {
             pane: id,
             name: self.pane_name(id, cx),
             path: wire::display(pane.state.path()).into(),
             active,
+            grip: self.pane_grip(id, this, cx),
         }
     }
 
@@ -3241,7 +3262,7 @@ impl WorkspaceView {
                 let (frame, kids) = match &title {
                     Some(title) => {
                         let content = title.content(frame, &lt.split_active, tk).children(kids);
-                        let label = title.label(self.title_name(*id, active, cx), tk);
+                        let label = title.label(self.title_name(*id, &owner.this, active, cx), tk);
                         let label = match held {
                             // The held frame lies over this edge.
                             Some((false, false)) => deferred(label).into_any_element(),
@@ -4145,6 +4166,7 @@ impl WorkspaceView {
                 .border
                 .map(|b| theme::hsla(b.color))
                 .unwrap_or_else(|| tk.c(|t| t.address_bar_stroke));
+            let grip = self.pane_grip(pane_id, &cx.weak_entity(), cx);
             let bar_mono = ab.mono.then(|| crate::ui::layout::mono_font(lt, cx));
             div()
                 .id("breadcrumbs")
@@ -4202,6 +4224,7 @@ impl WorkspaceView {
                     this.activate_pane(pane_id, w, cx);
                     this.begin_address_edit(w, cx)
                 }))
+                .when_some(grip, |d, grip| grip.on(d))
                 .child({
                     let el = div()
                         .id("crumb-anchor")
@@ -5031,8 +5054,9 @@ impl Render for WorkspaceView {
         } else {
             HashMap::new()
         };
+        let this = cx.weak_entity();
         let owner = SplitOwner {
-            this: cx.entity().downgrade(),
+            this: this.clone(),
             tab: tab.id,
             epoch: self.split_epoch,
             captions: pane_ids
@@ -5045,7 +5069,8 @@ impl Render for WorkspaceView {
                         true => self.pane_name(*id, cx),
                         false => SharedString::default(),
                     };
-                    (*id, (title, foot.filter(|_| settings.show_status_bar)))
+                    let foot = foot.filter(|_| settings.show_status_bar);
+                    (*id, (title, foot, self.pane_grip(*id, &this, cx)))
                 })
                 .collect(),
         };
@@ -5198,7 +5223,7 @@ impl Render for WorkspaceView {
                 Some(title) => {
                     let content = div().flex().flex_col().flex_1().min_h_0().min_w_0();
                     let content = title.content(content, &lt.panes, &tk).child(pane);
-                    let label = title.label(self.title_name(active_id, true, cx), &tk);
+                    let label = title.label(self.title_name(active_id, &owner_view, true, cx), &tk);
                     (title
                         .boxed(files, &lt.panes, lt.app.color, None, None, &tk)
                         .relative())
@@ -5254,6 +5279,7 @@ impl Render for WorkspaceView {
                     crate::ui::mutations::pointer_released(cx);
                 }
             })
+            .on_drag_move::<PaneGrip>(cx.listener(Self::pane_dragged))
             // `executeCommand`: a command whose `when` is false does not
             // run, wherever in the window it would be handled (a pane's
             // file-list commands included) and however it was started.

@@ -52,6 +52,16 @@ impl Rect {
         (!r.is_empty()).then_some(r)
     }
 
+    /// The smallest rectangle round both.
+    pub fn union(&self, other: &Rect) -> Rect {
+        Rect::new(
+            self.left.min(other.left),
+            self.top.min(other.top),
+            self.right.max(other.right),
+            self.bottom.max(other.bottom),
+        )
+    }
+
     pub fn contains(&self, (x, y): (f32, f32)) -> bool {
         x >= self.left && x <= self.right && y >= self.top && y <= self.bottom
     }

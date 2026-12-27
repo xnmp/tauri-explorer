@@ -193,12 +193,14 @@ impl PaneView {
     }
 
     /// The thumbnail `key` of the file `name`, covering a `width` by
-    /// `height` box; `None` until there is something to draw.
+    /// `height` box with `radius` corners; `None` until there is something to
+    /// draw.
     pub(super) fn covering_thumbnail(
         &self,
         key: ThumbKey,
         name: &str,
         (width, height): (f32, f32),
+        radius: Pixels,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -211,6 +213,7 @@ impl PaneView {
             img(ImageSource::Render(image))
                 .w(width)
                 .h(height)
+                .rounded(radius)
                 .object_fit(ObjectFit::Cover)
                 .id(id)
                 .test_support()

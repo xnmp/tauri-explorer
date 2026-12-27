@@ -523,7 +523,7 @@ impl PaneView {
     }
 
     fn reveal_file_rect(&self, rect: Rect) {
-        let view = self.design_viewport().1;
+        let view = self.clear_height();
         let top = self.file_scroll_top();
         if rect.y < top + GRID_TOP {
             self.set_file_scroll_top(rect.y - GRID_TOP);
@@ -826,7 +826,7 @@ impl PaneView {
         };
         self.hold_file_view_anchor(anchor, &layout);
         let view = self.design_viewport().1;
-        let max = (layout.height - view).max(0.0);
+        let max = (layout.height - self.clear_height()).max(0.0);
         if self.file_scroll_top() > max {
             self.set_file_scroll_top(max);
         }
@@ -909,7 +909,7 @@ impl PaneView {
                 div()
                     .relative()
                     .w_full()
-                    .h(tk.px(layout.height))
+                    .h(tk.px(layout.height + self.card_room))
                     .child(self.scroller_probe())
                     // Connectors first, so every tile paints over them.
                     .children(lines)
@@ -1259,7 +1259,7 @@ impl PaneView {
             size,
             form: ThumbForm::Full,
         };
-        self.covering_thumbnail(key, name, (width, height), tk, cx)
+        self.covering_thumbnail(key, name, (width, height), px(0.), tk, cx)
     }
 
     /// In place of a picture there is none of: a spinner while it is made.
@@ -1314,7 +1314,7 @@ impl PaneView {
             .filter(|_| !item.busy)
             .and_then(|p| match (entry, &texts) {
                 (Some(pos), Some(texts)) => self.thumb_key(pos, texts, tile_size).and_then(|k| {
-                    self.covering_thumbnail(k, &texts.name, (inner, sizes.image), tk, cx)
+                    self.covering_thumbnail(k, &texts.name, (inner, sizes.image), px(0.), tk, cx)
                 }),
                 _ => self.loose_thumbnail(p, item.version, tile_size, (inner, sizes.image), tk, cx),
             })

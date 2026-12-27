@@ -152,6 +152,8 @@ pub struct AppState {
     pub home: String,
     /// The file clipboard as last observed (`ui::clipboard` keeps it).
     pub clipboard: crate::domain::clipboard::Mirror,
+    /// What the clipboard card offers (`ui::clipboard` keeps it).
+    pub clipboard_offer: Option<crate::domain::clipboard::Offer>,
     /// Clipboard-image pastes still running, per window (#722).
     pub image_pastes: crate::domain::clipboard::ImagePastes,
     /// The OS file clipboard. [`AppState::new`] gives an in-process one,
@@ -733,6 +735,7 @@ impl AppState {
             quitting: false,
             home,
             clipboard: Default::default(),
+            clipboard_offer: None,
             image_pastes: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             os_clipboard: Rc::new(crate::model::clipboard::Memory::default()),

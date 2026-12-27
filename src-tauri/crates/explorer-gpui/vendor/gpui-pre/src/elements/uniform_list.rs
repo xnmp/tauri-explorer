@@ -502,8 +502,10 @@ impl Element for UniformList {
                         / item_height_f64)
                         .floor()
                         .max(0.0) as usize;
+                    // explorer-gpui patch: items also show in the bottom padding.
                     let last_visible_element_ix = ((scroll_top
                         + padded_bounds.size.height.to_f64()
+                        + padding.bottom.to_f64()
                         - lead)
                         / item_height_f64)
                         .ceil()

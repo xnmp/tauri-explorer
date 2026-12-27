@@ -154,7 +154,7 @@ impl PaneView {
         };
         let content =
             group_offsets(geometry).last().copied().unwrap_or(0.0) + 2.0 * super::tiles::GRID_TOP;
-        let max = (content - self.design_viewport().1).max(0.0);
+        let max = (content - self.clear_height()).max(0.0);
         self.set_tiles_scroll_top(target.clamp(0.0, max));
     }
 
@@ -168,7 +168,7 @@ impl PaneView {
         let label = b.label.map_or(0.0, |_| STACKED_LABEL_HEIGHT);
         let top = model.offsets[group] + b.top - label;
         let bottom = model.offsets[group] + b.top + b.height;
-        let view = self.design_viewport().1 - 2.0 * super::tiles::GRID_TOP;
+        let view = self.clear_height() - 2.0 * super::tiles::GRID_TOP;
         let current = self.tiles_scroll_top(false);
         if let Some(target) = tile_anchor::reveal_target(current, view, top, bottom) {
             self.set_tiles_scroll_top(target);

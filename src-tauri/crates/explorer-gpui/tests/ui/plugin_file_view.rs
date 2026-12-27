@@ -10,12 +10,13 @@ use std::sync::{Arc, Mutex};
 
 use common::ai::{fixture, Fixture, Scripted};
 use common::layout::{self, Axis, Role};
+use explorer_gpui::domain::clipboard::Op;
 use explorer_gpui::domain::commands::{CommandId, Origin};
 use explorer_gpui::domain::navigation::ViewMode;
 use explorer_gpui::model::plugins::{Memory, Package};
-use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::plugins;
+use explorer_gpui::ui::{self, actions::Run};
 use explorer_platform::installed_plugins::file_view::{FileViewUpdate, UPDATE};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
@@ -640,6 +641,35 @@ fn renaming_a_tile_edits_the_file(cx: &mut TestAppContext) {
     v.fx.keys(cx, "enter");
     assert!(v.fx.root.join("renamed.png").exists());
     assert!(!v.fx.root.join("b.png").exists());
+}
+
+/// The last tile scrolls clear of the clipboard card (#2470).
+#[gpui_kit::test]
+fn the_last_tile_scrolls_clear_of_the_clipboard_card(cx: &mut TestAppContext) {
+    let names: Vec<String> = (0..300).map(|i| format!("f{i:03}.txt")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let v = View::open(cx, &refs, &[]);
+    v.push(
+        cx,
+        json!({"reset": true, "groups": [{"id": "g0", "title": "cover",
+            "path": v.fx.path(&names[0]), "available": true, "count": 2,
+            "members": [v.fx.path(&names[1])]}]}),
+    );
+    let elsewhere = tempfile::tempdir().unwrap();
+    let copied = elsewhere.path().join("photo.txt");
+    std::fs::write(&copied, "").unwrap();
+    let copied = vec![copied.to_str().unwrap().to_string()];
+    cx.update(|cx| ui::clipboard::publish(copied, Op::Copy, cx).detach());
+    v.fx.settle(cx);
+    v.fx.keys(cx, "end");
+    let pane = v.fx.ws.read_with(cx, |ws, _| ws.workspace().active_pane());
+    let last = v.entry(&names[299]);
+    let (last, card) = v.fx.with_window(cx, |w, _| {
+        let card = gpui_kit::SharedString::from(format!("clipboard-card-{pane}"));
+        let last = gpui_kit::SharedString::from(last);
+        (w.find(last).bounds(), w.find(card).bounds())
+    });
+    assert!(last.bottom() <= card.top(), "{last:?} {card:?}");
 }
 
 #[gpui_kit::test]

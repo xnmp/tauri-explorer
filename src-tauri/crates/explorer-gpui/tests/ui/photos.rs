@@ -12,6 +12,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::navigation::ViewMode;
+use explorer_gpui::domain::paths::basename;
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
 use explorer_gpui::ui::actions::Run;
@@ -165,9 +166,7 @@ fn path(fx: &Fixture, name: &str) -> String {
 }
 
 fn base_names<'a>(paths: impl Iterator<Item = &'a str>) -> Vec<String> {
-    paths
-        .map(|p| p.rsplit('/').next().unwrap().to_string())
-        .collect()
+    paths.map(|p| basename(p).to_string()).collect()
 }
 
 /// The entries listed, in order.

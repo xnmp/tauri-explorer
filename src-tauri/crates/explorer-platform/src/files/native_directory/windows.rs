@@ -38,7 +38,7 @@ use windows::{
         },
         Security::SECURITY_DESCRIPTOR,
         Storage::FileSystem::{
-            FileAttributeTagInfo, FileBasicInfo, FileDispositionInfoEx,
+            FileAttributeTagInfo, FileBasicInfo, FileDispositionInfoEx, FileStandardInfo,
             GetFileInformationByHandleEx, GetVolumeInformationByHandleW,
             SetFileInformationByHandle, DELETE, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY,
             FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
@@ -47,7 +47,8 @@ use windows::{
             FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS, FILE_FLAG_BACKUP_SEMANTICS,
             FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_ID_INFO,
             FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_MODE,
-            FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, READ_CONTROL, SYNCHRONIZE,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TRAVERSE, READ_CONTROL,
+            SYNCHRONIZE,
         },
         System::IO::IO_STATUS_BLOCK,
     },
@@ -100,6 +101,22 @@ impl Directory {
     /// Removes this folder, which is empty.
     pub fn remove_self(&self) -> io::Result<()> {
         dispose(&self.file)
+    }
+
+    /// Whether someone has removed this folder, which its handle outlives.
+    pub fn is_removed(&self) -> bool {
+        let mut information = FILE_STANDARD_INFO::default();
+        // SAFETY: information is correctly sized and writable for this
+        // synchronous query.
+        let asked = unsafe {
+            GetFileInformationByHandleEx(
+                file_handle(&self.file),
+                FileStandardInfo,
+                ptr::from_mut(&mut information).cast(),
+                size_of::<FILE_STANDARD_INFO>() as u32,
+            )
+        };
+        asked.is_ok() && (information.DeletePending || information.NumberOfLinks == 0)
     }
 
     /// Whether `path` still names this folder.

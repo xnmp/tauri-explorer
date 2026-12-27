@@ -28,7 +28,7 @@ pub fn remove_with(path: &Path, fan_out: Option<&FanOut>) -> io::Result<()> {
         return fs::remove_dir_all(path);
     };
     let folder = Directory::open_to_remove(path)?;
-    if remove_on_threads(&folder, fan_out).is_ok() {
+    if remove_on_threads(&folder, fan_out).is_ok() || folder.is_removed() {
         return Ok(());
     }
     // `remove_dir_all` looks the path up anew.
@@ -182,12 +182,13 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_that_another_program_finishes_removing_is_removed() {
+    fn a_folder_that_another_program_removed_counts_as_removed() {
         let root = tempfile::tempdir().unwrap();
         let doomed = tree(root.path().join("doomed"), 1);
         let chosen = Directory::open_to_remove(&doomed).unwrap();
+        assert!(!chosen.is_removed());
         fs::remove_dir_all(&doomed).unwrap();
-        remove_on_threads(&chosen, &FanOut::for_tests()).unwrap();
+        assert!(chosen.is_removed());
     }
 
     /// A folder being emptied can be turned into a junction in place once it

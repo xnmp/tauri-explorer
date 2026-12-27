@@ -25,7 +25,7 @@ while (($#)); do
     -h|--help)
       echo "Usage: $0 [--source | --yes] [--build-only | --install-only] [--plugin-path FILE_OR_DIRECTORY]"
       echo "By default, install the latest GitHub release through pacman, without compiling."
-      echo "If no prebuilt package can be used, notify and ask before building from source; --yes accepts that build."
+      echo "If this checkout is newer than the release, or no prebuilt package can be used, notify and ask before building from source; --yes accepts that build."
       echo "--source builds this checkout instead. --build-only and --install-only also use the source build."
       echo "--build-only builds the package without sudo; a later --install-only installs it without rebuilding."
       echo "Queue TraceExplorer for installation on the next app launch when its package exists."
@@ -162,7 +162,7 @@ package_latest_release() {
     command -v "$tool" >/dev/null || build_needed "$tool is not installed" || return
   done
 
-  local channel release version tag deb digest installed actual epoch
+  local channel release version tag deb digest installed actual epoch checkout
   channel=$(curl -fsSL --retry 2 --max-time 30 "$RELEASE_CHANNEL") \
     || build_needed "could not reach the release channel" || return
   version=$(jq -r '.version // empty' <<<"$channel") \
@@ -190,6 +190,11 @@ package_latest_release() {
   installed=$(pacman -Q tauri-explorer 2>/dev/null || true)
   installed=${installed##* }
   if [[ -n $installed && $(vercmp "${installed%-*}" "${epoch:+$epoch:}$version") -ge 0 ]]; then
+    # A version bump lands in the checkout before its release is published.
+    checkout=$(sed -n 's/^pkgver=//p' PKGBUILD | head -n1)
+    epoch=$(recipe_epoch PKGBUILD)
+    [[ $(vercmp "${epoch:+$epoch:}$checkout" "${installed%-*}") -le 0 ]] \
+      || build_needed "this checkout is $checkout, newer than the latest release $version" || return
     echo "Tauri Explorer $installed is already up to date (latest release: $version)."
     UP_TO_DATE=1
     return 0

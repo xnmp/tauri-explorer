@@ -68,13 +68,19 @@ impl SidebarMode {
 }
 
 /// Where the edge of a sidebar in `mode` stands at pointer width `raw`: the
-/// style a release there leaves it in, and the full style's width. Under the
-/// full style's least width it is narrow: as it was, or, collapsed, `narrow`.
+/// style a release there leaves it in, and the full style's width. It is full,
+/// at its least width if need be, down to halfway from that to the narrow
+/// style's width; under that, narrow: as it was, or, collapsed, `narrow`.
 pub fn dragged_to(mode: SidebarMode, narrow: SidebarMode, raw: f32) -> (SidebarMode, f32) {
-    let to = match mode {
-        _ if raw >= SIDEBAR.min => SidebarMode::Full,
+    let strip = match mode {
         SidebarMode::Full => narrow,
         mode => mode,
+    };
+    let halfway = (strip.width().unwrap_or(SIDEBAR.min) + SIDEBAR.min) / 2.0;
+    let to = if raw >= halfway {
+        SidebarMode::Full
+    } else {
+        strip
     };
     (to, SIDEBAR.clamp(raw))
 }
@@ -119,12 +125,17 @@ mod tests {
     }
 
     #[test]
-    fn a_drag_past_the_least_width_changes_the_style() {
+    fn a_drag_past_halfway_changes_the_style_and_short_of_it_stops_at_the_least_width() {
         use SidebarMode::*;
         assert_eq!(dragged_to(Full, Names, 250.0), (Full, 250.0));
         assert_eq!(dragged_to(Full, Names, 180.0), (Full, 180.0));
-        assert_eq!(dragged_to(Full, Names, 179.0).0, Names);
+        // Names is 72 wide and Icons 44, so halfway to 180 is 126 and 112.
+        assert_eq!(dragged_to(Full, Names, 126.0), (Full, 180.0));
+        assert_eq!(dragged_to(Full, Names, 125.0).0, Names);
+        assert_eq!(dragged_to(Full, Icons, 112.0), (Full, 180.0));
+        assert_eq!(dragged_to(Full, Icons, 111.0).0, Icons);
         assert_eq!(dragged_to(Names, Icons, 100.0).0, Names, "as it was");
+        assert_eq!(dragged_to(Icons, Names, 112.0), (Full, 180.0));
         assert_eq!(dragged_to(Icons, Icons, 300.0), (Full, 300.0));
         assert_eq!(dragged_to(Icons, Icons, 900.0), (Full, 400.0));
     }

@@ -35,10 +35,7 @@ pub fn parse_github_remote(url: &str) -> Option<(String, String)> {
 /// all, or the resolved remote has no URL (e.g. a purely local remote).
 pub fn selected_remote(repo: &git2::Repository) -> Option<(String, String)> {
     let names = repo.remotes().ok()?;
-    let names: Vec<&str> = names
-        .iter()
-        .filter_map(Result::ok)
-        .collect();
+    let names: Vec<&str> = names.iter().filter_map(Result::ok).collect();
     let chosen = if names.contains(&"origin") {
         "origin"
     } else {

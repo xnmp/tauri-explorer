@@ -25,6 +25,12 @@ updates:
       # upgrade changes its API anyway, so it is migrated by hand.
       - dependency-name: "zip"
         update-types: ["version-update:semver-major"]
+      # webview2-com needs 0.62, and its COM types have to come from the same
+      # version (#2211, #2448).
+      - dependency-name: "windows"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "windows-core"
+        update-types: ["version-update:semver-minor"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

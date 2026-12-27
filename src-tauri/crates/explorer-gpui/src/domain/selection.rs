@@ -132,6 +132,11 @@ impl Selection {
         self.cursor = Some(path);
     }
 
+    /// Whether only the folder's first entry is selected, by nobody.
+    pub fn is_default(&self) -> bool {
+        self.selected.len() == 1 && self.selected.values().all(|&at| at == 0)
+    }
+
     /// Selects `paths` as one gesture; those selected already stay as they
     /// were picked.
     fn pick(&mut self, paths: impl IntoIterator<Item = String>) {

@@ -1783,7 +1783,6 @@ impl PaneView {
     }
 }
 
-/// What a tile says when the pointer rests on it.
 /// Where a list `view` high, scrolled to `top`, scrolls to show what lies
 /// between `y0` and `y1`: no further than it must.
 pub(super) fn reveal_top(top: f32, view: f32, y0: f32, y1: f32) -> f32 {
@@ -1796,6 +1795,7 @@ pub(super) fn reveal_top(top: f32, view: f32, y0: f32, y1: f32) -> f32 {
     }
 }
 
+/// What a tile says when the pointer rests on it.
 fn item_tooltip(item: &FileItem) -> Option<SharedString> {
     let lines: Vec<&str> = item
         .description

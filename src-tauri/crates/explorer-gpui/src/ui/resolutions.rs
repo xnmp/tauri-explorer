@@ -6,7 +6,6 @@
 use std::future::Future;
 use std::hash::Hash;
 
-use explorer_platform::files::photo_info::{self, PhotoInfo};
 use gpui_kit::{App, EntityId, Global};
 
 use crate::domain::image_resolution::Key;
@@ -59,13 +58,6 @@ pub fn resolution(key: &Key, viewer: EntityId, cx: &mut App) -> Lookup<Option<(u
             explorer_platform::files::image_resolution::get_image_resolution(key.path),
         );
         async move { read.await.map(|r| (r.width, r.height)) }
-    })
-}
-
-/// A photo's shown size and the date it was taken, from its header.
-pub fn photo_info(key: &Key, viewer: EntityId, cx: &mut App) -> Lookup<PhotoInfo> {
-    request(key, viewer, cx, |key| {
-        crate::model::platform::spawn(photo_info::get_photo_info(key.path))
     })
 }
 

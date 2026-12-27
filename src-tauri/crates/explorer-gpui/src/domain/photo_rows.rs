@@ -201,10 +201,7 @@ impl Build<'_> {
                 self.line(std::mem::take(&mut line));
             }
             if width > limit {
-                // A day of its own rows; the line before it is done.
-                if !line.is_empty() {
-                    self.line(std::mem::take(&mut line));
-                }
+                // A day of its own rows; the line before it was drawn above.
                 self.heading(day.photos.clone(), frame.left, frame.width);
                 self.y += HEADING;
                 self.rows(day.photos);

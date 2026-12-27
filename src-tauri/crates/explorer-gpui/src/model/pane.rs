@@ -719,6 +719,7 @@ impl PaneState {
 
     fn install(&mut self, model: PaneModel) {
         self.has_media.take();
+        self.photos.trim();
         self.listing = Some(model);
         self.rebuild_positions();
     }
@@ -803,7 +804,8 @@ impl PaneState {
                 let base = self.shown.as_deref().unwrap_or(order);
                 let image = |i: &u32| self.is_image(&arena.row_unchecked(*i));
                 let mut images: Vec<u32> = base.iter().copied().filter(image).collect();
-                self.photos.order(&mut images, arena, listing.path_wire());
+                let name = |i| self.display_name(&arena.row_unchecked(i));
+                (self.photos).order(&mut images, arena, listing.path_wire(), name);
                 self.shown = Some(images);
             }
             if let Some(names) = self.ai.names() {
@@ -877,6 +879,9 @@ impl PaneState {
         self.view = view;
         if (self.sort_pref(), view == ViewMode::Images) != before {
             self.reproject_all();
+        }
+        if before.1 != (view == ViewMode::Images) {
+            self.reselect_first();
         }
     }
 
@@ -989,27 +994,34 @@ impl PaneState {
         }
     }
 
-    /// The shown photos whose headers were not read yet.
-    pub fn unread_photos(&self) -> Vec<Key> {
+    /// The first `most` shown photos whose headers were not read yet.
+    pub fn unread_photos(&self, most: usize) -> Vec<Key> {
         (0..self.len())
             .filter_map(|pos| self.photos.unread(self.row(pos)?))
+            .take(most)
             .collect()
     }
 
     /// Takes in what the headers of photos told.
-    pub fn photos_read(&mut self, read: Vec<(Key, PhotoInfo)>) {
+    pub fn photos_read(&mut self, read: impl IntoIterator<Item = (Key, PhotoInfo)>) {
         self.photos.insert(read);
         self.reorder_photos();
-    }
-
-    pub fn forget_photos(&mut self) {
-        self.photos.forget();
     }
 
     fn reorder_photos(&mut self) {
         if self.images {
             self.rebuild_positions();
             self.rebuild_tree();
+            self.reselect_first();
+        }
+    }
+
+    /// A first entry nobody picked follows a new order to the entry that is
+    /// first now: left behind it would be selected out of sight.
+    fn reselect_first(&mut self) {
+        if self.selection.is_default() {
+            self.selection.clear();
+            self.select_first_unless_chosen();
         }
     }
 

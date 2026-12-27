@@ -327,11 +327,17 @@ fn photos_show_their_shapes_under_the_days_they_were_taken(cx: &mut TestAppConte
         let cell = cell(cx, &fx, name);
         assert!(near(ratio(&cell), shape, 0.03), "{name}: {cell:?}");
     }
-    // Each photo is under its own day's heading.
+    // Each photo is under its own day's heading; none of a day all selected,
+    // whose heading has a tick before it.
+    let b = cell(cx, &fx, "b.jpg").center();
+    click(cx, &fx, b);
     let days = texts(cx, &fx);
     for (name, day) in [("d.png", 0), ("b.jpg", 1), ("c.jpg", 2), ("e.jpg", 3)] {
         let (cell, heading) = (cell(cx, &fx, name), days[day].1);
-        assert!(heading.bottom() <= cell.top(), "{name}");
+        assert!(
+            heading.bottom() <= cell.top(),
+            "{name}: {cell:?} under {heading:?}"
+        );
         assert!(
             near(heading.left().into(), cell.left().into(), 1.0),
             "{name}"
@@ -481,6 +487,90 @@ fn ticks_and_day_headings_select_and_a_band_does_too(cx: &mut TestAppContext) {
     hover(cx, &fx, over, true);
     release(cx, &fx, MouseButton::Left, over);
     assert_eq!(selected(cx, &fx), ["d.png"]);
+}
+
+/// The entry a folder opens on is the first photo as they are ordered, and
+/// is dropped once the user picks others: they never chose it.
+#[gpui_kit::test]
+fn the_photo_nobody_picked_is_the_first_and_yields_to_a_tick(cx: &mut TestAppContext) {
+    let fx = fixture(cx, trip);
+    run(cx, &fx, CommandId::ViewDetails);
+    assert_eq!(selected(cx, &fx), ["a.jpg"]);
+    run(cx, &fx, CommandId::ViewImages);
+    assert_eq!(selected(cx, &fx), ["d.png"]);
+    run(cx, &fx, CommandId::SortByTaken);
+    assert_eq!(selected(cx, &fx), ["e.jpg"], "oldest first");
+    run(cx, &fx, CommandId::SortByTaken);
+
+    let c = cell(cx, &fx, "c.jpg");
+    hover(cx, &fx, c.center(), false);
+    let tick = format!("photo-tick-{}", path(&fx, "c.jpg"));
+    let at = find(cx, &fx, tick).expect("offered").center();
+    click(cx, &fx, at);
+    assert_eq!(selected(cx, &fx), ["c.jpg"]);
+    run(cx, &fx, CommandId::SortByName);
+    assert_eq!(selected(cx, &fx), ["c.jpg"], "a picked one stays");
+
+    // The same for a day's heading, in a folder opened anew.
+    run(cx, &fx, CommandId::SortByTaken);
+    run(cx, &fx, CommandId::GoUp);
+    keys(cx, &fx, "home");
+    keys(cx, &fx, "end");
+    keys(cx, &fx, "enter");
+    assert_eq!(selected(cx, &fx), ["d.png"]);
+    let day = texts(cx, &fx)[1].clone();
+    assert_eq!(day.0, "Mon, 3 Jun 2024");
+    click(cx, &fx, day.1.center());
+    assert_eq!(selected(cx, &fx), ["a.jpg", "b.jpg"]);
+}
+
+#[gpui_kit::test]
+fn page_keys_and_typing_a_name_reach_photos_out_of_view(cx: &mut TestAppContext) {
+    let fx = fixture(cx, many);
+    run(cx, &fx, CommandId::ViewImages);
+    keys(cx, &fx, "home");
+    let order = names(cx, &fx);
+    let at = |name: &str| order.iter().position(|n| n == name).unwrap();
+    let shown = |cx: &mut TestAppContext| {
+        let name = selected(cx, &fx).remove(0);
+        let (cell, list) = (cell(cx, &fx, &name), list(cx, &fx));
+        assert!(
+            cell.top() >= list.top() && cell.bottom() <= list.bottom(),
+            "{name}"
+        );
+        name
+    };
+    keys(cx, &fx, "pagedown");
+    let down = at(&shown(cx));
+    assert!(down > 3, "{down}");
+    keys(cx, &fx, "pageup");
+    assert!(at(&shown(cx)) < down);
+    keys(cx, &fx, "p 3 8");
+    assert_eq!(shown(cx), "p38.png");
+}
+
+/// Photos that arrive above the ones being looked at do not move them.
+#[gpui_kit::test]
+fn photos_in_view_stay_put_when_newer_ones_arrive(cx: &mut TestAppContext) {
+    let fx = fixture(cx, many);
+    run(cx, &fx, CommandId::ViewImages);
+    keys(cx, &fx, "end");
+    let last = names(cx, &fx).pop().unwrap();
+    let before = cell(cx, &fx, &last);
+    let trip = fx.root.join("trip");
+    for i in 0..12 {
+        photo(&trip.join(format!("new{i:02}.png")), (300, 200), None, 28);
+    }
+    fx.watcher.changed(&trip);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    // After the two files dated today that are no picture.
+    assert!(names(cx, &fx)[2].starts_with("new"));
+    let after = cell(cx, &fx, &last);
+    assert!(
+        near(before.top().into(), after.top().into(), 1.),
+        "{before:?} to {after:?}"
+    );
 }
 
 /// A photo that lands in the folder joins its day, and one that changes

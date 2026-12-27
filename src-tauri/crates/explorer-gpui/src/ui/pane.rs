@@ -1016,6 +1016,9 @@ impl PaneView {
         if matches!(origin, LoadOrigin::Navigate | LoadOrigin::History) {
             self.cancel_marquee(cx);
         }
+        if let Some(pref) = AppState::get(cx).store.photo_sort_prefs.get(&request.path) {
+            self.state.restore_photo_sort(&request.path, pref);
+        }
         let capability = self.wanted_capability(cx);
         self.state.set_capability(capability);
         if let Some(entries) = crate::domain::virtual_folder::demo_listing(&request.path) {
@@ -1037,9 +1040,6 @@ impl PaneView {
         if path == self.state.path() {
             let saved = AppState::get(cx).store.sort_prefs.get(&path);
             self.state.adopt_sort(saved);
-            if let Some(pref) = AppState::get(cx).store.photo_sort_prefs.get(&path) {
-                self.state.restore_photo_sort(&path, pref);
-            }
         }
         // A folder seen before draws its last listing now (Back, Forward, a
         // recent folder: USER-6), and the read below reconciles it.

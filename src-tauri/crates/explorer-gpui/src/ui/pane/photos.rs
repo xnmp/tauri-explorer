@@ -5,8 +5,9 @@
 //! pane blank, briefly, until they are in.
 
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use explorer_platform::files::photo_info::get_photo_info;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::{Icon, Sizable as _};
@@ -16,7 +17,6 @@ use gpui_kit::*;
 use super::tiles::{GRID_TOP, GRID_X};
 use super::{git_chip, link_badge, PaneView};
 use crate::domain::file_view::Rect;
-use crate::domain::lazy_cache::Lookup;
 use crate::domain::navigation::{NavKey, NavModifiers};
 use crate::domain::photo_rows::{self, Frame, Heading, Layout};
 use crate::domain::selection::{ClickModifiers, VisibleRows as _};
@@ -29,8 +29,9 @@ use crate::ui::tooltip::TooltipExt as _;
 /// How long a folder just opened stays blank for its headers: longer, and
 /// the photos show, to settle as the rest come in.
 const HOLD: Duration = Duration::from_millis(400);
-/// How often photos already shown move to what was read meanwhile.
-const SETTLE: Duration = Duration::from_millis(250);
+/// Headers read at a time; the photos move to what they told after each
+/// round, not after each file.
+const READ_TOGETHER: usize = 512;
 /// Drawn beyond the viewport, each way.
 const OVERSCAN: f32 = 200.0;
 /// The ground left around a selected photo.
@@ -44,7 +45,7 @@ pub(super) struct PhotosView {
     folder: String,
     /// The projection whose photos were all read.
     read: Option<u64>,
-    settled_at: Option<Instant>,
+    reading: Option<Task<()>>,
     /// Blank until it ends, or every header is in.
     hold: Option<Task<()>>,
     laid_out: Option<(LayoutKey, Rc<Layout>)>,
@@ -78,7 +79,6 @@ impl PaneView {
         };
         if self.photos.folder != folder {
             self.set_tiles_scroll_top(0.0);
-            self.state.forget_photos();
             let timer = cx.background_executor().timer(HOLD);
             let hold = cx.spawn(async move |this, cx| {
                 timer.await;
@@ -94,33 +94,32 @@ impl PaneView {
                 ..PhotosView::default()
             };
         }
-        if self.photos.read == Some(self.state.projection()) {
+        if self.photos.read == Some(self.state.projection()) || self.photos.reading.is_some() {
             return;
         }
         // The bin's rows are no readable files (`trash://<id>`).
         let unread = match self.in_bin() {
             true => Vec::new(),
-            false => self.state.unread_photos(),
+            false => self.state.unread_photos(READ_TOGETHER),
         };
-        let viewer = cx.entity_id();
-        let (mut landed, mut pending) = (Vec::new(), false);
-        for key in unread {
-            match crate::ui::resolutions::photo_info(&key, viewer, cx) {
-                Lookup::Ready(info) => landed.push((key, info)),
-                Lookup::Pending => pending = true,
-            }
-        }
-        let now = cx.background_executor().now();
-        let settles =
-            (self.photos.settled_at).is_none_or(|at| now.saturating_duration_since(at) >= SETTLE);
-        if !landed.is_empty() && (!pending || self.photos.hold.is_none() && settles) {
-            self.state.photos_read(landed);
-            self.photos.settled_at = Some(now);
-        }
-        if !pending {
+        if unread.is_empty() {
             self.photos.read = Some(self.state.projection());
             self.photos.hold = None;
+            return;
         }
+        let headers = futures::future::join_all(
+            (unread.iter())
+                .map(|key| crate::model::platform::spawn(get_photo_info(key.path.clone()))),
+        );
+        let headers = crate::ui::mutations::tracked(headers, cx);
+        self.photos.reading = Some(cx.spawn(async move |this, cx| {
+            let headers = headers.await;
+            let _ = this.update(cx, |this, cx| {
+                this.photos.reading = None;
+                this.state.photos_read(unread.into_iter().zip(headers));
+                cx.notify();
+            });
+        }));
     }
 
     // ── Layout ────────────────────────────────────────────────────────────
@@ -437,6 +436,7 @@ impl PaneView {
         };
         let path = path.to_string();
         Self::own_press(el, cx, move |this, cx| {
+            this.drop_default(std::slice::from_ref(&path));
             (this.state).change_selection(|sel, rows| sel.click(rows, pos, mods));
             this.user_selected(&path, cx);
             cx.notify();
@@ -511,9 +511,19 @@ impl PaneView {
         place.child(name).into_any_element()
     }
 
+    /// Before `picked` are ticked: the first photo, selected by nobody, is
+    /// not one of the user's, unless it is what they tick.
+    fn drop_default(&mut self, picked: &[String]) {
+        let selection = &mut self.state.selection;
+        if selection.is_default() && !picked.iter().any(|path| selection.is_selected(path)) {
+            selection.clear();
+        }
+    }
+
     /// Selects the photos at `range` too, or drops them when all are.
     fn toggle_photos(&mut self, range: std::ops::Range<usize>) {
         let paths: Vec<String> = range.map(|pos| self.state.path_at(pos)).collect();
+        self.drop_default(&paths);
         let selection = &mut self.state.selection;
         if !paths.iter().all(|path| selection.is_selected(path)) {
             return selection.add_paths(paths);

@@ -66,6 +66,7 @@ fn other_files_tell_what_they_can() {
         .write_to(&mut png, ImageFormat::Png)
         .unwrap();
     assert_eq!(info(png.get_ref()).size, Some((20, 50)));
+    assert_eq!(info(b"icns\0\0\0\x08").size, Some((1, 1)), "square");
     assert_eq!(info(b"not a picture"), PhotoInfo::default());
     assert_eq!(info(b""), PhotoInfo::default());
     let missing = crate::executor::block_on(get_photo_info("/no/such/photo.jpg".into()));

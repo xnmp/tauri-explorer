@@ -61,6 +61,11 @@ pub(super) fn resolution(path: &Path) -> Option<ImageResolution> {
     if explorer_avif::is_avif(&bytes) {
         return avif_resolution(path, metadata.len(), bytes);
     }
+    header_size(&bytes)
+}
+
+/// The size the header in `bytes` declares, whatever follows it.
+pub(super) fn header_size(bytes: &[u8]) -> Option<ImageResolution> {
     let reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;

@@ -13,12 +13,14 @@ use crate::domain::file_types::extension;
 use crate::domain::image_resolution::Key;
 use crate::domain::photo_rows::{self, Photo};
 use crate::domain::sort_prefs::{SortKey, SortPref};
-use crate::domain::wire;
 
 const NEWEST: SortPref = SortPref {
     key: SortKey::Taken,
     direction: SortDirection::Desc,
 };
+
+/// The most photos remembered beside the open folder's.
+const KEPT: usize = 20_000;
 
 #[derive(Debug, Clone, Default)]
 pub struct Photos {
@@ -75,13 +77,16 @@ impl Photos {
     }
 
     /// Keeps what was read of photos.
-    pub fn insert(&mut self, read: Vec<(Key, PhotoInfo)>) {
+    pub fn insert(&mut self, read: impl IntoIterator<Item = (Key, PhotoInfo)>) {
         self.read.extend(read);
     }
 
-    /// Drops what was read.
-    pub fn forget(&mut self) {
-        self.read = HashMap::new();
+    /// Another folder opened: what was read of others is kept for a return
+    /// to them, until it is [`KEPT`].
+    pub fn trim(&mut self) {
+        if self.read.len() > KEPT {
+            self.read = HashMap::new();
+        }
     }
 
     /// The key to read `row` under, unless it was.
@@ -115,8 +120,14 @@ impl Photos {
     }
 
     /// Puts `images`, in name order, in `folder`'s sort. Equal ones stay by
-    /// name, and undated ones come last either way.
-    pub fn order(&self, images: &mut [u32], arena: &DirArena, folder: &str) {
+    /// `name`, and undated ones come last either way.
+    pub fn order(
+        &self,
+        images: &mut [u32],
+        arena: &DirArena,
+        folder: &str,
+        name: impl Fn(u32) -> String,
+    ) {
         let SortPref { key: by, direction } = self.sort(folder);
         let flip = |ordering: Ordering| match direction {
             SortDirection::Asc => ordering,
@@ -128,9 +139,8 @@ impl Photos {
                 images.sort_by(|&a, &b| flip(row(a).size().cmp(&row(b).size())));
             }
             SortKey::Field(SortField::Type) => {
-                let mut typed: Vec<(String, u32)> = (images.iter())
-                    .map(|&i| (extension(&wire::display(&row(i).name_wire())), i))
-                    .collect();
+                let mut typed: Vec<(String, u32)> =
+                    (images.iter()).map(|&i| (extension(&name(i)), i)).collect();
                 typed.sort_by(|a, b| flip(a.0.cmp(&b.0)));
                 for (slot, (_, i)) in images.iter_mut().zip(typed) {
                     *slot = i;

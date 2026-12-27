@@ -1238,6 +1238,26 @@ fn clicking_a_link_opens_it_in_the_default_handler(cx: &mut TestAppContext) {
     );
 }
 
+/// Text all over, the page keeps its press: a drag from it to where the
+/// preview could dock moves nothing (#2473).
+#[gpui_kit::test]
+fn a_drag_from_the_page_does_not_move_the_preview(cx: &mut TestAppContext) {
+    let fx = page_fixture(cx, 1200.);
+    open_page(cx, &fx, "text.h");
+    let docked = |cx: &mut TestAppContext| {
+        cx.update(|cx| AppState::get(cx).settings.preview_pane_position.clone())
+    };
+    let before = docked(cx);
+    let files = cx
+        .update_window(fx.handle, |_, w, _| w.find("pane-column").bounds())
+        .unwrap();
+    let to = gpui_kit::point(files.center().x, files.bottom() - px(30.));
+    let from = page_point(cx, &fx, 104., 10.);
+    common::drag(cx, fx.handle, from, to);
+    settle(cx, &fx);
+    assert_eq!(docked(cx), before);
+}
+
 /// LB:html-preview-r3: dragging across the page's text selects it (the
 /// tiles draw the highlight) and Copy puts it on the clipboard; a click
 /// elsewhere clears the selection.

@@ -964,7 +964,19 @@ fn preview_info_follows_the_record_and_shows_the_files_it_names(cx: &mut TestApp
     cx.update(|cx| cx.global_mut::<AppState>().provenance_revision += 1);
     v.fx.settle(cx);
     assert!(shows(cx, "Second") && !shows(cx, "First"));
-    v.click(cx, "preview-section-test.graph:graph.info-file-0".into());
+    // Its press is its own: it does not drag the pane it is on (#2473).
+    let file = "preview-section-test.graph:graph.info-file-0";
+    let (from, files) = v.fx.with_window(cx, |w, _| {
+        let id = gpui_kit::ElementId::from(gpui_kit::SharedString::from(file));
+        let from = w.find(id).bounds().center();
+        (from, w.find("pane-column").bounds())
+    });
+    let to = gpui_kit::point(files.center().x, files.bottom() - gpui_kit::px(30.));
+    common::drag(cx, v.fx.handle, from, to);
+    v.fx.settle(cx);
+    let docked = cx.update(|cx| AppState::get(cx).settings.preview_pane_position.clone());
+    assert_eq!(docked, "right");
+    v.click(cx, file.into());
     assert_eq!(v.selected(cx), ["zeta.md"]);
 }
 

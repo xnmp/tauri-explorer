@@ -24,6 +24,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::base::GlobalState;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -820,6 +821,8 @@ impl PreviewView {
     /// click selects its word, a triple click its paragraph), and the last
     /// one goes (a click clears it, as in a browser).
     fn html_press(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The whole page selects: the press is its own.
+        GlobalState::suppress_text_selection(cx);
         if let Some(focus) = &self.html.focus {
             focus.focus(window, cx);
         }

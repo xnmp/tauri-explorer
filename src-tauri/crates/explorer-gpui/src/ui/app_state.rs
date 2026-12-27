@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use explorer_core::DirArena;
 use futures::future::LocalBoxFuture;
 use gpui_kit::{App, BackgroundExecutor, Global, Task};
 
@@ -223,6 +224,8 @@ pub struct AppState {
     pub command_history_revision: u64,
     /// Where blocking filesystem work (listings, probes, transfers) runs.
     pub blocking: BlockingPool,
+    /// [`AppState::list_ahead`]'s folder and its listing, once read.
+    listed_ahead: Option<(String, std::sync::mpsc::Receiver<DirArena>)>,
     /// The SVG rasteriser for previewed pictures: one child process at a
     /// time, under hard limits and killed at its deadline (#208, A:185).
     /// Tests install the shell's binary as its helper.
@@ -762,6 +765,7 @@ impl AppState {
             command_due: false,
             command_history_revision: 0,
             blocking: BlockingPool::Platform,
+            listed_ahead: None,
             svg: Arc::default(),
             pdf_reader: crate::model::pdf::platform_reader(),
             pdf_links: crate::model::pdf::refusing_links(),
@@ -987,6 +991,27 @@ impl AppState {
     /// The newest [`AppState::dir_changes`] sequence number.
     pub fn dir_change_seq(cx: &App) -> u64 {
         Self::get(cx).dir_changes.last().map_or(0, |(s, _)| *s)
+    }
+
+    /// Reads `path` for the window about to open there: making a window
+    /// takes longer than listing most folders.
+    pub fn list_ahead(path: &str, cx: &mut App) {
+        let (landed, listing) = std::sync::mpsc::channel();
+        let read = path.to_string();
+        Self::spawn_blocking(cx, move || {
+            if let Ok(arena) = crate::model::pane::read_listing(&read) {
+                let _ = landed.send(arena);
+            }
+        })
+        .detach();
+        cx.global_mut::<AppState>().listed_ahead = Some((path.to_string(), listing));
+    }
+
+    /// The listing [`Self::list_ahead`] read of `path`, if it is in.
+    pub fn take_listed_ahead(path: &str, cx: &mut App) -> Option<Arc<DirArena>> {
+        let ahead = &mut cx.global_mut::<AppState>().listed_ahead;
+        let (_, listing) = ahead.take_if(|(read, _)| read == path)?;
+        listing.try_recv().ok().map(Arc::new)
     }
 
     /// Runs blocking filesystem work off the UI thread, on the pool

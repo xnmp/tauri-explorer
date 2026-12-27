@@ -224,6 +224,44 @@ fn thumbnails(bench: &Bench, root: &Path) {
     }
 }
 
+/// A Quick Open keystroke over a listing that is already cached.
+fn search(bench: &Bench, root: &Path) {
+    use explorer_platform::search::{fuzzy_search_sync, SearchCacheCoverage};
+    struct Covered;
+    impl SearchCacheCoverage for Covered {
+        fn ensure_watched(&self, _: &Path) -> bool {
+            true
+        }
+        fn ensure_watched_cancellable(
+            &self,
+            _: &Path,
+            _: Arc<std::sync::atomic::AtomicBool>,
+        ) -> bool {
+            true
+        }
+        fn is_watched(&self, _: &Path) -> bool {
+            true
+        }
+    }
+    let dir = tree(&root.join("searched"), 1_500);
+    let path = explorer_core::wire_path::encode_path(&dir).into_owned();
+    let find = |query: &str| {
+        fuzzy_search_sync(query.into(), path.clone(), 50, None, &Covered)
+            .unwrap()
+            .results
+            .len()
+    };
+    find("f1");
+    for query in ["f1", "cjs/f7", "zzzz"] {
+        bench.run(
+            &format!("search {query:?} in 90k cached files"),
+            15,
+            || (),
+            |()| find(query),
+        );
+    }
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let parent = args.next().map_or_else(std::env::temp_dir, PathBuf::from);
@@ -240,4 +278,5 @@ fn main() {
     #[cfg(unix)]
     operations(&bench, root.path());
     thumbnails(&bench, root.path());
+    search(&bench, root.path());
 }

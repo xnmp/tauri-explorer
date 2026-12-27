@@ -117,7 +117,7 @@ enum RefreshState {
     Hidden {
         refresh_rate: Duration,
     },
-    /// The window is visible but idle, so its refresh timer is stopped until a frame is requested.
+    /// explorer-gpui patch (zed#67766): the window is visible but idle, so its refresh timer is stopped until a frame is requested.
     Parked {
         refresh_rate: Duration,
     },

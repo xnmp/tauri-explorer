@@ -982,9 +982,7 @@ mod tests {
             .collect();
         let mut b = DirArenaBuilder::with_capacity("/tmp/test".into(), names.len());
         for name in &names {
-            b.push(
-                name, false, false, false, true, None, 0, None, 0, None,
-            );
+            b.push(name, false, false, false, true, None, 0, None, 0, None);
         }
         let arena = b.build();
         for (i, name) in names.iter().enumerate() {

@@ -330,7 +330,7 @@ pub(crate) struct X11WindowStatePtr {
     pub(crate) frame_demand: Rc<FrameDemand>,
 }
 
-/// Tracks whether a window has requested a frame, so its refresh loop can stop while it's idle.
+/// explorer-gpui patch (zed#67766): tracks whether a window has requested a frame, so its refresh loop can stop while it's idle.
 #[derive(Default)]
 pub(crate) struct FrameDemand {
     pub(crate) wanted: Cell<bool>,

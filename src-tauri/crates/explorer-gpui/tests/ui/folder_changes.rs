@@ -504,6 +504,36 @@ fn shows_loading(cx: &mut TestAppContext, fx: &Fixture) -> bool {
     texts(cx, fx).iter().any(|t| t.starts_with("Loading"))
 }
 
+/// A window's folder read while the window was being made is in its first
+/// frame, before the watched read, which then adds what changed since.
+#[gpui_kit::test]
+fn a_folder_listed_ahead_is_in_its_windows_first_frame(cx: &mut TestAppContext) {
+    let (fx, alpha) = visited_alpha(cx);
+    let start = s(&alpha);
+    cx.update(|cx| AppState::list_ahead(&start, cx));
+    common::settle(cx, fx.handle, 3);
+    fs::write(alpha.join("later.txt"), "x").unwrap();
+    fx.watcher.stall(&alpha);
+    let (handle, ws) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let listed = |cx: &mut TestAppContext| {
+        let pane = ws.read_with(cx, |ws, _| ws.active_pane());
+        pane.read_with(cx, |p, _| {
+            (0..p.state.len())
+                .map(|i| p.state.row(i).unwrap().name_wire().into_owned())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(listed(cx), ["inside.txt"]);
+    fx.watcher.release(&alpha);
+    common::settle(cx, handle, 3);
+    assert_eq!(listed(cx), ["inside.txt", "later.txt"]);
+}
+
 /// Back into a folder seen before draws its last listing in the very first
 /// frame while its read is held, in every view (USER-6): an outcome a
 /// reverted cache fails however fast the disk is.

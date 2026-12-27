@@ -56,8 +56,8 @@ reason), **n/a** (a feature or platform mechanism we do not have).
 
 | Technique | Arke | Here |
 | --- | --- | --- |
-| Copy many small files at once | README, `a0b72780` | **adopted** on Linux, on solid-state storage: `parallel_io.rs`. Every file keeps its identity checks. macOS and Windows still copy one file at a time |
-| Empty folders side by side on an SSD | `acf71169` | **adopted** for permanent deletion on Linux; each entry keeps its mount and identity checks |
+| Copy many small files at once | README, `a0b72780` | **adopted** on Linux and Windows, on solid-state storage: `parallel_io.rs`. On Windows each file goes through `CopyFileExW` (`windows_copy.rs`), which keeps its modified time and alternate streams. macOS still copies one file at a time |
+| Empty folders side by side on an SSD | `acf71169` | **adopted** for permanent deletion on Linux, where each entry keeps its mount and identity checks, and on Windows, where each is removed relative to its open folder (`windows_removal.rs`) |
 | As many delete threads as the drive keeps up with | `8e4fba1f` | not taken: a fixed 8, and one thread where storage is not known to be solid state |
 | Windows' background delete mode | `49eddd90` | n/a |
 | Ask about the Recycle Bin once per drive | `f3808922` | n/a: we never ask before deleting |
@@ -128,8 +128,8 @@ given (100,000 entries; frames are headless, at 50,000):
 
 How to read them:
 
-- Arke's copy and delete with several threads are Windows only; on Linux both
-  use one. Ours are Linux only. On Windows, Arke would be ahead.
+- Arke's copy and delete with several threads are Windows only; on Linux it
+  uses one.
 - Its thumbnail figure is the decode; ours also writes the thumbnail to the disk
   cache. Its search returns up to 5,000 results and ours 50.
 - "Select all" is 3 ms slower at 100,000 entries: a name lookup is now one more
@@ -139,6 +139,33 @@ How to read them:
 - Not from Arke, but found by measuring against it: file icons with letters in
   them made the window wait while every system font was found. That is now done
   on another thread at launch.
+
+### Windows
+
+Measured 2026-12-27 on GitHub's `windows-latest` (2 cores, 4 threads, NTFS on a
+virtual disk, real-time virus scanning off), median ms of three rounds, five
+runs each. **Before** is v0.55.1, **after** is #2444, **Arke** is v0.15.1 with
+its fast copy on, as it is by default.
+
+| | Before | After | Arke |
+| --- | ---: | ---: | ---: |
+| Copy a folder of 20,000 small files | 23,157 | **12,461** | 25,956 |
+| Copy one 1 GiB file | 678 | **456** | 6,311 |
+| Permanently delete a tree of 20,000 files | 3,271 | 2,198 | **1,721** |
+| Permanently delete one folder of 20,000 files | 3,707 | 4,871 | 4,730 |
+| Permanently delete 60 files | 5 | 5 | 8 |
+
+- The job ran out of time in its third round: after and Arke have two rounds in
+  some rows.
+- These machines call their disks spinning ones in some runs, so the check for
+  a solid-state disk was bypassed in both apps.
+- Rounds differ by up to half for deletes. One folder of 20,000 files took 1.7 s
+  before and 1.5 to 2.2 s after in an earlier run, so threads gain nothing sure
+  there. Eight threads on these four were no faster than four.
+- Reading and writing the small files ourselves took 10,816, a little less than
+  `CopyFileExW`, but 686 for the 1 GiB file, and lost dates and streams.
+- A PC with more cores and a real SSD was not measured, nor one with virus
+  scanning on.
 
 To repeat them: `cargo run --release --example perf_ops -- [FOLDER] [FILTER]`
 in `explorer-platform`, and `cargo run --release --example pane_bench` and

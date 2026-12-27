@@ -23,8 +23,8 @@ Also from this change:
   `CopyState` holds the first failure, which every thread checks.
 - **Opening a file is what costs on Windows.** `symlink_metadata` and
   `set_permissions` each open the file again. The folder's listing already has
-  the kind and size, and a new file mostly has the right attributes, so the copy
-  asks again only where they differ.
-- **Check that the benchmark ran the code.** GitHub's Windows disks report a seek
-  penalty, so the first run timed one thread in both apps. The figures in
-  `docs/arke-performance-survey.md` bypass that check in both.
+  the kind and size, and `CopyFileExW` brings the attributes.
+- **Check that the benchmark ran the code.** Some of GitHub's Windows disks
+  report a seek penalty, so the first run timed one thread in both apps. Arke's
+  library also starts with its fast copy off, which its own log showed. The
+  figures in `docs/arke-performance-survey.md` correct for both.

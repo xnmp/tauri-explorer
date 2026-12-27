@@ -1154,7 +1154,11 @@ pub async fn git_diff(
         let repo = open_repo_at(&repo_path)?;
         let mut diff_opts = DiffOptions::new();
         // Repo-relative wire path → the index path's exact bytes (ADR 0031).
-        diff_opts.pathspec(crate::wire_path::decode_bytes(&path)?.into_owned());
+        diff_opts
+            .pathspec(crate::wire_path::decode_bytes(&path)?.into_owned())
+            .map_err(to_app_err)?;
+        // Looking writes nothing (`collect_status_inner`).
+        diff_opts.update_index(false);
         diff_opts.disable_pathspec_match(true);
         diff_opts.context_lines(3);
         // Same policy as the status list: on Windows a mode difference is an
@@ -1421,6 +1425,33 @@ mod tests {
         );
     }
 
+    /// libgit2 2.0 saves fresh file times in the index as it reads, which the
+    /// watcher takes for a change to the repository.
+    #[test]
+    fn looking_at_the_changes_leaves_the_index_alone() {
+        let dir = init_repo();
+        write(dir.path(), "same.txt", "same\n");
+        write(dir.path(), "edited.txt", "before\n");
+        commit_all(dir.path(), "init");
+        write(dir.path(), "edited.txt", "after\n");
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        for name in ["same.txt", "edited.txt"] {
+            let file = fs::File::options().append(true).open(dir.path().join(name));
+            file.unwrap().set_modified(later).unwrap();
+        }
+        let index = dir.path().join(".git/index");
+        let before = fs::read(&index).unwrap();
+
+        let repo = open_repo(dir.path()).unwrap();
+        let changes = collect_status_inner(&repo, true).unwrap().changes;
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        let root = crate::wire_path::encode_path(dir.path()).into_owned();
+        for path in ["same.txt", "edited.txt"] {
+            tokio_test_block(git_diff(root.clone(), path.into(), None)).unwrap();
+        }
+        assert!(fs::read(&index).unwrap() == before);
+    }
+
     /// The other way a Windows status entry ends up with nothing behind it
     /// (#395): a CRLF working tree against LF blobs with `core.autocrlf` on.
     /// libgit2's status lists the file, its diff filters the line endings away
@@ -1444,7 +1475,7 @@ mod tests {
         // Precondition: the diff for this file really is empty (this is what
         // makes the panel row a dead end).
         let mut o = DiffOptions::new();
-        o.pathspec("script.ahk");
+        o.pathspec("script.ahk").unwrap();
         let patch = render_diff(repo.diff_index_to_workdir(None, Some(&mut o)).unwrap()).unwrap();
         assert!(patch.is_empty(), "expected an empty diff, got: {patch:?}");
 

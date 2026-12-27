@@ -668,8 +668,13 @@ fn deep_folders_side_by_side_do_not_run_out_of_open_files() {
             fs::write(bottom.join(format!("file-{file}")), b"x").unwrap();
         }
     }
-    let open_now = || fs::read_dir("/proc/self/fd").map_or(0, Iterator::count);
-    let before = open_now();
+    // Only this copy's: other tests may run in this process.
+    let open_now = || {
+        let open = fs::read_dir("/proc/self/fd").unwrap().flatten();
+        open.filter_map(|fd| fs::read_link(fd.path()).ok())
+            .filter(|file| file.starts_with(temporary.path()))
+            .count()
+    };
     let copying = std::sync::atomic::AtomicBool::new(true);
 
     let most = std::thread::scope(|scope| {
@@ -686,7 +691,7 @@ fn deep_folders_side_by_side_do_not_run_out_of_open_files() {
         most.join().unwrap()
     });
 
-    assert!(most - before < 800, "{} files were open", most - before);
+    assert!(most < 800, "{most} files were open");
 }
 
 #[test]

@@ -113,7 +113,7 @@ pub(super) fn card_of(section: &str, row: &Row) -> Option<Card> {
 fn looks_alike(row: &Row) -> bool {
     let special = crate::domain::special_folders::special_folder_kind(&row.label).is_some();
     match row.glyph {
-        "drive" | "cloud" => true,
+        "cloud" => true,
         "bookmark-folder" => !special,
         _ => row.fold.is_some(),
     }

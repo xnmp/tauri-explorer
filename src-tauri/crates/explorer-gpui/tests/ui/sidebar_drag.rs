@@ -24,6 +24,7 @@ use explorer_gpui::ui::pane::ToastKind;
 use explorer_gpui::ui::sidebar::Card;
 use explorer_gpui::ui::theme::Tokens;
 use explorer_gpui::ui::workspace::WorkspaceView;
+use explorer_platform::files::drives::{CloudProvider, Drive, DriveKind};
 #[cfg(target_os = "linux")]
 use gpui_kit::test::TestEventExt as _;
 use gpui_kit::test::TestWindowExt;
@@ -503,7 +504,6 @@ fn a_recent_folder_pins_on_bookmarks_and_never_moves(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn every_sidebar_place_opens_in_a_pane_and_never_pins(cx: &mut TestAppContext) {
     use explorer_gpui::model::trash::LOCATION;
-    use explorer_platform::files::drives::{CloudProvider, Drive, DriveKind};
     for place in ["Downloads", "Recycle Bin", "Google Drive"] {
         let fx = fixture(cx, 240., 100.);
         let cloud = wire(&fx.root.join("delta"));
@@ -1381,10 +1381,84 @@ fn a_narrow_sidebar_tells_its_entries_apart(cx: &mut TestAppContext) {
     }
 }
 
-/// Dragging the edge past the full style's least width collapses the sidebar
-/// on release, and back out expands it at the pointer's width. An outline
-/// shows while a release would; coming back over the limit or Escape leaves
-/// everything as it was.
+/// #2461: a narrow sidebar's icon is named beside it as soon as the pointer is
+/// on it, unless its own card is open; a removable drive shows the drive icon,
+/// never initials.
+#[gpui_kit::test]
+fn a_narrow_sidebar_names_an_icon_at_once_beside_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 240., 130.);
+    hide_system_folders(cx, &fx);
+    let drive = |name: &str, path: Option<String>| Drive {
+        name: name.into(),
+        device_id: path.is_none().then(|| "dev".to_string()),
+        path,
+        kind: DriveKind::Removable,
+        provider: None,
+        detail: None,
+    };
+    let stick = wire(&fx.root.join("delta"));
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().drives = vec![
+            drive("PROMETHEUS", Some(stick.clone())),
+            drive("TOURO", None),
+        ]
+    });
+    let texts = |cx: &mut TestAppContext, id: &str| -> Vec<String> {
+        let within = ElementId::from(SharedString::from(id.to_string()));
+        cx.update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .iter()
+                .filter(|t| t.path().contains(&within))
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap()
+    };
+    let hover = |cx: &mut TestAppContext, id: &str| {
+        let to = at(cx, &fx, id).center();
+        send(cx, &fx, moved(to, false));
+        settle(cx, &fx);
+    };
+    for mode in [CommandId::SidebarIcons, CommandId::SidebarNames] {
+        run(cx, &fx, mode);
+        for (id, name, note) in [
+            ("side-Removable Drives-0", "PROMETHEUS", stick.as_str()),
+            (
+                "side-Removable Drives-1",
+                "TOURO",
+                "Not mounted. Click to mount.",
+            ),
+        ] {
+            if mode == CommandId::SidebarIcons {
+                assert_eq!(texts(cx, id), [""; 0], "an icon, no initials");
+            }
+            // No clock is advanced: it does not wait.
+            hover(cx, id);
+            assert_eq!(texts(cx, "tooltip"), [name, note], "{mode:?}");
+            let (icon, tip) = (at(cx, &fx, id), at(cx, &fx, "tooltip"));
+            assert!(tip.left() > icon.right(), "beside it");
+            assert!((tip.center().y - icon.center().y).abs() <= px(1.));
+        }
+        hover(cx, "side-Recent-0");
+        assert_eq!(texts(cx, "tooltip"), ["Recent"], "it has no path");
+        click_id(cx, &fx, "side-Recent-0");
+        hover(cx, "pane-column");
+        hover(cx, "side-Recent-0");
+        assert!(find(cx, &fx, "tooltip").is_none(), "its card names it");
+        click_id(cx, &fx, "side-Recent-0");
+        hover(cx, "pane-column");
+    }
+    // The full style names its rows itself: their tooltips wait.
+    run(cx, &fx, CommandId::SidebarFull);
+    hover(cx, "side-Removable Drives-0");
+    assert!(find(cx, &fx, "tooltip").is_none());
+}
+
+/// Dragging the edge past halfway between the full style's least width and the
+/// narrow one collapses the sidebar on release, and back out expands it. An
+/// outline shows while a release would; coming back over the limit or Escape
+/// leaves everything as it was. Up to there the full style stops at its least
+/// width.
 #[gpui_kit::test]
 fn dragging_the_sidebar_edge_switches_its_style(cx: &mut TestAppContext) {
     let fx = fixture(cx, 240., 100.);
@@ -1412,16 +1486,39 @@ fn dragging_the_sidebar_edge_switches_its_style(cx: &mut TestAppContext) {
     let end = to(cx, 60.);
     release(cx, &fx, end);
     assert_eq!(style(cx), (SidebarMode::Icons, 240.), "the width is kept");
-    let end = to(cx, 120.);
+    // Short of halfway to the full style's least width a fainter outline
+    // follows the pointer, and a release there changes nothing.
+    let faint =
+        |cx: &mut TestAppContext| find(cx, &fx, "sidebar-drag-outline").map(|o| o.size.width);
+    let mut end = to(cx, 60.);
+    let near = faint(cx).expect("it follows from the start");
+    move_to(cx, &fx, end, gpui_kit::point(px(100.), end.y));
+    end.x = px(100.);
+    let wider = faint(cx).expect("it follows");
+    assert_eq!(wider - near, px(40.));
+    assert!((wider - end.x).abs() < px(6.), "at the pointer: {wider}");
     assert!(outline(cx).is_none(), "not wide enough");
     release(cx, &fx, end);
     assert_eq!(style(cx).0, SidebarMode::Icons);
+    assert_eq!(faint(cx), None);
     let end = to(cx, 300.);
     let shown = outline(cx).expect("it expands").size.width;
+    assert_eq!(faint(cx), None, "one outline at a time");
     release(cx, &fx, end);
     let (mode, width) = style(cx);
     assert_eq!((mode, px(width)), (SidebarMode::Full, shown));
     assert!((width - 300.).abs() < 6., "{width}");
+
+    // Just under the full style's least width it stops there, the fainter
+    // outline at the pointer, and a release keeps that width.
+    let end = to(cx, 150.);
+    assert!(outline(cx).is_none());
+    assert_eq!(at(cx, &fx, "sidebar-container").size.width, px(180.));
+    let pulled = faint(cx).expect("it follows");
+    assert!((pulled - end.x).abs() < px(6.), "at the pointer: {pulled}");
+    release(cx, &fx, end);
+    assert_eq!(style(cx), (SidebarMode::Full, 180.));
+    assert_eq!(faint(cx), None);
 
     // It collapses to the narrow style used last.
     run(cx, &fx, CommandId::SidebarNames);

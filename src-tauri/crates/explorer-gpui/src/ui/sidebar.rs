@@ -850,7 +850,7 @@ pub fn render(
                 // alone (AUD-1b (12)).
                 .bg(crate::ui::theme::hsla(rule.color))
         }))
-        .children((ws.sidebar_resize).switch_outline(mode, tk.radius(style.item_radius), tk, cx))
+        .children((ws.sidebar_resize).drag_outline(mode, tk.radius(style.item_radius), tk, cx))
         .children((ws.sidebar_resize).handle(mode, ws.picking().is_none(), tk, window, cx));
     // Its width glides between the styles, and follows a drag at once.
     let (stand, scaled) = (mode.stand(), *tk);
@@ -944,10 +944,6 @@ fn render_row(
     let tip: SharedString = match &row.mount {
         Some(_) => format!("{} is not mounted. Click to mount it.", row.label).into(),
         None if row.path.is_empty() => row.label.clone().into(),
-        // The name shows nowhere else.
-        None if look.mode == SidebarMode::Icons => {
-            format!("{} \u{b7} {}", row.label, wire::display(&row.path)).into()
-        }
         None => wire::display(&row.path).into(),
     };
     let icon_el: AnyElement = if style.square_markers && look.mode != SidebarMode::Icons {
@@ -1015,17 +1011,25 @@ fn render_row(
             Some(_) if named.is_some() && !narrow => d.aria_selected(true),
             Some((fill, _)) => d.bg(crate::ui::theme::hsla(fill)).aria_selected(true),
             None => d.hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed)),
-        })
-        .gtk_tooltip(tip.clone());
+        });
     let row_el = if narrow {
         let open = card.as_ref().map(|c| ws.sidebar_card.is_open(c));
+        let note = match &row.mount {
+            Some(_) => Some("Not mounted. Click to mount.".into()),
+            None => (!row.path.is_empty()).then(|| wire::display(&row.path).into()),
+        };
         rail::narrow_row(row_el, icon_el, &row, color, look, &id, tk)
             .aria_label(row.label.clone())
+            // Its open card has its name.
+            .when(open != Some(true), |d| {
+                d.name_tooltip(row.label.clone(), note)
+            })
             .when_some(open, |d, open| {
                 d.aria_expanded(open).when(open, |d| d.bg(hover))
             })
     } else {
         row_el
+            .gtk_tooltip(tip)
             .flex()
             .items_center()
             .gap(tk.px(if tk.bevel.is_some() { 4. } else { 10. }))

@@ -14,9 +14,11 @@
 //! with `:focus-visible`'s ring; a press leaves the keyboard where it was
 //! (`startResize` prevents the pointerdown's default, NV2-PR1-1).
 //!
-//! Past the full style's least width the edge switches between it and the
-//! narrow style used last (#2446): an outline shows the width a release would
-//! leave, and Escape ends the drag with everything as it was.
+//! The full style stops at its least width; halfway from there to the narrow
+//! style used last the edge switches between them (#2446): an outline shows
+//! the width a release would leave, and Escape ends the drag with everything
+//! as it was. Up to there, while the sidebar stands still, a fainter one
+//! follows the pointer (#2461).
 
 use gpui_kit::*;
 
@@ -102,17 +104,28 @@ impl SidebarResize {
     }
 
     /// The outline of the width a release now would leave, if that switches
-    /// the style.
-    pub(super) fn switch_outline(
+    /// the style; a faint one at the pointer while it is past where the
+    /// sidebar stands, but not far enough.
+    pub(super) fn drag_outline(
         &self,
         mode: SidebarMode,
         radius: Pixels,
         tk: &Tokens,
         cx: &App,
     ) -> Option<AnyElement> {
-        let (_, width) = self.switches(mode, cx)?;
+        let (id, width, edge, fill) = match self.switches(mode, cx) {
+            Some((_, width)) => ("sidebar-switch-outline", width, 100., 15.),
+            None => {
+                let dragged = self.draft?;
+                let past = match mode.width() {
+                    Some(own) => dragged > own,
+                    None => dragged < SIDEBAR.min,
+                };
+                ("sidebar-drag-outline", past.then_some(dragged)?, 45., 6.)
+            }
+        };
         let outline = div()
-            .id("sidebar-switch-outline")
+            .id(id)
             .test_support()
             .absolute()
             .top_0()
@@ -121,8 +134,8 @@ impl SidebarResize {
             .w(tk.px(width))
             .rounded(radius)
             .border(tk.px(2.))
-            .border_color(tk.c(|t| t.accent))
-            .bg(tk.c(|t| t.accent.mix_transparent(15.0)));
+            .border_color(tk.c(|t| t.accent.mix_transparent(edge)))
+            .bg(tk.c(|t| t.accent.mix_transparent(fill)));
         Some(deferred(outline).into_any_element())
     }
 
@@ -332,18 +345,16 @@ impl SidebarResize {
 
     /// Ends the gesture where it is, saving a moved width (`owner.cancel`):
     /// the release, a window blur or a zoom change (whose pixels per design
-    /// pixel the drag's origin no longer matches). Only a release past the
-    /// least width switches the style ([`Self::commit`]); any other end there
-    /// changes nothing.
+    /// pixel the drag's origin no longer matches). Only a release switches the
+    /// style ([`Self::commit`]); any other end where one would changes nothing.
     pub fn retire(&mut self, cx: &mut Context<WorkspaceView>) {
-        let width = self.draft;
+        let mode = AppState::get(cx).settings.sidebar_mode();
+        let stays = mode == SidebarMode::Full && self.switches(mode, cx).is_none();
+        let width = self.draft.filter(|_| stays);
         if self.cancel(cx) {
-            let width = width
-                .filter(|w| *w >= SIDEBAR.min)
-                .map(|w| SIDEBAR.clamp(w));
             AppState::update_settings(cx, |s| {
-                if let Some(width) = width.filter(|_| s.sidebar_mode() == SidebarMode::Full) {
-                    s.sidebar_width = width;
+                if let Some(width) = width {
+                    s.sidebar_width = SIDEBAR.clamp(width);
                 }
             });
         }

@@ -724,10 +724,10 @@ fn threads_empty_the_whole_tree_and_follow_no_link() {
     assert!(removal.admitted.iter().all(|(_, depth)| *depth == 1));
 }
 
-/// What the threads could not remove, the walk reports as it always has, and
-/// says that some of the tree is gone.
+/// An entry the threads cannot remove ends the removal, which says that some
+/// of the tree is gone.
 #[test]
-fn an_entry_the_threads_cannot_remove_is_reported_by_the_walk() {
+fn an_entry_the_threads_cannot_remove_ends_the_removal() {
     let (_guard, base) = temp();
     let tree = forest(&base, 40);
     let mut deep = tree.join("7/inner");

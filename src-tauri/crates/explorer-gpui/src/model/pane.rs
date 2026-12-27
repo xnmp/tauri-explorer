@@ -332,12 +332,11 @@ pub struct PaneState {
     pub file_view_choice: Option<String>,
     /// The file view shown now.
     pub file_view: Option<crate::model::file_view::FileView>,
-    /// Bumped whenever the shown entries or their order change.
+    /// Bumped whenever the shown entries or their order change, and when the
+    /// peek tree is built again: a position names the same entry while it
+    /// stays.
     projection: u64,
-    /// Bumped with `projection`, and when the peek tree is built again: a
-    /// position names the same entry while it stays.
-    rows_revision: u64,
-    /// [`Self::selection_counts`] for a selection and rows revision: the
+    /// [`Self::selection_counts`] for a selection and projection: the
     /// status bar reads them every frame.
     counted: Cell<Option<((u64, u64), KindCounts)>>,
 }
@@ -391,7 +390,6 @@ impl PaneState {
             file_view_choice: None,
             file_view: None,
             projection: 0,
-            rows_revision: 0,
             counted: Cell::new(None),
         }
     }
@@ -659,7 +657,7 @@ impl PaneState {
                 self.error = Some(e);
                 self.labels = None;
                 self.listing = None;
-                self.positions.clear();
+                self.rebuild_positions();
                 self.tree = None;
             }
             Ok(mut next) => {
@@ -729,7 +727,6 @@ impl PaneState {
 
     fn rebuild_positions(&mut self) {
         self.projection += 1;
-        self.rows_revision += 1;
         self.positions.clear();
         // A changed listing outdates the metadata order until the pane
         // supplies the values again (before it next draws).
@@ -1227,7 +1224,7 @@ impl PaneState {
     /// Re-projects the peek tree and drops selected rows it no longer
     /// shows. Remembered membership survives a capability of "none".
     fn rebuild_tree(&mut self) {
-        self.rows_revision += 1;
+        self.projection += 1;
         self.grouped = None;
         let filtered = !self.effective_filter().trim().is_empty();
         let grouped = match (
@@ -1773,7 +1770,7 @@ impl PaneState {
         if self.file_view.is_some() {
             return self.count_selection();
         }
-        let key = (self.selection.revision(), self.rows_revision);
+        let key = (self.selection.revision(), self.projection);
         if let Some((counted, counts)) = self.counted.get() {
             if counted == key {
                 return counts;
@@ -2531,6 +2528,12 @@ mod tests {
         p.set_filter("a.txt");
         assert_eq!(counts(&p).2, 10);
         p.selection.clear();
+        assert_eq!(counts(&p), (0, 0, 0));
+        // A folder that no longer loads has nothing in it to count.
+        p.selection.select_only("/root/a.txt".into());
+        assert_eq!(counts(&p), (0, 1, 10));
+        let req = p.reload();
+        assert!(p.apply_load(req.ticket, Err(LoadError::NotFound)));
         assert_eq!(counts(&p), (0, 0, 0));
     }
 

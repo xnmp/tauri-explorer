@@ -134,10 +134,10 @@ fn copy_with(
         buffers: Mutex::default(),
         durable,
         set_mode,
-        fan_out: fan_out.as_ref(),
     };
-    let copy = || copier.copy_node(source, target, 1, true);
-    let version = match copier.fan_out {
+    let fan_out = fan_out.as_ref();
+    let copy = || copier.copy_node(source, target, 1, true, fan_out);
+    let version = match fan_out {
         Some(fan_out) => fan_out.run(copy),
         None => copy(),
     }?;
@@ -173,7 +173,6 @@ struct Copier<'a, P> {
     buffers: Mutex<Vec<Vec<u8>>>,
     durable: bool,
     set_mode: SetMode,
-    fan_out: Option<&'a FanOut>,
 }
 
 /// A panic elsewhere already ends the copy; what it held is still sound.
@@ -196,6 +195,7 @@ impl<P: CopyProgress> Copier<'_, P> {
         target: Target<'_>,
         depth: usize,
         root: bool,
+        fan_out: Option<&FanOut>,
     ) -> Result<EntryVersion, AppError> {
         if depth > MAX_DEPTH {
             return Err(AppError::InvalidPath(format!(
@@ -206,7 +206,7 @@ impl<P: CopyProgress> Copier<'_, P> {
         if source.expected.symlink {
             self.copy_symlink(source, target)
         } else if source.expected.directory {
-            self.copy_directory(source, target, depth, root)
+            self.copy_directory(source, target, depth, root, fan_out)
         } else if source.expected.mode & 0o170000 == 0o100000 {
             self.copy_file(source, target)
         } else {
@@ -299,6 +299,7 @@ impl<P: CopyProgress> Copier<'_, P> {
         target_entry: Target<'_>,
         depth: usize,
         root: bool,
+        fan_out: Option<&FanOut>,
     ) -> Result<EntryVersion, AppError> {
         let source = source_entry.parent.open_existing(source_entry.name)?;
         verify_directory_handle(
@@ -309,7 +310,7 @@ impl<P: CopyProgress> Copier<'_, P> {
         self.check_cancelled()?;
         let target = target_entry.parent.create_directory(target_entry.name)?;
         let names = source.entries()?.collect::<io::Result<Vec<OsString>>>()?;
-        let copy_child = |name: OsString| {
+        let copy_child = |name: OsString, fan_out: Option<&FanOut>| {
             self.check_cancelled()?;
             let child = version_at(&source, &name)?;
             let child_display = source_entry.display_path.join(&name);
@@ -326,12 +327,24 @@ impl<P: CopyProgress> Copier<'_, P> {
                 },
                 depth + 1,
                 false,
+                fan_out,
             )?;
             Ok::<_, AppError>(())
         };
-        match self.fan_out.and_then(FanOut::open) {
-            Some(_open) => names.into_par_iter().try_for_each(copy_child)?,
-            None => names.into_iter().try_for_each(copy_child)?,
+        let in_turn = |names: Vec<_>| {
+            names
+                .into_iter()
+                .try_for_each(|name| copy_child(name, None))
+        };
+        match fan_out.map(|fan_out| (fan_out, fan_out.open())) {
+            Some((_, Some(_open))) => names
+                .into_par_iter()
+                .try_for_each(|name| copy_child(name, fan_out))?,
+            Some((fan_out, None)) => {
+                let _alone = fan_out.alone();
+                in_turn(names)?;
+            }
+            None => in_turn(names)?,
         }
         verify_directory_handle(
             &source,

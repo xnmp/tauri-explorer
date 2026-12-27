@@ -590,7 +590,6 @@ pub fn open_workspace_window(
             size: size(px(1200.), px(800.)),
         }));
     }
-    AppState::list_ahead(&request.path, cx);
     match open_window(opts, cx, move |window, cx| {
         cx.new(|cx| WorkspaceView::opened(request, window, cx))
     }) {

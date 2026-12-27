@@ -8,7 +8,8 @@
 //!   swap between observation and open is refused rather than entered.
 //! - **Constant descriptors.** Ascending reopens `..` and requires the recorded
 //!   parent identity, and a directory is unlinked only while its name still
-//!   refers to the object that was emptied. Depth never costs a descriptor.
+//!   refers to the object that was emptied. Depth never costs a descriptor;
+//!   threads ([`Removal::fan_out`]) cost a bounded number more.
 //! - **One mount.** On Linux every entry shares its container's mount id, so
 //!   the root is never a mount point and a bind mount of the same filesystem
 //!   is refused. Every directory below the root also shares the root's device.
@@ -21,7 +22,8 @@
 //!   spends one unit of the caller's entry budget.
 //! - **Caller authority.** [`Removal::admit`] sees every entry, from the same
 //!   observation the walk acts on, before it is entered or unlinked, and
-//!   [`Removal::entering`] sees each directory before anything in it is.
+//!   [`Removal::entering`] sees each directory before anything in it is. Only a
+//!   removal that gives threads forgoes both below its root.
 //!
 //! No portable call unlinks a leaf by handle, so a leaf name can still be
 //! swapped between its observation and `unlinkat`; the kernel itself refuses
@@ -159,9 +161,8 @@ pub fn remove<R: Removal>(
 }
 
 /// Empties a tree on several threads before the walk goes through it. Every
-/// entry passes the same observation, fence and identity checks. The first
-/// failure stops it without a word: the walk meets that entry again, and is
-/// the one to report it.
+/// entry passes the same observation, fence and identity checks, and the first
+/// failure ends the removal.
 struct Ahead<'a> {
     fence: &'a Fence,
     policy: Policy,
@@ -252,8 +253,9 @@ impl<R: Removal> Walk<'_, R> {
                 fan_out: &fan_out,
                 removed: AtomicBool::new(false),
             };
-            let _ = fan_out.run(|| ahead.empty(&current, 2));
+            let emptied = fan_out.run(|| ahead.empty(&current, 2));
             self.removed |= ahead.removed.into_inner();
+            emptied?;
         }
         // Each frame is the parent's identity and this directory's name in it.
         let mut stack: Vec<(ObjectId, OsString)> = Vec::new();

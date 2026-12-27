@@ -1013,12 +1013,6 @@ impl PaneView {
             let saved = AppState::get(cx).store.sort_prefs.get(&path);
             self.state.adopt_sort(saved);
         }
-        // The window's folder may have been read while the window was made:
-        // it draws like one seen before, and the watched read below follows.
-        if let Some(arena) = AppState::take_listed_ahead(&path, cx) {
-            let load = self.state.folders.begin(&path);
-            self.state.folders.apply(&load, Ok(arena));
-        }
         // A folder seen before draws its last listing now (Back, Forward, a
         // recent folder: USER-6), and the read below reconciles it.
         if path == self.state.path() && self.state.show_cached() {

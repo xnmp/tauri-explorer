@@ -85,26 +85,6 @@ fn listing(bench: &Bench, root: &Path) {
     let dir = flat(root, FILES);
     bench.run("scan 100k", 15, || (), |()| scan(&dir));
     bench.run("sort fresh listing 100k", 15, || scan(&dir), |a| model(&a));
-    let before = scan(&dir);
-    bench.run(
-        "reconcile unchanged 100k",
-        15,
-        || (model(&before), scan(&dir)),
-        |(mut m, a)| {
-            m.reconcile_arena(a, usize::MAX);
-            m
-        },
-    );
-    fs::write(dir.join("Entry_new.txt"), b"").unwrap();
-    bench.run(
-        "reconcile one new file 100k",
-        15,
-        || (model(&before), scan(&dir)),
-        |(mut m, a)| {
-            m.reconcile_arena(a, usize::MAX);
-            m
-        },
-    );
 }
 
 #[cfg(unix)]

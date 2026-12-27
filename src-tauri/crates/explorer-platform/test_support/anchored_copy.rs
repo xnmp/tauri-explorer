@@ -652,6 +652,43 @@ fn a_copy_on_several_threads_is_the_same_tree_and_the_same_progress() {
     }
 }
 
+/// Folders many levels deep, side by side, keep the open files of a threaded
+/// copy near what one thread needs: the whole app shares a limit of 1,024.
+#[cfg(target_os = "linux")]
+#[test]
+fn deep_folders_side_by_side_do_not_run_out_of_open_files() {
+    let temporary = tempfile::tempdir().unwrap();
+    let parents = parents(temporary.path());
+    let source = temporary.path().join("source-parent/tree");
+    let chain: PathBuf = std::iter::repeat_n("d", 200).collect();
+    for branch in 0..16 {
+        let bottom = source.join(branch.to_string()).join(&chain);
+        fs::create_dir_all(&bottom).unwrap();
+        for file in 0..20 {
+            fs::write(bottom.join(format!("file-{file}")), b"x").unwrap();
+        }
+    }
+    let open_now = || fs::read_dir("/proc/self/fd").map_or(0, Iterator::count);
+    let before = open_now();
+    let copying = std::sync::atomic::AtomicBool::new(true);
+
+    let most = std::thread::scope(|scope| {
+        let most = scope.spawn(|| {
+            let mut most = 0;
+            while copying.load(std::sync::atomic::Ordering::Relaxed) {
+                most = most.max(open_now());
+            }
+            most
+        });
+        let copied = copy_on_threads(&parents, &source, &mut TestProgress::default());
+        copying.store(false, std::sync::atomic::Ordering::Relaxed);
+        copied.unwrap();
+        most.join().unwrap()
+    });
+
+    assert!(most - before < 800, "{} files were open", most - before);
+}
+
 #[test]
 fn cancelling_a_copy_on_several_threads_ends_it() {
     let temporary = tempfile::tempdir().unwrap();

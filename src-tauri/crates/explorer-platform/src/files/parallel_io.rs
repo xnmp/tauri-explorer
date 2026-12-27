@@ -4,19 +4,24 @@
 //! does with them is unknown, so both keep the one thread they had.
 
 use super::native_directory::Directory;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-const MAX_THREADS: usize = 8;
+#[cfg(target_os = "linux")]
+use super::trash_mounts::{Mount, MountSnapshot};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Mutex, MutexGuard, PoisonError,
+};
 
 /// Directories whose entries may be handed out at once. Each holds its
 /// handles open, and one waiting for its entries takes on others' meanwhile,
-/// so this bounds descriptors and stack alike.
-const MAX_OPEN: usize = 32;
+/// so with [`FanOut::alone`] this bounds descriptors and stack alike.
+const MAX_OPEN: usize = 128;
 
-/// Threads for one operation; see [`for_storage_of`].
+/// One operation's threads; see [`for_storage_of`]. They are its own, so
+/// that no operation waits for another's work.
 pub struct FanOut {
-    pool: &'static rayon::ThreadPool,
+    pool: rayon::ThreadPool,
     open: AtomicUsize,
+    alone: Mutex<()>,
 }
 
 /// A directory whose entries are handed out, until dropped.
@@ -29,6 +34,22 @@ impl Drop for Open<'_> {
 }
 
 impl FanOut {
+    #[cfg(any(test, target_os = "linux"))]
+    fn new(threads: usize) -> Option<Self> {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("file-tree-{i}"))
+            // Trees are walked by recursion, up to 256 folders deep.
+            .stack_size(16 * 1024 * 1024)
+            .build()
+            .ok()?;
+        Some(Self {
+            pool,
+            open: AtomicUsize::new(0),
+            alone: Mutex::new(()),
+        })
+    }
+
     /// Runs `work`, whose rayon iterators then use these threads.
     pub fn run<T: Send>(&self, work: impl FnOnce() -> T + Send) -> T {
         self.pool.install(work)
@@ -37,85 +58,58 @@ impl FanOut {
     /// Threads whatever the storage under the tests.
     #[cfg(test)]
     pub fn for_tests() -> Self {
-        static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
-        Self {
-            pool: POOL.get_or_init(|| {
-                rayon::ThreadPoolBuilder::new()
-                    .num_threads(4)
-                    .build()
-                    .unwrap()
-            }),
-            open: AtomicUsize::new(0),
-        }
+        Self::new(4).unwrap()
     }
 
-    /// Leave to hand out one more directory's entries; without it the caller
-    /// goes through them itself.
+    /// Leave to hand out one more directory's entries.
     pub fn open(&self) -> Option<Open<'_>> {
         let open = Open(&self.open);
         (self.open.fetch_add(1, Ordering::Relaxed) < MAX_OPEN).then_some(open)
+    }
+
+    /// Without [`Self::open`], a tree that holds descriptors for each of its
+    /// levels is gone through by one thread at a time, handing out nothing.
+    pub fn alone(&self) -> MutexGuard<'_, ()> {
+        self.alone.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 /// Threads for work in all of `directories`, when each is on solid-state
 /// storage or in memory.
+#[cfg(target_os = "linux")]
 pub fn for_storage_of(directories: &[&Directory]) -> Option<FanOut> {
-    static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
-    if !directories.iter().all(|d| answers_side_by_side(d)) {
+    const MAX_THREADS: usize = 8;
+    let mounts = MountSnapshot::read().ok()?;
+    let answers_side_by_side = |directory: &&Directory| {
+        let id = directory.mount_id().ok().flatten();
+        let mut mounts = mounts.mounts().iter();
+        mounts
+            .find(|mount| Some(mount.id) == id)
+            .is_some_and(|mount| is_solid_state(mount, rotational))
+    };
+    if !directories.iter().all(answers_side_by_side) {
         return None;
     }
-    let pool = POOL
-        .get_or_init(|| {
-            let threads = std::thread::available_parallelism().map_or(1, usize::from);
-            rayon::ThreadPoolBuilder::new()
-                .num_threads(threads.min(MAX_THREADS))
-                .thread_name(|i| format!("file-tree-{i}"))
-                // Trees are walked by recursion, up to 256 folders deep.
-                .stack_size(16 * 1024 * 1024)
-                .build()
-                .ok()
-        })
-        .as_ref()?;
-    Some(FanOut {
-        pool,
-        open: AtomicUsize::new(0),
-    })
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    FanOut::new(threads.min(MAX_THREADS))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn answers_side_by_side(_: &Directory) -> bool {
-    false
+pub fn for_storage_of(_: &[&Directory]) -> Option<FanOut> {
+    None
 }
 
+/// Whether `mount` is in memory or on a device that is not `rotational`. The
+/// device comes from the mount's source, since a btrfs mount reports a device
+/// number of its own.
 #[cfg(target_os = "linux")]
-fn answers_side_by_side(directory: &Directory) -> bool {
-    let Ok(Some(mount)) = directory.mount_id() else {
-        return false;
-    };
-    std::fs::read_to_string("/proc/self/mountinfo")
-        .is_ok_and(|table| mount_is_solid_state(&table, mount, rotational))
-}
-
-/// Whether mount `id` of `table` is in memory or on a device that is not
-/// `rotational`. The device comes from the mount's source, since a btrfs
-/// mount reports a device number of its own.
-#[cfg(target_os = "linux")]
-fn mount_is_solid_state(
-    table: &str,
-    id: u64,
-    rotational: impl Fn(&std::path::Path) -> Option<bool>,
-) -> bool {
-    let id = id.to_string();
-    let Some(line) = table.lines().find(|l| l.split(' ').next() == Some(&id)) else {
-        return false;
-    };
-    let mut described = line.split(' ').skip_while(|field| *field != "-").skip(1);
-    let (Some(filesystem), Some(source)) = (described.next(), described.next()) else {
-        return false;
-    };
-    let source = super::drives::decode_mountinfo_field(source);
-    filesystem == "tmpfs"
-        || (source.starts_with("/dev/") && rotational(source.as_ref()) == Some(false))
+fn is_solid_state(mount: &Mount, rotational: impl Fn(&std::path::Path) -> Option<bool>) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let filesystem = mount.filesystem.as_bytes();
+    filesystem == b"tmpfs"
+        || (!filesystem.starts_with(b"fuse")
+            && mount.source.starts_with("/dev")
+            && rotational(&mount.source) == Some(false))
 }
 
 /// What the kernel says of the disk that block device `source` is on.
@@ -143,27 +137,61 @@ fn rotational(source: &std::path::Path) -> Option<bool> {
 mod tests {
     use super::*;
 
+    /// A big copy must not hold up a small delete started after it.
+    #[test]
+    fn an_operation_does_not_wait_for_another() {
+        let temporary = tempfile::tempdir().unwrap();
+        let directory = Directory::open(temporary.path()).unwrap();
+        let Some(long) = for_storage_of(&[&directory]) else {
+            return; // The temp folder is on a spinning disk.
+        };
+        let (finish, finished) = std::sync::mpsc::channel::<()>();
+        let finished = Mutex::new(finished);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                long.run(|| {
+                    rayon::broadcast(|_| {
+                        let _ = finished.lock().unwrap().recv();
+                    })
+                })
+            });
+            let (done, short) = std::sync::mpsc::channel();
+            scope.spawn(move || {
+                let directory = Directory::open(temporary.path()).unwrap();
+                for_storage_of(&[&directory]).unwrap().run(|| ());
+                done.send(()).unwrap();
+            });
+            let short = short.recv_timeout(std::time::Duration::from_secs(5));
+            drop(finish);
+            short.expect("the second operation waited for the first");
+        });
+    }
+
     #[test]
     fn only_solid_state_and_memory_get_more_threads() {
-        let table = "\
-21 1 259:6 / / rw,relatime shared:1 - ext4 /dev/ssd rw
-22 21 0:40 /@home /home rw shared:2 master:1 - btrfs /dev/mapper/my\\040ssd rw,subvol=/@home
-23 21 8:1 / /mnt/disk rw - ext4 /dev/disk rw
-24 21 0:50 / /mnt/nas rw - nfs4 nas:/export rw
-25 21 0:51 / /run/gvfs rw - fuse.gvfsd-fuse gvfsd-fuse rw
-26 21 0:52 / /dev/shm rw - tmpfs tmpfs rw
-27 21 8:2 / /mnt/gone rw - ext4 /dev/gone rw
-28 21 8:2 / /mnt/cut rw - ext4
-";
         let rotational = |source: &std::path::Path| match source.to_str().unwrap() {
-            "/dev/ssd" | "/dev/mapper/my ssd" => Some(false),
+            "/dev/ssd" => Some(false),
             "/dev/disk" => Some(true),
             _ => None,
         };
-        let fast: Vec<u64> = (20..30)
-            .filter(|&id| mount_is_solid_state(table, id, rotational))
-            .collect();
-        assert_eq!(fast, [21, 22, 26]);
+        let fast = |filesystem: &str, source: &str| {
+            let mount = Mount {
+                id: 1,
+                parent_id: 0,
+                root: "/".into(),
+                mount_point: "/mnt".into(),
+                filesystem: filesystem.into(),
+                source: source.into(),
+            };
+            is_solid_state(&mount, rotational)
+        };
+        assert!(fast("ext4", "/dev/ssd"));
+        assert!(fast("tmpfs", "tmpfs"));
+        assert!(!fast("ext4", "/dev/disk"));
+        assert!(!fast("ext4", "/dev/gone"));
+        assert!(!fast("nfs4", "nas:/export"));
+        assert!(!fast("fuse.gvfsd-fuse", "gvfsd-fuse"));
+        assert!(!fast("fuseblk", "/dev/ssd"));
     }
 
     #[test]

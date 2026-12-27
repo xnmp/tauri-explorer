@@ -3,7 +3,8 @@
 //!
 //! The file is untrusted, and so is the preview's truth: an editor can change
 //! a photo and leave the old preview behind. One that does not have the
-//! photo's shape, or whose EXIF block records another size, is not used.
+//! photo's shape, or whose EXIF block records another size, is not used; an
+//! edit that keeps both and the old preview shows the picture from before it.
 
 use image::RgbImage;
 

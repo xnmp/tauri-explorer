@@ -11,6 +11,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::base::{ElementExt as _, TestTextExt as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::layout::{mix_premultiplied, over_any, LayoutTokens, Panel};
@@ -18,15 +19,18 @@ use crate::domain::pane_title::{self, Place, CLEAR, HEIGHT};
 use crate::domain::theme::Rgba;
 use crate::ui::icons;
 use crate::ui::layout::{self, Painted};
+use crate::ui::pane_grip::PaneGrip;
 use crate::ui::theme::{hsla, Tokens};
 use crate::ui::tooltip::TooltipExt as _;
 
-/// The folder a title names, and whether its pane has the focus.
+/// The folder a title names, whether its pane has the focus, and what moves
+/// the pane, if it can move.
 pub struct Name {
     pub pane: u64,
     pub name: SharedString,
     pub path: SharedString,
     pub active: bool,
+    pub grip: Option<PaneGrip>,
 }
 
 impl Name {
@@ -67,13 +71,16 @@ impl Name {
 }
 
 /// The title as its pane's first line, on the pane's own fill.
-pub fn row(name: Name, tk: &Tokens) -> Div {
+pub fn row(mut name: Name, tk: &Tokens) -> Stateful<Div> {
+    let grip = name.grip.take();
     div()
+        .id(SharedString::from(format!("pane-title-row-{}", name.pane)))
         .flex_none()
         .flex()
         .px(tk.px(14.))
         .py(tk.px(9.))
         .child(name.draw(13., 14., tk))
+        .when_some(grip, |d, grip| grip.on(d))
 }
 
 /// A title raised on its pane's edge.
@@ -157,9 +164,10 @@ impl PaneTitle {
     }
 
     /// The title itself, over the pane's box.
-    pub fn label(&self, name: Name, tk: &Tokens) -> AnyElement {
+    pub fn label(&self, mut name: Name, tk: &Tokens) -> AnyElement {
         let place = self.place;
         let seen = self.label.clone();
+        let grip = name.grip.take();
         div()
             .absolute()
             .left(tk.px(place.left))
@@ -169,10 +177,12 @@ impl PaneTitle {
             .flex()
             .child(
                 div()
+                    .id("pane-title-grip")
                     .on_prepaint(move |b, _, _| seen.set(Some(b)))
                     .min_w_0()
                     .flex()
-                    .child(name.draw(12., 13., tk)),
+                    .child(name.draw(12., 13., tk))
+                    .when_some(grip, |d, grip| grip.on(d)),
             )
             .into_any_element()
     }

@@ -160,7 +160,7 @@ where
 
 /// A panel's title bar, in the accent while it is `active`.
 pub fn caption(text: FrameText, b: &Bevel, tk: &Tokens) -> Observed {
-    let title = text.title;
+    let (title, grip) = (text.title, text.grip);
     let ink = if text.active {
         b.caption_ink
     } else {
@@ -193,6 +193,7 @@ pub fn caption(text: FrameText, b: &Bevel, tk: &Tokens) -> Observed {
                 .text_ellipsis()
                 .child(title.clone().test_text(title)),
         )
+        .when_some(grip, |d, grip| grip.on(d))
 }
 
 /// `content` in a raised box under its title bar. Without a title it has no

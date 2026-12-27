@@ -10,19 +10,6 @@ pub type PaneId = u64;
 /// A live tab's layout.
 pub type Node = pane_tree::Node<PaneId>;
 
-impl Side {
-    fn axis(self) -> Axis {
-        match self {
-            Side::Left | Side::Right => Axis::Row,
-            Side::Up | Side::Down => Axis::Column,
-        }
-    }
-    /// Whether the new pane goes before the existing one.
-    fn before(self) -> bool {
-        matches!(self, Side::Left | Side::Up)
-    }
-}
-
 impl Node {
     pub fn panes(&self) -> Vec<PaneId> {
         self.leaves().into_iter().copied().collect()
@@ -79,6 +66,18 @@ impl Node {
                 (None, None) => None,
             },
         }
+    }
+
+    /// This tree with `pane` taken out and put on `side` of `target`. `None`
+    /// when either is not in it, or `pane` already has that half beside
+    /// `target` alone.
+    pub fn moved(&self, pane: PaneId, target: PaneId, side: Side) -> Option<Node> {
+        let (sibling, at, _) = self.sibling_context(pane)?;
+        if sibling == [target] && at == side {
+            return None;
+        }
+        let mut root = self.clone().remove(pane)?;
+        (root.split_leaf(target, &Node::Leaf(pane), side)).then_some(root)
     }
 
     /// Where `pane` sits relative to its sibling (`leafSiblingContext`, #229):
@@ -476,6 +475,18 @@ impl Workspace {
         true
     }
 
+    /// Moves `pane` of the active tab to `side` of its pane `target`, and
+    /// focuses it. False when that changes nothing ([`Node::moved`]).
+    pub fn move_pane(&mut self, pane: PaneId, target: PaneId, side: Side) -> bool {
+        let tab = &mut self.tabs[self.active];
+        let Some(root) = tab.root.moved(pane, target, side) else {
+            return false;
+        };
+        tab.root = root;
+        tab.active = pane;
+        true
+    }
+
     /// Dwindle placement for "New Pane": right of a wide pane, below a tall one.
     pub fn dwindle_side(width: f32, height: f32) -> Side {
         if width >= height {
@@ -716,6 +727,47 @@ mod tests {
         let rects = w.active_tab().root.rects();
         assert_eq!(rects[1], (1, 0.0, 0.5, 0.25, 0.5));
         assert_eq!(rects[3], (4, 0.5, 0.5, 0.5, 0.5));
+    }
+
+    #[test]
+    fn a_pane_moves_to_any_side_of_another() {
+        // 1 | (2 over 3)
+        let mut w = Workspace::new(1);
+        w.split(1, 2, Side::Right);
+        w.split(2, 3, Side::Down);
+        w.focus_pane(2);
+        let before = w.clone();
+        for side in [Side::Left, Side::Right, Side::Up, Side::Down] {
+            assert!(!w.move_pane(1, 1, side), "beside itself");
+            assert!(!w.move_pane(1, 9, side), "beside no pane");
+            assert!(!w.move_pane(9, 1, side), "no such pane");
+        }
+        assert!(!w.move_pane(3, 2, Side::Down), "already there");
+        assert_eq!(w.tabs(), before.tabs());
+        assert_eq!(w.active_pane(), 2);
+
+        // Its old sibling takes its room.
+        assert!(w.move_pane(3, 1, Side::Up));
+        let rects = w.active_tab().root.rects();
+        assert_eq!(rects[0], (3, 0.0, 0.0, 0.5, 0.5));
+        assert_eq!(rects[1], (1, 0.0, 0.5, 0.5, 0.5));
+        assert_eq!(rects[2], (2, 0.5, 0.0, 0.5, 1.0));
+        assert_eq!(w.active_pane(), 3);
+
+        // The other side of the pane it is beside swaps the two.
+        assert!(w.move_pane(3, 1, Side::Down));
+        assert_eq!(w.active_tab().panes(), [1, 3, 2]);
+    }
+
+    #[test]
+    fn a_lone_pane_and_another_tabs_pane_do_not_move() {
+        let mut w = Workspace::new(1);
+        w.split(1, 2, Side::Right);
+        w.new_tab(3);
+        assert!(!w.move_pane(3, 3, Side::Left));
+        assert!(!w.move_pane(1, 3, Side::Left));
+        assert!(!w.move_pane(1, 2, Side::Down), "not the active tab");
+        assert_eq!(w.active_tab().panes(), [3]);
     }
 
     #[test]

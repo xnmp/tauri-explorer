@@ -24,6 +24,20 @@ pub enum Side {
     Down,
 }
 
+impl Side {
+    pub(crate) fn axis(self) -> Axis {
+        match self {
+            Side::Left | Side::Right => Axis::Row,
+            Side::Up | Side::Down => Axis::Column,
+        }
+    }
+
+    /// Whether the new pane goes before the existing one.
+    pub(crate) fn before(self) -> bool {
+        matches!(self, Side::Left | Side::Up)
+    }
+}
+
 /// A leaf, or a split of two trees with the first one's share of the room.
 /// The serialized form is `gpui-state.json`'s.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

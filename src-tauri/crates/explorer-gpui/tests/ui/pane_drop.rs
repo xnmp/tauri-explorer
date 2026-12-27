@@ -1,5 +1,5 @@
 //! Bookmarks, Miller folders and tabs dropped on a pane's edge
-//! open in a new pane there (#2369): the right folder, side and pane, a
+//! open in a new pane there (#2369), and another pane moves there (#2466): the right folder, side and pane, a
 //! highlight exactly where the pane then stands, and nothing lit or changed
 //! by any other release.
 
@@ -792,6 +792,243 @@ fn a_file_picker_never_splits(cx: &mut TestAppContext) {
     assert_eq!(lit(cx, &fx), None);
     release(cx, &fx, to);
     assert_eq!(panes(cx, &fx).len(), 1);
+}
+
+// ── A pane onto another (#2466) ──────────────────────────────────────────
+
+/// What a pane is dragged by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Grip {
+    /// The address bar's empty part.
+    Bar,
+    /// The current folder's breadcrumb, in the bar.
+    Crumb,
+    Title,
+}
+
+/// A window whose tab has two panes side by side, on work/proj and docs,
+/// with the address bar or the title showing.
+fn two_panes(cx: &mut TestAppContext, layout: &str, grip: Grip) -> (Fixture, PaneId, PaneId) {
+    let fx = fixture_with(cx, |s| {
+        s.layout_theme = layout.into();
+        s.show_address_bar = grip != Grip::Title;
+    });
+    run(cx, &fx, CommandId::SplitRight);
+    let [left, right] = panes(cx, &fx)[..] else {
+        panic!("two panes")
+    };
+    let docs = common::wire(&fx.root.join("docs"));
+    cx.dispatch_action(fx.handle, NavigateTo(docs));
+    settle(cx, &fx);
+    (fx, left, right)
+}
+
+/// The breadcrumbs drawn in `area`, in their order.
+fn crumbs(w: &gpui_kit::Window, area: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
+    let named = |i| w.find_all(SharedString::from(format!("crumb-{i}")));
+    let all = (0..20).flat_map(named).map(|c| c.bounds());
+    all.filter(|b| area.contains(&b.center())).collect()
+}
+
+/// Where `grip` of `pane` is: the first one drawn inside its box.
+fn grip_at(cx: &mut TestAppContext, fx: &Fixture, pane: PaneId, grip: Grip) -> Point<Pixels> {
+    if grip == Grip::Title {
+        let id = ElementId::from(SharedString::from(format!("pane-title-{pane}")));
+        if let Some(title) = find(cx, fx, id) {
+            return title.center();
+        }
+    }
+    let name = folder(cx, fx, pane);
+    let name = name.rsplit('/').next().unwrap().to_string();
+    let area = match find(cx, fx, SharedString::from(format!("pane-slot-{pane}"))) {
+        Some(slot) => slot,
+        None => frame(cx, fx, pane),
+    };
+    cx.update_window(fx.handle, |_, w, _| match grip {
+        Grip::Bar => {
+            let bars = w.find_all("breadcrumbs");
+            let bar = bars.iter().map(|b| b.bounds());
+            let bar = { bar }.find(|b| area.contains(&b.center())).expect("a bar");
+            point(bar.right() - px(16.), bar.center().y)
+        }
+        Grip::Crumb => crumbs(w, area).last().expect("a crumb").center(),
+        // A framed layout's title is a text in its frame.
+        Grip::Title => gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.text() == name && area.contains(&t.bounds().center()))
+            .map(|t| t.bounds().center())
+            .min_by(|a, b| a.y.partial_cmp(&b.y).unwrap())
+            .expect("its name"),
+    })
+    .unwrap()
+}
+
+/// The box of `pane` with its title, whatever the layout.
+fn whole_box(cx: &mut TestAppContext, fx: &Fixture, pane: PaneId) -> Bounds<Pixels> {
+    let slot = SharedString::from(format!("pane-slot-{pane}"));
+    match find(cx, fx, slot) {
+        Some(slot) => slot,
+        None => frame(cx, fx, pane),
+    }
+}
+
+/// Dragged by its address bar, a breadcrumb in it or its title, a pane goes
+/// to the side of the other the pointer is nearest to, whole, into the box
+/// that was lit.
+#[gpui_kit::test]
+fn a_pane_moves_beside_another_by_its_bar_or_title(cx: &mut TestAppContext) {
+    let layouts = [
+        DEFAULT_ID,
+        FLOATING_ISLANDS_ID,
+        "soft-cards",
+        TERMINAL_ID,
+        "bevel",
+    ];
+    for layout in layouts {
+        for grip in [Grip::Bar, Grip::Crumb, Grip::Title] {
+            for side in [Side::Right, Side::Up, Side::Down] {
+                let (fx, left, right) = two_panes(cx, layout, grip);
+                let case = format!("{layout}, {grip:?}, {side:?}");
+                let entity = fx
+                    .ws
+                    .read_with(cx, |ws, _| ws.pane(left).unwrap().entity_id());
+                let from = grip_at(cx, &fx, left, grip);
+                let to = edge(whole_box(cx, &fx, right), side, 90.);
+                hold(cx, &fx, from, to);
+                let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+                assert_eq!(panes(cx, &fx), [left, right], "{case}: nothing moves yet");
+                let cursor = cx.update(|cx| cx.active_drag_cursor_style());
+                assert_eq!(cursor, Some(CursorStyle::Arrow), "{case}: allowed there");
+                release(cx, &fx, to);
+
+                assert_side(cx, &fx, (left, right), side, &case);
+                let now = whole_box(cx, &fx, left);
+                assert_same_box(highlight, now, &case);
+                assert_eq!(panes(cx, &fx).len(), 2, "{case}");
+                let same = fx
+                    .ws
+                    .read_with(cx, |ws, _| ws.pane(left).unwrap().entity_id());
+                assert_eq!(same, entity, "{case}: the same live pane");
+                assert_eq!(folder(cx, &fx, left), "work/proj", "{case}");
+                assert_eq!(folder(cx, &fx, right), "docs", "{case}");
+                assert_eq!((lit(cx, &fx), glow(cx, &fx)), (None, None), "{case}");
+                assert!(cx.update(|cx| !cx.has_active_drag()), "{case}: over");
+                assert_eq!(fx.ws.read_with(cx, |ws, cx| ws.address_field(cx)), None);
+                let saved = cx.update(|cx| {
+                    let tab = &AppState::get(cx).store.session[0].tabs[0];
+                    let leaves = tab.layout.leaves();
+                    leaves.iter().map(|p| p.path.clone()).collect::<Vec<_>>()
+                });
+                let first = if side == Side::Up {
+                    "work/proj"
+                } else {
+                    "docs"
+                };
+                let first = common::wire(&fx.root.join(first));
+                assert_eq!(saved[0], first, "{case}: the session has the move");
+                cx.update_window(fx.handle, |_, w, _| w.remove_window())
+                    .unwrap();
+            }
+        }
+    }
+}
+
+/// Of three panes, the one that leaves gives its room to its neighbour, and
+/// the light is on where it will then stand.
+#[gpui_kit::test]
+fn a_pane_moves_out_of_a_nested_split(cx: &mut TestAppContext) {
+    let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Bar);
+    run(cx, &fx, CommandId::SplitDown);
+    let [_, upper, lower] = panes(cx, &fx)[..] else {
+        panic!("three panes")
+    };
+    assert_eq!(upper, right);
+    let tall = frame(cx, &fx, left);
+    let from = grip_at(cx, &fx, lower, Grip::Bar);
+    let to = edge(tall, Side::Left, 60.);
+    hold(cx, &fx, from, to);
+    let highlight = lit(cx, &fx).expect("lit");
+    release(cx, &fx, to);
+    assert_eq!(panes(cx, &fx), [lower, left, upper]);
+    assert_side(cx, &fx, (lower, left), Side::Left, "nested");
+    let now = frame(cx, &fx, lower);
+    assert_same_box(highlight, now, "nested");
+    let grown = frame(cx, &fx, upper);
+    assert_eq!(grown.size.height, tall.size.height, "it has the column");
+
+    // And back under it: its old place.
+    let from = grip_at(cx, &fx, lower, Grip::Crumb);
+    let to = edge(grown, Side::Down, 60.);
+    hold(cx, &fx, from, to);
+    let highlight = lit(cx, &fx).expect("lit");
+    release(cx, &fx, to);
+    assert_eq!(panes(cx, &fx), [left, upper, lower]);
+    let now = frame(cx, &fx, lower);
+    assert_same_box(highlight, now, "back");
+}
+
+/// Over itself, or on the side of the other it is on already, a pane has
+/// nowhere to go; nor after Escape, nor off the panes.
+#[gpui_kit::test]
+fn a_pane_that_would_not_move_lights_nothing(cx: &mut TestAppContext) {
+    let (fx, left, right) = two_panes(cx, DEFAULT_ID, Grip::Bar);
+    let from = grip_at(cx, &fx, left, Grip::Bar);
+    let (own, other) = (frame(cx, &fx, left), frame(cx, &fx, right));
+    let stays = [
+        own.center(),
+        edge(own, Side::Down, 20.),
+        edge(other, Side::Left, 40.),
+        point(other.center().x, px(799.)),
+    ];
+    for at in stays {
+        hold(cx, &fx, from, at);
+        assert_eq!(lit(cx, &fx), None, "dark at {at:?}");
+        let cursor = cx.update(|cx| cx.active_drag_cursor_style());
+        assert_eq!(cursor, Some(CursorStyle::OperationNotAllowed));
+        release(cx, &fx, at);
+        assert_eq!(panes(cx, &fx), [left, right]);
+        assert_eq!(active(cx, &fx), right, "nor is it focused");
+    }
+    let to = edge(other, Side::Right, 40.);
+    hold(cx, &fx, from, to);
+    assert!(lit(cx, &fx).is_some());
+    cx.simulate_keystrokes(fx.handle, "escape");
+    settle(cx, &fx);
+    assert_eq!((lit(cx, &fx), glow(cx, &fx)), (None, None), "Escape");
+    release(cx, &fx, to);
+    assert_eq!(panes(cx, &fx), [left, right]);
+}
+
+/// The bar and its breadcrumbs still take a click, and a lone pane's bar
+/// drags nothing.
+#[gpui_kit::test]
+fn a_click_on_the_bar_is_still_a_click(cx: &mut TestAppContext) {
+    let (fx, left, _) = two_panes(cx, DEFAULT_ID, Grip::Bar);
+    let bar = grip_at(cx, &fx, left, Grip::Bar);
+    press(cx, &fx, bar);
+    release(cx, &fx, bar);
+    assert_eq!(active(cx, &fx), left);
+    let editing = |cx: &mut TestAppContext| fx.ws.read_with(cx, |ws, cx| ws.address_field(cx));
+    assert!(editing(cx).is_some(), "the bar edits");
+    cx.simulate_keystrokes(fx.handle, "escape");
+    settle(cx, &fx);
+
+    let area = frame(cx, &fx, left);
+    let all = cx.update_window(fx.handle, |_, w, _| crumbs(w, area));
+    let crumb = all.unwrap().iter().rev().nth(1).expect("a parent").center();
+    press(cx, &fx, crumb);
+    release(cx, &fx, crumb);
+    assert_eq!(folder(cx, &fx, left), "work", "the crumb opens");
+
+    let fx = fixture(cx);
+    let pane = active(cx, &fx);
+    let area = pane_column(cx, &fx);
+    let bar = find(cx, &fx, "breadcrumbs").unwrap();
+    let from = point(bar.right() - px(16.), bar.center().y);
+    hold(cx, &fx, from, area.center());
+    assert!(cx.update(|cx| !cx.has_active_drag()), "a lone pane");
+    release(cx, &fx, area.center());
+    assert_eq!(panes(cx, &fx), [pane]);
 }
 
 // ── The highlight itself ─────────────────────────────────────────────────

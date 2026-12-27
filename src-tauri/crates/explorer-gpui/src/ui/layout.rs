@@ -26,6 +26,7 @@ use crate::domain::layout::{
 use crate::domain::theme::Rgba;
 use crate::ui::app_state::AppState;
 use crate::ui::bevel;
+use crate::ui::pane_grip::PaneGrip;
 use crate::ui::theme::{hsla, ActiveTheme, Tokens};
 
 /// What the tokens were resolved for.
@@ -324,6 +325,8 @@ pub struct FrameText {
     pub flush: bool,
     /// The picture beside the title, in a bevelled frame's title bar.
     pub icon: Option<Picture>,
+    /// What the title moves, dragged.
+    pub grip: Option<PaneGrip>,
 }
 
 /// What `f` adds to the size of a panel's content, across and down (design
@@ -399,7 +402,11 @@ pub fn framed(el: impl IntoElement, f: &Frame, text: FrameText, tk: &Tokens, cx:
             edge()
                 .top_0()
                 .when(!text.title.is_empty(), |d| {
-                    d.child(stub()).child(label(text.title))
+                    let title = label(text.title);
+                    d.child(stub()).child(match text.grip {
+                        Some(grip) => grip.on(title.id("frame-title")).into_any_element(),
+                        None => title.into_any_element(),
+                    })
                 })
                 .child(run()),
         )

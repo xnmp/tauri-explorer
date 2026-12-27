@@ -1,6 +1,7 @@
 //! A sidebar place, a folder or one of this window's tabs that is not showing
-//! dropped on a pane's edge opens in a new pane there (#2369). Which side, where and how
-//! the highlight moves is `domain::pane_drop`.
+//! dropped on a pane's edge opens in a new pane there (#2369), and another pane of
+//! the tab moves there (#2466). Which side, where and how the highlight moves is
+//! `domain::pane_drop`.
 //!
 //! What is lit is worked out anew each frame, from the drag in flight and
 //! the boxes and drop targets that frame placed, and a release opens a pane
@@ -25,6 +26,7 @@ use crate::model::workspace::{PaneId, Side};
 use crate::ui::layout;
 use crate::ui::mutations;
 use crate::ui::pane::EntryDrag;
+use crate::ui::pane_grip::PaneGrip;
 use crate::ui::sidebar::{BookmarkDrag, RowDrag};
 use crate::ui::theme::{hsla, Tokens};
 
@@ -38,8 +40,8 @@ pub(super) struct PaneDrop {
     glow: Glow,
 }
 
-/// Where a release opens a new pane: beside which one, on which side, and
-/// the box it will take.
+/// Where a release opens a new pane, or moves one: beside which one, on
+/// which side, and the box it will take.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct NewPane {
     beside: PaneId,
@@ -51,6 +53,7 @@ struct NewPane {
 enum Dragged {
     Folder(String),
     Tab(u64),
+    Pane(PaneId),
 }
 
 impl PaneDrop {
@@ -81,15 +84,14 @@ impl PaneDrop {
         let (pane, _) = *boxes.iter().find(|(_, b)| b.contains(at))?;
         let whole = (boxes.iter().filter(|(id, _)| *id == pane))
             .map(|(_, b)| *b)
-            .reduce(|a, b| {
-                Rect::new(
-                    a.left.min(b.left),
-                    a.top.min(b.top),
-                    a.right.max(b.right),
-                    a.bottom.max(b.bottom),
-                )
-            })?;
+            .reduce(|a, b| a.union(&b))?;
         Some((pane, whole))
+    }
+
+    /// The room all the panes share.
+    fn all(&self) -> Option<Rect> {
+        let boxes = self.boxes.borrow();
+        boxes.iter().map(|(_, b)| *b).reduce(|a, b| a.union(&b))
     }
 }
 
@@ -106,6 +108,10 @@ impl WorkspaceView {
             let folder = d.lone_folder().filter(|_| d.client == self.client)?;
             return Some((Dragged::Folder(wire::to_wire(folder)), Middle::Keeps));
         }
+        if let Some(d) = cx.active_drag_value::<PaneGrip>() {
+            return (d.source == cx.weak_entity())
+                .then_some((Dragged::Pane(d.pane), Middle::Splits));
+        }
         let tab = cx
             .active_drag_value::<DraggedTab>()?
             .pulled_off(&cx.weak_entity())
@@ -120,7 +126,7 @@ impl WorkspaceView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Option<NewPane> {
-        let (_, middle) = self.opens_in_pane(cx)?;
+        let (dragged, middle) = self.opens_in_pane(cx)?;
         if self.file_picker.is_some() || self.modal_open(cx) {
             return None;
         }
@@ -140,7 +146,17 @@ impl WorkspaceView {
         let lit = self.pane_drop.lit.filter(|l| l.beside == beside);
         let side = pane_drop::side_at(&area, point, middle, lit.map(|l| l.side), tk.scale)?;
         let gap = tk.px(layout::tokens(window, cx).pane_divider / 2.0) * 2.;
-        let rect = pane_drop::new_pane(&area, side, f32::from(gap));
+        let gap = f32::from(gap);
+        let rect = match dragged {
+            // The room it leaves goes to its neighbour, so its new box can
+            // reach past `beside`'s present one.
+            Dragged::Pane(pane) => {
+                let root = self.staying(self.model.active_tab());
+                let root = root.moved(pane, beside, side)?;
+                pane_drop::pane_box(&root, &pane, &self.pane_drop.all()?, gap)?
+            }
+            Dragged::Folder(_) | Dragged::Tab(_) => pane_drop::new_pane(&area, side, gap),
+        };
         Some(NewPane { beside, side, rect })
     }
 
@@ -152,6 +168,22 @@ impl WorkspaceView {
         cx: &Context<Self>,
     ) -> bool {
         self.new_pane_at(at, window, cx).is_some()
+    }
+
+    /// The cursor while a pane is dragged, as a sidebar row's over the panes.
+    pub(super) fn pane_dragged(
+        &mut self,
+        e: &DragMoveEvent<PaneGrip>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let cursor = match self.opens_new_pane(e.event.position, window, cx) {
+            true => CursorStyle::Arrow,
+            false => CursorStyle::OperationNotAllowed,
+        };
+        if cx.active_drag_cursor_style() != Some(cursor) {
+            cx.set_active_drag_cursor_style(cursor, window);
+        }
     }
 
     /// The box the highlight stands for, once it has glided there.
@@ -232,6 +264,12 @@ impl WorkspaceView {
         match dragged {
             Dragged::Folder(path) => self.split_at(place.beside, &path, place.side, window, cx),
             Dragged::Tab(tab) => self.merge_tab(tab, place.beside, place.side, window, cx),
+            Dragged::Pane(pane) => {
+                let was_active = self.model.active_pane();
+                if self.model.move_pane(pane, place.beside, place.side) {
+                    self.show_split(place.beside, was_active, window, cx);
+                }
+            }
         }
         true
     }

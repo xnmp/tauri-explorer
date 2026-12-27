@@ -853,17 +853,22 @@ impl RecoveryPort for LiveRecovery {
     }
 }
 
-pub(super) fn auto_reconcile() {
+/// Whether operations are left to settle, or it could not be told.
+pub(super) fn auto_reconcile() -> bool {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let result = crate::native_deadline::scoped(deadline, || {
-        service_host::store().and_then(|store| auto_reconcile_in(store, &LiveAutomatic))
+        let store = service_host::store()?;
+        let settled = auto_reconcile_in(store, &LiveAutomatic)?;
+        Ok::<_, AppError>((settled, !store.auto_settlement_operations()?.is_empty()))
     });
-    if let Ok(jobs) = result {
-        for job in jobs {
-            backend::release_job(&job.owner, job.job_id);
-            backend::emit_job_event(json!({"type":"updated","job":job}));
-        }
+    let Ok((jobs, left)) = result else {
+        return true;
+    };
+    for job in jobs {
+        backend::release_job(&job.owner, job.job_id);
+        backend::emit_job_event(json!({"type":"updated","job":job}));
     }
+    left
 }
 /// Bootstrap holds the lifecycle write gate. Only definitive output-free
 /// terminal evidence can settle here; uncertain outcomes await provider RPC.

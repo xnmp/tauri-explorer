@@ -2493,6 +2493,11 @@ pub(super) fn active_instance(id: &str, digest: &str) -> Option<Arc<Broker>> {
         .filter(|broker| broker.is_active() && broker.installed.digest == digest)
         .cloned()
 }
+/// Whether any package's backend runs, or it could not be told.
+pub(super) fn any_alive() -> bool {
+    crate::native_deadline::lock(brokers(), "Plugin runtime lock is unavailable")
+        .map_or(true, |brokers| brokers.values().any(|b| b.life.is_alive()))
+}
 /// Must be called under an IdleCallFence (or lifecycle drain). Never interpret
 /// a lock error or a half-terminated broker as death. A new incarnation with
 /// the same digest can own recovery of the recorded operation, so it is probed.
@@ -2689,6 +2694,7 @@ fn start_broker(
                     return Err(error("Plugin host is shutting down"));
                 }
                 registry.insert(id.to_owned(), broker.clone());
+                super::job_bridge::wake();
                 Ok(())
             },
         )?;

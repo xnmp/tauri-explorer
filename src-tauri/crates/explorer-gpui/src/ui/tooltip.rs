@@ -1,11 +1,12 @@
 //! Hover tooltips over GPUI's native `.tooltip(...)` with app theme tokens
 //! and per-window popup-menu suppression ([`MenuGuard`]).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
-use gpui_kit::base::TestTextExt as _;
+use gpui_kit::base::{ElementExt, TestTextExt as _};
 use gpui_kit::*;
 
 use crate::ui::theme::{hsla, Tokens};
@@ -13,13 +14,28 @@ use crate::ui::theme::{hsla, Tokens};
 /// Attaches a themed tooltip to an element.
 pub trait TooltipExt: StatefulInteractiveElement + ParentElement + Sized {
     fn gtk_tooltip(self, text: impl Into<SharedString>) -> Self {
-        attach(self, text.into(), Scope::Window)
+        attach(self, text.into(), None, Scope::Window, under_pointer)
+    }
+
+    /// The tooltip of an icon that shows its name nowhere else: at once,
+    /// beside the icon, `name` over `note`.
+    fn name_tooltip(self, name: impl Into<SharedString>, note: Option<SharedString>) -> Self
+    where
+        Self: ElementExt,
+    {
+        let icon = Rc::new(Cell::new(Bounds::default()));
+        let drawn = icon.clone();
+        let el = self
+            .on_prepaint(move |bounds, _, _| drawn.set(bounds))
+            .tooltip_show_delay(Duration::ZERO);
+        let place = move |_: &Window| Place::Beside(icon.get());
+        attach(el, name.into(), note, Scope::Window, place)
     }
 
     /// Tooltip of a row inside an open menu (`menu`): shows while that menu
     /// is open even though other window tooltips are suppressed.
     fn menu_tooltip(self, text: impl Into<SharedString>, menu: &MenuGuard) -> Self {
-        attach(self, text.into(), Scope::Menu(menu.id))
+        attach(self, text.into(), None, Scope::Menu(menu.id), under_pointer)
     }
 }
 
@@ -31,14 +47,31 @@ enum Scope {
     Menu(u64),
 }
 
-fn attach<E: TooltipExt>(el: E, text: SharedString, scope: Scope) -> E {
+#[derive(Debug, Clone, Copy)]
+enum Place {
+    Under(Point<Pixels>),
+    Beside(Bounds<Pixels>),
+}
+
+fn under_pointer(window: &Window) -> Place {
+    Place::Under(window.mouse_position())
+}
+
+fn attach<E: TooltipExt>(
+    el: E,
+    text: SharedString,
+    note: Option<SharedString>,
+    scope: Scope,
+    place: impl Fn(&Window) -> Place + 'static,
+) -> E {
     el.tooltip(move |window, cx| {
         let client = window.window_handle().window_id().as_u64();
         if Gate::admit(client, scope, cx) {
-            let at = window.mouse_position();
+            let place = place(window);
             cx.new(|_| Tooltip {
                 text: text.clone(),
-                at,
+                note: note.clone(),
+                place,
             })
             .into()
         } else {
@@ -49,7 +82,8 @@ fn attach<E: TooltipExt>(el: E, text: SharedString, scope: Scope) -> E {
 
 struct Tooltip {
     text: SharedString,
-    at: Point<Pixels>,
+    note: Option<SharedString>,
+    place: Place,
 }
 
 struct Suppressed;
@@ -64,38 +98,69 @@ impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let text = self.text.clone();
-        let cursor = Bounds::new(
-            point(self.at.x + px(8.), self.at.y - px(20.)),
-            size(px(0.), px(40.)),
-        );
-        anchored()
-            .attach(cursor, Anchor::BottomCenter)
-            .anchor(Anchor::TopCenter)
-            .snap_to_window()
-            .child(crate::ui::bevel::tip(
-                div()
-                    .id("tooltip")
-                    .test_support()
+        let label = div()
+            .id("tooltip-label")
+            .test_support()
+            .text_color(hsla(tk.t.text_primary))
+            .child(text.clone().test_text(text));
+        let frame = div()
+            .id("tooltip")
+            .test_support()
+            .bg(hsla(tk.t.acrylic.over(tk.t.background)))
+            .border_1()
+            .border_color(hsla(tk.t.surface_stroke.over(tk.t.background)));
+        match self.place {
+            Place::Under(at) => {
+                let cursor =
+                    Bounds::new(point(at.x + px(8.), at.y - px(20.)), size(px(0.), px(40.)));
+                let tip = frame
                     .max_w(px(420.))
                     .px(px(10.))
                     .py(px(6.))
                     .rounded(px(6.))
-                    .bg(hsla(tk.t.acrylic.over(tk.t.background)))
-                    .border_1()
-                    .border_color(hsla(tk.t.surface_stroke.over(tk.t.background)))
                     .shadow_md()
                     .text_size(px(12.5))
                     .line_height(px(17.))
                     .font_weight(FontWeight::NORMAL)
-                    .child(
-                        div()
-                            .id("tooltip-label")
-                            .test_support()
-                            .text_color(hsla(tk.t.text_primary))
-                            .child(text.clone().test_text(text)),
-                    ),
-                &tk,
-            ))
+                    .child(label);
+                anchored()
+                    .attach(cursor, Anchor::BottomCenter)
+                    .anchor(Anchor::TopCenter)
+                    .snap_to_window()
+                    .child(crate::ui::bevel::tip(tip, &tk))
+            }
+            Place::Beside(icon) => {
+                // As far from the icon as its card stands.
+                let reach = size(icon.size.width + tk.px(6.), icon.size.height);
+                let note = self.note.clone().map(|note| {
+                    div()
+                        .id("tooltip-note")
+                        .test_support()
+                        .text_size(tk.text_px(11.))
+                        .line_height(tk.px(15.))
+                        .text_color(hsla(tk.t.text_secondary))
+                        .child(note.clone().test_text(note))
+                });
+                let tip = frame
+                    .max_w(tk.px(360.))
+                    .px(tk.px(10.))
+                    .py(tk.px(6.))
+                    .rounded(tk.radius(6.))
+                    .shadow(crate::ui::menus::flyout_shadow(&tk))
+                    .flex()
+                    .flex_col()
+                    .gap(tk.px(1.))
+                    .text_size(tk.text_px(12.5))
+                    .line_height(tk.px(17.))
+                    .child(label.font_weight(FontWeight::MEDIUM))
+                    .children(note);
+                anchored()
+                    .attach(Bounds::new(icon.origin, reach), Anchor::RightCenter)
+                    .anchor(Anchor::LeftCenter)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(crate::ui::bevel::tip(tip, &tk))
+            }
+        }
     }
 }
 

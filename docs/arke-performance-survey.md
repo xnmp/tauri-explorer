@@ -79,7 +79,66 @@ reason), **n/a** (a feature or platform mechanism we do not have).
 
 ## Results
 
-Being measured; see #2433.
+Measured 2026-12-27 on Linux 7.3 (Ryzen 9 5900X, NVMe, ext4), warm caches,
+median ms, lower is better. **Before** is `d6913f633` (v0.55.0), **after** is
+#2433, **Arke** is v0.15.1 (`cbfdc017`), all built with fat LTO, each round
+running all three in turn. Arke's column is its own code on the same files,
+called from a local harness that is not in this repository.
+
+| | Before | After | Arke |
+| --- | ---: | ---: | ---: |
+| Copy a folder of 20,000 small files | 631 | **102** | 733 |
+| Copy one 1 GiB file | 243 | 251 | 241 |
+| Permanently delete a tree of 20,000 files | 306 | **46** | 266 |
+| Permanently delete one folder of 20,000 files | 189 | **101** | 193 |
+| Read a folder of 100,000 files | 34 | 33 | 148 |
+| Sort it | 6.8 | 6.6 | 51 |
+| 96 px thumbnail of a 24 MP camera photo | 113 | 0.7 | **0.3** |
+| 320 px thumbnail of it | 116 | 113 | 167 |
+| Quick Open keystroke over 90,000 files, `f1` | 7.0 | 4.0 | **2.9** |
+| … `cjs/f7` | 5.6 | 2.7 | **2.1** |
+| … `zzzz` (nothing found) | 6.4 | 3.2 | **1.6** |
+
+The apps themselves on a private X11 display with software rendering, by what
+is on the screen (9 starts each):
+
+| | Before | After | Arke |
+| --- | ---: | ---: | ---: |
+| Start to the list drawn, 100,000 files | 284 | **263** | 293 |
+| Start to the list drawn, 2,000 files | 222 | **212** | 243 |
+| Idle context switches a second | 90 | 28 | **4.5** |
+| Idle processor use, % of one core | 0.2–0.4 | 0.2 | **0.0** |
+| Memory with 100,000 files open, MiB | 207 | **200** | 213 |
+
+Work on the UI thread, which has no counterpart to call in Arke except where
+given (100,000 entries; frames are headless, at 50,000):
+
+| | Before | After | Arke |
+| --- | ---: | ---: | ---: |
+| A folder's listing arrives | 25 | **0.1** | |
+| A refresh arrives, one new file | 75 | **0.1** | 0.2 (its model only) |
+| A refresh arrives, nothing changed | 30 | **2.7** | |
+| Leave a big folder | 2.6 | **0** | handed to a thread |
+| Type a filter letter | 6.8 | **3.4** | |
+| Select all | **10.6** | 13.8 | |
+| Frame, all selected: Details | 13.2 | **4.4** | |
+| … List | 16.6 | **7.5** | |
+| … Tiles | 17.5 | **6.7** | |
+| Frame, nothing selected: Details | 4.3 | 4.3 | |
+
+How to read them:
+
+- Arke's copy and delete with several threads are Windows only; on Linux both
+  use one. Ours are Linux only. On Windows, Arke would be ahead.
+- Its thumbnail figure is the decode; ours also writes the thumbnail to the disk
+  cache. Its search returns up to 5,000 results and ours 50.
+- "Select all" is 3 ms slower at 100,000 entries: a name lookup is now one more
+  step.
+- What still wakes us when idle is not the window (70 switches a second before,
+  1 now) but the plugin host, which looks at its files every two seconds.
+- Not from Arke, but found by measuring against it: file icons with letters in
+  them made the window wait while every system font was found. That is now done
+  on another thread at launch.
 
 To repeat them: `cargo run --release --example perf_ops -- [FOLDER] [FILTER]`
 in `explorer-platform`, and `cargo run --release --example pane_bench` and

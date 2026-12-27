@@ -8,6 +8,7 @@
 //! any future in-process UI shell (e.g. GPUI).
 
 use crate::collation::{NameCollator, NameKeys, NameSortKeys};
+use crate::name_index::NameIndex;
 use crate::wire_path;
 use chrono::{DateTime, Datelike, Local, TimeZone, Timelike};
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
@@ -17,6 +18,7 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 #[cfg(windows)]
 use std::path::MAIN_SEPARATOR;
+use std::sync::OnceLock;
 
 pub const FLAG_DIRECTORY: u8 = 1 << 0;
 pub const FLAG_SYMLINK: u8 = 1 << 1;
@@ -86,6 +88,8 @@ pub struct DirArena {
     symlink_targets: Vec<(u32, Box<str>)>,
     /// The names' collation keys by entry index, built as sorts need them.
     name_keys: NameKeys,
+    /// The entries by name, built at the first lookup ([`Self::index_of`]).
+    name_index: OnceLock<NameIndex>,
 }
 
 impl PartialEq for DirArena {
@@ -103,6 +107,7 @@ impl PartialEq for DirArena {
             symlink_targets,
             // Derived from `names`.
             name_keys: _,
+            name_index: _,
         } = self;
         *dir_path_wire == other.dir_path_wire
             && *path_prefix == other.path_prefix
@@ -487,6 +492,7 @@ impl DirArenaBuilder {
             mtime_nanos: self.mtime_nanos,
             symlink_targets: self.symlink_targets,
             name_keys: NameKeys::default(),
+            name_index: OnceLock::new(),
         }
     }
 }
@@ -534,6 +540,29 @@ impl DirArena {
         &self.names[off..off + len]
     }
 
+    /// The entry with the wire name `name`.
+    pub fn index_of(&self, name: &str) -> Option<u32> {
+        let native = wire_path::decode_bytes(name).ok()?;
+        self.name_index()
+            .find(&native, |entry| self.name_bytes(entry as usize))
+    }
+
+    /// The entry whose wire path is `path`.
+    pub fn index_of_path(&self, path: &str) -> Option<u32> {
+        self.index_of(path.strip_prefix(self.path_prefix())?)
+    }
+
+    /// Builds what [`Self::index_of`] looks in, which the first call does
+    /// otherwise: for a reader's thread, ahead of the UI's.
+    pub fn prepare_lookups(&self) {
+        self.name_index();
+    }
+
+    fn name_index(&self) -> &NameIndex {
+        self.name_index
+            .get_or_init(|| NameIndex::build(self.len(), |entry| self.name_bytes(entry as usize)))
+    }
+
     #[cfg(target_os = "linux")]
     #[inline]
     pub(crate) fn name_cstr_ptr(&self, index: usize) -> *const libc::c_char {
@@ -558,6 +587,7 @@ impl DirArena {
                 .map(|(_, s)| std::mem::size_of::<(u32, Box<str>)>() + s.len())
                 .sum::<usize>()
             + self.name_keys.memory_bytes()
+            + self.name_index.get().map_or(0, NameIndex::memory_bytes)
     }
 
     /// Construct from pre-populated raw SoA vectors (used by `OsVfs` parallel scan).
@@ -588,6 +618,7 @@ impl DirArena {
             mtime_nanos,
             symlink_targets,
             name_keys: NameKeys::default(),
+            name_index: OnceLock::new(),
         }
     }
 
@@ -942,6 +973,28 @@ fn name_contains_ci(name: &[u8], needle_lower: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entries_are_found_by_wire_name() {
+        let names: Vec<Vec<u8>> = (0..1000)
+            .map(|i| format!("file {i}.txt").into_bytes())
+            .chain([b"bad \xff name".to_vec(), "é".into(), "File 1.txt".into()])
+            .collect();
+        let mut b = DirArenaBuilder::with_capacity("/tmp/test".into(), names.len());
+        for name in &names {
+            b.push(name, false, false, false, true, None, 0, None, 0, None);
+        }
+        let arena = b.build();
+        for (i, name) in names.iter().enumerate() {
+            let wire = wire_path::encode_bytes(name);
+            assert_eq!(arena.index_of(&wire), Some(i as u32), "{wire}");
+        }
+        assert_eq!(arena.index_of_path("/tmp/test/file 7.txt"), Some(7));
+        assert_eq!(arena.index_of_path("/tmp/other/file 7.txt"), None);
+        assert_eq!(arena.index_of("file 1000.txt"), None);
+        assert_eq!(arena.index_of(""), None);
+        assert_eq!(DirArena::empty("/tmp".into()).index_of("x"), None);
+    }
 
     #[test]
     fn arena_sort_dirs_first_and_unicode_case_insensitive() {

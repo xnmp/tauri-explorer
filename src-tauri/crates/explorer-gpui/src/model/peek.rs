@@ -122,14 +122,16 @@ impl PeekSession {
     /// A listing of `path` landed (whichever view read it): it proves which
     /// subfolders exist, so it prunes the open set.
     pub fn landed(&mut self, path: &str, arena: &DirArena) {
-        self.expanded.prune(path, &listed_dirs(arena));
+        self.expanded
+            .prune(path, |p| arena.index_of_path(p).is_some());
         let expanded = &self.expanded;
         self.list.retain_open(|p| expanded.contains(p));
     }
 
     /// The pane's own listing arrived: it prunes open folders that left it.
     pub fn prune_root(&mut self, root: &str, arena: &DirArena) {
-        self.expanded.prune(root, &listed_dirs(arena));
+        self.expanded
+            .prune(root, |p| arena.index_of_path(p).is_some());
         let expanded = &self.expanded;
         self.list.retain_open(|p| expanded.contains(p));
         self.tile_sides.retain(|p, _| expanded.contains(p));
@@ -197,14 +199,6 @@ impl PeekSession {
             .filter(|s| s.root == root)
             .and_then(|s| s.listings.clone())
     }
-}
-
-/// Every listed entry: a lineage parent is a file whose peek is open (#1431).
-fn listed_dirs(arena: &DirArena) -> HashSet<String> {
-    (0..arena.len() as u32)
-        .filter_map(|i| arena.row(i))
-        .map(|r| r.path_wire())
-        .collect()
 }
 
 /// A tree entry's source: listing level (0 = the pane's own) and arena row.

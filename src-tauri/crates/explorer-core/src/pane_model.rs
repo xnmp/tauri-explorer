@@ -282,6 +282,28 @@ impl PaneModel {
         }
     }
 
+    /// Shows `next`, another reading of the same folder in the same view
+    /// (made on the thread that read it). Whether any shown entry was added,
+    /// removed or changed, as [`Self::reconcile_arena`] tells it, without
+    /// describing what.
+    pub fn replace(&mut self, next: Self) -> bool {
+        // The order is total, so equal entries are at equal places.
+        let changed = self.visible_order.len() != next.visible_order.len()
+            || self
+                .visible_order
+                .iter()
+                .zip(&next.visible_order)
+                .any(|(&a, &b)| {
+                    self.arena.name_bytes(a as usize) != next.arena.name_bytes(b as usize)
+                        || !entries_metadata_equal(&self.arena, a, &next.arena, b)
+                });
+        *self = Self {
+            revision: self.revision + u64::from(changed),
+            ..next
+        };
+        changed
+    }
+
     fn build_delta_entry(&self, idx: u32) -> DeltaEntry {
         let row = self.arena.row_unchecked(idx);
         DeltaEntry {
@@ -560,6 +582,39 @@ mod tests {
             }
             other => panic!("expected Delta, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_newer_reading_says_whether_the_shown_rows_changed() {
+        let vfs = MemoryVfs::new();
+        vfs.create_dir("/work");
+        vfs.upsert_file("/work", "a.txt", 10, 1000);
+        vfs.upsert_file("/work", "b.txt", 20, 1000);
+        let read = || {
+            let (arena, _) = vfs.scan_dir("/work", &ScanOptions::default()).unwrap();
+            PaneModel::new(Arc::new(arena), SortSpec::default(), false, String::new())
+        };
+        let mut pane = read();
+        assert!(!pane.replace(read()), "the same entries");
+        vfs.upsert_file("/work", ".hidden", 1, 1000);
+        assert!(!pane.replace(read()), "a hidden entry is not shown");
+        assert_eq!(pane.revision(), 1);
+        assert_eq!(pane.totals().total_entries, 3);
+
+        let shown = |pane: &PaneModel| -> Vec<(String, u64)> {
+            let rows = pane.visible_order().iter();
+            rows.map(|&i| pane.arena().row_unchecked(i))
+                .map(|row| (row.name_wire().into_owned(), row.size()))
+                .collect()
+        };
+        vfs.upsert_file("/work", "b.txt", 21, 1000);
+        assert!(pane.replace(read()), "a changed entry");
+        vfs.upsert_file("/work", "Aa.txt", 5, 1000);
+        assert!(pane.replace(read()), "a new entry");
+        vfs.remove_entry("/work", "a.txt");
+        assert!(pane.replace(read()), "a removed entry");
+        assert_eq!(pane.revision(), 4);
+        assert_eq!(shown(&pane), [("Aa.txt".into(), 5), ("b.txt".into(), 21)]);
     }
 
     #[test]

@@ -6,6 +6,7 @@
 pub mod collation;
 pub mod dir_arena;
 pub mod error;
+mod name_index;
 pub mod pane_model;
 pub mod vfs;
 pub mod wire_path;

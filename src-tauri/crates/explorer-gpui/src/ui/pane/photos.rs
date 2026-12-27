@@ -131,7 +131,7 @@ impl PaneView {
         let tile = self.state.tile_layout;
         let key = LayoutKey {
             projection: self.state.projection(),
-            viewport: self.design_viewport(),
+            viewport: (self.design_viewport().0, self.clear_height()),
             gutter: self.gutter,
             top: GRID_TOP + if creating { tile.row_pitch() } else { 0.0 },
             row_height: tile.tile.display as f32,
@@ -177,7 +177,7 @@ impl PaneView {
     }
 
     fn scroll_to_photo(&mut self, layout: &Layout) {
-        let max = (layout.bottom + GRID_TOP - self.design_viewport().1).max(0.0);
+        let max = (layout.bottom + GRID_TOP - self.clear_height()).max(0.0);
         let top = self.tiles_scroll_top(false);
         let mut target = top;
         if std::mem::take(&mut self.photos.reveal) {
@@ -188,7 +188,7 @@ impl PaneView {
                 let heading =
                     (layout.heading_of(at)).filter(|h| h.rect.y + h.rect.height + 1.0 >= rect.y);
                 let y = heading.map_or(rect.y, |h| h.rect.y);
-                let view = self.design_viewport().1;
+                let view = self.clear_height();
                 target = super::file_view::reveal_top(top, view, y, rect.y + rect.height);
             }
         }
@@ -257,7 +257,7 @@ impl PaneView {
                 div()
                     .relative()
                     .w_full()
-                    .h(tk.px(layout.bottom + GRID_TOP))
+                    .h(tk.px(layout.bottom + GRID_TOP + self.card_room))
                     .child(self.scroller_probe())
                     .children(create)
                     .children(headings)
@@ -372,8 +372,9 @@ impl PaneView {
             .flatten();
         let none = (key.as_ref())
             .is_none_or(|key| matches!(crate::ui::thumbnails::settled(key, cx), Some(None)));
-        let picture =
-            key.and_then(|key| self.covering_thumbnail(key, &texts.name, (width, height), tk, cx));
+        let picture = key.and_then(|key| {
+            self.covering_thumbnail(key, &texts.name, (width, height), px(0.), tk, cx)
+        });
         div()
             .w(tk.px(width))
             .h(tk.px(height))

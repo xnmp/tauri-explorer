@@ -70,6 +70,9 @@ pub fn delete_path_receipt(path: &str) -> Result<TrashSuccess, AppError> {
 pub fn remove_entry_at(path: &Path) -> Result<(), AppError> {
     let meta = std::fs::symlink_metadata(path)?;
     if meta.is_dir() {
+        #[cfg(windows)]
+        super::windows_removal::remove_tree(path)?;
+        #[cfg(not(windows))]
         std::fs::remove_dir_all(path)?;
     } else if meta.file_type().is_symlink() {
         #[cfg(windows)]

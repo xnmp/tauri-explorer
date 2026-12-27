@@ -18,6 +18,7 @@ mod case_only_rename_tests;
 #[cfg(unix)]
 pub mod contained_removal;
 pub mod copy_session;
+pub mod copy_state;
 pub mod directory_identity;
 pub mod drives;
 pub mod emptiness;
@@ -59,7 +60,6 @@ pub mod mutation;
 pub mod native_directory;
 pub mod object_id;
 pub mod open_with;
-#[cfg(unix)]
 pub mod parallel_io;
 pub mod pdf_preview;
 pub mod permanent_delete;
@@ -92,9 +92,13 @@ pub mod tree_removal;
 pub mod video_info;
 pub mod watch_observation;
 #[cfg(windows)]
+pub mod windows_copy;
+#[cfg(windows)]
 pub mod windows_io;
 #[cfg(target_os = "windows")]
 pub mod windows_paths;
+#[cfg(windows)]
+pub mod windows_removal;
 #[cfg(target_os = "windows")]
 pub mod windows_restore;
 pub mod worker;

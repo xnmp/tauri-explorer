@@ -33,8 +33,8 @@ use windows::{
     },
     Win32::{
         Foundation::{
-            ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, HANDLE, NTSTATUS, STATUS_NO_MORE_FILES,
-            STATUS_NO_SUCH_FILE, UNICODE_STRING,
+            ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, HANDLE, NTSTATUS, OBJECT_ATTRIBUTE_FLAGS,
+            OBJ_DONT_REPARSE, STATUS_NO_MORE_FILES, STATUS_NO_SUCH_FILE, UNICODE_STRING,
         },
         Security::SECURITY_DESCRIPTOR,
         Storage::FileSystem::{
@@ -42,7 +42,8 @@ use windows::{
             GetFileInformationByHandleEx, GetVolumeInformationByHandleW,
             SetFileInformationByHandle, DELETE, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_DIRECTORY,
             FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
-            FILE_BASIC_INFO, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+            FILE_BASIC_INFO, FILE_DISPOSITION_FLAG_DELETE,
+            FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
             FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS, FILE_FLAG_BACKUP_SEMANTICS,
             FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_ID_INFO,
             FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_MODE,
@@ -72,6 +73,35 @@ const DIRECTORY_ACCESS: FILE_ACCESS_RIGHTS = FILE_ACCESS_RIGHTS(
 const ENUMERATION_BUFFER_BYTES: usize = 128 * 1024;
 
 impl Directory {
+    /// Opens the folder `path` itself, not what a link there leads to, to empty
+    /// it with [`Self::remove`] and then [`Self::remove_self`].
+    pub fn open_to_remove(path: &Path) -> io::Result<Self> {
+        let file = OpenOptions::new()
+            .access_mode((DIRECTORY_ACCESS | DELETE).0)
+            .share_mode(SHARE_ALL.0)
+            .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
+            .open(path)?;
+        ensure_kind(&file, EntryKind::Directory, true)?;
+        Ok(Self { file })
+    }
+
+    /// Opens the folder `name` in this one, for the same.
+    pub fn child_to_remove(&self, name: &OsStr) -> io::Result<Self> {
+        let file = open_unlinked(&self.file, name, DIRECTORY_ACCESS | DELETE)?;
+        ensure_kind(&file, EntryKind::Directory, true)?;
+        Ok(Self { file })
+    }
+
+    /// Removes a file, a link itself, or an empty folder, read-only or not.
+    pub fn remove(&self, name: &OsStr) -> io::Result<()> {
+        dispose(&open_unlinked(&self.file, name, DELETE | SYNCHRONIZE)?)
+    }
+
+    /// Removes this folder, which is empty.
+    pub fn remove_self(self) -> io::Result<()> {
+        dispose(&self.file)
+    }
+
     pub fn open(path: &Path) -> io::Result<Self> {
         let mut components = path.components();
         let prefix = match components.next() {
@@ -425,6 +455,43 @@ fn open_leaf_for_mutation(
     )
 }
 
+/// Opens `name` in `parent` whatever it is, and fails if `parent` has itself
+/// been turned into a link since it was opened.
+fn open_unlinked(parent: &File, name: &OsStr, access: FILE_ACCESS_RIGHTS) -> io::Result<File> {
+    create_relative(
+        parent,
+        &native_name(name)?,
+        access,
+        FILE_OPEN,
+        NTCREATEFILE_CREATE_OPTIONS(0),
+        OBJ_DONT_REPARSE,
+        None,
+    )
+}
+
+/// Takes the name away at once, even while others have the entry open. A file
+/// system that cannot do that refuses, as Windows does for a folder with
+/// something in it.
+fn dispose(file: &File) -> io::Result<()> {
+    let information = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_INFO_EX_FLAGS(
+            FILE_DISPOSITION_FLAG_DELETE.0
+                | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS.0
+                | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE.0,
+        ),
+    };
+    // SAFETY: the handle is open and the structure is passed with its size.
+    unsafe {
+        SetFileInformationByHandle(
+            file_handle(file),
+            FileDispositionInfoEx,
+            ptr::from_ref(&information).cast(),
+            size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+        )
+        .map_err(io_error)
+    }
+}
+
 fn open_relative(
     parent: &File,
     name: &OsStr,
@@ -434,7 +501,17 @@ fn open_relative(
     security: Option<*mut core::ffi::c_void>,
 ) -> io::Result<File> {
     let name = native_name(name)?;
-    create_relative(parent, &name, access, disposition, kind_options, security)
+    create_relative(
+        parent,
+        &name,
+        access,
+        disposition,
+        kind_options,
+        // The exact UTF-16 spelling is part of recovery identity. Omitting
+        // OBJ_CASE_INSENSITIVE also preserves case-sensitive directory policy.
+        OBJECT_ATTRIBUTE_FLAGS::default(),
+        security,
+    )
 }
 
 /// `NtCreateFile` relative to `parent`. An empty `name` opens `parent` itself.
@@ -444,6 +521,7 @@ fn create_relative(
     access: FILE_ACCESS_RIGHTS,
     disposition: NTCREATEFILE_CREATE_DISPOSITION,
     kind_options: NTCREATEFILE_CREATE_OPTIONS,
+    lookup: OBJECT_ATTRIBUTE_FLAGS,
     security: Option<*mut core::ffi::c_void>,
 ) -> io::Result<File> {
     let name_bytes = name
@@ -464,9 +542,7 @@ fn create_relative(
         Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
         RootDirectory: file_handle(parent),
         ObjectName: &unicode,
-        // The exact UTF-16 spelling is part of recovery identity. Omitting
-        // OBJ_CASE_INSENSITIVE also preserves case-sensitive directory policy.
-        Attributes: Default::default(),
+        Attributes: lookup,
         SecurityDescriptor: security.map_or(ptr::null(), |pointer| {
             pointer.cast::<SECURITY_DESCRIPTOR>() as *const SECURITY_DESCRIPTOR
         }),
@@ -665,6 +741,7 @@ fn reopen_directory(directory: &File) -> io::Result<File> {
         FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
         FILE_OPEN,
         FILE_DIRECTORY_FILE,
+        OBJECT_ATTRIBUTE_FLAGS::default(),
         None,
     )?;
     ensure_same_entry(&identity, &reopened)?;

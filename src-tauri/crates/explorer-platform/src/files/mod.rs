@@ -18,6 +18,7 @@ mod case_only_rename_tests;
 #[cfg(unix)]
 pub mod contained_removal;
 pub mod copy_session;
+pub mod copy_state;
 pub mod directory_identity;
 pub mod drives;
 pub mod emptiness;

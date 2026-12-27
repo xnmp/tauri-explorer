@@ -3,8 +3,8 @@
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use super::copy_state::CopyState;
 #[cfg(test)]
 use super::entry_plan::validate_entry_name;
 use super::entry_plan::EntryPlan;
@@ -19,9 +19,9 @@ use crate::progress::ProgressTracker;
 use log;
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
-/// Chunk size for streaming file copies. 1 MiB balances syscall overhead
-/// against how promptly a cancellation is observed mid-file.
-const COPY_BUF_SIZE: usize = 1024 * 1024;
+/// Entries of one folder handed to several threads at a time, so that a huge
+/// folder's listing is never held whole.
+const BATCH: usize = 4096;
 
 /// Check whether a path exists without following symlinks, so broken
 /// symlinks are still treated as existing entries.
@@ -124,46 +124,36 @@ fn copy_with(
     fan_out: Option<&FanOut>,
 ) -> Result<(), AppError> {
     let copier = TreeCopier {
-        tracker: Mutex::new(tracker),
-        buffers: Mutex::default(),
+        state: CopyState::new(tracker),
         fan_out,
     };
     let copy = || copier.copy(source, target, meta);
-    match fan_out {
+    let copied = match fan_out {
         Some(fan_out) => fan_out.run(copy),
         None => copy(),
-    }
+    };
+    copier.state.outcome(copied)
 }
 
 struct TreeCopier<'a, 'b> {
-    /// Told by whichever thread copies, one at a time.
-    tracker: Mutex<&'a mut ProgressTracker<'b>>,
-    /// Copy buffers no file is using.
-    buffers: Mutex<Vec<Vec<u8>>>,
+    state: CopyState<'a, ProgressTracker<'b>>,
     fan_out: Option<&'a FanOut>,
 }
 
 impl TreeCopier<'_, '_> {
-    fn check_cancelled(&self) -> Result<(), AppError> {
-        lock(&self.tracker).check_cancelled()
-    }
-
-    fn advance(&self, bytes: u64, current_file: &Path) -> Result<(), AppError> {
-        lock(&self.tracker).advance(bytes, current_file)
-    }
-
+    /// `meta` is for the kind and, of a link, the size: a listing's may be
+    /// older than the file in anything else.
     fn copy(&self, source: &Path, target: &Path, meta: &fs::Metadata) -> Result<(), AppError> {
-        let file_type = meta.file_type();
-        if file_type.is_symlink() {
-            self.check_cancelled()?;
+        self.state.check_cancelled()?;
+        if meta.is_symlink() {
             let link_target = fs::read_link(source)?;
             recreate_symlink(&link_target, target, source)?;
             // Count the link itself, exactly as estimate_path_size does.
-            self.advance(meta.len(), source)
-        } else if file_type.is_dir() {
+            self.state.advance(meta.len(), source)
+        } else if meta.is_dir() {
             self.copy_directory(source, target)
         } else {
-            self.copy_file(source, target, meta)
+            self.copy_file(source, target)
         }
     }
 
@@ -171,17 +161,24 @@ impl TreeCopier<'_, '_> {
         fs::create_dir(target)?;
         let copy_child = |entry: io::Result<fs::DirEntry>| {
             let entry = entry?;
-            self.check_cancelled()?;
-            let (from, to) = (entry.path(), target.join(entry.file_name()));
             // Windows lists a folder with its entries' metadata.
-            self.copy(&from, &to, &entry.metadata()?)
+            self.copy(
+                &entry.path(),
+                &target.join(entry.file_name()),
+                &entry.metadata()?,
+            )
         };
         let mut entries = fs::read_dir(source)?;
         match self.fan_out.and_then(FanOut::open) {
-            Some(_open) => entries
-                .collect::<Vec<_>>()
-                .into_par_iter()
-                .try_for_each(copy_child)?,
+            Some(_open) => loop {
+                let batch: Vec<_> = entries.by_ref().take(BATCH).collect();
+                if batch.is_empty() {
+                    break;
+                }
+                batch
+                    .into_par_iter()
+                    .try_for_each(|entry| self.state.or_stop(copy_child(entry)))?;
+            },
             None => entries.try_for_each(copy_child)?,
         }
         // Mirror the source directory's permissions onto the copy.
@@ -191,38 +188,32 @@ impl TreeCopier<'_, '_> {
         Ok(())
     }
 
-    /// Copy a single regular file in `COPY_BUF_SIZE` chunks, advancing the
-    /// tracker (progress emit + cancel check) after each chunk. Preserves
-    /// permissions.
-    fn copy_file(&self, source: &Path, target: &Path, meta: &fs::Metadata) -> Result<(), AppError> {
+    /// Copy a single regular file in chunks, advancing the tracker (progress
+    /// emit + cancel check) after each chunk. Preserves permissions.
+    fn copy_file(&self, source: &Path, target: &Path) -> Result<(), AppError> {
         let mut reader = fs::File::open(source)?;
         let mut writer = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(target)?;
-        let mut buffer = lock(&self.buffers)
-            .pop()
-            .unwrap_or_else(|| vec![0; COPY_BUF_SIZE]);
-        loop {
-            self.check_cancelled()?;
-            let n = reader.read(&mut buffer)?;
+        self.state.with_buffer(|buffer| loop {
+            self.state.check_cancelled()?;
+            let n = reader.read(buffer)?;
             if n == 0 {
-                break;
+                break Ok::<_, AppError>(());
             }
             writer.write_all(&buffer[..n])?;
-            self.advance(n as u64, source)?;
-        }
-        lock(&self.buffers).push(buffer);
+            self.state.advance(n as u64, source)?;
+        })?;
         writer.flush()?;
         // Preserve permission bits (e.g. +x), matching fs::copy semantics.
-        let _ = fs::set_permissions(target, meta.permissions());
+        // Windows opens the file once more to set what most already have.
+        let permissions = reader.metadata()?.permissions();
+        if writer.metadata()?.permissions() != permissions {
+            let _ = fs::set_permissions(target, permissions);
+        }
         Ok(())
     }
-}
-
-/// A panic elsewhere already ends the copy; what it held is still sound.
-fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
-    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Recreate a symlink at `link_path` pointing at `link_target`. `original` is
@@ -932,43 +923,40 @@ pub fn tree_bytes_until(path: &Path, stop: &std::sync::atomic::AtomicBool) -> Op
     walk_size(path, Some(stop), &mut files, &mut bytes).then_some(bytes)
 }
 
-/// Returns false when `stop` cut the walk short.
+/// Returns false when `stop` cut the walk short. Windows lists a folder with
+/// its entries' metadata, whose size can be behind for a file still being
+/// written, but costs no open per file.
 fn walk_size(
     path: &Path,
     stop: Option<&std::sync::atomic::AtomicBool>,
     file_count: &mut u64,
     total_bytes: &mut u64,
 ) -> bool {
-    fs::symlink_metadata(path).map_or(true, |metadata| {
-        walk_size_of(path, &metadata, stop, file_count, total_bytes)
-    })
-}
-
-fn walk_size_of(
-    path: &Path,
-    metadata: &fs::Metadata,
-    stop: Option<&std::sync::atomic::AtomicBool>,
-    file_count: &mut u64,
-    total_bytes: &mut u64,
-) -> bool {
-    if stop.is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Relaxed)) {
+    let mut folders = Vec::new();
+    let mut visit = |path: PathBuf, metadata: io::Result<fs::Metadata>| match metadata {
+        Ok(metadata) if metadata.is_dir() => Some(path),
+        Ok(metadata) => {
+            // Regular files and symlinks (counted as the link itself).
+            *file_count += 1;
+            *total_bytes += metadata.len();
+            None
+        }
+        Err(_) => None,
+    };
+    let stopped = || stop.is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Relaxed));
+    if stopped() {
         return false;
     }
-    if !metadata.is_dir() {
-        // Regular files and symlinks (counted as the link itself).
-        *file_count += 1;
-        *total_bytes += metadata.len();
-        return true;
+    folders.extend(visit(path.to_path_buf(), fs::symlink_metadata(path)));
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            if stopped() {
+                return false;
+            }
+            folders.extend(visit(entry.path(), entry.metadata()));
+        }
     }
-    let Ok(entries) = fs::read_dir(path) else {
-        return true;
-    };
-    // Windows lists a folder with its entries' metadata.
-    entries.flatten().all(|entry| {
-        entry.metadata().map_or(true, |metadata| {
-            walk_size_of(&entry.path(), &metadata, stop, file_count, total_bytes)
-        })
-    })
+    true
 }
 
 /// Whether `path` is an entry of the wanted kind. `None` asks only that an
@@ -1714,7 +1702,7 @@ mod tests {
     }
 
     #[test]
-    fn cancel_and_a_failing_file_stop_every_thread() {
+    fn cancel_stops_every_thread() {
         let dir = tempdir().unwrap();
         let src = dir.path().join("src");
         nested_tree(&src, 3, 200);
@@ -1730,19 +1718,38 @@ mod tests {
         assert!(error.to_string().contains("cancelled"), "got: {error}");
         let copied = contents(&dst).values().flatten().count();
         assert!(copied < 100, "{copied} files were copied after Cancel");
+    }
 
-        let error = copy_with(
-            &src,
-            &src.join("f0"),
-            &meta,
-            &mut detached_tracker(),
-            Some(&FanOut::for_tests()),
-        )
-        .expect_err("a folder cannot take a file's name");
-        assert!(
-            matches!(error, AppError::Io(_) | AppError::AlreadyExists(_)),
-            "{error:?}"
-        );
+    /// One of the folders the threads are in has files that cannot be read:
+    /// the error must not wait for the others.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_fails_ends_the_copy_of_the_folders_beside_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("src");
+        for folder in 0..4 {
+            let big = src.join(format!("big{folder}"));
+            fs::create_dir_all(&big).unwrap();
+            for file in 0..2000 {
+                let path = big.join(format!("f{file}"));
+                fs::write(&path, "x").unwrap();
+                if folder == 0 && file % 10 == 0 {
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o0)).unwrap();
+                }
+            }
+        }
+        if fs::File::open(src.join("big0").join("f0")).is_ok() {
+            return; // root reads everything
+        }
+        let meta = fs::symlink_metadata(&src).unwrap();
+        let dst = dir.path().join("dst");
+        let mut tracker = detached_tracker();
+        let error = copy_with(&src, &dst, &meta, &mut tracker, Some(&FanOut::for_tests()))
+            .expect_err("some files cannot be read");
+        assert!(matches!(error, AppError::PermissionDenied(_)), "{error:?}");
+        let copied = contents(&dst).values().flatten().count();
+        assert!(copied < 1500, "{copied} files were copied");
     }
 
     /// A symlink cycle inside a copied tree must not cause unbounded recursion:

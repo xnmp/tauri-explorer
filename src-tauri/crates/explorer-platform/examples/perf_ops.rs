@@ -299,8 +299,9 @@ fn main() {
         .unwrap();
     // The thumbnail cache is written here, never in the user's.
     std::env::set_var("XDG_CACHE_HOME", root.path().join("cache"));
-    let groups: [(&str, fn(&Bench, &Path)); 4] = [
-        ("listing", listing),
+    type Group = fn(&Bench, &Path);
+    let groups = [
+        ("listing", listing as Group),
         ("operations", operations),
         ("thumbnails", thumbnails),
         ("search", search),

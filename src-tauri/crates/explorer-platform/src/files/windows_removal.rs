@@ -1,117 +1,82 @@
-//! Permanent removal of a folder tree on Windows, emptied on several threads
-//! where the drive gains from it.
+//! Permanent removal of a folder tree on Windows, on several threads where the
+//! drive gains from it.
 //!
-//! The standard library's `remove_dir_all` finishes every folder: it never
-//! follows a link, removes read-only entries, waits out files that are only
-//! just being let go, and says what went wrong. The threads only leave it less
-//! to do. They go by path, so each folder is held open while its entries are
-//! removed: Windows then lets nobody rename or replace it, nor any folder
-//! above it, and a path below it cannot be led elsewhere.
-use super::parallel_io::{self, FanOut};
+//! Like the standard library's `remove_dir_all`, the threads name each entry
+//! within its open folder, so nothing they remove can be led elsewhere by a
+//! link that appears meanwhile. Where one of them fails, `remove_dir_all` goes
+//! through what is left: it waits for files that are only just being let go,
+//! knows other ways to remove, and says what is wrong.
+use super::{
+    native_directory::Directory,
+    parallel_io::{self, FanOut},
+};
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use std::{
+    ffi::{OsStr, OsString},
     fs, io,
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
-};
-use windows::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
 
 /// Removes the folder `path`, which is not a link, and everything in it.
 pub fn remove_tree(path: &Path) -> io::Result<()> {
-    remove_with(path, parallel_io::for_folders(&[path]).as_ref())
+    match parallel_io::for_folders(&[path]) {
+        Some(fan_out) => remove_on_threads(path, &fan_out).or_else(|_| fs::remove_dir_all(path)),
+        None => fs::remove_dir_all(path),
+    }
 }
 
-fn remove_with(path: &Path, fan_out: Option<&FanOut>) -> io::Result<()> {
-    let Some(fan_out) = fan_out else {
-        return fs::remove_dir_all(path);
-    };
-    // No link above the folder is asked again once its real path is known.
-    let Ok(path) = fs::canonicalize(path) else {
-        return fs::remove_dir_all(path);
-    };
-    let ahead = Ahead {
+fn remove_on_threads(path: &Path, fan_out: &FanOut) -> io::Result<()> {
+    let folder = Directory::open_to_remove(path)?;
+    let removal = Removal {
         fan_out,
         failed: AtomicBool::new(false),
     };
-    fan_out.run(|| ahead.empty(&path));
-    fs::remove_dir_all(&path)
+    fan_out.run(|| removal.empty(&folder))?;
+    folder.remove_self()
 }
 
-struct Ahead<'a> {
+struct Removal<'a> {
     fan_out: &'a FanOut,
-    /// Something could not be removed: the rest is left to the caller, which
-    /// meets it again and reports it.
+    /// Ends the work of every thread.
     failed: AtomicBool,
 }
 
-impl Ahead<'_> {
-    /// Removes what it can of the entries in `folder`.
-    fn empty(&self, folder: &Path) {
-        let Some(_open) = self.fan_out.open() else {
-            return;
-        };
-        let Ok(_held) = hold(folder) else {
-            return;
-        };
-        let Ok(entries) = fs::read_dir(folder) else {
-            return;
-        };
-        entries
-            .flatten()
-            .collect::<Vec<_>>()
-            .into_par_iter()
-            .for_each(|entry| {
-                if !self.failed.load(Ordering::Relaxed) && self.remove(&entry).is_err() {
-                    self.failed.store(true, Ordering::Relaxed);
-                }
-            });
-    }
-
-    fn remove(&self, entry: &fs::DirEntry) -> io::Result<()> {
-        let metadata = entry.metadata()?;
-        // Links and cloud placeholders are left to `remove_dir_all`.
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-            return Ok(());
-        }
-        let path = entry.path();
-        let removed = if metadata.is_dir() {
-            self.empty(&path);
+impl Removal<'_> {
+    fn empty(&self, folder: &Directory) -> io::Result<()> {
+        let names = folder.names(usize::MAX)?;
+        let remove = |name: OsString| {
             if self.failed.load(Ordering::Relaxed) {
-                return Ok(());
+                return Err(io::ErrorKind::Interrupted.into());
             }
-            fs::remove_dir_all(path)
-        } else {
-            fs::remove_file(path)
+            self.remove(folder, &name)
+                .inspect_err(|_| self.failed.store(true, Ordering::Relaxed))
         };
-        match removed {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
+        match self.fan_out.open() {
+            Some(_open) => names.into_par_iter().try_for_each(remove),
+            None => names.into_iter().try_for_each(remove),
         }
     }
-}
 
-/// Opens `folder` itself, which must not be a link, so that until it is closed
-/// nobody can rename, replace or remove it.
-fn hold(folder: &Path) -> io::Result<fs::File> {
-    let held = fs::OpenOptions::new()
-        .read(true)
-        .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE).0)
-        .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
-        .open(folder)?;
-    if held.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-        return Err(io::ErrorKind::NotADirectory.into());
+    fn remove(&self, folder: &Directory, name: &OsStr) -> io::Result<()> {
+        match folder.remove(name) {
+            Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {
+                let child = folder.child_to_remove(name)?;
+                self.empty(&child)?;
+                child.remove_self()
+            }
+            // Someone else removed it.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
     }
-    Ok(held)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use std::{os::windows::fs::OpenOptionsExt, path::PathBuf};
+    use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
 
     fn tree(at: PathBuf, depth: usize) -> PathBuf {
         fs::create_dir_all(at.join("empty")).unwrap();
@@ -126,7 +91,7 @@ mod tests {
     }
 
     fn remove(path: &Path) -> io::Result<()> {
-        remove_with(path, Some(&FanOut::for_tests()))
+        remove_on_threads(path, &FanOut::for_tests())
     }
 
     fn junction(link: &Path, target: &Path) {
@@ -166,23 +131,81 @@ mod tests {
         assert!(kept.join("deep").join("f19").exists());
     }
 
-    /// What the threads rely on: no path below a folder they are emptying can
-    /// be led elsewhere.
+    /// Between being chosen and being opened, a folder can become a link.
     #[test]
-    fn a_held_folder_and_those_above_it_cannot_be_renamed() {
+    fn a_folder_that_became_a_link_is_refused() {
         let root = tempfile::tempdir().unwrap();
-        let above = tree(root.path().join("above"), 1);
-        let folder = above.join("deep");
-        let held = hold(&folder).unwrap();
-        fs::rename(&folder, above.join("moved")).unwrap_err();
-        fs::rename(&above, root.path().join("moved")).unwrap_err();
-        fs::remove_file(folder.join("f0")).unwrap();
-        drop(held);
-        fs::rename(&above, root.path().join("moved")).unwrap();
+        let kept = tree(root.path().join("kept"), 1);
+        let link = root.path().join("doomed");
+        junction(&link, &kept);
 
-        let link = root.path().join("link");
-        junction(&link, &root.path().join("moved"));
-        hold(&link).unwrap_err();
+        remove(&link).unwrap_err();
+        assert!(kept.join("deep").join("f19").exists());
+    }
+
+    /// A folder being emptied can be turned into a junction in place once it
+    /// is empty; nothing may then be removed through it.
+    #[test]
+    fn a_folder_that_becomes_a_link_while_open_leads_nowhere() {
+        let root = tempfile::tempdir().unwrap();
+        let kept = tree(root.path().join("kept"), 1);
+        let doomed = root.path().join("doomed");
+        fs::create_dir(&doomed).unwrap();
+        let open = Directory::open_to_remove(&doomed).unwrap();
+        make_junction_of(&doomed, &kept);
+        assert!(doomed.join("f0").exists(), "it leads to the kept folder");
+
+        open.remove(OsStr::new("f0")).unwrap_err();
+        assert!(open.child_to_remove(OsStr::new("deep")).is_err());
+        assert!(kept.join("f0").exists());
+        assert!(kept.join("deep").join("f19").exists());
+    }
+
+    /// Sets a mount point on the empty `folder`, which others have open.
+    fn make_junction_of(folder: &Path, target: &Path) {
+        use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle};
+        use windows::Win32::{
+            Foundation::HANDLE,
+            Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT},
+            System::{Ioctl::FSCTL_SET_REPARSE_POINT, IO::DeviceIoControl},
+        };
+        const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+        let target = fs::canonicalize(target).unwrap();
+        let target = target.to_str().unwrap().replacen(r"\\?\", r"\??\", 1);
+        let name: Vec<u8> = OsStr::new(&target)
+            .encode_wide()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let length = name.len() as u16;
+        let mut data = Vec::new();
+        data.extend(IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+        data.extend((8 + length + 4).to_le_bytes());
+        data.extend(0u16.to_le_bytes());
+        // The substitute name, then an empty print name, both zero-ended.
+        for part in [0, length, length + 2, 0] {
+            data.extend(part.to_le_bytes());
+        }
+        data.extend(name);
+        data.extend([0; 4]);
+        let handle = fs::OpenOptions::new()
+            .write(true)
+            .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
+            .open(folder)
+            .unwrap();
+        // SAFETY: the handle is open and the buffer is passed with its size.
+        unsafe {
+            DeviceIoControl(
+                HANDLE(handle.as_raw_handle()),
+                FSCTL_SET_REPARSE_POINT,
+                Some(data.as_ptr().cast()),
+                data.len() as u32,
+                None,
+                0,
+                Some(&mut 0),
+                None,
+            )
+        }
+        .unwrap();
     }
 
     #[test]
@@ -196,9 +219,11 @@ mod tests {
             .open(&path)
             .unwrap();
         remove(&doomed).unwrap_err();
+        let error = remove_tree(&doomed).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(32), "in use: {error}");
         assert!(path.exists());
         drop(open);
-        remove(&doomed).unwrap();
+        remove_tree(&doomed).unwrap();
         assert!(!doomed.exists());
     }
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::files::copy_state::COPY_BUFFER_BYTES;
 use std::{
     ffi::{CString, OsStr},
     fs,

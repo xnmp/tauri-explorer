@@ -37,25 +37,40 @@ jobs:
         run: |
           printf 'TMP=%s\nTEMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
           export TMP="$RUNNER_TEMP" TEMP="$RUNNER_TEMP"
-          cd new/src-tauri && cargo test -p explorer-platform --lib -- files:: 2>&1 | tail -60
-          test "${PIPESTATUS[0]}" = 0
-      - name: Build all three
+          cd new/src-tauri && cargo test -p explorer-platform --lib -- files:: --nocapture > ../../test.log 2>&1 || (grep -a -A12 'panicked\|error' ../../test.log | head -150; false)
+          grep -a "seek penalty:\|asked a share\|^test result" ../../test.log
+      - name: Build
         if: ${{ !cancelled() }}
         env:
-          CARGO_PROFILE_RELEASE_LTO: fat
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
           mkdir -p bin
-          (cd new/src-tauri && cargo build --release -p explorer-platform --example perf_ops) && cp new/src-tauri/target/release/examples/perf_ops.exe bin/after.exe
-          cp new/src-tauri/crates/explorer-platform/examples/perf_ops.rs old/src-tauri/crates/explorer-platform/examples/perf_ops.rs
-          (cd old/src-tauri && cargo build --release -p explorer-platform --example perf_ops) && cp old/src-tauri/target/release/examples/perf_ops.exe bin/before.exe
+          perf=src-tauri/crates/explorer-platform/examples/perf_ops.rs
+          files=new/src-tauri/crates/explorer-platform/src/files
+          sed -i 's/", 7,/", 3,/' new/$perf
+          build() { (cd $1/src-tauri && cargo build --release -p explorer-platform --example perf_ops) && cp $1/src-tauri/target/release/examples/perf_ops.exe bin/$2.exe; }
+          build new after1
+          # The runner's virtual disk calls itself a spinning one: skip both apps' check.
+          sed -i 's/seek_penalty(folder).is_ok_and(|penalty| !penalty)/{ let _ = seek_penalty(folder); true }/' $files/parallel_io.rs
+          grep -q 'let _ = seek_penalty' $files/parallel_io.rs
+          build new after
+          sed -i 's/Self::new(threads.min(MAX_THREADS))/{ let _ = threads; Self::new(MAX_THREADS) }/' $files/parallel_io.rs
+          grep -q 'let _ = threads' $files/parallel_io.rs
+          build new after8
+          cp new/$perf old/$perf
+          build old before
+          sed -i 's/let ssd = crate::windows::disk_seeks::seek_penalty(volume) == Some(false);/let ssd = { let _ = crate::windows::disk_seeks::seek_penalty(volume); true };/' arke/crates/platform/src/windows/fast_copy.rs
+          grep -q 'let ssd = {' arke/crates/platform/src/windows/fast_copy.rs
           mkdir -p bench && cp -r new/.bench/arke bench/arke
+          sed -i 's/", 7,/", 3,/' bench/arke/src/main.rs
           (cd bench/arke && cargo build --release) && cp bench/arke/target/release/arke-bench.exe bin/arke.exe
       - name: Bench
         if: ${{ !cancelled() }}
+        timeout-minutes: 45
         run: |
           mkdir -p /c/bench
-          for where in 'C:\bench' "$RUNNER_TEMP"; do for round in 1 2 3; do for app in before after arke; do
-            echo "== $app round $round $where"
-            bin/$app.exe "$where" operations
-          done; done; done
+          for round in 1 2 3; do for app in before after1 after after8 arke; do
+            echo "== $app round $round"
+            bin/$app.exe 'C:\bench' operations
+          done; done

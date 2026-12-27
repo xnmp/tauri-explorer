@@ -49,7 +49,7 @@ impl FanOut {
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .thread_name(|i| format!("file-tree-{i}"))
-            // Trees are walked by recursion, up to 256 folders deep.
+            // Trees are walked by recursion, as deep as a path can be.
             .stack_size(16 * 1024 * 1024)
             .build()
             .ok()?;
@@ -314,18 +314,28 @@ mod windows_tests {
     use super::*;
     use std::path::Path;
 
+    /// Whichever it is, the drive under the temp folder has an answer.
     #[test]
-    fn a_folder_on_a_share_or_missing_gets_no_threads() {
+    fn a_local_drive_says_whether_it_seeks() {
         let temporary = tempfile::tempdir().unwrap();
-        // The same folder through the machine's own administrative share.
-        let real = std::fs::canonicalize(temporary.path()).unwrap();
-        let real = real
-            .to_str()
-            .unwrap()
-            .trim_start_matches(r"\\?\")
-            .to_owned();
-        let share = format!(r"\\localhost\{}", real.replacen(':', "$", 1));
-        assert!(for_folders(&[Path::new(&share)]).is_none());
+        let penalty = seek_penalty(temporary.path()).unwrap();
+        println!("seek penalty: {penalty}");
+        assert_eq!(for_folders(&[temporary.path()]).is_none(), penalty);
+    }
+
+    #[test]
+    fn a_share_and_a_missing_folder_get_no_threads() {
+        let temporary = tempfile::tempdir().unwrap();
         assert!(for_folders(&[&temporary.path().join("missing")]).is_none());
+
+        // The same folder through the machine's own administrative share,
+        // which only an administrator can open.
+        let real = std::fs::canonicalize(temporary.path()).unwrap();
+        let real = real.to_str().unwrap().trim_start_matches(r"\\?\");
+        let share = format!(r"\\localhost\{}", real.replacen(':', "$", 1));
+        if std::fs::metadata(&share).is_ok() {
+            println!("asked a share");
+            seek_penalty(Path::new(&share)).unwrap_err();
+        }
     }
 }

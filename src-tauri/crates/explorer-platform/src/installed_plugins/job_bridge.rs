@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     sync::{Arc, Condvar, Mutex, OnceLock},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 fn error(message: &str) -> AppError {
     AppError::Other(message.into())
@@ -36,19 +36,38 @@ fn opaque(bytes: usize) -> Result<String, AppError> {
 static BOOT: OnceLock<String> = OnceLock::new();
 static RECONCILER: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
 static AUTO_RECONCILER: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
-/// Wakes both background loops for shutdown, so joining them never waits out
-/// a poll interval (#2045).
-static LOOP_WAKE: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
-const LOOP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
-/// Waits one poll interval, returning early once the host is closing.
-fn idle_between_passes() {
+/// Wakes both background loops, by counting: for shutdown, so joining them
+/// never waits out a poll interval (#2045), and when a backend starts.
+static LOOP_WAKE: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+const LOOP_INTERVAL: Duration = Duration::from_secs(2);
+/// Between the passes that find nothing to do while no backend runs. Work
+/// comes from a backend, whose start ends the wait; this bounds how long
+/// anything else is left (#2437).
+const IDLE_INTERVAL: Duration = Duration::from_secs(60);
+/// Runs `pass`, which says whether it leaves anything to follow, until
+/// `closing`.
+fn run_passes(mut pass: impl FnMut() -> bool, closing: impl Fn() -> bool) {
     let (lock, wake) = &LOOP_WAKE;
-    let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-    // CLOSING is set before `shutdown` notifies under this mutex, so a pass
-    // that checked it just before shutdown cannot miss the wake-up.
-    let _ = wake
-        .wait_timeout_while(guard, LOOP_INTERVAL, |_| !backend::is_closing())
-        .unwrap_or_else(|e| e.into_inner());
+    let mut seen = *lock.lock().unwrap_or_else(|e| e.into_inner());
+    while !closing() {
+        let interval = match pass() {
+            true => LOOP_INTERVAL,
+            false => IDLE_INTERVAL,
+        };
+        let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        // CLOSING is set before `shutdown` notifies under this mutex, so a pass
+        // that checked it just before shutdown cannot miss the wake-up; the
+        // count tells of a backend that started since the last wait.
+        let (count, _) = wake
+            .wait_timeout_while(guard, interval, |count| !closing() && *count == seen)
+            .unwrap_or_else(|e| e.into_inner());
+        seen = *count;
+    }
+}
+/// Ends both loops' wait.
+pub(super) fn wake() {
+    *LOOP_WAKE.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    LOOP_WAKE.1.notify_all();
 }
 pub(super) fn origin(label: &str) -> Result<String, AppError> {
     if label.len() > 64
@@ -409,53 +428,80 @@ pub(super) fn initialize() -> Result<(), AppError> {
             std::thread::Builder::new()
                 .name("native-ai-settlement".into())
                 .spawn(|| {
-                    while !backend::is_closing() {
-                        super::ai_operations::auto_reconcile();
-                        idle_between_passes();
-                    }
+                    let pass = || super::ai_operations::auto_reconcile() || backend::any_alive();
+                    run_passes(pass, backend::is_closing)
                 })
                 .map_err(|_| error("Automatic AI worker could not start"))?,
         );
     }
-    let worker = std::thread::Builder::new().name("native-job-reconciler".into()).spawn(|| {
-        while !backend::is_closing() {
-            if let Ok(snapshot)=service_host::store().and_then(|s|s.snapshot_jobs()) {
-                for record in snapshot.jobs {
-                    // Retention authorizes adoption, not execution. Keep
-                    // automatic discovery alive beyond the attention timeout.
-                    if unacknowledged(&record) && service_host::store().and_then(|s| admitted(s, &record)).is_ok_and(|a| !a) {
-                        schedule_reconcile(None, record);
-                        continue;
-                    }
-                    if record.state == JobState::NeedsAttention && unacknowledged(&record) {
-                        // Probe only a consumer that is already running, e.g.
-                        // after it restarts; never respawn one for attention.
-                        if let Some(broker) = backend::active_instance(&record.owner.package_id, &record.owner.digest) {
-                            schedule_reconcile(Some(broker), record);
-                        }
-                        continue;
-                    }
-                    if !matches!(record.state,JobState::Accepting|JobState::Running|JobState::Recovering) {
-                        continue;
-                    }
-                    if now().saturating_sub(record.created_at_ms)>600_000 {
-                        if let Ok(updated)=service_host::store().and_then(|s|s.update_job(&record.owner,&record.job_key,JobState::NeedsAttention,Some("needs_attention".into()),None,record.run_id,Some("Recovery ended without a confirmed result; the original operation has not been replayed".into()))) {emit(&updated);}
-                        continue;
-                    }
-                    schedule_reconcile(None,record);
-                }
-            }
-            idle_between_passes();
-        }
-    }).map_err(|_| error("Background operation reconciliation worker could not start"))?;
+    let worker = std::thread::Builder::new()
+        .name("native-job-reconciler".into())
+        .spawn(|| {
+            let pass = || reconcile_jobs() || backend::any_alive();
+            run_passes(pass, backend::is_closing)
+        })
+        .map_err(|_| error("Background operation reconciliation worker could not start"))?;
     *reconciler = Some(worker);
     Ok(())
 }
-pub(super) fn shutdown() {
-    {
-        let _wake = LOOP_WAKE.0.lock().unwrap_or_else(|e| e.into_inner());
-        LOOP_WAKE.1.notify_all();
+/// Asks after every job that is not settled. Whether there was one, or the
+/// jobs could not be read.
+fn reconcile_jobs() -> bool {
+    let Ok(snapshot) = service_host::store().and_then(|s| s.snapshot_jobs()) else {
+        return true;
+    };
+    let mut unsettled = false;
+    for record in snapshot.jobs {
+        // Retention authorizes adoption, not execution. Keep automatic
+        // discovery alive beyond the attention timeout.
+        if unacknowledged(&record)
+            && service_host::store()
+                .and_then(|s| admitted(s, &record))
+                .is_ok_and(|a| !a)
+        {
+            unsettled = true;
+            schedule_reconcile(None, record);
+            continue;
+        }
+        if record.state == JobState::NeedsAttention && unacknowledged(&record) {
+            // Probe only a consumer that is already running, e.g. after it
+            // restarts; never respawn one for attention.
+            let owner = &record.owner;
+            if let Some(broker) = backend::active_instance(&owner.package_id, &owner.digest) {
+                schedule_reconcile(Some(broker), record);
+            }
+            continue;
+        }
+        if !matches!(
+            record.state,
+            JobState::Accepting | JobState::Running | JobState::Recovering
+        ) {
+            continue;
+        }
+        unsettled = true;
+        if now().saturating_sub(record.created_at_ms) > 600_000 {
+            let updated = service_host::store().and_then(|s| {
+                s.update_job(
+                    &record.owner,
+                    &record.job_key,
+                    JobState::NeedsAttention,
+                    Some("needs_attention".into()),
+                    None,
+                    record.run_id,
+                    Some("Recovery ended without a confirmed result; the original operation has not been replayed".into()),
+                )
+            });
+            if let Ok(updated) = updated {
+                emit(&updated);
+            }
+            continue;
+        }
+        schedule_reconcile(None, record);
     }
+    unsettled
+}
+pub(super) fn shutdown() {
+    wake();
     let automatic = AUTO_RECONCILER
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -1129,5 +1175,41 @@ mod tests {
             store.job(&record.job_key).unwrap().unwrap().state,
             JobState::Running
         );
+    }
+}
+
+#[cfg(test)]
+mod loop_tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+
+    /// #2437: a loop with nothing to do rests until a backend starts.
+    #[test]
+    fn a_loop_polls_only_while_something_is_left() {
+        let (closing, left) = (AtomicBool::new(false), AtomicBool::new(true));
+        let (passed, passes) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let pass = || {
+                    passed.send(()).unwrap();
+                    left.load(Ordering::SeqCst)
+                };
+                run_passes(pass, || closing.load(Ordering::SeqCst))
+            });
+            let next = |wait: Duration| passes.recv_timeout(wait).is_ok();
+            let soon = LOOP_INTERVAL * 5;
+            let first = next(soon);
+            left.store(false, Ordering::SeqCst);
+            let polled = next(soon);
+            let rested = !next(LOOP_INTERVAL * 2);
+            wake();
+            let woken = next(soon);
+            closing.store(true, Ordering::SeqCst);
+            wake();
+            assert_eq!([first, polled, rested, woken], [true; 4]);
+        });
     }
 }

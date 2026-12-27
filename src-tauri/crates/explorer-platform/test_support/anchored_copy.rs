@@ -14,6 +14,9 @@ struct TestProgress<'a> {
     cancel_before_effect: bool,
     fail_after_first_advance: bool,
     after_first_advance: Option<Box<dyn FnMut() + Send + 'a>>,
+    /// The first files take a while each, so that every thread gets to run
+    /// however busy the machine is.
+    slow_start: bool,
 }
 
 impl CopyProgress for TestProgress<'_> {
@@ -27,6 +30,9 @@ impl CopyProgress for TestProgress<'_> {
     fn advance(&mut self, bytes: u64, current_file: &Path) -> Result<(), AppError> {
         self.bytes += bytes;
         self.files.push(current_file.to_path_buf());
+        if self.slow_start && self.files.len() < 200 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         if self.files.len() == 1 {
             if let Some(callback) = self.after_first_advance.as_mut() {
                 callback();
@@ -738,7 +744,10 @@ fn a_file_that_fails_ends_the_copy_of_the_folders_beside_it() {
     if fs::File::open(source.join("0/0")).is_ok() {
         return; // root reads everything
     }
-    let mut progress = TestProgress::default();
+    let mut progress = TestProgress {
+        slow_start: true,
+        ..Default::default()
+    };
 
     let error = copy_on_threads(&parents, &source, &mut progress).unwrap_err();
 

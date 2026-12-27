@@ -26,8 +26,8 @@ Download from the [releases page](https://github.com/xnmp/tauri-explorer/release
 # macOS (Apple Silicon), signed and self-updating
 brew install --cask xnmp/tap/tauri-explorer
 
-# Arch: installs the latest release through pacman
-git clone https://github.com/xnmp/tauri-explorer && cd tauri-explorer && ./arch_install.sh
+# Arch, from the AUR (x86_64)
+yay -S tauri-explorer-bin
 
 # Nix (Linux, flakes)
 nix run github:xnmp/tauri-explorer

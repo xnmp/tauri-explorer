@@ -27,6 +27,9 @@ pub const MAX_ENTRIES: usize = 200;
 pub enum SortKey {
     Field(SortField),
     Meta(MetaField),
+    /// When a photo was taken, which only the Images view sorts by
+    /// (`model::photos`).
+    Taken,
 }
 
 impl SortKey {
@@ -40,6 +43,7 @@ impl SortKey {
             SortKey::Meta(MetaField::Length) => "length",
             SortKey::Meta(MetaField::Opened) => "opened",
             SortKey::Meta(MetaField::Resolution) => "resolution",
+            SortKey::Taken => "taken",
         }
     }
 
@@ -54,6 +58,7 @@ impl SortKey {
             "length" => SortKey::Meta(MetaField::Length),
             "opened" => SortKey::Meta(MetaField::Opened),
             "resolution" => SortKey::Meta(MetaField::Resolution),
+            "taken" => SortKey::Taken,
             _ => return None,
         })
     }

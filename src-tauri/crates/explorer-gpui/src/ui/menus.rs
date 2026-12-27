@@ -236,6 +236,8 @@ pub struct MenuModel {
     /// In the Recycle Bin: whether every selected item knows where it came
     /// from (Restore is offered); `None` elsewhere.
     pub bin_restorable: Option<bool>,
+    /// In the Images view: whether its photos sit under day headings.
+    pub grouped_by_day: Option<bool>,
     /// Plugin file views offered in the View section: `(id, title, shown)`.
     pub file_views: Vec<(String, String, bool)>,
     /// Offered `entryLineage` providers for this folder: `(id, title, shown)` (RM-35).
@@ -283,6 +285,7 @@ impl MenuModel {
         Self {
             selected,
             view: pane.state.drawn_view(),
+            grouped_by_day: (pane.state.shows_images()).then(|| pane.state.groups_photos_by_day()),
             file_views: crate::ui::plugins::file_views(cx)
                 .into_iter()
                 .map(|(id, title)| {
@@ -435,6 +438,14 @@ pub fn file_menu_entries(
                     .checked(model.view == ViewMode::Images && !model.file_view_shown()),
             ),
         ];
+        // Days follow a sort by date; without them the photos go by name.
+        out.extend(model.grouped_by_day.map(|grouped| {
+            let sort = match grouped {
+                true => CommandId::SortByName,
+                false => CommandId::SortByTaken,
+            };
+            Item(cmd("Group by Day", sort, "menu-sort").checked(grouped))
+        }));
         for (id, title, shown) in &model.file_views {
             out.push(Item(
                 MenuItem::new(title.clone(), MenuCommand::action(ShowFileView(id.clone())))
@@ -1773,6 +1784,7 @@ mod tests {
         MenuModel {
             selected: selected.iter().map(|(p, d)| (p.to_string(), *d)).collect(),
             view: ViewMode::Details,
+            grouped_by_day: None,
             show_hidden: false,
             bookmarked: false,
             can_paste: false,
@@ -1786,6 +1798,29 @@ mod tests {
             file_views: Vec::new(),
             lineage_providers: Vec::new(),
             os: crate::domain::titlebar::WindowOs::current(),
+        }
+    }
+
+    /// #2467: only the Images view offers it, and it goes back and forth
+    /// between days and names.
+    #[test]
+    fn group_by_day_is_the_images_views_own() {
+        let menu = |grouped_by_day| {
+            let model = MenuModel {
+                grouped_by_day,
+                ..model(&[])
+            };
+            file_menu_entries(&model, |_| None)
+        };
+        assert!(!labels(&menu(None)).contains(&"Group by Day".to_string()));
+        for (grouped, sort) in [
+            (true, CommandId::SortByName),
+            (false, CommandId::SortByTaken),
+        ] {
+            let menu = menu(Some(grouped));
+            let day = item(&menu, "Group by Day");
+            assert_eq!(day.checked, Some(grouped));
+            assert_eq!(day.command, MenuCommand::run(sort));
         }
     }
 

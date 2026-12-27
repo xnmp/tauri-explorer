@@ -36,6 +36,7 @@ use crate::domain::naming::{self, RenameCheck};
 use crate::domain::navigation::{self, NavKey, NavLayout, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::refresh::Cadence;
 use crate::domain::selection::ClickModifiers;
+use crate::domain::sort_prefs::SortKey;
 use crate::domain::wire::{self, native};
 use crate::domain::{file_types, paths};
 use crate::model::mutations::{self, TransferOutcome};
@@ -70,6 +71,7 @@ mod list;
 mod marquee;
 mod miller;
 mod peek;
+mod photos;
 mod spring;
 mod thumbnail;
 mod tile_anchor;
@@ -561,6 +563,7 @@ pub struct PaneView {
     marquee: marquee::PaneMarquee,
     /// The plugin file view's session with its backend (ADR 0035).
     files: file_view::PaneFileView,
+    photos: photos::PhotosView,
     /// The Details column menu, open at this window point.
     /// The open file menu and where it is anchored.
     file_menu: Option<(Entity<FileMenu>, Point<Pixels>, Subscription)>,
@@ -841,6 +844,7 @@ impl PaneView {
             press_claimed: Press::Free,
             marquee: marquee::PaneMarquee::default(),
             files: file_view::PaneFileView::default(),
+            photos: photos::PhotosView::default(),
             file_menu: None,
             cursor_row: Rc::default(),
             list_bounds: Rc::default(),
@@ -953,6 +957,9 @@ impl PaneView {
     /// A header click or a palette "Sort by …": the same field again flips
     /// the direction (A:050), and the folder remembers it (RM-21).
     pub fn sort_by(&mut self, field: SortField, cx: &mut Context<Self>) {
+        if self.state.shows_images() {
+            return self.sort_photos(SortKey::Field(field), cx);
+        }
         self.state.click_sort(field);
         self.remember_sort(cx);
     }
@@ -961,6 +968,16 @@ impl PaneView {
     pub fn sort_by_meta(&mut self, field: MetaField, cx: &mut Context<Self>) {
         self.state.click_meta_sort(field);
         self.remember_sort(cx);
+    }
+
+    /// "Sort Images by Date Taken": shows the photos so sorted, or, shown
+    /// so already, the other way round.
+    fn sort_by_taken(&mut self, cx: &mut Context<Self>) {
+        let shown = self.state.shows_images();
+        self.set_view(ViewMode::Images, cx);
+        if shown || self.state.photo_sort().key != SortKey::Taken {
+            self.sort_photos(SortKey::Taken, cx);
+        }
     }
 
     /// `saveSortPref`: the folder's sort outlives navigation and restarts.
@@ -998,6 +1015,9 @@ impl PaneView {
         // A band belongs to the folder it was drawn over.
         if matches!(origin, LoadOrigin::Navigate | LoadOrigin::History) {
             self.cancel_marquee(cx);
+        }
+        if let Some(pref) = AppState::get(cx).store.photo_sort_prefs.get(&request.path) {
+            self.state.restore_photo_sort(&request.path, pref);
         }
         let capability = self.wanted_capability(cx);
         self.state.set_capability(capability);
@@ -1589,7 +1609,7 @@ impl PaneView {
             ViewDetails => self.set_view(ViewMode::Details, cx),
             ViewList => self.set_view(ViewMode::List, cx),
             ViewTiles => self.set_view(ViewMode::Tiles, cx),
-            ViewImages if !self.state.has_images() => {
+            ViewImages | SortByTaken if !self.state.has_images() => {
                 let none = "There are no images in this folder.".into();
                 cx.emit(PaneEvent::Toast(ToastKind::Info, none));
             }
@@ -1612,6 +1632,7 @@ impl PaneView {
             SortBySize => self.sort_by(SortField::Size, cx),
             SortByType => self.sort_by(SortField::Type, cx),
             SortByLength => self.sort_by_meta(MetaField::Length, cx),
+            SortByTaken => self.sort_by_taken(cx),
             GoHome => {
                 let home = AppState::get(cx).home.clone();
                 self.navigate(&home, cx);
@@ -1760,6 +1781,7 @@ impl PaneView {
                 ViewMode::Details => self
                     .rows_scroll
                     .scroll_to_item(row, ScrollStrategy::Nearest),
+                _ if self.state.shows_images() => self.reveal_photo(),
                 ViewMode::Tiles | ViewMode::Images => self.reveal_tile(c),
                 ViewMode::List => match self.peek.classic_columns {
                     Some(columns) => self
@@ -3817,6 +3839,9 @@ impl PaneView {
         if self.state.shows_file_view() {
             return self.file_view_nav(key, mods, cx);
         }
+        if self.state.shows_images() {
+            return self.photo_nav(key, mods, cx);
+        }
         let count = self.state.len();
         let cursor = if self.state.selection.cursor().is_some() || !self.state.selection.is_empty()
         {
@@ -4689,11 +4714,9 @@ impl PaneView {
                     }])
                 })
         };
-        if AppState::get(cx).clipboard.is_copied(&path) {
-            el = el.child(self.copied_mark(&path, row_radius, tk));
-        }
-        if ring {
-            el = el.child(self.focus_ring(&path, selected, tk));
+        // A photo covers its box, so it draws its marks over it itself.
+        if !self.state.shows_images() {
+            el = el.children(self.row_marks(pos, &path, selected, tk, cx));
         }
         // Where this entry was painted, for marquee hit testing.
         let hits = self.marquee.hits.clone();
@@ -4706,6 +4729,27 @@ impl PaneView {
             el = el.on_prepaint(move |bounds, _, _| slot.set(Some(bounds)));
         }
         el
+    }
+
+    /// The marks on an entry's box: copied, and under the keyboard cursor.
+    fn row_marks(
+        &self,
+        pos: usize,
+        path: &str,
+        selected: bool,
+        tk: &Tokens,
+        cx: &App,
+    ) -> impl Iterator<Item = AnyElement> {
+        let row_radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
+        let radius = match self.state.shows_images() {
+            true => 0.0,
+            false => row_radius,
+        };
+        let copied = (AppState::get(cx).clipboard)
+            .is_copied(path)
+            .then(|| self.copied_mark(path, radius, tk));
+        let ring = (self.ring_row == Some(pos)).then(|| self.focus_ring(path, selected, tk));
+        copied.into_iter().chain(ring)
     }
 
     /// A copied entry's mark (`.in-clipboard:where(:not(.cut))`): in
@@ -4763,7 +4807,9 @@ impl PaneView {
             .border_1()
             .border_color(hsla(edge_color))
             .when(tk.bevel.is_some(), |d| d.border_dashed())
-            .rounded(tk.radius(if self.state.drawn_view() == ViewMode::Tiles {
+            .rounded(tk.radius(if self.state.shows_images() {
+                0.0
+            } else if self.state.drawn_view() == ViewMode::Tiles {
                 tile_radius
             } else {
                 row_radius
@@ -5892,6 +5938,7 @@ impl PaneView {
             Some(p) => p,
             None if self.holds_for_file_view() => div().size_full().into_any_element(),
             None if self.state.shows_file_view() => self.render_file_view(&tk, cx),
+            None if self.state.shows_images() => self.render_photos(&tk, cx),
             None => match self.state.drawn_view() {
                 ViewMode::Details => self.render_details(&tk, window, cx),
                 ViewMode::List => self.render_list(&tk, cx),
@@ -6639,6 +6686,7 @@ impl Render for PaneView {
             );
             self.state.set_manual_hidden(&hidden, show);
         }
+        self.sync_photos(cx);
         self.restore_graph_focus(window, cx);
         self.miller_focus_frame(window, cx);
         self.drop_orphaned_editor(window, cx);
@@ -6688,7 +6736,7 @@ impl Render for PaneView {
         self.marquee.header.set(None);
         let band = self.render_marquee(&tk, cx);
         self.begin_spring_frame(cx);
-        if self.state.drawn_view() != ViewMode::Tiles {
+        if self.state.drawn_view() != ViewMode::Tiles || self.state.shows_images() {
             self.tile_anchor = tile_anchor::TileAnchor::default();
         }
         self.sync_drive(cx);

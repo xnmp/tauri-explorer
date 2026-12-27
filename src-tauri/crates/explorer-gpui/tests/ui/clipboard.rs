@@ -948,6 +948,28 @@ fn the_last_entry_scrolls_clear_of_the_card(cx: &mut TestAppContext) {
     }
 }
 
+/// So does the last photo of the Images view, which lays out its own rows.
+#[gpui_kit::test]
+fn the_last_photo_scrolls_clear_of_the_card(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let many = fx.root.join("alpha");
+    for i in 0..60 {
+        fs::write(many.join(format!("p{i:02}.png")), "").unwrap();
+    }
+    select(cx, &fx, "n");
+    keys(cx, &fx, "ctrl-c");
+    go(cx, &fx, &many);
+    run(cx, &fx, CommandId::ViewImages);
+    run(cx, &fx, CommandId::SortByName);
+    for key in ["end", "home", "end"] {
+        keys(cx, &fx, key);
+    }
+    let card = part(cx, &fx, "card").unwrap();
+    let last = format!("entry-{}", s(&many.join("p59.png")));
+    let last = bounds(cx, &fx, &last).expect("the last photo is drawn");
+    assert!(last.bottom() <= card.top(), "{last:?} {card:?}");
+}
+
 /// A Cut the system refuses leaves the clipboard as it was, and with it a
 /// card that was dismissed.
 #[gpui_kit::test]

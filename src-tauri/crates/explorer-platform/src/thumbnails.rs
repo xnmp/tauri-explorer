@@ -82,7 +82,7 @@ pub fn get_cache_dir() -> Option<PathBuf> {
 }
 
 /// Cache version - bump when thumbnail generation logic changes to invalidate stale cache
-const CACHE_VERSION: u8 = 3;
+const CACHE_VERSION: u8 = 4;
 
 /// Generate a cache key (hash) for a file path + modification time (secs + nanos)
 /// + file length + thumbnail size + cache version.
@@ -485,7 +485,7 @@ fn decode_jpeg_scaled(path: &Path, target_size: u32) -> Result<image::DynamicIma
     let mut file = fs::File::open(path)?;
     let mut jpeg = Vec::new();
     Read::by_ref(&mut file)
-        .take(exif_preview::HEAD)
+        .take(crate::exif::HEAD)
         .read_to_end(&mut jpeg)?;
     let rgb = match decode_exif_preview(&jpeg, target_size) {
         Some(preview) => preview,
@@ -998,12 +998,30 @@ fn with_decode_gate<T>(work: impl FnOnce() -> T) -> (T, std::time::Duration) {
     (result, waited)
 }
 
-/// Decode under the gate; also reports gate-queue wait for diagnostics.
+/// Decode under the gate, turned upright; also reports gate-queue wait for
+/// diagnostics.
 fn decode_image_timed(
     path: &Path,
     target_size: u32,
 ) -> (Result<image::DynamicImage, AppError>, std::time::Duration) {
-    with_decode_gate(|| decode_image_ungated(path, target_size))
+    with_decode_gate(|| {
+        let mut image = decode_image_ungated(path, target_size)?;
+        image.apply_orientation(jpeg_orientation(path));
+        Ok(image)
+    })
+}
+
+/// How a JPEG's EXIF block says to turn it: a camera held upright stores its
+/// photos on their side (#2467). Neither JPEG decoder above applies it.
+fn jpeg_orientation(path: &Path) -> image::metadata::Orientation {
+    let mut head = Vec::new();
+    if is_jpeg(path) {
+        if let Ok(file) = fs::File::open(path) {
+            // A failed read leaves a head that tells nothing.
+            let _ = file.take(crate::exif::HEAD).read_to_end(&mut head);
+        }
+    }
+    crate::exif::orientation(&head)
 }
 
 fn decode_image_ungated(path: &Path, target_size: u32) -> Result<image::DynamicImage, AppError> {
@@ -2015,6 +2033,25 @@ mod tests {
         );
     }
 
+    /// #2467: a camera held upright stores its photos on their side.
+    #[test]
+    fn a_thumbnail_shows_a_turned_photo_upright() {
+        // Stored lying on its left side: the picture's top (red) is on the
+        // left, which orientation 6 turns back up.
+        let stored = image::RgbImage::from_fn(160, 80, |x, _| {
+            image::Rgb(if x < 80 { [200, 20, 20] } else { [20, 20, 200] })
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        let jpeg = encode_jpeg(&stored, 90).unwrap();
+        fs::write(&path, crate::exif::fixture::with_exif(&jpeg, 6, None)).unwrap();
+        let shown = decode_image_timed(&path, 64).0.unwrap().to_rgb8();
+        assert!(shown.height() > shown.width(), "{:?}", shown.dimensions());
+        let (x, bottom) = (shown.width() / 2, shown.height() - 4);
+        assert!(shown.get_pixel(x, 4).0[0] > 150, "red on top");
+        assert!(shown.get_pixel(x, bottom).0[2] > 150, "blue below");
+    }
+
     /// #1659: release builds lack image's dav1d decoder, so AVIF thumbnails
     /// must come from the bundled decoder and match the preview pane's frame.
     #[test]
@@ -2193,13 +2230,13 @@ mod tests {
     }
 
     const GOLDEN_THUMBNAIL_KEY: &str =
-        "08c26dd80ead98182e6bede3ff2963b591ac94a5a474f40478a5c1164bbf92b2";
+        "d0468ce3b933fd697ba5f738ea331564c5f795d2a1413a164194ea9f5d7fa2d2";
 
     #[test]
     fn tile_thumbnail_cache_keys_are_unchanged_by_the_rendition_namespace() {
         // Golden value from the pre-#1054 algorithm, computed independently:
-        // sha256(path || secs u64le || nanos u32le || len u64le || size u32le || [3]).
-        // A change here silently invalidates every user's thumbnail cache.
+        // sha256(path || secs u64le || nanos u32le || len u64le || size u32le ||
+        // [CACHE_VERSION]). A change here invalidates every user's thumbnail cache.
         let key = cache_key_from_parts(
             b"",
             "/home/u/Pictures/a.jpg",

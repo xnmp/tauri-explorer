@@ -278,13 +278,9 @@ fn images_view_shows_only_the_images(cx: &mut TestAppContext) {
     select(cx, &fx, "alpha");
     keys(cx, &fx, "enter");
     run(cx, &fx, CommandId::ViewImages);
+    run(cx, &fx, CommandId::SortByName);
     assert_eq!(names(cx, &fx), ["a.png", "b.jpg"]);
     assert!(!says(cx, "a.png"), "no names");
-    let first = with_window(cx, &fx, |w, _| {
-        let id = SharedString::from(entry_id(&photos.join("a.png")));
-        w.try_find(id).map(|e| e.bounds()).expect("drawn")
-    });
-    assert!(first.size.width >= px(96.) && first.size.height >= px(96.));
     run(cx, &fx, CommandId::ToggleHidden);
     assert_eq!(names(cx, &fx).len(), 3);
     run(cx, &fx, CommandId::ToggleHidden);

@@ -36,6 +36,7 @@ pub mod pane;
 pub mod pdf;
 pub mod pdf_raster;
 pub mod peek;
+pub mod photos;
 pub mod picture;
 pub mod platform;
 pub mod plugins;

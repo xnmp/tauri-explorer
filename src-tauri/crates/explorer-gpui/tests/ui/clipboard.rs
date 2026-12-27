@@ -667,6 +667,41 @@ fn the_card_goes_with_a_pasted_cut(cx: &mut TestAppContext) {
     }
 }
 
+/// The card's lines, inside it from top to bottom: the last says which keys
+/// paste now, and goes when none do.
+#[gpui_kit::test]
+fn the_card_names_the_keys_that_paste(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    keys(cx, &fx, "ctrl-c");
+    go(cx, &fx, &fx.root.join("alpha"));
+    let hint = |cx: &mut TestAppContext, keys: Option<&str>| {
+        cx.update(|cx| {
+            let key = explorer_gpui::domain::commands::spec(CommandId::Paste).key;
+            let own = [(key.to_string(), keys.map(String::from))].into();
+            AppState::set_keybindings(cx, own)
+        });
+        settle(cx, &fx);
+        let card = part(cx, &fx, "card").unwrap();
+        cx.update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| card.contains(&t.bounds().center()))
+                .filter(|t| t.bounds().bottom() <= card.bottom())
+                .map(|t| t.text().to_string())
+                .find(|t| t.contains("to paste"))
+        })
+        .unwrap()
+    };
+    let shown = |keys| {
+        let keys = explorer_gpui::domain::commands::shortcut_label(keys);
+        Some(format!("{keys} to paste"))
+    };
+    assert_eq!(hint(cx, Some("Ctrl+V")), shown("ctrl-v"));
+    assert_eq!(hint(cx, Some("Ctrl+Alt+V")), shown("ctrl-alt-v"));
+    assert_eq!(hint(cx, None), None);
+}
+
 /// Dismiss hides the card and leaves the clipboard alone; copying the same
 /// file again brings it back.
 #[gpui_kit::test]

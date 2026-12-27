@@ -11,8 +11,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::clipboard::{Offer, Op};
+use crate::domain::commands::{shortcut_label, CommandId};
 use crate::domain::thumbnails::{self, ThumbForm, ThumbKey, ThumbnailSize};
 use crate::domain::{paths, wire};
+use crate::ui::actions;
 use crate::ui::clipboard::update_offer;
 use crate::ui::icons::entry_icon;
 use crate::ui::theme::Tokens;
@@ -24,14 +26,14 @@ use super::{PaneEvent, PaneView};
 const MAX_WIDTH: f32 = 260.;
 /// A pane with less room than this goes without one.
 const MIN_WIDTH: f32 = 140.;
-const HEIGHT: f32 = 48.;
+const HEIGHT: f32 = 60.;
 /// From the pane's edges, and from what stands above the card.
 const INSET: f32 = 16.;
 /// The height the card takes from the pane's bottom, with the inset and the
 /// sheets behind it.
 pub(crate) const CARD_ROOM: f32 = HEIGHT + 2. * INSET;
 const RADIUS: f32 = 10.;
-const ART: (f32, f32) = (46., 34.);
+const ART: (f32, f32) = (54., 42.);
 /// As a toast's (`workspace::notices`).
 const ENTRANCE: Duration = Duration::from_millis(200);
 
@@ -77,6 +79,8 @@ impl PaneView {
         let cut = offer.content.op == Op::Cut;
         let (name, source) = (offer.content.label(), offer.source_name());
         let first = offer.first().to_string();
+        let hint = actions::shortcut(cx, CommandId::Paste)
+            .map(|keys| format!("{} to paste", shortcut_label(&keys)));
         let ink = tk.c(|t| if cut { t.caution } else { t.text_secondary });
         let edge = tk.c(|t| if cut { t.caution } else { t.surface_stroke });
         // An unfocused pane is dimmed by painting each of its elements faint,
@@ -134,6 +138,7 @@ impl PaneView {
                 div()
                     .flex_initial()
                     .min_w_0()
+                    .line_height(relative(1.3))
                     .child(
                         div()
                             .truncate()
@@ -167,7 +172,15 @@ impl PaneView {
                                     }))
                                     .child(source.clone().test_text(source)),
                             ),
-                    ),
+                    )
+                    .children(hint.map(|hint| {
+                        div()
+                            .truncate()
+                            .text_size(tk.text_px(9.5))
+                            .text_color(tk.c(|t| t.text_tertiary))
+                            .opacity(0.7)
+                            .child(hint.clone().test_text(hint))
+                    })),
             )
             .child(
                 div()

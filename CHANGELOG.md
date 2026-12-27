@@ -2,6 +2,29 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.56.1 — 2026-12-28
+
+The narrow sidebar names its icons at once, and dragging its edge always shows
+what it does.
+
+### Changed
+
+- Narrow sidebar: an icon's tooltip appears as soon as the pointer is on it, beside
+  the icon, with the name over the path (#2461).
+- Narrow sidebar, icons only: removable drives show the drive icon instead of two
+  initials (#2461).
+- Dragging the sidebar's edge in stops at the smallest width, and collapses the
+  sidebar only past halfway from there to the narrow one. Dragging a narrow sidebar
+  out opens it from the same point (#2461).
+
+### Fixed
+
+- While such a drag has not gone far enough to switch, a faint outline follows the
+  pointer. Before, dragging a narrow sidebar out showed nothing for most of the
+  way (#2461).
+- Arch: `./arch_install.sh` offers to build the checkout when it is newer than the
+  latest release, instead of saying the installed version is up to date (#2459).
+
 ## v0.56.0 — 2026-12-28
 
 A narrow sidebar, bookmark folders inside bookmark folders, and a view for photos.

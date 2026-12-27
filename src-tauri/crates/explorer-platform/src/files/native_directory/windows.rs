@@ -98,8 +98,16 @@ impl Directory {
     }
 
     /// Removes this folder, which is empty.
-    pub fn remove_self(self) -> io::Result<()> {
+    pub fn remove_self(&self) -> io::Result<()> {
         dispose(&self.file)
+    }
+
+    /// Whether `path` still names this folder.
+    pub fn is_still_at(&self, path: &Path) -> bool {
+        file_id(&self.file).is_ok_and(|identity| {
+            Self::open_to_remove(path)
+                .is_ok_and(|there| ensure_same_entry(&identity, &there.file).is_ok())
+        })
     }
 
     pub fn open(path: &Path) -> io::Result<Self> {

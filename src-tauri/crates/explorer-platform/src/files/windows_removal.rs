@@ -24,19 +24,29 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
 }
 
 pub fn remove_with(path: &Path, fan_out: Option<&FanOut>) -> io::Result<()> {
-    match fan_out {
-        Some(fan_out) => remove_on_threads(path, fan_out).or_else(|_| fs::remove_dir_all(path)),
-        None => fs::remove_dir_all(path),
+    let Some(fan_out) = fan_out else {
+        return fs::remove_dir_all(path);
+    };
+    let folder = Directory::open_to_remove(path)?;
+    if remove_on_threads(&folder, fan_out).is_ok() {
+        return Ok(());
     }
+    // `remove_dir_all` looks the path up anew.
+    if !folder.is_still_at(path) {
+        return Err(io::Error::other(
+            "The folder was moved or replaced while it was being deleted",
+        ));
+    }
+    drop(folder);
+    fs::remove_dir_all(path)
 }
 
-fn remove_on_threads(path: &Path, fan_out: &FanOut) -> io::Result<()> {
-    let folder = Directory::open_to_remove(path)?;
+fn remove_on_threads(folder: &Directory, fan_out: &FanOut) -> io::Result<()> {
     let removal = Removal {
         fan_out,
         failed: AtomicBool::new(false),
     };
-    fan_out.run(|| removal.empty(&folder))?;
+    fan_out.run(|| removal.empty(folder))?;
     folder.remove_self()
 }
 
@@ -95,7 +105,13 @@ mod tests {
     }
 
     fn remove(path: &Path) -> io::Result<()> {
-        remove_on_threads(path, &FanOut::for_tests())
+        remove_with(path, Some(&FanOut::for_tests()))
+    }
+
+    /// Without the second look that `remove_dir_all` takes.
+    fn remove_at_once(path: &Path) {
+        let folder = Directory::open_to_remove(path).unwrap();
+        remove_on_threads(&folder, &FanOut::for_tests()).unwrap();
     }
 
     fn junction(link: &Path, target: &Path) {
@@ -118,7 +134,7 @@ mod tests {
         permissions.set_readonly(true);
         fs::set_permissions(&read_only, permissions).unwrap();
 
-        remove(&doomed).unwrap();
+        remove_at_once(&doomed);
         assert!(!doomed.exists());
     }
 
@@ -130,7 +146,7 @@ mod tests {
         junction(&doomed.join("link"), &kept);
         junction(&doomed.join("deep").join("link"), &kept);
 
-        remove(&doomed).unwrap();
+        remove_at_once(&doomed);
         assert!(!doomed.exists());
         assert!(kept.join("deep").join("f19").exists());
     }
@@ -145,6 +161,33 @@ mod tests {
 
         remove(&link).unwrap_err();
         assert!(kept.join("deep").join("f19").exists());
+    }
+
+    /// A build tool can put a new folder in the chosen one's place.
+    #[test]
+    fn a_folder_put_in_the_place_of_the_chosen_one_is_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let doomed = tree(root.path().join("doomed"), 1);
+        let chosen = Directory::open_to_remove(&doomed).unwrap();
+        assert!(chosen.is_still_at(&doomed));
+        fs::rename(&doomed, root.path().join("moved")).unwrap();
+        assert!(!chosen.is_still_at(&doomed));
+        tree(doomed.clone(), 1);
+        assert!(!chosen.is_still_at(&doomed));
+
+        remove_on_threads(&chosen, &FanOut::for_tests()).unwrap();
+        drop(chosen);
+        assert!(!root.path().join("moved").exists());
+        assert!(doomed.join("deep").join("f19").exists());
+    }
+
+    #[test]
+    fn a_folder_that_another_program_finishes_removing_is_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let doomed = tree(root.path().join("doomed"), 1);
+        let chosen = Directory::open_to_remove(&doomed).unwrap();
+        fs::remove_dir_all(&doomed).unwrap();
+        remove_on_threads(&chosen, &FanOut::for_tests()).unwrap();
     }
 
     /// A folder being emptied can be turned into a junction in place once it
@@ -222,12 +265,11 @@ mod tests {
             .share_mode(FILE_SHARE_READ.0)
             .open(&path)
             .unwrap();
-        remove(&doomed).unwrap_err();
-        let error = remove_with(&doomed, Some(&FanOut::for_tests())).unwrap_err();
+        let error = remove(&doomed).unwrap_err();
         assert_eq!(error.raw_os_error(), Some(32), "in use: {error}");
         assert!(path.exists());
         drop(open);
-        remove_with(&doomed, Some(&FanOut::for_tests())).unwrap();
+        remove(&doomed).unwrap();
         assert!(!doomed.exists());
     }
 }

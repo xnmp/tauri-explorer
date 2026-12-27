@@ -717,6 +717,36 @@ fn cancelling_a_copy_on_several_threads_ends_it() {
     );
 }
 
+/// One of the folders the threads are in has files that cannot be read: the
+/// error must not wait for the others (#2444).
+#[test]
+fn a_file_that_fails_ends_the_copy_of_the_folders_beside_it() {
+    let temporary = tempfile::tempdir().unwrap();
+    let parents = parents(temporary.path());
+    let source = temporary.path().join("source-parent/tree");
+    for folder in 0..4 {
+        let big = source.join(folder.to_string());
+        fs::create_dir_all(&big).unwrap();
+        for file in 0..2000 {
+            let path = big.join(file.to_string());
+            fs::write(&path, "x").unwrap();
+            if folder == 0 && file % 10 == 0 {
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+            }
+        }
+    }
+    if fs::File::open(source.join("0/0")).is_ok() {
+        return; // root reads everything
+    }
+    let mut progress = TestProgress::default();
+
+    let error = copy_on_threads(&parents, &source, &mut progress).unwrap_err();
+
+    assert!(matches!(error, AppError::PermissionDenied(_)), "{error:?}");
+    let copied = progress.files.len();
+    assert!(copied < 1500, "{copied} files were copied");
+}
+
 /// A file written to while the folder is copied fails the copy, whichever
 /// thread had it.
 #[test]

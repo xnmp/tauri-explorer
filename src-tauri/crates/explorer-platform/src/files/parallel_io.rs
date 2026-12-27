@@ -314,13 +314,26 @@ mod windows_tests {
     use super::*;
     use std::path::Path;
 
-    /// Whichever it is, the drive under the temp folder has an answer.
+    /// Whatever the drive under the temp folder is. Some virtual ones do not
+    /// know the question.
     #[test]
-    fn a_local_drive_says_whether_it_seeks() {
+    fn a_local_drive_is_asked_whether_it_seeks() {
+        const INVALID_FUNCTION: i32 = 1;
+        const GEN_FAILURE: i32 = 31;
+        const NOT_SUPPORTED: i32 = 50;
         let temporary = tempfile::tempdir().unwrap();
-        let penalty = seek_penalty(temporary.path()).unwrap();
-        println!("seek penalty: {penalty}");
-        assert_eq!(for_folders(&[temporary.path()]).is_none(), penalty);
+        let answer = seek_penalty(temporary.path());
+        println!("seek penalty: {answer:?}");
+        let threads = for_folders(&[temporary.path()]).is_some();
+        match answer {
+            Ok(penalty) => assert_eq!(threads, !penalty),
+            Err(error) => {
+                assert!(!threads);
+                let code = error.raw_os_error();
+                let unknown = [INVALID_FUNCTION, GEN_FAILURE, NOT_SUPPORTED];
+                assert!(unknown.map(Some).contains(&code), "{error}");
+            }
+        }
     }
 
     #[test]

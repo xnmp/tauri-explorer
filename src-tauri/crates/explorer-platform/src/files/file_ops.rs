@@ -1,9 +1,7 @@
 //! File CRUD operations: create, rename, copy, move, delete, symlink, estimate, read/write text.
 
 use std::fs;
-#[cfg(not(windows))]
-use std::io::Read;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use super::copy_state::CopyState;
@@ -137,6 +135,9 @@ fn copy_with(
     let copier = TreeCopier {
         state: CopyState::new(tracker),
         fan_out,
+        // WSL makes a file of each alternate stream.
+        #[cfg(windows)]
+        by_windows: crate::wsl::parse_wsl_unc(&crate::wire_path::encode_path(target)).is_none(),
     };
     let copy = || copier.copy(source, target, meta);
     let copied = match fan_out {
@@ -149,6 +150,8 @@ fn copy_with(
 struct TreeCopier<'a, 'b> {
     state: CopyState<'a, ProgressTracker<'b>>,
     fan_out: Option<&'a FanOut>,
+    #[cfg(windows)]
+    by_windows: bool,
 }
 
 impl TreeCopier<'_, '_> {
@@ -201,8 +204,16 @@ impl TreeCopier<'_, '_> {
 
     /// Copy a single regular file in chunks, advancing the tracker (progress
     /// emit + cancel check) after each chunk. Preserves permissions.
-    #[cfg(not(windows))]
     fn copy_file(&self, source: &Path, target: &Path) -> Result<(), AppError> {
+        #[cfg(windows)]
+        if self.by_windows {
+            return super::windows_copy::copy_file(source, target, &mut |bytes| match bytes {
+                // An advance of nothing would use up the report that a
+                // quick copy shows its first bytes with.
+                0 => self.state.check_cancelled(),
+                _ => self.state.advance(bytes, source),
+            });
+        }
         let mut reader = fs::File::open(source)?;
         let mut writer = fs::OpenOptions::new()
             .write(true)
@@ -221,14 +232,6 @@ impl TreeCopier<'_, '_> {
         // Preserve permission bits (e.g. +x), matching fs::copy semantics.
         let _ = fs::set_permissions(target, reader.metadata()?.permissions());
         Ok(())
-    }
-
-    /// The same by Windows itself.
-    #[cfg(windows)]
-    fn copy_file(&self, source: &Path, target: &Path) -> Result<(), AppError> {
-        super::windows_copy::copy_file(source, target, &mut |bytes| {
-            self.state.advance(bytes, source)
-        })
     }
 }
 
@@ -965,6 +968,9 @@ fn walk_size(
     }
     folders.extend(visit(path.to_path_buf(), fs::symlink_metadata(path)));
     while let Some(folder) = folders.pop() {
+        if stopped() {
+            return false;
+        }
         for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
             if stopped() {
                 return false;
@@ -1715,6 +1721,30 @@ mod tests {
 
         assert_eq!(contents(&dst), contents(&src));
         assert_eq!(reported.into_inner(), bytes);
+    }
+
+    /// A finished copy waits for the count, so not for folders it still has to
+    /// open.
+    #[test]
+    fn a_stopped_count_opens_no_more_folders() {
+        let dir = tempdir().unwrap();
+        for folder in 0..20_000 {
+            fs::create_dir(dir.path().join(folder.to_string())).unwrap();
+        }
+        let stop = AtomicBool::new(false);
+        let count = || tree_bytes_until(dir.path(), &stop);
+        let started = std::time::Instant::now();
+        assert_eq!(count(), Some(0));
+        let whole = started.elapsed();
+        let waited = std::thread::scope(|scope| {
+            let counting = scope.spawn(count);
+            std::thread::sleep(whole / 2);
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            let stopped = std::time::Instant::now();
+            counting.join().unwrap();
+            stopped.elapsed()
+        });
+        assert!(waited < whole / 4, "waited {waited:?} of {whole:?}");
     }
 
     #[test]

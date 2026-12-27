@@ -13,7 +13,9 @@ that nobody could rename it. Every test passed. A reviewer broke it twice:
 
 `windows_removal.rs` now opens every entry relative to its folder's handle with
 `OBJ_DONT_REPARSE`, as the standard library does, and leaves whatever fails to
-`remove_dir_all`.
+`remove_dir_all`. That looks the path up anew, so it runs only while the path
+still names the folder that was opened: a build tool may have put a new one
+there meanwhile, which the first version of the fallback deleted.
 
 Also from this change:
 
@@ -28,3 +30,6 @@ Also from this change:
   report a seek penalty, so the first run timed one thread in both apps. Arke's
   library also starts with its fast copy off, which its own log showed. The
   figures in `docs/arke-performance-survey.md` correct for both.
+- **A progress report of nothing still counts as one.** `CopyFileExW` calls back
+  with 0 bytes first, and `ProgressTracker` then stays quiet for 100 ms, so a
+  quick copy never showed a percentage. Only the GPUI suite on Windows saw it.

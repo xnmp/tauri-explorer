@@ -160,8 +160,8 @@ its fast copy on, as it is by default.
 - These machines call their disks spinning ones in some runs, so the check for
   a solid-state disk was bypassed in both apps.
 - Rounds differ by up to half for deletes. One folder of 20,000 files took 1.7 s
-  before and 1.5 to 2.2 s after in an earlier run, so threads gain nothing sure
-  there. Eight threads on these four were no faster than four.
+  before and 1.5 to 2.2 s after in an earlier run, and another build with the
+  same delete code took 3,257 in this one, so threads gain nothing sure there. Eight threads on these four were no faster than four.
 - Reading and writing the small files ourselves took 10,816, a little less than
   `CopyFileExW`, but 686 for the 1 GiB file, and lost dates and streams.
 - A PC with more cores and a real SSD was not measured, nor one with virus

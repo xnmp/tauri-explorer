@@ -24,7 +24,8 @@ struct Report<'a> {
 
 /// Copies the file `source` to the free name `target`; both paths are physical
 /// (`\\?\`), so of any length. `advance` is given the bytes of its content as
-/// they are written, and its error ends the copy and removes `target`.
+/// they are written, or with 0 in between, and its error ends the copy and
+/// removes `target`.
 pub fn copy_file(
     source: &Path,
     target: &Path,
@@ -134,6 +135,16 @@ mod tests {
             copied.modified().unwrap(),
             fs::metadata(&source).unwrap().modified().unwrap()
         );
+    }
+
+    #[test]
+    fn a_file_that_another_program_is_writing_is_copied() {
+        let (_folder, at) = folder();
+        let source = at.join("log");
+        fs::write(&source, "so far").unwrap();
+        let _writing = fs::OpenOptions::new().append(true).open(&source).unwrap();
+        copy_file(&source, &at.join("copy"), &mut |_| Ok(())).unwrap();
+        assert_eq!(fs::read_to_string(at.join("copy")).unwrap(), "so far");
     }
 
     #[test]

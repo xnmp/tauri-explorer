@@ -1213,7 +1213,7 @@ mod tests {
         let trunk = repo.head().ok().and_then(|h| h.target());
         let mut out = Vec::new();
         for (branch, btype) in repo.branches(None).unwrap().flatten() {
-            let Some(name) = branch.name().ok().flatten().map(str::to_string) else {
+            let Some(name) = branch.name().ok().map(str::to_string) else {
                 continue;
             };
             if name.ends_with("/HEAD") {

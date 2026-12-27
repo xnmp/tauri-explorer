@@ -376,8 +376,10 @@ fn content_changed(
     let mut opts = DiffOptions::new();
     opts.ignore_filemode(true);
     for c in candidates {
-        opts.pathspec(crate::wire_path::decode_bytes(c)?.into_owned());
+        opts.pathspec(crate::wire_path::decode_bytes(c)?.into_owned())
+            .map_err(to_app_err)?;
     }
+    opts.update_index(false);
     // Candidates are literal file names from the status list (#1589).
     opts.disable_pathspec_match(true);
 
@@ -434,7 +436,11 @@ pub fn collect_status_inner(
         // `old.txt` stayed deleted. As separate rows, each action does what
         // its row says: Discard restores `old.txt`, Remove deletes `new.txt`.
         .renames_index_to_workdir(false)
-        .include_ignored(false);
+        .include_ignored(false)
+        // Looking writes nothing: libgit2 2.0 would save fresh file times in
+        // the index, which the watcher takes for a change, and hold its lock
+        // while the user's own git may want it.
+        .update_index(false);
 
     let statuses_start = Instant::now();
     let statuses = repo.statuses(Some(&mut opts)).map_err(to_app_err)?;

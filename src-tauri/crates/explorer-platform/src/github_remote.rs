@@ -37,7 +37,7 @@ pub fn selected_remote(repo: &git2::Repository) -> Option<(String, String)> {
     let names = repo.remotes().ok()?;
     let names: Vec<&str> = names
         .iter()
-        .filter_map(|name| name.ok().flatten())
+        .filter_map(Result::ok)
         .collect();
     let chosen = if names.contains(&"origin") {
         "origin"

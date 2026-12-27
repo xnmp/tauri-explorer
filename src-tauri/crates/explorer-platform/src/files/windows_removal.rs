@@ -20,8 +20,12 @@ use std::{
 
 /// Removes the folder `path`, which is not a link, and everything in it.
 pub fn remove_tree(path: &Path) -> io::Result<()> {
-    match parallel_io::for_folders(&[path]) {
-        Some(fan_out) => remove_on_threads(path, &fan_out).or_else(|_| fs::remove_dir_all(path)),
+    remove_with(path, parallel_io::for_folders(&[path]).as_ref())
+}
+
+pub fn remove_with(path: &Path, fan_out: Option<&FanOut>) -> io::Result<()> {
+    match fan_out {
+        Some(fan_out) => remove_on_threads(path, fan_out).or_else(|_| fs::remove_dir_all(path)),
         None => fs::remove_dir_all(path),
     }
 }
@@ -219,11 +223,11 @@ mod tests {
             .open(&path)
             .unwrap();
         remove(&doomed).unwrap_err();
-        let error = remove_tree(&doomed).unwrap_err();
+        let error = remove_with(&doomed, Some(&FanOut::for_tests())).unwrap_err();
         assert_eq!(error.raw_os_error(), Some(32), "in use: {error}");
         assert!(path.exists());
         drop(open);
-        remove_tree(&doomed).unwrap();
+        remove_with(&doomed, Some(&FanOut::for_tests())).unwrap();
         assert!(!doomed.exists());
     }
 }

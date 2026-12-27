@@ -1012,6 +1012,24 @@ mod tests {
             assert_eq!(first.join().unwrap(), 2);
             assert_eq!(second.join().unwrap(), 2);
         });
+        drop(recovery);
+
+        // It keeps no alternate streams, which must not stop a copy (#2444).
+        let temporary = tempfile::tempdir().unwrap();
+        let marked = std::fs::canonicalize(temporary.path()).unwrap().join("a");
+        std::fs::write(&marked, "content").unwrap();
+        std::fs::write(format!("{}:Zone.Identifier", marked.display()), "3").unwrap();
+        let copy = std::fs::canonicalize(&root)
+            .unwrap()
+            .join("recovery")
+            .join("copy");
+        crate::files::windows_copy::copy_file(&marked, &copy, &mut |_| Ok(())).unwrap();
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "content");
+
+        // Nor need it know how to take a name away at once.
+        let threads = crate::files::parallel_io::FanOut::for_tests();
+        crate::files::windows_removal::remove_with(&root.join("recovery"), Some(&threads)).unwrap();
+        assert!(!root.join("recovery").exists());
     }
 
     fn record(next: u32, name: &[u16]) -> Vec<u8> {

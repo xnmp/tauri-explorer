@@ -27,11 +27,12 @@ const EDGE_MAX: f32 = 160.0;
 /// a hand resting on a boundary does not flip it.
 const HOLD: f32 = 0.06;
 
-/// The side of `area` a drag at `at` opens a pane on. `lit` is the side
-/// already lit there, if any.
+/// Which of the `sides` of `area` a drag at `at` opens a pane on. `lit` is
+/// the side already lit there, if any.
 pub fn side_at(
     area: &Rect,
     at: (f32, f32),
+    sides: &[Side],
     middle: Middle,
     lit: Option<Side>,
     scale: f32,
@@ -50,9 +51,7 @@ pub fn side_at(
         Side::Up => (at.1 - area.top) / h,
         Side::Down => (area.bottom - at.1) / h,
     };
-    let nearest = [Side::Left, Side::Right, Side::Up, Side::Down]
-        .into_iter()
-        .min_by(|a, b| share(*a).total_cmp(&share(*b)))?;
+    let nearest = (sides.iter().copied()).min_by(|a, b| share(*a).total_cmp(&share(*b)))?;
     let side = lit
         .filter(|lit| share(*lit) <= share(nearest) + HOLD)
         .unwrap_or(nearest);
@@ -185,7 +184,7 @@ mod tests {
     };
 
     fn side(at: (f32, f32), middle: Middle) -> Option<Side> {
-        side_at(&PANE, at, middle, None, 1.0)
+        side_at(&PANE, at, &Side::ALL, middle, None, 1.0)
     }
 
     #[test]
@@ -207,16 +206,16 @@ mod tests {
         // 160px in, the most an edge reaches in a large pane, by the zoom.
         assert_eq!(side((259.0, 350.0), Middle::Keeps), Some(Side::Left));
         assert_eq!(side((261.0, 350.0), Middle::Keeps), None);
-        let zoomed = side_at(&PANE, (261.0, 350.0), Middle::Keeps, None, 1.5);
+        let zoomed = side_at(&PANE, (261.0, 350.0), &Side::ALL, Middle::Keeps, None, 1.5);
         assert_eq!(zoomed, Some(Side::Left));
     }
 
     #[test]
     fn a_lit_side_holds_across_its_boundary() {
-        let at = |x, lit| side_at(&PANE, (x, 350.0), Middle::Keeps, lit, 1.0);
+        let at = |x, lit| side_at(&PANE, (x, 350.0), &Side::ALL, Middle::Keeps, lit, 1.0);
         assert_eq!(at(265.0, Some(Side::Left)), Some(Side::Left));
         assert_eq!(at(280.0, Some(Side::Left)), None);
-        let wide = |x, lit| side_at(&PANE, (x, 350.0), Middle::Splits, lit, 1.0);
+        let wide = |x, lit| side_at(&PANE, (x, 350.0), &Side::ALL, Middle::Splits, lit, 1.0);
         assert_eq!(wide(610.0, Some(Side::Left)), Some(Side::Left));
         assert_eq!(wide(610.0, None), Some(Side::Right));
         assert_eq!(wide(700.0, Some(Side::Left)), Some(Side::Right));
@@ -232,6 +231,15 @@ mod tests {
             new_pane(&PANE, Side::Up, 6.0),
             Rect::new(100.0, 50.0, 1100.0, 347.0)
         );
+    }
+
+    #[test]
+    fn a_side_not_offered_leaves_its_room_to_the_others() {
+        let docks = [Side::Right, Side::Up, Side::Down];
+        let at = |p| side_at(&PANE, p, &docks, Middle::Splits, None, 1.0);
+        assert_eq!(at((110.0, 340.0)), Some(Side::Up));
+        assert_eq!(at((110.0, 360.0)), Some(Side::Down));
+        assert_eq!(at((1000.0, 340.0)), Some(Side::Right));
     }
 
     #[test]

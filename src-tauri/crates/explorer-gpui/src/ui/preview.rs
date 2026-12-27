@@ -37,6 +37,7 @@ use crate::ui::icons::entry_icon;
 use crate::ui::keyed;
 use crate::ui::markdown;
 use crate::ui::modal;
+use crate::ui::pane_grip::PaneGrip;
 use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
 use crate::ui::watch_slot::{self, Landing, WatchSlot};
@@ -63,6 +64,9 @@ const TEXT_LINE_HEIGHT: f32 = 1.6;
 
 /// Key context while the fullscreen preview has focus.
 pub const PREVIEW_FULLSCREEN: &str = "PreviewFullscreen";
+
+/// The docked pane's hover group.
+const FRAME_GROUP: &str = "preview-frame";
 
 /// Folder-preview row height (`PreviewFolderList` ROW_HEIGHT).
 const FOLDER_ROW: f32 = 24.0;
@@ -196,6 +200,8 @@ pub struct PreviewView {
     resize_focus: FocusHandle,
     /// The pointer has rested on the handle for the delay.
     resize_hover: crate::ui::layout::DelayedHover,
+    /// What drags the pane to another dock (#2469).
+    grip: Option<PaneGrip>,
     /// The content region's Tab stop (`role="region" tabindex="0"`, a
     /// scroller the keyboard scrolls, WCAG 2.1.1, #797).
     region_focus: FocusHandle,
@@ -338,6 +344,7 @@ impl PreviewView {
             resize: DockResize::default(),
             resize_focus: cx.focus_handle().tab_stop(true),
             resize_hover: Default::default(),
+            grip: None,
             region_focus: cx.focus_handle().tab_stop(true),
             link_clicked: Arc::default(),
             document: None,
@@ -377,6 +384,17 @@ impl PreviewView {
                 }
             }),
         }
+    }
+
+    /// The pane with `grip` moving it.
+    pub(crate) fn moved_by(mut self, grip: PaneGrip) -> Self {
+        self.grip = Some(grip);
+        self
+    }
+
+    /// What drags the pane, while it is docked.
+    fn grip(&self) -> Option<PaneGrip> {
+        self.grip.clone().filter(|_| !self.fullscreen)
     }
 
     pub fn subject(&self) -> Option<&PreviewSubject> {
@@ -1064,7 +1082,50 @@ impl PreviewView {
                     .text_color(tk.c(|t| t.text_tertiary.mix_transparent(25.0))),
             )
             .child(text)
+            .when_some(self.grip(), |d, grip| grip.on(d))
             .into_any_element()
+    }
+
+    /// Dots at the pane's top edge, seen while the pointer is over it, that
+    /// drag it to another dock whatever it shows (#2469): `below` the edge,
+    /// clear of a resize handle there.
+    fn move_handle(&self, below: Pixels, tk: &Tokens) -> Option<AnyElement> {
+        let grip = self.grip()?;
+        let ink = tk.c(|t| t.text_secondary);
+        let dots = || {
+            let dot = || div().size(tk.px(2.)).rounded_full().bg(ink);
+            div().flex().gap(tk.px(3.)).children((0..5).map(|_| dot()))
+        };
+        let handle = div()
+            .id("preview-move")
+            .test_support()
+            .aria_label("Move Preview Pane")
+            .w(tk.px(40.))
+            .h(tk.px(12.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(tk.px(2.))
+            .rounded(tk.radius(crate::ui::settings::RADIUS_SM))
+            .bg(solid_background(tk))
+            .opacity(0.)
+            .group_hover(FRAME_GROUP, |s| s.opacity(1.))
+            .cursor(CursorStyle::OpenHand)
+            .gtk_tooltip("Drag to move the preview")
+            // Never the content's press under it, nor the keyboard's focus.
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation()
+            })
+            .children([dots(), dots()]);
+        let row = div().absolute().top(below).left_0().right_0();
+        Some(
+            row.flex()
+                .justify_center()
+                .child(grip.on(handle))
+                .into_any_element(),
+        )
     }
 
     /// `.preview-header`: the name (14px semibold) over an uppercase accent
@@ -1135,6 +1196,7 @@ impl PreviewView {
                             text.clone().test_text(text)
                         }),
                 )
+                .when_some(self.grip(), |d, grip| grip.on(d))
                 .into_any_element(),
         )
     }
@@ -2827,8 +2889,15 @@ impl PreviewView {
             })
         };
         let frame_bounds = self.frame_bounds.clone();
+        // A bottom dock's separator is on the same edge.
+        let below = match position {
+            DockPosition::Bottom => crate::ui::layout::RESIZE_HIT - lt.resize.outward,
+            DockPosition::Right | DockPosition::Top => 0.0,
+        };
+        let move_handle = self.move_handle(tk.px(below.max(2.0)), &tk);
         div()
             .id("preview-frame")
+            .group(FRAME_GROUP)
             .size_full()
             .relative()
             .on_prepaint(move |b, _, _| frame_bounds.set(Some(b)))
@@ -2862,6 +2931,7 @@ impl PreviewView {
                     })),
             )
             .child(inner)
+            .children(move_handle)
             .child(
                 resize_handle::<PreviewResize, EmptyDrag>("preview-resize", axis)
                     .inside(edge)

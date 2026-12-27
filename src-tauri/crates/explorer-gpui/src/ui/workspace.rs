@@ -22,7 +22,7 @@ use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::ExpandedPaths;
 use crate::domain::git_graph::{LineDirection, PaletteTarget};
 use crate::domain::layout::{Frame, LayoutTokens};
-use crate::domain::preview::{DockMode, DockPosition};
+use crate::domain::preview::{DockMode, DockPosition, DOCK_FILE_FLOOR, DOCK_LEAST};
 use crate::domain::settings::{Section, Settings};
 use crate::domain::sidebar_mode::SidebarMode;
 use crate::domain::status::{listing_summary, selection_summary, StatusItem};
@@ -51,7 +51,7 @@ use crate::ui::keyed;
 use crate::ui::layout::{self, FrameText};
 use crate::ui::open_with::OpenWithView;
 use crate::ui::pane::{EntryDrag, PaneEvent, PaneView};
-use crate::ui::pane_grip::PaneGrip;
+use crate::ui::pane_grip::{Moves, PaneGrip};
 use crate::ui::pane_title::{self, PaneTitle};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind, Place};
 use crate::ui::plugin_surface::PluginSurfaceView;
@@ -75,9 +75,6 @@ mod tabs;
 mod terminal_dock;
 
 pub use notices::ShowToast;
-
-/// The file area a top or bottom preview dock always leaves (#699).
-const VERTICAL_DOCK_FILE_FLOOR: f32 = 120.;
 
 /// `NavigationBar.svelte`'s `.chevron-icon`: a 12px box on a 10-unit
 /// view, 1.5-unit round stroke (the kit's chevron was thinner, lighter and
@@ -454,7 +451,8 @@ impl WorkspaceView {
         });
         let ai = ai_filter::WindowAi::new(client, window, cx);
         crate::ui::jobs::open_window(client, cx);
-        let preview = cx.new(PreviewView::new);
+        let grip = PaneGrip::preview(cx.weak_entity());
+        let preview = cx.new(|cx| PreviewView::new(cx).moved_by(grip));
         let preview_sub = cx.subscribe_in(&preview, window, Self::on_preview_event);
         // Settings change from any window, the Settings dialog, commands or
         // settings.json on disk; each window applies what changed to itself.
@@ -3156,7 +3154,7 @@ impl WorkspaceView {
     fn pane_grip(&self, id: PaneId, this: &WeakEntity<Self>, cx: &App) -> Option<PaneGrip> {
         let panes = self.staying(self.model.active_tab()).panes();
         (panes.len() > 1 && panes.contains(&id)).then(|| PaneGrip {
-            pane: id,
+            moves: Moves::Pane(id),
             name: self.pane_name(id, cx),
             source: this.clone(),
         })
@@ -4830,6 +4828,40 @@ fn status_item(item: StatusItem, detail: Hsla) -> Div {
 }
 
 impl WorkspaceView {
+    /// The width or height the preview's box asks for docked at `position`,
+    /// and what parts it from the panes.
+    fn dock_size(
+        &self,
+        position: DockPosition,
+        settings: &Settings,
+        tk: &Tokens,
+        lt: &LayoutTokens,
+        cx: &App,
+    ) -> (Pixels, Pixels) {
+        let size = tk.px(preview::current_dock_size(
+            self.preview.read(cx),
+            settings,
+            position,
+        ));
+        // `.preview-island` is sized by the dock inside it, so the layout's
+        // border adds to the dock's size (Floating Islands: 2px).
+        let size = size + layout::len(tk, lt.preview.border.map_or(0.0, |b| b.width)) * 2.;
+        // A frame adds its own edges, and above and below its titles' room.
+        let size = match (&lt.frame, position.is_vertical()) {
+            (Some(frame), true) => size + layout::frame_extra(frame, tk).1,
+            (Some(frame), false) => size + layout::frame_extra(frame, tk).0,
+            (None, _) => size,
+        };
+        // Stacked frames stand apart by their titles' reach.
+        let reaches = lt.frame.is_some_and(|f| layout::frame_reach(&f) > 0.0);
+        let gap = if reaches && position.is_vertical() {
+            0.0
+        } else {
+            lt.gap
+        };
+        (size, tk.px(gap))
+    }
+
     /// The file area with the preview docked at its edge. While the preview
     /// is fullscreen its slot stays as an empty spacer, so the panes keep
     /// their size, and the preview itself is returned for the overlay.
@@ -4856,24 +4888,14 @@ impl WorkspaceView {
             );
         }
         let position = preview::dock_position(settings, window);
-        let dock = preview::current_dock_size(self.preview.read(cx), settings, position);
-        let size = tk.px(dock);
-        // `.preview-island` is sized by the dock inside it, so the layout's
-        // border adds to the dock's size (Floating Islands: 2px).
-        let size = size + layout::len(tk, lt.preview.border.map_or(0.0, |b| b.width)) * 2.;
-        // A frame adds its own edges, and above and below its titles' room.
-        let size = match (&lt.frame, position.is_vertical()) {
-            (Some(frame), true) => size + layout::frame_extra(frame, tk).1,
-            (Some(frame), false) => size + layout::frame_extra(frame, tk).0,
-            (None, _) => size,
-        };
+        let (size, gap) = self.dock_size(position, settings, tk, lt, cx);
         // A top or bottom dock keeps its preferred height but yields to the
         // file list's 120px floor in a short window (`min(preferred,
         // max(4px, 100% - 120px))`, #699): it shrinks in the flex layout, so
         // nothing feeds back into the saved height.
         let place = |d: Div| {
             if position.is_vertical() {
-                d.h(size).w_full().flex_shrink(1.).min_h(tk.px(4.))
+                d.h(size).w_full().flex_shrink(1.).min_h(tk.px(DOCK_LEAST))
             } else {
                 d.flex_none().w(size).h_full()
             }
@@ -4894,9 +4916,13 @@ impl WorkspaceView {
                 let text = FrameText {
                     title: "Preview".into(),
                     icon: Some(Picture::Image),
+                    grip: Some(PaneGrip::preview(cx.weak_entity())),
                     ..Default::default()
                 };
-                place(layout::framed(slot, frame, text, tk, cx)).into_any_element()
+                place(layout::framed(slot, frame, text, tk, cx))
+                    .id("preview-box")
+                    .test_support()
+                    .into_any_element()
             }
             None => slot.into_any_element(),
         };
@@ -4905,20 +4931,14 @@ impl WorkspaceView {
                 .flex()
                 .flex_1()
                 .min_w_0()
-                .min_h(tk.px(VERTICAL_DOCK_FILE_FLOOR))
+                .min_h(tk.px(DOCK_FILE_FLOOR))
                 .child(files)
                 .into_any_element()
         } else {
             files
         };
-        // Stacked frames stand apart by their titles' reach.
-        let reaches = lt.frame.is_some_and(|f| layout::frame_reach(&f) > 0.0);
-        let gap = if reaches && position.is_vertical() {
-            0.0
-        } else {
-            lt.gap
-        };
-        let row = div().flex().flex_1().min_h_0().min_w_0().gap(tk.px(gap));
+        let row = div().flex().flex_1().min_h_0().min_w_0().gap(gap);
+        let row = self.pane_drop.record_dock_room(row);
         let body = match position {
             DockPosition::Right => row.child(files).child(slot),
             DockPosition::Bottom => row.flex_col().child(files).child(slot),

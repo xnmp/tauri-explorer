@@ -77,9 +77,12 @@ fn needle_fixture() -> tempfile::TempDir {
 }
 
 fn cached_names(root: &Path) -> Option<Vec<String>> {
-    SEARCH_ENTRY_CACHE
-        .completed(root)
-        .map(|entries| entries.iter().map(|entry| entry.name.clone()).collect())
+    SEARCH_ENTRY_CACHE.completed(root).map(|entries| {
+        entries
+            .iter()
+            .map(|entry| entry.name().to_string())
+            .collect()
+    })
 }
 
 /// Occupy every thread of rayon's global pool until the returned barrier is

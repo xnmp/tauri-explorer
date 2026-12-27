@@ -891,6 +891,19 @@ fn log_first_frame(ready: std::time::Duration, window: AnyWindowHandle, cx: &mut
     });
 }
 
+/// Several file icons have letters in them. The first one drawn finds every
+/// font of the system, many frames' work, so that is done by the time the
+/// first folder is listed.
+fn load_svg_fonts(cx: &App) {
+    let renderer = cx.svg_renderer();
+    cx.background_executor()
+        .spawn(async move {
+            let letter = br#"<svg xmlns="http://www.w3.org/2000/svg"><text>a</text></svg>"#;
+            let _ = renderer.parse_svg(letter);
+        })
+        .detach();
+}
+
 /// Entry point for the binary.
 pub fn run(launch: Launch) {
     let start = launch.start;
@@ -908,6 +921,9 @@ pub fn run(launch: Launch) {
     }
     app.run(move |cx| {
         let ready = crate::model::startup::elapsed();
+        if portal.is_none() {
+            load_svg_fonts(cx);
+        }
         let store = crate::model::store::Store::default_path();
         let mut state = match portal {
             Some(_) => AppState::reading(store),

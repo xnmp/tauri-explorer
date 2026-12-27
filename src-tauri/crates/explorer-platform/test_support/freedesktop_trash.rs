@@ -1119,6 +1119,7 @@ fn invalid_shared_trash_falls_back_to_private_top_directory_trash() {
         root: PathBuf::from("/"),
         mount_point: scratch.path().to_owned(),
         filesystem: OsString::from("tmpfs"),
+        source: "tmpfs".into(),
     };
 
     let directories = open_mounted_trash(&mount).expect("fallback trash");
@@ -1142,6 +1143,7 @@ fn sticky_shared_trash_creates_private_uid_directory() {
         root: PathBuf::from("/"),
         mount_point: scratch.path().to_owned(),
         filesystem: OsString::from("tmpfs"),
+        source: "tmpfs".into(),
     };
 
     let directories = open_mounted_trash(&mount).expect("shared trash");
@@ -1174,6 +1176,7 @@ fn owned_legacy_trash_directories_are_restricted_before_use() {
         root: PathBuf::from("/"),
         mount_point: scratch.path().to_owned(),
         filesystem: OsString::from("tmpfs"),
+        source: "tmpfs".into(),
     };
 
     open_mounted_trash(&mount).expect("compatible legacy trash");
@@ -1197,6 +1200,7 @@ fn writable_legacy_trash_directory_is_not_adopted() {
         root: PathBuf::from("/"),
         mount_point: scratch.path().to_owned(),
         filesystem: OsString::from("tmpfs"),
+        source: "tmpfs".into(),
     };
 
     let error = match open_mounted_trash(&mount) {

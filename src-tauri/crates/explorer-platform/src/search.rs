@@ -213,9 +213,17 @@ fn is_deferred(name: &str) -> bool {
 #[derive(Clone)]
 pub struct Walked {
     pub relative_path: String,
-    pub name: String,
     pub is_dir: bool,
     pub deferred: bool,
+}
+
+impl Walked {
+    /// The path's last component: up to 100k of these stay cached a root.
+    pub fn name(&self) -> &str {
+        self.relative_path
+            .rsplit_once('/')
+            .map_or(&self.relative_path, |(_, name)| name)
+    }
 }
 
 /// Restrict picker search candidates before ranking and truncation.
@@ -237,7 +245,7 @@ impl SearchFilter {
             return false;
         }
         self.extensions.is_empty()
-            || entry.name.rsplit_once('.').is_some_and(|(_, extension)| {
+            || entry.name().rsplit_once('.').is_some_and(|(_, extension)| {
                 self.extensions
                     .iter()
                     .any(|candidate| extension.eq_ignore_ascii_case(candidate))
@@ -572,13 +580,11 @@ fn find_walk_passes(
         stop,
         &mut |is_dir, rel| {
             fast_count += 1;
-            let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
-            if is_dir && is_deferred(&name) {
+            if is_dir && is_deferred(rel.rsplit('/').next().unwrap_or(rel)) {
                 deferred_roots.push(rel.to_string());
             }
             on_entry(Walked {
                 relative_path: rel.to_string(),
-                name,
                 is_dir,
                 deferred: false,
             });
@@ -617,10 +623,8 @@ fn find_walk_passes(
             &|| stop() || scanned.get() >= DEFERRED_SCAN_CAP,
             &mut |is_dir, rel| {
                 scanned.set(scanned.get() + 1);
-                let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
                 on_entry(Walked {
                     relative_path: format!("{root_rel}/{rel}"),
-                    name,
                     is_dir,
                     deferred: true,
                 });
@@ -713,22 +717,18 @@ fn walk_passes(
         let Ok(rel) = path.strip_prefix(root) else {
             return;
         };
-        // Names and relative paths are wire spellings (#1592).
-        let name = path
-            .file_name()
-            .map(|n| crate::wire_path::encode(n).into_owned())
-            .unwrap_or_default();
-        if name.starts_with('.') {
-            return; // hidden entries the walker didn't already filter
-        }
-        on_entry(Walked {
+        let walked = Walked {
+            // A wire spelling (#1592).
             relative_path: normalize_rel_separators(
                 crate::wire_path::encode_path(rel).into_owned(),
             ),
-            name,
             is_dir: entry.file_type().is_dir(),
             deferred,
-        });
+        };
+        // Hidden entries the walker didn't already filter.
+        if !walked.name().starts_with('.') {
+            on_entry(walked);
+        }
     };
 
     let mut fast_count = 0usize;
@@ -999,6 +999,19 @@ fn cached_walk_entries(root_path: &Path, coverage: &dyn SearchCacheCoverage) -> 
 /// since users more commonly navigate to folders from QuickOpen.
 const DIRECTORY_BONUS: u32 = 30;
 
+/// `text.to_lowercase().contains(needle)`, for a lowercase `needle`; ASCII text,
+/// as nearly every path is, is compared in place.
+fn contains_lowercase(text: &str, needle: &str) -> bool {
+    if !text.is_ascii() {
+        return text.to_lowercase().contains(needle);
+    }
+    needle.is_empty()
+        || text
+            .as_bytes()
+            .windows(needle.len())
+            .any(|part| part.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
 /// Score an entry against a query. Returns Some(score) if matched, None otherwise.
 /// Uses nucleo fuzzy matching with a case-insensitive substring fallback.
 /// Shallower entries (fewer path components) get a depth bonus so items
@@ -1011,18 +1024,16 @@ fn score_entry(
     matcher: &mut Matcher,
 ) -> Option<u32> {
     let Walked {
-        name,
         relative_path,
         is_dir,
         deferred,
     } = entry;
+    let name = entry.name();
     let mut buf = Vec::new();
     let haystack = Utf32Str::new(name, &mut buf);
     let base_score = if let Some(score) = pattern.score(haystack, matcher) {
         score
-    } else if name.to_lowercase().contains(query_lower)
-        || relative_path.to_lowercase().contains(query_lower)
-    {
+    } else if contains_lowercase(relative_path, query_lower) {
         1
     } else {
         return None;
@@ -1110,7 +1121,7 @@ pub fn fuzzy_search_sync(
         .map(|(score, idx)| {
             let entry = &entries[idx];
             SearchResult {
-                name: entry.name.clone(),
+                name: entry.name().to_string(),
                 path: crate::wire_path::join(&root, &entry.relative_path),
                 relative_path: entry.relative_path.clone(),
                 score,
@@ -1366,7 +1377,7 @@ fn process_batch<S: SearchResultsSink>(
                 _ => score,
             };
             Some(SearchResult {
-                name: entry.name.clone(),
+                name: entry.name().to_string(),
                 path: crate::wire_path::encode_path(&full_path).into_owned(),
                 relative_path: entry.relative_path.clone(),
                 score: boosted_score,
@@ -1420,6 +1431,22 @@ mod tests {
         filter: Option<SearchFilter>,
     ) -> Result<SearchResponse, AppError> {
         fuzzy_search_sync(query, root, limit, filter, &Unwatched)
+    }
+
+    #[test]
+    fn lowercase_containment_reads_any_script() {
+        for (text, needle, found) in [
+            ("src/README.md", "readme", true),
+            ("src/README.md", "c/r", true),
+            ("src/README.md", "readme.md.", false),
+            ("src/README.md", "", true),
+            ("", "a", false),
+            ("ascii", "é", false),
+            ("Docs/RÉSUMÉ.pdf", "résumé", true),
+            ("Docs/RÉSUMÉ.pdf", "docs/r", true),
+        ] {
+            assert_eq!(contains_lowercase(text, needle), found, "{text} {needle}");
+        }
     }
 
     #[test]
@@ -1513,7 +1540,10 @@ mod tests {
             .map(|e| {
                 format!(
                     "{} @ {} dir={} deferred={}",
-                    e.name, e.relative_path, e.is_dir, e.deferred
+                    e.name(),
+                    e.relative_path,
+                    e.is_dir,
+                    e.deferred
                 )
             })
             .collect()
@@ -1665,7 +1695,7 @@ mod tests {
         let entries = walk_entries(&PathBuf::from(&root));
 
         // Verify we collected entries from all depths
-        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        let names: Vec<&str> = entries.iter().map(|e| e.name()).collect();
         let rel_paths: Vec<&str> = entries.iter().map(|e| e.relative_path.as_str()).collect();
 
         // Root-level items
@@ -1715,7 +1745,7 @@ mod tests {
         // Count "abc" directories
         let abc_dirs: Vec<&Walked> = entries
             .iter()
-            .filter(|e| e.name == "abc" && e.is_dir)
+            .filter(|e| e.name() == "abc" && e.is_dir)
             .collect();
         assert_eq!(
             abc_dirs.len(),
@@ -1727,7 +1757,7 @@ mod tests {
         // Count "abc.txt" files
         let abc_files: Vec<_> = entries
             .iter()
-            .filter(|e| e.name == "abc.txt" && !e.is_dir)
+            .filter(|e| e.name() == "abc.txt" && !e.is_dir)
             .collect();
         assert_eq!(abc_files.len(), 1, "Should find abc.txt file");
     }
@@ -1751,7 +1781,7 @@ mod tests {
         assert!(
             entries
                 .iter()
-                .any(|e| e.name == "target_folder" && e.is_dir),
+                .any(|e| e.name() == "target_folder" && e.is_dir),
             "Should find deeply nested folder. Total entries: {}. Entries: {:?}",
             entries.len(),
             fmt_walked(&entries)
@@ -2265,7 +2295,7 @@ mod tests {
         let entries = walk_entries(&PathBuf::from(&root));
         let target_dirs = entries
             .iter()
-            .filter(|e| e.name == "target" && e.is_dir)
+            .filter(|e| e.name() == "target" && e.is_dir)
             .count();
         assert_eq!(
             target_dirs,

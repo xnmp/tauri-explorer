@@ -33,6 +33,7 @@ fn mounted_fixture() -> (tempfile::TempDir, Mount, PathBuf, PathBuf) {
         root: PathBuf::from("/"),
         mount_point: temporary.path().to_owned(),
         filesystem: OsString::from("fixture"),
+        source: "fixture".into(),
     };
     (temporary, mount, shared, personal)
 }

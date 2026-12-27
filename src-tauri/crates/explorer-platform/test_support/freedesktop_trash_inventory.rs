@@ -325,6 +325,7 @@ fn fixture_mount(id: u64, mount_point: &Path, filesystem: &str) -> Mount {
         root: PathBuf::from("/"),
         mount_point: mount_point.to_owned(),
         filesystem: filesystem.into(),
+        source: "fixture".into(),
     }
 }
 

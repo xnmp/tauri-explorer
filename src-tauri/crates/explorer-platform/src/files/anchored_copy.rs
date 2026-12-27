@@ -5,21 +5,25 @@ use super::{
     entry_version::EntryVersion,
     file_identity::{version_at, version_from_metadata},
     native_directory::Directory,
+    parallel_io::{self, FanOut},
 };
 use crate::{error::AppError, progress::ProgressTracker};
+use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs, io,
     io::{Read, Write},
     os::unix::fs::PermissionsExt,
     path::Path,
+    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 const COPY_BUFFER_BYTES: usize = 1024 * 1024;
 const MAX_DEPTH: usize = 256;
 const MAX_SYMLINK_BYTES: usize = 64 * 1024;
 
-pub trait CopyProgress {
+/// Told by whichever thread copies, one at a time.
+pub trait CopyProgress: Send {
     fn check_cancelled(&mut self) -> Result<(), AppError>;
     fn advance(&mut self, bytes: u64, current_file: &Path) -> Result<(), AppError>;
 }
@@ -66,12 +70,14 @@ pub fn copy_entry(
         },
         progress,
         true,
+        None,
         set_native_mode,
     )
 }
 
-/// Ordinary staged copies retain the same identity checks and shared buffer,
-/// without the per-file durability barriers required by a recovery journal.
+/// Ordinary staged copies retain the same identity checks, without the
+/// per-file durability barriers required by a recovery journal. A folder is
+/// copied on several threads where the storage gains from it.
 pub fn copy_entry_buffered(
     source_parent: &Directory,
     source_name: &OsStr,
@@ -81,6 +87,10 @@ pub fn copy_entry_buffered(
     expected: &EntryVersion,
     progress: &mut impl CopyProgress,
 ) -> Result<CopyOutcome, AppError> {
+    let fan_out = expected
+        .directory
+        .then(|| parallel_io::for_storage_of(&[source_parent, target_parent]))
+        .flatten();
     copy_with(
         Source {
             parent: source_parent,
@@ -94,6 +104,7 @@ pub fn copy_entry_buffered(
         },
         progress,
         false,
+        fan_out,
         set_native_mode,
     )
 }
@@ -103,6 +114,7 @@ fn copy_with(
     target: Target<'_>,
     progress: &mut impl CopyProgress,
     durable: bool,
+    fan_out: Option<FanOut>,
     set_mode: SetMode,
 ) -> Result<CopyOutcome, AppError> {
     let Source {
@@ -117,14 +129,19 @@ fn copy_with(
     } = target;
     expected.validate()?;
     verify_named(source_parent, source_name, expected)?;
-    let mut copier = Copier {
-        progress,
-        buffer: vec![0; COPY_BUFFER_BYTES],
+    let copier = Copier {
+        progress: Mutex::new(progress),
+        buffers: Mutex::default(),
         durable,
         set_mode,
     };
-    let version = copier.copy_node(source, target, 1, true)?;
-    copier.progress.check_cancelled()?;
+    let fan_out = fan_out.as_ref();
+    let copy = || copier.copy_node(source, target, 1, true, fan_out);
+    let version = match fan_out {
+        Some(fan_out) => fan_out.run(copy),
+        None => copy(),
+    }?;
+    copier.check_cancelled()?;
     if durable {
         target_parent.sync()?;
     }
@@ -151,19 +168,34 @@ struct Target<'a> {
 }
 
 struct Copier<'a, P> {
-    progress: &'a mut P,
-    buffer: Vec<u8>,
+    progress: Mutex<&'a mut P>,
+    /// Copy buffers no file is using.
+    buffers: Mutex<Vec<Vec<u8>>>,
     durable: bool,
     set_mode: SetMode,
 }
 
+/// A panic elsewhere already ends the copy; what it held is still sound.
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl<P: CopyProgress> Copier<'_, P> {
+    fn check_cancelled(&self) -> Result<(), AppError> {
+        lock(&self.progress).check_cancelled()
+    }
+
+    fn advance(&self, bytes: u64, current_file: &Path) -> Result<(), AppError> {
+        lock(&self.progress).advance(bytes, current_file)
+    }
+
     fn copy_node(
-        &mut self,
+        &self,
         source: Source<'_>,
         target: Target<'_>,
         depth: usize,
         root: bool,
+        fan_out: Option<&FanOut>,
     ) -> Result<EntryVersion, AppError> {
         if depth > MAX_DEPTH {
             return Err(AppError::InvalidPath(format!(
@@ -174,7 +206,7 @@ impl<P: CopyProgress> Copier<'_, P> {
         if source.expected.symlink {
             self.copy_symlink(source, target)
         } else if source.expected.directory {
-            self.copy_directory(source, target, depth, root)
+            self.copy_directory(source, target, depth, root, fan_out)
         } else if source.expected.mode & 0o170000 == 0o100000 {
             self.copy_file(source, target)
         } else {
@@ -186,7 +218,7 @@ impl<P: CopyProgress> Copier<'_, P> {
     }
 
     fn copy_file(
-        &mut self,
+        &self,
         source_entry: Source<'_>,
         target_entry: Target<'_>,
     ) -> Result<EntryVersion, AppError> {
@@ -196,32 +228,35 @@ impl<P: CopyProgress> Copier<'_, P> {
             source_entry.expected,
             "Copy source file changed before reading",
         )?;
-        self.progress.check_cancelled()?;
+        self.check_cancelled()?;
         let mut target = target_entry.parent.create_file(target_entry.name)?;
+        let mut buffer = lock(&self.buffers)
+            .pop()
+            .unwrap_or_else(|| vec![0; COPY_BUFFER_BYTES]);
         let mut remaining = source_entry.expected.size;
         while remaining != 0 {
-            self.progress.check_cancelled()?;
-            let requested = usize::try_from(remaining.min(self.buffer.len() as u64))
+            self.check_cancelled()?;
+            let requested = usize::try_from(remaining.min(buffer.len() as u64))
                 .expect("copy chunk is bounded by the buffer length");
-            let read = source.read(&mut self.buffer[..requested])?;
+            let read = source.read(&mut buffer[..requested])?;
             if read == 0 {
                 return Err(AppError::Other(
                     "Copy source file became shorter while reading".into(),
                 ));
             }
-            self.progress.check_cancelled()?;
-            target.write_all(&self.buffer[..read])?;
-            self.progress
-                .advance(read as u64, source_entry.display_path)?;
+            self.check_cancelled()?;
+            target.write_all(&buffer[..read])?;
+            self.advance(read as u64, source_entry.display_path)?;
             remaining -= read as u64;
         }
-        self.progress.check_cancelled()?;
-        if source.read(&mut self.buffer[..1])? != 0 {
+        self.check_cancelled()?;
+        if source.read(&mut buffer[..1])? != 0 {
             return Err(AppError::Other(
                 "Copy source file became longer while reading".into(),
             ));
         }
-        self.progress.check_cancelled()?;
+        lock(&self.buffers).push(buffer);
+        self.check_cancelled()?;
         target.flush()?;
         verify_handle(
             &source,
@@ -233,16 +268,16 @@ impl<P: CopyProgress> Copier<'_, P> {
             source_entry.name,
             source_entry.expected,
         )?;
-        self.progress.check_cancelled()?;
+        self.check_cancelled()?;
         apply_copied_mode(
             (self.set_mode)(&target, permission_mode(source_entry.expected)),
             source_entry.display_path,
         )?;
-        self.progress.check_cancelled()?;
+        self.check_cancelled()?;
         if self.durable {
             target.sync_all()?;
         }
-        self.progress.check_cancelled()?;
+        self.check_cancelled()?;
         let version = version_from_metadata(&target.metadata()?)?;
         verify_target(target_entry.parent, target_entry.name, &version)?;
         verify_handle(
@@ -259,11 +294,12 @@ impl<P: CopyProgress> Copier<'_, P> {
     }
 
     fn copy_directory(
-        &mut self,
+        &self,
         source_entry: Source<'_>,
         target_entry: Target<'_>,
         depth: usize,
         root: bool,
+        fan_out: Option<&FanOut>,
     ) -> Result<EntryVersion, AppError> {
         let source = source_entry.parent.open_existing(source_entry.name)?;
         verify_directory_handle(
@@ -271,11 +307,11 @@ impl<P: CopyProgress> Copier<'_, P> {
             source_entry.expected,
             "Copy source directory changed before reading",
         )?;
-        self.progress.check_cancelled()?;
+        self.check_cancelled()?;
         let target = target_entry.parent.create_directory(target_entry.name)?;
-        for name in source.entries()? {
-            let name = name?;
-            self.progress.check_cancelled()?;
+        let names = source.entries()?.collect::<io::Result<Vec<OsString>>>()?;
+        let copy_child = |name: OsString, fan_out: Option<&FanOut>| {
+            self.check_cancelled()?;
             let child = version_at(&source, &name)?;
             let child_display = source_entry.display_path.join(&name);
             self.copy_node(
@@ -291,7 +327,24 @@ impl<P: CopyProgress> Copier<'_, P> {
                 },
                 depth + 1,
                 false,
+                fan_out,
             )?;
+            Ok::<_, AppError>(())
+        };
+        let in_turn = |names: Vec<_>| {
+            names
+                .into_iter()
+                .try_for_each(|name| copy_child(name, None))
+        };
+        match fan_out.map(|fan_out| (fan_out, fan_out.open())) {
+            Some((_, Some(_open))) => names
+                .into_par_iter()
+                .try_for_each(|name| copy_child(name, fan_out))?,
+            Some((fan_out, None)) => {
+                let _alone = fan_out.alone();
+                in_turn(names)?;
+            }
+            None => in_turn(names)?,
         }
         verify_directory_handle(
             &source,
@@ -303,18 +356,18 @@ impl<P: CopyProgress> Copier<'_, P> {
             source_entry.name,
             source_entry.expected,
         )?;
-        self.progress.check_cancelled()?;
+        self.check_cancelled()?;
         let final_mode = permission_mode(source_entry.expected);
         let applied_mode = if root { final_mode | 0o700 } else { final_mode };
         apply_copied_mode(
             (self.set_mode)(&target.file, applied_mode),
             source_entry.display_path,
         )?;
-        self.progress.check_cancelled()?;
+        self.check_cancelled()?;
         if self.durable {
             target.sync()?;
         }
-        self.progress.check_cancelled()?;
+        self.check_cancelled()?;
         let version = version_from_metadata(&target.metadata()?)?;
         verify_target(target_entry.parent, target_entry.name, &version)?;
         verify_directory_handle(
@@ -331,13 +384,13 @@ impl<P: CopyProgress> Copier<'_, P> {
     }
 
     fn copy_symlink(
-        &mut self,
+        &self,
         source: Source<'_>,
         target: Target<'_>,
     ) -> Result<EntryVersion, AppError> {
         let link = source.parent.read_link(source.name, MAX_SYMLINK_BYTES)?;
         verify_named(source.parent, source.name, source.expected)?;
-        self.progress.check_cancelled()?;
+        self.check_cancelled()?;
         target.parent.create_symlink(target.name, &link)?;
         let version = version_at(target.parent, target.name)?;
         let created_link = target.parent.read_link(target.name, MAX_SYMLINK_BYTES)?;
@@ -346,8 +399,7 @@ impl<P: CopyProgress> Copier<'_, P> {
                 "Copy target symbolic link changed during creation".into(),
             ));
         }
-        self.progress
-            .advance(source.expected.size, source.display_path)?;
+        self.advance(source.expected.size, source.display_path)?;
         verify_named(source.parent, source.name, source.expected)?;
         verify_target(target.parent, target.name, &version)?;
         if target.parent.read_link(target.name, MAX_SYMLINK_BYTES)? != link {

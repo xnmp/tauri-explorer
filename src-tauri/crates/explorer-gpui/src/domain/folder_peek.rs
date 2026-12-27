@@ -118,15 +118,8 @@ impl ExpandedPaths {
 
     /// `pruneExpanded`: a complete listing of `parent` proves which of its
     /// subfolders still exist. An open path below `parent` stays only while
-    /// the child of `parent` on its way is a listed folder.
-    pub fn prune(&mut self, parent: &str, listed_dirs: &HashSet<String>) {
-        if !self
-            .paths
-            .keys()
-            .any(|p| p != parent && paths::is_within(p, parent))
-        {
-            return;
-        }
+    /// the child of `parent` on its way is `listed`.
+    pub fn prune(&mut self, parent: &str, listed: impl Fn(&str) -> bool) {
         self.paths.retain(|key, _| {
             // A lineage occurrence key leads with the path it hangs from.
             let path = key
@@ -144,7 +137,7 @@ impl ExpandedPaths {
                     _ => return false,
                 }
             }
-            listed_dirs.contains(&child)
+            listed(&child)
         });
     }
 }
@@ -879,10 +872,10 @@ mod tests {
             e.toggle(p);
         }
         // `a` was renamed: the listing of /r now has b only.
-        e.prune("/r", &HashSet::from(["/r/b".to_string()]));
+        e.prune("/r", |p| p == "/r/b");
         assert_eq!(e.paths(), ["/r/b", "/other/x"]);
         // A listing of /r/b says nothing about /r/b itself.
-        e.prune("/r/b", &HashSet::new());
+        e.prune("/r/b", |_| false);
         assert!(e.contains("/r/b"));
     }
 

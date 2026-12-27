@@ -14,6 +14,8 @@ pub struct Mount {
     pub root: PathBuf,
     pub mount_point: PathBuf,
     pub filesystem: OsString,
+    /// The device or remote mounted, as the kernel names it.
+    pub source: PathBuf,
 }
 
 /// The FUSE bridge GVfs mounts at `$XDG_RUNTIME_DIR/gvfs` for every GIO
@@ -153,6 +155,7 @@ fn parse_mount(line: &[u8]) -> Option<Mount> {
         root: path_from_mount_field(fields[3]),
         mount_point: path_from_mount_field(fields[4]),
         filesystem: OsString::from_vec(decode_mount_field(fields[separator + 1])),
+        source: path_from_mount_field(fields[separator + 2]),
     })
 }
 

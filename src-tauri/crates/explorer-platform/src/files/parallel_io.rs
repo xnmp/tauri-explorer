@@ -3,6 +3,7 @@
 //! spinning disk answers them best in order, and what a network or FUSE mount
 //! does with them is unknown, so both keep the one thread they had.
 
+#[cfg(unix)]
 use super::native_directory::Directory;
 #[cfg(target_os = "linux")]
 use super::trash_mounts::{Mount, MountSnapshot};
@@ -15,6 +16,9 @@ use std::sync::{
 /// handles open, and one waiting for its entries takes on others' meanwhile,
 /// so with [`FanOut::alone`] this bounds descriptors and stack alike.
 const MAX_OPEN: usize = 128;
+
+#[cfg(any(target_os = "linux", windows))]
+const MAX_THREADS: usize = 8;
 
 /// One operation's threads; see [`for_storage_of`]. They are its own, so
 /// that no operation waits for another's work.
@@ -34,12 +38,18 @@ impl Drop for Open<'_> {
 }
 
 impl FanOut {
-    #[cfg(any(test, target_os = "linux"))]
+    #[cfg(any(target_os = "linux", windows))]
+    fn for_this_machine() -> Option<Self> {
+        let threads = std::thread::available_parallelism().map_or(1, usize::from);
+        Self::new(threads.min(MAX_THREADS))
+    }
+
+    #[cfg(any(test, target_os = "linux", windows))]
     fn new(threads: usize) -> Option<Self> {
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .thread_name(|i| format!("file-tree-{i}"))
-            // Trees are walked by recursion, up to 256 folders deep.
+            // Trees are walked by recursion, as deep as a path can be.
             .stack_size(16 * 1024 * 1024)
             .build()
             .ok()?;
@@ -69,6 +79,7 @@ impl FanOut {
 
     /// Without [`Self::open`], a tree that holds descriptors for each of its
     /// levels is gone through by one thread at a time, handing out nothing.
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn alone(&self) -> MutexGuard<'_, ()> {
         self.alone.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -78,7 +89,6 @@ impl FanOut {
 /// storage or in memory.
 #[cfg(target_os = "linux")]
 pub fn for_storage_of(directories: &[&Directory]) -> Option<FanOut> {
-    const MAX_THREADS: usize = 8;
     let mounts = MountSnapshot::read().ok()?;
     let answers_side_by_side = |directory: &&Directory| {
         let id = directory.mount_id().ok().flatten();
@@ -90,13 +100,107 @@ pub fn for_storage_of(directories: &[&Directory]) -> Option<FanOut> {
     if !directories.iter().all(answers_side_by_side) {
         return None;
     }
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
-    FanOut::new(threads.min(MAX_THREADS))
+    FanOut::for_this_machine()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(unix, not(target_os = "linux")))]
 pub fn for_storage_of(_: &[&Directory]) -> Option<FanOut> {
     None
+}
+
+/// Threads for work in all of `folders`, when Windows says of each one's local
+/// drive that it has no seek penalty.
+#[cfg(windows)]
+pub fn for_folders(folders: &[&std::path::Path]) -> Option<FanOut> {
+    folders
+        .iter()
+        .all(|folder| seek_penalty(folder).is_ok_and(|penalty| !penalty))
+        .then(FanOut::for_this_machine)
+        .flatten()
+}
+
+/// Elsewhere [`for_storage_of`] answers for the walks that use threads.
+#[cfg(not(windows))]
+pub fn for_folders(_: &[&std::path::Path]) -> Option<FanOut> {
+    None
+}
+
+/// What the drive `folder` is really on, past links and `subst`, says of
+/// itself. A network share has no volume to ask, so it is an error.
+#[cfg(windows)]
+fn seek_penalty(folder: &std::path::Path) -> std::io::Result<bool> {
+    use super::windows_io::io_error;
+    use std::{
+        ffi::OsString,
+        fs::{File, OpenOptions},
+        io,
+        mem::size_of,
+        os::windows::{ffi::OsStringExt, fs::OpenOptionsExt, io::AsRawHandle},
+        ptr,
+    };
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{
+            GetFinalPathNameByHandleW, FILE_FLAG_BACKUP_SEMANTICS, VOLUME_NAME_GUID,
+        },
+        System::{
+            Ioctl::{
+                PropertyStandardQuery, StorageDeviceSeekPenaltyProperty,
+                DEVICE_SEEK_PENALTY_DESCRIPTOR, IOCTL_STORAGE_QUERY_PROPERTY,
+                STORAGE_PROPERTY_QUERY,
+            },
+            IO::DeviceIoControl,
+        },
+    };
+
+    // Asking about a drive needs no right to read it.
+    let open = |path: &std::path::Path| -> io::Result<File> {
+        OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+            .open(path)
+    };
+    let folder = open(folder)?;
+    let mut name = vec![0u16; 32 * 1024];
+    // SAFETY: the handle is open and the buffer is writable at its full length.
+    let length = unsafe {
+        GetFinalPathNameByHandleW(HANDLE(folder.as_raw_handle()), &mut name, VOLUME_NAME_GUID)
+    } as usize;
+    if length == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // `\\?\Volume{...}\folder`: the volume is what the brace ends.
+    let end = name[..length.min(name.len())]
+        .iter()
+        .position(|unit| *unit == u16::from(b'}'))
+        .ok_or(io::ErrorKind::Unsupported)?;
+    let volume = open(OsString::from_wide(&name[..=end]).as_ref())?;
+    let query = STORAGE_PROPERTY_QUERY {
+        PropertyId: StorageDeviceSeekPenaltyProperty,
+        QueryType: PropertyStandardQuery,
+        AdditionalParameters: [0],
+    };
+    let mut answer = DEVICE_SEEK_PENALTY_DESCRIPTOR::default();
+    let mut returned = 0;
+    // SAFETY: both structures live through this synchronous call and are
+    // passed with their own sizes.
+    unsafe {
+        DeviceIoControl(
+            HANDLE(volume.as_raw_handle()),
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            Some(ptr::from_ref(&query).cast()),
+            size_of::<STORAGE_PROPERTY_QUERY>() as u32,
+            Some(ptr::from_mut(&mut answer).cast()),
+            size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>() as u32,
+            Some(&mut returned),
+            None,
+        )
+    }
+    .map_err(io_error)?;
+    if (returned as usize) < size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>() {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok(answer.IncursSeekPenalty)
 }
 
 /// Whether `mount` is in memory or on a device that is not `rotational`. The
@@ -202,5 +306,49 @@ mod tests {
         assert!(fan_out.open().is_none());
         open.pop();
         assert!(fan_out.open().is_some());
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use std::path::Path;
+
+    /// Whatever the drive under the temp folder is. Some virtual ones do not
+    /// know the question.
+    #[test]
+    fn a_local_drive_is_asked_whether_it_seeks() {
+        const INVALID_FUNCTION: i32 = 1;
+        const GEN_FAILURE: i32 = 31;
+        const NOT_SUPPORTED: i32 = 50;
+        let temporary = tempfile::tempdir().unwrap();
+        let answer = seek_penalty(temporary.path());
+        println!("seek penalty: {answer:?}");
+        let threads = for_folders(&[temporary.path()]).is_some();
+        match answer {
+            Ok(penalty) => assert_eq!(threads, !penalty),
+            Err(error) => {
+                assert!(!threads);
+                let code = error.raw_os_error();
+                let unknown = [INVALID_FUNCTION, GEN_FAILURE, NOT_SUPPORTED];
+                assert!(unknown.map(Some).contains(&code), "{error}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_share_and_a_missing_folder_get_no_threads() {
+        let temporary = tempfile::tempdir().unwrap();
+        assert!(for_folders(&[&temporary.path().join("missing")]).is_none());
+
+        // The same folder through the machine's own administrative share,
+        // which only an administrator can open.
+        let real = std::fs::canonicalize(temporary.path()).unwrap();
+        let real = real.to_str().unwrap().trim_start_matches(r"\\?\");
+        let share = format!(r"\\localhost\{}", real.replacen(':', "$", 1));
+        if std::fs::metadata(&share).is_ok() {
+            println!("asked a share");
+            seek_penalty(Path::new(&share)).unwrap_err();
+        }
     }
 }

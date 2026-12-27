@@ -1,12 +1,14 @@
 //! File CRUD operations: create, rename, copy, move, delete, symlink, estimate, read/write text.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+use super::copy_state::CopyState;
 #[cfg(test)]
 use super::entry_plan::validate_entry_name;
 use super::entry_plan::EntryPlan;
+use super::parallel_io::{self, FanOut};
 use super::publication::{rename_noreplace, StagedEntry};
 use super::{
     mutation::{FileMutationReceipt, FileMutationRecovery},
@@ -15,10 +17,11 @@ use super::{
 use crate::error::AppError;
 use crate::progress::ProgressTracker;
 use log;
+use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
-/// Chunk size for streaming file copies. 1 MiB balances syscall overhead
-/// against how promptly a cancellation is observed mid-file.
-const COPY_BUF_SIZE: usize = 1024 * 1024;
+/// Entries of one folder handed to several threads at a time, so that a huge
+/// folder's listing is never held whole.
+const BATCH: usize = 4096;
 
 /// Check whether a path exists without following symlinks, so broken
 /// symlinks are still treated as existing entries.
@@ -106,58 +109,130 @@ fn copy_recursively(
     tracker: &mut ProgressTracker,
 ) -> Result<(), AppError> {
     let meta = fs::symlink_metadata(source)?;
-    let file_type = meta.file_type();
+    // The physical path of the entry itself, a link included: `windows_copy`
+    // needs one. Staging already made the target's.
+    #[cfg(windows)]
+    let physical = source
+        .parent()
+        .zip(source.file_name())
+        .and_then(|(parent, name)| Some(fs::canonicalize(parent).ok()?.join(name)));
+    #[cfg(windows)]
+    let source = physical.as_deref().unwrap_or(source);
+    let fan_out = target
+        .parent()
+        .filter(|_| meta.is_dir())
+        .and_then(|folder| parallel_io::for_folders(&[source, folder]));
+    copy_with(source, target, &meta, tracker, fan_out.as_ref())
+}
 
-    if file_type.is_symlink() {
-        tracker.check_cancelled()?;
-        let link_target = fs::read_link(source)?;
-        recreate_symlink(&link_target, target, source)?;
-        // Count the link itself, exactly as estimate_path_size does.
-        tracker.advance(meta.len(), source)?;
-    } else if file_type.is_dir() {
+fn copy_with(
+    source: &Path,
+    target: &Path,
+    meta: &fs::Metadata,
+    tracker: &mut ProgressTracker,
+    fan_out: Option<&FanOut>,
+) -> Result<(), AppError> {
+    let copier = TreeCopier {
+        state: CopyState::new(tracker),
+        fan_out,
+        // WSL makes a file of each alternate stream.
+        #[cfg(windows)]
+        by_windows: crate::wsl::parse_wsl_unc(&crate::wire_path::encode_path(target)).is_none(),
+    };
+    let copy = || copier.copy(source, target, meta);
+    let copied = match fan_out {
+        Some(fan_out) => fan_out.run(copy),
+        None => copy(),
+    };
+    copier.state.outcome(copied)
+}
+
+struct TreeCopier<'a, 'b> {
+    state: CopyState<'a, ProgressTracker<'b>>,
+    fan_out: Option<&'a FanOut>,
+    #[cfg(windows)]
+    by_windows: bool,
+}
+
+impl TreeCopier<'_, '_> {
+    /// `meta` is for the kind and, of a link, the size: a listing's may be
+    /// older than the file in anything else.
+    fn copy(&self, source: &Path, target: &Path, meta: &fs::Metadata) -> Result<(), AppError> {
+        self.state.check_cancelled()?;
+        if meta.is_symlink() {
+            let link_target = fs::read_link(source)?;
+            recreate_symlink(&link_target, target, source)?;
+            // Count the link itself, exactly as estimate_path_size does.
+            self.state.advance(meta.len(), source)
+        } else if meta.is_dir() {
+            self.copy_directory(source, target)
+        } else {
+            self.copy_file(source, target)
+        }
+    }
+
+    fn copy_directory(&self, source: &Path, target: &Path) -> Result<(), AppError> {
         fs::create_dir(target)?;
-        for entry in fs::read_dir(source)? {
+        let copy_child = |entry: io::Result<fs::DirEntry>| {
             let entry = entry?;
-            tracker.check_cancelled()?;
-            copy_recursively(&entry.path(), &target.join(entry.file_name()), tracker)?;
+            // Windows lists a folder with its entries' metadata.
+            self.copy(
+                &entry.path(),
+                &target.join(entry.file_name()),
+                &entry.metadata()?,
+            )
+        };
+        let mut entries = fs::read_dir(source)?;
+        match self.fan_out.and_then(FanOut::open) {
+            Some(_open) => loop {
+                let batch: Vec<_> = entries.by_ref().take(BATCH).collect();
+                if batch.is_empty() {
+                    break;
+                }
+                batch
+                    .into_par_iter()
+                    .try_for_each(|entry| self.state.or_stop(copy_child(entry)))?;
+            },
+            None => entries.try_for_each(copy_child)?,
         }
         // Mirror the source directory's permissions onto the copy.
         if let Ok(perms) = fs::metadata(source).map(|m| m.permissions()) {
             let _ = fs::set_permissions(target, perms);
         }
-    } else {
-        copy_file_streamed(source, target, &meta, tracker)?;
+        Ok(())
     }
-    Ok(())
-}
 
-/// Copy a single regular file in `COPY_BUF_SIZE` chunks, advancing `tracker`
-/// (progress emit + cancel check) after each chunk. Preserves permissions.
-fn copy_file_streamed(
-    source: &Path,
-    target: &Path,
-    source_meta: &fs::Metadata,
-    tracker: &mut ProgressTracker,
-) -> Result<(), AppError> {
-    let mut reader = fs::File::open(source)?;
-    let mut writer = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(target)?;
-    let mut buf = vec![0u8; COPY_BUF_SIZE];
-    loop {
-        tracker.check_cancelled()?;
-        let n = reader.read(&mut buf)?;
-        if n == 0 {
-            break;
+    /// Copy a single regular file in chunks, advancing the tracker (progress
+    /// emit + cancel check) after each chunk. Preserves permissions.
+    fn copy_file(&self, source: &Path, target: &Path) -> Result<(), AppError> {
+        #[cfg(windows)]
+        if self.by_windows {
+            return super::windows_copy::copy_file(source, target, &mut |bytes| match bytes {
+                // An advance of nothing would use up the report that a
+                // quick copy shows its first bytes with.
+                0 => self.state.check_cancelled(),
+                _ => self.state.advance(bytes, source),
+            });
         }
-        writer.write_all(&buf[..n])?;
-        tracker.advance(n as u64, source)?;
+        let mut reader = fs::File::open(source)?;
+        let mut writer = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(target)?;
+        self.state.with_buffer(|buffer| loop {
+            self.state.check_cancelled()?;
+            let n = reader.read(buffer)?;
+            if n == 0 {
+                break Ok::<_, AppError>(());
+            }
+            writer.write_all(&buffer[..n])?;
+            self.state.advance(n as u64, source)?;
+        })?;
+        writer.flush()?;
+        // Preserve permission bits (e.g. +x), matching fs::copy semantics.
+        let _ = fs::set_permissions(target, reader.metadata()?.permissions());
+        Ok(())
     }
-    writer.flush()?;
-    // Preserve permission bits (e.g. +x), matching fs::copy semantics.
-    let _ = fs::set_permissions(target, source_meta.permissions());
-    Ok(())
 }
 
 /// Recreate a symlink at `link_path` pointing at `link_target`. `original` is
@@ -867,32 +942,41 @@ pub fn tree_bytes_until(path: &Path, stop: &std::sync::atomic::AtomicBool) -> Op
     walk_size(path, Some(stop), &mut files, &mut bytes).then_some(bytes)
 }
 
-/// Returns false when `stop` cut the walk short.
+/// Returns false when `stop` cut the walk short. Windows lists a folder with
+/// its entries' metadata, whose size can be behind for a file still being
+/// written, but costs no open per file.
 fn walk_size(
     path: &Path,
     stop: Option<&std::sync::atomic::AtomicBool>,
     file_count: &mut u64,
     total_bytes: &mut u64,
 ) -> bool {
-    if stop.is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Relaxed)) {
+    let mut folders = Vec::new();
+    let mut visit = |path: PathBuf, metadata: io::Result<fs::Metadata>| match metadata {
+        Ok(metadata) if metadata.is_dir() => Some(path),
+        Ok(metadata) => {
+            // Regular files and symlinks (counted as the link itself).
+            *file_count += 1;
+            *total_bytes += metadata.len();
+            None
+        }
+        Err(_) => None,
+    };
+    let stopped = || stop.is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Relaxed));
+    if stopped() {
         return false;
     }
-    let Ok(metadata) = fs::symlink_metadata(path) else {
-        return true;
-    };
-    let file_type = metadata.file_type();
-    if file_type.is_dir() {
-        if let Ok(entries) = fs::read_dir(path) {
-            for entry in entries.flatten() {
-                if !walk_size(&entry.path(), stop, file_count, total_bytes) {
-                    return false;
-                }
-            }
+    folders.extend(visit(path.to_path_buf(), fs::symlink_metadata(path)));
+    while let Some(folder) = folders.pop() {
+        if stopped() {
+            return false;
         }
-    } else {
-        // Regular files and symlinks (counted as the link itself).
-        *file_count += 1;
-        *total_bytes += metadata.len();
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            if stopped() {
+                return false;
+            }
+            folders.extend(visit(entry.path(), entry.metadata()));
+        }
     }
     true
 }
@@ -1585,6 +1669,133 @@ mod tests {
         let mut tb = 0u64;
         estimate_path_size(&copied, &mut fc, &mut tb);
         assert_eq!(fc, 1500, "all files should be copied");
+    }
+
+    /// `depth` folders of `files` files inside each other, and as many beside.
+    fn nested_tree(at: &Path, depth: usize, files: usize) {
+        fs::create_dir_all(at).unwrap();
+        for file in 0..files {
+            fs::write(at.join(format!("f{file}")), format!("{depth}/{file}")).unwrap();
+        }
+        fs::create_dir(at.join("empty")).unwrap();
+        if depth > 0 {
+            nested_tree(&at.join("deep"), depth - 1, files);
+            nested_tree(&at.join("beside"), 0, files);
+        }
+    }
+
+    /// Every entry below `at`, with a file's content.
+    fn contents(at: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
+        let mut found = std::collections::BTreeMap::new();
+        let mut folders = vec![at.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                let content = path.is_file().then(|| fs::read(&path).unwrap());
+                if content.is_none() {
+                    folders.push(path.clone());
+                }
+                found.insert(path.strip_prefix(at).unwrap().to_path_buf(), content);
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn several_threads_copy_a_tree_exactly_and_count_every_byte() {
+        let dir = tempdir().unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        nested_tree(&src, 20, 30);
+        let bytes = tree_bytes_until(&src, &AtomicBool::new(false)).unwrap();
+        let reported = std::sync::atomic::AtomicU64::new(0);
+        let report = |p: crate::progress::ByteProgress| {
+            reported.fetch_max(p.bytes_done, std::sync::atomic::Ordering::Relaxed);
+        };
+        let mut tracker = ProgressTracker::new(None, "", "", 0, bytes, None).report_to(&report);
+
+        let meta = fs::symlink_metadata(&src).unwrap();
+        copy_with(&src, &dst, &meta, &mut tracker, Some(&FanOut::for_tests())).unwrap();
+        // The next report carries everything the threads counted.
+        std::thread::sleep(std::time::Duration::from_millis(110));
+        tracker.advance(0, &src).unwrap();
+
+        assert_eq!(contents(&dst), contents(&src));
+        assert_eq!(reported.into_inner(), bytes);
+    }
+
+    /// A finished copy waits for the count, so not for folders it still has to
+    /// open.
+    #[test]
+    fn a_stopped_count_opens_no_more_folders() {
+        let dir = tempdir().unwrap();
+        for folder in 0..20_000 {
+            fs::create_dir(dir.path().join(folder.to_string())).unwrap();
+        }
+        let stop = AtomicBool::new(false);
+        let count = || tree_bytes_until(dir.path(), &stop);
+        let started = std::time::Instant::now();
+        assert_eq!(count(), Some(0));
+        let whole = started.elapsed();
+        let waited = std::thread::scope(|scope| {
+            let counting = scope.spawn(count);
+            std::thread::sleep(whole / 2);
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            let stopped = std::time::Instant::now();
+            counting.join().unwrap();
+            stopped.elapsed()
+        });
+        assert!(waited < whole / 4, "waited {waited:?} of {whole:?}");
+    }
+
+    #[test]
+    fn cancel_stops_every_thread() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("src");
+        nested_tree(&src, 3, 200);
+        let meta = fs::symlink_metadata(&src).unwrap();
+        let cancelled = AtomicBool::new(false);
+        // Cancelled from the first report, so while files are being copied.
+        let report = |_| cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut tracker = ProgressTracker::new(None, "", "Copy cancelled", 0, 1, Some(&cancelled))
+            .report_to(&report);
+        let dst = dir.path().join("dst");
+        let error = copy_with(&src, &dst, &meta, &mut tracker, Some(&FanOut::for_tests()))
+            .expect_err("a cancelled copy ends");
+        assert!(error.to_string().contains("cancelled"), "got: {error}");
+        let copied = contents(&dst).values().flatten().count();
+        assert!(copied < 100, "{copied} files were copied after Cancel");
+    }
+
+    /// One of the folders the threads are in has files that cannot be read:
+    /// the error must not wait for the others.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_fails_ends_the_copy_of_the_folders_beside_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("src");
+        for folder in 0..4 {
+            let big = src.join(format!("big{folder}"));
+            fs::create_dir_all(&big).unwrap();
+            for file in 0..2000 {
+                let path = big.join(format!("f{file}"));
+                fs::write(&path, "x").unwrap();
+                if folder == 0 && file % 10 == 0 {
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o0)).unwrap();
+                }
+            }
+        }
+        if fs::File::open(src.join("big0").join("f0")).is_ok() {
+            return; // root reads everything
+        }
+        let meta = fs::symlink_metadata(&src).unwrap();
+        let dst = dir.path().join("dst");
+        let mut tracker = detached_tracker();
+        let error = copy_with(&src, &dst, &meta, &mut tracker, Some(&FanOut::for_tests()))
+            .expect_err("some files cannot be read");
+        assert!(matches!(error, AppError::PermissionDenied(_)), "{error:?}");
+        let copied = contents(&dst).values().flatten().count();
+        assert!(copied < 1500, "{copied} files were copied");
     }
 
     /// A symlink cycle inside a copied tree must not cause unbounded recursion:

@@ -16,16 +16,25 @@ pub enum ViewMode {
     Details,
     List,
     Tiles,
+    /// The folder's images alone, large and without names (#2442). A folder
+    /// without any is drawn as Tiles.
+    Images,
 }
 
 impl ViewMode {
-    pub const ALL: [ViewMode; 3] = [ViewMode::Details, ViewMode::List, ViewMode::Tiles];
+    pub const ALL: [ViewMode; 4] = [
+        ViewMode::Details,
+        ViewMode::List,
+        ViewMode::Tiles,
+        ViewMode::Images,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             ViewMode::Details => "Details",
             ViewMode::List => "List",
             ViewMode::Tiles => "Tiles",
+            ViewMode::Images => "Images",
         }
     }
 }

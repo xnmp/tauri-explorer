@@ -498,9 +498,35 @@ fn the_choice_is_per_pane_and_new_panes_inherit_it(cx: &mut TestAppContext) {
     assert!(panel(cx, &fx, third).is_none());
     run(cx, &fx, CommandId::ToggleMillerColumns);
     assert!(
-        column(cx, &fx, third, 1).is_some() && column(cx, &fx, third, 2).is_none(),
-        "toggle restores the preferred count"
+        column(cx, &fx, third, 2).is_some(),
+        "toggle restores the count last chosen"
     );
+}
+
+/// #2436: the number of columns is a setting, which panes without a choice of
+/// their own follow, and a count chosen in a pane is saved for the toggle.
+#[gpui_kit::test]
+fn the_number_of_columns_is_saved(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::settings::{SettingKey, SettingValue};
+    let fx = fixture(cx);
+    let pane = pane_id(cx, &fx);
+    let saved = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let s = &AppState::get(cx).settings;
+            (s.miller_layers, s.miller_layers_preferred)
+        })
+    };
+    settings(cx, &fx, |s| {
+        *s = s.with(SettingKey::MillerColumns, SettingValue::Number(3.))
+    });
+    assert!(column(cx, &fx, pane, 2).is_some(), "three columns");
+    assert_eq!(saved(cx), (3, 3));
+    run(cx, &fx, CommandId::MillerLayers1);
+    assert_eq!(saved(cx), (3, 1), "other panes keep the setting's count");
+    run(cx, &fx, CommandId::ToggleMillerColumns);
+    assert_eq!(saved(cx), (3, 1), "off is not a count to restore");
+    run(cx, &fx, CommandId::ToggleMillerColumns);
+    assert!(column(cx, &fx, pane, 0).is_some() && column(cx, &fx, pane, 1).is_none());
 }
 
 /// A watched column re-reads after the watcher reports a change, after

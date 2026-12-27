@@ -272,6 +272,8 @@ pub struct PaneState {
     /// The shown order with this folder's manually hidden entries left
     /// out; `None` when none is hidden here.
     shown: Option<Vec<u32>>,
+    /// The Images view draws this listing: it has images (#2442).
+    images: bool,
     show_hidden: bool,
     filter: String,
     pub filter_open: bool,
@@ -362,6 +364,7 @@ impl PaneState {
             show_manually_hidden: false,
             picking: None,
             shown: None,
+            images: false,
             show_hidden: false,
             filter: String::new(),
             filter_open: false,
@@ -738,6 +741,7 @@ impl PaneState {
             }
         }
         self.shown = None;
+        self.images = self.view == ViewMode::Images && self.has_images();
         if let Some(listing) = &self.listing {
             let arena = listing.arena();
             let order = match &self.meta_order {
@@ -787,6 +791,11 @@ impl PaneState {
                         })
                         .collect(),
                 );
+            }
+            if self.images {
+                let base = self.shown.as_deref().unwrap_or(order);
+                let image = |i: &u32| self.is_image(&arena.row_unchecked(*i));
+                self.shown = Some(base.iter().copied().filter(image).collect());
             }
             if let Some(names) = self.ai.names() {
                 let base = self.shown.as_deref().unwrap_or(order);
@@ -855,9 +864,9 @@ impl PaneState {
     /// Switches the view; leaving or entering Details reorders the listing
     /// by the sort the new view uses.
     pub fn set_view(&mut self, view: ViewMode) {
-        let before = self.sort_pref();
+        let before = (self.sort_pref(), self.view == ViewMode::Images);
         self.view = view;
-        if self.sort_pref() != before {
+        if (self.sort_pref(), view == ViewMode::Images) != before {
             self.reproject_all();
         }
     }
@@ -1650,6 +1659,23 @@ impl PaneState {
         self.listing.as_ref()
     }
 
+    /// Whether the listing, before any filter, has an image to show.
+    pub fn has_images(&self) -> bool {
+        let Some(arena) = self.listing.as_ref().map(|l| l.arena()) else {
+            return false;
+        };
+        let hidden =
+            |name: &str| !self.show_hidden && explorer_core::is_hidden_name(name.as_bytes());
+        (0..arena.len() as u32).any(|i| {
+            let row = arena.row_unchecked(i);
+            !hidden(&row.name_wire()) && self.is_image(&row)
+        })
+    }
+
+    fn is_image(&self, row: &RowRef<'_>) -> bool {
+        !row.is_dir() && crate::domain::file_types::is_image_name(&self.display_name(row))
+    }
+
     /// Whether the listed folder's own unfiltered entries contain any image or
     /// video (`showsTileNames`, #2262): typing a filter must not toggle names.
     pub fn has_media_entries(&self) -> bool {
@@ -1989,11 +2015,17 @@ impl PaneState {
     /// The view whose rows are on screen: a file view's grid is the Tiles
     /// view's.
     pub fn drawn_view(&self) -> ViewMode {
-        if self.shows_file_view() {
+        if self.shows_file_view() || self.view == ViewMode::Images {
             ViewMode::Tiles
         } else {
             self.view
         }
+    }
+
+    /// Whether the Images view is on screen, not a file view or, in a folder
+    /// without images, plain Tiles.
+    pub fn shows_images(&self) -> bool {
+        self.images && !self.shows_file_view()
     }
 
     /// Replaces the shown file view (or shows none), dropping selected files

@@ -13,10 +13,15 @@
 //! and Home/End jump to the bounds while it has focus. It is a Tab stop
 //! with `:focus-visible`'s ring; a press leaves the keyboard where it was
 //! (`startResize` prevents the pointerdown's default, NV2-PR1-1).
+//!
+//! Past the full style's least width the edge switches between it and the
+//! narrow style used last (#2446): an outline shows the width a release would
+//! leave, and Escape ends the drag with everything as it was.
 
 use gpui_kit::*;
 
 use crate::domain::panel_resize::{ResizeKey, SIDEBAR};
+use crate::domain::sidebar_mode::{dragged_to, SidebarMode};
 use crate::ui::app_state::AppState;
 use crate::ui::layout::DelayedHover;
 use crate::ui::theme::Tokens;
@@ -37,8 +42,11 @@ pub struct SidebarResize {
     focus: FocusHandle,
     /// The pointer's x (window pixels) and the width when the press began.
     origin: Option<(f32, f32)>,
-    /// The width while a drag is under way; saved when it ends.
+    /// The width the pointer asks for while a drag is under way, unbounded;
+    /// what it comes to is saved when it ends.
     draft: Option<f32>,
+    /// Escape ends the drag, whatever has the keyboard.
+    escape: Option<Subscription>,
     /// Hovered for the delay.
     hover: DelayedHover,
     /// Focused for the delay (`:focus-visible`'s bar waits as hover's does).
@@ -66,6 +74,7 @@ impl SidebarResize {
             focus,
             origin: None,
             draft: None,
+            escape: None,
             hover: DelayedHover::default(),
             focus_lit: DelayedHover::default(),
             _focus_subs: focus_subs,
@@ -77,9 +86,44 @@ impl SidebarResize {
         &self.focus
     }
 
-    /// The width to lay out: the drag's, else the stored one.
-    pub fn width(&self, stored: f32) -> f32 {
-        SIDEBAR.clamp(self.draft.unwrap_or(stored))
+    /// The width to lay out in `mode`: a narrow one's own, else the drag's or
+    /// the `stored` one.
+    pub fn width(&self, mode: SidebarMode, stored: f32) -> f32 {
+        mode.width()
+            .unwrap_or_else(|| SIDEBAR.clamp(self.draft.unwrap_or(stored)))
+    }
+
+    /// The other style, and its width, that a release now would leave a
+    /// sidebar in `mode` in.
+    fn switches(&self, mode: SidebarMode, cx: &App) -> Option<(SidebarMode, f32)> {
+        let narrow = AppState::get(cx).settings.narrow_sidebar_mode();
+        let (to, width) = dragged_to(mode, narrow, self.draft?);
+        (to != mode).then(|| (to, to.width().unwrap_or(width)))
+    }
+
+    /// The outline of the width a release now would leave, if that switches
+    /// the style.
+    pub(super) fn switch_outline(
+        &self,
+        mode: SidebarMode,
+        radius: Pixels,
+        tk: &Tokens,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let (_, width) = self.switches(mode, cx)?;
+        let outline = div()
+            .id("sidebar-switch-outline")
+            .test_support()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .w(tk.px(width))
+            .rounded(radius)
+            .border(tk.px(2.))
+            .border_color(tk.c(|t| t.accent))
+            .bg(tk.c(|t| t.accent.mix_transparent(15.0)));
+        Some(deferred(outline).into_any_element())
     }
 
     pub fn dragging(&self) -> bool {
@@ -101,6 +145,8 @@ impl SidebarResize {
     /// after the sidebar's views (`Sidebar.svelte`), and takes its keys.
     pub(crate) fn handle(
         &self,
+        mode: SidebarMode,
+        collapses: bool,
         tk: &Tokens,
         window: &Window,
         cx: &mut Context<WorkspaceView>,
@@ -171,7 +217,7 @@ impl SidebarResize {
             .size_0()
             .key_context("SidebarResize")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
                 let m = &e.keystroke.modifiers;
                 if m.control || m.alt || m.shift || m.platform {
                     return;
@@ -180,8 +226,13 @@ impl SidebarResize {
                     return;
                 };
                 let stored = AppState::get(cx).settings.sidebar_width;
-                let next = SIDEBAR.after_key(this.sidebar_resize.width(stored), key);
-                AppState::update_settings(cx, |s| s.sidebar_width = next);
+                let next = SIDEBAR.after_key(this.sidebar_resize.width(mode, stored), key);
+                AppState::update_settings(cx, |s| match (mode, key) {
+                    (SidebarMode::Full, _) => s.sidebar_width = next,
+                    // Wider than narrow is full, at the width it had.
+                    (_, ResizeKey::Right | ResizeKey::End) => s.set_sidebar_mode(SidebarMode::Full),
+                    _ => {}
+                });
                 cx.stop_propagation();
                 cx.notify();
             }));
@@ -204,10 +255,12 @@ impl SidebarResize {
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                     let stored = AppState::get(cx).settings.sidebar_width;
+                    let escape = Self::escape_ends(window, cx);
                     let r = &mut this.sidebar_resize;
-                    r.origin = Some((f32::from(e.position.x), r.width(stored)));
+                    r.origin = Some((f32::from(e.position.x), r.width(mode, stored)));
+                    r.escape = Some(escape);
                     // The press leaves the keyboard where it was.
                     window.prevent_default();
                     cx.stop_propagation();
@@ -220,7 +273,8 @@ impl SidebarResize {
                     let r = &mut this.sidebar_resize;
                     if let Some((x0, w0)) = r.origin {
                         let delta = f32::from(e.event.position.x) - x0;
-                        r.draft = Some(SIDEBAR.dragged(w0, delta, scale));
+                        let least = if collapses { 0. } else { SIDEBAR.min };
+                        r.draft = Some((w0 + delta / scale).max(least));
                         cx.notify();
                     }
                 },
@@ -232,24 +286,66 @@ impl SidebarResize {
         [stop.into_any_element(), deferred(handle).into_any_element()]
     }
 
-    /// The press ended: a drag saves its width once.
+    /// The press ended: a drag saves its width, or the style it switched to,
+    /// once.
     fn commit(
         this: &mut WorkspaceView,
         _: &MouseUpEvent,
         _: &mut Window,
         cx: &mut Context<WorkspaceView>,
     ) {
-        this.sidebar_resize.retire(cx);
+        let mode = this.sidebar_mode(cx);
+        let r = &mut this.sidebar_resize;
+        let Some((to, width)) = r.switches(mode, cx) else {
+            return r.retire(cx);
+        };
+        r.cancel(cx);
+        AppState::update_settings(cx, |s| {
+            s.set_sidebar_mode(to);
+            if to == SidebarMode::Full {
+                s.sidebar_width = width;
+            }
+        });
+    }
+
+    fn escape_ends(window: &Window, cx: &mut Context<WorkspaceView>) -> Subscription {
+        let (this, handle) = (cx.weak_entity(), window.window_handle());
+        cx.intercept_keystrokes(move |e, window, cx| {
+            if window.window_handle() != handle || e.keystroke.key != "escape" {
+                return;
+            }
+            let dragged = this.update(cx, |ws, cx| ws.sidebar_resize.cancel(cx));
+            if dragged.unwrap_or(false) {
+                cx.stop_active_drag(window);
+                cx.stop_propagation();
+            }
+        })
+    }
+
+    /// Ends the gesture with nothing changed. Whether it had moved.
+    fn cancel(&mut self, cx: &mut Context<WorkspaceView>) -> bool {
+        self.origin = None;
+        self.escape = None;
+        cx.notify();
+        self.draft.take().is_some()
     }
 
     /// Ends the gesture where it is, saving a moved width (`owner.cancel`):
     /// the release, a window blur or a zoom change (whose pixels per design
-    /// pixel the drag's origin no longer matches).
+    /// pixel the drag's origin no longer matches). Only a release past the
+    /// least width switches the style ([`Self::commit`]); any other end there
+    /// changes nothing.
     pub fn retire(&mut self, cx: &mut Context<WorkspaceView>) {
-        self.origin = None;
-        if let Some(width) = self.draft.take() {
-            AppState::update_settings(cx, |s| s.sidebar_width = width);
-            cx.notify();
+        let width = self.draft;
+        if self.cancel(cx) {
+            let width = width
+                .filter(|w| *w >= SIDEBAR.min)
+                .map(|w| SIDEBAR.clamp(w));
+            AppState::update_settings(cx, |s| {
+                if let Some(width) = width.filter(|_| s.sidebar_mode() == SidebarMode::Full) {
+                    s.sidebar_width = width;
+                }
+            });
         }
     }
 }

@@ -230,6 +230,35 @@ pub fn tile_layout_with(size: ThumbnailSize, compact: bool, show_names: bool) ->
     }
 }
 
+/// The Images view's grid at an Icon Size (#2442): bigger pictures than
+/// Tiles', close together and without names.
+pub fn image_layout(size: ThumbnailSize) -> TileLayout {
+    let (display, generate) = match size {
+        ThumbnailSize::Small => (96, 192),
+        ThumbnailSize::Medium => (144, 288),
+        ThumbnailSize::Large => (192, 384),
+        ThumbnailSize::XLarge => (256, 512),
+    };
+    // Round the picture, for the selection's fill to show.
+    const PAD: f32 = 4.0;
+    TileLayout {
+        size,
+        tile: TileSize {
+            display,
+            generate,
+            quality: 85,
+        },
+        min_width: display as f32 + 2.0 * (PAD + 1.0),
+        gap: 2.0,
+        pad_top: PAD,
+        pad_bottom: PAD,
+        inset_x: PAD + 1.0,
+        height: display as f32 + 2.0 * PAD + 2.0,
+        show_names: false,
+        show_folder_thumbnails: false,
+    }
+}
+
 impl Default for TileLayout {
     fn default() -> Self {
         tile_layout(ThumbnailSize::default())

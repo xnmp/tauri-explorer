@@ -553,10 +553,8 @@ fn dragging_the_sidebar_edge_resizes_it_and_saves_the_width(cx: &mut TestAppCont
             "zoom {zoom}: saved in design pixels: {}",
             sidebar_width_setting(cx)
         );
-        // Far past either bound, the width stops there.
-        let from = get(cx, &fx, "sidebar-resize").center();
-        drag(cx, &fx, from, point(from.x - px(800.), from.y));
-        assert_eq!(sidebar_width_setting(cx), 180.0);
+        // Far past the greatest width it stops there. Under the least one it
+        // changes style (`sidebar_drag`, #2446).
         let from = get(cx, &fx, "sidebar-resize").center();
         drag(cx, &fx, from, point(from.x + px(1100.), from.y));
         assert_eq!(sidebar_width_setting(cx), 400.0);

@@ -88,6 +88,7 @@ pub mod row_thumbnails;
 pub mod row_window;
 pub mod selection;
 pub mod settings;
+pub mod sidebar_mode;
 pub mod sort_prefs;
 pub mod special_folders;
 pub mod spring_load;

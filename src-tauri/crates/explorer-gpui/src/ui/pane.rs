@@ -866,6 +866,9 @@ impl PaneView {
     /// names hidden only when the folder contains media (#2262).
     pub(crate) fn wanted_tile_layout(&self, cx: &App) -> crate::domain::thumbnails::TileLayout {
         let settings = &AppState::get(cx).settings;
+        if self.state.shows_images() {
+            return crate::domain::thumbnails::image_layout(self.wanted_tile_size(cx));
+        }
         let show_names = crate::domain::thumbnails::shows_tile_names(settings.tile_names, || {
             self.state.has_media_entries()
         });
@@ -1581,6 +1584,11 @@ impl PaneView {
             ViewDetails => self.set_view(ViewMode::Details, cx),
             ViewList => self.set_view(ViewMode::List, cx),
             ViewTiles => self.set_view(ViewMode::Tiles, cx),
+            ViewImages if !self.state.has_images() => {
+                let none = "There are no images in this folder.".into();
+                cx.emit(PaneEvent::Toast(ToastKind::Info, none));
+            }
+            ViewImages => self.set_view(ViewMode::Images, cx),
             SetDefaultViewMode => {
                 let view = self.state.view;
                 let files = self.state.shown_file_view().unwrap_or_default().to_string();
@@ -1747,7 +1755,7 @@ impl PaneView {
                 ViewMode::Details => self
                     .rows_scroll
                     .scroll_to_item(row, ScrollStrategy::Nearest),
-                ViewMode::Tiles => self.reveal_tile(c),
+                ViewMode::Tiles | ViewMode::Images => self.reveal_tile(c),
                 ViewMode::List => match self.peek.classic_columns {
                     Some(columns) => self
                         .rows_scroll
@@ -4492,16 +4500,13 @@ impl PaneView {
         }
     }
 
-    /// The pane's frame text, where the layout frames it: the folder's name,
-    /// and the cursor's place in the listing.
-    pub(super) fn caption(&self) -> (SharedString, Option<SharedString>) {
-        let name = crate::domain::paths::tab_title(self.state.path());
+    /// The cursor's place in the listing, for the foot of the pane's frame
+    /// where the layout frames it.
+    pub(super) fn cursor_place(&self) -> Option<SharedString> {
         // The commit graph takes the listing's place in the frame.
-        let place = self
-            .cursor_pos()
+        self.cursor_pos()
             .filter(|_| self.graph().is_none())
-            .map(|at| format!("{} of {}", at + 1, self.state.len()).into());
-        (wire::display(&name).into(), place)
+            .map(|at| format!("{} of {}", at + 1, self.state.len()).into())
     }
 
     fn row_shell(
@@ -5853,7 +5858,7 @@ impl PaneView {
             None => match self.state.drawn_view() {
                 ViewMode::Details => self.render_details(&tk, window, cx),
                 ViewMode::List => self.render_list(&tk, cx),
-                ViewMode::Tiles => self.render_tiles(&tk, cx),
+                ViewMode::Tiles | ViewMode::Images => self.render_tiles(&tk, cx),
             },
         }
     }
@@ -6736,6 +6741,11 @@ impl Render for PaneView {
                     }
                     cx.notify();
                     return;
+                }
+                // Ctrl+Enter is a file view's own key: it opens or closes a
+                // tile, as a second click on it does.
+                if *a == Run::keys(CommandId::OpenLargePreview) && this.state.shows_file_view() {
+                    return this.flip_file_tile(cx);
                 }
                 // File-list keys are handled here; everything else bubbles
                 // to the workspace.

@@ -40,6 +40,7 @@ pub enum CommandId {
     ViewDetails,
     ViewList,
     ViewTiles,
+    ViewImages,
     SetDefaultViewMode,
     SortByName,
     SortByModified,
@@ -49,11 +50,15 @@ pub enum CommandId {
     ToggleHidden,
     ToggleManuallyHidden,
     ToggleSidebar,
+    SidebarFull,
+    SidebarNames,
+    SidebarIcons,
     ToggleAddressBar,
     ToggleFolderTitle,
     ToggleStatusBar,
     ToggleWindowControls,
     TogglePreviewPane,
+    OpenLargePreview,
     TogglePreviewInfo,
     ToggleGitStatus,
     ToggleScmPanel,
@@ -421,6 +426,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         ["thumbnails", "icons", "grid"]
     ),
     cmd!(
+        ViewImages,
+        "view.images",
+        "Images View",
+        View,
+        ["photos", "pictures", "gallery"]
+    ),
+    cmd!(
         SetDefaultViewMode,
         "view.setDefaultViewMode",
         "Set Current View Mode as Default",
@@ -603,6 +615,28 @@ pub const COMMANDS: &[CommandSpec] = &[
         View,
         "ctrl-b"
     ),
+    // Not in the WebView, whose sidebar has one style (#2446).
+    cmd!(
+        SidebarFull,
+        "view.sidebarFull",
+        "Sidebar Style: Full",
+        View,
+        ["expand"]
+    ),
+    cmd!(
+        SidebarNames,
+        "view.sidebarNames",
+        "Sidebar Style: Icons with Names",
+        View,
+        ["collapse", "narrow"]
+    ),
+    cmd!(
+        SidebarIcons,
+        "view.sidebarIcons",
+        "Sidebar Style: Icons Only",
+        View,
+        ["collapse", "narrow"]
+    ),
     cmd!(
         ToggleHidden,
         "view.toggleHidden",
@@ -638,6 +672,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         View,
         "space",
         ["preview", "inspector"]
+    ),
+    cmd!(
+        OpenLargePreview,
+        "view.openLargePreview",
+        "Open Large Preview",
+        View,
+        "ctrl-enter",
+        ["quick look", "modal"]
     ),
     cmd!(
         TogglePreviewInfo,
@@ -1328,7 +1370,9 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         GoBack => ctx.can_go_back,
         GoForward => ctx.can_go_forward,
         GoUp => ctx.can_go_up,
-        Rename | Delete | PermanentDelete | OpenSelected | Copy | Cut => ctx.has_selection,
+        Rename | Delete | PermanentDelete | OpenSelected | Copy | Cut | OpenLargePreview => {
+            ctx.has_selection
+        }
         // `canEscapePeek`: Escape also closes the peek the cursor is in.
         ClearSelection => ctx.has_selection || ctx.peek_escape,
         NextTab | PrevTab => ctx.several_tabs,
@@ -2093,8 +2137,9 @@ mod tests {
                 })
                 .collect()
         };
-        // "rename": 100 + 50 + 6 x 5.
-        assert_eq!(ranked("rename"), [(Rename, 180)]);
+        // "rename": 100 + 50 + 6 x 5, and a subsequence of "Sidebar Style:
+        // Icons with Names".
+        assert_eq!(ranked("rename"), [(Rename, 180), (SidebarNames, 30)]);
         // "zoom": Zoom In/Out start with it (100 + 50 + 20); "Reset Zoom"
         // only contains it (100 + 20). In and Out tie: registry order.
         assert_eq!(

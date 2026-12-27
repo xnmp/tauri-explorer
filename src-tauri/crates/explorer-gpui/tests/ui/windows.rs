@@ -795,6 +795,7 @@ fn pane_close_and_restore_rejoins_split_with_working_navigation(cx: &mut TestApp
             ViewMode::Details => CommandId::ViewDetails,
             ViewMode::List => CommandId::ViewList,
             ViewMode::Tiles => CommandId::ViewTiles,
+            ViewMode::Images => CommandId::ViewImages,
         };
         run(cx, fx.handle, mode_cmd);
         run(cx, fx.handle, CommandId::NewPane);
@@ -903,6 +904,7 @@ fn restored_inactive_tab_loads_on_first_activation_across_views(cx: &mut TestApp
             ViewMode::Details => CommandId::ViewDetails,
             ViewMode::List => CommandId::ViewList,
             ViewMode::Tiles => CommandId::ViewTiles,
+            ViewMode::Images => CommandId::ViewImages,
         };
         run(cx, handle, mode_cmd);
         assert_eq!(view_of(cx, &ws), mode);

@@ -13,11 +13,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use common::layout::{self, Axis, Role};
+use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::domain::sidebar_mode::SidebarMode;
 use explorer_gpui::model::store::Store;
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::pane::ToastKind;
+use explorer_gpui::ui::sidebar::Card;
 use explorer_gpui::ui::theme::Tokens;
 use explorer_gpui::ui::workspace::WorkspaceView;
 #[cfg(target_os = "linux")]
@@ -993,7 +997,7 @@ fn bookmark_folders_are_made_named_and_deleted_from_the_sidebar(cx: &mut TestApp
     // again, about both.
     cx.update(|cx| {
         AppState::update_store(cx, |s| {
-            let name = s.new_bookmark_folder();
+            let name = s.new_bookmark_folder(None);
             s.file_bookmark("/one", Some(&name));
         })
     });
@@ -1014,7 +1018,7 @@ fn bookmark_folders_are_made_named_and_deleted_from_the_sidebar(cx: &mut TestApp
 #[gpui_kit::test]
 fn bookmarks_drag_into_and_out_of_a_bookmark_folder(cx: &mut TestAppContext) {
     let fx = fixture(cx, 240., 100.);
-    cx.update(|cx| AppState::update_store(cx, |s| drop(s.new_bookmark_folder())));
+    cx.update(|cx| AppState::update_store(cx, |s| drop(s.new_bookmark_folder(None))));
     settle(cx, &fx);
     let filed = |cx: &mut TestAppContext| -> Vec<String> {
         cx.update(|cx| {
@@ -1096,4 +1100,390 @@ fn bookmarks_drag_into_and_out_of_a_bookmark_folder(cx: &mut TestAppContext) {
     );
     click_id(cx, &fx, &id);
     assert!(listed(cx, &fx).contains(&"- recent".to_string()));
+}
+
+/// #2445: bookmark folders go in one another, by their menu or a drag, but
+/// never into themselves; the header takes one out again; and deleting one
+/// asks about all it holds.
+#[gpui_kit::test]
+fn bookmark_folders_nest(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 240., 100.);
+    cx.update(|cx| {
+        AppState::update_store(cx, |s| {
+            for name in ["Work", "Play"] {
+                let new = s.new_bookmark_folder(None);
+                s.rename_bookmark_folder(&new, name);
+            }
+        })
+    });
+    settle(cx, &fx);
+    let parent = |cx: &mut TestAppContext, name: &str| -> Option<String> {
+        cx.update(|cx| {
+            let folders = &AppState::get(cx).store.bookmark_folders;
+            let folder = folders.iter().find(|f| f.name == name);
+            folder.expect(name).parent.clone()
+        })
+    };
+    let spot = |cx: &mut TestAppContext, name: &str| {
+        let id = row(cx, &fx, name);
+        at(cx, &fx, &id).center()
+    };
+    // From its menu: named in place, one step in.
+    let work = spot(cx, "Work");
+    choose(cx, &fx, work, 2);
+    cx.simulate_input(fx.handle, "Inner");
+    cx.simulate_keystrokes(fx.handle, "enter");
+    settle(cx, &fx);
+    assert_eq!(parent(cx, "Inner").as_deref(), Some("Work"));
+    let shown = listed(cx, &fx);
+    let work_at = shown.iter().position(|n| n == "Work").unwrap();
+    assert_eq!(shown[work_at + 1], "- Inner", "{shown:?}");
+
+    let drag = |cx: &mut TestAppContext, name: &str, onto: &str, ring: bool| {
+        let (from, id) = (spot(cx, name), row(cx, &fx, onto));
+        let to = at(cx, &fx, &id).center();
+        hold(cx, &fx, from, to);
+        assert_eq!(ringed(cx, &fx, &id), ring, "{name} onto {onto}");
+        release(cx, &fx, to);
+    };
+    drag(cx, "Play", "Inner", true);
+    assert_eq!(parent(cx, "Play").as_deref(), Some("Inner"));
+    drag(cx, "Work", "Play", false);
+    assert_eq!(parent(cx, "Work"), None, "not into a folder in it");
+    drag(cx, "alpha", "Play", true);
+
+    // Folding the outermost hides all that is in it.
+    let id = row(cx, &fx, "Work");
+    click_id(cx, &fx, &id);
+    let shown = listed(cx, &fx);
+    for name in ["Inner", "Play", "alpha"] {
+        assert!(!shown.iter().any(|n| n.ends_with(name)), "{shown:?}");
+    }
+    click_id(cx, &fx, &id);
+
+    // Over a pane a bookmark folder opens nothing.
+    let (inner, pane) = (
+        spot(cx, "Inner"),
+        at(cx, &fx, &entry(&fx, "delta")).center(),
+    );
+    hold(cx, &fx, inner, pane);
+    release(cx, &fx, pane);
+    let panes = fx
+        .ws
+        .read_with(cx, |ws, _| ws.workspace().active_tab().panes());
+    assert_eq!(panes.len(), 1);
+
+    // Out by the header, then deleted with what it holds.
+    let (inner, header) = (spot(cx, "Inner"), at(cx, &fx, "side-header-Bookmarks"));
+    hold(cx, &fx, inner, header.center());
+    release(cx, &fx, header.center());
+    assert_eq!(parent(cx, "Inner"), None);
+    let inner = spot(cx, "Inner");
+    choose(cx, &fx, inner, 1);
+    let asked = "and the folder and the bookmark in it?";
+    let says = cx
+        .update_window(fx.handle, |_, w, _| {
+            let texts = gpui_kit::base::test_support::texts(w);
+            let all: String = texts.iter().map(|t| t.text().to_string()).collect();
+            all
+        })
+        .unwrap();
+    assert!(says.contains(asked), "{says}");
+    click_id(cx, &fx, "confirm-ok");
+    let left = Store::load(&fx.store).bookmark_folders;
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(bookmarks(cx), names(&fx, &["beta", "gamma"]));
+}
+
+// ── Narrow styles (#2446) ──────────────────────────────────────────────────
+
+fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
+    cx.dispatch_action(fx.handle, Run::keys(id));
+    settle(cx, fx);
+}
+
+fn style(cx: &mut TestAppContext) -> (SidebarMode, f32) {
+    cx.update(|cx| {
+        let settings = &AppState::get(cx).settings;
+        (settings.sidebar_mode(), settings.sidebar_width)
+    })
+}
+
+/// How many entries the sidebar shows, a card's not counted.
+fn icons(cx: &mut TestAppContext, fx: &Fixture) -> usize {
+    let sections = ["Bookmarks", "Removable Drives", "Cloud & Remote", "Recent"];
+    let ids = |s| (0..30).map(move |i| format!("side-{s}-{i}"));
+    (sections.into_iter().flat_map(ids))
+        .filter(|id| find(cx, fx, SharedString::from(id.clone())).is_some())
+        .count()
+}
+
+fn card(cx: &mut TestAppContext, fx: &Fixture) -> Option<Card> {
+    let open = fx.ws.read_with(cx, |ws, cx| ws.sidebar_card(cx));
+    assert_eq!(open.is_some(), find(cx, fx, "sidebar-card").is_some());
+    open
+}
+
+fn path(cx: &mut TestAppContext, fx: &Fixture) -> String {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).state.path().to_string()
+    })
+}
+
+/// Only Downloads of the system folders.
+fn hide_system_folders(cx: &mut TestAppContext, fx: &Fixture) {
+    cx.update(|cx| {
+        AppState::update_store(cx, |s| {
+            for label in ["Documents", "Pictures", "Videos", "Music"] {
+                s.hide_system_folder(label);
+            }
+        })
+    });
+    settle(cx, fx);
+}
+
+/// alpha in the folder Work, and beta in Inner, in Work.
+fn file_bookmarks(cx: &mut TestAppContext, fx: &Fixture) {
+    let (alpha, beta) = (wire(&fx.root.join("alpha")), wire(&fx.root.join("beta")));
+    cx.update(|cx| {
+        AppState::update_store(cx, |s| {
+            let work = s.new_bookmark_folder(None);
+            s.rename_bookmark_folder(&work, "Work");
+            let inner = s.new_bookmark_folder(Some("Work"));
+            s.rename_bookmark_folder(&inner, "Inner");
+            s.file_bookmark(&alpha, Some("Work"));
+            s.file_bookmark(&beta, Some("Inner"));
+        })
+    });
+    settle(cx, fx);
+}
+
+/// The style is chosen by the palette's commands, the sidebar's own menu and
+/// the setting; each has its width, at any zoom; hiding the sidebar keeps it,
+/// and the full one comes back as wide as it was.
+#[gpui_kit::test]
+fn each_way_of_choosing_a_sidebar_style_sets_its_width(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::settings::{SettingKey, SettingValue};
+    for zoom in [100., 150.] {
+        let fx = fixture(cx, 260., zoom);
+        hide_system_folders(cx, &fx);
+        let scale = zoom as f32 / 100.;
+        let width = |cx: &mut TestAppContext| {
+            f32::from(at(cx, &fx, "sidebar-container").size.width) / scale
+        };
+        assert_eq!(width(cx), 260.);
+        run(cx, &fx, CommandId::SidebarNames);
+        assert_eq!(width(cx), 72.);
+        let sidebar = at(cx, &fx, "sidebar-container");
+        let blank = gpui_kit::point(sidebar.center().x, sidebar.bottom() - px(12.));
+        // After New Bookmark Folder, Restore default folders and the label:
+        // Full, Icons with Names, Icons Only.
+        choose(cx, &fx, blank, 5);
+        assert_eq!((width(cx), style(cx).0), (44., SidebarMode::Icons));
+        run(cx, &fx, CommandId::ToggleSidebar);
+        assert!(find(cx, &fx, "sidebar-container").is_none());
+        run(cx, &fx, CommandId::ToggleSidebar);
+        assert_eq!(width(cx), 44.);
+        cx.update(|cx| {
+            AppState::update_settings(cx, |s| {
+                let full = SettingValue::Choice("full".into());
+                *s = s.with(SettingKey::SidebarStyle, full)
+            })
+        });
+        settle(cx, &fx);
+        assert_eq!(width(cx), 260.);
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
+/// In a narrow style the recent folders and each bookmark folder are one icon
+/// whose card lists them: one at a time, adding nothing to the sidebar. It
+/// closes by its icon, a press elsewhere, Escape, or a choice, which goes
+/// there; folders in it fold in place.
+#[gpui_kit::test]
+fn a_narrow_sidebar_lists_folders_in_a_card(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 240., 100.);
+    hide_system_folders(cx, &fx);
+    file_bookmarks(cx, &fx);
+    for mode in [CommandId::SidebarNames, CommandId::SidebarIcons] {
+        run(cx, &fx, CommandId::GoHome);
+        run(cx, &fx, mode);
+        // Downloads, gamma, Work, the Recycle Bin and Recent.
+        let shown = icons(cx, &fx);
+        assert_eq!(shown, 5, "{mode:?}");
+        let work = "side-Bookmarks-2";
+        click_id(cx, &fx, work);
+        assert_eq!(card(cx, &fx), Some(Card::Folder("Work".into())));
+        assert_eq!(icons(cx, &fx), shown, "{mode:?}");
+        let (icon, over) = (at(cx, &fx, work), at(cx, &fx, "sidebar-card"));
+        assert!(over.left() >= icon.right(), "beside it");
+        // alpha, Inner, and beta in it.
+        assert!(find(cx, &fx, "side-Card-2").is_some());
+        click_id(cx, &fx, "side-Card-1");
+        assert!(find(cx, &fx, "side-Card-2").is_none(), "Inner folds");
+        click_id(cx, &fx, "side-Card-1");
+
+        click_id(cx, &fx, "side-Recent-0");
+        assert_eq!(card(cx, &fx), Some(Card::Recent), "one at a time");
+        click_id(cx, &fx, "side-Recent-0");
+        assert_eq!(card(cx, &fx), None, "its icon");
+        click_id(cx, &fx, work);
+        cx.simulate_keystrokes(fx.handle, "escape");
+        settle(cx, &fx);
+        assert_eq!(card(cx, &fx), None, "Escape");
+        click_id(cx, &fx, work);
+        let elsewhere = at(cx, &fx, "pane-column").center();
+        hold(cx, &fx, elsewhere, elsewhere);
+        release(cx, &fx, elsewhere);
+        assert_eq!(card(cx, &fx), None, "a press elsewhere");
+        click_id(cx, &fx, work);
+        click_id(cx, &fx, "side-Card-2");
+        assert_eq!(card(cx, &fx), None, "a choice");
+        assert_eq!(path(cx, &fx), wire(&fx.root.join("beta")));
+    }
+}
+
+/// Entries whose icons are alike show initials in the icons-only style, and
+/// names stand under the icons in the other.
+#[gpui_kit::test]
+fn a_narrow_sidebar_tells_its_entries_apart(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 240., 100.);
+    hide_system_folders(cx, &fx);
+    let texts = |cx: &mut TestAppContext| -> Vec<String> {
+        let side = at(cx, &fx, "sidebar-container");
+        cx.update_window(fx.handle, |_, w, _| {
+            let texts = gpui_kit::base::test_support::texts(w);
+            let inside = texts
+                .iter()
+                .filter(|t| t.visible() && side.contains(&t.bounds().center()));
+            inside.map(|t| t.text().to_string()).collect()
+        })
+        .unwrap()
+    };
+    run(cx, &fx, CommandId::SidebarIcons);
+    assert_eq!(texts(cx), ["AL", "BE", "GA"], "Downloads has its own icon");
+    run(cx, &fx, CommandId::SidebarNames);
+    let named = [
+        "Downloads",
+        "alpha",
+        "beta",
+        "gamma",
+        "Recycle Bin",
+        "Recent",
+    ];
+    assert_eq!(texts(cx), named);
+    let side = at(cx, &fx, "sidebar-container");
+    for i in 0..5 {
+        let icon = at(cx, &fx, &format!("side-Bookmarks-{i}"));
+        assert!(icon.left() >= side.left() && icon.right() <= side.right());
+        assert_eq!(icon.size.width, px(64.), "each spans the strip");
+    }
+}
+
+/// Dragging the edge past the full style's least width collapses the sidebar
+/// on release, and back out expands it at the pointer's width. An outline
+/// shows while a release would; coming back over the limit or Escape leaves
+/// everything as it was.
+#[gpui_kit::test]
+fn dragging_the_sidebar_edge_switches_its_style(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 240., 100.);
+    let outline = |cx: &mut TestAppContext| find(cx, &fx, "sidebar-switch-outline");
+    let to = |cx: &mut TestAppContext, x: f32| {
+        let from = at(cx, &fx, "sidebar-resize").center();
+        let to = gpui_kit::point(px(x), from.y);
+        hold(cx, &fx, from, to);
+        to
+    };
+    let end = to(cx, 60.);
+    assert_eq!(outline(cx).map(|o| o.size.width), Some(px(44.)));
+    assert_eq!(style(cx), (SidebarMode::Full, 240.), "not before release");
+    let from = gpui_kit::point(px(60.), end.y);
+    let back = gpui_kit::point(px(230.), end.y);
+    move_to(cx, &fx, from, back);
+    assert!(outline(cx).is_none(), "back over the limit");
+    move_to(cx, &fx, back, from);
+    cx.simulate_keystrokes(fx.handle, "escape");
+    settle(cx, &fx);
+    assert!(outline(cx).is_none());
+    release(cx, &fx, from);
+    assert_eq!(style(cx), (SidebarMode::Full, 240.), "Escape");
+
+    let end = to(cx, 60.);
+    release(cx, &fx, end);
+    assert_eq!(style(cx), (SidebarMode::Icons, 240.), "the width is kept");
+    let end = to(cx, 120.);
+    assert!(outline(cx).is_none(), "not wide enough");
+    release(cx, &fx, end);
+    assert_eq!(style(cx).0, SidebarMode::Icons);
+    let end = to(cx, 300.);
+    let shown = outline(cx).expect("it expands").size.width;
+    release(cx, &fx, end);
+    let (mode, width) = style(cx);
+    assert_eq!((mode, px(width)), (SidebarMode::Full, shown));
+    assert!((width - 300.).abs() < 6., "{width}");
+
+    // It collapses to the narrow style used last.
+    run(cx, &fx, CommandId::SidebarNames);
+    run(cx, &fx, CommandId::SidebarFull);
+    let end = to(cx, 60.);
+    release(cx, &fx, end);
+    assert_eq!(style(cx).0, SidebarMode::Names);
+}
+
+/// In a narrow style bookmarks still drop on a folder's icon, whose card opens
+/// for a drag that rests there; folders are named in a card.
+#[gpui_kit::test]
+fn a_narrow_sidebar_files_and_names_bookmarks(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 240., 100.);
+    hide_system_folders(cx, &fx);
+    file_bookmarks(cx, &fx);
+    run(cx, &fx, CommandId::SidebarIcons);
+    let filed = |cx: &mut TestAppContext, name: &str| -> Vec<String> {
+        cx.update(|cx| {
+            let folders = &AppState::get(cx).store.bookmark_folders;
+            let folder = folders.iter().find(|f| f.name == name);
+            folder.expect(name).bookmarks.clone()
+        })
+    };
+    // gamma onto Work.
+    let gamma = at(cx, &fx, "side-Bookmarks-1").center();
+    let work = at(cx, &fx, "side-Bookmarks-2").center();
+    hold(cx, &fx, gamma, work);
+    release(cx, &fx, work);
+    assert_eq!(filed(cx, "Work"), names(&fx, &["alpha", "gamma"]));
+    assert_eq!(card(cx, &fx), None);
+
+    // delta, from the pane, into Inner through Work's card.
+    let delta = grab(at(cx, &fx, &entry(&fx, "delta")));
+    let work = at(cx, &fx, "side-Bookmarks-1").center();
+    hold(cx, &fx, delta, work);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    settle(cx, &fx);
+    assert_eq!(card(cx, &fx), Some(Card::Folder("Work".into())));
+    let inner = at(cx, &fx, "side-Card-2").center();
+    move_to(cx, &fx, work, inner);
+    release(cx, &fx, inner);
+    assert_eq!(filed(cx, "Inner"), names(&fx, &["beta", "delta"]));
+
+    // A new folder, and one in it, each named in a card.
+    cx.simulate_keystrokes(fx.handle, "escape");
+    settle(cx, &fx);
+    let sidebar = at(cx, &fx, "sidebar-container");
+    let blank = gpui_kit::point(sidebar.center().x, sidebar.bottom() - px(12.));
+    choose(cx, &fx, blank, 0);
+    assert!(matches!(card(cx, &fx), Some(Card::Naming(_))));
+    cx.simulate_input(fx.handle, "Play");
+    cx.simulate_keystrokes(fx.handle, "enter");
+    settle(cx, &fx);
+    assert_eq!(card(cx, &fx), None);
+    assert!(filed(cx, "Play").is_empty());
+    let play = at(cx, &fx, "side-Bookmarks-2").center();
+    choose(cx, &fx, play, 2);
+    assert_eq!(card(cx, &fx), Some(Card::Folder("Play".into())));
+    cx.simulate_input(fx.handle, "Chess");
+    cx.simulate_keystrokes(fx.handle, "enter");
+    settle(cx, &fx);
+    assert!(filed(cx, "Chess").is_empty());
 }

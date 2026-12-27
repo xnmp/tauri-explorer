@@ -94,6 +94,7 @@ impl WorkspaceView {
         settings.show_address_bar = self.shows_address_bar(self.model.active_pane(), cx);
         if let Some(prefs) = self.picker_prefs() {
             settings.show_sidebar = prefs.show_sidebar;
+            settings.set_sidebar_mode(crate::domain::sidebar_mode::SidebarMode::Full);
             settings.show_status_bar = false;
             settings.show_preview_pane = false;
         } else {

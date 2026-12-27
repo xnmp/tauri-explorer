@@ -473,6 +473,7 @@ impl WorkspaceView {
                 if window.is_window_active() {
                     AppState::window_focused(this.client, cx);
                     AppState::request_prune(cx);
+                    crate::ui::clipboard::observe(cx);
                 } else {
                     // Leaving the window ends any marquee drag, and a
                     // preview resize where it was (`blur` → `owner.cancel`).
@@ -5168,7 +5169,7 @@ impl Render for WorkspaceView {
         let confirm = crate::ui::modal::top(self.client, cx);
         let notice = self.render_notice(&tk, cx);
         let update_notice = self.render_update_notice(&tk, cx);
-        let toasts = self.render_toasts(&tk, window, cx.entity().downgrade(), cx);
+        let toasts = self.render_toasts(&tk, &lt, window, cx.entity().downgrade(), cx);
         let history_menu = self.render_history_menu(&tk, window, cx);
         let jobs = crate::ui::jobs_panel::render(&tk, self.client, window, cx);
         // The navigation bar belongs to the pane column, as in the WebView

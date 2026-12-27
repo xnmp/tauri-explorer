@@ -38,6 +38,11 @@ fn is_wayland() -> bool {
     std::env::var("WAYLAND_DISPLAY").is_ok()
 }
 
+/// Without data-control `wl-paste` takes the keyboard focus to read.
+pub(in crate::clipboard) fn reads_silently() -> bool {
+    !is_wayland() || data_control::offered()
+}
+
 pub(in crate::clipboard) fn backend() -> Box<dyn ClipboardBackend> {
     if is_wayland() {
         Box::new(wayland::WaylandBackend::new())

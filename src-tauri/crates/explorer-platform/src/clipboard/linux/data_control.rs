@@ -22,7 +22,7 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::{wl_registry, wl_seat};
-use wayland_client::{event_created_child, Connection, Dispatch, QueueHandle};
+use wayland_client::{event_created_child, Connection, Dispatch, Proxy as _, QueueHandle};
 use wayland_protocols::ext::data_control::v1::client as ext;
 use wayland_protocols_wlr::data_control::v1::client as wlr;
 
@@ -87,6 +87,26 @@ pub(super) enum Served {
     /// Another client took the selection.
     Replaced,
     NoDataControl,
+}
+
+/// Whether the session's compositor offers data-control, which lets a client
+/// without focus read and set the clipboard.
+pub(super) fn offered() -> bool {
+    Connection::connect_to_env().is_ok_and(|connection| offered_on(&connection))
+}
+
+fn offered_on(connection: &Connection) -> bool {
+    registry_queue_init::<State>(connection).is_ok_and(|(globals, _)| {
+        globals.contents().with_list(|list| {
+            list.iter().any(|global| {
+                [
+                    ext::ext_data_control_manager_v1::ExtDataControlManagerV1::interface().name,
+                    wlr::zwlr_data_control_manager_v1::ZwlrDataControlManagerV1::interface().name,
+                ]
+                .contains(&global.interface.as_str())
+            })
+        })
+    })
 }
 
 struct State {

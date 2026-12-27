@@ -193,7 +193,7 @@ impl PaneView {
         let row = width - 2.0 * GRID_X;
         let model = build(row);
         let total = model.offsets.last().copied().unwrap_or(0.0) + 2.0 * GRID_TOP;
-        if total > height {
+        if total > self.clear_height() {
             build(row - self.gutter)
         } else {
             model
@@ -270,7 +270,7 @@ impl PaneView {
                 (y, y + b.height)
             }
         };
-        let view = self.design_viewport().1;
+        let view = self.clear_height();
         let zoom = self.zoom.max(0.01);
         let current = self.tiles_scroll_top(false);
         let (y0, y1) = (y0 + GRID_TOP, y1 + GRID_TOP);
@@ -313,7 +313,7 @@ impl PaneView {
     /// frame kept the old folder's gutter until something else redrew
     /// (USER-5).
     fn grid_overflows(&self, rows: usize) -> bool {
-        2.0 * GRID_TOP + rows as f32 * self.state.tile_layout.row_pitch() > self.design_viewport().1
+        2.0 * GRID_TOP + rows as f32 * self.state.tile_layout.row_pitch() > self.clear_height()
     }
 
     /// One tile's width in the plain grid: the row inside its padding and
@@ -708,6 +708,7 @@ impl PaneView {
         )
         .track_scroll(&self.rows_scroll)
         .size_full()
+        .pb(tk.px(self.card_room))
         .when(grid.overflows, |l| l.pr(tk.px(tk.scrollbar().gutter)));
         crate::ui::scrollbar::with_vertical(
             div()
@@ -807,7 +808,7 @@ impl PaneView {
                 div()
                     .relative()
                     .w_full()
-                    .h(tk.px(total + 2.0 * GRID_TOP))
+                    .h(tk.px(total + 2.0 * GRID_TOP + self.card_room))
                     .child(self.scroller_probe())
                     .children(children),
             );

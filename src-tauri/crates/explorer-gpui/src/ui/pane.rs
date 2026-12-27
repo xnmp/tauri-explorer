@@ -59,6 +59,7 @@ use inline_panel::{Panel, ScmResize};
 use spring::Zone;
 
 mod bin;
+mod clipboard_card;
 mod columns;
 pub mod drag_ghost;
 mod edit_field;
@@ -77,6 +78,7 @@ mod virtual_folder;
 
 pub use bin::BinAction;
 pub(crate) use bin::TrashDrag;
+pub(crate) use clipboard_card::CARD_ROOM;
 pub(crate) use marquee::rect;
 
 pub const LIST_COLUMN: f32 = 260.0;
@@ -435,6 +437,8 @@ pub struct PaneView {
     /// pixels, as of the last render.
     zoom: f32,
     gutter: f32,
+    /// Design px the lists scroll past their end, clear of the clipboard card.
+    card_room: f32,
     /// Active layout tokens captured at the start of `PaneView::render`.
     layout: Option<Rc<crate::domain::layout::LayoutTokens>>,
     /// The workspace draws this pane's Miller columns in its left island
@@ -788,6 +792,7 @@ impl PaneView {
             reveal_owner: None,
             zoom: Tokens::get(cx).scale,
             gutter: Tokens::get(cx).scrollbar().gutter,
+            card_room: 0.,
             layout: None,
             miller_hoisted: false,
             scm_resize: inline_panel::PanelResize::new(cx),
@@ -1775,13 +1780,10 @@ impl PaneView {
         if paths.is_empty() {
             return;
         }
-        let label = if paths.len() == 1 {
-            wire::display(paths::basename(&paths[0]))
-        } else {
-            format!("{} items", paths.len())
-        };
         let op = if cut { ClipOp::Cut } else { ClipOp::Copy };
-        let publish = crate::ui::clipboard::publish(paths, op, cx);
+        let content = clipboard::Content { paths, op };
+        let label = content.label();
+        let publish = crate::ui::clipboard::publish(content.paths, op, cx);
         cx.spawn(async move |this, cx| {
             let result = publish.await;
             this.update(cx, |_, cx| {
@@ -1801,6 +1803,16 @@ impl PaneView {
             .ok();
         })
         .detach();
+    }
+
+    /// The files on the clipboard, while this pane's folder is one to paste
+    /// them into (#2470), the active pane or not: a card that came with the
+    /// focus would move the list under the click that gave it.
+    pub(crate) fn clipboard_offer<'a>(&self, cx: &'a App) -> Option<&'a clipboard::Offer> {
+        (AppState::get(cx).clipboard_offer.as_ref()).filter(|offer| {
+            let listing = self.graph().is_none() && self.state.picking().is_none();
+            listing && offer.shows_in(self.state.path())
+        })
     }
 
     /// Paste (`explorer-clipboard.svelte.ts`): the worker's snapshot picks
@@ -1858,8 +1870,18 @@ impl PaneView {
                         ..
                     }
                     | PasteSource::External { paths } => {
-                        if let Some(task) = transfer(paths, mutations::TransferMode::Copy, cx) {
-                            task.await;
+                        let mode = mutations::TransferMode::Copy;
+                        let outcome = match transfer(paths.clone(), mode, cx) {
+                            Some(task) => task.await,
+                            None => None,
+                        };
+                        if outcome.is_some_and(|o| o.created.len() == paths.len()) {
+                            cx.update(|_, cx| {
+                                crate::ui::clipboard::update_offer(cx, |offer| {
+                                    offer.pasted_into(&paths, &dest)
+                                })
+                            })
+                            .ok();
                         }
                     }
                     PasteSource::Internal {
@@ -3905,6 +3927,11 @@ impl PaneView {
         )
     }
 
+    /// The list's height above the clipboard card, in design pixels.
+    fn clear_height(&self) -> f32 {
+        self.design_viewport().1 - self.card_room
+    }
+
     /// The Tiles grid's columns: from the pane's width, as the WebView's
     /// `autoFillColumns` (`domain::tile_grid`).
     fn tile_columns(&self) -> usize {
@@ -3913,9 +3940,18 @@ impl PaneView {
 
     /// The column flow's content height in design pixels: the scroller's
     /// `contentRect` (`use-list-columns`), less its 6px padding and the 8px
-    /// horizontal bar `overflow-x: scroll` always takes (PIX-2(l)).
+    /// horizontal bar `overflow-x: scroll` always takes (PIX-2(l)). The flow
+    /// has no end below to scroll past, so its columns stop above the
+    /// clipboard card where there is height for both.
     fn flow_height(&self) -> f32 {
-        self.design_viewport().1 - 2.0 * crate::domain::list_flow::PADDING_Y - self.gutter
+        use crate::domain::list_flow::{is_short, PADDING_Y};
+        let whole = self.design_viewport().1 - 2.0 * PADDING_Y - self.gutter;
+        let clear = whole - self.card_room;
+        if is_short(clear, self.state.row_metrics.list_slot) {
+            whole
+        } else {
+            clear
+        }
     }
 
     /// Rows per List column, from the flow's content height.
@@ -5673,7 +5709,7 @@ impl PaneView {
         let (v_gutter, h_gutter) = crate::ui::scrollbar::gutters(
             (
                 self.details_width(cx) * tk.scale,
-                count as f32 * self.state.row_metrics.details_row * tk.scale,
+                (count as f32 * self.state.row_metrics.details_row + self.card_room) * tk.scale,
             ),
             (f32::from(area.width), f32::from(area.height - header_h)),
             tk.scrollbar().gutter * tk.scale,
@@ -5786,7 +5822,8 @@ impl PaneView {
                                     ),
                                 )
                                 .track_scroll(&self.rows_scroll)
-                                .size_full(),
+                                .size_full()
+                                .pb(tk.px(self.card_room)),
                             ),
                     ),
             )
@@ -6620,6 +6657,10 @@ impl Render for PaneView {
         }
         self.zoom = tk.scale;
         self.gutter = tk.scrollbar().gutter;
+        self.card_room = match self.clipboard_offer(cx) {
+            Some(_) => CARD_ROOM,
+            None => 0.,
+        };
         let list_bounds = self.list_bounds.clone();
         // Rows record the cursor's bounds as they paint; a cursor scrolled
         // out of view leaves none. Likewise every painted entry and the
@@ -6948,6 +6989,7 @@ impl Render for PaneView {
             )
             .child(body)
             .child(band)
+            .children(self.clipboard_card(&tk, cx))
             // Painted last, so its Tab stop follows the separators. A list
             // with no rows has no row stop (KIT-C1-R3): Tab passes it.
             .child(

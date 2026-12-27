@@ -140,3 +140,25 @@ fn the_request_framing_round_trips_and_rejects_malformed_input() {
     assert_eq!(super::decode_request(b"\ncopy\nfile:///a"), None);
     assert_eq!(super::decode_request(b"token\n"), None);
 }
+
+#[test]
+fn data_control_is_found_under_either_name() {
+    for (ext, wlr) in [(true, false), (false, true), (false, false)] {
+        let mut display = display(ext, wlr);
+        let mut compositor = Compositor::default();
+        let (client, server) = UnixStream::pair().unwrap();
+        display
+            .handle()
+            .insert_client(server, Arc::new(NoClientData))
+            .unwrap();
+        let probe = std::thread::spawn(move || {
+            super::offered_on(&Connection::from_socket(client).unwrap())
+        });
+        while !probe.is_finished() {
+            display.dispatch_clients(&mut compositor).unwrap();
+            display.flush_clients().unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(probe.join().unwrap(), ext || wlr, "ext {ext}, wlr {wlr}");
+    }
+}

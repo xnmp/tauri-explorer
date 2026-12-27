@@ -415,7 +415,7 @@ impl VisibleRows for Spots {
 }
 
 impl Spots {
-    fn push(&mut self, path: &str, rect: Rect) {
+    pub fn push(&mut self, path: &str, rect: Rect) {
         if self.index.contains_key(path) {
             return;
         }
@@ -426,6 +426,11 @@ impl Spots {
 
     pub fn rect(&self, path: &str) -> Option<Rect> {
         self.index.get(path).map(|&i| self.rects[i])
+    }
+
+    /// The files' boxes, in reading order.
+    pub fn rects(&self) -> &[Rect] {
+        &self.rects
     }
 
     /// The first file whose tile ends below `y`, and its top.

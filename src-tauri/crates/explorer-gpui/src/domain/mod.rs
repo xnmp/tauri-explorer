@@ -78,6 +78,7 @@ pub mod pane_tree;
 pub mod panel_resize;
 pub mod paths;
 pub mod pdf_view;
+pub mod photo_rows;
 pub mod pointer_intent;
 pub mod preview;
 pub mod preview_image_cache;

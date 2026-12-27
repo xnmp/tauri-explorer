@@ -880,6 +880,8 @@ pub fn pane_surface(window: &Window, pane: &PaneView, cx: &App) -> Surface {
                 });
             }
         }
+        // Photos sit in rows of their own widths, on no tracks.
+        ViewMode::Tiles if state.shows_images() => {}
         ViewMode::Tiles if state.tree().is_none() => {
             // `autoFillColumns(contentWidth - 16, gridMinWidth, gap)` over
             // the pane's width (not the scrollport's), and tracks of

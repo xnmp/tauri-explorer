@@ -63,6 +63,7 @@ pub mod open_with;
 pub mod parallel_io;
 pub mod pdf_preview;
 pub mod permanent_delete;
+pub mod photo_info;
 // Selections are admitted on Linux; other Unix platforms prepare one native
 // permanent deletion through the same observation and budget.
 #[cfg(unix)]

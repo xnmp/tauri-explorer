@@ -47,6 +47,7 @@ pub enum CommandId {
     SortBySize,
     SortByType,
     SortByLength,
+    SortByTaken,
     ToggleHidden,
     ToggleManuallyHidden,
     ToggleSidebar,
@@ -486,6 +487,12 @@ pub const COMMANDS: &[CommandSpec] = &[
     cmd!(SortBySize, "view.sortBySize", "Sort by Size", View),
     cmd!(SortByType, "view.sortByType", "Sort by Type", View),
     cmd!(SortByLength, "view.sortByLength", "Sort by Length", View),
+    cmd!(
+        SortByTaken,
+        "view.sortByDateTaken",
+        "Sort Images by Date Taken",
+        View
+    ),
     // `view.focusFilesSidebar` (`view-commands.ts:182-195`): hides the
     // sidebar when it shows the Files view, else shows it on that view;
     // Files is the only sidebar view (`sidebar-views.svelte.ts`), so it

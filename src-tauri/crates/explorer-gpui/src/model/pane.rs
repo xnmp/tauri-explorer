@@ -9,13 +9,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use explorer_core::{DirArena, PaneModel, RowRef, ScanOptions, SortDirection, SortField, SortSpec};
+use explorer_platform::files::photo_info::PhotoInfo;
 
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow, TreePlace};
 use crate::domain::history::NavHistory;
+use crate::domain::image_resolution::Key;
 use crate::domain::manual_hidden::ManualHidden;
 use crate::domain::meta_sort::{order as meta_order, MetaField, Row as MetaRow};
 use crate::domain::navigation::ViewMode;
 use crate::domain::paths;
+use crate::domain::photo_rows::Photo;
 use crate::domain::preview::sibling_file_index;
 use crate::domain::row_thumbnails::RowMetrics;
 use crate::domain::selection::{Selection, VisibleRows};
@@ -25,6 +28,7 @@ use crate::domain::status::KindCounts;
 use crate::domain::thumbnails::TileLayout;
 use crate::model::folders::{FolderListings, FolderLoad};
 use crate::model::peek::{self, PeekSession, Tree};
+use crate::model::photos::Photos;
 use crate::model::preview::{PaneSelection, PreviewSubject};
 
 /// Display names by entry name ([`PaneState::apply_labeled_load`]).
@@ -274,6 +278,8 @@ pub struct PaneState {
     shown: Option<Vec<u32>>,
     /// The Images view draws this listing: it has images (#2442).
     images: bool,
+    /// What that view knows of its photos, and their order.
+    photos: Photos,
     show_hidden: bool,
     filter: String,
     pub filter_open: bool,
@@ -365,6 +371,7 @@ impl PaneState {
             picking: None,
             shown: None,
             images: false,
+            photos: Photos::default(),
             show_hidden: false,
             filter: String::new(),
             filter_open: false,
@@ -795,7 +802,9 @@ impl PaneState {
             if self.images {
                 let base = self.shown.as_deref().unwrap_or(order);
                 let image = |i: &u32| self.is_image(&arena.row_unchecked(*i));
-                self.shown = Some(base.iter().copied().filter(image).collect());
+                let mut images: Vec<u32> = base.iter().copied().filter(image).collect();
+                self.photos.order(&mut images, arena, listing.path_wire());
+                self.shown = Some(images);
             }
             if let Some(names) = self.ai.names() {
                 let base = self.shown.as_deref().unwrap_or(order);
@@ -957,6 +966,69 @@ impl PaneState {
         self.rebuild_positions();
         self.rebuild_tree();
         true
+    }
+
+    /// Sorts the photos in the Images view by `key` (`Photos::clicked`);
+    /// returns the folder and its new sort.
+    pub fn click_photo_sort(&mut self, key: SortKey) -> (String, SortPref) {
+        let folder = self.drawn_folder().unwrap_or(self.path()).to_string();
+        let pref = self.photos.clicked(&folder, key);
+        self.restore_photo_sort(&folder, pref);
+        (folder, pref)
+    }
+
+    pub fn photo_sort(&self) -> SortPref {
+        self.photos.sort(self.drawn_folder().unwrap_or_default())
+    }
+
+    /// Adopts the sort remembered for the photos in `folder`.
+    pub fn restore_photo_sort(&mut self, folder: &str, pref: SortPref) {
+        if self.photos.sort(folder) != pref {
+            self.photos.set_sort(folder, pref);
+            self.reorder_photos();
+        }
+    }
+
+    /// The shown photos whose headers were not read yet.
+    pub fn unread_photos(&self) -> Vec<Key> {
+        (0..self.len())
+            .filter_map(|pos| self.photos.unread(self.row(pos)?))
+            .collect()
+    }
+
+    /// Takes in what the headers of photos told.
+    pub fn photos_read(&mut self, read: Vec<(Key, PhotoInfo)>) {
+        self.photos.insert(read);
+        self.reorder_photos();
+    }
+
+    pub fn forget_photos(&mut self) {
+        self.photos.forget();
+    }
+
+    fn reorder_photos(&mut self) {
+        if self.images {
+            self.rebuild_positions();
+            self.rebuild_tree();
+        }
+    }
+
+    /// The shown photos, in order.
+    pub fn photos(&self) -> Vec<Photo> {
+        let folder = self.drawn_folder().unwrap_or_default();
+        (0..self.len())
+            .filter_map(|pos| Some(self.photos.photo(self.row(pos)?, folder)))
+            .collect()
+    }
+
+    /// Whether the photos sit under day headings.
+    pub fn groups_photos_by_day(&self) -> bool {
+        (self.drawn_folder()).is_some_and(|folder| self.photos.groups_by_day(folder))
+    }
+
+    /// Counts up whenever the shown entries or their order may have changed.
+    pub fn projection(&self) -> u64 {
+        self.projection
     }
 
     /// The manually hidden names and whether they show. Re-projects only
@@ -1238,7 +1310,7 @@ impl PaneState {
         let filtered = !self.effective_filter().trim().is_empty();
         let grouped = match (
             &self.listing,
-            self.capability != PeekCapability::None && !filtered,
+            self.capability != PeekCapability::None && !filtered && !self.images,
         ) {
             (Some(listing), true)
                 if listing.path_wire() == self.path() && self.lineage.current().is_some() =>
@@ -1291,7 +1363,9 @@ impl PaneState {
                 }
             }
         }
+        // The Images view's rows have no place for an open panel.
         let active = self.capability != PeekCapability::None
+            && !self.images
             && (grouped.is_some()
                 || !self.peek.expanded.is_empty()
                 || !self.peek.spring.open.is_empty()

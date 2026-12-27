@@ -9,6 +9,22 @@ updates:
       routine-dependencies:
         patterns:
           - "*"
+    # Held back by hand on every weekly pull request until now (#2158, #2449).
+    ignore:
+      # Installed plugin packages are tied to the exact Svelte version: a newer
+      # one makes the app refuse them until they are rebuilt.
+      - dependency-name: "svelte"
+      # These need the newer Svelte.
+      - dependency-name: "@sveltejs/kit"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@sveltejs/adapter-static"
+        update-types: ["version-update:semver-major"]
+      # TypeScript 7 has no compiler API in its main module, which tests use.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      # The Tauri CLI wants the minor version of the `tauri` crate.
+      - dependency-name: "@tauri-apps/api"
+        update-types: ["version-update:semver-minor"]
 
   - package-ecosystem: "cargo"
     directory: "/src-tauri"
@@ -25,6 +41,12 @@ updates:
       # upgrade changes its API anyway, so it is migrated by hand.
       - dependency-name: "zip"
         update-types: ["version-update:semver-major"]
+      # webview2-com needs 0.62, and its COM types have to come from the same
+      # version (#2211, #2448).
+      - dependency-name: "windows"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "windows-core"
+        update-types: ["version-update:semver-minor"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

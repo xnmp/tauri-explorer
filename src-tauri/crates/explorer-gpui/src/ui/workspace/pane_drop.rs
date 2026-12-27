@@ -25,7 +25,7 @@ use crate::model::workspace::{PaneId, Side};
 use crate::ui::layout;
 use crate::ui::mutations;
 use crate::ui::pane::EntryDrag;
-use crate::ui::sidebar::BookmarkDrag;
+use crate::ui::sidebar::{BookmarkDrag, RowDrag};
 use crate::ui::theme::{hsla, Tokens};
 
 #[derive(Default)]
@@ -98,7 +98,8 @@ impl WorkspaceView {
     /// the middle of a pane does with it.
     fn opens_in_pane(&self, cx: &Context<Self>) -> Option<(Dragged, Middle)> {
         if let Some(d) = cx.active_drag_value::<BookmarkDrag>() {
-            return (d.source == cx.weak_entity())
+            // A bookmark folder is no place to open.
+            return (d.source == cx.weak_entity() && d.row != RowDrag::Folder)
                 .then(|| (Dragged::Folder(d.path.clone()), Middle::Splits));
         }
         if let Some(d) = cx.active_drag_value::<EntryDrag>() {
@@ -236,7 +237,7 @@ impl WorkspaceView {
     }
 
     /// Opens `path` in a new pane on `side` of `beside`, with its view.
-    fn split_at(
+    pub(super) fn split_at(
         &mut self,
         beside: PaneId,
         path: &str,

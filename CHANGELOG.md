@@ -2,6 +2,41 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.56.0 — 2026-12-28
+
+A narrow sidebar, bookmark folders inside bookmark folders, and a view for photos.
+
+### Added
+
+- Two narrow sidebar styles: icons with names, and icons only. Right-click the
+  sidebar to choose, or drag its edge in past the smallest width; drag it back out
+  for the full sidebar. Recent and bookmark folders open in a card beside it (#2446).
+- Bookmark folders can hold other bookmark folders. Drag one into another, or
+  right-click it and choose New Folder Inside (#2445).
+- Images view: only the pictures in a folder, without names (#2442).
+- `Ctrl+Enter` opens a large preview of the selected file over the window. `Esc`
+  closes it (#2435).
+- In Quick Open, `Ctrl+Enter` opens the result in a new tab and `Alt+Enter` in a
+  new pane (#2440).
+- Settings has the number of Miller columns, and a number you choose in a pane is
+  remembered (#2436).
+
+### Changed
+
+- Panes and tabs that show different folders of the same name add the parent folder
+  that tells them apart (#2443).
+- Bookmark folders have their own icon, so they no longer look like folders (#2432).
+- Windows, on solid-state drives: copying a folder of many small files takes about
+  half the time, and permanently deleting a tree of them about two thirds. Copied
+  files keep their modified time (#2444).
+- The plugin host no longer looks at its files every two seconds while it has
+  nothing to do (#2437).
+
+### Fixed
+
+- When one file cannot be copied, the copy stops at once and says so, also while
+  other folders are still being copied (#2444).
+
 ## v0.55.1 — 2026-12-27
 
 Faster copies and deletes of many files, and big folders that no longer hold up

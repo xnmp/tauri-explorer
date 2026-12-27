@@ -72,7 +72,7 @@ explorer-core = { path = "../explorer-core" }
 # Git, trash, removal, the Recycle Bin, drives and launching (shared with
 # the Tauri shell, #2022, #2024, #2028).
 explorer-platform = { path = "../explorer-platform" }
-git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
+git2 = { version = "0.22", default-features = false, features = ["vendored-libgit2"] }
 gpui-kit = "=0.12.0"
 anyhow = "1"
 # The runtime for explorer-platform's async services and blocking pool
@@ -89,6 +89,9 @@ indexmap = "2"
 # `String.normalize` (already in the graph through katex-rs; Unicode-3.0
 # approved with it).
 unicode-normalization = "0.1"
+# What a reader sees as one letter, for the narrow sidebar's initials
+# (`domain::sidebar_mode`); already in the graph through the vendored GPUI.
+unicode-segmentation = "1"
 # Letter/number/mark classes for the rename field's word motion
 # (`domain::word_boundary`, the WebView's `\p{L}\p{N}\p{M}`); already in
 # the graph through the vendored GPUI.

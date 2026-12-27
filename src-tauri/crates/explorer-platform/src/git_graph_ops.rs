@@ -173,9 +173,8 @@ pub fn fetch_all_eligible_remotes(repo_path: &str) -> Result<Vec<String>, AppErr
 
     let mut eligible = Vec::with_capacity(remotes.len());
     for name in remotes.iter() {
-        let name = name
-            .map_err(crate::git_common::to_app_err)?
-            .ok_or_else(|| AppError::Other("git remote name is not valid UTF-8".into()))?;
+        let name =
+            name.map_err(|_| AppError::Other("git remote name is not valid UTF-8".into()))?;
         let skip_fetch_all = config_bool(&format!("remote.{name}.skipFetchAll"))?;
         let skip_default_update = config_bool(&format!("remote.{name}.skipDefaultUpdate"))?;
         if !skip_fetch_all && !skip_default_update {

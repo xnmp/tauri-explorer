@@ -1,13 +1,15 @@
 //! Descriptor-relative, cancellable copying into an already-owned private root.
 //! Errors deliberately retain partial output for the recovery phase owner.
 
+pub use super::copy_state::CopyProgress;
 use super::{
+    copy_state::CopyState,
     entry_version::EntryVersion,
     file_identity::{version_at, version_from_metadata},
     native_directory::Directory,
     parallel_io::{self, FanOut},
 };
-use crate::{error::AppError, progress::ProgressTracker};
+use crate::error::AppError;
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use std::{
     ffi::{OsStr, OsString},
@@ -15,28 +17,10 @@ use std::{
     io::{Read, Write},
     os::unix::fs::PermissionsExt,
     path::Path,
-    sync::{Mutex, MutexGuard, PoisonError},
 };
 
-const COPY_BUFFER_BYTES: usize = 1024 * 1024;
 const MAX_DEPTH: usize = 256;
 const MAX_SYMLINK_BYTES: usize = 64 * 1024;
-
-/// Told by whichever thread copies, one at a time.
-pub trait CopyProgress: Send {
-    fn check_cancelled(&mut self) -> Result<(), AppError>;
-    fn advance(&mut self, bytes: u64, current_file: &Path) -> Result<(), AppError>;
-}
-
-impl CopyProgress for ProgressTracker<'_> {
-    fn check_cancelled(&mut self) -> Result<(), AppError> {
-        ProgressTracker::check_cancelled(self)
-    }
-
-    fn advance(&mut self, bytes: u64, current_file: &Path) -> Result<(), AppError> {
-        ProgressTracker::advance(self, bytes, current_file)
-    }
-}
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct CopyOutcome {
@@ -130,17 +114,17 @@ fn copy_with(
     expected.validate()?;
     verify_named(source_parent, source_name, expected)?;
     let copier = Copier {
-        progress: Mutex::new(progress),
-        buffers: Mutex::default(),
+        state: CopyState::new(progress),
         durable,
         set_mode,
     };
     let fan_out = fan_out.as_ref();
     let copy = || copier.copy_node(source, target, 1, true, fan_out);
-    let version = match fan_out {
+    let copied = match fan_out {
         Some(fan_out) => fan_out.run(copy),
         None => copy(),
-    }?;
+    };
+    let version = copier.state.outcome(copied)?;
     copier.check_cancelled()?;
     if durable {
         target_parent.sync()?;
@@ -168,25 +152,18 @@ struct Target<'a> {
 }
 
 struct Copier<'a, P> {
-    progress: Mutex<&'a mut P>,
-    /// Copy buffers no file is using.
-    buffers: Mutex<Vec<Vec<u8>>>,
+    state: CopyState<'a, P>,
     durable: bool,
     set_mode: SetMode,
 }
 
-/// A panic elsewhere already ends the copy; what it held is still sound.
-fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
-    shared.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl<P: CopyProgress> Copier<'_, P> {
     fn check_cancelled(&self) -> Result<(), AppError> {
-        lock(&self.progress).check_cancelled()
+        self.state.check_cancelled()
     }
 
     fn advance(&self, bytes: u64, current_file: &Path) -> Result<(), AppError> {
-        lock(&self.progress).advance(bytes, current_file)
+        self.state.advance(bytes, current_file)
     }
 
     fn copy_node(
@@ -230,32 +207,31 @@ impl<P: CopyProgress> Copier<'_, P> {
         )?;
         self.check_cancelled()?;
         let mut target = target_entry.parent.create_file(target_entry.name)?;
-        let mut buffer = lock(&self.buffers)
-            .pop()
-            .unwrap_or_else(|| vec![0; COPY_BUFFER_BYTES]);
-        let mut remaining = source_entry.expected.size;
-        while remaining != 0 {
-            self.check_cancelled()?;
-            let requested = usize::try_from(remaining.min(buffer.len() as u64))
-                .expect("copy chunk is bounded by the buffer length");
-            let read = source.read(&mut buffer[..requested])?;
-            if read == 0 {
-                return Err(AppError::Other(
-                    "Copy source file became shorter while reading".into(),
-                ));
+        self.state.with_buffer(|buffer| {
+            let mut remaining = source_entry.expected.size;
+            while remaining != 0 {
+                self.check_cancelled()?;
+                let requested = usize::try_from(remaining.min(buffer.len() as u64))
+                    .expect("copy chunk is bounded by the buffer length");
+                let read = source.read(&mut buffer[..requested])?;
+                if read == 0 {
+                    return Err(AppError::Other(
+                        "Copy source file became shorter while reading".into(),
+                    ));
+                }
+                self.check_cancelled()?;
+                target.write_all(&buffer[..read])?;
+                self.advance(read as u64, source_entry.display_path)?;
+                remaining -= read as u64;
             }
             self.check_cancelled()?;
-            target.write_all(&buffer[..read])?;
-            self.advance(read as u64, source_entry.display_path)?;
-            remaining -= read as u64;
-        }
-        self.check_cancelled()?;
-        if source.read(&mut buffer[..1])? != 0 {
-            return Err(AppError::Other(
-                "Copy source file became longer while reading".into(),
-            ));
-        }
-        lock(&self.buffers).push(buffer);
+            if source.read(&mut buffer[..1])? != 0 {
+                return Err(AppError::Other(
+                    "Copy source file became longer while reading".into(),
+                ));
+            }
+            Ok(())
+        })?;
         self.check_cancelled()?;
         target.flush()?;
         verify_handle(
@@ -339,7 +315,7 @@ impl<P: CopyProgress> Copier<'_, P> {
         match fan_out.map(|fan_out| (fan_out, fan_out.open())) {
             Some((_, Some(_open))) => names
                 .into_par_iter()
-                .try_for_each(|name| copy_child(name, fan_out))?,
+                .try_for_each(|name| self.state.or_stop(copy_child(name, fan_out)))?,
             Some((fan_out, None)) => {
                 let _alone = fan_out.alone();
                 in_turn(names)?;

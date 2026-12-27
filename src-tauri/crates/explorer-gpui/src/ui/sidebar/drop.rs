@@ -157,6 +157,18 @@ fn holder(path: &str, cx: &App) -> Option<String> {
     AppState::get(cx).store.folder_of(path)
 }
 
+/// Whether what is dragged is a bookmark or a bookmark folder in a folder.
+fn comes_out(d: &BookmarkDrag, cx: &App) -> bool {
+    let folders = &AppState::get(cx).store.bookmark_folders;
+    match d.row {
+        RowDrag::Bookmark => holder(&d.path, cx).is_some(),
+        RowDrag::Folder => folders
+            .iter()
+            .any(|f| f.name == d.path && f.parent.is_some()),
+        _ => false,
+    }
+}
+
 fn pin_paths(dirs: &[String], folder: Option<&str>, cx: &mut App) {
     if !dirs.is_empty() {
         AppState::update_store(cx, |s| {
@@ -180,7 +192,7 @@ fn pin_paths(dirs: &[String], folder: Option<&str>, cx: &mut App) {
 pub(super) fn drag_cursor(row: RowDrag, inside: bool) -> CursorStyle {
     match row {
         RowDrag::Recent if inside => CursorStyle::DragCopy,
-        RowDrag::Bookmark if inside => CursorStyle::Move,
+        RowDrag::Bookmark | RowDrag::Folder if inside => CursorStyle::Move,
         _ => CursorStyle::OperationNotAllowed,
     }
 }
@@ -245,9 +257,13 @@ pub(super) fn folder_target<E: InteractiveElement>(
                 _ => s,
             }
         })
-        .drag_over::<BookmarkDrag>(move |s, d, _, _| match d.row {
-            RowDrag::Bookmark | RowDrag::Recent => ring(s),
-            _ => s,
+        .drag_over::<BookmarkDrag>({
+            let name = name.clone();
+            move |s, d, _, cx| match d.row {
+                RowDrag::Bookmark | RowDrag::Recent => ring(s),
+                RowDrag::Folder if AppState::get(cx).store.folder_fits(&d.path, &name) => ring(s),
+                _ => s,
+            }
         });
     let folder = name.clone();
     let el = folder_drop(el, true, move |source, paths, window, cx| {
@@ -259,22 +275,27 @@ pub(super) fn folder_target<E: InteractiveElement>(
         None
     });
     el.on_drop(move |d: &BookmarkDrag, _, cx| {
-        if matches!(d.row, RowDrag::Bookmark | RowDrag::Recent) {
-            AppState::update_store(cx, |s| s.file_bookmark(&d.path, Some(&name)));
-        }
+        AppState::update_store(cx, |s| match d.row {
+            RowDrag::Bookmark | RowDrag::Recent => s.file_bookmark(&d.path, Some(&name)),
+            RowDrag::Folder => s.file_folder(&d.path, Some(&name)),
+            _ => {}
+        });
     })
 }
 
-/// Makes `el`, the Bookmarks header, take a bookmark out of its folder, lit
-/// while one is over it, and pin a recent folder.
+/// Makes `el`, the Bookmarks header, take a bookmark or a bookmark folder out
+/// of the folder it is in, lit while one is over it, and pin a recent folder.
 pub(super) fn header_target<E: InteractiveElement>(el: E, lit: Hsla) -> E {
-    el.drag_over::<BookmarkDrag>(move |s, d, _, cx| match holder(&d.path, cx) {
-        Some(_) if d.row == RowDrag::Bookmark => s.bg(lit),
-        _ => s,
+    el.drag_over::<BookmarkDrag>(move |s, d, _, cx| match comes_out(d, cx) {
+        true => s.bg(lit),
+        false => s,
     })
     .on_drop(|d: &BookmarkDrag, _, cx| match d.row {
-        RowDrag::Bookmark if holder(&d.path, cx).is_some() => {
+        RowDrag::Bookmark if comes_out(d, cx) => {
             AppState::update_store(cx, |s| s.file_bookmark(&d.path, None))
+        }
+        RowDrag::Folder if comes_out(d, cx) => {
+            AppState::update_store(cx, |s| s.file_folder(&d.path, None))
         }
         RowDrag::Recent => pin_paths(std::slice::from_ref(&d.path), None, cx),
         _ => {}

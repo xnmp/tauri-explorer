@@ -635,7 +635,7 @@ fn sync_local_branches_with(
         .map_err(crate::git_common::to_app_err)?
         .flatten()
     {
-        let Some(name) = branch.name().ok().flatten().map(str::to_string) else {
+        let Some(name) = branch.name().ok().map(str::to_string) else {
             continue;
         };
         let Ok(upstream) = branch.upstream() else {

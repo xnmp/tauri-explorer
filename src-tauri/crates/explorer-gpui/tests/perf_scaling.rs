@@ -136,6 +136,7 @@ fn perf_scaling(cx: &mut TestAppContext) {
                 ViewMode::Details => CommandId::ViewDetails,
                 ViewMode::List => CommandId::ViewList,
                 ViewMode::Tiles => CommandId::ViewTiles,
+                ViewMode::Images => CommandId::ViewImages,
             };
             cx.dispatch_action(h, Run::keys(set));
             common::settle(cx, h, 3);

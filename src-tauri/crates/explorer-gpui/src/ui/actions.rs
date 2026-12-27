@@ -102,7 +102,11 @@ pub fn is_file_list_scoped(id: CommandId) -> bool {
 /// command does; the list lets it bubble unless a type-ahead is running,
 /// which it continues.
 pub fn context(id: CommandId) -> &'static str {
-    if is_file_list_scoped(id) || id == CommandId::TogglePreviewPane {
+    let previews = matches!(
+        id,
+        CommandId::TogglePreviewPane | CommandId::OpenLargePreview
+    );
+    if is_file_list_scoped(id) || previews {
         PANE
     } else if is_git_graph_scoped(id) {
         GIT_GRAPH
@@ -152,7 +156,8 @@ pub fn bindings(overrides: &Overrides, cx: &App) -> Vec<KeyBinding> {
 fn scope(id: CommandId, keys: &str) -> String {
     let context = context(id);
     let mut scope = context.to_string();
-    if keybindings::types_in_fields(keys) {
+    // Ctrl+Enter submits a field (the commit message amends).
+    if keybindings::types_in_fields(keys) || id == CommandId::OpenLargePreview {
         scope.push_str(" && !Input");
     }
     if context == PANE {

@@ -1108,19 +1108,22 @@ impl WorkspaceView {
                 .map(|p| p.read(cx).state.path().to_string())
                 .unwrap_or_default()
         };
-        // Split tabs name every pane (`splitTabDisplay`); they take no part
-        // in disambiguation or the repository title.
+        // Split tabs name every pane (`splitTabDisplay`), told apart among
+        // themselves (#2443); they take no part in the disambiguation of the
+        // other tabs or the repository title.
         let splits: Vec<Option<titlebar::SplitTabLabel>> = self
             .model
             .tabs()
             .iter()
             .map(|t| {
                 let rects = self.staying(t).rects();
+                let ids: Vec<_> = rects.iter().map(|&(id, ..)| id).collect();
                 (rects.len() > 1).then(|| titlebar::SplitTabLabel {
                     panes: rects
                         .iter()
-                        .map(|&(id, x, y, w, h)| titlebar::SplitPaneTitle {
-                            name: wire::display(&paths::tab_title(&pane_path(&id))),
+                        .zip(self.pane_names(&ids, cx))
+                        .map(|(&(id, x, y, w, h), name)| titlebar::SplitPaneTitle {
+                            name,
                             focused: id == t.active,
                             rect: [x, y, w, h],
                         })
@@ -1182,6 +1185,15 @@ impl WorkspaceView {
                 }),
             })
             .collect()
+    }
+
+    /// What the active tab calls its panes, where it is split.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn tab_pane_names(&self, cx: &App) -> Vec<String> {
+        match self.tab_labels(cx).swap_remove(self.model.active_index()).0 {
+            TabLabel::Split(split) => split.panes.into_iter().map(|p| p.name).collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// Whether the tab strip shows. A file picker has a header in its place.

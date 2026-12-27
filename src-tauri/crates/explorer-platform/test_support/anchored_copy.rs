@@ -1,4 +1,5 @@
 use super::*;
+use crate::files::copy_state::COPY_BUFFER_BYTES;
 use std::{
     ffi::{CString, OsStr},
     fs,
@@ -6,13 +7,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Told of the file just copied.
+type OnFile<'a> = Box<dyn FnMut(&Path) + Send + 'a>;
+
 #[derive(Default)]
 struct TestProgress<'a> {
     bytes: u64,
     files: Vec<PathBuf>,
     cancel_before_effect: bool,
     fail_after_first_advance: bool,
-    after_first_advance: Option<Box<dyn FnMut() + Send + 'a>>,
+    after_first_advance: Option<OnFile<'a>>,
 }
 
 impl CopyProgress for TestProgress<'_> {
@@ -28,7 +32,7 @@ impl CopyProgress for TestProgress<'_> {
         self.files.push(current_file.to_path_buf());
         if self.files.len() == 1 {
             if let Some(callback) = self.after_first_advance.as_mut() {
-                callback();
+                callback(current_file);
             }
             if self.fail_after_first_advance {
                 return Err(AppError::Other("copy cancelled".into()));
@@ -222,7 +226,7 @@ fn source_growth_during_copy_is_rejected_and_partial_output_is_retained() {
     let expected = version_at(&source_parent, OsStr::new("source")).unwrap();
     let mutate = source.clone();
     let mut progress = TestProgress {
-        after_first_advance: Some(Box::new(move || {
+        after_first_advance: Some(Box::new(move |_| {
             use std::io::Write as _;
             fs::OpenOptions::new()
                 .append(true)
@@ -266,7 +270,7 @@ fn source_name_replacement_is_rejected_without_redirecting_the_open_reader() {
     let replace_source = source.clone();
     let replace_held = held.clone();
     let mut progress = TestProgress {
-        after_first_advance: Some(Box::new(move || {
+        after_first_advance: Some(Box::new(move |_| {
             fs::rename(&replace_source, &replace_held).unwrap();
             fs::write(&replace_source, b"replacement").unwrap();
         })),
@@ -304,7 +308,7 @@ fn target_name_replacement_is_not_adopted_as_the_copy_result() {
     let replace_target = target.clone();
     let replace_displaced = displaced.clone();
     let mut progress = TestProgress {
-        after_first_advance: Some(Box::new(move || {
+        after_first_advance: Some(Box::new(move |_| {
             fs::rename(&replace_target, &replace_displaced).unwrap();
             fs::write(&replace_target, b"racer").unwrap();
         })),
@@ -337,7 +341,7 @@ fn symlink_replacement_during_progress_is_rejected_after_preserving_both_links()
     let replace_target = target.clone();
     let replace_displaced = displaced.clone();
     let mut progress = TestProgress {
-        after_first_advance: Some(Box::new(move || {
+        after_first_advance: Some(Box::new(move |_| {
             fs::rename(&replace_target, &replace_displaced).unwrap();
             std::os::unix::fs::symlink("racer", &replace_target).unwrap();
         })),
@@ -716,6 +720,39 @@ fn cancelling_a_copy_on_several_threads_ends_it() {
     );
 }
 
+/// The error must not wait for the folders beside it (#2444). Whichever folder
+/// the first copied file is in loses its other files, so the thread already
+/// there meets the error next: nothing here waits for another to start (#2450).
+#[test]
+fn a_file_that_fails_ends_the_copy_of_the_folders_beside_it() {
+    let temporary = tempfile::tempdir().unwrap();
+    let parents = parents(temporary.path());
+    let source = temporary.path().join("source-parent/tree");
+    for folder in 0..4 {
+        let big = source.join(folder.to_string());
+        fs::create_dir_all(&big).unwrap();
+        for file in 0..2000 {
+            fs::write(big.join(file.to_string()), "x").unwrap();
+        }
+    }
+    let mut progress = TestProgress {
+        after_first_advance: Some(Box::new(|copied| {
+            let failing = source.join(copied.parent().unwrap().file_name().unwrap());
+            for file in 0..2000 {
+                fs::remove_file(failing.join(file.to_string())).unwrap();
+            }
+        })),
+        ..Default::default()
+    };
+
+    let error = copy_on_threads(&parents, &source, &mut progress).unwrap_err();
+
+    assert!(!error.to_string().contains("Another part"), "{error:?}");
+    // Waiting for them would copy all of the other three.
+    let copied = progress.files.len();
+    assert!(copied < 6000, "{copied} files were copied");
+}
+
 /// A file written to while the folder is copied fails the copy, whichever
 /// thread had it.
 #[test]
@@ -725,7 +762,7 @@ fn a_copy_on_several_threads_refuses_a_source_that_changes() {
     let source = temporary.path().join("source-parent/tree");
     let files = forest(&source);
     let mut progress = TestProgress {
-        after_first_advance: Some(Box::new(|| {
+        after_first_advance: Some(Box::new(|_| {
             for file in &files {
                 fs::write(source.join(file), "changed to something longer").unwrap();
                 fs::write(source.join(file).with_extension("new"), "new").unwrap();

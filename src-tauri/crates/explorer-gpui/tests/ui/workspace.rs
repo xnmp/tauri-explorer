@@ -254,6 +254,55 @@ fn all_three_view_modes_render_entries(cx: &mut TestAppContext) {
     }
 }
 
+/// #2442: Images shows the folder's images alone, without names, and is
+/// refused where there are none. A folder without images is drawn as Tiles,
+/// and the pane shows images again where there are some.
+#[gpui_kit::test]
+fn images_view_shows_only_the_images(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewImages);
+    assert_eq!(pane(cx, &fx, |p| p.view), ViewMode::Details, "none here");
+    let says = |cx: &mut TestAppContext, text: &str| {
+        with_window(cx, &fx, |w, _| {
+            let texts = gpui_kit::base::test_support::texts(w);
+            texts.iter().any(|t| t.visible() && t.text() == text)
+        })
+    };
+    assert!(says(cx, "There are no images in this folder."));
+
+    let photos = fx.root.join("alpha");
+    for name in ["b.jpg", "a.png", "notes.txt", "clip.mp4", ".hidden.png"] {
+        fs::write(photos.join(name), "x").unwrap();
+    }
+    fs::create_dir(photos.join("more.png")).unwrap();
+    select(cx, &fx, "alpha");
+    keys(cx, &fx, "enter");
+    run(cx, &fx, CommandId::ViewImages);
+    assert_eq!(names(cx, &fx), ["a.png", "b.jpg"]);
+    assert!(!says(cx, "a.png"), "no names");
+    let first = with_window(cx, &fx, |w, _| {
+        let id = SharedString::from(entry_id(&photos.join("a.png")));
+        w.try_find(id).map(|e| e.bounds()).expect("drawn")
+    });
+    assert!(first.size.width >= px(96.) && first.size.height >= px(96.));
+    run(cx, &fx, CommandId::ToggleHidden);
+    assert_eq!(names(cx, &fx).len(), 3);
+    run(cx, &fx, CommandId::ToggleHidden);
+
+    // The arrow keys go through what is shown.
+    select(cx, &fx, "a");
+    keys(cx, &fx, "right");
+    assert_eq!(selected(cx, &fx), ["b.jpg"]);
+
+    run(cx, &fx, CommandId::GoUp);
+    assert_eq!(names(cx, &fx), ["alpha", "beta", "notes.txt", "zeta.md"]);
+    assert!(says(cx, "beta"), "Tiles, with its names");
+    run(cx, &fx, CommandId::GoBack);
+    assert_eq!(names(cx, &fx), ["a.png", "b.jpg"]);
+    run(cx, &fx, CommandId::ViewList);
+    assert_eq!(names(cx, &fx).len(), 5, "everything again");
+}
+
 #[gpui_kit::test]
 fn watched_folder_refreshes_after_a_debounced_change(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -2202,6 +2251,59 @@ fn quick_open_navigates_to_a_nested_folder(cx: &mut TestAppContext) {
     });
     press(cx, &fx, "enter");
     assert_eq!(path(cx, &fx), s(&fx.root.join("alpha/deep/needle")));
+}
+
+/// #2440: Ctrl+Enter opens the highlighted row in a new tab, Alt+Enter in a
+/// new pane: a folder there, a file selected in its folder. What was open
+/// stays, and no file is launched.
+#[gpui_kit::test]
+fn quick_open_opens_in_a_new_tab_or_pane(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("beta/doc.txt"), "x").unwrap();
+    let (alpha, doc) = (fx.root.join("alpha"), fx.root.join("beta/doc.txt"));
+    cx.update(|cx| {
+        AppState::update_store(cx, |st| {
+            st.add_recent(&s(&doc), false);
+            st.add_recent(&s(&alpha), true);
+        })
+    });
+    let shape = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, _| {
+            let model = ws.workspace();
+            (model.tabs().len(), model.active_tab().panes().len())
+        })
+    };
+    let open = |cx: &mut TestAppContext, name: &str, key: &str| {
+        keys(cx, &fx, "ctrl-p");
+        let labels = quick_open_labels(cx, &fx);
+        let row = labels.iter().position(|l| l == name).expect("listed");
+        for _ in 0..row {
+            press(cx, &fx, "down");
+        }
+        press(cx, &fx, key);
+        assert!(fx.ws.read_with(cx, |ws, _| ws.picker().is_none()), "{key}");
+    };
+    open(cx, "alpha", "alt-enter");
+    assert_eq!((shape(cx), path(cx, &fx)), ((1, 2), s(&alpha)));
+    open(cx, "doc.txt", "ctrl-enter");
+    assert_eq!(
+        (shape(cx), path(cx, &fx)),
+        ((2, 1), s(&fx.root.join("beta")))
+    );
+    assert_eq!(selected(cx, &fx), ["doc.txt"]);
+    open(cx, "doc.txt", "alt-enter");
+    assert_eq!(shape(cx), (2, 2));
+    assert_eq!(selected(cx, &fx), ["doc.txt"]);
+    assert!(fx.launched.lock().unwrap().is_empty());
+    run(cx, &fx, CommandId::PrevTab);
+    assert_eq!(shape(cx), (2, 2), "the first tab as it was");
+
+    // A typed path too.
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, &s(&alpha));
+    press(cx, &fx, "ctrl-enter");
+    settle(cx, &fx);
+    assert_eq!((shape(cx), path(cx, &fx)), ((3, 1), s(&alpha)));
 }
 
 fn quick_open_labels(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
@@ -6181,7 +6283,14 @@ fn the_bookmarks_header_opens_the_webviews_section_menu(cx: &mut TestAppContext)
     );
     assert_eq!(
         texts_in(cx, &fx, "popup-menu"),
-        ["Restore default folders", "New Bookmark Folder"]
+        [
+            "Restore default folders",
+            "New Bookmark Folder",
+            "Sidebar Style",
+            "Full",
+            "Icons with Names",
+            "Icons Only"
+        ]
     );
     let tk = cx.read(explorer_gpui::ui::theme::Tokens::get);
     let mid = f32::from(menu.center().y);
@@ -6219,7 +6328,14 @@ fn the_bookmarks_header_opens_the_webviews_section_menu(cx: &mut TestAppContext)
     settle(cx, &fx);
     assert_eq!(
         texts_in(cx, &fx, "popup-menu"),
-        ["Remove from Bookmarks", "New Bookmark Folder"]
+        [
+            "Remove from Bookmarks",
+            "New Bookmark Folder",
+            "SIDEBAR STYLE",
+            "Full",
+            "Icons with Names",
+            "Icons Only"
+        ]
     );
     with_window(cx, &fx, |w, cx| w.within("popup-menu").click(0usize, cx));
     settle(cx, &fx);

@@ -170,7 +170,7 @@ pub fn peek_capability(enabled: bool, plain_location: bool, view: ViewMode) -> P
     }
     match view {
         ViewMode::Details | ViewMode::List => PeekCapability::Tree,
-        ViewMode::Tiles => PeekCapability::TopLevel,
+        ViewMode::Tiles | ViewMode::Images => PeekCapability::TopLevel,
     }
 }
 

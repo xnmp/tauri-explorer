@@ -2,7 +2,9 @@
 //!
 //! `cargo run --release -p explorer-platform --example perf_ops -- [ROOT] [FILTER]`
 //!
-//! ROOT (default: the system temp folder) picks the filesystem. Each line is
+//! ROOT (default: the system temp folder) picks the filesystem. FILTER is a
+//! group (`listing`, `operations`, `thumbnails`, `search`), of which only the
+//! fixtures are then made, or part of a name. Each line is
 //! `name<TAB>median ms<TAB>min ms<TAB>runs`; caches are warm.
 use explorer_core::{DirArena, OsVfs, PaneModel, ScanOptions, SortSpec, Vfs};
 use std::fs;
@@ -136,6 +138,49 @@ fn operations(bench: &Bench, root: &Path) {
     );
 }
 
+/// As the app runs them: a copy is a session that also counts the folder's size.
+#[cfg(windows)]
+fn operations(bench: &Bench, root: &Path) {
+    use explorer_core::wire_path::encode_path;
+    use explorer_platform::{
+        files::copy_session::{self, Control, ItemOutcome, NativeWork, Request},
+        lifetime::Owner,
+    };
+
+    let source = tree(&root.join("tree"), 334);
+    let big = root.join("big.bin");
+    fs::write(&big, vec![7u8; 1 << 30]).unwrap();
+    let into = root.join("into");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let copy = |from: &Path| {
+        let request = Request::new(
+            vec![encode_path(from).into_owned()],
+            encode_path(&into).into_owned(),
+        )
+        .unwrap();
+        let control = Arc::new(Control::new(Owner::default()));
+        let work = NativeWork { job_id: 1 };
+        let outcome = runtime.block_on(copy_session::run(request, control, work, |_| true));
+        let copied = matches!(outcome.items[..], [ItemOutcome::Succeeded { .. }]);
+        assert!(copied, "{:?}", outcome.items);
+    };
+    let clear = || {
+        let _ = fs::remove_dir_all(&into);
+        fs::create_dir(&into).unwrap();
+    };
+    let delete = |path: PathBuf| explorer_platform::files::permanent_delete::delete(&path).unwrap();
+    bench.run("copy tree 20k files", 7, clear, |()| copy(&source));
+    clear();
+    bench.run("copy one 1 GiB file", 7, clear, |()| copy(&big));
+    clear();
+    let doomed = || tree(&root.join("doomed"), 334);
+    bench.run("delete tree 20k files", 7, doomed, delete);
+    let flat = || flat(root, 20_000);
+    bench.run("delete flat folder 20k files", 7, flat, delete);
+    let small = || tree(&root.join("small"), 1);
+    bench.run("delete tree 60 files", 31, small, delete);
+}
+
 /// `jpeg` with `preview` in an EXIF block, as cameras write it: TIFF header,
 /// an empty first directory, then the thumbnail's directory (IFD1).
 fn with_exif_preview(jpeg: &[u8], preview: &[u8]) -> Vec<u8> {
@@ -245,7 +290,7 @@ fn search(bench: &Bench, root: &Path) {
 fn main() {
     let mut args = std::env::args().skip(1);
     let parent = args.next().map_or_else(std::env::temp_dir, PathBuf::from);
-    let bench = Bench {
+    let mut bench = Bench {
         filter: args.next().unwrap_or_default(),
     };
     let root = tempfile::Builder::new()
@@ -254,9 +299,20 @@ fn main() {
         .unwrap();
     // The thumbnail cache is written here, never in the user's.
     std::env::set_var("XDG_CACHE_HOME", root.path().join("cache"));
-    listing(&bench, root.path());
-    #[cfg(unix)]
-    operations(&bench, root.path());
-    thumbnails(&bench, root.path());
-    search(&bench, root.path());
+    type Group = fn(&Bench, &Path);
+    let groups = [
+        ("listing", listing as Group),
+        ("operations", operations),
+        ("thumbnails", thumbnails),
+        ("search", search),
+    ];
+    match groups.iter().find(|(name, _)| *name == bench.filter) {
+        Some((_, group)) => {
+            bench.filter.clear();
+            group(&bench, root.path());
+        }
+        None => groups
+            .iter()
+            .for_each(|(_, group)| group(&bench, root.path())),
+    }
 }

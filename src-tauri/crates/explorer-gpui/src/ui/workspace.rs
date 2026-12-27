@@ -24,6 +24,7 @@ use crate::domain::git_graph::{LineDirection, PaletteTarget};
 use crate::domain::layout::{Frame, LayoutTokens};
 use crate::domain::preview::{DockMode, DockPosition};
 use crate::domain::settings::{Section, Settings};
+use crate::domain::sidebar_mode::SidebarMode;
 use crate::domain::status::{listing_summary, selection_summary, StatusItem};
 use crate::domain::toast::Toasts;
 use crate::domain::window_session::{
@@ -51,7 +52,7 @@ use crate::ui::layout::{self, FrameText};
 use crate::ui::open_with::OpenWithView;
 use crate::ui::pane::{EntryDrag, PaneEvent, PaneView};
 use crate::ui::pane_title::{self, PaneTitle};
-use crate::ui::picker::{Picker, PickerEvent, PickerKind};
+use crate::ui::picker::{Picker, PickerEvent, PickerKind, Place};
 use crate::ui::plugin_surface::PluginSurfaceView;
 use crate::ui::preview::{self, PreviewEvent, PreviewView};
 use crate::ui::recovery::RecoveryView;
@@ -319,6 +320,8 @@ pub struct WorkspaceView {
     pub(crate) sidebar_collapsed: std::collections::HashSet<&'static str>,
     /// The bookmark folder being named (#2426).
     pub(crate) sidebar_rename: Option<sidebar::FolderRename>,
+    /// The narrow sidebar's open card.
+    pub(crate) sidebar_card: sidebar::Cards,
     /// The sidebar's resize handle: its drag, hover delay and focus.
     pub(crate) sidebar_resize: sidebar::SidebarResize,
     /// Tab strip measurements, scroll, search and the tab drag.
@@ -553,6 +556,7 @@ impl WorkspaceView {
             _settings_subs: settings_subs,
             sidebar_collapsed: Default::default(),
             sidebar_rename: None,
+            sidebar_card: sidebar::Cards::new(cx),
             sidebar_resize: sidebar::SidebarResize::new(window, cx),
             tabs: Default::default(),
             toasts: Default::default(),
@@ -1089,6 +1093,29 @@ impl WorkspaceView {
         }
     }
 
+    /// Whether the preview is on screen: docked, or a large card (#2435).
+    fn shows_preview(&self, cx: &App) -> bool {
+        self.effective_settings(cx).show_preview_pane || self.preview.read(cx).is_modal()
+    }
+
+    /// Previews the selected entry in a large card over the window, whether
+    /// or not the preview pane shows (#2435).
+    fn open_large_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let preview = self.preview.clone();
+        preview.update(cx, |p, _| p.set_modal(true));
+        self.sync_preview(cx);
+        preview.update(cx, |p, cx| p.set_fullscreen(true, window, cx));
+        if !preview.read(cx).is_fullscreen() {
+            preview.update(cx, |p, _| p.set_modal(false));
+            self.sync_preview(cx);
+            self.show_toast(
+                crate::domain::toast::ToastKind::Info,
+                "Select one file to preview it".into(),
+                cx,
+            );
+        }
+    }
+
     fn sync_preview(&self, cx: &mut Context<Self>) {
         // "selecting a file in the explorer clears the diff". The diff
         // also belongs to its Source Control panel, whose reloads keep it
@@ -1121,7 +1148,7 @@ impl WorkspaceView {
             }
             self.preview.update(cx, |p, cx| p.close_diff(cx));
         }
-        let subject = if self.effective_settings(cx).show_preview_pane {
+        let subject = if self.shows_preview(cx) {
             let pane = self.active_pane();
             let state = &pane.read(cx).state;
             let shown = self.preview.read(cx).subject().cloned();
@@ -1145,7 +1172,7 @@ impl WorkspaceView {
         let target = self
             .active_pane()
             .update(cx, |p, _| p.state.preview_target())
-            .filter(|_| subject.is_none() && self.effective_settings(cx).show_preview_pane);
+            .filter(|_| subject.is_none() && self.shows_preview(cx));
         self.preview.update(cx, |p, cx| {
             p.show(subject, cx);
             p.show_target(target, cx);
@@ -1168,7 +1195,12 @@ impl WorkspaceView {
                 self.active_pane()
                     .update(cx, |p, cx| p.select_sibling_file(&path, *delta, cx));
             }
-            PreviewEvent::ExitedFullscreen => self.focus_active(window, cx),
+            PreviewEvent::ExitedFullscreen => {
+                self.focus_active(window, cx);
+                if !self.shows_preview(cx) {
+                    self.sync_preview(cx);
+                }
+            }
             PreviewEvent::Diff(target, request) => {
                 self.on_diff_request(target.clone(), request.clone(), window, cx)
             }
@@ -1240,6 +1272,19 @@ impl WorkspaceView {
 
     /// This window's own change of the sidebar (#2372), as
     /// [`Self::set_preview_pane`].
+    /// The style this window's sidebar is drawn in.
+    pub(crate) fn sidebar_mode(&self, cx: &App) -> SidebarMode {
+        match self.file_picker {
+            Some(_) => SidebarMode::Full,
+            None => AppState::get(cx).settings.sidebar_mode(),
+        }
+    }
+
+    fn set_sidebar_mode(&mut self, mode: SidebarMode, cx: &mut Context<Self>) {
+        AppState::update_settings(cx, |s| s.set_sidebar_mode(mode));
+        cx.notify();
+    }
+
     pub(crate) fn set_sidebar(&mut self, shown: bool, cx: &mut Context<Self>) {
         AppState::pin_panels(cx, Some(self.client));
         self.panel_pins.sidebar = None;
@@ -1739,22 +1784,23 @@ impl WorkspaceView {
         self.persist_session(cx);
     }
 
+    /// Where New Pane opens one (`defaultPaneLayout`, #228): dwindle along
+    /// the longer axis, or always right or down.
+    fn new_pane_side(&self, window: &Window, cx: &App) -> Side {
+        match AppState::get(cx).settings.default_pane_layout.as_str() {
+            "right" => Side::Right,
+            "down" => Side::Down,
+            _ => {
+                let vp = window.viewport_size();
+                Workspace::dwindle_side(f32::from(vp.width), f32::from(vp.height))
+            }
+        }
+    }
+
     fn split(&mut self, side: Option<Side>, window: &mut Window, cx: &mut Context<Self>) {
         let source_id = self.model.active_pane();
         let source = self.active_pane();
-        // `defaultPaneLayout` (#228): dwindle along the longer axis, or
-        // always right or down.
-        let side =
-            side.unwrap_or_else(
-                || match AppState::get(cx).settings.default_pane_layout.as_str() {
-                    "right" => Side::Right,
-                    "down" => Side::Down,
-                    _ => {
-                        let vp = window.viewport_size();
-                        Workspace::dwindle_side(f32::from(vp.width), f32::from(vp.height))
-                    }
-                },
-            );
+        let side = side.unwrap_or_else(|| self.new_pane_side(window, cx));
         let state = PaneState::split_from(&source.read(cx).state);
         self.open_beside(source_id, state, side, window, cx);
     }
@@ -1873,6 +1919,9 @@ impl WorkspaceView {
                 crate::ui::open_workspace_window(request, cx);
             }
             Quit => cx.quit(),
+            SidebarFull => self.set_sidebar_mode(SidebarMode::Full, cx),
+            SidebarNames => self.set_sidebar_mode(SidebarMode::Names, cx),
+            SidebarIcons => self.set_sidebar_mode(SidebarMode::Icons, cx),
             FocusFilesSidebar | ToggleSidebar => {
                 let shown = self.effective_settings(cx).show_sidebar;
                 self.set_sidebar(!shown, cx);
@@ -1886,6 +1935,7 @@ impl WorkspaceView {
                     self.focus_active(window, cx);
                 }
             }
+            OpenLargePreview => self.open_large_preview(window, cx),
             // The active pane's own, saved with it (#2387); Settings holds
             // what the other panes follow.
             ToggleAddressBar => {
@@ -2236,7 +2286,9 @@ impl WorkspaceView {
                 let pane = self.active_pane().clone();
                 let folder = pane.read(cx).state.path().to_string();
                 pane.update(cx, |p, cx| {
-                    p.set_view(crate::domain::navigation::ViewMode::Tiles, cx)
+                    if !p.state.shows_images() {
+                        p.set_view(crate::domain::navigation::ViewMode::Tiles, cx)
+                    }
                 });
                 AppState::set_folder_tile_size(cx, &folder, size);
             }
@@ -2927,7 +2979,15 @@ impl WorkspaceView {
                         graph.update(cx, |g, cx| g.run_palette(action, cx));
                     }
                 }
-                PickerEvent::OpenPath { path, is_dir } => {
+                PickerEvent::OpenPath {
+                    path,
+                    is_dir,
+                    place,
+                } if *place != Place::Here => {
+                    this.focus_active(window, cx);
+                    this.open_elsewhere(path, *is_dir, *place, window, cx);
+                }
+                PickerEvent::OpenPath { path, is_dir, .. } => {
                     this.focus_active(window, cx);
                     if *is_dir {
                         this.navigate_active(path, cx);
@@ -2945,6 +3005,35 @@ impl WorkspaceView {
         }
         self.picker = Some((picker, sub));
         cx.notify();
+    }
+
+    /// Opens `path` in a new tab or pane (#2440): a folder there, or a
+    /// file's folder with the file selected.
+    fn open_elsewhere(
+        &mut self,
+        path: &str,
+        is_dir: bool,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_closing(window, cx);
+        self.end_address_edit(window, cx);
+        let folder = match is_dir {
+            true => path.to_string(),
+            false => crate::domain::paths::parent(path).unwrap_or_else(|| path.into()),
+        };
+        match place {
+            Place::NewPane => {
+                let side = self.new_pane_side(window, cx);
+                self.split_at(self.model.active_pane(), &folder, side, window, cx);
+            }
+            Place::NewTab | Place::Here => self.new_tab_at(&folder, window, cx),
+        }
+        if !is_dir {
+            let pane = self.active_pane();
+            pane.update(cx, |p, cx| p.reveal_entry(path.to_string(), cx));
+        }
     }
 
     // ── Rendering ─────────────────────────────────────────────────────────
@@ -3036,11 +3125,34 @@ impl WorkspaceView {
         })
     }
 
+    /// The names of `panes`, one tab's: those that would read the same say
+    /// which parent folder each is in (#2443).
+    fn pane_names(&self, panes: &[PaneId], cx: &App) -> Vec<String> {
+        let path = |id: &PaneId| match self.panes.get(id) {
+            Some(pane) => pane.read(cx).state.path().to_string(),
+            None => String::new(),
+        };
+        let paths: Vec<String> = panes.iter().map(path).collect();
+        let names = crate::domain::paths::disambiguate_titles(&paths);
+        names.iter().map(|name| wire::display(name)).collect()
+    }
+
+    /// Pane `id`'s name in the shown tab. One that is closing no longer
+    /// changes what the others are called.
+    fn pane_name(&self, id: PaneId, cx: &App) -> SharedString {
+        let mut panes = self.staying(self.model.active_tab()).panes();
+        let at = panes.iter().position(|p| *p == id).unwrap_or_else(|| {
+            panes = vec![id];
+            0
+        });
+        self.pane_names(&panes, cx).swap_remove(at).into()
+    }
+
     fn title_name(&self, id: PaneId, active: bool, cx: &App) -> pane_title::Name {
         let pane = self.panes[&id].read(cx);
         pane_title::Name {
             pane: id,
-            name: pane.caption().0,
+            name: self.pane_name(id, cx),
             path: wire::display(pane.state.path()).into(),
             active,
         }
@@ -4707,6 +4819,8 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, Option<Entity<PreviewView>>) {
+        let fullscreen = self.preview.read(cx).is_fullscreen();
+        let over = fullscreen.then(|| self.preview.clone());
         if !settings.show_preview_pane {
             return (
                 div()
@@ -4715,17 +4829,12 @@ impl WorkspaceView {
                     .min_h_0()
                     .child(files)
                     .into_any_element(),
-                None,
+                over,
             );
         }
         let position = preview::dock_position(settings, window);
-        let (size, fullscreen) = {
-            let p = self.preview.read(cx);
-            (
-                tk.px(preview::current_dock_size(p, settings, position)),
-                p.is_fullscreen(),
-            )
-        };
+        let dock = preview::current_dock_size(self.preview.read(cx), settings, position);
+        let size = tk.px(dock);
         // `.preview-island` is sized by the dock inside it, so the layout's
         // border adds to the dock's size (Floating Islands: 2px).
         let size = size + layout::len(tk, lt.preview.border.map_or(0.0, |b| b.width)) * 2.;
@@ -4792,10 +4901,7 @@ impl WorkspaceView {
             DockPosition::Bottom => row.flex_col().child(files).child(slot),
             DockPosition::Top => row.flex_col().child(slot).child(files),
         };
-        (
-            body.into_any_element(),
-            fullscreen.then(|| self.preview.clone()),
-        )
+        (body.into_any_element(), over)
     }
 }
 
@@ -4934,9 +5040,9 @@ impl Render for WorkspaceView {
                 .map(|id| {
                     // The count in a frame's foot is the status bar's kind
                     // of detail, and goes with it.
-                    let (title, foot) = self.panes[id].read(cx).caption();
+                    let foot = self.panes[id].read(cx).cursor_place();
                     let title = match self.titles_pane(*id, cx) {
-                        true => title,
+                        true => self.pane_name(*id, cx),
                         false => SharedString::default(),
                     };
                     (*id, (title, foot.filter(|_| settings.show_status_bar)))
@@ -5219,9 +5325,10 @@ impl Render for WorkspaceView {
                             pane.update(cx, |p, cx| p.empty_trash(window, cx));
                         }
                         // Once the menu has given the keyboard back: these take it.
-                        crate::ui::sidebar::SidebarAction::NewBookmarkFolder => {
+                        crate::ui::sidebar::SidebarAction::NewBookmarkFolder(parent) => {
+                            let parent = parent.clone();
                             cx.defer_in(window, move |this, window, cx| {
-                                this.new_bookmark_folder(window, cx)
+                                this.new_bookmark_folder(parent.as_deref(), window, cx)
                             });
                         }
                         crate::ui::sidebar::SidebarAction::RenameBookmarkFolder(name) => {
@@ -5250,6 +5357,7 @@ impl Render for WorkspaceView {
                 this.open_with(a.0.clone(), w, cx)
             }))
             .on_action(cx.listener(|this, a: &NavigateTo, w, cx| {
+                this.sidebar_card.close();
                 this.navigate_active(&a.0, cx);
                 this.focus_active(w, cx);
             }))
@@ -5296,16 +5404,18 @@ impl Render for WorkspaceView {
             .children(fullscreen.map(|p| {
                 // The overlay owns the pointer: a press must never fall
                 // through to the file list hidden under it.
-                deferred(
-                    div()
-                        .id("preview-overlay")
-                        .test_support()
-                        .absolute()
-                        .inset_0()
-                        .occlude()
-                        .child(p),
-                )
-                .with_priority(1)
+                let overlay = div()
+                    .id("preview-overlay")
+                    .test_support()
+                    .absolute()
+                    .inset_0()
+                    .occlude();
+                let overlay = if p.read(cx).is_modal() {
+                    preview::large_card(overlay, p, &tk)
+                } else {
+                    overlay.child(p).into_any_element()
+                };
+                deferred(overlay).with_priority(1)
             }))
             // Every `Modal` layer traps Tab (`Modal.svelte`'s `trapTab`);
             // `ThemePicker.svelte` and `OptionPicker.svelte` are none, and

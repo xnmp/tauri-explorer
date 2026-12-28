@@ -208,9 +208,9 @@ fn copy_from_the_context_menu_reaches_the_clipboard_and_closes_it(cx: &mut TestA
     cx.update_window(fx.handle, |_, w, cx| w.right_click(id, cx))
         .unwrap();
     settle(cx, &fx);
-    // Open, Open with…, ─, Cut, Copy
+    // 4×2 tile grid: Open(0), Open with(1), Cut(2), Copy(3).
     cx.update_window(fx.handle, |_, w, cx| {
-        w.within("popup-menu").click(4usize, cx)
+        w.within("popup-menu").click(3usize, cx)
     })
     .unwrap();
     settle(cx, &fx);

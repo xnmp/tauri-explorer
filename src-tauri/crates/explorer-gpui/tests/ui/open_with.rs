@@ -444,8 +444,8 @@ fn a_folder_cannot_be_opened_with_an_application(cx: &mut TestAppContext) {
     let id = format!("entry-{}", s(&fx.root.join("docs")));
     with_window(cx, &fx, |w, cx| w.right_click(id, cx));
     settle(cx, &fx);
-    // A folder's menu starts with Open with… (there is no Open).
-    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(0usize, cx));
+    // A folder's 4×2 grid keeps Open with disabled at slot 1.
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(1usize, cx));
     settle(cx, &fx);
     assert!(!chooser_open(cx, &fx));
     assert!(

@@ -465,6 +465,72 @@ fn a_marquee_selects_the_tiles_it_covers(cx: &mut TestAppContext) {
     );
 }
 
+/// The view's small controls keep their press to themselves: the next press
+/// on empty background starts a band, whatever was pressed before it.
+#[gpui_kit::test]
+fn the_first_drag_after_a_tiles_control_draws_the_band(cx: &mut TestAppContext) {
+    let v = opened(cx);
+    let mut family = v.family(true);
+    let reference = |n: usize| {
+        json!({"id": format!("r{n}"), "title": "r.png",
+            "path": format!("/elsewhere/r{n}.png"), "available": true, "place": "outside"})
+    };
+    // One more than a tile draws, which "+1" stands for.
+    family["items"][2]["references"] = (0..4).map(reference).collect();
+    let mut without = Vec::new();
+    for (control, group, sends) in [
+        ("group-caret-g", &family, "openGroup"),
+        ("group-caret-g", &v.family(false), "openGroup"),
+        ("item-caret-a", &family, "toggle"),
+        ("act-save-t", &family, "act"),
+        ("ref-b-r0", &family, "expand"),
+        ("refs-more-b", &family, ""),
+    ] {
+        v.push(cx, json!({"reset": true, "groups": [group]}));
+        v.events();
+        if control.starts_with("act-") {
+            // Drawn while the pointer is on its tile.
+            let over =
+                v.fx.with_window(cx, |w, _| w.find("item-t").bounds().center());
+            gpui_kit::VisualTestContext::from_window(v.fx.handle, cx).simulate_mouse_move(
+                over,
+                None,
+                Modifiers::none(),
+            );
+            v.fx.settle(cx);
+        }
+        v.click(cx, control.into());
+        match v.events().as_slice() {
+            [] => assert!(
+                sends.is_empty() && v.drawn(cx, "ref-b-r3".into()),
+                "{control} took the press"
+            ),
+            [event] => assert_eq!(event["kind"], sends, "{control}"),
+            more => panic!("{control}: {more:?}"),
+        }
+        let from = v.fx.with_window(cx, |w, _| {
+            let view = w.find("file-view").bounds();
+            point(view.right() - px(20.), view.bottom() - px(4.))
+        });
+        let to = from - point(px(120.), px(90.));
+        let mods = Modifiers::none();
+        cx.simulate_mouse_down_in(v.fx.handle, from, mods);
+        cx.simulate_mouse_move_in(v.fx.handle, to, mods);
+        v.fx.settle(cx);
+        if !v.drawn(cx, "marquee-band".into()) {
+            without.push((control, group["open"].clone()));
+        }
+        cx.simulate_mouse_up_in(v.fx.handle, to, mods);
+        v.fx.settle(cx);
+        // Without the fix this press takes the stale mark, so each control
+        // is tried on its own.
+        cx.simulate_mouse_down_in(v.fx.handle, from, mods);
+        cx.simulate_mouse_up_in(v.fx.handle, from, mods);
+        v.fx.settle(cx);
+    }
+    assert!(without.is_empty(), "no band after {without:?}");
+}
+
 trait Mouse {
     fn simulate_mouse_down_in(
         &mut self,

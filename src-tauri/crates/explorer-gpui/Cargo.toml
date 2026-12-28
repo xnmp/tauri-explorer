@@ -215,7 +215,7 @@ ctor = "1"
 # Markdown preview's block hooks (ui::markdown tests).
 markdown = "1"
 # Writes ZIP fixtures for the preview tests.
-zip = { version = "2", default-features = false }
+zip = { version = "9.0.5", default-features = false }
 # Encodes the progressive JPEG fixture of the preview's large-picture test
 # (USER-4); already in the graph through explorer-platform.
 turbojpeg = "1"

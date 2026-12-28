@@ -1619,6 +1619,11 @@ mod tests {
             let name = fifo.path.as_os_str().as_bytes();
             cmdline(pid).windows(name.len()).any(|w| w == name)
         };
+        // Its command line can still be empty this early in its `exec` (#2580).
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !ours(pid) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(ours(pid), "the decoder reads the FIFO");
         let _ = shell.0.kill();
         let _ = shell.0.wait();

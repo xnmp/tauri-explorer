@@ -54,19 +54,6 @@ impl ImageKind {
     }
 }
 
-/// Nano Banana's models (`MODEL_OPTIONS`).
-pub const NANO_MODELS: [(&str, &str); 2] = [
-    ("nanobanana-pro", "Nano Banana Pro"),
-    ("flash-image", "Flash Image"),
-];
-
-/// Upscale's factors (`FACTOR_OPTIONS`).
-pub const UPSCALE_FACTORS: [(u8, &str); 3] = [
-    (2, "2× — double resolution"),
-    (3, "3×"),
-    (4, "4× — maximum detail"),
-];
-
 /// What a job does, as data: Retry starts the same request again. It
 /// never holds the key, which is read from storage at each start.
 #[derive(Debug, Clone, PartialEq, Eq)]

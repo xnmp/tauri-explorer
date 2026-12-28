@@ -15,7 +15,7 @@ use super::photos::{design_size, snapped, OUTLINE, OUTLINE_GAP};
 use super::{clipboard_badge, git_chip, link_badge, EntryDrag, InlineEdit, PaneView, RowTexts};
 use crate::domain::file_view::Rect;
 use crate::domain::folder_preview::{tilt_density, FolderImages};
-use crate::domain::folder_tile::{front_height, outline, Art};
+use crate::domain::folder_tile::{front_height, outline, Art, PLAIN_SHADE};
 use crate::domain::photo_rows::More;
 use crate::domain::theme::Rgba;
 use crate::domain::thumbnails::{ThumbForm, ThumbKey};
@@ -220,7 +220,9 @@ impl PaneView {
         let size @ (width, height) = design_size(at, tk);
         let picture = (images.filter(|images| !images.shown.is_empty()))
             .and_then(|images| self.folder_picture(&texts.path, images, size, tk, cx));
-        let ground = tk.t.background.mix(tk.t.text_primary, 68.0);
+        // The theme's folder colour, quiet enough to stand among photos and
+        // for the white name on its shaded front (#2559).
+        let ground = tk.t.folder.mix(tk.t.background, 45.0);
         let pictured = picture.is_some();
         let front = front_height(height);
         let layer = || div().absolute().top_0().left_0().size_full();
@@ -263,7 +265,7 @@ impl PaneView {
         let shade = match (pictured, faded.quiet_name) {
             (true, false) => 0.,
             (true, true) => 0.4,
-            (false, _) => 0.45,
+            (false, _) => PLAIN_SHADE,
         };
         div()
             .size_full()

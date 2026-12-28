@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use explorer_gpui::domain::toast::ToastKind;
+use explorer_gpui::model::pdf_raster::Inks;
 use explorer_gpui::model::svg_raster::{Helper, FAULTS_ENV};
 use explorer_gpui::model::svg_worker::SvgWorker;
 use explorer_gpui::model::watch::ManualWatcher;
@@ -311,8 +312,18 @@ fn zoom(cx: &mut TestAppContext, fx: &Fixture) -> String {
     pdf(cx, fx, |v| v.zoom_label())
 }
 
+/// The page's centre as the document has it, before the theme's inks.
 fn colour(cx: &mut TestAppContext, fx: &Fixture) -> Option<[u8; 4]> {
-    pdf(cx, fx, |v| v.page_center_color())
+    let seen = pdf(cx, fx, |v| v.page_center_color())?;
+    let inks = cx.update(|cx| {
+        let t = ui::theme::Tokens::get(cx).t;
+        Inks {
+            text: [t.text_primary.0, t.text_primary.1, t.text_primary.2],
+            paper: [t.background.0, t.background.1, t.background.2],
+        }
+    });
+    let is = |c: &[u8; 4]| inks.apply([c[0], c[1], c[2]]) == seen[..3];
+    Some([RED, PURPLE, ORANGE].into_iter().find(is).unwrap_or(seen))
 }
 
 fn fullscreen(cx: &mut TestAppContext, fx: &Fixture) -> bool {
@@ -1190,4 +1201,24 @@ fn a_page_leaves_the_atlas_when_another_file_is_shown(cx: &mut TestAppContext) {
     select(cx, &fx, "z");
     assert!(viewer(cx, &fx).is_none(), "the PDF is gone");
     assert!(!in_atlas(cx), "its page left the atlas");
+}
+
+/// #2566: a page is drawn on the theme's background in its text colour, and
+/// again when the theme changes.
+#[gpui_kit::test]
+fn a_page_takes_the_themes_colours(cx: &mut TestAppContext) {
+    let blank = String::from_utf8(single_page_pdf(600, 800, ""))
+        .unwrap()
+        .replace("1 0 0 rg", "1 1 1 rg");
+    let fx = fixture(cx, blank.as_bytes());
+    open(cx, &fx, 100.);
+    let mut papers = Vec::new();
+    for theme in ["light", "dark"] {
+        update_settings(cx, &fx, |s| s.theme = theme.into());
+        let paper = cx.update(|cx| ui::theme::Tokens::get(cx).t.background);
+        let seen = pdf(cx, &fx, |v| v.page_center_color()).unwrap();
+        assert_eq!(seen[..3], [paper.0, paper.1, paper.2], "{theme}");
+        papers.push(seen);
+    }
+    assert_ne!(papers[0], papers[1]);
 }

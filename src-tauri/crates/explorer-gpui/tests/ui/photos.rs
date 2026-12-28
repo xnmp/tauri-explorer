@@ -1093,6 +1093,33 @@ fn a_view_chosen_for_a_folder_of_photos_is_remembered(cx: &mut TestAppContext) {
     assert_eq!(view(cx, &fx), ViewMode::Images, "changed back");
 }
 
+/// #2579: Images chosen by hand in a mixed folder stays there. The next
+/// folder shows the pane's own view, though it has pictures too.
+#[gpui_kit::test]
+fn images_chosen_by_hand_does_not_follow_the_pane(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |root| {
+        photo_folder(root);
+        let mixed = root.join("mixed");
+        fs::create_dir(&mixed).unwrap();
+        photo(&mixed.join("one.png"), (60, 40), None, 1);
+        for i in 0..9 {
+            fs::write(mixed.join(format!("t{i}.txt")), "x").unwrap();
+        }
+    });
+    go(cx, &fx, "other");
+    run(cx, &fx, CommandId::ViewList);
+    run(cx, &fx, CommandId::ViewImages);
+    assert_eq!(view(cx, &fx), ViewMode::Images);
+    go(cx, &fx, "mixed");
+    assert_eq!(view(cx, &fx), ViewMode::List, "the pane's own view");
+    go(cx, &fx, "other");
+    assert_eq!(view(cx, &fx), ViewMode::Images, "remembered where chosen");
+    run(cx, &fx, CommandId::ViewDetails);
+    go(cx, &fx, "mixed");
+    go(cx, &fx, "other");
+    assert_eq!(view(cx, &fx), ViewMode::Details, "until changed there");
+}
+
 /// Files that come and go change nothing about a folder being looked at.
 #[gpui_kit::test]
 fn the_view_stays_while_the_folder_is_open(cx: &mut TestAppContext) {

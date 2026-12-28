@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Frontend file-size ratchet (#1372).
+// Source file-size ratchet (#1372, #2549).
 //
-// Every source file under src/ (.ts, .js, .mjs, .svelte) must stay at or below
-// FILE_LINE_LIMIT lines. Files that were already larger when the ratchet was
+// Every source file under src/ (.ts, .js, .mjs, .svelte) and the shared and
+// native crates' src/ (.rs) must stay at or below FILE_LINE_LIMIT lines. A Rust
+// file's trailing `mod tests` does not count: a test never pushes a file over. Files that were already larger when the ratchet was
 // introduced are listed in scripts/file-size-allowlist.json at their line count
 // then; such a file may shrink but never grow past its entry.
 //
@@ -23,6 +24,15 @@ import { fileURLToPath } from "node:url";
 
 export const FILE_LINE_LIMIT = 800;
 const SOURCE = /\.(ts|js|mjs|svelte)$/;
+const CRATES = ["explorer-gpui", "explorer-platform", "explorer-core"];
+const RUST_TESTS = /^#\[cfg\((?:all\()?test[^\n]*\]\n(?:#\[[^\n]*\]\n)*(?:pub(?:\([a-z]+\))? )?mod \w+ \{/m;
+
+/** The lines of a source file the limit applies to.
+ * @param {string} path @param {string} text */
+export function limitedLines(path, text) {
+  const tests = path.endsWith(".rs") ? text.search(RUST_TESTS) : -1;
+  return countLines(tests < 0 ? text : text.slice(0, tests));
+}
 
 /** Lines as `wc -l` counts them for a newline-terminated file.
  * @param {string} text */
@@ -58,19 +68,20 @@ export function checkFileSizes(files, allowlist, limit = FILE_LINE_LIMIT) {
   return { errors, notes };
 }
 
-/** Every frontend source file under `root/src`, repo-relative with `/`.
+/** Every source file the ratchet holds, repo-relative with `/`.
  * @param {string} root */
 export function sourceFiles(root) {
-  return readdirSync(join(root, "src"), { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile() && SOURCE.test(entry.name))
-    .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join("/"))
-    .sort();
+  const under = (/** @type {string} */ dir, /** @type {RegExp} */ kind) =>
+    readdirSync(join(root, dir), { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile() && kind.test(entry.name))
+      .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join("/"));
+  return [...under("src", SOURCE), ...CRATES.flatMap((name) => under(`src-tauri/crates/${name}/src`, /\.rs$/))].sort();
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const allowlist = JSON.parse(readFileSync(join(root, "scripts/file-size-allowlist.json"), "utf8"));
-  const files = sourceFiles(root).map((path) => ({ path, lines: countLines(readFileSync(join(root, path), "utf8")) }));
+  const files = sourceFiles(root).map((path) => ({ path, lines: limitedLines(path, readFileSync(join(root, path), "utf8")) }));
   const { errors, notes } = checkFileSizes(files, allowlist);
   for (const note of notes) console.log(`file-size: note: ${note}`);
   if (errors.length) {

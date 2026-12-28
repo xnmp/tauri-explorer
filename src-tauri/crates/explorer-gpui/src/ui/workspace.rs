@@ -1063,8 +1063,16 @@ impl WorkspaceView {
     /// Applies settings that changed since this window last looked: list
     /// options to its panes, the theme, and the graph's feature flag.
     fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = AppState::get(cx).settings.clone();
-        let themes = AppState::get(cx).themes_revision;
+        let state = AppState::get(cx);
+        let (themes, layouts) = (state.themes_revision, state.layouts_revision);
+        // Most changes to `AppState` are not to settings: every window looks
+        // at each, so nothing is copied until something differs (#2550).
+        if (themes, layouts) == (self.applied_themes, self.applied_layouts)
+            && state.settings == self.applied
+        {
+            return;
+        }
+        let now = state.settings.clone();
         if themes != self.applied_themes {
             // User themes changed on disk: draw the theme as it reads now.
             self.applied_themes = themes;
@@ -1073,7 +1081,6 @@ impl WorkspaceView {
                 window.refresh();
             }
         }
-        let layouts = AppState::get(cx).layouts_revision;
         if layouts != self.applied_layouts {
             // User layouts changed on disk: the regions draw as they read now.
             self.applied_layouts = layouts;
@@ -1244,6 +1251,13 @@ impl WorkspaceView {
                 };
                 self.active_pane()
                     .update(cx, |p, cx| p.select_sibling_file(&path, *delta, cx));
+            }
+            PreviewEvent::Open => {
+                let pane = self.active_pane().clone();
+                pane.update(cx, |p, cx| {
+                    p.swallow_held_enter(window, cx);
+                    p.open_selected(cx);
+                });
             }
             PreviewEvent::ExitedFullscreen => {
                 self.focus_active(window, cx);
@@ -5993,13 +6007,6 @@ impl WorkspaceView {
         (!path.contains("://")
             && crate::domain::image_crop::croppable(&wire::display(paths::basename(path))))
         .then(|| path.clone())
-    }
-
-    /// The window's background job rows, as both job surfaces draw them.
-    pub fn job_rows(&self, cx: &App) -> Vec<crate::model::jobs::Row> {
-        AppState::get(cx)
-            .jobs
-            .background_rows(self.client, AppState::clock_ms(cx))
     }
 
     /// Closes the Jobs dialog (if open) and reveals `path` in the active pane

@@ -796,3 +796,108 @@ async fn a_command_hides_and_shows_the_lineage(cx: &mut TestAppContext) {
     pane.update(cx, |p, cx| p.toggle_plugin_lineage("other", cx));
     assert!(nested(&fx, cx));
 }
+
+/// `edit.png`, made from `a.png` and labelled by its prompt, under it in an
+/// open peek of `view`.
+fn labelled_edit(cx: &mut TestAppContext, view: ViewMode) -> (Fixture, String, usize) {
+    // Thumbnails are made on the platform runtime.
+    cx.executor().allow_parking();
+    let fx = open_fixture(
+        cx,
+        &["a.png", "edit.png"],
+        |root| {
+            image::RgbImage::from_pixel(64, 64, image::Rgb([200, 0, 0]))
+                .save(root.join("edit.png"))
+                .unwrap();
+            let edit = s(&root.join("edit.png"));
+            let parent = LineageParent::Entry {
+                path: s(&root.join("a.png")),
+            };
+            let label = RawLineageLabel {
+                prompt: Some("make it dramatic".into()),
+                title: Some("Dramatic edit".into()),
+            };
+            EntryLineage {
+                revision: "1.abc".into(),
+                parents: BTreeMap::from([(edit.clone(), vec![parent])]),
+                labels: Some(BTreeMap::from([(edit, label)])),
+            }
+        },
+        |_| {},
+    );
+    let (a, edit) = (s(&fx.root.join("a.png")), s(&fx.root.join("edit.png")));
+    let pos = fx.pane(cx).update(cx, |p, cx| {
+        p.state.set_view(view);
+        p.state.toggle_peek(&a);
+        cx.notify();
+        (0..p.state.len()).find(|&i| p.state.path_at(i) == edit)
+    });
+    // Tiles break it over two lines.
+    let texts = fx.texts(cx);
+    assert!(texts.iter().any(|t| t.starts_with("Dramatic")), "{texts:?}");
+    (fx, edit, pos.expect("the edit is listed under its source"))
+}
+
+/// Its label has no extension; what it is goes by its file's name.
+#[gpui_kit::test]
+fn a_labelled_image_shows_its_thumbnail(cx: &mut TestAppContext) {
+    let (fx, edit, pos) = labelled_edit(cx, ViewMode::Tiles);
+    let shown = (0..500).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        common::settle(cx, fx.handle, 2);
+        cx.update_window(fx.handle, |_, w, _| {
+            w.try_find(("tile-thumb", pos)).is_some()
+        })
+        .unwrap()
+    });
+    let asked = cx.update(|cx| {
+        let started = ui::thumbnails::loads_started(cx);
+        started.iter().filter(|(k, _)| k.path == edit).count()
+    });
+    assert!(shown, "no thumbnail; loads started for it: {asked}");
+}
+
+#[gpui_kit::test]
+fn a_labelled_file_keeps_its_type(cx: &mut TestAppContext) {
+    let (fx, ..) = labelled_edit(cx, ViewMode::Details);
+    let texts = fx.texts(cx);
+    let types = texts.iter().filter(|t| *t == "PNG Image").count();
+    assert_eq!(types, 2, "{texts:?}");
+}
+
+/// The label's tooltip names the file, then the prompt (`EntryName`'s
+/// `tooltip` in `FileItem.svelte`).
+#[gpui_kit::test]
+fn a_labels_tooltip_names_the_file(cx: &mut TestAppContext) {
+    use gpui_kit::InputEvent as _;
+    for view in [ViewMode::Details, ViewMode::List, ViewMode::Tiles] {
+        let (fx, edit, _) = labelled_edit(cx, view);
+        let label = cx
+            .update_window(fx.handle, |_, w, cx| {
+                w.render_frame(cx);
+                let texts = gpui_kit::base::test_support::texts(w);
+                let found = texts.into_iter().find(|t| t.text().starts_with("Dramatic"));
+                found.expect("its label").bounds().center()
+            })
+            .unwrap();
+        for x in [0., 1.] {
+            cx.update_window(fx.handle, |_, w, cx| {
+                let to = gpui_kit::MouseMoveEvent {
+                    position: label + gpui_kit::point(px(x), px(0.)),
+                    pressed_button: None,
+                    modifiers: Default::default(),
+                };
+                w.dispatch_event(to.to_platform_input(), cx);
+            })
+            .unwrap();
+            common::settle(cx, fx.handle, 2);
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(700));
+        let texts = fx.texts(cx);
+        assert!(
+            texts.iter().any(|t| t == "edit.png\nmake it dramatic"),
+            "{view:?}, {edit}: {texts:?}"
+        );
+    }
+}

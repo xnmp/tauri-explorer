@@ -2,6 +2,32 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.58.1 — 2026-12-29
+
+Fixes for previews, the Images view and dragging.
+
+### Changed
+
+- PDF pages are drawn in the theme's colours: its text on its background. Pictures on a
+  page keep their own colours (#2566).
+- Code previews no longer wrap. They scroll sideways, with `Shift` and the wheel or the
+  new scrollbar. Plain text still wraps (#2572).
+- `Enter` in the large preview closes it and opens the file (#2573).
+- In the Images view, a folder without pictures takes the theme's folder colour (#2559).
+
+### Fixed
+
+- Choosing the Images view in one folder no longer makes later folders open in it. The
+  choice stays with that folder (#2579).
+- The first drag after opening or closing a group in a plugin's view draws a selection
+  box (#2569).
+- Pressing a List card's grip or "+N more" no longer selects the row under it (#2571).
+- An image labelled by its prompt has its thumbnail and type again, and its tooltip gives
+  the file name (#2570).
+- A plugin dialog's title bar is lower, with its contents centred (#2568).
+- A failed extract is no longer reported as cancelled when a file's name contains
+  "cancelled" (#2547).
+
 ## v0.58.0 — 2026-12-28
 
 Clearing out a folder without losing your place, folders of photos that open as

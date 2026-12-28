@@ -36,13 +36,30 @@ updates:
         patterns:
           - "*"
     ignore:
-      # Dependabot rewrites zip's `bzip2` feature to `bzip9` when it bumps the
-      # requirement from 2 to 9, failing the whole job (#1497). A zip major
-      # upgrade changes its API anyway, so it is migrated by hand.
-      - dependency-name: "zip"
-        update-types: ["version-update:semver-major"]
       # webview2-com needs 0.62, and its COM types have to come from the same
       # version (#2211, #2448).
+      - dependency-name: "windows"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "windows-core"
+        update-types: ["version-update:semver-minor"]
+
+  # The released app: its own Cargo workspace and lockfile (#2548).
+  - package-ecosystem: "cargo"
+    directory: "/src-tauri/crates/explorer-gpui"
+    # Compatible versions only, and no manifest is changed: otherwise it raises
+    # what the patched GPUI crates under `vendor/` ask for (#2586).
+    versioning-strategy: "lockfile-only"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      routine-dependencies:
+        patterns:
+          - "*"
+    ignore:
+      # Pinned, patched under `vendor/` and upgraded by hand (ADR 0032).
+      - dependency-name: "gpui*"
+      # As above.
       - dependency-name: "windows"
         update-types: ["version-update:semver-minor"]
       - dependency-name: "windows-core"

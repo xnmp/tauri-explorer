@@ -1553,7 +1553,7 @@ fn toasts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<(ToastKind, String)> {
 fn zip_names(path: &Path) -> Vec<String> {
     let mut archive = zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
     (0..archive.len())
-        .map(|i| archive.by_index(i).unwrap().name().to_string())
+        .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
         .collect()
 }
 
@@ -1625,6 +1625,33 @@ fn a_cancelled_compression_leaves_nothing_and_says_so(cx: &mut TestAppContext) {
     });
     assert!(!fx.root.join("notes.zip").exists());
     assert!(cx.read(|cx| AppState::get(cx).jobs.is_empty()));
+}
+
+/// #2547: a failure that names a path with "cancelled" in it is a failure.
+#[gpui_kit::test]
+fn a_failed_extract_is_not_reported_as_cancelled(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("cancelled.txt"), "kept").unwrap();
+    let mut zip = zip::ZipWriter::new(fs::File::create(fx.root.join("a.zip")).unwrap());
+    zip.start_file("cancelled.txt", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.finish().unwrap();
+    cx.update_window(fx.handle, |_, w, cx| {
+        let op = explorer_gpui::ui::file_actions::ArchiveOp::Extract {
+            archive: explorer_gpui::domain::wire::to_wire(&fx.root.join("a.zip")),
+            here: true,
+        };
+        explorer_gpui::ui::file_actions::run_archive(op, w, cx);
+    })
+    .unwrap();
+    wait_for(cx, &fx, "a toast", |cx, fx| !toasts(cx, fx).is_empty());
+    let shown = toasts(cx, &fx);
+    assert!(
+        shown.iter().any(|(k, m)| *k == ToastKind::Error
+            && m.starts_with("Extract failed: ")
+            && m.contains("cancelled.txt")),
+        "{shown:?}"
+    );
 }
 
 /// Create Symlink links the entry as "<name> - Link.<ext>" (#2128, the extension kept) in the listed folder,

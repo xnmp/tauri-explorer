@@ -33,7 +33,7 @@ impl Work for NativeWork {
         destination: String,
         remaining: usize,
     ) -> Result<Inspection, AppError> {
-        files::run_blocking(move || inspect(source, destination, remaining)).await
+        files::run_blocking(move || inspect(&COPY, source, destination, remaining)).await
     }
 
     async fn apply(
@@ -57,26 +57,48 @@ impl Work for NativeWork {
     }
 }
 
-fn inspect(source: String, destination: String, remaining: usize) -> Result<Inspection, AppError> {
+/// What tells a copy's inspection from a move's.
+pub(in crate::files) struct Inspecting {
+    /// "Copy" or "Move", for messages.
+    pub verb: &'static str,
+    /// Records what the source, folder and target were, for the copy's undo.
+    #[cfg(target_os = "linux")]
+    pub observes: bool,
+}
+
+const COPY: Inspecting = Inspecting {
+    verb: "Copy",
+    #[cfg(target_os = "linux")]
+    observes: true,
+};
+
+/// Resolves one item of a copy or move and finds what is in its way, without
+/// an effect.
+pub(in crate::files) fn inspect(
+    kind: &Inspecting,
+    source: String,
+    destination: String,
+    remaining: usize,
+) -> Result<Inspection, AppError> {
+    let invalid = |what: &str| AppError::InvalidPath(format!("{} {what}", kind.verb));
     let path = crate::wire_path::decode(&source)?;
     let name = path
         .file_name()
-        .ok_or_else(|| AppError::InvalidPath("Copy source has no name".into()))?;
+        .ok_or_else(|| invalid("source has no name"))?;
     // Resolve aliases per child. The following worker uses these exact physical
     // spellings even if a user retargets a symlink while answering a prompt.
     let source_parent = fs::canonicalize(
         path.parent()
-            .ok_or_else(|| AppError::InvalidPath("Copy source has no parent".into()))?,
+            .ok_or_else(|| invalid("source has no parent"))?,
     )?;
     let physical_source = source_parent.join(name);
     let presentation = destination;
     let destination = fs::canonicalize(crate::wire_path::decode(&presentation)?)?;
     if !destination.is_dir() {
-        return Err(AppError::InvalidPath(
-            "Copy destination is not a directory".into(),
-        ));
+        return Err(invalid("destination is not a directory"));
     }
-    // Before any prompt, as a move does.
+    // Reject before any prompt: a directory relocated under itself would
+    // detach the subtree from the namespace entirely.
     file_ops::reject_dir_into_itself(&physical_source, &destination)?;
     let source_meta = fs::symlink_metadata(&physical_source)?;
     let target = destination.join(name);
@@ -86,16 +108,21 @@ fn inspect(source: String, destination: String, remaining: usize) -> Result<Insp
         Err(error) => return Err(error.into()),
     };
     #[cfg(target_os = "linux")]
-    let observation = Some(files::mutation::CopyObservation {
-        source: files::file_identity::version_from_metadata(&source_meta)?,
-        parent: files::file_identity::of_file(
-            &files::native_directory::Directory::open(&destination)?.file,
-        )?,
-        target: target_meta
-            .as_ref()
-            .map(files::file_identity::version_from_metadata)
-            .transpose()?,
-    });
+    let observation = if kind.observes {
+        Some(files::mutation::CopyObservation {
+            source: files::file_identity::version_from_metadata(&source_meta)?,
+            parent: files::file_identity::of_file(
+                &files::native_directory::Directory::open(&destination)?.file,
+            )?,
+            target: target_meta
+                .as_ref()
+                .map(files::file_identity::version_from_metadata)
+                .transpose()?,
+        })
+    } else {
+        None
+    };
+    // An item already in its destination is no conflict with itself.
     let conflict = if source_parent == destination {
         None
     } else {
@@ -127,7 +154,7 @@ fn inspect(source: String, destination: String, remaining: usize) -> Result<Insp
 
 /// What the user is asked about when `target` is taken: each side is its path
 /// and its own (unfollowed) metadata.
-pub(in crate::files) fn conflict(
+fn conflict(
     requested: &str,
     remaining: usize,
     (source, source_meta): (&Path, &fs::Metadata),

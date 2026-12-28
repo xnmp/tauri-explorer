@@ -122,6 +122,14 @@ fn extension_with_dot(name: &str) -> &str {
     }
 }
 
+/// An answer on a line of a model's reply: without its list marker, quotes
+/// and backticks.
+pub(crate) fn answer_line(line: &str) -> &str {
+    strip_list_marker(line)
+        .trim_matches(|c| c == '`' || c == '"' || c == '\'')
+        .trim()
+}
+
 /// Strip a leading list marker ("1. ", "2) ", "- ", "* ", "• ") from a line.
 fn strip_list_marker(s: &str) -> &str {
     let t = s.trim_start();
@@ -171,10 +179,7 @@ pub fn clean_suggestions(raw: &str, original_name: &str, count: usize) -> Vec<St
         if trimmed.starts_with("```") {
             continue; // code fence delimiter
         }
-        let unmarked = strip_list_marker(trimmed);
-        let cleaned = unmarked
-            .trim_matches(|c| c == '`' || c == '"' || c == '\'')
-            .trim();
+        let cleaned = answer_line(trimmed);
         if cleaned.is_empty() {
             continue;
         }

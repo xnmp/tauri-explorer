@@ -104,7 +104,7 @@ impl<'a> ProgressTracker<'a> {
             .cancelled
             .is_some_and(|flag| flag.load(Ordering::Relaxed))
         {
-            return Err(AppError::Other(self.cancel_msg.into()));
+            return Err(AppError::Cancelled(self.cancel_msg.into()));
         }
         Ok(())
     }

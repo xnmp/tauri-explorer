@@ -207,7 +207,7 @@ fn cancelling_an_unstarted_sibling_preserves_the_completed_childs_inverse() {
     let first = prepared.next().unwrap().execute(&mut progress).unwrap();
     cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
     let error = prepared.next().unwrap().execute(&mut progress).unwrap_err();
-    assert!(matches!(error, AppError::Other(ref message) if message == "Copy cancelled"));
+    assert!(matches!(error, AppError::Cancelled(ref message) if message == "Copy cancelled"));
     assert_eq!(service::list(&f.coordinator).unwrap().items.len(), 1);
     assert_eq!(fs::read(&f.targets[1]).unwrap(), b"original 1");
     crate::files::recovery::history::execute(
@@ -246,7 +246,7 @@ fn cancellation_during_binding_retires_every_admitted_child() {
                 })
                 .unwrap();
             if count > 0 {
-                Err(AppError::Other("Copy cancelled".into()))
+                Err(AppError::Cancelled("Copy cancelled".into()))
             } else {
                 Ok(())
             }
@@ -259,7 +259,7 @@ fn cancellation_during_binding_retires_every_admitted_child() {
         rusqlite::Connection::open(f.base.join("recovery/recovery.sqlite3")).unwrap(),
     );
     assert!(
-        matches!(f.prepare(&mut progress), Err(AppError::Other(ref message)) if message == "Copy cancelled")
+        matches!(f.prepare(&mut progress), Err(AppError::Cancelled(ref message)) if message == "Copy cancelled")
     );
     f.assert_no_effects();
     f.assert_retired();
@@ -275,7 +275,7 @@ fn one_failed_retirement_does_not_skip_healthy_siblings_or_hide_cleanup_failure(
     journal.execute("DELETE FROM recovery_records WHERE generation = (SELECT min(generation) FROM recovery_records)", []).unwrap();
     let error = finish_unstarted(
         prepared.into_iter().map(|copy| copy.reservation).collect(),
-        AppError::Other("Copy cancelled".into()),
+        AppError::Cancelled("Copy cancelled".into()),
     );
     let message = error.to_string();
     assert!(message.contains("Copy cancelled"));

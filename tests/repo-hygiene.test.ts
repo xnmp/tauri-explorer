@@ -27,16 +27,15 @@ describe("public repository hygiene", () => {
     expect(dependabot).not.toMatch(/package-ecosystem: "npm"/);
   });
 
-  it("keeps zip major bumps out of the cargo Dependabot job, which renames its bzip2 feature (#1497)", () => {
-    const dependabot = readRepositoryFile(".github/dependabot.yml");
-    const cargo = dependabot
+  it("updates the released app's own lockfile, but never its patched GPUI (#2548)", () => {
+    const app = readRepositoryFile(".github/dependabot.yml")
       .split(/^  - package-ecosystem: /m)
-      .find((entry) => entry.startsWith('"cargo"'));
+      .find((entry) => entry.includes('directory: "/src-tauri/crates/explorer-gpui"'));
 
-    expect(cargo).toMatch(
-      /ignore:\n(?:\s*#.*\n)*\s*- dependency-name: "zip"\n\s*update-types: \["version-update:semver-major"\]/,
-    );
-    expect(readRepositoryFile("src-tauri/crates/explorer-platform/Cargo.toml")).toMatch(/^zip = \{ version = "2",.*"bzip2"/m);
+    expect(app).toMatch(/^"cargo"/);
+    expect(app).toContain('- dependency-name: "gpui*"');
+    // Its path dependencies include `vendor/`, whose manifests must not change.
+    expect(app).toContain('versioning-strategy: "lockfile-only"');
   });
 
   it("declares build scripts for vendored crates with links, so manifest-only Dependabot can parse them (#1479)", () => {

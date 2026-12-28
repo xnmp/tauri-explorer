@@ -163,7 +163,7 @@ mod tests {
             bytes += n;
             match bytes {
                 0 => Ok(()),
-                _ => Err(AppError::Other("Copy cancelled".into())),
+                _ => Err(AppError::Cancelled("Copy cancelled".into())),
             }
         })
         .unwrap_err();

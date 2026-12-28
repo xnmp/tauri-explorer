@@ -879,14 +879,6 @@ pub(super) struct RowLook {
     menu: SidebarMenu,
 }
 
-/// The sidebar's edge rule: `default.css`'s inset hairline (the ink at 18%
-/// over the shared surface).
-pub fn sidebar_edge(t: &crate::domain::theme::ThemeTokens) -> Rgba {
-    t.text_primary
-        .mix_transparent(18.0)
-        .over(t.card.over(t.background))
-}
-
 /// What pressing `row` does: mounts its drive, folds its bookmark folder or
 /// goes to its folder.
 pub(super) fn press_row(row: &Row) -> keyed::Press {

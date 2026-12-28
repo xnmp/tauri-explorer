@@ -367,6 +367,7 @@ impl Workspace {
     }
 
     /// Ctrl+W: the focused pane when the tab is split, else the tab.
+    #[cfg(test)]
     pub fn close_surface(&mut self) -> Closed {
         let pane = self.active_pane();
         if self.active_tab().panes().len() > 1 {
@@ -451,6 +452,7 @@ impl Workspace {
         Some(order[(pos + 1) % order.len()])
     }
 
+    #[cfg(test)]
     pub fn set_ratio(&mut self, path: &[bool], ratio: f32) {
         let tab = self.tabs[self.active].id;
         self.set_tab_ratio(tab, path, ratio);

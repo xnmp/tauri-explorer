@@ -962,6 +962,11 @@ impl PaneState {
     /// by the sort the new view uses.
     pub fn set_view(&mut self, view: ViewMode) {
         let before = (self.sort_pref(), self.view == ViewMode::Images);
+        // Images chosen by hand is this folder's: the pane takes the view it
+        // had to the next one, whatever pictures are there (#2579).
+        if view == ViewMode::Images && !before.1 {
+            self.pane_view.get_or_insert(self.view);
+        }
         self.view = view;
         if (self.sort_pref(), view == ViewMode::Images) != before {
             self.reproject_all();

@@ -140,7 +140,12 @@ impl PreviewView {
                 let family = crate::ui::theme::mono_stack(crate::ui::theme::MonoStack::Preview, cx);
                 let char = char_width(family, font);
                 let max = ((room.0 - pad - exit) / char).floor().max(1.) as usize;
-                let (columns, rows) = preview::text_extent(text, max);
+                // Code is not wrapped: it scrolls sideways.
+                let wrap = match self.content() {
+                    PreviewContent::Code { .. } => usize::MAX,
+                    _ => max,
+                };
+                let (columns, rows) = preview::text_extent(text, wrap);
                 Some((
                     (columns as f32 + 0.5) * char + pad + exit,
                     rows as f32 * font * TEXT_LINE_HEIGHT + pad + pill,

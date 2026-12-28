@@ -33,6 +33,8 @@ use crate::platform::TrashRestore;
 #[derive(Debug)]
 pub struct Forward<T> {
     pub result: Result<T, String>,
+    /// The error is the user's own cancel.
+    pub cancelled: bool,
     /// Completed work's diagnostics (and a history that could not record an
     /// inverse); never an error.
     pub warning: Option<String>,
@@ -485,6 +487,7 @@ impl MutationService {
                 Err(error) => {
                     return Forward {
                         result: Err(error),
+                        cancelled: false,
                         warning: None,
                         affected: Vec::new(),
                     }
@@ -523,6 +526,7 @@ impl MutationService {
                 .flatten()
                 .collect();
             Forward {
+                cancelled: matches!(outcome.result, Err(AppError::Cancelled(_))),
                 result: outcome.result.map_err(|e| e.to_string()),
                 warning: (!warnings.is_empty()).then(|| warnings.join("\n")),
                 affected: outcome.affected,

@@ -59,6 +59,7 @@ impl BatchExecution {
                 Err(match result {
                     AppError::WorkerFailed(_) => AppError::WorkerFailed(message),
                     AppError::MutationUncertain(_) => AppError::MutationUncertain(message),
+                    AppError::Cancelled(_) => AppError::Cancelled(message),
                     _ => AppError::Other(message),
                 })
             }

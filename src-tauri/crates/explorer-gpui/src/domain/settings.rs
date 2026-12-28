@@ -511,9 +511,8 @@ fn whole_or_fraction<S: serde::Serializer>(v: &f64, s: S) -> Result<S::Ok, S::Er
         s.serialize_f64(*v)
     }
 }
-pub const PREVIEW_FONT_RANGE: (i64, i64) = (8, 28);
 /// The Preview Font Size slider's range (`SettingsDialog.svelte`: 8-24; a
-/// stored value up to [`PREVIEW_FONT_RANGE`]'s 28 stays valid).
+/// stored value up to 28 stays valid).
 pub const PREVIEW_FONT_SLIDER: (i64, i64) = (8, 24);
 pub const BACKGROUND_BLUR_RANGE: (i64, i64) = (0, 20);
 /// The Recent header menu's counts (`recentItemsCountChoices`, #1661): the

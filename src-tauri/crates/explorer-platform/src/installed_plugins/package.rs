@@ -463,7 +463,10 @@ pub(super) fn prepare(root: &Path, archive: &Path) -> Result<Installed, AppError
         let mut entry = zip
             .by_index(index)
             .map_err(|error| invalid(error.to_string()))?;
-        let name = entry.name().to_owned();
+        let name = entry
+            .name()
+            .map_err(|error| invalid(error.to_string()))?
+            .into_owned();
         if !names.insert(name.clone())
             || !portable_path(&name)
             || entry.is_dir()

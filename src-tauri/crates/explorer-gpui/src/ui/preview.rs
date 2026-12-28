@@ -38,6 +38,7 @@ use crate::ui::icons::entry_icon;
 use crate::ui::keyed;
 use crate::ui::markdown;
 use crate::ui::modal;
+use crate::ui::pane::EmptyDrag;
 use crate::ui::pane_grip::PaneGrip;
 use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
@@ -101,6 +102,8 @@ const CONTENT_FLOOR: f32 = 96.;
 pub enum PreviewEvent {
     /// Fullscreen Left/Right: select the previous/next file in the pane.
     StepSibling(i32),
+    /// Enter in the large card: open what it shows, as Enter in the list.
+    Open,
     /// Fullscreen ended; focus returns to the file list.
     ExitedFullscreen,
     /// A button of the working-tree diff (`PreviewDiffView.svelte`).
@@ -140,13 +143,6 @@ pub fn dock_position(settings: &Settings, window: &Window) -> DockPosition {
 /// Drag payload of the dock's resize edge.
 #[derive(Clone)]
 pub struct PreviewResize;
-
-struct EmptyDrag;
-impl Render for EmptyDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
 
 pub struct PreviewView {
     state: PreviewState,
@@ -1035,6 +1031,25 @@ impl PreviewView {
         let kind = self
             .subject()
             .map_or(PreviewKind::Unsupported, |s| s.kind());
+        // Enter opens the file (#2573), unless a control in the card has the
+        // keyboard: that is its press. A repeat is of the Ctrl+Enter that
+        // opened the card.
+        if self.modal && ks.key == "enter" && !ks.modifiers.shift {
+            let control = self
+                .pdf()
+                .is_some_and(|v| v.read(cx).control_focused(window))
+                || self
+                    .video()
+                    .is_some_and(|p| p.read(cx).contains_focus(window, cx));
+            if !control {
+                cx.stop_propagation();
+                if !e.is_held {
+                    self.set_fullscreen(false, window, cx);
+                    cx.emit(PreviewEvent::Open);
+                }
+                return;
+            }
+        }
         if let Some(viewer) = self.pdf().cloned() {
             // The PDF's keys come first: fullscreen Left/Right select pages
             // before anything else (#1010). A focused toolbar button or link
@@ -1412,57 +1427,11 @@ impl PreviewView {
             .map(|(key, pkg_id, reply)| {
                 let id = |part: String| SharedString::from(format!("preview-section-{key}{part}"));
                 let pkg = pkg_id.clone();
-                div()
-                    .id(id(String::new()))
-                    .test_support()
-                    .flex()
-                    .flex_col()
-                    .py(tk.px(10.))
-                    .px(inset)
-                    .text_size(tk.text_px(12.))
-                    .text_color(tk.c(|t| t.text_secondary))
-                    .child(
-                        div()
-                            .id(id("-heading".into()))
-                            .test_support()
-                            .mb(tk.px(6.))
-                            .text_size(tk.text_px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tk.c(|t| t.text_primary))
-                            .child(reply.heading.clone().test_text(reply.heading.clone())),
-                    )
-                    .children(reply.paragraphs.iter().enumerate().map(|(i, text)| {
-                        div()
-                            .id(id(format!("-text-{i}")))
-                            .test_support()
-                            .aria_label(text.clone())
-                            .mb(tk.px(6.))
-                            .child(text.clone().test_text(text.clone()))
-                    }))
-                    .child(div().flex().flex_col().gap(tk.px(4.)).children(
-                        reply.rows.iter().enumerate().map(|(i, row)| {
-                            div()
-                                .id(id(format!("-row-{i}")))
-                                .test_support()
-                                .aria_label(format!("{}: {}", row.label, row.value))
-                                .flex()
-                                .gap(tk.px(8.))
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .w(tk.px(96.))
-                                        .text_color(tk.c(|t| t.text_tertiary))
-                                        .child(row.label.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(row.value.clone().test_text(row.value.clone())),
-                                )
-                        }),
-                    ))
+                let rows = reply
+                    .rows
+                    .iter()
+                    .map(|r| (r.label.clone(), r.value.clone()));
+                info_section(key, &reply.heading, &reply.paragraphs, rows, inset, tk)
                     .when(!reply.files.is_empty(), |d| {
                         d.children(reply.files_label.clone().map(|label| {
                             div()
@@ -1501,85 +1470,35 @@ impl PreviewView {
                     .into_any_element()
             })
             .collect();
-        let scroller =
-            div()
-                .id("preview-sections")
-                .test_support()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.sections_scroll)
-                .when(
-                    crate::ui::scrollbar::shows(&self.sections_scroll, true),
-                    |d| d.pr(tk.px(tk.scrollbar().gutter)),
-                )
-                .child(
-                    div()
-                        .id("preview-sections-content")
-                        .test_support()
-                        .flex_none()
-                        .flex()
-                        .flex_col()
-                        .children(sections.into_iter().map(|(key, section)| {
-                            // `DemoPreviewInfo.svelte`: 10px by the inset, a 13px
-                            // semibold heading, 12px paragraphs and a 6rem label
-                            // column.
-                            let id = |part: String| {
-                                SharedString::from(format!("preview-section-{key}{part}"))
-                            };
-                            div()
-                                .id(id(String::new()))
-                                .test_support()
-                                .flex()
-                                .flex_col()
-                                .py(tk.px(10.))
-                                .px(inset)
-                                .text_size(tk.text_px(12.))
-                                .text_color(tk.c(|t| t.text_secondary))
-                                .child(
-                                    div()
-                                        .id(id("-heading".into()))
-                                        .test_support()
-                                        .mb(tk.px(6.))
-                                        .text_size(tk.text_px(13.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(tk.c(|t| t.text_primary))
-                                        .child(section.heading),
-                                )
-                                .children(section.paragraphs.into_iter().enumerate().map(
-                                    |(i, text)| {
-                                        div()
-                                            .id(id(format!("-text-{i}")))
-                                            .test_support()
-                                            .aria_label(text.clone())
-                                            .mb(tk.px(6.))
-                                            .child(text)
-                                    },
-                                ))
-                                .child(div().flex().flex_col().gap(tk.px(4.)).children(
-                                    section.rows.into_iter().enumerate().map(
-                                        |(i, (label, value))| {
-                                            div()
-                                                .id(id(format!("-row-{i}")))
-                                                .test_support()
-                                                .aria_label(format!("{label}: {value}"))
-                                                .flex()
-                                                .gap(tk.px(8.))
-                                                .min_w_0()
-                                                .child(
-                                                    div()
-                                                        .flex_none()
-                                                        .w(tk.px(96.))
-                                                        .text_color(tk.c(|t| t.text_tertiary))
-                                                        .child(label),
-                                                )
-                                                .child(div().flex_1().min_w_0().child(value))
-                                        },
-                                    ),
-                                ))
-                        }))
-                        .children(dynamic_els),
-                );
+        let scroller = div()
+            .id("preview-sections")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.sections_scroll)
+            .when(
+                crate::ui::scrollbar::shows(&self.sections_scroll, true),
+                |d| d.pr(tk.px(tk.scrollbar().gutter)),
+            )
+            .child(
+                div()
+                    .id("preview-sections-content")
+                    .test_support()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .children(sections.into_iter().map(|(key, section)| {
+                        let InfoSection {
+                            heading,
+                            paragraphs,
+                            rows,
+                            ..
+                        } = section;
+                        info_section(&key, &heading, &paragraphs, rows.into_iter(), inset, tk)
+                    }))
+                    .children(dynamic_els),
+            );
         div()
             .relative()
             .map(|d| {
@@ -1639,7 +1558,11 @@ impl PreviewView {
             .id(if code { "preview-code" } else { "preview-text" })
             .test_support()
             .size_full()
-            .overflow_y_scroll()
+            .map(|d| match code {
+                // As wide as its longest line, and no shorter than the box.
+                true => d.flex().items_start().overflow_scroll(),
+                false => d.overflow_y_scroll(),
+            })
             .track_scroll(&self.text_scroll)
             .map(|d| Self::text_padding(d, gutter, tk))
             .font_family(crate::ui::theme::mono_stack(
@@ -1651,20 +1574,38 @@ impl PreviewView {
             .text_size(tk.text_px(font))
             .line_height(line_h)
             .text_color(color)
-            .children(text.split('\n').enumerate().map(|(i, line)| {
-                let styled = StyledText::new(SharedString::from(line.to_string()));
-                let styled = match tokens.and_then(|t| t.get(i)) {
-                    Some(runs) => styled.with_highlights(markdown::line_highlights(runs, dark)),
-                    None => styled,
-                };
+            .child(
                 div()
-                    .id(("preview-line", i))
-                    .test_support()
-                    .w_full()
-                    .min_h(line_h)
-                    .whitespace_normal()
-                    .child(styled.test_text(line.to_string()))
-            }))
+                    .map(|d| {
+                        if code {
+                            d.flex_none().min_w_full()
+                        } else {
+                            d.w_full()
+                        }
+                    })
+                    .children(text.split('\n').enumerate().map(|(i, line)| {
+                        let styled = StyledText::new(SharedString::from(line.to_string()));
+                        let styled = match tokens.and_then(|t| t.get(i)) {
+                            Some(runs) => {
+                                styled.with_highlights(markdown::line_highlights(runs, dark))
+                            }
+                            None => styled,
+                        };
+                        div()
+                            .id(("preview-line", i))
+                            .test_support()
+                            .w_full()
+                            .min_h(line_h)
+                            .map(|d| {
+                                if code {
+                                    d.whitespace_nowrap()
+                                } else {
+                                    d.whitespace_normal()
+                                }
+                            })
+                            .child(styled.test_text(line.to_string()))
+                    })),
+            )
             .into_any_element()
     }
 
@@ -2533,12 +2474,22 @@ impl PreviewView {
                     }
                     _ => Empty.into_any_element(),
                 };
-                crate::ui::scrollbar::with_vertical(
+                let body = crate::ui::scrollbar::with_vertical(
                     body,
                     "preview-text-vbar",
                     &self.text_scroll,
                     app_tk,
-                )
+                );
+                match content {
+                    // Code lines are not wrapped (#2572).
+                    PreviewContent::Code { .. } => crate::ui::scrollbar::with_horizontal(
+                        body,
+                        "preview-text-hbar",
+                        &self.text_scroll,
+                        app_tk,
+                    ),
+                    _ => body,
+                }
             }
             PreviewContent::Html { source } => {
                 let document = self.document(window, cx);
@@ -2633,6 +2584,76 @@ impl PreviewView {
             })
             .into_any_element()
     }
+}
+
+/// A plugin's section of the Preview info, by its `key`.
+/// `DemoPreviewInfo.svelte`: 10px by the inset, a 13px semibold heading, 12px
+/// paragraphs and a 6rem label column.
+fn info_section<T: ToString>(
+    key: &str,
+    heading: &str,
+    paragraphs: &[T],
+    rows: impl Iterator<Item = (String, String)>,
+    inset: Pixels,
+    tk: &Tokens,
+) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
+    let id = |part: String| SharedString::from(format!("preview-section-{key}{part}"));
+    div()
+        .id(id(String::new()))
+        .test_support()
+        .flex()
+        .flex_col()
+        .py(tk.px(10.))
+        .px(inset)
+        .text_size(tk.text_px(12.))
+        .text_color(tk.c(|t| t.text_secondary))
+        .child(
+            div()
+                .id(id("-heading".into()))
+                .test_support()
+                .mb(tk.px(6.))
+                .text_size(tk.text_px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(tk.c(|t| t.text_primary))
+                .child(heading.to_string().test_text(heading.to_string())),
+        )
+        .children(paragraphs.iter().enumerate().map(|(i, text)| {
+            let text = text.to_string();
+            div()
+                .id(id(format!("-text-{i}")))
+                .test_support()
+                .aria_label(text.clone())
+                .mb(tk.px(6.))
+                .child(text.clone().test_text(text))
+        }))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(tk.px(4.))
+                .children(rows.enumerate().map(|(i, (label, value))| {
+                    div()
+                        .id(id(format!("-row-{i}")))
+                        .test_support()
+                        .aria_label(format!("{label}: {value}"))
+                        .flex()
+                        .gap(tk.px(8.))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(tk.px(96.))
+                                .text_color(tk.c(|t| t.text_tertiary))
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(value.clone().test_text(value)),
+                        )
+                })),
+        )
 }
 
 /// A viewer of one content (by load generation) and its events.

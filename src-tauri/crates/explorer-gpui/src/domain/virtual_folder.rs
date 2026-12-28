@@ -49,9 +49,6 @@ pub fn demo_listing(path: &str) -> Option<&'static [DemoEntry]> {
     }
 }
 
-/// The extension the Matchup and Map columns apply to.
-pub const RECORDING_EXTENSION: &str = "demorec";
-
 /// A recording's `(matchup, map, seconds)` by file name.
 pub fn recording(name: &str) -> Option<(&'static str, &'static str, u32)> {
     match name {

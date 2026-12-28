@@ -575,18 +575,18 @@ pub fn assert_clean(s: &Surface, context: &str) {
 
 /// The scrollers inside the preview's content: their texts run along the
 /// axis they scroll.
-pub const PREVIEW_SCROLLERS: [&str; 5] = [
+pub const PREVIEW_SCROLLERS: [&str; 4] = [
     "preview-document",
     "preview-text",
-    "preview-code",
     "preview-csv",
     "preview-folder-rows",
 ];
 
-/// Scrollers that scroll sideways: wide code blocks, Markdown tables, the
+/// Scrollers that scroll sideways: a code file (#2572), wide code blocks, Markdown tables, the
 /// CSV table and an SCM diff's lines (`overflow: auto`).
 pub fn is_sideways_scroller(id: &str) -> bool {
     id == "preview-csv"
+        || id == "preview-code"
         || id == "preview-diff-lines"
         // The video player scrolls both ways (`overflow: auto`, #972).
         || id == "video-preview"
@@ -610,11 +610,9 @@ pub fn preview_surface(window: &Window, pane: Rect, at: &str) -> Surface {
             |id| match id {
                 "preview-filename" | "preview-type" | "preview-info" | "preview-content"
                 | "diff-actions" | "preview-diff-info" => Some(Role::Item),
-                "preview-document"
-                | "preview-text"
-                | "preview-code"
-                | "preview-folder-rows"
-                | "preview-checker" => Some(Role::Clip),
+                "preview-document" | "preview-text" | "preview-folder-rows" | "preview-checker" => {
+                    Some(Role::Clip)
+                }
                 _ if is_sideways_scroller(id) => Some(Role::Clip),
                 _ => None,
             },

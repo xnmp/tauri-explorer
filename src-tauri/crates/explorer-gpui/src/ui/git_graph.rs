@@ -28,8 +28,6 @@ use futures::channel::{mpsc, oneshot};
 use futures::StreamExt as _;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
-#[cfg(any(test, feature = "test-support"))]
-use gpui_kit::component::scroll::ScrollbarHandle as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -756,16 +754,6 @@ impl GitGraphView {
         f32::from(self.hscroll.max_offset().x).max(0.0)
     }
 
-    /// Scroll the vertical commit list by a pixel delta (tests & #1082).
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn scroll_vertical_by(&mut self, delta_y: f32, cx: &mut Context<Self>) {
-        let current = self.list.offset();
-        let next_y = (f32::from(current.y) - delta_y).min(0.0);
-        self.list.set_offset(point(current.x, px(next_y)));
-        self.notify_scroll_position(cx);
-        cx.notify();
-    }
-
     /// Simulates hovering a commit row for lineage tracing tests.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_hovered_oid(&mut self, oid: Option<String>, cx: &mut Context<Self>) {
@@ -780,11 +768,6 @@ impl GitGraphView {
             Some(Modal::Prompt { input, .. }) => Some(input.clone()),
             _ => None,
         }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn path_filter_input(&self) -> Option<Entity<InputState>> {
-        self.path_input.as_ref().map(|(i, _)| i.clone())
     }
 
     pub(super) fn sync_list_reset(&mut self) {

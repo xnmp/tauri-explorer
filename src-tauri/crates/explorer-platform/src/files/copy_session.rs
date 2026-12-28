@@ -20,8 +20,8 @@ pub use model::{
     Choice, Conflict, Decision, Event, ItemOutcome, MergedItem, Outcome, Replaced, Request,
     SessionRequest,
 };
-pub(super) use worker::conflict;
 pub use worker::NativeWork;
+pub(super) use worker::{inspect, Inspecting};
 
 use super::{
     mutation::{FileMutationReceipt, Trashed},

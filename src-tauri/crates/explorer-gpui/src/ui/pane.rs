@@ -273,6 +273,8 @@ pub enum PaneEvent {
     TileNamesHidden,
     /// Paste/move into the other pane (Ctrl+Shift+F5 / F6).
     TransferToOther(Vec<PathBuf>, mutations::TransferMode),
+    /// The home screen has given way to a folder.
+    LeftHome,
     /// The pane's commit graph has new palette targets (#1236).
     GraphTargetsChanged,
     /// Show a working-tree diff from the SCM panel in the preview.
@@ -545,6 +547,9 @@ pub struct PaneView {
     /// An auto-enter descent being read before its navigation commits
     /// (`domain::auto_enter`); any later move replaces or drops it.
     descent: Option<Task<()>>,
+    /// A new tab's home screen, shown until the pane opens a folder (#2488):
+    /// meanwhile it lists nothing, so no command can reach a hidden entry.
+    pub(super) home: Option<crate::ui::workspace::Home>,
     /// What the load with this ticket says once it lands; a later load
     /// never says it.
     on_landing: Option<(u64, OnLanding)>,
@@ -836,6 +841,7 @@ impl PaneView {
             editor_first_drawn: Default::default(),
             pending_select: Vec::new(),
             descent: None,
+            home: None,
             on_landing: None,
             ring_row: None,
             load_task: None,
@@ -911,12 +917,27 @@ impl PaneView {
         if self.loaded {
             return;
         }
+        self.begin(cx);
+        let request = self.state.reload();
+        self.start_load(request, cx);
+    }
+
+    /// Readies a deferred pane for its first folder.
+    fn begin(&mut self, cx: &mut Context<Self>) {
+        self.home = None;
         self.loaded = true;
         self.state.set_capability(self.wanted_capability(cx));
         self.state.row_metrics = AppState::get(cx).settings.row_metrics();
         self.state.tile_layout = self.wanted_tile_layout(cx);
-        let request = self.state.reload();
-        self.start_load(request, cx);
+    }
+
+    /// The home screen gives way to the folder at `path`, the pane's first.
+    fn leave_home(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.home.is_some() {
+            self.begin(cx);
+            self.state.start_at(path);
+            cx.emit(PaneEvent::LeftHome);
+        }
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -945,6 +966,7 @@ impl PaneView {
     pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
             || self.section_stop.is_focused(window)
+            || (self.home.as_ref()).is_some_and(|h| h.holds_focus(window, cx))
             || self.nav_focus.iter().any(|h| h.is_focused(window))
             || self
                 .graph()
@@ -952,9 +974,10 @@ impl PaneView {
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        match self.graph() {
-            Some(graph) => graph.read(cx).focus_target(cx).focus(window, cx),
-            None => self.focus.focus(window, cx),
+        match (self.graph(), &self.home) {
+            (Some(graph), _) => graph.read(cx).focus_target(cx).focus(window, cx),
+            (None, Some(home)) => home.focus(window, cx),
+            (None, None) => self.focus.focus(window, cx),
         }
     }
 
@@ -1361,7 +1384,10 @@ impl PaneView {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.reload_folder(cx);
+        // A home screen has no folder to read.
+        if self.home.is_none() {
+            self.reload_folder(cx);
+        }
     }
 
     /// [`Self::refresh`], with the read's ticket.
@@ -1445,6 +1471,7 @@ impl PaneView {
     }
 
     fn commit_navigation(&mut self, path: &str, cx: &mut Context<Self>) -> u64 {
+        self.leave_home(path, cx);
         self.descent = None;
         self.on_landing = None;
         // The kind of navigation, never its path (#1688).
@@ -1839,7 +1866,7 @@ impl PaneView {
     pub(crate) fn clipboard_offer<'a>(&self, cx: &'a App) -> Option<&'a clipboard::Offer> {
         (AppState::get(cx).clipboard_offer.as_ref()).filter(|offer| {
             let listing = self.graph().is_none() && self.state.picking().is_none();
-            listing && offer.shows_in(self.state.path())
+            listing && self.home.is_none() && offer.shows_in(self.state.path())
         })
     }
 
@@ -3469,7 +3496,7 @@ impl PaneView {
         };
         self.pending_select = vec![path.clone()];
         self.state.revealed_path = Some(path.clone());
-        let ticket = if self.state.path() == parent {
+        let ticket = if self.home.is_none() && self.state.path() == parent {
             self.state.selection.select_only(path.clone());
             self.reload_folder(cx)
         } else {

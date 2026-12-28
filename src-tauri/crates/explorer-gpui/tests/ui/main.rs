@@ -38,6 +38,7 @@ mod markdown_math;
 mod marquee;
 mod miller;
 mod navigation_log;
+mod new_tab_home;
 mod open_with;
 mod os_drag;
 mod pane_drop;

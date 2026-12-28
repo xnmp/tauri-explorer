@@ -49,6 +49,7 @@ fn fixture(cx: &mut TestAppContext, ai: Scripted) -> Fixture {
     let service = ai.clone();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         state.blocking = BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(ManualWatcher::default());

@@ -118,6 +118,7 @@ fn open(cx: &mut TestAppContext, dir: TempDir, root: PathBuf) -> Fixture {
     let watcher = ManualWatcher::default();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         // Deterministic: blocking work runs on the test scheduler.
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         // The graph is behind its feature flag (default off, as in the WebView).

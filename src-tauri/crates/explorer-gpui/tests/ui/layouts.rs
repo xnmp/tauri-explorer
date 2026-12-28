@@ -58,6 +58,7 @@ fn fixture_with(
     let layout = layout.to_string();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(ManualWatcher::default());
@@ -664,6 +665,7 @@ fn translucency_opacity_setting_and_toggle_follow_platform_material(cx: &mut Tes
     let start = explorer_gpui::domain::wire::to_wire(&root);
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(ManualWatcher::default());
@@ -1854,10 +1856,11 @@ fn context_menu_rules_take_nine_pixels_between_rows(cx: &mut TestAppContext) {
             layout::collect(w, "context menu", &["popup-menu"], card, Axis::Y, |id| {
                 if id.starts_with("menu-grid-row") {
                     Some(Role::Item)
-                } else if let Some(ix) = id
-                    .strip_prefix("menu-row")
-                    .and_then(|rest| rest.trim_matches(|c: char| !c.is_ascii_digit()).parse::<usize>().ok())
-                {
+                } else if let Some(ix) = id.strip_prefix("menu-row").and_then(|rest| {
+                    rest.trim_matches(|c: char| !c.is_ascii_digit())
+                        .parse::<usize>()
+                        .ok()
+                }) {
                     (ix >= 8).then_some(Role::Item)
                 } else {
                     None

@@ -309,6 +309,7 @@ pub fn fixture(
     let service = ai.clone();
     let (handle, ws) = cx.update(|cx| {
         let mut state = explorer_gpui::ui::app_state::AppState::new(None);
+        state.settings.new_tab_home = false;
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = std::rc::Rc::new(explorer_gpui::model::watch::ManualWatcher::default());

@@ -70,6 +70,7 @@ fn fixture_at(
     let launched: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(store);
+        state.settings.new_tab_home = false;
         // Deterministic: blocking work runs on the test scheduler.
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
@@ -1352,7 +1353,10 @@ fn the_file_menu_matches_the_webview_geometry(cx: &mut TestAppContext) {
             .collect()
     });
     for (tile, icon) in tiles.iter().zip(&tile_icons) {
-        assert!(near(tile.size.height, px(54.), 0.5), "tile height: {tile:?}");
+        assert!(
+            near(tile.size.height, px(54.), 0.5),
+            "tile height: {tile:?}"
+        );
         assert_eq!(icon.size, size(px(17.), px(17.)), "{icon:?}");
         assert!(
             near(icon.center().x, tile.center().x, 0.5),
@@ -1484,7 +1488,11 @@ fn the_menu_focuses_open_and_rings_it_as_the_webview_does(cx: &mut TestAppContex
     keys(cx, &fx, "left");
     keys(cx, &fx, "down");
     let below = with_window(cx, &fx, |w, _| w.within("popup-menu").find(4usize).bounds());
-    assert_eq!(ring_on(cx), Some(below), "Down moves from Open to Copy path");
+    assert_eq!(
+        ring_on(cx),
+        Some(below),
+        "Down moves from Open to Copy path"
+    );
 }
 
 /// `fixedMenuPosition(..., 12)`: a menu that would overflow the window is

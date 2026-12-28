@@ -47,6 +47,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+mod card;
 mod chrome;
 mod diff;
 pub(crate) mod fit;
@@ -55,6 +56,8 @@ pub mod math;
 pub mod pdf;
 pub mod picture;
 pub mod video;
+
+pub(super) use card::large_card;
 
 /// The zoom as a scale factor, never zero.
 fn tk_scale(scale: f32) -> f32 {
@@ -118,38 +121,6 @@ pub enum DiffRequest {
     Close,
     /// Stage, unstage or discard the file, or one hunk (`patch`).
     Op(crate::domain::git::DiffOp, Option<String>),
-}
-
-/// `overlay`, over the whole window, as the dimmed ground of a large card
-/// that holds the fullscreen `preview` (#2435). A press beside it closes it.
-pub(super) fn large_card<E>(overlay: E, preview: Entity<PreviewView>, tk: &Tokens) -> AnyElement
-where
-    E: StatefulInteractiveElement + ParentElement + Styled + IntoElement,
-{
-    let chrome = modal::Card::ScmConfirm.chrome(tk);
-    let shown = preview.clone();
-    let card = modal::paint(div(), modal::Card::ScmConfirm, tk)
-        .id("preview-card")
-        .test_support()
-        .size_full()
-        .bg(solid_background(tk))
-        // The content is square: it stands inside the card's round corners.
-        .p(tk.radius(chrome.radius))
-        .occlude()
-        .on_click(|_, _, cx| cx.stop_propagation())
-        .child(shown);
-    overlay
-        .bg(crate::ui::theme::modal_backdrop(tk.t.dark))
-        .child(modal::backdrop_blur(tk))
-        .px(relative(0.06))
-        .py(relative(0.04))
-        .child(card)
-        .on_click(move |e, window, cx| {
-            if !e.is_keyboard() {
-                preview.update(cx, |p, cx| p.set_fullscreen(false, window, cx));
-            }
-        })
-        .into_any_element()
 }
 
 /// `--background-solid`: opaque in a translucent window too (#391).

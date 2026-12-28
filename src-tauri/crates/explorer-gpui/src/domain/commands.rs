@@ -56,6 +56,7 @@ pub enum CommandId {
     SidebarIcons,
     ToggleAddressBar,
     ToggleFolderTitle,
+    ToggleDimUnfocusedPanes,
     ToggleStatusBar,
     ToggleWindowControls,
     TogglePreviewPane,
@@ -672,6 +673,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         View,
         ["pane title", "caption"]
     ),
+    // Not in the WebView, which always dims them (#2480).
+    cmd!(
+        ToggleDimUnfocusedPanes,
+        "view.toggleDimUnfocusedPanes",
+        "Toggle Dim Unfocused Panes",
+        View,
+        ["split", "inactive", "blur", "fade"]
+    ),
     cmd!(
         TogglePreviewPane,
         "view.togglePreviewPane",
@@ -1196,6 +1205,7 @@ pub const SETTING_TOGGLES: &[(CommandId, crate::domain::settings::SettingKey)] =
         (C::ToggleWindowControls, K::ShowWindowControls),
         (C::ToggleAddressBar, K::ShowAddressBar),
         (C::ToggleFolderTitle, K::ShowFolderTitle),
+        (C::ToggleDimUnfocusedPanes, K::DimUnfocusedPanes),
         (C::TogglePreviewInfo, K::ShowPreviewInfo),
         (C::ToggleStatusBar, K::ShowStatusBar),
         (C::ToggleGitStatus, K::GitStatus),

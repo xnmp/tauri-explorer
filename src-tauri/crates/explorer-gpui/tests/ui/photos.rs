@@ -594,6 +594,126 @@ fn new_and_changed_photos_take_their_place(cx: &mut TestAppContext) {
     assert!(near(ratio(&e), 2.0, 0.03), "{e:?}");
 }
 
+/// trip/ with folders beside its photos.
+fn trip_with_folders(root: &Path) {
+    trip(root);
+    let trip = root.join("trip");
+    fs::create_dir(trip.join("raw")).unwrap();
+    fs::create_dir(trip.join("Edited")).unwrap();
+    photo(&trip.join("raw").join("r.png"), (300, 200), None, 3);
+}
+
+fn with_folders(photos: [&str; 5]) -> Vec<String> {
+    let names = ["Edited", "raw"].into_iter().chain(photos);
+    names.map(String::from).collect()
+}
+
+/// Folders show by name above the photos, whichever way those are sorted,
+/// and open, rename, take drops and answer the arrow keys as elsewhere.
+#[gpui_kit::test]
+fn folders_show_above_the_photos_and_work_as_folders(cx: &mut TestAppContext) {
+    let fx = fixture(cx, trip_with_folders);
+    run(cx, &fx, CommandId::ViewImages);
+    let by_date = ["d.png", "b.jpg", "a.jpg", "c.jpg", "e.jpg"];
+    assert_eq!(names(cx, &fx), with_folders(by_date));
+    let days = [
+        "Edited",
+        "raw",
+        "Wed, 5 Jun 2024",
+        "Mon, 3 Jun 2024",
+        "Sun, 2 Jun 2024",
+        "Sat, 1 Jun 2024",
+    ];
+    assert_eq!(headings(cx, &fx), days);
+    let (edited, raw) = (cell(cx, &fx, "Edited"), cell(cx, &fx, "raw"));
+    assert_eq!((edited.top(), edited.size), (raw.top(), raw.size));
+    let first_day = texts(cx, &fx)[2].1;
+    assert!(edited.bottom() < first_day.top());
+
+    // A heading takes its own photos, though folders come before them.
+    let monday = texts(cx, &fx)[3].1.center();
+    click(cx, &fx, monday);
+    assert_eq!(selected(cx, &fx), ["a.jpg", "b.jpg"]);
+
+    // Between the folders and the photos under them.
+    click(cx, &fx, raw.center());
+    assert_eq!(selected(cx, &fx), ["raw"]);
+    keys(cx, &fx, "down");
+    let below = selected(cx, &fx);
+    assert!(by_date.contains(&below[0].as_str()), "{below:?}");
+    keys(cx, &fx, "home");
+    assert_eq!(selected(cx, &fx), ["Edited"]);
+    keys(cx, &fx, "right right");
+    assert_eq!(selected(cx, &fx), ["d.png"]);
+
+    run(cx, &fx, CommandId::SortByName);
+    let by_name = ["a.jpg", "b.jpg", "c.jpg", "d.png", "e.jpg"];
+    assert_eq!(names(cx, &fx), with_folders(by_name));
+    run(cx, &fx, CommandId::SortByName);
+    let backwards = ["e.jpg", "d.png", "c.jpg", "b.jpg", "a.jpg"];
+    assert_eq!(names(cx, &fx), with_folders(backwards));
+
+    // Its name is edited in its card.
+    let edited = cell(cx, &fx, "Edited");
+    click(cx, &fx, edited.center());
+    keys(cx, &fx, "f2");
+    let editor = find(cx, &fx, "rename-anchor").expect("a box over the name");
+    assert!(editor.left() > edited.left() && editor.right() <= edited.right());
+    assert!(edited.contains(&editor.center()));
+    keys(cx, &fx, "x enter");
+    assert!(fx.root.join("trip/x").is_dir(), "renamed");
+    fx.watcher.changed(&fx.root.join("trip"));
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(names(cx, &fx)[..2], ["raw", "x"]);
+
+    // A photo dropped on a folder moves into it.
+    let (from, to) = (cell(cx, &fx, "e.jpg"), cell(cx, &fx, "x"));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.drag(from.center(), to.center(), cx);
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(fx.root.join("trip/x/e.jpg").exists(), "moved");
+
+    let raw = cell(cx, &fx, "raw");
+    click(cx, &fx, raw.center());
+    keys(cx, &fx, "enter");
+    assert_eq!(names(cx, &fx), ["r.png"], "opened");
+}
+
+/// A photo is drawn at one size, selected or not, and on the clipboard it
+/// carries a badge inside its corner, clear of its tick.
+#[gpui_kit::test]
+fn a_selected_photo_keeps_its_size_and_a_copied_one_has_a_badge(cx: &mut TestAppContext) {
+    let fx = fixture(cx, trip);
+    run(cx, &fx, CommandId::ViewImages);
+    let picture = |name: &str| format!("icon-{}", path(&fx, name));
+    let before = find(cx, &fx, picture("b.jpg")).unwrap();
+    let b = cell(cx, &fx, "b.jpg");
+    assert_eq!(before, b, "the picture fills its cell");
+    click(cx, &fx, b.center());
+    assert_eq!(selected(cx, &fx), ["b.jpg"]);
+    assert_eq!(find(cx, &fx, picture("b.jpg")).unwrap(), before);
+
+    let badge = |name: &str| format!("clipboard-badge-{}", path(&fx, name));
+    assert!(find(cx, &fx, badge("b.jpg")).is_none());
+    keys(cx, &fx, "ctrl-c");
+    let at = find(cx, &fx, badge("b.jpg")).expect("copied");
+    assert!(b.contains(&at.origin) && b.contains(&at.bottom_right()));
+    let tick = find(cx, &fx, format!("photo-tick-{}", path(&fx, "b.jpg"))).unwrap();
+    assert!(!tick.intersects(&at), "{tick:?} {at:?}");
+    assert!(
+        find(cx, &fx, badge("a.jpg")).is_none(),
+        "only the copied one"
+    );
+    let mark = format!("copied-{}", path(&fx, "b.jpg"));
+    assert!(
+        find(cx, &fx, mark).is_none(),
+        "no outline over the selection"
+    );
+}
+
 /// Rows fill the pane, line up and keep inside it at every width, zoom and
 /// size, with days and without, scrolled or not.
 #[gpui_kit::test]

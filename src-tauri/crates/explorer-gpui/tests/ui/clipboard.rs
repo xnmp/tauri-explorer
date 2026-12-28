@@ -596,7 +596,7 @@ fn paste_clipboard_as_text_file_writes_timestamped_txt(cx: &mut TestAppContext) 
     assert_eq!(fs::read_to_string(created.path()).unwrap(), payload);
 }
 
-// ── The clipboard card (#2470) ─────────────────────────────────────────────
+// ── The clipboard icon and its card (#2470, #2478) ─────────────────────────
 
 fn bounds(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Option<Bounds<gpui_kit::Pixels>> {
     let id = SharedString::from(id.to_string());
@@ -608,14 +608,27 @@ fn active(cx: &mut TestAppContext, fx: &Fixture) -> PaneId {
     fx.ws.read_with(cx, |ws, _| ws.workspace().active_pane())
 }
 
-/// Where the active pane draws `part` of its card.
+/// Where the active pane draws its icon or `part` of its card.
 fn part(cx: &mut TestAppContext, fx: &Fixture, part: &str) -> Option<Bounds<gpui_kit::Pixels>> {
     let id = active(cx, fx);
     bounds(cx, fx, &format!("clipboard-{part}-{id}"))
 }
 
-fn card(cx: &mut TestAppContext, fx: &Fixture) -> bool {
-    part(cx, fx, "card").is_some()
+fn icon(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    part(cx, fx, "icon").is_some()
+}
+
+fn hover(cx: &mut TestAppContext, fx: &Fixture, at: gpui_kit::Point<gpui_kit::Pixels>) {
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_mouse_move(at, None, Default::default());
+    settle(cx, fx);
+}
+
+/// Puts the pointer on the icon, which opens the card.
+fn open_card(cx: &mut TestAppContext, fx: &Fixture) -> Option<Bounds<gpui_kit::Pixels>> {
+    let icon = part(cx, fx, "icon").expect("the icon");
+    hover(cx, fx, icon.center());
+    part(cx, fx, "card")
 }
 
 /// Clicks `part` of the card in the pane `id`.
@@ -632,27 +645,27 @@ fn go(cx: &mut TestAppContext, fx: &Fixture, dir: &Path) {
     settle(cx, fx);
 }
 
-/// The card shows away from the copied file's folder. Once the file is
-/// pasted the card stays away there, but not elsewhere.
+/// The icon shows away from the copied file's folder. Once the file is
+/// pasted it stays away there, but not elsewhere.
 #[gpui_kit::test]
-fn the_card_pastes_a_copy_and_stays_away_where_it_did(cx: &mut TestAppContext) {
+fn the_icon_offers_a_copy_and_stays_away_where_it_did(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     select(cx, &fx, "n");
     keys(cx, &fx, "ctrl-c");
-    assert!(!card(cx, &fx), "the file is right here");
+    assert!(!icon(cx, &fx), "the file is right here");
     go(cx, &fx, &fx.root.join("alpha"));
-    assert!(card(cx, &fx));
+    assert!(icon(cx, &fx));
     keys(cx, &fx, "ctrl-v");
     assert!(fx.root.join("alpha/notes.txt").exists());
-    assert!(!card(cx, &fx), "pasted here already");
+    assert!(!icon(cx, &fx), "pasted here already");
     go(cx, &fx, &fx.root.join("beta"));
-    assert!(card(cx, &fx));
+    assert!(icon(cx, &fx));
 }
 
 /// A pasted Cut leaves nothing to offer, though the OS clipboard still
 /// lists where the files were.
 #[gpui_kit::test]
-fn the_card_goes_with_a_pasted_cut(cx: &mut TestAppContext) {
+fn the_icon_goes_with_a_pasted_cut(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     select(cx, &fx, "n");
     keys(cx, &fx, "ctrl-x");
@@ -663,7 +676,7 @@ fn the_card_goes_with_a_pasted_cut(cx: &mut TestAppContext) {
     assert!(!fx.clipboard.os_paths().is_empty());
     for dir in ["alpha", "beta", ""] {
         go(cx, &fx, &fx.root.join(dir));
-        assert!(!card(cx, &fx), "in {dir:?}");
+        assert!(!icon(cx, &fx), "in {dir:?}");
     }
 }
 
@@ -682,14 +695,15 @@ fn the_card_names_the_keys_that_paste(cx: &mut TestAppContext) {
             AppState::set_keybindings(cx, own)
         });
         settle(cx, &fx);
-        let card = part(cx, &fx, "card").unwrap();
+        let card = open_card(cx, &fx).unwrap();
         cx.update_window(fx.handle, |_, w, _| {
             gpui_kit::base::test_support::texts(w)
                 .into_iter()
                 .filter(|t| card.contains(&t.bounds().center()))
                 .filter(|t| t.bounds().bottom() <= card.bottom())
                 .map(|t| t.text().to_string())
-                .find(|t| t.contains("to paste"))
+                // Not the toast of the copy, which stands over the icon.
+                .find(|t| t.contains("to paste") && !t.starts_with("Copied"))
         })
         .unwrap()
     };
@@ -702,7 +716,7 @@ fn the_card_names_the_keys_that_paste(cx: &mut TestAppContext) {
     assert_eq!(hint(cx, None), None);
 }
 
-/// Dismiss hides the card and leaves the clipboard alone; copying the same
+/// Dismiss hides the icon and leaves the clipboard alone; copying the same
 /// file again brings it back.
 #[gpui_kit::test]
 fn a_dismissed_card_returns_with_the_next_copy(cx: &mut TestAppContext) {
@@ -711,17 +725,18 @@ fn a_dismissed_card_returns_with_the_next_copy(cx: &mut TestAppContext) {
     keys(cx, &fx, "ctrl-c");
     go(cx, &fx, &fx.root.join("alpha"));
     let id = active(cx, &fx);
+    open_card(cx, &fx).unwrap();
     click(cx, &fx, id, "dismiss");
-    assert!(!card(cx, &fx));
+    assert!(!icon(cx, &fx));
     go(cx, &fx, &fx.root.join("beta"));
-    assert!(!card(cx, &fx));
+    assert!(!icon(cx, &fx));
     keys(cx, &fx, "ctrl-v");
     assert!(fx.root.join("beta/notes.txt").exists(), "Paste still works");
     go(cx, &fx, &fx.root);
     select(cx, &fx, "n");
     keys(cx, &fx, "ctrl-c");
     go(cx, &fx, &fx.root.join("alpha"));
-    assert!(card(cx, &fx));
+    assert!(icon(cx, &fx));
 }
 
 /// The source folder's name goes there and selects the file.
@@ -732,6 +747,7 @@ fn the_cards_source_opens_the_files_folder(cx: &mut TestAppContext) {
     keys(cx, &fx, "ctrl-c");
     go(cx, &fx, &fx.root.join("alpha"));
     let id = active(cx, &fx);
+    open_card(cx, &fx).unwrap();
     click(cx, &fx, id, "source");
     let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
     let (path, selected) = pane.read_with(cx, |p, _| {
@@ -739,11 +755,11 @@ fn the_cards_source_opens_the_files_folder(cx: &mut TestAppContext) {
     });
     assert_eq!(path, s(&fx.root));
     assert_eq!(selected, [(s(&fx.root.join("zeta.md")), false)]);
-    assert!(!card(cx, &fx));
+    assert!(!icon(cx, &fx));
 }
 
 /// Another program's files show once the window gains focus, unless they
-/// are gone; text or an image replacing them takes the card away.
+/// are gone; text or an image replacing them takes the icon away.
 #[gpui_kit::test]
 fn another_programs_files_show_when_the_window_gains_focus(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -758,18 +774,18 @@ fn another_programs_files_show_when_the_window_gains_focus(cx: &mut TestAppConte
     fx.clipboard
         .replace_externally(vec![s(&outside.join("photo.txt"))]);
     refocus(cx);
-    assert!(card(cx, &fx));
+    assert!(icon(cx, &fx));
     fx.clipboard.replace_externally(Vec::new());
     refocus(cx);
-    assert!(!card(cx, &fx));
+    assert!(!icon(cx, &fx));
     fx.clipboard
         .replace_externally(vec![s(&outside.join("deleted.txt"))]);
     refocus(cx);
-    assert!(!card(cx, &fx), "nothing there to paste");
+    assert!(!icon(cx, &fx), "nothing there to paste");
 }
 
-/// In a split the card stays inside its pane, and goes once the pane is too
-/// narrow for it.
+/// In a split the card stays inside its pane, and once the pane is too narrow
+/// for it the icon stands alone.
 #[gpui_kit::test]
 fn the_card_stays_inside_its_pane(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -784,10 +800,12 @@ fn the_card_stays_inside_its_pane(cx: &mut TestAppContext) {
         let frame = bounds(cx, &fx, &format!("pane-frame-{id}")).unwrap();
         if splits == 3 {
             assert!(f32::from(frame.size.width) < 200.);
-            assert!(!card(cx, &fx), "no room in {frame:?}");
+            assert_eq!(open_card(cx, &fx), None, "no room in {frame:?}");
+            assert!(icon(cx, &fx));
             break;
         }
-        for name in ["card", "source", "dismiss"] {
+        open_card(cx, &fx).unwrap();
+        for name in ["icon", "card", "source", "dismiss"] {
             let b = part(cx, &fx, name).unwrap();
             assert!(
                 b.left() >= frame.left() && b.right() <= frame.right(),
@@ -797,37 +815,82 @@ fn the_card_stays_inside_its_pane(cx: &mut TestAppContext) {
     }
 }
 
-/// A split pane shows the files by its own folder, focused or not: a copy
-/// in one pane shows in the other at once. A press on the card focuses its
-/// pane, so Ctrl+V then pastes there.
+/// Only the focused pane has the icon; the card is there while the pointer
+/// is on either, or between them, and the icon pastes.
 #[gpui_kit::test]
-fn every_pane_the_files_are_not_from_shows_the_card(cx: &mut TestAppContext) {
+fn the_focused_panes_icon_opens_the_card_and_pastes(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    let source = active(cx, &fx);
-    run(cx, &fx, CommandId::SplitRight);
-    let target = active(cx, &fx);
-    go(cx, &fx, &fx.root.join("alpha"));
-    run(cx, &fx, CommandId::FocusNextPane);
-    assert_eq!(active(cx, &fx), source);
+    let left = active(cx, &fx);
     select(cx, &fx, "n");
     keys(cx, &fx, "ctrl-c");
-    assert!(!card(cx, &fx), "the file is right here");
-    assert!(bounds(cx, &fx, &format!("clipboard-card-{target}")).is_some());
-    let card_id = format!("clipboard-card-{target}");
-    cx.update_window(fx.handle, |_, w, cx| {
-        let at = gpui_kit::point(px(4.), px(4.));
-        w.click_at(SharedString::from(card_id), at, cx)
-    })
-    .unwrap();
-    settle(cx, &fx);
-    assert_eq!(active(cx, &fx), target);
-    keys(cx, &fx, "ctrl-v");
-    assert!(fx.root.join("alpha/notes.txt").exists());
-    assert!(!card(cx, &fx), "pasted here already");
+    go(cx, &fx, &fx.root.join("beta"));
+    run(cx, &fx, CommandId::SplitRight);
+    let right = active(cx, &fx);
+    go(cx, &fx, &fx.root.join("alpha"));
+    let has = |cx: &mut TestAppContext, pane: PaneId| {
+        bounds(cx, &fx, &format!("clipboard-icon-{pane}")).is_some()
+    };
+    assert!(has(cx, right) && !has(cx, left));
+    run(cx, &fx, CommandId::FocusNextPane);
+    assert!(has(cx, left) && !has(cx, right));
+    run(cx, &fx, CommandId::FocusNextPane);
+
+    assert_eq!(part(cx, &fx, "card"), None, "closed at first");
+    let icon = part(cx, &fx, "icon").unwrap();
+    let card = open_card(cx, &fx).expect("open");
+    assert!(card.right() < icon.left() && card.bottom() == icon.bottom());
+    let between = (card.right() + icon.left()) / 2.;
+    for x in [between, card.center().x] {
+        hover(cx, &fx, gpui_kit::point(x, icon.center().y));
+        assert!(part(cx, &fx, "card").is_some(), "still open at {x:?}");
+    }
+    let away = card.origin - gpui_kit::point(px(0.), px(60.));
+    hover(cx, &fx, away);
+    assert_eq!(part(cx, &fx, "card"), None, "closed");
+
+    click(cx, &fx, right, "icon");
+    assert!(fx.root.join("alpha/notes.txt").exists(), "pasted");
+    assert!(!has(cx, right), "pasted here already");
 }
 
-/// Moving the focus between panes moves neither their cards nor their
-/// entries: a click that focuses a pane, and the second one of a double
+/// A double click in the corner of an unfocused pane: the first click brings
+/// the icon under the second, which must paste nothing.
+#[gpui_kit::test]
+fn a_double_click_that_brings_the_icon_does_not_paste(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    keys(cx, &fx, "ctrl-c");
+    go(cx, &fx, &fx.root.join("alpha"));
+    let at = part(cx, &fx, "icon").unwrap().center();
+    run(cx, &fx, CommandId::SplitDown);
+    run(cx, &fx, CommandId::FocusNextPane);
+    // The icon of the lower pane stood where the lone one's did.
+    let lower = fx
+        .ws
+        .read_with(cx, |ws, _| ws.workspace().active_tab().panes()[1]);
+    assert_ne!(active(cx, &fx), lower);
+    for click_count in [1, 2] {
+        let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+        vcx.simulate_event(gpui_kit::MouseDownEvent {
+            position: at,
+            button: gpui_kit::MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+        vcx.simulate_event(gpui_kit::MouseUpEvent {
+            position: at,
+            button: gpui_kit::MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+        settle(cx, &fx);
+        assert_eq!(active(cx, &fx), lower);
+        assert!(part(cx, &fx, "icon").unwrap().contains(&at));
+    }
+    assert!(!fx.root.join("alpha/notes.txt").exists());
+}
+
+/// Moving the focus between panes moves none of their entries: a click that focuses a pane, and the second one of a double
 /// click, land on what the user saw there.
 #[gpui_kit::test]
 fn focusing_a_pane_moves_nothing_in_it(cx: &mut TestAppContext) {
@@ -847,7 +910,7 @@ fn focusing_a_pane_moves_nothing_in_it(cx: &mut TestAppContext) {
             let mut all: Vec<_> = gpui_kit::base::test_support::snapshots(w)
                 .iter()
                 .filter_map(|e| Some((e.path().last()?.to_string(), e.bounds())))
-                .filter(|(id, _)| id.starts_with("entry-") || id.starts_with("clipboard-"))
+                .filter(|(id, _)| id.starts_with("entry-"))
                 .map(|(id, b)| (id, format!("{b:?}")))
                 .collect();
             all.sort();
@@ -864,17 +927,14 @@ fn focusing_a_pane_moves_nothing_in_it(cx: &mut TestAppContext) {
         run(cx, &fx, CommandId::FocusNextPane);
         run(cx, &fx, view);
         let before = drawn(cx);
-        let cards = before
-            .iter()
-            .filter(|(id, _)| id.starts_with("clipboard-card-"));
-        assert_eq!(cards.count(), 2, "one in each pane");
+        assert!(!before.is_empty() && icon(cx, &fx));
         run(cx, &fx, CommandId::FocusNextPane);
         assert_eq!(drawn(cx), before, "{view:?}");
     }
 }
 
 #[gpui_kit::test]
-fn toasts_stand_clear_of_the_card_in_every_layout(cx: &mut TestAppContext) {
+fn toasts_stand_clear_of_the_icon_in_every_layout(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     select(cx, &fx, "n");
     keys(cx, &fx, "ctrl-c");
@@ -891,23 +951,23 @@ fn toasts_stand_clear_of_the_card_in_every_layout(cx: &mut TestAppContext) {
                 ws.show_toast(ToastKind::Info, "Hello".into(), cx)
             });
             settle(cx, &fx);
-            let (toasts, card) = (
+            let (toasts, icon) = (
                 bounds(cx, &fx, "toasts").unwrap(),
-                part(cx, &fx, "card").unwrap(),
+                part(cx, &fx, "icon").unwrap(),
             );
             assert!(
-                toasts.bottom() < card.top() && toasts.bottom() > card.top() - px(60.),
-                "{layout}, status bar {bar}: {toasts:?} {card:?}"
+                toasts.bottom() < icon.top() && toasts.bottom() > icon.top() - px(60.),
+                "{layout}, status bar {bar}: {toasts:?} {icon:?}"
             );
         }
     }
 }
 
 /// In every view, with Folder Peek and without, the last entry scrolls
-/// clear of the card. Details and Tiles still draw behind it; List's columns
+/// clear of the icon. Details and Tiles still draw behind it; List's columns
 /// end above it.
 #[gpui_kit::test]
-fn the_last_entry_scrolls_clear_of_the_card(cx: &mut TestAppContext) {
+fn the_last_entry_scrolls_clear_of_the_icon(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let many = fx.root.join("alpha");
     for i in 0..400 {
@@ -927,30 +987,30 @@ fn the_last_entry_scrolls_clear_of_the_card(cx: &mut TestAppContext) {
         cx.update(|cx| AppState::update_settings(cx, |s| s.folder_peek = peek));
         run(cx, &fx, view);
         keys(cx, &fx, "ctrl-home");
-        let card = part(cx, &fx, "card").unwrap();
+        let icon = part(cx, &fx, "icon").unwrap();
         let behind = (0..400).any(|i| {
             let path = many.join(format!("f{i:03}.txt"));
             bounds(cx, &fx, &format!("entry-{}", s(&path)))
-                .is_some_and(|b| b.top() < card.bottom() && b.bottom() > card.center().y)
+                .is_some_and(|b| b.top() < icon.bottom() && b.bottom() > icon.center().y)
         });
         assert!(
             behind || (peek && view == CommandId::ViewList),
-            "{view:?}, peek {peek}: entries show behind the card"
+            "{view:?}, peek {peek}: entries show behind the icon"
         );
         keys(cx, &fx, "ctrl-end");
         let last = format!("entry-{}", s(&many.join("f399.txt")));
         let last = bounds(cx, &fx, &last)
             .unwrap_or_else(|| panic!("{view:?}, peek {peek}: the last entry is drawn"));
         assert!(
-            last.bottom() <= card.top(),
-            "{view:?}, peek {peek}: {last:?} {card:?}"
+            last.bottom() <= icon.top(),
+            "{view:?}, peek {peek}: {last:?} {icon:?}"
         );
     }
 }
 
 /// So does the last photo of the Images view, which lays out its own rows.
 #[gpui_kit::test]
-fn the_last_photo_scrolls_clear_of_the_card(cx: &mut TestAppContext) {
+fn the_last_photo_scrolls_clear_of_the_icon(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let many = fx.root.join("alpha");
     for i in 0..60 {
@@ -964,37 +1024,38 @@ fn the_last_photo_scrolls_clear_of_the_card(cx: &mut TestAppContext) {
     for key in ["end", "home", "end"] {
         keys(cx, &fx, key);
     }
-    let card = part(cx, &fx, "card").unwrap();
+    let icon = part(cx, &fx, "icon").unwrap();
     let last = format!("entry-{}", s(&many.join("p59.png")));
     let last = bounds(cx, &fx, &last).expect("the last photo is drawn");
-    assert!(last.bottom() <= card.top(), "{last:?} {card:?}");
+    assert!(last.bottom() <= icon.top(), "{last:?} {icon:?}");
 }
 
 /// A Cut the system refuses leaves the clipboard as it was, and with it a
-/// card that was dismissed.
+/// icon that was dismissed.
 #[gpui_kit::test]
-fn a_refused_cut_brings_no_dismissed_card_back(cx: &mut TestAppContext) {
+fn a_refused_cut_brings_no_dismissed_icon_back(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     select(cx, &fx, "n");
     keys(cx, &fx, "ctrl-c");
     go(cx, &fx, &fx.root.join("alpha"));
     let id = active(cx, &fx);
+    open_card(cx, &fx).unwrap();
     click(cx, &fx, id, "dismiss");
     fx.clipboard.refuse_cut(Some("Not the owner"));
     let zeta = vec![s(&fx.root.join("zeta.md"))];
     cx.update(|cx| ui::clipboard::publish(zeta, Op::Cut, cx).detach());
     settle(cx, &fx);
-    assert!(!card(cx, &fx));
+    assert!(!icon(cx, &fx));
 }
 
-/// A drag drops on what the card covers.
+/// A drag drops on what the icon covers.
 #[gpui_kit::test]
-fn the_card_is_away_during_a_drag(cx: &mut TestAppContext) {
+fn the_icon_is_away_during_a_drag(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     select(cx, &fx, "n");
     keys(cx, &fx, "ctrl-c");
     go(cx, &fx, &fx.root.join("alpha"));
-    let over = part(cx, &fx, "card").unwrap().center();
+    let over = part(cx, &fx, "icon").unwrap().center();
     let dragged = ExternalPaths(vec![fx.root.join("zeta.md")].into());
     let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
     vcx.simulate_event(FileDropEvent::Entered {
@@ -1002,10 +1063,10 @@ fn the_card_is_away_during_a_drag(cx: &mut TestAppContext) {
         paths: dragged,
     });
     settle(cx, &fx);
-    assert!(!card(cx, &fx));
+    assert!(!icon(cx, &fx));
     let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
     vcx.simulate_event(FileDropEvent::Submit { position: over });
     settle(cx, &fx);
     assert!(fx.root.join("alpha/zeta.md").exists());
-    assert!(card(cx, &fx));
+    assert!(icon(cx, &fx));
 }

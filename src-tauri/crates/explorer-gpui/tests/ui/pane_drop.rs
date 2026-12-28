@@ -967,20 +967,64 @@ fn a_pane_moves_out_of_a_nested_split(cx: &mut TestAppContext) {
     assert_same_box(highlight, now, "back");
 }
 
-/// Over itself, or on the side of the other it is on already, a pane has
-/// nowhere to go; nor after Escape, nor off the panes.
+/// Over itself a pane goes above or below the one that takes its room, into
+/// the box that was lit.
 #[gpui_kit::test]
-fn a_pane_that_would_not_move_lights_nothing(cx: &mut TestAppContext) {
+fn a_pane_held_over_itself_moves_above_or_below(cx: &mut TestAppContext) {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID] {
+        for side in [Side::Up, Side::Down] {
+            let (fx, left, right) = two_panes(cx, layout, Grip::Bar);
+            let case = format!("{layout}, {side:?}");
+            let from = grip_at(cx, &fx, right, Grip::Bar);
+            let own = whole_box(cx, &fx, right);
+            let to = point(own.center().x, edge(own, side, 90.).y);
+            hold(cx, &fx, from, to);
+            let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+            assert!(highlight.size.width > own.size.width * 1.5, "{case}: wide");
+            let cursor = cx.update(|cx| cx.active_drag_cursor_style());
+            assert_eq!(cursor, Some(CursorStyle::Arrow), "{case}: allowed");
+            release(cx, &fx, to);
+            assert_side(cx, &fx, (right, left), side, &case);
+            assert_same_box(highlight, whole_box(cx, &fx, right), &case);
+            cx.update_window(fx.handle, |_, w, _| w.remove_window())
+                .unwrap();
+        }
+    }
+
+    // Beside two others, it goes by the one that will be there.
+    let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Bar);
+    run(cx, &fx, CommandId::SplitDown);
+    let lower = panes(cx, &fx)[2];
+    let from = grip_at(cx, &fx, left, Grip::Bar);
+    let to = edge(frame(cx, &fx, left), Side::Down, 40.);
+    hold(cx, &fx, from, to);
+    let highlight = lit(cx, &fx).expect("lit");
+    release(cx, &fx, to);
+    assert_eq!(panes(cx, &fx), [right, lower, left]);
+    assert_same_box(highlight, frame(cx, &fx, left), "nested");
+}
+
+/// The side a pane is on already is offered, over itself and over the other:
+/// its own box lights, and a drop there changes nothing. Where it was picked
+/// up, off the panes and after Escape nothing lights.
+#[gpui_kit::test]
+fn a_pane_can_be_dropped_where_it_is(cx: &mut TestAppContext) {
     let (fx, left, right) = two_panes(cx, DEFAULT_ID, Grip::Bar);
     let from = grip_at(cx, &fx, left, Grip::Bar);
     let (own, other) = (frame(cx, &fx, left), frame(cx, &fx, right));
-    let stays = [
-        own.center(),
-        edge(own, Side::Down, 20.),
-        edge(other, Side::Left, 40.),
-        point(other.center().x, px(799.)),
-    ];
-    for at in stays {
+    for at in [edge(own, Side::Left, 40.), edge(other, Side::Left, 40.)] {
+        hold(cx, &fx, from, at);
+        assert_same_box(lit(cx, &fx).expect("lit"), own, "its own box");
+        let cursor = cx.update(|cx| cx.active_drag_cursor_style());
+        assert_eq!(cursor, Some(CursorStyle::Arrow));
+        release(cx, &fx, at);
+        assert_eq!(panes(cx, &fx), [left, right]);
+        assert_eq!(frame(cx, &fx, left), own);
+        assert_eq!(active(cx, &fx), right, "nor is it focused");
+        assert!(cx.update(|cx| !cx.has_active_drag()), "over");
+    }
+    let near = from + point(px(-30.), px(10.));
+    for at in [near, point(other.center().x, px(799.))] {
         hold(cx, &fx, from, at);
         assert_eq!(lit(cx, &fx), None, "dark at {at:?}");
         let cursor = cx.update(|cx| cx.active_drag_cursor_style());
@@ -1179,10 +1223,36 @@ fn a_tall_preview_docks_in_the_box_that_was_lit(cx: &mut TestAppContext) {
     }
 }
 
-/// Over itself, at the edge it is on or off the panes the preview has
-/// nowhere to go; nor after Escape.
+/// Over itself the preview goes to the edges next to its own, by its own box.
 #[gpui_kit::test]
-fn a_preview_that_would_not_move_lights_nothing(cx: &mut TestAppContext) {
+fn the_preview_held_over_itself_moves_to_the_next_edge(cx: &mut TestAppContext) {
+    let fx = with_preview(cx, PreviewGrip::Handle, |_| {});
+    for (dock, side) in [
+        ("bottom", Side::Down),
+        ("right", Side::Right),
+        ("top", Side::Up),
+        ("right", Side::Right),
+    ] {
+        let own = preview_box(cx, &fx);
+        let from = preview_grip_at(cx, &fx, PreviewGrip::Handle);
+        // Well along the edge from the handle, where nothing is lit yet.
+        let to = match side {
+            Side::Up | Side::Down => edge(own, side, 12.) + point(px(80.), px(0.)),
+            Side::Left | Side::Right => edge(own, side, 12.),
+        };
+        hold(cx, &fx, from, to);
+        let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{dock}: lit"));
+        release(cx, &fx, to);
+        assert_eq!(position(cx), dock);
+        assert_same_box(highlight, preview_box(cx, &fx), dock);
+    }
+}
+
+/// The edge the preview is on is offered too, and a drop there changes
+/// nothing, Auto included. Where it was picked up, off the panes and after
+/// Escape nothing lights.
+#[gpui_kit::test]
+fn the_preview_can_be_dropped_where_it_is(cx: &mut TestAppContext) {
     let fx = with_preview(cx, PreviewGrip::Handle, |s| {
         s.preview_pane_position = "auto".into();
     });
@@ -1190,13 +1260,15 @@ fn a_preview_that_would_not_move_lights_nothing(cx: &mut TestAppContext) {
     let room = dock_room(cx, &fx);
     let from = preview_grip_at(cx, &fx, PreviewGrip::Handle);
     let side = find(cx, &fx, "sidebar").expect("sidebar").center();
-    let stays = [
-        own.center(),
-        edge(own, Side::Up, 40.),
-        point(own.left() - px(20.), room.center().y),
-        side,
-    ];
-    for at in stays {
+    let beside = point(own.left() - px(20.), room.center().y);
+    for at in [edge(own, Side::Right, 40.), beside] {
+        hold(cx, &fx, from, at);
+        assert_same_box(lit(cx, &fx).expect("lit"), own, "its own box");
+        release(cx, &fx, at);
+        assert_eq!(position(cx), "auto");
+        assert!(cx.update(|cx| !cx.has_active_drag()), "over");
+    }
+    for at in [from + point(px(10.), px(30.)), side] {
         hold(cx, &fx, from, at);
         assert_eq!(lit(cx, &fx), None, "dark at {at:?}");
         let cursor = cx.update(|cx| cx.active_drag_cursor_style());

@@ -27,8 +27,18 @@ const EDGE_MAX: f32 = 160.0;
 /// a hand resting on a boundary does not flip it.
 const HOLD: f32 = 0.06;
 
+/// What a pane on the `held` side of its neighbour, dragged over itself,
+/// offers of its own box: that side, where it stays, and the two next to it.
+/// Towards the neighbour, the neighbour itself is there to drop on.
+pub fn sides_over_itself(held: Side) -> [Side; 3] {
+    match held.axis() {
+        Axis::Row => [held, Side::Up, Side::Down],
+        Axis::Column => [held, Side::Left, Side::Right],
+    }
+}
+
 /// Which of the `sides` of `area` a drag at `at` opens a pane on. `lit` is
-/// the side already lit there, if any.
+/// the side already lit there, if any; it holds only as one of them.
 pub fn side_at(
     area: &Rect,
     at: (f32, f32),
@@ -53,7 +63,7 @@ pub fn side_at(
     };
     let nearest = (sides.iter().copied()).min_by(|a, b| share(*a).total_cmp(&share(*b)))?;
     let side = lit
-        .filter(|lit| share(*lit) <= share(nearest) + HOLD)
+        .filter(|lit| sides.contains(lit) && share(*lit) <= share(nearest) + HOLD)
         .unwrap_or(nearest);
     let limit = if lit == Some(side) { 1.0 + HOLD } else { 1.0 };
     (share(side) <= limit).then_some(side)
@@ -240,6 +250,28 @@ mod tests {
         assert_eq!(at((110.0, 340.0)), Some(Side::Up));
         assert_eq!(at((110.0, 360.0)), Some(Side::Down));
         assert_eq!(at((1000.0, 340.0)), Some(Side::Right));
+        let lit = Some(Side::Left);
+        let held = side_at(&PANE, (110.0, 340.0), &docks, Middle::Splits, lit, 1.0);
+        assert_eq!(held, Some(Side::Up), "nor does it hold from before");
+    }
+
+    #[test]
+    fn over_itself_a_pane_stays_at_its_outer_side_and_moves_to_the_next() {
+        let at = |held, p| {
+            let sides = sides_over_itself(held);
+            side_at(&PANE, p, &sides, Middle::Splits, None, 1.0)
+        };
+        for (p, side) in [
+            ((1090.0, 350.0), Side::Right),
+            ((600.0, 640.0), Side::Down),
+            ((600.0, 60.0), Side::Up),
+            // Nothing leads back to the neighbour on the left.
+            ((110.0, 400.0), Side::Down),
+        ] {
+            assert_eq!(at(Side::Right, p), Some(side), "{p:?}");
+        }
+        assert_eq!(at(Side::Down, (110.0, 350.0)), Some(Side::Left));
+        assert_eq!(at(Side::Down, (600.0, 640.0)), Some(Side::Down));
     }
 
     #[test]

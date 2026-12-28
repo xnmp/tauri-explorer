@@ -1,7 +1,9 @@
 //! A sidebar place, a folder or one of this window's tabs that is not showing
 //! dropped on a pane's edge opens in a new pane there (#2369), and another pane of
 //! the tab moves there (#2466). The preview moves to another edge of them all
-//! (#2469). Which side, where and how the highlight moves is `domain::pane_drop`.
+//! (#2469). Over itself, a pane being moved goes beside the one that takes its
+//! room, or stays (#2477). Which side, where and how the highlight moves is
+//! `domain::pane_drop`.
 //!
 //! What is lit is worked out anew each frame, from the drag in flight and
 //! the boxes and drop targets that frame placed, and a release opens a pane
@@ -23,7 +25,7 @@ use crate::domain::pane_reveal::Reveal;
 use crate::domain::preview::{dock_box, DockPosition};
 use crate::domain::wire;
 use crate::model::pane::PaneState;
-use crate::model::workspace::{PaneId, Side};
+use crate::model::workspace::{Node, PaneId, Side};
 use crate::ui::layout;
 use crate::ui::mutations;
 use crate::ui::pane::EntryDrag;
@@ -145,41 +147,55 @@ impl WorkspaceView {
             return None;
         }
         let point = (f32::from(at.x), f32::from(at.y));
-        if (cx.active_drag_value::<PaneGrip>())
-            .is_some_and(|d| d.moves == Moves::Preview && d.source == cx.weak_entity())
-        {
-            return self.preview_dock_at(point, window, cx);
+        let tk = Tokens::in_window(window, cx);
+        if let Some(grip) = cx.active_drag_value::<PaneGrip>() {
+            if grip.barely_moved(at, tk.scale) {
+                return None;
+            }
+            if grip.moves == Moves::Preview && grip.source == cx.weak_entity() {
+                return self.preview_dock_at(point, window, cx);
+            }
         }
         let (dragged, middle) = self.opens_in_pane(cx)?;
-        let (beside, area) = self.pane_drop.pane_at(point)?;
-        if self.dialog_pane(cx) == Some(beside) {
+        let (under, area) = self.pane_drop.pane_at(point)?;
+        if self.dialog_pane(cx) == Some(under) {
             return None;
         }
         if cx.active_drag_value::<EntryDrag>().is_some() {
-            let on_crumb = (self.nav_measures.get(&beside))
+            let on_crumb = (self.nav_measures.get(&under))
                 .is_some_and(|m| m.crumb_boxes.borrow().iter().any(|b| b.contains(&at)));
-            if on_crumb || self.panes.get(&beside)?.read(cx).has_drop_target(at) {
+            if on_crumb || self.panes.get(&under)?.read(cx).has_drop_target(at) {
                 return None;
             }
         }
-        let tk = Tokens::in_window(window, cx);
-        let lit = self.pane_drop.lit.filter(|l| l.beside == Some(beside));
-        let side = pane_drop::side_at(
-            &area,
-            point,
-            &Side::ALL,
-            middle,
-            lit.map(|l| l.side),
-            tk.scale,
-        )?;
+        let root = self.staying(self.model.active_tab());
+        let side_at = |sides: &[Side], lit: Option<NewPane>| {
+            pane_drop::side_at(&area, point, sides, middle, lit.map(|l| l.side), tk.scale)
+        };
+        let lit = self.pane_drop.lit;
+        let (beside, side) = match dragged {
+            Dragged::Pane(pane) if pane == under => {
+                let (_, held, _) = root.sibling_context(pane)?;
+                let side = side_at(&pane_drop::sides_over_itself(held), lit)?;
+                match side == held {
+                    // Beside itself it stays.
+                    true => (pane, side),
+                    false => (self.pane_behind(root.clone().remove(pane)?, point)?, side),
+                }
+            }
+            _ => {
+                let lit = lit.filter(|l| l.beside == Some(under));
+                (under, side_at(&Side::ALL, lit)?)
+            }
+        };
         let gap = tk.px(layout::tokens(window, cx).pane_divider / 2.0) * 2.;
         let gap = f32::from(gap);
         let rect = match dragged {
             // The room it leaves goes to its neighbour, so its new box can
             // reach past `beside`'s present one.
             Dragged::Pane(pane) => {
-                let root = self.staying(self.model.active_tab());
-                let root = root.moved(pane, beside, side)?;
+                // On the side it has already, it stays in the box it has.
+                let root = root.moved(pane, beside, side).unwrap_or(root);
                 pane_drop::pane_box(&root, &pane, &self.pane_drop.all()?, gap)?
             }
             Dragged::Folder(_) | Dragged::Tab(_) => pane_drop::new_pane(&area, side, gap),
@@ -188,7 +204,15 @@ impl WorkspaceView {
         Some(NewPane { beside, side, rect })
     }
 
-    /// Where a release of the preview at `at` docks it, if that moves it.
+    /// The pane at `at` once the panes are laid out as `rest`.
+    fn pane_behind(&self, rest: Node, at: (f32, f32)) -> Option<PaneId> {
+        let all = self.pane_drop.all()?;
+        // Without gutters: they would be nothing to see.
+        let area = |pane: &PaneId| pane_drop::pane_box(&rest, pane, &all, 0.0);
+        (rest.panes().into_iter()).find(|pane| area(pane).is_some_and(|b| b.contains(at)))
+    }
+
+    /// Where a release of the preview at `at` docks it.
     fn preview_dock_at(
         &self,
         at: (f32, f32),
@@ -202,21 +226,24 @@ impl WorkspaceView {
             let (size, gap) = self.dock_size(position, &settings, &tk, &lt, cx);
             dock_box(&room, position, size.into(), gap.into(), tk.scale)
         };
+        // Over itself, by its own box: narrow, it is all near one edge of
+        // the room.
         let now = preview::dock_position(&settings, window);
-        // A tall one covers most of the room, so over itself the window's
-        // edges still count: not the top, where its grips are.
-        let (sides, middle) = match dock(now).contains(at) {
-            true => (&[Side::Right, Side::Down][..], Middle::Keeps),
-            false => (&DockPosition::SIDES[..], Middle::Splits),
-        };
+        let own = dock(now);
+        let mut sides = DockPosition::SIDES.to_vec();
+        let mut area = room;
+        if own.contains(at) {
+            let held = sides.iter().find(|s| DockPosition::on(**s) == Some(now));
+            let offered = pane_drop::sides_over_itself(*held?);
+            sides.retain(|side| offered.contains(side));
+            area = own;
+        }
         let lit = self.pane_drop.lit.map(|l| l.side);
-        let lit = lit.filter(|side| sides.contains(side));
-        let side = pane_drop::side_at(&room, at, sides, middle, lit, tk.scale)?;
-        let position = DockPosition::on(side).filter(|p| *p != now)?;
+        let side = pane_drop::side_at(&area, at, &sides, Middle::Splits, lit, tk.scale)?;
         Some(NewPane {
             beside: None,
             side,
-            rect: dock(position),
+            rect: dock(DockPosition::on(side)?),
         })
     }
 
@@ -318,7 +345,8 @@ impl WorkspaceView {
         };
         let Some(beside) = place.beside else {
             mutations::cancel_drag(window, cx);
-            if let Some(position) = DockPosition::on(place.side) {
+            let now = preview::dock_position(&self.effective_settings(cx), window);
+            if let Some(position) = DockPosition::on(place.side).filter(|p| *p != now) {
                 self.dock_preview(|_| position.into(), cx);
             }
             return true;

@@ -7945,11 +7945,11 @@ fn a_breadcrumb_caret_lists_the_child_folders_and_a_row_opens_one(cx: &mut TestA
 
     // Home is the root: crumbs alpha (0) and inner (1). The caret before
     // `inner` lists alpha's folders, not its file, in `list_directory`'s
-    // `Intl.Collator` order (not numeric: b10 before b9).
+    // natural `Intl.Collator` order (b9 before b10, #2492).
     click(cx, caret(1));
     assert_eq!(
         texts_in(cx, &fx, "popup-menu"),
-        ["b10", "b9", "inner", "Zed"]
+        ["b9", "b10", "inner", "Zed"]
     );
     let (sep, menu) = (
         find_bounds(cx, &fx, caret(1)),

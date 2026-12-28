@@ -116,6 +116,33 @@ describe("sortEntries", () => {
     sortEntries(mockEntries);
     expect(mockEntries).toEqual(original);
   });
+
+  it("sorts numbered names naturally (chapters, leading zeros, dates, versions, long runs)", () => {
+    const f = (name: string): FileEntry => ({ name, path: `/${name}`, kind: "file", size: 0, modified: "" });
+    const names = (list: readonly string[]) => sortEntries(list.map(f)).map((e) => e.name);
+
+    expect(names(["chapter 20", "chapter 2", "chapter 10", "chapter 1", "chapter 11", "chapter 3", "chapter 9"])).toEqual([
+      "chapter 1",
+      "chapter 2",
+      "chapter 3",
+      "chapter 9",
+      "chapter 10",
+      "chapter 11",
+      "chapter 20",
+    ]);
+    // Already-sorted check rejects lexicographic order ("file10" before "file2") and re-sorts.
+    expect(names(["file10", "file2"])).toEqual(["file2", "file10"]);
+    expect(names(["v1.10.0", "v1.2.10", "v1.2.9", "v1.2.0"])).toEqual(["v1.2.0", "v1.2.9", "v1.2.10", "v1.10.0"]);
+    expect(names(["2026-1-10", "2026-1-2", "2026-10-1", "2026-2-1"])).toEqual(["2026-1-2", "2026-1-10", "2026-2-1", "2026-10-1"]);
+    // Longer than JS MAX_SAFE_INTEGER and u128 (>40 digits).
+    const bigA = "n" + "9".repeat(45);
+    const bigB = "n1" + "0".repeat(45);
+    expect(names([bigB, bigA])).toEqual([bigA, bigB]);
+    // Leading zeros compare equal numerically, so trailing text decides.
+    expect(names(["007b", "7a"])).toEqual(["7a", "007b"]);
+    // Type sort tie-breaks by natural name order too.
+    expect(sortEntries([f("file10.txt"), f("file2.txt")], "type").map((e) => e.name)).toEqual(["file2.txt", "file10.txt"]);
+  });
 });
 
 describe("filterHidden", () => {

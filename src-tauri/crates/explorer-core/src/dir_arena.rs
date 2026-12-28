@@ -883,9 +883,9 @@ struct NameSlot {
 }
 
 /// Bit 63: `is_not_dir` (0 = dir, 1 = file)
-/// Bit 62: `1` when the packed ranks cannot decide (a byte up to the 8th has
-/// no collation rank: non-ASCII, a control, or a locale without the rank table)
-/// Bits 55..0: collation ranks of the first 7 bytes (big-endian packed, 0 past the end)
+/// Bit 62: `1` when the packed ranks cannot decide (unranked byte, contraction,
+/// or a digit run over 254 significant digits / followed by an unranked byte)
+/// Bits 55..0: packed ranks / numeric prefix of the first 7 bytes (`NameCollator::prefix_key`)
 const PREFIX_SLOW_BIT: u64 = 1u64 << 62;
 const PREFIX_BYTES_MASK: u64 = (1u64 << 56) - 1;
 

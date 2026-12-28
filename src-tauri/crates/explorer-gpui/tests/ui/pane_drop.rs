@@ -1120,9 +1120,11 @@ fn a_pane_takes_a_whole_side_of_several(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_new_pane_takes_a_whole_side_of_several(cx: &mut TestAppContext) {
     for tab in [false, true] {
-        let fx = fixture(cx);
+        let fx = fixture_without_controls(cx);
         if tab {
             open_tab(cx, &fx, "work/assets");
+            // A third tab keeps the strip, so the panes' area, as it was.
+            open_tab(cx, &fx, "work/other");
             show_tab(cx, &fx, 0);
         }
         run(cx, &fx, CommandId::SplitRight);

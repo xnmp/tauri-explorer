@@ -2,7 +2,7 @@
 
 Where the design of the native app and its shared crates (`explorer-gpui`,
 `explorer-platform`, `explorer-core`) is under strain, and which new
-abstractions are being asked for but have not earned their place. A daily
+abstractions are being asked for but have not earned their place. A weekly
 scheduled session keeps it current. The WebView shell is out of scope.
 
 An entry is a watch, not a task: most stay here and never become an issue. One is

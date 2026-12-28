@@ -127,10 +127,9 @@ impl WorkspaceView {
         self.pane_at_home(self.model.active_pane(), cx)
     }
 
-    /// Whether the active tab is a home screen and nothing else. A pane that
-    /// is closing no longer counts.
+    /// Whether the active tab is a home screen and nothing else.
     pub(super) fn home_alone(&self, cx: &App) -> bool {
-        self.at_home(cx) && self.staying(self.model.active_tab()).panes().len() == 1
+        self.at_home(cx) && self.model.active_tab().panes().len() == 1
     }
 
     pub(super) fn open_home_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {

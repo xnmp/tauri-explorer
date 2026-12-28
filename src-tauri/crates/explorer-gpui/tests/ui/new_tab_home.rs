@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use explorer_gpui::domain::clipboard::{Content, Lead, Offer, Op};
 use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::domain::layout::{BEVEL_ID, DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID};
 use explorer_gpui::domain::settings::Settings;
 use explorer_gpui::domain::toast::ToastKind;
 use explorer_gpui::model::watch::ManualWatcher;
@@ -179,15 +180,12 @@ fn closed(cx: &mut TestAppContext) -> usize {
 }
 
 #[gpui_kit::test]
-fn a_new_tab_shows_only_the_home_screen_and_takes_typing(cx: &mut TestAppContext) {
+fn a_new_tab_shows_the_home_screen_and_takes_typing(cx: &mut TestAppContext) {
     let fx = roomy(cx);
-    assert!(find(cx, &fx, "sidebar").is_some());
     keys(cx, &fx, "ctrl-t");
     assert_eq!(tabs(cx, &fx), 2);
     assert!(find(cx, &fx, "home-search").is_some());
-    for gone in ["sidebar", "address-bar", "status-bar"] {
-        assert!(find(cx, &fx, gone).is_none(), "{gone}");
-    }
+    assert!(find(cx, &fx, "address-bar").is_none());
     assert!(texts(cx, &fx, "tab").iter().any(|t| t == "New tab"));
     let names = texts(cx, &fx, "home-place");
     assert_eq!(
@@ -203,6 +201,46 @@ fn a_new_tab_shows_only_the_home_screen_and_takes_typing(cx: &mut TestAppContext
     );
     typed(cx, &fx, "ree");
     assert_eq!(texts(cx, &fx, "home-result-0")[0], "Reefs");
+}
+
+/// The home screen has the file pane's place and no more: what is around it
+/// stays put as it opens, and as it gives way to a folder (#2518).
+#[gpui_kit::test]
+fn the_home_screen_takes_only_the_file_panes_space(cx: &mut TestAppContext) {
+    for layout in [
+        DEFAULT_ID,
+        FLOATING_ISLANDS_ID,
+        TERMINAL_ID,
+        BEVEL_ID,
+        "soft-cards",
+    ] {
+        for sidebar in [true, false] {
+            let fx = fixture(cx, (1200., 800.), |s| {
+                s.layout_theme = layout.into();
+                s.show_preview_pane = true;
+                s.show_sidebar = sidebar;
+            });
+            let around = |cx: &mut TestAppContext| {
+                ["sidebar", "preview-pane", "status-bar", "pane-column"]
+                    .map(|id| (id, find(cx, &fx, id)))
+            };
+            let before = around(cx);
+            let shown = before.iter().filter(|(_, b)| b.is_some()).count();
+            assert_eq!(shown, 3 + usize::from(sidebar), "{layout}: {before:?}");
+            keys(cx, &fx, "ctrl-t");
+            assert_eq!(around(cx), before, "{layout}");
+            let column = before[3].1.unwrap();
+            let home = find(cx, &fx, "home").unwrap();
+            assert!(
+                home.left() >= column.left() && home.right() <= column.right(),
+                "{layout}: {home:?} in {column:?}"
+            );
+            keys(cx, &fx, "enter");
+            assert_eq!(around(cx), before, "{layout}");
+            cx.update_window(fx.handle, |_, w, _| w.remove_window())
+                .unwrap();
+        }
+    }
 }
 
 #[gpui_kit::test]
@@ -325,13 +363,13 @@ fn commands_leave_the_folder_behind_the_home_screen_alone(cx: &mut TestAppContex
         CommandId::NewFolder,
         CommandId::NewFile,
         CommandId::GoUp,
-        CommandId::ToggleSidebar,
     ] {
         run(cx, &fx, id);
         assert!(at_home(cx, &fx), "{id:?}");
     }
     assert_eq!(names(&app), before);
-    assert!(cx.read(|cx| AppState::get(cx).settings.show_sidebar));
+    run(cx, &fx, CommandId::ToggleSidebar);
+    assert!(find(cx, &fx, "sidebar").is_none());
 }
 
 #[gpui_kit::test]
@@ -537,26 +575,6 @@ fn copied_files_leave_no_gap_under_a_home_screens_notices(cx: &mut TestAppContex
     assert_eq!(gap(cx), corner);
     keys(cx, &fx, "enter");
     assert!(gap(cx) > corner);
-}
-
-/// While the pane beside it slides away, a home screen is already the whole
-/// tab.
-#[gpui_kit::test]
-fn a_closing_pane_no_longer_counts(cx: &mut TestAppContext) {
-    let fx = fixture(cx, (1200., 800.), |s| s.show_sidebar = false);
-    keys(cx, &fx, "ctrl-t");
-    go(cx, &fx, "Downloads");
-    run(cx, &fx, CommandId::CloseTab);
-    run(cx, &fx, CommandId::SplitRight);
-    run(cx, &fx, CommandId::FocusPaneLeft);
-    cx.update(|cx| cx.set_reduce_motion(false));
-    run(cx, &fx, CommandId::ClosePane);
-    assert_eq!(panes(cx, &fx).len(), 2, "still sliding");
-    run(cx, &fx, CommandId::ToggleSidebar);
-    assert!(
-        !cx.read(|cx| AppState::get(cx).settings.show_sidebar),
-        "a home screen's panels stay as set"
-    );
 }
 
 #[gpui_kit::test]

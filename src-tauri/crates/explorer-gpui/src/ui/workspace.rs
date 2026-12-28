@@ -2505,7 +2505,6 @@ impl WorkspaceView {
             has_recent: !AppState::get(cx).store.recent.is_empty(),
             picking: self.file_picker.is_some(),
             home: self.at_home(cx),
-            home_alone: self.home_alone(cx),
         }
     }
 
@@ -5205,8 +5204,7 @@ impl Render for WorkspaceView {
         // Floating Islands without the sidebar hoists a lone pane's Miller
         // columns into their own left island (`millerHoistedToIsland`,
         // #434); a split keeps them inline in each pane (#1699).
-        let home = self.home_alone(cx);
-        let hoist = lt.hoists_miller && !settings.show_sidebar && !split && !home;
+        let hoist = lt.hoists_miller && !settings.show_sidebar && !split && !self.at_home(cx);
         let mut hoisted = None;
         for id in &pane_ids {
             let pane = self.panes[id].clone();

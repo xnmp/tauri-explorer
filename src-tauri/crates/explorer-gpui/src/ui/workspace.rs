@@ -310,6 +310,8 @@ pub struct WorkspaceView {
     /// Each pane's navigation bar measurements (a split gives every pane
     /// its own bar, as `ExplorerPane.svelte` holds its `NavigationBar`).
     nav_measures: HashMap<PaneId, NavMeasure>,
+    /// The last Search in Files of this window, for this session.
+    last_search: Option<crate::ui::content_search::Memory>,
     /// The preview pane; it follows the active pane's selection.
     preview: Entity<PreviewView>,
     _preview_sub: Subscription,
@@ -547,6 +549,7 @@ impl WorkspaceView {
             filter_pane: None,
             picker: None,
             nav_measures: HashMap::new(),
+            last_search: None,
             split_epoch: 0,
             dimming: Default::default(),
             reveal: None,
@@ -2602,8 +2605,14 @@ impl WorkspaceView {
     /// the match's folder instead (`selectResult`).
     fn open_content_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let root = self.active_pane().read(cx).state.path().to_string();
-        let new = |w: &mut Window, cx: &mut Context<_>| ContentSearchView::new(root, w, cx);
+        let last = self.last_search.take();
+        let new = |w: &mut Window, cx: &mut Context<_>| ContentSearchView::new(root, last, w, cx);
         let view = self.open_dialog(Overlay::ContentSearch, new, window, cx);
+        // However it closes.
+        cx.observe_release(&view, |this, view, cx| {
+            this.last_search = view.memory(cx).or(this.last_search.take());
+        })
+        .detach();
         cx.subscribe_in(&view, window, |this, _, ev: &OpenMatch, window, cx| {
             this.overlay = None;
             this.focus_active(window, cx);
@@ -2622,9 +2631,15 @@ impl WorkspaceView {
                     cx.update(|cx| crate::ui::opened::record(&opened, cx));
                 }
                 if result.is_err() {
-                    if let Some(parent) = crate::domain::paths::parent(&path) {
-                        pane.update(cx, |p, cx| p.navigate(&parent, cx)).ok();
-                    }
+                    let name = wire::display(paths::basename(&path));
+                    let failed = format!("Could not open {name}");
+                    pane.update(cx, |p, cx| {
+                        cx.emit(PaneEvent::Toast(crate::ui::pane::ToastKind::Error, failed));
+                        if let Some(parent) = paths::parent(&path) {
+                            p.navigate(&parent, cx);
+                        }
+                    })
+                    .ok();
                 }
             })
             .detach();

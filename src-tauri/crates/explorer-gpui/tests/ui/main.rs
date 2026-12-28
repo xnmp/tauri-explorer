@@ -14,6 +14,7 @@ mod cross_pane;
 mod details;
 mod details_metadata;
 mod dialogs;
+mod distinct_name;
 mod drag_ghost;
 mod entry_lineage;
 mod fields;

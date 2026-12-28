@@ -380,11 +380,16 @@ impl TerminalPanel {
                 })
                 .filter_map(|(id, keys)| Some((id, keybindings::parse(&keys)?)))
                 .collect();
+        // A command keeps its key here even where a user binding on the same
+        // one takes it elsewhere.
         let core_bound = |id: CommandId, stroke: &Stroke| {
-            keybindings::bindings(overrides)
-                .into_iter()
+            let bound = keybindings::bindings(overrides).into_iter();
+            let own = bound
                 .filter(|(bound, _)| *bound == id)
-                .flat_map(|(_, keys)| keybindings::variants(&keys))
+                .map(|(_, keys)| keys);
+            (keybindings::effective(overrides, id).into_iter())
+                .chain(own)
+                .flat_map(|keys| keybindings::variants(&keys))
                 .filter_map(|keys| keybindings::parse(&keys))
                 .any(|steps| steps.len() == 1 && steps[0] == *stroke)
         };

@@ -353,18 +353,63 @@ fn default_splits_one_flat_surface(cx: &mut TestAppContext) {
     }
 }
 
-/// A press on the title, inside its pane, makes that the active one.
+/// A press on a pane's title makes it the active pane, wherever the layout
+/// draws the title, and leaves its selection alone (#2517). All of a raised
+/// corner is the title, not the text only.
 #[gpui_kit::test]
-fn a_press_on_a_title_in_its_pane_activates_it(cx: &mut TestAppContext) {
-    let fx = fixture(cx, DEFAULT_ID, 1280., |_| {});
-    run(cx, &fx, CommandId::SplitRight);
-    let left = panes(cx, &fx)[0];
-    assert_ne!(active(cx, &fx), left);
-    let title = SharedString::from(format!("pane-title-{left}"));
-    cx.update_window(fx.handle, |_, w, cx| w.click(title, cx))
-        .unwrap();
-    settle(cx, &fx);
-    assert_eq!(active(cx, &fx), left);
+fn a_press_on_a_title_activates_its_pane(cx: &mut TestAppContext) {
+    for layout in [
+        DEFAULT_ID,
+        FLOATING_ISLANDS_ID,
+        SOFT_CARDS_ID,
+        TERMINAL_ID,
+        BEVEL_ID,
+    ] {
+        let fx = fixture(cx, layout, 1280., |_| {});
+        cx.simulate_keystrokes(fx.handle, "down");
+        run(cx, &fx, CommandId::SplitRight);
+        let [left, right] = panes(cx, &fx)[..] else {
+            panic!("two panes")
+        };
+        let selected = |cx: &mut TestAppContext| {
+            fx.ws.read_with(cx, |ws, cx| {
+                let pane = ws.pane(left).expect("the left pane").read(cx);
+                pane.state.selected_paths()
+            })
+        };
+        let before = selected(cx);
+        assert!(!before.is_empty(), "{layout}: something selected");
+        let title = named(cx, &fx, "proj")
+            .into_iter()
+            .min_by(|a, b| a.left().partial_cmp(&b.left()).unwrap())
+            .expect("the left pane's title");
+        let raised = find(cx, &fx, format!("pane-slot-{left}")).is_some();
+        let mut presses = vec![title.center()];
+        if raised {
+            // Left of the icon, and over the name.
+            let grip = find(cx, &fx, format!("pane-title-{left}")).unwrap();
+            presses.push(point(grip.left() - px(8.), grip.center().y));
+            presses.push(point(title.center().x, grip.top() - px(3.)));
+        }
+        for at in presses {
+            gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+                .simulate_click(at, Default::default());
+            settle(cx, &fx);
+            assert_eq!(active(cx, &fx), left, "{layout}: a press at {at:?}");
+            assert_eq!(selected(cx), before, "{layout}: the selection stays");
+            // The pane has the keyboard too.
+            cx.simulate_keystrokes(fx.handle, "up");
+            settle(cx, &fx);
+            assert_ne!(selected(cx), before, "{layout}: its list has the keys");
+            cx.simulate_keystrokes(fx.handle, "down");
+            settle(cx, &fx);
+            assert_eq!(selected(cx), before, "{layout}");
+            run(cx, &fx, CommandId::FocusNextPane);
+            assert_eq!(active(cx, &fx), right, "{layout}");
+        }
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
 }
 
 /// The names change with the first frame of a closing pane, not once it has

@@ -24,10 +24,8 @@ describe("vibrancyCoverageVariables defaults", () => {
   it("reproduces the previous fixed defaults at the default percent", () => {
     expect(vibrancyCoverageVariables(TRANSLUCENCY_OPACITY_DEFAULT)).toEqual({
       "--island-coverage": "0.983",
-      "--island-structural-coverage": "0.762",
       "--island-body-coverage": "0.15",
       "--island-coverage-dark": "0.545",
-      "--island-structural-coverage-dark": "0.48",
       "--island-body-coverage-dark": "0.3",
       "--material-window-coverage": "0.15",
       "--material-window-coverage-dark": "0.55",
@@ -111,7 +109,6 @@ describe("coverage mapping", () => {
     expect(darkCoverage(80).island).toBeGreaterThan(darkCoverage(60).island);
     for (const p of [20, 35, 50, 81, 100]) {
       const d = darkCoverage(p);
-      expect(d.structural / d.island).toBeCloseTo(0.48 / 0.545, 4);
       expect(d.body / d.island).toBeCloseTo(0.3 / 0.545, 4);
     }
   });
@@ -119,11 +116,11 @@ describe("coverage mapping", () => {
   it("keeps the curve v0.28/v0.29 shipped, so a saved value keeps its look (#1789 review)", () => {
     // Values the shipped curve gave; 81 is where a 65% Windows Backdrop
     // Opacity migrated to.
-    expect(darkCoverage(20)).toEqual({ island: 0.2, structural: 0.176147, body: 0.110092 });
-    expect(darkCoverage(81)).toEqual({ island: 0.807889, structural: 0.711535, body: 0.444709 });
-    expect(darkCoverage(99)).toEqual({ island: 0.989889, structural: 0.871829, body: 0.544893 });
-    expect(lightCoverage(81)).toEqual({ island: 0.992822, structural: 0.899511, body: 0.222222 });
-    expect(lightCoverage(100)).toEqual({ island: 1, structural: 1, body: 0.275 });
+    expect(darkCoverage(20)).toEqual({ island: 0.2, body: 0.110092 });
+    expect(darkCoverage(81)).toEqual({ island: 0.807889, body: 0.444709 });
+    expect(darkCoverage(99)).toEqual({ island: 0.989889, body: 0.544893 });
+    expect(lightCoverage(81)).toEqual({ island: 0.992822, body: 0.222222 });
+    expect(lightCoverage(100)).toEqual({ island: 1, body: 0.275 });
     expect(darkIslandAlpha(81)).toBeCloseTo(0.654, 3);
   });
 
@@ -150,7 +147,7 @@ describe("coverage mapping", () => {
 
   it("is monotonic non-decreasing in the slider for every output", () => {
     for (const fn of [lightCoverage, darkCoverage]) {
-      for (const key of ["island", "structural", "body"] as const) {
+      for (const key of ["island", "body"] as const) {
         for (let i = 1; i < percents.length; i++) {
           expect(fn(percents[i])[key], `${fn.name}.${key}@${percents[i]}`).toBeGreaterThanOrEqual(fn(percents[i - 1])[key]);
         }
@@ -161,7 +158,7 @@ describe("coverage mapping", () => {
   it("keeps every coverage in [0, 1] and body below 1 across the range", () => {
     for (const p of percents) {
       for (const c of [lightCoverage(p), darkCoverage(p)]) {
-        for (const v of [c.island, c.structural, c.body]) {
+        for (const v of [c.island, c.body]) {
           expect(v).toBeGreaterThanOrEqual(0);
           expect(v).toBeLessThanOrEqual(1);
         }
@@ -173,19 +170,16 @@ describe("coverage mapping", () => {
   it("derives a valid island alpha (0..1, finite) at every percent", () => {
     for (const p of percents) {
       for (const c of [lightCoverage(p), darkCoverage(p)]) {
-        for (const total of [c.island, c.structural]) {
-          const alpha = 1 - (1 - total) / (1 - c.body);
-          expect(Number.isFinite(alpha)).toBe(true);
-          expect(alpha).toBeGreaterThanOrEqual(0);
-          expect(alpha).toBeLessThanOrEqual(1);
-        }
+        const alpha = 1 - (1 - c.island) / (1 - c.body);
+        expect(Number.isFinite(alpha)).toBe(true);
+        expect(alpha).toBeGreaterThanOrEqual(0);
+        expect(alpha).toBeLessThanOrEqual(1);
       }
     }
   });
 
   it("makes light surfaces visibly more transparent at the minimum than at the default", () => {
     expect(lightCoverage(TRANSLUCENCY_OPACITY_MIN).island).toBeLessThan(0.9);
-    expect(lightCoverage(TRANSLUCENCY_OPACITY_MIN).structural).toBeLessThan(0.5);
     expect(lightCoverage(TRANSLUCENCY_OPACITY_MAX).island).toBe(1);
   });
 });

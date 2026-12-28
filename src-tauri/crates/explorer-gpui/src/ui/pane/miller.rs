@@ -587,7 +587,7 @@ impl PaneView {
                     .when(look.quiet_name, |d| {
                         d.text_color(tk.c(|t| t.text_secondary))
                     })
-                    .child(entry.name.clone().test_text(entry.name.clone())),
+                    .child(super::distinct_text::name(&entry.name, entry.diff_at)),
             )
             // `.col-chevron`: the WebView's thin 7px chevron, tertiary at
             // half strength, the accent at full on the path.

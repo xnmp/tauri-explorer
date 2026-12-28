@@ -61,6 +61,7 @@ fn fixture_with(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) 
     cx.executor().allow_parking();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.confirm_delete = true;
         state.settings.new_tab_home = false;
         state.blocking = BlockingPool::Executor;
         state.home = start.clone();

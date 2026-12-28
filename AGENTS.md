@@ -48,6 +48,7 @@ Port 1420 belongs to the main session. Agents use their own port and config. Che
 ## Workflow
 
 - Work happens off `dev` on `feat/` `fix/` `refactor/` `docs/` `test/` `chore/` branches. Each branch name must match an open issue whose title contains its slug (a hook checks this). `gh issue-ext` handles blocking and sub-issues. Squash-merge back to dev; never edit dev directly.
+- **Skip issues labelled `backlog`**: do not fix, comment on or close one, in any session, unless the owner asks for that issue by number. This holds even when your instructions say to work through every open issue.
 - Issue bodies need a `## Screenshots` section with checkboxes. Files go in `screenshots/<branch>/`, and the merge hook checks they exist. Use "None required" only when there is no user-visible effect. Browser specs write evidence PNGs only under `CAPTURE_EVIDENCE=1`. `evidence/` holds committed PR proof: don't ignore it.
 - The merge hook does not close issues: run `gh issue close N` yourself.
 - Agent worktrees start from `main`. Branch from `origin/dev`, check `git merge-base`, and use relative paths only.

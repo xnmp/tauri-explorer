@@ -76,6 +76,7 @@ use gpui_kit::*;
 
 use crate::domain::titlebar::WindowOs;
 use crate::domain::window_session::SavedFrame;
+use crate::model::workspace::Leaving;
 use crate::ui::app_state::AppState;
 use crate::ui::workspace::WorkspaceView;
 
@@ -641,26 +642,27 @@ pub fn open_file_picker(
     Ok((rx, window))
 }
 
-/// Transfers `tab_index` from `source` to the explorer window `target_client`
-/// (#2007): the target adopts the tab, then the source removes it. Returns
-/// `true` iff the target adopted it; otherwise `source` keeps the tab
-/// untouched. `at` is where it lands in the target's strip (a drop on
+/// Transfers a tab or pane (`what`) from `source` to the explorer window
+/// `target_client` (#2007): the target adopts it as a tab, then the source
+/// removes it. Returns `true` iff the target adopted it; otherwise `source`
+/// keeps it untouched, a pane in its split. `at` is where it lands in the target's strip (a drop on
 /// it), else after its last tab. Admission, adoption and removal run in this one synchronous
 /// call on the UI thread, so nothing can interleave between them and the
 /// WebView's claim/confirm registry (separate JS contexts) is not needed.
 pub fn transfer_tab(
     source: Entity<WorkspaceView>,
-    tab_index: usize,
+    what: impl Into<Leaving>,
     target_client: u64,
     at: Option<usize>,
     source_window: &mut Window,
     cx: &mut App,
 ) -> bool {
+    let what = what.into();
     let source_client = source.read(cx).client_id();
     if source_client == target_client {
         return false;
     }
-    let Some((saved, peeks)) = source.read(cx).capture_tab(tab_index, cx) else {
+    let Some((saved, peeks)) = source.read(cx).capture_leaving(what, cx) else {
         return false;
     };
     let (target_handle, target_ws) = {
@@ -687,23 +689,28 @@ pub fn transfer_tab(
         return false;
     }
     source.update(cx, |ws, cx| {
-        ws.remove_transferred_tab(tab_index, source_window, cx);
+        ws.remove_transferred(what, source_window, cx);
     });
     true
 }
 
-/// Tears off `tab_index` from `source` into a brand-new explorer window
+/// Tears off a tab or pane (`what`) from `source` into a brand-new explorer window
 /// (preserving split layouts, view modes, and transient Folder Peek state)
 /// and selects the moved path in the new window's address bar.
-/// Source removes the tab ONLY after the new window opens.
+/// Source removes it ONLY after the new window opens.
 pub fn tear_off_tab(
     source: Entity<WorkspaceView>,
-    tab_index: usize,
+    what: impl Into<Leaving>,
     origin: Option<Point<Pixels>>,
     source_window: &mut Window,
     cx: &mut App,
 ) -> Option<(AnyWindowHandle, Entity<WorkspaceView>)> {
-    let (saved, peeks) = source.read(cx).capture_tab(tab_index, cx)?;
+    let what = what.into();
+    // A window's only tab is in a window of its own already.
+    if matches!(what, Leaving::Tab(_)) && source.read(cx).workspace().tabs().len() <= 1 {
+        return None;
+    }
+    let (saved, peeks) = source.read(cx).capture_leaving(what, cx)?;
     let path = saved.active_path().to_string();
     let parent = Some(source_window.bounds());
     let opened = open_workspace_window(
@@ -718,7 +725,7 @@ pub fn tear_off_tab(
         cx,
     )?;
     source.update(cx, |ws, cx| {
-        ws.remove_transferred_tab(tab_index, source_window, cx);
+        ws.remove_transferred(what, source_window, cx);
     });
     Some(opened)
 }

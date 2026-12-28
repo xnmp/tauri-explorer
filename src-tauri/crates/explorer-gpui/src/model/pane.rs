@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 use explorer_core::{DirArena, PaneModel, RowRef, ScanOptions, SortDirection, SortField, SortSpec};
 use explorer_platform::files::photo_info::PhotoInfo;
 
+use crate::domain::distinct_name::diff_points;
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow, TreePlace};
+use crate::domain::folder_views;
 use crate::domain::history::NavHistory;
 use crate::domain::image_resolution::Key;
 use crate::domain::manual_hidden::ManualHidden;
@@ -245,6 +247,9 @@ pub struct PaneState {
     pub folders: FolderListings,
     /// [`Self::has_media_entries`] of the listing's arena, once asked.
     has_media: OnceCell<bool>,
+    /// Where each name of the listing starts to differ from its neighbours'
+    /// (`distinct_name`), once asked.
+    diff_points: OnceCell<Vec<u32>>,
     /// Each listed entry's visible position ([`HIDDEN`] for none), by its
     /// index in the listing.
     positions: Vec<u32>,
@@ -288,6 +293,11 @@ pub struct PaneState {
     /// matches once applied.
     ai: crate::domain::ai_filter::State,
     pub view: ViewMode,
+    /// The pane's own view, while the listed folder shows another: its
+    /// remembered one, or Images for a folder of photos (#2493).
+    pane_view: Option<ViewMode>,
+    /// The view remembered for the folder being opened.
+    folder_view: Option<ViewMode>,
     pub selection: Selection,
     /// A folder the context menu was opened on from outside the listing
     /// (a Miller column entry): while it alone is selected, file commands
@@ -358,6 +368,7 @@ impl PaneState {
             from_cache: false,
             folders: FolderListings::default(),
             has_media: OnceCell::new(),
+            diff_points: OnceCell::new(),
             positions: Vec::new(),
             pending: None,
             reselect: None,
@@ -377,6 +388,8 @@ impl PaneState {
             filter_open: false,
             ai: Default::default(),
             view: ViewMode::Details,
+            pane_view: None,
+            folder_view: None,
             selection: Selection::default(),
             context_entry: None,
             edit: None,
@@ -409,6 +422,8 @@ impl PaneState {
         let mut pane = Self::split_at(source, source.path());
         pane.labels = source.labels.clone();
         if let Some(listing) = &source.listing {
+            pane.view = source.view;
+            pane.pane_view = source.pane_view;
             let view = ListingView {
                 filter: String::new(),
                 ..source.listing_view()
@@ -423,7 +438,7 @@ impl PaneState {
     pub fn split_at(source: &PaneState, path: &str) -> Self {
         let mut pane = Self::new(path);
         pane.show_hidden = source.show_hidden;
-        pane.view = source.view;
+        pane.view = source.pane_view();
         pane.sorts = source.sorts.clone();
         pane.carried = source.carried;
         pane.miller = source.miller;
@@ -502,7 +517,7 @@ impl PaneState {
     }
 
     pub fn navigate(&mut self, path: &str) -> LoadRequest {
-        if path != self.path() {
+        if path != self.path() || self.history.at_home().is_some() {
             self.history.push(path);
             self.leave_location();
             return self.reload();
@@ -526,10 +541,31 @@ impl PaneState {
         Some(self.reload())
     }
 
-    /// Makes `path` where this pane, which has shown no folder yet, starts:
-    /// there is nothing to go back to.
-    pub fn start_at(&mut self, path: &str) {
-        self.history = NavHistory::new(path);
+    /// Has this pane start on the home screen, which stands at `at` and was
+    /// opened from the folder `from`.
+    pub fn start_at_home(&mut self, at: &str, from: String) {
+        self.history.start_at_home(at, from);
+    }
+
+    /// The folder the home screen was opened from, while it shows.
+    pub fn at_home(&self) -> Option<&str> {
+        self.history.at_home()
+    }
+
+    /// Whether history slot `index`, or without one the slot Back leads to,
+    /// is the home screen.
+    pub fn leads_home(&self, index: Option<usize>) -> bool {
+        (index.or(self.history.back_slot())).is_some_and(|i| self.history.is_home(i))
+    }
+
+    /// A pane back on the home screen this one started on: as new, but that
+    /// Forward leads to where this one has been.
+    pub fn back_at_home(&self) -> Self {
+        let mut history = self.history.clone();
+        history.go_to(0);
+        let mut pane = Self::split_at(self, history.current());
+        pane.history = history;
+        pane
     }
 
     /// The history popup's rows, newest first.
@@ -592,6 +628,7 @@ impl PaneState {
         self.error = None;
         // A cached folder is never labeled: the bin is not cached.
         self.labels = None;
+        self.choose_view(Some(&arena));
         self.install(self.listing_view().prepare(arena));
         self.from_cache = true;
         self.rebuild_tree();
@@ -673,6 +710,7 @@ impl PaneState {
                 self.error = Some(e);
                 self.labels = None;
                 self.listing = None;
+                self.choose_view(None);
                 self.rebuild_positions();
                 self.tree = None;
             }
@@ -692,11 +730,19 @@ impl PaneState {
                     .listing
                     .as_ref()
                     .is_some_and(|l| l.path_wire() == request.path);
+                if !same_dir {
+                    self.choose_view(Some(next.arena()));
+                }
                 let view = self.listing_view();
                 next.update_view(view.sort, view.show_hidden, view.filter);
+                // A cached draw's selection is not the user's.
+                let heir = (same_dir && !was_cached)
+                    .then(|| self.selections_heir(next.arena()))
+                    .flatten();
                 if same_dir {
                     let listing = self.listing.as_mut().expect("checked above");
                     self.has_media.take();
+                    self.diff_points.take();
                     // Entries not shown can move the shown ones' indices.
                     let moved = listing.visible_order() != next.visible_order();
                     if listing.replace(next) || moved {
@@ -710,6 +756,7 @@ impl PaneState {
                     self.peek.prune_root(&request.path, &arena);
                 }
                 self.rebuild_tree();
+                self.select_heir(heir);
                 if reselect {
                     self.selection.reset();
                 }
@@ -723,8 +770,37 @@ impl PaneState {
         true
     }
 
+    /// Where the selection goes when `arena`, a newer read of a folder, has
+    /// none of it any more (deleted, moved away): the row after the last of
+    /// it, else the one before, so the place in the folder is kept (#2491).
+    fn selections_heir(&self, arena: &DirArena) -> Option<String> {
+        // Of a folder that went, what is in it too.
+        let gone = |path: &str| {
+            let below = path.strip_prefix(arena.path_prefix());
+            let entry = below.and_then(|p| p.split(std::path::is_separator).next());
+            entry.is_some_and(|name| arena.index_of(name).is_none())
+        };
+        if self.selection.is_empty() || !self.selection.iter().all(gone) {
+            return None;
+        }
+        let last = (self.selection.iter())
+            .filter_map(|p| self.position_of(p))
+            .max()?;
+        (last + 1..self.len())
+            .chain((0..last).rev())
+            .map(|pos| self.path_at(pos))
+            .find(|path| !gone(path))
+    }
+
+    fn select_heir(&mut self, heir: Option<String>) {
+        if let Some(path) = heir.filter(|p| self.position_of(p).is_some()) {
+            self.selection.select_only(path);
+        }
+    }
+
     fn install(&mut self, model: PaneModel) {
         self.has_media.take();
+        self.diff_points.take();
         self.photos.trim();
         self.listing = Some(model);
         self.rebuild_positions();
@@ -893,6 +969,36 @@ impl PaneState {
         if before.1 != (view == ViewMode::Images) {
             self.reselect_first();
         }
+    }
+
+    /// The view this pane takes to the next folder.
+    pub fn pane_view(&self) -> ViewMode {
+        self.pane_view.unwrap_or(self.view)
+    }
+
+    /// The folder whose own view is shown: a view chosen by hand is the
+    /// folder's then, and the pane keeps its own for elsewhere.
+    pub fn folder_with_view(&self) -> Option<&str> {
+        self.pane_view.and(self.drawn_folder())
+    }
+
+    /// The view remembered for the folder about to load.
+    pub fn adopt_folder_view(&mut self, view: Option<ViewMode>) {
+        self.folder_view = view;
+    }
+
+    /// Picks the view for the folder whose first listing is `arena`, from
+    /// its names alone; later listings of it change nothing (#2493). None
+    /// for a folder that could not be read.
+    fn choose_view(&mut self, arena: Option<&DirArena>) {
+        let pane = self.pane_view();
+        let plain = self.labels.is_none() && self.picking.is_none();
+        let own = arena.filter(|_| plain).and_then(|arena| {
+            let photos = || folder_views::holds_photos(arena).then_some(ViewMode::Images);
+            self.folder_view.or_else(photos)
+        });
+        self.pane_view = own.map(|_| pane);
+        self.view = own.unwrap_or(pane);
     }
 
     /// Header click: same column toggles direction, another column sorts
@@ -1584,6 +1690,7 @@ impl PaneState {
         result: Result<Arc<DirArena>, String>,
     ) -> bool {
         let arena = result.as_ref().ok().cloned();
+        let heir = (arena.as_ref()).and_then(|arena| self.selections_heir(arena));
         if !self.folders.apply(load, result) {
             return false;
         }
@@ -1591,6 +1698,7 @@ impl PaneState {
             self.peek.landed(&load.path, &arena);
         }
         self.rebuild_tree();
+        self.select_heir(heir);
         true
     }
 
@@ -1823,6 +1931,35 @@ impl PaneState {
             .as_ref()
             .and_then(|labels| labels.get(name.as_ref()).cloned())
             .unwrap_or_else(|| crate::domain::wire::display(&name))
+    }
+
+    /// Where the name at `pos` starts to differ from its neighbours' in name
+    /// order, in bytes (`distinct_name`).
+    pub fn diff_point(&self, pos: usize) -> usize {
+        let slot = self.tree.as_ref().map(|tree| (tree, tree.slot(pos)));
+        let at = match slot {
+            Some((_, None)) => None,
+            Some((tree, Some(slot))) if slot.level > 0 => tree.diff_point(slot),
+            Some((_, Some(slot))) => self.listed_diff_points().get(slot.idx as usize).copied(),
+            None => (self.order().get(pos))
+                .and_then(|&idx| self.listed_diff_points().get(idx as usize).copied()),
+        };
+        at.unwrap_or(0) as usize
+    }
+
+    fn listed_diff_points(&self) -> &[u32] {
+        let Some(listing) = &self.listing else {
+            return &[];
+        };
+        self.diff_points.get_or_init(|| {
+            let arena = listing.arena();
+            if self.labels.is_none() {
+                return diff_points(arena.len(), |i| arena.name_bytes(i));
+            }
+            let name = |i| self.display_name(&arena.row_unchecked(i));
+            let names: Vec<String> = (0..arena.len() as u32).map(name).collect();
+            diff_points(names.len(), |i| names[i].as_bytes())
+        })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -2539,6 +2676,48 @@ mod tests {
         load(&mut p, &v, req);
         assert_eq!(names(&p), ["docs", "src", "a.txt", "c.txt"]);
         assert_eq!(p.selection.ordered(&p.rows()), ["/root/a.txt"]);
+    }
+
+    /// #2491: once all that is selected has gone, the row in its place is.
+    #[test]
+    fn the_selection_passes_to_what_takes_its_place() {
+        let v = vfs();
+        for name in ["c.txt", "d.txt", "e.txt"] {
+            v.upsert_file("/root", name, 1, 1);
+        }
+        let mut p = PaneState::new("/root");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        assert_eq!(
+            names(&p),
+            ["docs", "src", "a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]
+        );
+        let remove = |p: &mut PaneState, selected: &[&str], gone: &[&str]| {
+            let paths = selected.iter().map(|n| format!("/root/{n}"));
+            p.selection.select_paths(paths);
+            for name in gone {
+                v.remove_entry("/root", name);
+            }
+            let req = p.reload();
+            load(p, &v, req);
+            p.selected_paths()
+        };
+        // The next one, past others that went with it.
+        assert_eq!(
+            remove(&mut p, &["a.txt"], &["a.txt", "b.txt"]),
+            ["/root/c.txt"]
+        );
+        // What is still there stays selected, alone.
+        assert_eq!(
+            remove(&mut p, &["c.txt", "d.txt"], &["d.txt"]),
+            ["/root/c.txt"]
+        );
+        // Not what went, so nothing moves.
+        assert_eq!(remove(&mut p, &["src"], &["c.txt"]), ["/root/src"]);
+        // The last: the one before.
+        assert_eq!(remove(&mut p, &["e.txt"], &["e.txt"]), ["/root/src"]);
+        // All of them: nothing is left to select.
+        assert!(remove(&mut p, &["docs", "src"], &["docs", "src"]).is_empty());
     }
 
     #[test]

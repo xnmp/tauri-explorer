@@ -4,7 +4,7 @@
 //! `explorer-platform`'s `content_search` (ripgrep), streamed by
 //! `model::content_search`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 /// Matches a file shows before its "N more matches..." row.
@@ -90,6 +90,31 @@ impl Results {
         self.files_searched = files_searched;
         self.total_matches = total_matches;
         self.files.len() - before
+    }
+
+    /// These, as a newer search of the same: what it found too stays in
+    /// place, with what is new after it (searches find files in any order).
+    pub fn refreshed(&self, mut newer: Results) -> Results {
+        let old: HashMap<&str, usize> = (self
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.path.as_str(), i)))
+        .collect();
+        (newer.files).sort_by_key(|f| *old.get(f.path.as_str()).unwrap_or(&usize::MAX));
+        newer.expanded = self.expanded.clone();
+        newer
+    }
+
+    /// The file and line `row` stands for: the same in another search.
+    pub fn place(&self, row: Row) -> Option<(&str, u64)> {
+        let file = self.files.get(row.file())?;
+        let index = match row {
+            Row::Match { index, .. } => index,
+            Row::File { first, .. } => first,
+            Row::ShowMore { .. } => return Some((&file.path, u64::MAX)),
+        };
+        Some((&file.path, file.matches.get(index)?.line_number))
     }
 
     pub fn toggle_expanded(&mut self, path: &str) {

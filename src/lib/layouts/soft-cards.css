@@ -54,8 +54,8 @@
   --soft-cards-highlight: light-dark(transparent, rgba(255, 255, 255, 0.05));
   /* Small controls inside the cards (rows, sidebar items, address bar). */
   --soft-cards-control-radius: 4px;
-  /* Structural card (sidebar): the secondary card tone, so content reads as
-     the foreground surface. */
+  /* Structural card (source control): the secondary card tone, so content
+     reads as the foreground surface. */
   --soft-cards-structural:
     linear-gradient(
       var(--background-card-secondary, var(--background-card)),
@@ -207,13 +207,13 @@
   z-index: 1;
 }
 
-/* Sidebar card. */
+/* Sidebar card, on the panes' surface (#2503). */
 :root [data-region="sidebar"] {
   overflow: hidden;
 }
 
 :root [data-region="sidebar-body"] {
-  background: var(--soft-cards-structural);
+  background: var(--layout-surface);
   box-shadow: none;
   border: none;
 }

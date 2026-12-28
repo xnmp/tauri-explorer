@@ -1,12 +1,17 @@
 //! Per-folder view overrides (`state/folder-views.svelte.ts`,
-//! `state/folder-tile-size.ts`): today a folder's Tiles icon size, set by
-//! the context menu's Icon Size and the palette's "Tile View: Set Size",
-//! over the global `thumbnailSize` setting. Persisted as `folder-views.json`
+//! `state/folder-tile-size.ts`): a folder's Tiles icon size, set by the
+//! context menu's Icon Size and the palette's "Tile View: Set Size", over
+//! the global `thumbnailSize` setting, and the view chosen by hand in a
+//! folder of photos, over the Images view it opens in (#2493). Persisted as `folder-views.json`
 //! in the config folder, the WebView's file and format
 //! (`{ "<folder>": { "thumbnailSize": "large" } }`, keyed by the folder's
 //! path as listed), so both shells share it. Fields this shell does not
 //! know are kept as they are.
 
+use explorer_core::DirArena;
+
+use crate::domain::file_types::is_image_name;
+use crate::domain::navigation::ViewMode;
 use crate::domain::thumbnails::ThumbnailSize;
 use crate::model::shared_config::KeyedDocument;
 
@@ -15,6 +20,23 @@ use crate::model::shared_config::KeyedDocument;
 pub struct FolderViews(serde_json::Map<String, serde_json::Value>);
 
 const TILE_SIZE: &str = "thumbnailSize";
+const VIEW: &str = "viewMode";
+
+/// Whether a folder opens in the Images view: at least 4 of its files are
+/// images, and at least 9 in 10. Its folders and hidden files (`Thumbs.db`)
+/// do not count.
+pub fn holds_photos(folder: &DirArena) -> bool {
+    let (mut files, mut images) = (0_usize, 0_usize);
+    for row in (0..folder.len() as u32).map(|i| folder.row_unchecked(i)) {
+        let name = row.name_wire();
+        if row.is_dir() || explorer_core::is_hidden_name(name.as_bytes()) {
+            continue;
+        }
+        files += 1;
+        images += usize::from(is_image_name(&name));
+    }
+    images >= 4 && images * 10 >= files * 9
+}
 
 impl FolderViews {
     /// Parses the file. Anything but an object reads as empty, and a
@@ -44,15 +66,28 @@ impl FolderViews {
             .unwrap_or(global)
     }
 
-    /// Sets `folder`'s tile size, keeping its other fields
-    /// (`folderViewsStore.set` merges).
+    /// The view chosen by hand for `folder`, if any.
+    pub fn view(&self, folder: &str) -> Option<ViewMode> {
+        serde_json::from_value(self.0.get(folder)?.get(VIEW)?.clone()).ok()
+    }
+
+    pub fn set_view(&mut self, folder: &str, view: ViewMode) {
+        self.set(folder, VIEW, serde_json::json!(view));
+    }
+
     pub fn set_tile_size(&mut self, folder: &str, size: ThumbnailSize) {
+        self.set(folder, TILE_SIZE, size.as_str().into());
+    }
+
+    /// Sets one field of `folder`, keeping its others
+    /// (`folderViewsStore.set` merges).
+    fn set(&mut self, folder: &str, field: &str, value: serde_json::Value) {
         let entry = self
             .0
             .entry(folder.to_string())
             .or_insert_with(|| serde_json::Value::Object(Default::default()));
         if let serde_json::Value::Object(o) = entry {
-            o.insert(TILE_SIZE.into(), size.as_str().into());
+            o.insert(field.into(), value);
         }
     }
 }
@@ -125,6 +160,43 @@ mod tests {
             })
         );
         assert_eq!(changes.seed, None, "deleting the file is a reset");
+    }
+
+    #[test]
+    fn a_folder_of_four_images_and_little_else_holds_photos() {
+        let holds = |images: usize, others: &[&str], folders: usize| {
+            let mut b = explorer_core::DirArenaBuilder::with_capacity("/p".into(), 8);
+            let mut add = |name: &str, dir| {
+                let name = name.as_bytes();
+                b.push(name, dir, false, false, true, None, 1, None, 0, None);
+            };
+            (0..images).for_each(|i| add(&format!("{i}.JPG"), false));
+            others.iter().for_each(|n| add(n, false));
+            (0..folders).for_each(|i| add(&format!("d{i}.jpg"), true));
+            holds_photos(&b.build())
+        };
+        assert!(holds(4, &[], 0));
+        assert!(!holds(3, &[], 0), "too few");
+        assert!(!holds(0, &[], 0), "empty");
+        assert!(!holds(0, &[], 9), "folders named like images");
+        assert!(holds(9, &["a.txt"], 0), "9 in 10");
+        assert!(!holds(8, &["a.txt"], 0));
+        assert!(holds(4, &[], 50), "folders do not count");
+        assert!(holds(4, &["Thumbs.db", ".DS_Store", "desktop.ini"], 0));
+    }
+
+    #[test]
+    fn a_view_is_kept_beside_the_tile_size() {
+        let mut views = FolderViews::default();
+        views.set_tile_size("/a", Large);
+        views.set_view("/a", ViewMode::Tiles);
+        let views = FolderViews::parse(&views.to_json());
+        assert_eq!(views.view("/a"), Some(ViewMode::Tiles));
+        assert_eq!(views.tile_size("/a", Small), Large);
+        assert_eq!(views.view("/b"), None);
+        for odd in [r#"{"/a":{"viewMode":"grid"}}"#, r#"{"/a":{"viewMode":3}}"#] {
+            assert_eq!(FolderViews::parse(odd).view("/a"), None, "{odd}");
+        }
     }
 
     #[test]

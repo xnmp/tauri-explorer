@@ -128,10 +128,20 @@ pub enum CommandId {
     SplitRight,
     SplitUp,
     SplitDown,
+    PaneToNewTab,
+    PaneToNewWindow,
     FocusPaneLeft,
     FocusPaneRight,
     FocusPaneUp,
     FocusPaneDown,
+    FocusPane1,
+    FocusPane2,
+    FocusPane3,
+    FocusPane4,
+    FocusPane5,
+    FocusPane6,
+    FocusPane7,
+    FocusPane8,
     ClosePane,
     // General
     NewWindow,
@@ -235,7 +245,17 @@ macro_rules! cmd {
     ($id:ident, $key:literal, $label:literal, $cat:ident, $sc:literal, [$($kw:literal),+]) => {
         cmd!(@spec $id, $key, $label, $cat, Some($sc), [$($kw),+])
     };
+    ($id:ident, $key:literal, $label:literal, $cat:ident, $sc:ident $(, [$($kw:literal),+])?) => {
+        cmd!(@spec $id, $key, $label, $cat, Some($sc), [$($($kw),+)?])
+    };
 }
+
+/// Back, Forward and Up on the keys of the platform's browsers and file
+/// managers (#2495). Option+arrow moves the caret by word on macOS.
+const MAC: bool = cfg!(target_os = "macos");
+const GO_BACK: &str = if MAC { "cmd-[" } else { "alt-left" };
+const GO_FORWARD: &str = if MAC { "cmd-]" } else { "alt-right" };
+const GO_UP: &str = if MAC { "ctrl-alt-up" } else { "alt-up" };
 
 pub const COMMANDS: &[CommandSpec] = &[
     cmd!(
@@ -253,26 +273,20 @@ pub const COMMANDS: &[CommandSpec] = &[
         "ctrl-l",
         ["path", "location bar", "url"]
     ),
-    cmd!(
-        GoBack,
-        "navigation.goBack",
-        "Go Back",
-        Navigation,
-        "ctrl-alt-left"
-    ),
+    cmd!(GoBack, "navigation.goBack", "Go Back", Navigation, GO_BACK),
     cmd!(
         GoForward,
         "navigation.goForward",
         "Go Forward",
         Navigation,
-        "ctrl-alt-right"
+        GO_FORWARD
     ),
     cmd!(
         GoUp,
         "navigation.goUp",
         "Go Up",
         Navigation,
-        "ctrl-alt-up",
+        GO_UP,
         ["parent", "up one level"]
     ),
     cmd!(
@@ -868,13 +882,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "ctrl-shift-d",
         ["split", "two panes", "side by side"]
     ),
-    cmd!(
-        FocusNextPane,
-        "view.switchPane",
-        "Focus Next Pane",
-        View,
-        "alt-right"
-    ),
+    cmd!(FocusNextPane, "view.switchPane", "Focus Next Pane", View),
     cmd!(NewPane, "pane.new", "New Pane", View, "ctrl-m"),
     cmd!(
         SplitLeft,
@@ -913,23 +921,52 @@ pub const COMMANDS: &[CommandSpec] = &[
         "pane.focusLeft",
         "Focus Pane Left",
         View,
-        "alt-l"
+        "ctrl-k ctrl-left"
     ),
     cmd!(
         FocusPaneRight,
         "pane.focusRight",
         "Focus Pane Right",
         View,
-        "alt-'"
+        "ctrl-k ctrl-right"
     ),
-    cmd!(FocusPaneUp, "pane.focusUp", "Focus Pane Up", View, "alt-p"),
+    cmd!(
+        FocusPaneUp,
+        "pane.focusUp",
+        "Focus Pane Up",
+        View,
+        "ctrl-k ctrl-up"
+    ),
     cmd!(
         FocusPaneDown,
         "pane.focusDown",
         "Focus Pane Down",
         View,
-        "alt-;"
+        "ctrl-k ctrl-down"
     ),
+    // Not in the WebView.
+    cmd!(
+        PaneToNewTab,
+        "pane.moveToNewTab",
+        "Move Pane to New Tab",
+        View,
+        ["separate", "detach", "split off"]
+    ),
+    cmd!(
+        PaneToNewWindow,
+        "pane.moveToNewWindow",
+        "Move Pane to New Window",
+        View,
+        ["separate", "detach", "split off", "tear off"]
+    ),
+    cmd!(FocusPane1, "pane.focus1", "Focus Pane 1", View, "ctrl-1"),
+    cmd!(FocusPane2, "pane.focus2", "Focus Pane 2", View, "ctrl-2"),
+    cmd!(FocusPane3, "pane.focus3", "Focus Pane 3", View, "ctrl-3"),
+    cmd!(FocusPane4, "pane.focus4", "Focus Pane 4", View, "ctrl-4"),
+    cmd!(FocusPane5, "pane.focus5", "Focus Pane 5", View, "ctrl-5"),
+    cmd!(FocusPane6, "pane.focus6", "Focus Pane 6", View, "ctrl-6"),
+    cmd!(FocusPane7, "pane.focus7", "Focus Pane 7", View, "ctrl-7"),
+    cmd!(FocusPane8, "pane.focus8", "Focus Pane 8", View, "ctrl-8"),
     cmd!(ClosePane, "pane.close", "Close Pane", View),
     cmd!(
         CopyToOtherPane,
@@ -1199,7 +1236,30 @@ pub const ALT_SHORTCUTS: &[(CommandId, &str)] = &[
     (CommandId::ToggleDualPane, "ctrl-\\"),
     (CommandId::OpenSettings, "ctrl-,"),
     (CommandId::OpenJobsPanel, "ctrl-j"),
+    // The defaults before #2495.
+    (CommandId::GoBack, "ctrl-alt-left"),
+    (CommandId::GoForward, "ctrl-alt-right"),
+    #[cfg(not(target_os = "macos"))]
+    (CommandId::GoUp, "ctrl-alt-up"),
+    #[cfg(target_os = "macos")]
+    (CommandId::FocusNextPane, "alt-right"),
+    (CommandId::FocusPaneLeft, "alt-l"),
+    (CommandId::FocusPaneRight, "alt-'"),
+    (CommandId::FocusPaneUp, "alt-p"),
+    (CommandId::FocusPaneDown, "alt-;"),
 ];
+
+/// The place, from 0, of the pane `id` focuses ("Focus Pane 1" to 8, as
+/// many as VS Code has for its editor groups).
+pub fn pane_number(id: CommandId) -> Option<usize> {
+    use CommandId::*;
+    [
+        FocusPane1, FocusPane2, FocusPane3, FocusPane4, FocusPane5, FocusPane6, FocusPane7,
+        FocusPane8,
+    ]
+    .iter()
+    .position(|&c| c == id)
+}
 
 /// Palette commands that flip one boolean setting (`TOGGLE_SETTINGS`,
 /// A:032). Commands with an arm of their own in the window's dispatcher run
@@ -1331,7 +1391,7 @@ pub struct Availability {
     pub can_restore_tab: bool,
     /// The active tab is split (switch, focus, close and cross-pane
     /// commands need a second pane).
-    pub split: bool,
+    pub panes: usize,
     /// Another pane has a folder to copy or move the selection to.
     pub transfer_target: bool,
     /// The active pane's selection is one image the crop encoder keeps
@@ -1462,7 +1522,9 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         OpenWorkspace => ctx.has_workspaces,
         ClearRecentFiles => ctx.has_recent,
         FocusNextPane | FocusPaneLeft | FocusPaneRight | FocusPaneUp | FocusPaneDown
-        | ClosePane => ctx.split,
+        | ClosePane | PaneToNewTab => ctx.panes > 1,
+        PaneToNewWindow => ctx.panes > 1 || ctx.several_tabs,
+        _ if pane_number(id).is_some_and(|n| ctx.panes < 2 || n >= ctx.panes) => false,
         CopyToOtherPane | MoveToOtherPane => ctx.transfer_target,
         PeekFolder => ctx.peek_target,
         CollapseAllPeeks => ctx.peek_enabled,
@@ -1897,7 +1959,7 @@ mod tests {
             has_selection: true,
             several_tabs: true,
             can_restore_tab: true,
-            split: true,
+            panes: 2,
             transfer_target: true,
             ..fresh
         };
@@ -2257,18 +2319,19 @@ mod tests {
         // the rest hold t-a-b as a subsequence (15).
         let tab = ranked("tab");
         assert_eq!(
-            tab[..7],
+            tab[..8],
             [
                 (NewTab, 140),
                 (ToggleNewTabHome, 115),
                 (ToggleTabTitleGitRoot, 115),
+                (PaneToNewTab, 115),
                 (CloseTab, 115),
                 (RestoreClosedTab, 115),
                 (NextTab, 115),
                 (PrevTab, 115),
             ]
         );
-        assert!(tab[7..].iter().all(|(_, s)| *s == 15), "{tab:?}");
+        assert!(tab[8..].iter().all(|(_, s)| *s == 15), "{tab:?}");
     }
 
     /// `command-definitions.test.ts` "gives fresh installs VSCode's panel

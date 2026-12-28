@@ -28,20 +28,14 @@ fn darken(layer: Rgba, excess: f64) -> (Rgba, f64) {
     )
 }
 
-/// Compensated `(window, island, structural)` colours under Windows 11 acrylic
+/// Compensated `(window, island)` colours under Windows 11 acrylic
 /// for dark themes (#1966). Light themes return the inputs unchanged.
-pub fn compensate_acrylic(
-    dark: bool,
-    window: Rgba,
-    island: Option<Rgba>,
-    structural: Option<Rgba>,
-) -> (Rgba, Option<Rgba>, Option<Rgba>) {
+pub fn compensate_acrylic(dark: bool, window: Rgba, island: Option<Rgba>) -> (Rgba, Option<Rgba>) {
     if !dark {
-        return (window, island, structural);
+        return (window, island);
     }
     let (window, excess) = darken(window, ACRYLIC_DARK_FLOOR);
-    let over = |surface: Option<Rgba>| surface.map(|s| darken(s, excess).0);
-    (window, over(island), over(structural))
+    (window, island.map(|s| darken(s, excess).0))
 }
 
 #[cfg(test)]
@@ -54,7 +48,7 @@ mod tests {
         // takes up the remaining luminance floor.
         let body = Rgba(28, 30, 38, 110);
         let island = Rgba(44, 46, 56, 150);
-        let (c_body, c_island, _) = compensate_acrylic(true, body, Some(island), None);
+        let (c_body, c_island) = compensate_acrylic(true, body, Some(island));
         let dr = body.0 as i32 - c_body.0 as i32;
         let dg = body.1 as i32 - c_body.1 as i32;
         let db = body.2 as i32 - c_body.2 as i32;
@@ -72,7 +66,7 @@ mod tests {
         // When the body can cancel the entire floor itself, the island keeps
         // its theme colour unchanged.
         let high_body = Rgba(70, 80, 90, 128);
-        let (_, kept_island, _) = compensate_acrylic(true, high_body, Some(island), None);
+        let (_, kept_island) = compensate_acrylic(true, high_body, Some(island));
         assert_eq!(kept_island, Some(island));
     }
 
@@ -81,8 +75,8 @@ mod tests {
         let body = Rgba(240, 240, 245, 38);
         let island = Rgba(255, 255, 255, 100);
         assert_eq!(
-            compensate_acrylic(false, body, Some(island), None),
-            (body, Some(island), None)
+            compensate_acrylic(false, body, Some(island)),
+            (body, Some(island))
         );
     }
 }

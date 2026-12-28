@@ -1,31 +1,35 @@
-//! The Name order both shells display (#2073).
+//! The Name order both shells display (#2073, #2492).
 //!
-//! The WebView sorts names with `new Intl.Collator()` (the user's locale,
-//! default options) over lowercased names (`src/lib/domain/file.ts`,
-//! `sortEntries`). This module reproduces that order with ICU4X so the GPUI
-//! shell, which shows explorer-core's order directly, sorts like the WebView,
-//! and the WebView's already-sorted check passes on core's listings:
+//! The WebView sorts names with `new Intl.Collator(undefined, { numeric: true })`
+//! (the user's locale, numeric ordering on) over lowercased names
+//! (`src/lib/domain/file.ts`, `sortEntries`). This module reproduces that order
+//! with ICU4X so the GPUI shell, which shows explorer-core's order directly,
+//! sorts like the WebView, and the WebView's already-sorted check passes on
+//! core's listings:
 //!
 //! * names are compared in their wire form ([`crate::wire_path`]), lowercased
 //!   with `str::to_lowercase` (the same Unicode mapping as JS `toLowerCase`);
-//! * the collator uses ICU's defaults, which are `Intl.Collator`'s: tertiary
-//!   strength, no numeric ordering ("file10" < "file2"), non-ignorable
-//!   punctuation unless the locale's data says otherwise;
+//! * the collator uses ICU's defaults with numeric ordering enabled (`kn=true`),
+//!   matching `Intl.Collator(locale, { numeric: true })`: tertiary strength,
+//!   numeric ordering ("file2" < "file10"), non-ignorable punctuation unless
+//!   the locale's data says otherwise;
 //! * the locale is the one the platform WebView resolves `Intl.Collator()`
 //!   against: `LC_ALL`/`LC_CTYPE`/`LANG` on Linux (WebKitGTK), the preferred
 //!   UI languages on Windows (WebView2) and macOS (WKWebView);
-//! * names the collator calls equal ("README" and "readme", "é" and
-//!   "e\u{301}") fall back to code point order of their wire names, so the
-//!   order is total and the same in every shell.
+//! * names the collator calls equal ("README" and "readme", "007" and "7",
+//!   "é" and "e\u{301}") fall back to code point order of their wire names, so
+//!   the order is total and the same in every shell.
 //!
 //! The arena's hot path stays on integer compares for ASCII: each locale's
 //! collator is probed once for a per-character rank of printable ASCII and
-//! the few characters and pairs it does not cover (`derive_ascii_order`), and
+//! the few characters and pairs it does not cover (`derive_ascii_order`), digit
+//! runs up to 254 significant digits are compared numerically in place, and
 //! each other name's collation key is built once ([`NameKeys`]).
 
 use crate::wire_path;
 use icu_collator::options::CollatorOptions;
-use icu_collator::CollatorBorrowed;
+use icu_collator::preferences::CollationNumericOrdering;
+use icu_collator::{CollatorBorrowed, CollatorPreferences};
 use icu_locale_core::Locale;
 use std::cmp::Ordering;
 use std::sync::OnceLock;
@@ -33,6 +37,10 @@ use std::sync::OnceLock;
 /// Printable ASCII: the bytes the rank table may cover. Controls are
 /// completely ignorable in collation, so they always take the collator.
 const PRINTABLE: std::ops::RangeInclusive<u8> = 0x20..=0x7E;
+
+/// Maximum significant digits in one numeric segment before ICU4X/ICU4C chunks
+/// it into 254-digit segments; longer runs defer to the collator so both agree.
+const MAX_FAST_DIGITS: usize = 254;
 
 /// A locale's name order: [`NameCollator::compare_wire`] is the contract.
 pub struct NameCollator {
@@ -61,8 +69,12 @@ impl NameCollator {
     /// The collator for `locale`, falling back to the CLDR root order when the
     /// compiled data has nothing for it.
     pub fn new(locale: &Locale) -> Self {
-        let collator = CollatorBorrowed::try_new(locale.into(), CollatorOptions::default())
-            .or_else(|_| CollatorBorrowed::try_new(Default::default(), CollatorOptions::default()))
+        let mut prefs = CollatorPreferences::from(locale);
+        prefs.numeric_ordering = Some(CollationNumericOrdering::True);
+        let mut root_prefs = CollatorPreferences::default();
+        root_prefs.numeric_ordering = Some(CollationNumericOrdering::True);
+        let collator = CollatorBorrowed::try_new(prefs, CollatorOptions::default())
+            .or_else(|_| CollatorBorrowed::try_new(root_prefs, CollatorOptions::default()))
             // Compiled data always carries the root collation.
             .expect("ICU4X compiled data includes the root collation");
         let AsciiOrder {
@@ -150,6 +162,11 @@ impl NameCollator {
     /// difference at byte `i` is final only when byte `i + 1` cannot combine
     /// with it (a combining mark after an ASCII letter forms a contraction in
     /// many locales, e.g. Swedish "a\u{30A}" = "å"; so does Danish "aa").
+    ///
+    /// A digit run starting at byte `i < 7` packs `rank(b'0')` at byte `i`
+    /// (putting all numbers between the adjacent non-digits) and its numeric
+    /// value, saturated, in the remaining low bytes; ties (same value,
+    /// saturated values, or digits at `i == 6`) fall through to `ascii_order`.
     #[inline]
     pub(crate) fn prefix_key(&self, name: &[u8]) -> (u64, bool) {
         let mut key = 0u64;
@@ -159,6 +176,29 @@ impl NameCollator {
                 return (key, false);
             }
             if i < 7 {
+                if byte.is_ascii_digit() {
+                    let (end, sig) = scan_digits(name, i);
+                    if sig.len() > MAX_FAST_DIGITS
+                        || name.get(end).is_some_and(|&c| self.rank(c) == 0)
+                    {
+                        return (key, false);
+                    }
+                    key |= u64::from(self.rank(b'0')) << (48 - i * 8);
+                    let rem_bits = (6 - i) * 8;
+                    if rem_bits > 0 {
+                        let max = (1u64 << rem_bits) - 1;
+                        let mut val = 0u64;
+                        for &d in sig {
+                            val = val.saturating_mul(10).saturating_add(u64::from(d - b'0'));
+                            if val >= max {
+                                val = max;
+                                break;
+                            }
+                        }
+                        key |= val;
+                    }
+                    return (key, true);
+                }
                 key |= u64::from(rank) << (48 - i * 8);
             }
         }
@@ -168,27 +208,48 @@ impl NameCollator {
     /// The order of two names decided by the rank table, or `None` when the
     /// collator must decide. A difference at byte `i` is final when both
     /// names are ranked through byte `i + 1` (or end before it) and byte `i`
-    /// forms a unit with neither neighbour; a name that
-    /// is a prefix of the other sorts first, as the shorter collation-element
+    /// forms a unit with neither neighbour; digit runs up to `MAX_FAST_DIGITS`
+    /// significant digits compare numerically in place, and a name that is a
+    /// prefix of the other sorts first, as the shorter collation-element
     /// sequence does.
     #[inline]
     pub(crate) fn ascii_order(&self, a: &[u8], b: &[u8]) -> Option<Ordering> {
-        let common = a.len().min(b.len());
-        for i in 0..common {
-            let (ra, rb) = (self.rank(a[i]), self.rank(b[i]));
+        let (mut ia, mut ib) = (0, 0);
+        while ia < a.len() && ib < b.len() {
+            let (ba, bb) = (a[ia], b[ib]);
+            let (ra, rb) = (self.rank(ba), self.rank(bb));
             if ra == 0 || rb == 0 {
                 return None;
             }
-            if ra != rb {
-                return (self.stands_alone(a, i) && self.stands_alone(b, i)).then(|| ra.cmp(&rb));
+            if ba.is_ascii_digit() && bb.is_ascii_digit() {
+                let (end_a, sig_a) = scan_digits(a, ia);
+                let (end_b, sig_b) = scan_digits(b, ib);
+                if sig_a.len() > MAX_FAST_DIGITS
+                    || sig_b.len() > MAX_FAST_DIGITS
+                    || a.get(end_a).is_some_and(|&c| self.rank(c) == 0)
+                    || b.get(end_b).is_some_and(|&c| self.rank(c) == 0)
+                {
+                    return None;
+                }
+                let ord = sig_a.len().cmp(&sig_b.len()).then_with(|| sig_a.cmp(sig_b));
+                if ord != Ordering::Equal {
+                    return Some(ord);
+                }
+                ia = end_a;
+                ib = end_b;
+                continue;
             }
+            if ra != rb {
+                return (self.stands_alone(a, ia) && self.stands_alone(b, ib)).then(|| ra.cmp(&rb));
+            }
+            ia += 1;
+            ib += 1;
         }
-        match a.len().cmp(&b.len()) {
-            Ordering::Equal => Some(Ordering::Equal),
-            Ordering::Less => self.longer_sorts_after(b, common).then_some(Ordering::Less),
-            Ordering::Greater => self
-                .longer_sorts_after(a, common)
-                .then_some(Ordering::Greater),
+        match (ia < a.len(), ib < b.len()) {
+            (false, false) => Some(Ordering::Equal),
+            (false, true) => self.longer_sorts_after(b, ib).then_some(Ordering::Less),
+            (true, false) => self.longer_sorts_after(a, ia).then_some(Ordering::Greater),
+            (true, true) => unreachable!(),
         }
     }
 
@@ -340,7 +401,10 @@ fn derive_ascii_order(collator: &CollatorBorrowed<'_>) -> AsciiOrder {
         .collect();
     chars.sort_by(|&x, &y| collator.compare_utf8(&[x], &[y]));
     // A difference between neighbours must outweigh whatever follows it.
-    if let (Some(&low), Some(&high)) = (chars.first(), chars.last()) {
+    // Use non-digit bounds so `w[0]` + `high` does not merge into a number.
+    let low = chars.iter().copied().find(|c| !c.is_ascii_digit());
+    let high = chars.iter().rev().copied().find(|c| !c.is_ascii_digit());
+    if let (Some(low), Some(high)) = (low, high) {
         let tied: Vec<u8> = chars
             .windows(2)
             .filter(|w| !less(&[w[0], high], &[w[1], low]))
@@ -348,6 +412,16 @@ fn derive_ascii_order(collator: &CollatorBorrowed<'_>) -> AsciiOrder {
             .copied()
             .collect();
         chars.retain(|c| !tied.contains(c));
+    }
+
+    // Verify digits 0..=9 are consecutive and ordered numerically; otherwise
+    // leave digits unranked so they go to the collator.
+    let digits_ok = chars.windows(10).any(|w| w == *b"0123456789")
+        && collator.compare_utf8(b"00", b"0") == Ordering::Equal
+        && collator.compare_utf8(b"09", b"9") == Ordering::Equal
+        && less(b"9", b"10");
+    if !digits_ok {
+        chars.retain(|c| !c.is_ascii_digit());
     }
 
     let mut contractions: Option<Contractions> = None;
@@ -362,7 +436,11 @@ fn derive_ascii_order(collator: &CollatorBorrowed<'_>) -> AsciiOrder {
                 }
             }
         }
-        let names = seconds.iter().map(|&y| vec![x, y]);
+        let names = seconds
+            .iter()
+            // Two adjacent digits form one number rather than two characters.
+            .filter(|&&y| !(x.is_ascii_digit() && y.is_ascii_digit()))
+            .map(|&y| vec![x, y]);
         for name in std::iter::once(vec![x]).chain(names) {
             if !less(&previous, &name) {
                 return AsciiOrder {
@@ -371,6 +449,21 @@ fn derive_ascii_order(collator: &CollatorBorrowed<'_>) -> AsciiOrder {
                 };
             }
             previous = name;
+        }
+        if x == b'9' {
+            // The largest fast-path number (followed by the highest non-digit)
+            // must still sort after "9<high>" and before the next ranked char.
+            let mut max_num = vec![b'9'; MAX_FAST_DIGITS];
+            if let Some(h) = high {
+                max_num.push(h);
+            }
+            if !less(&previous, &max_num) {
+                return AsciiOrder {
+                    ranks: [0; 256],
+                    contractions: None,
+                };
+            }
+            previous = max_num;
         }
     }
 
@@ -385,6 +478,22 @@ fn derive_ascii_order(collator: &CollatorBorrowed<'_>) -> AsciiOrder {
         ranks,
         contractions,
     }
+}
+
+/// Scans the maximal ASCII digit run starting at `start` (which must be an
+/// ASCII digit), returning `(end, significant_digits)` with leading `'0'`s
+/// stripped.
+#[inline]
+fn scan_digits(name: &[u8], start: usize) -> (usize, &[u8]) {
+    let mut end = start;
+    while end < name.len() && name[end].is_ascii_digit() {
+        end += 1;
+    }
+    let mut sig = start;
+    while sig < end && name[sig] == b'0' {
+        sig += 1;
+    }
+    (end, &name[sig..end])
 }
 
 /// The locale the platform WebView resolves `Intl.Collator()` against, or

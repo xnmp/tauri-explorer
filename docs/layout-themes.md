@@ -205,13 +205,12 @@ Set these on `:root` in a colour theme; unset, the defaults apply.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `--island-surface` | light: `--vibrancy-island-card`, else `--background-card` at 30% (#1953); dark: `--background-card` over `--background-solid`, composited into one opaque colour (sidebar: `--background-card-secondary` over it) | Colour of every island, painted as one layer at the island's alpha (#1789). Light themes give a translucent colour on purpose; its own alpha then scales the island's share (see below). |
+| `--island-surface` | light: `--vibrancy-island-card`, else `--background-card` at 30% (#1953); dark: `--background-card` over `--background-solid`, composited into one opaque colour | Colour of every island, painted as one layer at the island's alpha (#1789). Light themes give a translucent colour on purpose; its own alpha then scales the island's share (see below). |
 | `--island-body-coverage` / `-dark` | `0.15` / `0.3` | Share of the material the window body hides. |
-| `--island-coverage` / `-dark` | `0.983` / `0.545` | Total share a content island (panes, preview, Miller) hides, body included. |
-| `--island-structural-coverage` / `-dark` | `0.762` / `0.48` | Total share the sidebar hides, body included. |
+| `--island-coverage` / `-dark` | `0.983` / `0.545` | Total share an island (sidebar, panes, preview, Miller) hides, body included. |
 
 The "Translucency Opacity" setting (Appearance, shown while Translucency is
-on, default 55%) overrides all six values inline on the root, so it beats a
+on, default 55%) overrides all four values inline on the root, so it beats a
 theme's own; `domain/vibrancy-opacity.ts` maps the slider and its default
 reproduces the table above. Lower is more see-through. Up to 85% the mapping
 is the one v0.28/v0.29 shipped, so a saved value keeps its look. From there
@@ -240,11 +239,10 @@ every surface is opaque.
 
 Windows acrylic adds a grey luminance floor of its own and ignores any tint
 (#1966). Under `[data-material="acrylic"]` the page resolves the window body
-(`--material-window-fill`, every layout) and both island fills, subtracts the
+(`--material-window-fill`, every layout) and the island fill, subtracts the
 neutral offset that cancels that floor (`domain/material-compensation.ts`,
 `state/acrylic-compensation.ts`) and paints the results from
-`--acrylic-window-fill`, `--acrylic-islands-fill` and
-`--acrylic-islands-structural-fill`. Layouts and themes keep setting the
+`--acrylic-window-fill` and `--acrylic-islands-fill`. Layouts and themes keep setting the
 uncompensated fills; macOS vibrancy, Mica and reduced transparency are
 unchanged. Only dark themes are compensated: on light acrylic the floor lifts
 surfaces toward a colour a light theme already has, and the large offsets

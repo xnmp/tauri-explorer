@@ -26,6 +26,20 @@ impl Tab {
     }
 }
 
+/// What moves to another window: a tab by its index, or a pane out of a split
+/// tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leaving {
+    Tab(usize),
+    Pane(PaneId),
+}
+
+impl From<usize> for Leaving {
+    fn from(tab: usize) -> Self {
+        Self::Tab(tab)
+    }
+}
+
 /// What a close removed; the caller drops those panes' state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Closed {
@@ -149,6 +163,17 @@ impl Workspace {
 
     pub fn tab_of(&self, pane: PaneId) -> Option<usize> {
         self.tabs.iter().position(|t| t.root.contains(pane))
+    }
+
+    /// What moves when `pane` goes to another window: its tab, if it has that
+    /// to itself.
+    pub fn leaving(&self, pane: PaneId) -> Option<Leaving> {
+        let tab = self.tab_of(pane)?;
+        let alone = self.tabs[tab].panes().len() == 1;
+        Some(match alone {
+            true => Leaving::Tab(tab),
+            false => Leaving::Pane(pane),
+        })
     }
 
     /// Opens `pane` in a new tab after the active one and activates it.
@@ -297,6 +322,18 @@ impl Workspace {
         true
     }
 
+    /// Moves `pane` out of its split tab into one of its own at `index`, which
+    /// becomes the active one. False when it has its tab to itself.
+    pub fn pane_to_tab(&mut self, pane: PaneId, index: usize) -> bool {
+        let shared = |t: usize| self.tabs[t].panes().len() > 1;
+        if !self.tab_of(pane).is_some_and(shared) {
+            return false;
+        }
+        self.close_pane(pane);
+        self.insert_tab_at(index, Node::Leaf(pane), pane);
+        true
+    }
+
     /// Dwindle placement for "New Pane": right of a wide pane, below a tall one.
     pub fn dwindle_side(width: f32, height: f32) -> Side {
         if width >= height {
@@ -359,6 +396,15 @@ impl Workspace {
         let pos = order.iter().position(|&p| p == tab.active).unwrap_or(0);
         tab.active = order[(pos + 1) % order.len()];
         true
+    }
+
+    /// Focus the pane at place `n`, in the order [`Self::focus_next_pane`]
+    /// steps through; false when there is none.
+    pub fn focus_nth_pane(&mut self, n: usize) -> bool {
+        let tab = &mut self.tabs[self.active];
+        let pane = tab.panes().get(n).copied();
+        tab.active = pane.unwrap_or(tab.active);
+        pane.is_some()
     }
 
     /// Focus the nearest pane on `side` of the active one that overlaps it

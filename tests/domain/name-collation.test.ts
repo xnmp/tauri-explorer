@@ -54,8 +54,8 @@ describe("name collation fixture", () => {
     expect(at("eagle")).toBeLessThan(at("Éclair"));
     expect(at("Éclair")).toBeLessThan(at("Fig"));
     expect(at("Fig")).toBeLessThan(at("zed"));
-    // Not numeric: "file10" sorts before "file2", as Intl.Collator's default does.
-    expect(at("file10")).toBeLessThan(at("file2"));
+    // Numeric ordering (#2492): "file2" sorts before "file10".
+    expect(at("file2")).toBeLessThan(at("file10"));
     // Swedish puts å after z; root keeps it with a.
     expect(orderOf("sv").indexOf("ångström")).toBeGreaterThan(orderOf("sv").indexOf("zed"));
     expect(at("ångström")).toBeLessThan(at("az"));
@@ -82,7 +82,7 @@ describe("sortEntries against core's order", () => {
 
   it.skipIf(!expected)("sorts a shuffled corpus into core's order, up to collator ties", () => {
     const rank = new Map(expected!.map((name, i) => [name, i]));
-    const collator = new Intl.Collator();
+    const collator = new Intl.Collator(undefined, { numeric: true });
     const got = sortEntries(shuffled(expected!).map(entry)).map((e) => e.name);
     expect([...got].sort()).toEqual([...expected!].sort());
     for (let i = 1; i < got.length; i++) {

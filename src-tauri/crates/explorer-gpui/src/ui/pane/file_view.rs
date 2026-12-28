@@ -1111,7 +1111,7 @@ impl PaneView {
             .unwrap_or_else(|| self.blank_picture(group.busy, layout.icon(), tk));
         let label = layout.show_names.then(|| {
             let inner = width * tk.scale - 2.0 * layout.inset_x_device(tk.scale);
-            let lines = super::tiles::label_lines(&group.title, inner, tk, group.open, cx);
+            let lines = super::tiles::label_lines(&group.title, 0, inner, tk, group.open, cx);
             div()
                 .h(tk.px(thumbnails::TILE_NAME_BLOCK))
                 .w_full()

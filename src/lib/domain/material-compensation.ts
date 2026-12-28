@@ -150,9 +150,8 @@ export function formatCssColor({ rgb, alpha }: CssColor): string {
 export interface MaterialSurfaces {
   /** The window body, directly over the material. */
   readonly window: string;
-  /** Content and structural islands, each over the window body. */
+  /** The islands, over the window body. */
   readonly island?: string;
-  readonly structural?: string;
 }
 
 export type CompensatedSurfaces = { -readonly [K in keyof MaterialSurfaces]?: string };
@@ -180,11 +179,10 @@ export function compensateAcrylicSurfaces(
   const layer = ({ rgb, alpha }: CssColor): MaterialLayer => ({ target: rgb, alpha });
   const [bodyColor] = compensate([layer(body)], response, wallpaperLum).colors;
   const out: CompensatedSurfaces = { window: formatCssColor({ rgb: bodyColor, alpha: body.alpha }) };
-  for (const key of ["island", "structural"] as const) {
-    const parsed = parseCssColor(surfaces[key] ?? "");
-    if (!parsed) continue;
-    const [, color] = compensate([layer(body), layer(parsed)], response, wallpaperLum).colors;
-    out[key] = formatCssColor({ rgb: color, alpha: parsed.alpha });
+  const island = parseCssColor(surfaces.island ?? "");
+  if (island) {
+    const [, color] = compensate([layer(body), layer(island)], response, wallpaperLum).colors;
+    out.island = formatCssColor({ rgb: color, alpha: island.alpha });
   }
   return out;
 }

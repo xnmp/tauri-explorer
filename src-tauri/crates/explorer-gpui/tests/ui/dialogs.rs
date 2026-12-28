@@ -52,6 +52,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
     let start = s(&root);
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.confirm_delete = true;
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(ManualWatcher::default());

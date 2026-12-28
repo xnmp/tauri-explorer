@@ -91,6 +91,8 @@ pub struct ColumnEntry {
     /// The listing's flags, which its icon draws (`FileIcon {entry}`).
     pub is_git_repo: bool,
     pub is_symlink: bool,
+    /// Where `name` starts to differ from its neighbours' (`distinct_name`).
+    pub diff_at: usize,
 }
 
 /// Whether `name` is hidden from listings while hidden files are off: the
@@ -197,6 +199,7 @@ mod tests {
             path: format!("/a/{n}"),
             is_git_repo: false,
             is_symlink: false,
+            diff_at: 0,
         };
         let entries = [
             e(".git"),

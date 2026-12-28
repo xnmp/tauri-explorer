@@ -2145,14 +2145,6 @@ fn clicking_an_image_goes_fullscreen_where_arrows_step_files(cx: &mut TestAppCon
         ["pic2.png"],
         "keys belong to the file list again"
     );
-
-    // A second click on the picture reverts, like the WebView.
-    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
-    settle(cx, &fx);
-    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
-    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
-    settle(cx, &fx);
-    assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
 }
 
 /// A left click at `at`.
@@ -2210,6 +2202,70 @@ fn ctrl_enter_opens_a_large_preview_over_the_window(cx: &mut TestAppContext) {
     }
     keys(cx, &fx, "up");
     assert_ne!(selected_name(cx, &fx), ["report.txt"], "the list's keys");
+}
+
+/// #2504: the large card is not seen until its picture is there, at the
+/// picture's size; Escape works meanwhile, and stepping on keeps the card.
+#[gpui_kit::test]
+fn the_large_preview_opens_with_its_picture_in_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for name in ["wall1.png", "wall2.png"] {
+        image::RgbImage::from_pixel(800, 400, image::Rgb([30, 120, 200]))
+            .save(fx.root.join(name))
+            .unwrap();
+    }
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    let held = HeldLoads::install(cx);
+    select(cx, &fx, "wall1");
+    // The card a frame shows: none while it waits for its picture.
+    let shown = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            let waits = w.try_find("preview-card-wait").is_some();
+            let card = w.try_find("preview-card").map(|c| c.bounds().size);
+            card.filter(|_| !waits)
+        })
+        .unwrap()
+    };
+
+    held.hold(true);
+    cx.simulate_keystrokes(fx.handle, "ctrl-enter");
+    assert!(preview(cx, &fx, |p| p.is_modal()));
+    assert_eq!(shown(cx), None, "nothing to show yet");
+    cx.simulate_keystrokes(fx.handle, "escape");
+    assert!(!preview(cx, &fx, |p| p.is_modal()), "Escape closes it");
+
+    cx.simulate_keystrokes(fx.handle, "ctrl-enter");
+    assert_eq!(shown(cx), None);
+    held.hold(false);
+    held.release();
+    // The first frame that shows the card has it at its final size, with the
+    // picture decoded.
+    let mut first = None;
+    for _ in 0..500 {
+        if !cx.executor().tick() {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        first = shown(cx);
+        if first.is_some() {
+            break;
+        }
+    }
+    let first = first.expect("the card shows");
+    let source = preview(cx, &fx, |p| p.image_source().unwrap().to_string());
+    let decoded = cx.update(|cx| AppState::get(cx).decoded.lock().unwrap().pixels(&source));
+    assert_eq!(decoded, Some(800 * 400), "with its picture");
+    settle(cx, &fx);
+    assert_eq!(Some(first), shown(cx), "it does not change size");
+
+    held.hold(true);
+    cx.simulate_keystrokes(fx.handle, "right");
+    assert!(shown(cx).is_some(), "the card stays while the next loads");
+    held.hold(false);
+    held.release();
+    settle(cx, &fx);
 }
 
 /// #2479: the large card is as large as what it shows: a note or a small
@@ -2755,32 +2811,71 @@ fn the_fullscreen_text_scrollbar_thumb_drags_the_text_and_tracks_zoom(cx: &mut T
     );
 }
 
-/// Fullscreen, the backdrop's `zoom-out` cursor is true (AUD-6b): a clean
-/// click around the picture at fit zoom exits, as one on the picture does
-/// (`use-preview-fullscreen.svelte.ts` `click`).
+/// #2520: large or fullscreen, a picture stays open under clicks, on it and
+/// around it, double ones too; the close button still closes it.
 #[gpui_kit::test]
-fn a_click_on_the_fullscreen_backdrop_exits(cx: &mut TestAppContext) {
+fn clicks_do_not_close_a_large_picture(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     landscape(cx, &fx);
-    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
-    settle(cx, &fx);
-    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
-    let (area, picture) = (
-        bounds(cx, &fx, "preview-image-area"),
-        bounds(cx, &fx, "preview-image"),
-    );
-    assert!(
-        picture.origin.x - area.origin.x > px(20.),
-        "{picture:?} in {area:?}"
-    );
-    with_window(cx, &fx, |w, cx| {
-        w.click_at("preview-image-area", point(px(10.), px(10.)), cx)
-    });
-    settle(cx, &fx);
-    assert!(
-        !preview(cx, &fx, |p| p.is_fullscreen()),
-        "the backdrop exits"
-    );
+    for large in [false, true] {
+        match large {
+            true => keys(cx, &fx, "ctrl-enter"),
+            false => with_window(cx, &fx, |w, cx| w.click("preview-image", cx)),
+        }
+        settle(cx, &fx);
+        assert!(preview(cx, &fx, |p| p.is_fullscreen()), "{large}: opens");
+        let area = bounds(cx, &fx, "preview-pane");
+        let picture = bounds(cx, &fx, "preview-image");
+        let beside = area.origin + point(px(4.), px(4.));
+        assert!(!picture.contains(&beside), "{picture:?} in {area:?}");
+        for at in [picture.center(), picture.center(), beside] {
+            press_at(cx, &fx, at);
+            assert!(preview(cx, &fx, |p| p.is_fullscreen()), "{large}: {at:?}");
+        }
+        with_window(cx, &fx, |w, cx| w.click("preview-fullscreen-exit", cx));
+        settle(cx, &fx);
+        assert!(!preview(cx, &fx, |p| p.is_fullscreen()), "{large}: closes");
+    }
+}
+
+/// #2520: the close shortcut closes the large preview, whatever keys it is
+/// on, and nothing behind it; the next one closes what it always did.
+#[gpui_kit::test]
+fn the_close_shortcut_closes_the_large_preview_first(cx: &mut TestAppContext) {
+    for (docked, shortcut) in [(false, None), (true, None), (false, Some("Ctrl+Shift+Y"))] {
+        let fx = fixture(cx);
+        let close = match shortcut {
+            Some(own) => {
+                cx.update(|cx| {
+                    let mut keys = explorer_gpui::domain::keybindings::Overrides::new();
+                    keys.insert("surface.close".into(), Some(own.into()));
+                    AppState::set_keybindings(cx, keys);
+                });
+                "ctrl-shift-y"
+            }
+            None => "ctrl-w",
+        };
+        if docked {
+            show_preview(cx, &fx);
+        }
+        run(cx, &fx, CommandId::SplitRight);
+        let panes = |cx: &mut TestAppContext| {
+            fx.ws
+                .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len())
+        };
+        for name in ["pic1", "notes"] {
+            select(cx, &fx, name);
+            keys(cx, &fx, "ctrl-enter");
+            assert!(preview(cx, &fx, |p| p.is_modal()), "{name}");
+            keys(cx, &fx, close);
+            assert!(!preview(cx, &fx, |p| p.is_modal()), "{name}: closed");
+            assert_eq!(panes(cx), 2, "{name}: the panes stay");
+        }
+        keys(cx, &fx, close);
+        assert_eq!(panes(cx), 1, "then the pane, docked preview or not");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
 }
 
 /// The fullscreen picture is fitted to the window and centred (`max-width`
@@ -3387,26 +3482,50 @@ fn a_vertical_dock_never_starves_the_file_list(cx: &mut TestAppContext) {
     );
 }
 
+/// The next file takes its place (#2491); with none left the preview closes.
 #[gpui_kit::test]
-fn a_fullscreen_file_deleted_on_disk_returns_the_keyboard_to_the_list(cx: &mut TestAppContext) {
+fn a_fullscreen_file_deleted_on_disk_gives_way_to_the_next(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     show_preview(cx, &fx);
     select(cx, &fx, "no");
     with_window(cx, &fx, |w, cx| w.double_click("preview-content", cx));
     settle(cx, &fx);
-    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
-    fs::remove_file(fx.root.join("notes.txt")).unwrap();
-    fx.watcher.changed(&fx.root);
-    cx.executor().advance_clock(Duration::from_millis(200));
-    settle(cx, &fx);
-    assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
-    assert!(labelled(cx, &fx, "Select a file to preview"));
+    let full = |cx: &mut TestAppContext| {
+        preview(cx, &fx, |p| {
+            let shown = p.subject().map(|s| s.path.clone());
+            shown.filter(|_| p.is_fullscreen())
+        })
+    };
+    let notes = fx.root.join("notes.txt");
+    assert_eq!(full(cx), Some(s(&notes)));
+    // Refreshes are two seconds apart (`domain::refresh`).
+    let removed = |cx: &mut TestAppContext| {
+        fx.watcher.changed(&fx.root);
+        cx.executor().advance_clock(Duration::from_secs(2));
+        settle(cx, &fx);
+    };
+    fs::remove_file(&notes).unwrap();
+    removed(cx);
+    let next = full(cx).expect("the next file, as large");
+    assert_eq!(selected_name(cx, &fx), [paths_name(&next)]);
+    let entries = || fs::read_dir(&fx.root).unwrap().map(|e| e.unwrap());
+    let files: Vec<_> = (entries().filter(|e| e.file_type().unwrap().is_file())).collect();
+    for entry in files {
+        fs::remove_file(entry.path()).unwrap();
+    }
+    removed(cx);
+    assert_eq!(full(cx), None);
     keys(cx, &fx, "ctrl-a");
+    let shown = entries().filter(|e| !paths_name(&s(&e.path())).starts_with('.'));
     assert_eq!(
         selected_name(cx, &fx).len(),
-        11,
+        shown.count(),
         "the file list has the keys"
     );
+}
+
+fn paths_name(path: &str) -> String {
+    explorer_gpui::domain::paths::basename(path).to_string()
 }
 
 /// Whether the preview keeps `path` decoded.
@@ -5144,7 +5263,7 @@ fn a_window_resize_during_fullscreen_lays_the_panes_out_as_if_docked(cx: &mut Te
         );
         let resized = bounds(cx, &fx, "pane-column");
         assert_ne!(resized, docked, "{dock:?}: the panes follow the window");
-        with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+        with_window(cx, &fx, |w, cx| w.click("preview-fullscreen-exit", cx));
         settle(cx, &fx);
         assert!(!preview(cx, &fx, |p| p.is_fullscreen()), "{dock:?}");
         assert_eq!(
@@ -5196,7 +5315,7 @@ fn tiles_keep_their_tracks_through_fullscreen_resize_and_preview_toggles(cx: &mu
         if exit == "escape" {
             keys(cx, &fx, "escape");
         } else {
-            with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+            with_window(cx, &fx, |w, cx| w.click("preview-fullscreen-exit", cx));
             settle(cx, &fx);
         }
         assert!(!preview(cx, &fx, |p| p.is_fullscreen()));

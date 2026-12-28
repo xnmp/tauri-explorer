@@ -3,7 +3,8 @@
 //! the tab moves there (#2466). The preview moves to another edge of them all
 //! (#2469). Over itself, a pane being moved goes beside those that take its
 //! room, or stays (#2477). Which side, where and how the highlight moves is
-//! `domain::pane_drop`.
+//! `domain::pane_drop`. With Alt held, a place, tab or pane is linked to in the
+//! folder of the pane under the pointer instead (#2505).
 //!
 //! What is lit is worked out anew each frame, from the drag in flight and
 //! the boxes and drop targets that frame placed, and a release opens a pane
@@ -12,6 +13,7 @@
 //! drop.
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::*;
@@ -26,9 +28,10 @@ use crate::domain::preview::{dock_box, DockPosition};
 use crate::domain::wire;
 use crate::model::pane::PaneState;
 use crate::model::workspace::{PaneId, Side};
+use crate::ui::file_actions::{link_into, linkable};
 use crate::ui::layout;
 use crate::ui::mutations;
-use crate::ui::pane::EntryDrag;
+use crate::ui::pane::{drop_links, EntryDrag};
 use crate::ui::pane_grip::{Moves, PaneGrip};
 use crate::ui::preview;
 use crate::ui::sidebar::{BookmarkDrag, RowDrag};
@@ -46,13 +49,21 @@ pub(super) struct PaneDrop {
     glow: Glow,
 }
 
-/// Where a release opens a new pane, or moves one, and the box that lights.
+/// What a release does, and the box that lights.
 #[derive(Debug, Clone, PartialEq)]
 struct NewPane {
-    side: Side,
+    lands: Lands,
     rect: Rect,
-    /// Beside which panes; `None` for the preview, which goes beside all.
-    beside: Option<Beside<PaneId>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Lands {
+    /// Opens or moves a pane on that side of these.
+    Beside(Side, Beside<PaneId>),
+    /// The preview docks there.
+    Dock(Side),
+    /// A link to the folder `target` goes `into` a pane's.
+    Link { target: PathBuf, into: PathBuf },
 }
 
 /// How far off the panes one being moved still finds the nearest, in design
@@ -97,7 +108,7 @@ impl PaneDrop {
 
     /// The pane at `at`, or the nearest in a gutter between them or within
     /// `reach` of them all, and the point of it nearest to that.
-    fn pane_at(&self, at: (f32, f32), reach: f32) -> Option<(PaneId, (f32, f32))> {
+    pub(super) fn pane_at(&self, at: (f32, f32), reach: f32) -> Option<(PaneId, (f32, f32))> {
         let boxes = self.boxes.borrow();
         let nearest = boxes
             .iter()
@@ -179,7 +190,12 @@ impl WorkspaceView {
         if self.dialog_pane(cx) == Some(under) {
             return None;
         }
-        if cx.active_drag_value::<EntryDrag>().is_some() {
+        let entries = cx.active_drag_value::<EntryDrag>().is_some();
+        if drop_links(window) {
+            // The pane's own drop links to entries.
+            return self.link_in(dragged, under, cx).filter(|_| !entries);
+        }
+        if entries {
             let on_crumb = (self.nav_measures.get(&under))
                 .is_some_and(|m| m.crumb_boxes.borrow().iter().any(|b| b.contains(&at)));
             if on_crumb || self.panes.get(&under)?.read(cx).has_drop_target(at) {
@@ -200,13 +216,40 @@ impl WorkspaceView {
             |panes| self.pane_drop.whole(panes),
             dragged,
             (under, point),
-            lit.and_then(|l| Some((l.side, l.beside.as_ref()?))),
+            lit.and_then(|l| match &l.lands {
+                Lands::Beside(side, beside) => Some((*side, beside)),
+                Lands::Dock(_) | Lands::Link { .. } => None,
+            }),
             (gap.into(), tk.scale),
         )?;
         Some(NewPane {
-            side,
+            lands: Lands::Beside(side, beside),
             rect,
-            beside: Some(beside),
+        })
+    }
+
+    /// A link to what `dragged` shows, in the folder of `under`, if both are
+    /// on the disk and it is not in itself.
+    fn link_in(&self, dragged: Dragged, under: PaneId, cx: &Context<Self>) -> Option<NewPane> {
+        let folder = |pane: PaneId| {
+            let shown = self
+                .panes
+                .get(&pane)
+                .filter(|_| !self.pane_at_home(pane, cx));
+            shown.map(|p| wire::native(p.read(cx).state.path()))
+        };
+        let target = match dragged {
+            Dragged::Folder(path) => wire::native(&path),
+            Dragged::Tab(id) => folder(self.model.tabs()[self.model.tab_by_id(id)?].active)?,
+            Dragged::Pane(pane) => folder(pane)?,
+        };
+        let into = folder(under)?;
+        if linkable(std::slice::from_ref(&target), &into).is_empty() {
+            return None;
+        }
+        Some(NewPane {
+            lands: Lands::Link { target, into },
+            rect: self.pane_drop.whole(&[under])?,
         })
     }
 
@@ -224,23 +267,29 @@ impl WorkspaceView {
             let (size, gap) = self.dock_size(position, &settings, &tk, &lt, cx);
             dock_box(&room, position, size.into(), gap.into(), tk.scale)
         };
-        let lit = self.pane_drop.lit.as_ref().map(|l| l.side);
+        let lit = self.pane_drop.lit.as_ref().and_then(|l| match l.lands {
+            Lands::Dock(side) => Some(side),
+            _ => None,
+        });
         let side = pane_drop::side_over(&room, at, &DockPosition::SIDES, None, lit, tk.scale)?;
         Some(NewPane {
-            beside: None,
-            side,
+            lands: Lands::Dock(side),
             rect: dock(DockPosition::on(side)?),
         })
     }
 
-    /// Whether a release at `at` would open a new pane.
-    pub(crate) fn opens_new_pane(
+    /// The cursor where a release at `at` would do something over the panes.
+    pub(crate) fn cursor_over_panes(
         &self,
         at: Point<Pixels>,
         window: &Window,
         cx: &Context<Self>,
-    ) -> bool {
-        self.new_pane_at(at, window, cx).is_some()
+    ) -> Option<CursorStyle> {
+        let place = self.new_pane_at(at, window, cx)?;
+        Some(match place.lands {
+            Lands::Link { .. } => CursorStyle::DragLink,
+            Lands::Beside(..) | Lands::Dock(_) => CursorStyle::Arrow,
+        })
     }
 
     /// The cursor while a pane is dragged, as a sidebar row's over the panes.
@@ -250,10 +299,14 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let cursor = match self.opens_new_pane(e.event.position, window, cx) {
-            true => CursorStyle::Arrow,
-            false => CursorStyle::OperationNotAllowed,
+        let at = e.event.position;
+        let as_tab = || {
+            self.lands_as_tab(at, window, cx)
+                .then_some(CursorStyle::Arrow)
         };
+        let cursor = (self.cursor_over_panes(at, window, cx))
+            .or_else(as_tab)
+            .unwrap_or(CursorStyle::OperationNotAllowed);
         if cx.active_drag_cursor_style() != Some(cursor) {
             cx.set_active_drag_cursor_style(cursor, window);
         }
@@ -329,13 +382,21 @@ impl WorkspaceView {
         let Some(place) = self.new_pane_at(at, window, cx) else {
             return false;
         };
-        let Some(beside) = place.beside else {
-            mutations::cancel_drag(window, cx);
-            let now = preview::dock_position(&self.effective_settings(cx), window);
-            if let Some(position) = DockPosition::on(place.side).filter(|p| *p != now) {
-                self.dock_preview(|_| position.into(), cx);
+        let (side, beside) = match place.lands {
+            Lands::Beside(side, beside) => (side, beside),
+            Lands::Dock(side) => {
+                mutations::cancel_drag(window, cx);
+                let now = preview::dock_position(&self.effective_settings(cx), window);
+                if let Some(position) = DockPosition::on(side).filter(|p| *p != now) {
+                    self.dock_preview(|_| position.into(), cx);
+                }
+                return true;
             }
-            return true;
+            Lands::Link { target, into } => {
+                mutations::cancel_drag(window, cx);
+                link_into(&[target], &into, window, cx);
+                return true;
+            }
         };
         let Some((dragged, _)) = self.opens_in_pane(cx) else {
             return false;
@@ -345,12 +406,12 @@ impl WorkspaceView {
         self.end_address_edit(window, cx);
         match dragged {
             Dragged::Folder(path) => {
-                self.split_at(beside.under, &beside.panes, &path, place.side, window, cx)
+                self.split_at(beside.under, &beside.panes, &path, side, window, cx)
             }
-            Dragged::Tab(tab) => self.merge_tab(tab, &beside.panes, place.side, window, cx),
+            Dragged::Tab(tab) => self.merge_tab(tab, &beside.panes, side, window, cx),
             Dragged::Pane(pane) => {
                 let was_active = self.model.active_pane();
-                if self.model.move_pane(pane, &beside.panes, place.side) {
+                if self.model.move_pane(pane, &beside.panes, side) {
                     self.show_split(&beside.panes, was_active, window, cx);
                 }
             }

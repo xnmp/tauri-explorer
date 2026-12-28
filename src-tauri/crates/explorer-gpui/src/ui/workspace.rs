@@ -35,7 +35,7 @@ use crate::domain::{paths, wire};
 use crate::model::pane::PaneState;
 use crate::model::peek::PeekSession;
 use crate::model::preview::preview_file_for;
-use crate::model::workspace::{Axis, Closed, Node, PaneId, Side, Tab, Workspace};
+use crate::model::workspace::{Axis, Closed, Leaving, Node, PaneId, Side, Tab, Workspace};
 use crate::ui::about::AboutView;
 use crate::ui::actions::{self, Run, WORKSPACE};
 use crate::ui::ai::{columns::AiColumnView, suggest::SuggestView};
@@ -77,6 +77,7 @@ mod terminal_dock;
 
 pub(super) use home::Home;
 pub use notices::ShowToast;
+pub(crate) use tabs::DraggedTab;
 
 /// `NavigationBar.svelte`'s `.chevron-icon`: a 12px box on a 10-unit
 /// view, 1.5-unit round stroke (the kit's chevron was thinner, lighter and
@@ -310,6 +311,8 @@ pub struct WorkspaceView {
     /// Each pane's navigation bar measurements (a split gives every pane
     /// its own bar, as `ExplorerPane.svelte` holds its `NavigationBar`).
     nav_measures: HashMap<PaneId, NavMeasure>,
+    /// The last Search in Files of this window, for this session.
+    last_search: Option<crate::ui::content_search::Memory>,
     /// The preview pane; it follows the active pane's selection.
     preview: Entity<PreviewView>,
     _preview_sub: Subscription,
@@ -547,6 +550,7 @@ impl WorkspaceView {
             filter_pane: None,
             picker: None,
             nav_measures: HashMap::new(),
+            last_search: None,
             split_epoch: 0,
             dimming: Default::default(),
             reveal: None,
@@ -847,7 +851,9 @@ impl WorkspaceView {
         }
         state.address_bar = leaf.address_bar;
         if home {
-            self.insert_home_pane(id, state, leaf.path, window, cx);
+            let at = state.path().to_string();
+            state.start_at_home(&at, leaf.path);
+            self.insert_home_pane(id, state, window, cx);
             return id;
         }
         if let Some(expanded) = peeks.filter(|p| !p.is_empty()) {
@@ -876,12 +882,9 @@ impl WorkspaceView {
             return (leaf, ExpandedPaths::default());
         };
         let leaf = SavedLeaf {
-            path: match &pane.home {
-                Some(home) => home.from.clone(),
-                None => pane.state.path().to_string(),
-            },
+            path: (pane.state.at_home().unwrap_or(pane.state.path())).to_string(),
             home: pane.home.is_some(),
-            view: Some(pane.state.view),
+            view: Some(pane.state.pane_view()),
             // `persistTab` keeps the pane's `gitGraph` (#272).
             git_graph: pane.saved_graph(cx),
             file_view: Some(pane.state.file_view_choice.clone().unwrap_or_default())
@@ -914,6 +917,26 @@ impl WorkspaceView {
             },
             peeks,
         ))
+    }
+
+    /// Captures what is about to move to another window.
+    pub fn capture_leaving(
+        &self,
+        what: Leaving,
+        cx: &App,
+    ) -> Option<(SavedTab, Vec<ExpandedPaths>)> {
+        let pane = match what {
+            Leaving::Tab(index) => return self.capture_tab(index, cx),
+            Leaving::Pane(pane) => pane,
+        };
+        self.model.tab_of(pane)?;
+        let (leaf, expanded) = self.capture_leaf(pane, cx);
+        let alone = SavedTab {
+            layout: crate::domain::pane_tree::Node::Leaf(leaf),
+            active_leaf: 0,
+            name: None,
+        };
+        Some((alone, vec![expanded]))
     }
 
     /// Captures this whole window's tabs and split layouts for persistence.
@@ -1419,6 +1442,7 @@ impl WorkspaceView {
                     self.focus_active(window, cx);
                 }
             }
+            PaneEvent::BackHome => self.back_home(id, window, cx),
             PaneEvent::Choose(path) => self.picker_choose(path.clone(), window, cx),
             PaneEvent::Selected(path, is_dir) => self.picker_selected(path, *is_dir, window, cx),
             PaneEvent::Navigated(path) => {
@@ -1559,25 +1583,30 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// Removes a tab whose ownership has already been confirmed by another
-    /// window (#2007). Does NOT push onto `closed_tabs`. If it was the last
-    /// tab, closes this window without recording it there either.
-    pub fn remove_transferred_tab(
+    /// Removes a tab or pane whose ownership has already been confirmed by
+    /// another window (#2007). Does NOT push onto `closed_tabs`. If it was the
+    /// last tab, closes this window without recording it there either.
+    pub fn remove_transferred(
         &mut self,
-        index: usize,
+        what: Leaving,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if index >= self.model.tabs().len() {
+        let tabs = self.model.tabs().len();
+        if matches!(what, Leaving::Tab(index) if index >= tabs) {
             return;
         }
-        if self.model.tabs().len() <= 1 {
+        if matches!(what, Leaving::Tab(_)) && tabs <= 1 {
             AppState::mark_window_closing_recorded(self.client, cx);
             window.remove_window();
             return;
         }
         self.end_address_edit(window, cx);
-        if let Closed::Panes(ids) = self.model.close_tab(index) {
+        let closed = match what {
+            Leaving::Tab(index) => self.model.close_tab(index),
+            Leaving::Pane(pane) => self.model.close_pane(pane),
+        };
+        if let Closed::Panes(ids) = closed {
             self.remove_pane_entities(&ids);
         }
         self.prune_closed_panes();
@@ -1711,7 +1740,7 @@ impl WorkspaceView {
                 side,
                 ratio,
                 path: st.path().to_string(),
-                view: st.view,
+                view: st.pane_view(),
                 file_view: st.file_view_choice.clone(),
                 address_bar: st.address_bar,
                 peeks: st.peek.expanded.clone(),
@@ -1909,6 +1938,10 @@ impl WorkspaceView {
                 self.new_tab_at(&path, window, cx);
             }
             CloseTab => self.close_tab_at(self.model.active_index(), window, cx),
+            // The large preview is in front of what the others close.
+            CloseSurface if self.preview.read(cx).is_fullscreen() => {
+                (self.preview).update(cx, |p, cx| p.set_fullscreen(false, window, cx));
+            }
             CloseSurface | ClosePane => {
                 let pane = self.model.active_pane();
                 if id == ClosePane || self.model.active_tab().panes().len() > 1 {
@@ -1962,11 +1995,28 @@ impl WorkspaceView {
                     self.persist_session(cx);
                 }
             }
-            FocusNextPane => {
-                if self.model.focus_next_pane() {
+            FocusNextPane | FocusPane1 | FocusPane2 | FocusPane3 | FocusPane4 | FocusPane5
+            | FocusPane6 | FocusPane7 | FocusPane8 => {
+                let focused = match crate::domain::commands::pane_number(id) {
+                    Some(n) => self.model.focus_nth_pane(n),
+                    None => self.model.focus_next_pane(),
+                };
+                if focused {
                     self.focus_active(window, cx);
                     self.keyboard_pane_switched(cx);
                     self.persist_session(cx);
+                }
+            }
+            PaneToNewTab => {
+                self.pane_to_tab(self.model.active_pane(), None, window, cx);
+            }
+            PaneToNewWindow => {
+                if let Some(pane) = self.model.leaving(self.model.active_pane()) {
+                    // It reads this workspace, which is being updated.
+                    let this = cx.entity();
+                    window.defer(cx, move |window, cx| {
+                        crate::ui::tear_off_tab(this, pane, None, window, cx);
+                    });
                 }
             }
             NewWindow => {
@@ -1976,7 +2026,7 @@ impl WorkspaceView {
                 let state = &self.active_pane().read(cx).state;
                 let request = crate::ui::WindowRequest {
                     path: state.path().to_string(),
-                    view: Some(state.view),
+                    view: Some(state.pane_view()),
                     parent: Some(window.bounds()),
                     focus_address: true,
                     ..Default::default()
@@ -2495,7 +2545,7 @@ impl WorkspaceView {
             several_tabs: self.model.tabs().len() > 1,
             can_restore_tab: self.has_live_closed_pane()
                 || !AppState::get(cx).closed_tabs.is_empty(),
-            split: self.model.active_tab().panes().len() > 1,
+            panes: self.model.active_tab().panes().len(),
             transfer_target: (self.transfer_target(self.model.active_pane(), cx)).is_some(),
             crop_target: self.crop_target(cx).is_some(),
             translucency_available: AppState::get(cx).platform_material.is_some(),
@@ -2602,8 +2652,14 @@ impl WorkspaceView {
     /// the match's folder instead (`selectResult`).
     fn open_content_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let root = self.active_pane().read(cx).state.path().to_string();
-        let new = |w: &mut Window, cx: &mut Context<_>| ContentSearchView::new(root, w, cx);
+        let last = self.last_search.take();
+        let new = |w: &mut Window, cx: &mut Context<_>| ContentSearchView::new(root, last, w, cx);
         let view = self.open_dialog(Overlay::ContentSearch, new, window, cx);
+        // However it closes.
+        cx.observe_release(&view, |this, view, cx| {
+            this.last_search = view.memory(cx).or(this.last_search.take());
+        })
+        .detach();
         cx.subscribe_in(&view, window, |this, _, ev: &OpenMatch, window, cx| {
             this.overlay = None;
             this.focus_active(window, cx);
@@ -2622,9 +2678,15 @@ impl WorkspaceView {
                     cx.update(|cx| crate::ui::opened::record(&opened, cx));
                 }
                 if result.is_err() {
-                    if let Some(parent) = crate::domain::paths::parent(&path) {
-                        pane.update(cx, |p, cx| p.navigate(&parent, cx)).ok();
-                    }
+                    let name = wire::display(paths::basename(&path));
+                    let failed = format!("Could not open {name}");
+                    pane.update(cx, |p, cx| {
+                        cx.emit(PaneEvent::Toast(crate::ui::pane::ToastKind::Error, failed));
+                        if let Some(parent) = paths::parent(&path) {
+                            p.navigate(&parent, cx);
+                        }
+                    })
+                    .ok();
                 }
             })
             .detach();
@@ -3173,7 +3235,7 @@ impl WorkspaceView {
     }
 
     /// The title that is pane `id`'s first line, in every other layout
-    /// (#2425). Being in the pane, it makes it the active one.
+    /// (#2425).
     fn title_row(
         &self,
         id: PaneId,
@@ -3184,15 +3246,7 @@ impl WorkspaceView {
         cx: &App,
     ) -> Option<AnyElement> {
         let shown = lt.title_raise <= 0. && self.titles_itself(id, lt, cx);
-        let this = this.clone();
-        shown.then(|| {
-            pane_title::row(self.title_name(id, &this, active, cx), tk)
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    this.update(cx, |ws, cx| ws.activate_pane(id, window, cx))
-                        .ok();
-                })
-                .into_any_element()
-        })
+        shown.then(|| pane_title::row(self.title_name(id, this, active, cx), tk).into_any_element())
     }
 
     /// The names of `panes`, one tab's: those that would read the same say
@@ -3224,6 +3278,7 @@ impl WorkspaceView {
         let panes = self.staying(self.model.active_tab()).panes();
         (panes.len() > 1 && panes.contains(&id))
             .then(|| PaneGrip::new(Moves::Pane(id), self.pane_name(id, cx), this.clone()))
+            .map(|grip| self.carried_by_strips(grip, id, cx))
     }
 
     fn title_name(
@@ -3666,7 +3721,12 @@ impl WorkspaceView {
 
     /// Makes `id` the active pane (as a press inside it does), then gives
     /// it the keyboard.
-    fn activate_pane(&mut self, id: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn activate_pane(
+        &mut self,
+        id: PaneId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.model.active_pane() != id && self.panes.contains_key(&id) {
             self.close_filter(cx);
             self.end_address_edit(window, cx);
@@ -5362,6 +5422,7 @@ impl Render for WorkspaceView {
                 lt.app.color
             }))
             .child(pointer_modality())
+            .child(Self::history_buttons(cx.weak_entity()))
             .child(self.backdrop.clone())
             .children(backdrop)
             .text_color(tk.c(|t| t.text_primary))
@@ -5379,6 +5440,12 @@ impl Render for WorkspaceView {
                 }
             })
             .on_drag_move::<PaneGrip>(cx.listener(Self::pane_dragged))
+            // Alt turns what a release does over the panes into a link.
+            .on_modifiers_changed(cx.listener(|_, _, _, cx| {
+                if cx.has_active_drag() {
+                    cx.notify();
+                }
+            }))
             // `executeCommand`: a command whose `when` is false does not
             // run, wherever in the window it would be handled (a pane's
             // file-list commands included) and however it was started.

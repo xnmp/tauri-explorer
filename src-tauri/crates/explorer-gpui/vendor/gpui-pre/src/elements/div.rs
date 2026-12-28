@@ -655,6 +655,7 @@ impl Interactivity {
                 constructor(value.downcast_ref().unwrap(), offset, window, cx).into()
             }),
             external_payload: None,
+            on_unclaimed: None,
         });
     }
 
@@ -684,6 +685,18 @@ impl Interactivity {
         drag_listener.external_payload = Some(Box::new(move |value, window, cx| {
             resolver(value.downcast_ref::<T>()?, window, cx)
         }));
+    }
+
+    /// explorer-gpui patch: what a drag this element starts does released
+    /// where nothing takes it ([`crate::AnyDrag::on_unclaimed`]). Must be
+    /// called after [`Self::on_drag`].
+    pub fn on_drag_unclaimed(
+        &mut self,
+        callback: impl Fn(Option<Point<Pixels>>, &mut Window, &mut App) + 'static,
+    ) {
+        if let Some(listener) = self.drag_listener.as_mut() {
+            listener.on_unclaimed = Some(Box::new(callback));
+        }
     }
 
     /// Bind the given callback on the hover start and end events of this element. Note that the boolean
@@ -1695,6 +1708,19 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// explorer-gpui patch: the fluent form of
+    /// [`Interactivity::on_drag_unclaimed`].
+    fn on_drag_unclaimed(
+        mut self,
+        callback: impl Fn(Option<Point<Pixels>>, &mut Window, &mut App) + 'static,
+    ) -> Self
+    where
+        Self: Sized,
+    {
+        self.interactivity().on_drag_unclaimed(callback);
+        self
+    }
+
     /// Bind the given callback on the hover start and end events of this element. Note that the boolean
     /// passed to the callback is true when the hover starts and false when it ends.
     /// Transitions caused by layout changes under a stationary mouse also invoke the callback.
@@ -1813,6 +1839,7 @@ pub(crate) struct DragListener {
     value: Arc<dyn Any>,
     render: Box<dyn Fn(&dyn Any, Point<Pixels>, &mut Window, &mut App) -> AnyView + 'static>,
     external_payload: Option<ExternalDragPayloadResolver>,
+    on_unclaimed: Option<crate::UnclaimedDrop>,
 }
 
 type ExternalDragPayloadResolver =
@@ -3122,7 +3149,7 @@ impl Interactivity {
                                 cursor_offset,
                                 cursor_style: drag_cursor_style,
                                 external_payload_source,
-                                on_unclaimed: None,
+                                on_unclaimed: listener.on_unclaimed,
                                 outside_image: None,
                             });
                             pending_mouse_down.take();

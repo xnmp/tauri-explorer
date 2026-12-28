@@ -12,6 +12,7 @@ use gpui_kit::*;
 use super::peek::scroll_fades;
 use super::spring::Zone;
 use super::{entry_icon, git_chip, link_badge, name_color, InlineEdit, PaneView, RowTexts};
+use crate::domain::distinct_name;
 use crate::domain::entry_lineage::row_shows_peek_toggle;
 use crate::domain::folder_peek::{self, PeekRow};
 use crate::domain::list_flow;
@@ -430,7 +431,7 @@ impl PaneView {
                 // in the body's letter spacing (the tile is a `<div>`).
                 let width =
                     tile_width * tk.scale - 2.0 * self.state.tile_layout.inset_x_device(tk.scale);
-                let lines = label_lines(&texts.name, width, tk, open, cx);
+                let lines = label_lines(&texts.name, texts.diff_at, width, tk, open, cx);
                 // `.name-tiles { padding-top: 1px; line-height: 1.4 }`: each
                 // line is one 18.2px box, so lines step WebKit's fractional
                 // pitch (25.48 at 140%) where GPUI's text line rounds to 25.
@@ -1408,8 +1409,9 @@ fn outline_element(o: &PanelOutline, group_top: f32, hot: bool, tk: &Tokens) -> 
         .into_any_element()
 }
 
-/// The font family, a name, label width bits, font size bits and weight.
-type LabelKey = (gpui_kit::SharedString, String, u32, u32, bool);
+/// The font family, a name, where it differs, label width bits, font size
+/// bits and weight.
+type LabelKey = (gpui_kit::SharedString, String, usize, u32, u32, bool);
 
 thread_local! {
     /// Laid-out names by (font, name, width, bold): measuring shapes text, and
@@ -1423,6 +1425,7 @@ thread_local! {
 /// the body's letter spacing.
 pub(super) fn label_lines(
     name: &str,
+    diff_at: usize,
     width: f32,
     tk: &Tokens,
     bold: bool,
@@ -1434,6 +1437,7 @@ pub(super) fn label_lines(
     let key = (
         family.clone(),
         name.to_string(),
+        diff_at,
         width.to_bits(),
         f32::from(size).to_bits(),
         bold,
@@ -1461,7 +1465,9 @@ pub(super) fn label_lines(
                 .width,
         )
     };
-    let lines = tile_label::lay_out(name, width, 2, &measure);
+    let fits = |text: &str| tile_label::natural_lines(text, width, 3, &measure).len() < 3;
+    let shown = distinct_name::shorten(name, diff_at, &fits);
+    let lines = tile_label::lay_out(&shown, width, 2, &measure);
     LABEL_LINES.with(|c| {
         let mut c = c.borrow_mut();
         if c.len() > 4096 {

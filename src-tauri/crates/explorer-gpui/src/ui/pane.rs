@@ -62,6 +62,7 @@ use spring::Zone;
 mod bin;
 mod clipboard_card;
 mod columns;
+mod distinct_text;
 pub mod drag_ghost;
 mod edit_field;
 mod file_view;
@@ -276,6 +277,8 @@ pub enum PaneEvent {
     TransferToOther(Vec<PathBuf>, mutations::TransferMode),
     /// The home screen has given way to a folder.
     LeftHome,
+    /// History leads back to the home screen the pane started on.
+    BackHome,
     /// The pane's commit graph has new palette targets (#1236).
     GraphTargetsChanged,
     /// Show a working-tree diff from the SCM panel in the preview.
@@ -740,6 +743,13 @@ fn drop_mode(window: &Window) -> mutations::TransferMode {
     }
 }
 
+/// Whether the modifiers held make a drop put links there (#2505): Alt, and on
+/// macOS, where Option copies, Command and Option.
+pub(crate) fn drop_links(window: &Window) -> bool {
+    let m = window.modifiers();
+    m.alt && m.platform == cfg!(target_os = "macos") && !m.control
+}
+
 /// `recordActioned` (`ContextMenu.svelte`): a file action from the menu
 /// marks its folder as worked in, for the Recent ranking.
 fn record_actioned(selected: &[String], cx: &mut App) {
@@ -932,11 +942,10 @@ impl PaneView {
         self.state.tile_layout = self.wanted_tile_layout(cx);
     }
 
-    /// The home screen gives way to the folder at `path`, the pane's first.
-    fn leave_home(&mut self, path: &str, cx: &mut Context<Self>) {
+    /// The home screen gives way to a folder.
+    fn leave_home(&mut self, cx: &mut Context<Self>) {
         if self.home.is_some() {
             self.begin(cx);
-            self.state.start_at(path);
             cx.emit(PaneEvent::LeftHome);
         }
     }
@@ -1070,6 +1079,8 @@ impl PaneView {
         if path == self.state.path() {
             let saved = AppState::get(cx).store.sort_prefs.get(&path);
             self.state.adopt_sort(saved);
+            let view = AppState::get(cx).folder_views.view(&path);
+            self.state.adopt_folder_view(view);
         }
         // A folder seen before draws its last listing now (Back, Forward, a
         // recent folder: USER-6), and the read below reconciles it.
@@ -1275,7 +1286,11 @@ impl PaneView {
                     _ => false,
                 };
                 let read = result.is_ok();
+                let cursor = this.state.selection.cursor().map(str::to_string);
                 if this.state.apply_prepared(ticket, result) {
+                    if shown && this.state.selection.cursor() != cursor.as_deref() {
+                        this.reveal_cursor();
+                    }
                     this.loading_reveal = (None, false);
                     if let Some((_, landing)) = this.on_landing.take_if(|(t, _)| *t == ticket) {
                         this.say_landed(landing, read, unchanged, cx);
@@ -1472,7 +1487,7 @@ impl PaneView {
     }
 
     fn commit_navigation(&mut self, path: &str, cx: &mut Context<Self>) -> u64 {
-        self.leave_home(path, cx);
+        self.leave_home(cx);
         self.descent = None;
         self.on_landing = None;
         // The kind of navigation, never its path (#1688).
@@ -1487,6 +1502,9 @@ impl PaneView {
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
+        if self.state.leads_home(None) {
+            return cx.emit(PaneEvent::BackHome);
+        }
         self.descent = None;
         self.cancel_edit();
         if let Some(r) = self.state.back() {
@@ -1501,6 +1519,7 @@ impl PaneView {
         self.descent = None;
         self.cancel_edit();
         if let Some(r) = self.state.forward() {
+            self.leave_home(cx);
             explorer_platform::recent_actions::record("nav:history");
             FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
             cx.emit(PaneEvent::Navigated(r.path.clone()));
@@ -1511,6 +1530,9 @@ impl PaneView {
     /// A history popup row: straight to that slot, as Back or Forward
     /// would (no auto-enter; a vanished folder falls back to its parent).
     pub fn go_to_history(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.state.leads_home(Some(index)) {
+            return cx.emit(PaneEvent::BackHome);
+        }
         self.descent = None;
         self.cancel_edit();
         if let Some(r) = self.state.go_to_history(index) {
@@ -1698,7 +1720,12 @@ impl PaneView {
         // This pane's only: the default for new panes changes in Settings
         // or by "Set Current View Mode as Default" (`setViewMode`,
         // `explorer.svelte.ts`).
+        let changed = view != self.state.view;
         self.state.set_view(view);
+        if let Some(folder) = self.state.folder_with_view().filter(|_| changed) {
+            let folder = folder.to_string();
+            AppState::update_folder_views(cx, |views| views.set_view(&folder, view));
+        }
         self.sync_peek(cx);
         self.reveal_cursor();
     }
@@ -2124,8 +2151,8 @@ impl PaneView {
     }
 
     /// This app's entries dropped on a breadcrumb of this pane's bar
-    /// (`dropIntoDirectory(.., "breadcrumb")`, 4ae846196, A:115): always a
-    /// move, whatever modifier is held; a folder is never moved into itself
+    /// (`dropIntoDirectory(.., "breadcrumb")`, 4ae846196, A:115): a move with
+    /// the copy modifier too; a folder is never moved into itself
     /// or below itself.
     pub(crate) fn drop_on_breadcrumb(
         &mut self,
@@ -2147,7 +2174,8 @@ impl PaneView {
     /// Transfers a drop's entries into `dest`: never a folder into itself
     /// or below itself, and with `skip_resident` none already in `dest`
     /// (a drop on the listed folder, a window tab or a bookmark row, which
-    /// never duplicates an entry there).
+    /// never duplicates an entry there). With the link modifier held it leaves
+    /// links to them there instead.
     fn drop_entries(
         &mut self,
         drag: &EntryDrag,
@@ -2159,6 +2187,9 @@ impl PaneView {
     ) {
         crate::ui::mutations::drag_ended(cx);
         let sources = mutations::drop_sources(drag.paths(), &dest, skip_resident);
+        if drop_links(window) {
+            return crate::ui::file_actions::link_into(&sources, &dest, window, cx);
+        }
         if !sources.is_empty() {
             let origin = self.foreign_origin(drag.client);
             self.transfer_from(sources, dest, mode, origin, window, cx);
@@ -2224,6 +2255,19 @@ impl PaneView {
                 ToastKind::Info,
                 outcome.warnings.join("\n"),
             ));
+        }
+    }
+
+    /// Selects those of `paths` this pane shows, back on the disk.
+    pub(crate) fn select_restored(&mut self, paths: &[String], cx: &mut Context<Self>) {
+        let shown = |path: &&String| {
+            crate::domain::paths::parent(path)
+                .is_some_and(|dir| dir == self.state.path() || self.state.is_expanded(&dir))
+        };
+        let restored: Vec<String> = paths.iter().filter(shown).cloned().collect();
+        if !restored.is_empty() {
+            self.pending_select = restored;
+            self.refresh(cx);
         }
     }
 
@@ -4126,6 +4170,7 @@ impl PaneView {
         });
         Some(RowTexts {
             path: row.path_wire(),
+            diff_at: self.state.diff_point(pos),
             date: modified
                 .map(|s| compact_relative_time(now_ms - s * 1000))
                 .unwrap_or_default(),
@@ -4489,7 +4534,7 @@ impl PaneView {
                     .whitespace_nowrap()
                     .text_color(name_color(texts, selected, sel_ink, tk))
                     .when(bold, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .child(texts.name.clone().test_text(texts.name.clone())),
+                    .child(distinct_text::name(&texts.name, texts.diff_at)),
             )
             .children(git_chip(texts, selected, sel_ink, tk).map(|chip| {
                 div()
@@ -6525,6 +6570,8 @@ const DROP_TINT: f32 = 18.0;
 pub struct RowTexts {
     pub path: String,
     pub name: String,
+    /// Where `name` starts to differ from its neighbours' (`distinct_name`).
+    pub diff_at: usize,
     pub date: String,
     pub date_title: String,
     pub kind: String,

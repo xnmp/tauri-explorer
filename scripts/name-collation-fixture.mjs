@@ -88,7 +88,7 @@ function compareCodePoints(a, b) {
  * @returns {(a: string, b: string) => number}
  */
 export function nameComparator(locale) {
-  const collator = new Intl.Collator(locale);
+  const collator = new Intl.Collator(locale, { numeric: true });
   return (a, b) => collator.compare(a.toLowerCase(), b.toLowerCase()) || compareCodePoints(a, b);
 }
 

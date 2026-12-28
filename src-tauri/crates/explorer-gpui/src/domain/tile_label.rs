@@ -3,7 +3,7 @@
 //! break-word` (a word only breaks when it cannot fit a line of its own),
 //! `-webkit-line-clamp: 2` with `text-overflow: ellipsis`.
 //!
-//! Lines break after a space or a hyphen. A word wider than a whole line
+//! Lines break after a space, a hyphen or an ellipsis (`distinct_name`). A word wider than a whole line
 //! breaks at the character that overflows ("word_counts" then ".rs"). When
 //! text is left over, the last kept line is its natural line (so "planning "
 //! of "planning documents" gives "planning…"), and the ellipsis replaces
@@ -13,7 +13,8 @@
 /// The ellipsis the clamp appends.
 const ELLIPSIS: &str = "…";
 
-/// The chunks a break may follow: each ends after a space run or a hyphen.
+/// The chunks a break may follow: each ends after a space run, a hyphen or an
+/// ellipsis inside the name.
 fn chunks(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0;
@@ -22,6 +23,7 @@ fn chunks(text: &str) -> Vec<&str> {
         let end = i + c.len_utf8();
         let breaks_here = match c {
             '-' => chars.peek().is_some_and(|&(_, n)| n != '-' && n != ' '),
+            '…' => chars.peek().is_some(),
             ' ' => chars.peek().is_none_or(|&(_, n)| n != ' '),
             _ => false,
         };

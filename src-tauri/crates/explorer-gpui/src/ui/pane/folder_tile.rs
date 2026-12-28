@@ -109,6 +109,7 @@ impl PaneView {
         let at = snapped(more.rect, tk);
         let label = name_and_count(
             format!("{} more", more.past.len()),
+            0,
             if more.rect.width < COUNTED_FROM {
                 ""
             } else {
@@ -196,7 +197,7 @@ impl PaneView {
             .flex()
             .items_center()
             .gap(tk.px(6.))
-            .child(name_and_count(name.to_string(), count, tk))
+            .child(name_and_count(name.to_string(), texts.diff_at, count, tk))
             .children(texts.is_symlink.then(|| link_badge(texts, &ink)))
             .children(chip)
             .children(badge)
@@ -326,7 +327,7 @@ fn place(at: Bounds<Pixels>) -> Div {
         .h(at.size.height)
 }
 
-fn name_and_count(name: String, count: &str, tk: &Tokens) -> AnyElement {
+fn name_and_count(name: String, diff_at: usize, count: &str, tk: &Tokens) -> AnyElement {
     let count = SharedString::from(count.to_string());
     div()
         .flex_1()
@@ -344,7 +345,7 @@ fn name_and_count(name: String, count: &str, tk: &Tokens) -> AnyElement {
                 .text_ellipsis()
                 .text_size(tk.text_px(13.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(name.clone().test_text(name)),
+                .child(super::distinct_text::name(&name, diff_at)),
         )
         .when(!count.is_empty(), |d| {
             d.child(

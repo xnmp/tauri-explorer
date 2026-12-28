@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use explorer_core::{DirArena, PaneModel, RowRef, ScanOptions, SortDirection, SortField, SortSpec};
 use explorer_platform::files::photo_info::PhotoInfo;
 
+use crate::domain::distinct_name::diff_points;
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow, TreePlace};
 use crate::domain::folder_views;
 use crate::domain::history::NavHistory;
@@ -246,6 +247,9 @@ pub struct PaneState {
     pub folders: FolderListings,
     /// [`Self::has_media_entries`] of the listing's arena, once asked.
     has_media: OnceCell<bool>,
+    /// Where each name of the listing starts to differ from its neighbours'
+    /// (`distinct_name`), once asked.
+    diff_points: OnceCell<Vec<u32>>,
     /// Each listed entry's visible position ([`HIDDEN`] for none), by its
     /// index in the listing.
     positions: Vec<u32>,
@@ -364,6 +368,7 @@ impl PaneState {
             from_cache: false,
             folders: FolderListings::default(),
             has_media: OnceCell::new(),
+            diff_points: OnceCell::new(),
             positions: Vec::new(),
             pending: None,
             reselect: None,
@@ -737,6 +742,7 @@ impl PaneState {
                 if same_dir {
                     let listing = self.listing.as_mut().expect("checked above");
                     self.has_media.take();
+                    self.diff_points.take();
                     // Entries not shown can move the shown ones' indices.
                     let moved = listing.visible_order() != next.visible_order();
                     if listing.replace(next) || moved {
@@ -794,6 +800,7 @@ impl PaneState {
 
     fn install(&mut self, model: PaneModel) {
         self.has_media.take();
+        self.diff_points.take();
         self.photos.trim();
         self.listing = Some(model);
         self.rebuild_positions();
@@ -1924,6 +1931,35 @@ impl PaneState {
             .as_ref()
             .and_then(|labels| labels.get(name.as_ref()).cloned())
             .unwrap_or_else(|| crate::domain::wire::display(&name))
+    }
+
+    /// Where the name at `pos` starts to differ from its neighbours' in name
+    /// order, in bytes (`distinct_name`).
+    pub fn diff_point(&self, pos: usize) -> usize {
+        let slot = self.tree.as_ref().map(|tree| (tree, tree.slot(pos)));
+        let at = match slot {
+            Some((_, None)) => None,
+            Some((tree, Some(slot))) if slot.level > 0 => tree.diff_point(slot),
+            Some((_, Some(slot))) => self.listed_diff_points().get(slot.idx as usize).copied(),
+            None => (self.order().get(pos))
+                .and_then(|&idx| self.listed_diff_points().get(idx as usize).copied()),
+        };
+        at.unwrap_or(0) as usize
+    }
+
+    fn listed_diff_points(&self) -> &[u32] {
+        let Some(listing) = &self.listing else {
+            return &[];
+        };
+        self.diff_points.get_or_init(|| {
+            let arena = listing.arena();
+            if self.labels.is_none() {
+                return diff_points(arena.len(), |i| arena.name_bytes(i));
+            }
+            let name = |i| self.display_name(&arena.row_unchecked(i));
+            let names: Vec<String> = (0..arena.len() as u32).map(name).collect();
+            diff_points(names.len(), |i| names[i].as_bytes())
+        })
     }
 
     pub fn is_empty(&self) -> bool {

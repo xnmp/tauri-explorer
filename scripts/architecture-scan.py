@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measures where the Rust crates are under strain, for `/architecture-pass`.
+"""Measures where the Rust crates are under strain, for `docs/architecture-pressure.md`.
 
 Usage: scripts/architecture-scan.py [--since COMMIT] [--top N]
 

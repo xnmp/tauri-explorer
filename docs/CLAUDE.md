@@ -12,6 +12,7 @@ a test reading a file there would be served stale cached results.
 
 ## Architecture passes (`architecture-pressure.md`)
 
-Change the ledger by running `/architecture-pass`, which holds the rules. It
-covers the native app and its shared crates. Entries need evidence read in the
-current code and a trigger someone else can check.
+A daily scheduled session keeps the ledger current, starting from its `Covered
+through` commit. It covers the native app and its shared crates. Entries need
+evidence read in the current code and a trigger someone else can check.
+`scripts/architecture-scan.py` measures the same things each time.

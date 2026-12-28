@@ -26,10 +26,10 @@ const EDGE_MAX: f32 = 160.0;
 /// How deep the bands either side of a `place` are in [`side_over`], as a
 /// share of the pane.
 const BAND: f32 = 0.375;
-/// How much further the lit side holds once lit, as a share of its zone
-/// or the pane, so
-/// a hand resting on a boundary does not flip it.
+/// How much further the lit side holds once lit, as a share of the pane and at
+/// most in design px, so a hand resting on a boundary does not flip it.
 const HOLD: f32 = 0.06;
+const HOLD_MOST: f32 = 16.0;
 
 /// What is dragged over the panes: `moved` when it is one of them.
 #[derive(Debug, Clone, Copy)]
@@ -105,14 +105,22 @@ pub fn place<T: Copy + PartialEq>(
     };
     let lit = lit.filter(|(_, beside)| beside.under == under);
     let lit_group = lit.and_then(|(side, beside)| Some((side, beside.group?)));
-    let span = span_at(&area, at, &sides, |s| on(s).len(), lit_group, scale);
+    let strips = |side: Side| {
+        let len = extent(&area, side);
+        let zone = match dragged.middle {
+            Middle::Keeps => edge_depth(len, scale),
+            Middle::Splits => len / 2.0,
+        };
+        (on(side).len(), zone / 2.0)
+    };
+    let span = span_at(&area, at, &sides, strips, lit_group, scale);
     let (side, panes) = match span {
         Some((side, group)) => (side, on(side)[group].clone()),
         None => {
             let lit = lit.filter(|(_, b)| b.group.is_none()).map(|(side, _)| side);
             let side = match dragged.middle {
                 Middle::Keeps => side_near(&area, at, lit, scale)?,
-                Middle::Splits => side_over(&area, at, &sides, middle, lit)?,
+                Middle::Splits => side_over(&area, at, &sides, middle, lit, scale)?,
             };
             (side, if stays(side) { vec![under] } else { there })
         }
@@ -143,26 +151,35 @@ fn share(area: &Rect, at: (f32, f32), side: Side) -> f32 {
     }
 }
 
-/// The side of `area` whose edge a drag at `at` is close to, if any. `lit` is
-/// the side already lit there.
-fn side_near(area: &Rect, at: (f32, f32), lit: Option<Side>, scale: f32) -> Option<Side> {
-    if area.is_empty() || !area.contains(at) {
-        return None;
+/// How long `area` is from `side` to the one across from it.
+fn extent(area: &Rect, side: Side) -> f32 {
+    match side.axis() {
+        Axis::Row => area.width(),
+        Axis::Column => area.height(),
     }
-    let depth = |side: Side| {
-        let len = match side.axis() {
-            Axis::Row => area.width(),
-            Axis::Column => area.height(),
-        };
-        EDGE_SHARE.min(EDGE_MAX * scale / len)
+}
+
+/// How far in from an edge [`side_near`] still splits a pane `len` long.
+fn edge_depth(len: f32, scale: f32) -> f32 {
+    (len * EDGE_SHARE).min(EDGE_MAX * scale)
+}
+
+/// How far the lit side holds past its zone, in a pane `len` long.
+fn hold(len: f32, scale: f32) -> f32 {
+    (len * HOLD).min(HOLD_MOST * scale)
+}
+
+/// The side of `area` whose edge a drag at `at` is close to, if any: the
+/// nearest, as in [`side_over`]. `lit` is the side already lit there.
+fn side_near(area: &Rect, at: (f32, f32), lit: Option<Side>, scale: f32) -> Option<Side> {
+    let side = side_over(area, at, &Side::ALL, None, lit, scale)?;
+    let len = extent(area, side);
+    let held = if lit == Some(side) {
+        hold(len, scale)
+    } else {
+        0.0
     };
-    let of_zone = |side| share(area, at, side) / depth(side);
-    let nearest = (Side::ALL.into_iter()).min_by(|a, b| of_zone(*a).total_cmp(&of_zone(*b)))?;
-    let side = lit
-        .filter(|lit| of_zone(*lit) <= of_zone(nearest) + HOLD)
-        .unwrap_or(nearest);
-    let limit = if lit == Some(side) { 1.0 + HOLD } else { 1.0 };
-    (of_zone(side) <= limit).then_some(side)
+    (share(area, at, side) * len <= edge_depth(len, scale) + held).then_some(side)
 }
 
 /// Which of the `sides` of `area` a drag at `at` is for, wherever on it that
@@ -177,6 +194,7 @@ pub fn side_over(
     sides: &[Side],
     place: Option<Side>,
     lit: Option<Side>,
+    scale: f32,
 ) -> Option<Side> {
     if area.is_empty() || !area.contains(at) {
         return None;
@@ -188,7 +206,7 @@ pub fn side_over(
         Some(place.filter(|place| !in_band(place)).unwrap_or(nearest))
     };
     // The lit side holds while a little further towards it would still be it.
-    let (dx, dy) = (area.width() * HOLD, area.height() * HOLD);
+    let (dx, dy) = (hold(area.width(), scale), hold(area.height(), scale));
     let towards = |side| match side {
         Side::Left => (at.0 - dx, at.1),
         Side::Right => (at.0 + dx, at.1),
@@ -200,9 +218,8 @@ pub fn side_over(
 }
 
 /// How deep the strip along an edge is that puts something beside all the
-/// panes there, in design px, and at most in all as a share of the pane.
+/// panes there, in design px, where there is room.
 const SPAN: f32 = 64.0;
-const SPAN_SHARE: f32 = 0.25;
 /// How far past its strip a lit one holds, in design px.
 const SPAN_HOLD: f32 = 8.0;
 
@@ -228,7 +245,8 @@ fn way_out<'a, T: PartialEq>(node: &'a Node<T>, of: &[T]) -> Option<Vec<(&'a Nod
 fn along_edge<'a, T: PartialEq>(node: &'a Node<T>, of: &[T], side: Side) -> Vec<&'a Node<T>> {
     let way = way_out(node, of).unwrap_or_default();
     let mut out: Vec<&Node<T>> = Vec::new();
-    let mut in_first = true;
+    // Which half of a node the one before it is; the first has none before it.
+    let mut in_first = side.before();
     for (node, first) in way {
         let inner = matches!(node, Node::Split { axis, .. }
             if *axis == side.axis() && in_first != side.before());
@@ -266,16 +284,10 @@ fn spans<T: Copy + PartialEq>(
     let groups = (further.iter().enumerate()).filter(whole_line);
     let groups = groups.map(|(_, node)| node.panes());
     // It has to be an edge now too, or the strip would be inside.
-    let has = |node: &Node<T>, group: &[T]| {
-        let leaves = node.leaves();
-        group.iter().all(|pane| leaves.contains(&pane))
-    };
-    let whole = |group: &Vec<T>| {
-        let way = way_out(root, &[under]).unwrap_or_default();
-        let smallest = way.iter().position(|(node, _)| has(node, group));
-        smallest.is_some_and(|out| out < edge.len())
-    };
-    groups.filter(whole).collect()
+    let here = edge.last().map_or_else(Vec::new, |node| node.leaves());
+    groups
+        .filter(|group| group.iter().all(|pane| here.contains(&pane)))
+        .collect()
 }
 
 /// The panes whose room something put beside `panes` shares with them: them,
@@ -294,46 +306,46 @@ fn sharing<T: Copy + PartialEq>(root: &Node<T>, panes: &[T], moved: Option<T>) -
 }
 
 /// Which strip along the edges of `area` a drag at `at` is in: its side, and
-/// which of the `count` groups there, the largest at the very edge. Where the
-/// nearest of the `sides` has none, none. `lit` is the one already lit there.
+/// which of the groups there, the largest at the very edge. Of a side,
+/// `strips` tells how many there are and how deep they may be in all. Where
+/// the nearest of the `sides` has none, none. `lit` is the one already lit there.
 fn span_at(
     area: &Rect,
     at: (f32, f32),
     sides: &[Side],
-    count: impl Fn(Side) -> usize,
+    strips: impl Fn(Side) -> (usize, f32),
     lit: Option<(Side, usize)>,
     scale: f32,
 ) -> Option<(Side, usize)> {
     if area.is_empty() || !area.contains(at) {
         return None;
     }
-    // How far in, and how deep each strip is.
+    // How far in, how many strips there and how deep each is.
     let of = |side: Side| {
-        let len = match side.axis() {
-            Axis::Row => area.width(),
-            Axis::Column => area.height(),
-        };
-        let depth = (SPAN * scale).min(len * SPAN_SHARE / count(side) as f32);
-        (share(area, at, side) * len, depth)
+        let (count, room) = strips(side);
+        let depth = (SPAN * scale).min(room / count as f32);
+        (share(area, at, side) * extent(area, side), count, depth)
     };
     let edge = |side: &Side| share(area, at, *side);
     let nearest = (sides.iter().copied()).min_by(|a, b| edge(a).total_cmp(&edge(b)))?;
     let holds = |&(side, group): &(Side, usize)| {
-        let ((inward, depth), hold) = (of(side), SPAN_HOLD * scale);
-        let strip = (count(side).checked_sub(group + 1)).map(|n| n as f32 * depth);
+        let (inward, count, depth) = of(side);
+        // Never over the whole of the next strip.
+        let hold = (SPAN_HOLD * scale).min(depth / 4.0);
+        let strip = (count.checked_sub(group + 1)).map(|n| n as f32 * depth);
         edge(&side) <= edge(&nearest) + HOLD
             && strip.is_some_and(|from| (from - hold..from + depth + hold).contains(&inward))
     };
     lit.filter(holds).or_else(|| {
-        let (inward, depth) = of(nearest);
-        let group = count(nearest).checked_sub((inward / depth) as usize + 1)?;
+        let (inward, count, depth) = of(nearest);
+        let group = count.checked_sub((inward / depth) as usize + 1)?;
         Some((nearest, group))
     })
 }
 
 /// The box of a new pane on `side` of `area`: half of it, short of the
 /// middle by half the `gap` between split panes.
-pub fn new_pane(area: &Rect, side: Side, gap: f32) -> Rect {
+fn new_pane(area: &Rect, side: Side, gap: f32) -> Rect {
     let mut half = *area;
     let middle = (
         area.left + area.width() / 2.0,
@@ -434,7 +446,7 @@ mod tests {
     }
 
     fn over(at: (f32, f32), lit: Option<Side>) -> Option<Side> {
-        side_over(&PANE, at, &Side::ALL, None, lit)
+        side_over(&PANE, at, &Side::ALL, None, lit, 1.0)
     }
 
     #[test]
@@ -477,7 +489,7 @@ mod tests {
     #[test]
     fn next_to_the_line_between_two_panes_low_is_the_bottom() {
         let sides = [Side::Right, Side::Up, Side::Down];
-        let at = |p| side_over(&PANE, p, &sides, Some(Side::Right), None);
+        let at = |p| side_over(&PANE, p, &sides, Some(Side::Right), None, 1.0);
         for x in [101.0, 400.0, 700.0] {
             assert_eq!(at((x, 270.0)), Some(Side::Up), "{x}");
             assert_eq!(at((x, 350.0)), Some(Side::Right), "{x}");
@@ -491,14 +503,14 @@ mod tests {
     #[test]
     fn a_lit_side_holds_across_its_boundary() {
         let sides = [Side::Right, Side::Up, Side::Down];
-        let at = |p, lit| side_over(&PANE, p, &sides, Some(Side::Right), Some(lit));
+        let at = |p, lit| side_over(&PANE, p, &sides, Some(Side::Right), Some(lit), 1.0);
         // The band at the bottom begins at 425.
-        assert_eq!(at((400.0, 400.0), Side::Down), Some(Side::Down));
-        assert_eq!(at((400.0, 400.0), Side::Right), Some(Side::Right));
-        assert_eq!(at((400.0, 380.0), Side::Down), Some(Side::Right));
-        let at = |p, lit| side_over(&PANE, p, &Side::ALL, None, Some(lit));
-        assert_eq!(at((630.0, 350.0), Side::Left), Some(Side::Left));
-        assert_eq!(at((700.0, 350.0), Side::Left), Some(Side::Right));
+        assert_eq!(at((400.0, 412.0), Side::Down), Some(Side::Down));
+        assert_eq!(at((400.0, 412.0), Side::Right), Some(Side::Right));
+        assert_eq!(at((400.0, 400.0), Side::Down), Some(Side::Right));
+        let at = |p, lit| side_over(&PANE, p, &Side::ALL, None, Some(lit), 1.0);
+        assert_eq!(at((612.0, 350.0), Side::Left), Some(Side::Left));
+        assert_eq!(at((630.0, 350.0), Side::Left), Some(Side::Right));
     }
 
     #[test]
@@ -516,7 +528,7 @@ mod tests {
     #[test]
     fn a_side_not_offered_leaves_its_room_to_the_others() {
         let docks = [Side::Right, Side::Up, Side::Down];
-        let at = |p, lit| side_over(&PANE, p, &docks, None, lit);
+        let at = |p, lit| side_over(&PANE, p, &docks, None, lit, 1.0);
         assert_eq!(at((110.0, 340.0), None), Some(Side::Up));
         assert_eq!(at((110.0, 360.0), None), Some(Side::Down));
         assert_eq!(at((1000.0, 500.0), None), Some(Side::Right));
@@ -639,8 +651,6 @@ mod tests {
         }
     }
 
-    const MOVE: Middle = Middle::Splits;
-
     fn drop_at(
         root: &Node<u64>,
         moved: Option<u64>,
@@ -649,7 +659,7 @@ mod tests {
     ) -> Option<(Side, Rect, Beside<u64>)> {
         let dragged = Dragged {
             moved,
-            middle: MOVE,
+            middle: Middle::Splits,
         };
         let whole = |panes: &[u64]| box_of(root, panes);
         place(root, whole, dragged, (under, at), None, (0.0, 1.0))
@@ -706,6 +716,20 @@ mod tests {
                         Side::Down => new.top - old.bottom,
                     };
                     assert!(beyond > -0.1, "{case}: {side:?} of {:?}", beside.panes);
+                    // Exactly where it was lit, unless its old room goes to others.
+                    let next_to = |pane| InLine::of(&root, pane).unwrap().next_to(&beside.panes);
+                    let swaps = moved.and_then(next_to) == Some(side.opposite());
+                    let shared = sharing(&root, &beside.panes, moved).len() > beside.panes.len();
+                    if moved.is_none() || swaps || shared {
+                        let off = [
+                            new.left - lit.left,
+                            new.top - lit.top,
+                            new.right - lit.right,
+                            new.bottom - lit.bottom,
+                        ];
+                        let same = off.iter().all(|off| off.abs() < 0.1);
+                        assert!(same, "{case}: lit {lit:?}, lands {new:?}");
+                    }
 
                     // And it is for the nearest edge, but for one that would
                     // change nothing, or a middle that has a use.
@@ -723,6 +747,98 @@ mod tests {
             }
         }
         assert!(seen > 50_000, "{seen}");
+    }
+
+    /// Left is as right and up as down, down to the groups at the edges.
+    #[test]
+    fn a_mirrored_layout_offers_the_mirrored_places() {
+        fn mirrored(node: &Node<u64>) -> Node<u64> {
+            match node {
+                Node::Leaf(pane) => Node::Leaf(*pane),
+                Node::Split {
+                    axis,
+                    ratio,
+                    first,
+                    second,
+                } => Node::Split {
+                    axis: *axis,
+                    ratio: 1.0 - ratio,
+                    first: Box::new(mirrored(second)),
+                    second: Box::new(mirrored(first)),
+                },
+            }
+        }
+        for root in (2..=4).flat_map(|n| layouts(n, 0.3)) {
+            let turned = mirrored(&root);
+            for under in root.panes() {
+                for moved in root.panes().into_iter().map(Some).chain([None]) {
+                    for at in over_all_of(box_of(&root, &[under]).unwrap()) {
+                        let across = (PANE.left + PANE.right - at.0, PANE.top + PANE.bottom - at.1);
+                        let of = |root: &Node<u64>, at| {
+                            let (side, _, mut beside) = drop_at(root, moved, under, at).unwrap();
+                            beside.panes.sort();
+                            // Over itself in the middle of a line, either will do.
+                            let stays = beside.panes == [under] && moved == Some(under);
+                            ((!stays).then_some(side), beside.panes)
+                        };
+                        let (side, panes) = of(&root, at);
+                        let case = format!("{moved:?} over {under} at {at:?} in {}", look(&root));
+                        let same = (side.map(Side::opposite), panes);
+                        assert_eq!(of(&turned, across), same, "{case}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A folder or a tab has the edge of a pane for that pane alone too, however
+    /// small it is and however many groups share that edge.
+    #[test]
+    fn beside_one_pane_is_in_reach_past_the_strips() {
+        for root in (2..=4).flat_map(|n| layouts(n, 0.3)) {
+            for under in root.panes() {
+                let area = box_of(&root, &[under]).unwrap();
+                for middle in [Middle::Keeps, Middle::Splits] {
+                    for side in Side::ALL {
+                        let dragged = Dragged {
+                            moved: None,
+                            middle,
+                        };
+                        let whole = |panes: &[u64]| box_of(&root, panes);
+                        let mut lit: Option<(Side, Beside<u64>)> = None;
+                        // From the edge in, as a hand moves.
+                        let mut alone = 0.0;
+                        for inward in 0..200 {
+                            let inward = inward as f32;
+                            let centre = (
+                                (area.left + area.right) / 2.0,
+                                (area.top + area.bottom) / 2.0,
+                            );
+                            let at = match side {
+                                Side::Left => (area.left + inward, centre.1),
+                                Side::Right => (area.right - inward, centre.1),
+                                Side::Up => (centre.0, area.top + inward),
+                                Side::Down => (centre.0, area.bottom - inward),
+                            };
+                            let was = lit.as_ref().map(|(side, beside)| (*side, beside));
+                            let now = place(&root, whole, dragged, (under, at), was, (0.0, 1.0));
+                            let on_it = |(s, _, b): &(Side, Rect, Beside<u64>)| {
+                                *s == side && b.panes == [under]
+                            };
+                            alone += if now.as_ref().is_some_and(on_it) {
+                                1.0
+                            } else {
+                                0.0
+                            };
+                            lit = now.map(|(side, _, beside)| (side, beside));
+                        }
+                        let least = (extent(&area, side) * 0.08).min(16.0);
+                        let case = format!("{middle:?} {side:?} of {under} in {}", look(&root));
+                        assert!(alone >= least, "{case}: {alone} of at least {least}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -762,7 +878,7 @@ mod tests {
 
     #[test]
     fn the_nearer_the_edge_the_more_it_spans() {
-        let two = |side| if side == Side::Right { 2 } else { 0 };
+        let two = |side| (if side == Side::Right { 2 } else { 0 }, 250.0);
         let at = |x, lit| span_at(&PANE, (x, 500.0), &Side::ALL, two, lit, 1.0);
         assert_eq!(at(1099.0, None), Some((Side::Right, 1)));
         assert_eq!(at(1030.0, None), Some((Side::Right, 0)));
@@ -789,7 +905,7 @@ mod tests {
         );
         assert_eq!(far, None, "nor does it hold there");
         // Where two edges meet, the nearer; a small pane keeps its middle.
-        let all = |_| 1;
+        let all = |_| (1, 20.0);
         let corner = |p| span_at(&PANE, p, &Side::ALL, all, None, 1.0);
         assert_eq!(corner((1090.0, 620.0)), Some((Side::Right, 0)));
         assert_eq!(corner((1070.0, 645.0)), Some((Side::Down, 0)));

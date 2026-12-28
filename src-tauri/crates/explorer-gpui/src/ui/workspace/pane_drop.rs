@@ -56,7 +56,7 @@ struct NewPane {
 }
 
 /// How far off the panes one being moved still finds the nearest, in design
-/// px: the gutters between and round them.
+/// px: the gutter round them.
 const REACH: f32 = 12.0;
 
 /// What the drag in flight opens there.
@@ -95,8 +95,8 @@ impl PaneDrop {
         })
     }
 
-    /// The pane at `at`, or within `reach` of it, and the point of it nearest
-    /// to that.
+    /// The pane at `at`, or the nearest in a gutter between them or within
+    /// `reach` of them all, and the point of it nearest to that.
     fn pane_at(&self, at: (f32, f32), reach: f32) -> Option<(PaneId, (f32, f32))> {
         let boxes = self.boxes.borrow();
         let nearest = boxes
@@ -106,9 +106,10 @@ impl PaneDrop {
                 let near = (at.0.clamp(b.left, b.right), at.1.clamp(b.top, b.bottom));
                 ((near.0 - at.0).hypot(near.1 - at.1), *pane, near)
             });
+        let all = boxes.iter().map(|(_, b)| *b).reduce(|a, b| a.union(&b))?;
         nearest
             .min_by(|a, b| a.0.total_cmp(&b.0))
-            .filter(|(off, ..)| *off <= reach)
+            .filter(|(off, ..)| *off <= reach || all.contains(at))
             .map(|(_, pane, near)| (pane, near))
     }
 
@@ -223,20 +224,8 @@ impl WorkspaceView {
             let (size, gap) = self.dock_size(position, &settings, &tk, &lt, cx);
             dock_box(&room, position, size.into(), gap.into(), tk.scale)
         };
-        // Over itself, by its own box, all near one edge of the room: its middle
-        // is where it stays.
-        let now = preview::dock_position(&settings, window);
-        let own = dock(now);
-        let held = (DockPosition::SIDES.into_iter()).find(|s| DockPosition::on(*s) == Some(now));
-        let (area, place) = match own.contains(at) {
-            true => (own, held),
-            false => (room, None),
-        };
-        let sides: Vec<_> = (DockPosition::SIDES.into_iter())
-            .filter(|side| place.map(Side::opposite) != Some(*side))
-            .collect();
         let lit = self.pane_drop.lit.as_ref().map(|l| l.side);
-        let side = pane_drop::side_over(&area, at, &sides, place, lit)?;
+        let side = pane_drop::side_over(&room, at, &DockPosition::SIDES, None, lit, tk.scale)?;
         Some(NewPane {
             beside: None,
             side,

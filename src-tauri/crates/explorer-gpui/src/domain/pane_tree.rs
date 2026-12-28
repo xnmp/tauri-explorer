@@ -153,15 +153,52 @@ impl<T: Copy + PartialEq> Node<T> {
     }
 
     /// This tree with `pane` taken out and put on `side` of the panes
-    /// `beside`, all together. `None` when one is not in it, or `pane` is
-    /// there already.
+    /// `beside`, all together. Across those next to it in its row or column,
+    /// the two change places, each with the other's room. `None` when one is
+    /// not in it, or `pane` is there already.
     pub fn moved(&self, pane: T, beside: &[T], side: Side) -> Option<Node<T>> {
         let (sibling, at, _) = self.sibling_context(pane)?;
         if beside.is_empty() || (sibling == beside && at == side) {
             return None;
         }
+        let next_to = InLine::of(self, pane).and_then(|line| line.next_to(beside));
+        if next_to == Some(side.opposite()) {
+            let node = self.of_just(beside)?;
+            return Some(self.with_changed_places(&Node::Leaf(pane), node));
+        }
         let mut root = self.clone().remove(pane)?;
         (root.wrap(beside, Node::Leaf(pane), side, 0.5)).then_some(root)
+    }
+
+    /// The subtree of just the panes `of`.
+    fn of_just(&self, of: &[T]) -> Option<&Node<T>> {
+        if self.leaves().into_iter().eq(of) {
+            return Some(self);
+        }
+        match self {
+            Node::Leaf(_) => None,
+            Node::Split { first, second, .. } => first.of_just(of).or_else(|| second.of_just(of)),
+        }
+    }
+
+    /// This tree with the subtrees `a` and `b` in each other's place.
+    fn with_changed_places(&self, a: &Node<T>, b: &Node<T>) -> Node<T> {
+        match self {
+            node if node == a => b.clone(),
+            node if node == b => a.clone(),
+            Node::Leaf(leaf) => Node::Leaf(*leaf),
+            Node::Split {
+                axis,
+                ratio,
+                first,
+                second,
+            } => Node::Split {
+                axis: *axis,
+                ratio: *ratio,
+                first: Box::new(first.with_changed_places(a, b)),
+                second: Box::new(second.with_changed_places(a, b)),
+            },
+        }
     }
 
     /// Where `pane` sits relative to its sibling (`leafSiblingContext`, #229):

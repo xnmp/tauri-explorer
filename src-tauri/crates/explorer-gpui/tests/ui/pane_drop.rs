@@ -1085,6 +1085,37 @@ fn what_is_lit_is_under_the_pointer(cx: &mut TestAppContext) {
     assert_eq!(panes(cx, &fx), three, "nothing moved");
 }
 
+/// The gutter between two panes is no gap in what lights: a bookmark or a tab
+/// let go there opens a pane, and no window.
+#[gpui_kit::test]
+fn the_gutter_between_panes_is_part_of_them(cx: &mut TestAppContext) {
+    for tab in [false, true] {
+        let fx = fixture_with(cx, |s| s.layout_theme = FLOATING_ISLANDS_ID.into());
+        if tab {
+            open_tab(cx, &fx, "work/assets");
+            show_tab(cx, &fx, 0);
+        }
+        run(cx, &fx, CommandId::SplitRight);
+        let old = panes(cx, &fx);
+        let (a, b) = (whole_box(cx, &fx, old[0]), whole_box(cx, &fx, old[1]));
+        assert!(b.left() > a.right(), "a gutter");
+        let to = point((a.right() + b.left()) / 2., a.center().y);
+        if tab {
+            hold_tab(cx, &fx, 1, to);
+        } else {
+            let from = bookmark(cx, &fx);
+            hold(cx, &fx, from, to);
+        }
+        assert!(lit(cx, &fx).is_some(), "tab: {tab}");
+        release(cx, &fx, to);
+        let new = active(cx, &fx);
+        assert_eq!(panes(cx, &fx), [old[0], new, old[1]], "between them");
+        assert_eq!(cx.windows().len(), 1, "no window");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
 /// Dropped on a half of a pane, a pane from elsewhere lands on that side of
 /// it, though both then grow into the room it left.
 #[gpui_kit::test]

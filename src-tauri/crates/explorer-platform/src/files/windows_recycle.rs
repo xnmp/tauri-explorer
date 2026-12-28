@@ -1,0 +1,537 @@
+//! Recycling by one rename (#2578).
+//!
+//! `IFileOperation` goes through a folder's whole tree to recycle it, which
+//! on a spinning drive takes minutes. The Recycle Bin itself is a folder on
+//! the item's own volume, `X:\$Recycle.Bin\<user's SID>`, holding a payload
+//! and a record per item ([`super::recycle_record`]), so an item can go there
+//! by one rename, whatever its size.
+//!
+//! [`Recycler::delete`] takes that way only where everything about it can be
+//! proved beforehand, and leaves everything else to the Shell
+//! ([`super::windows_restore::delete_item`]) with nothing changed. The order
+//! makes an interruption harmless: the record is on disk before the item
+//! moves, and the rename is a single step of the file system, so an item is
+//! always either in its old place or in the bin with its record.
+//!
+//! No undo depends on which way was taken: both leave the same kind of item,
+//! and its receipt is the same Shell parsing name.
+use super::{
+    native_directory::Directory,
+    recycle_record::{filetime, Record},
+    trash_artifact::{TrashArtifact, TrashSuccess},
+    windows_io::io_error,
+    windows_restore::{delete_item, shell_filesystem_name, StaApartment, WindowsPathKey},
+};
+use crate::error::AppError;
+use std::{
+    collections::HashMap,
+    ffi::{OsStr, OsString},
+    fs::{self, File, OpenOptions},
+    io::{self, Write as _},
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    },
+    path::{Component, Path, PathBuf, Prefix},
+    sync::Arc,
+    time::SystemTime,
+};
+use windows::{
+    core::{s, w, PCWSTR},
+    Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{
+            GetDriveTypeW, GetFinalPathNameByHandleW, GetVolumeInformationW,
+            GetVolumeNameForVolumeMountPointW, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY,
+            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SYSTEM, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, VOLUME_NAME_DOS,
+        },
+        System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
+        UI::Shell::{
+            SHChangeNotify, SHQueryRecycleBinW, SHCNE_DELETE, SHCNE_ID, SHCNE_RMDIR,
+            SHCNE_UPDATEDIR, SHCNF_PATHW, SHQUERYRBINFO,
+        },
+    },
+};
+
+/// `GetDriveTypeW`'s answer for a drive that stays in the machine, which an
+/// external hard disk also gives.
+const DRIVE_FIXED: u32 = 3;
+/// The Shell cannot restore to a longer path.
+const MAX_PATH: usize = 260;
+
+/// Why the Shell has to do it. Nothing was changed.
+pub type Declined = String;
+
+/// One batch's deletions, on its own Shell thread.
+pub struct Recycler {
+    apartment: StaApartment,
+    /// By drive letter. Errors are kept too: a batch asks once.
+    bins: HashMap<u8, Result<Bin, Declined>>,
+}
+
+/// A volume's Recycle Bin for this user.
+pub struct Bin {
+    folder: Directory,
+    path: PathBuf,
+    /// Bytes the bin may hold and holds.
+    capacity: u64,
+    used: u64,
+}
+
+impl Recycler {
+    pub fn new() -> Result<Self, AppError> {
+        Ok(Self {
+            apartment: StaApartment::new()?,
+            bins: HashMap::new(),
+        })
+    }
+
+    /// Moves `path` to the Recycle Bin, by a rename where that is safe.
+    pub fn delete(&mut self, path: &Path) -> Result<TrashSuccess, AppError> {
+        match self.rename_into_bin(path) {
+            Ok(success) => Ok(success),
+            Err(reason) => {
+                log::debug!("The Shell recycles an item: {reason}");
+                let done = delete_item(&self.apartment, path);
+                // The Shell may have made the bin, filled it or emptied it.
+                if let Some(letter) = drive_letter(path) {
+                    self.bins.remove(&letter);
+                }
+                done
+            }
+        }
+    }
+
+    /// The fast way alone. An `Err` changed nothing.
+    pub fn rename_into_bin(&mut self, path: &Path) -> Result<TrashSuccess, Declined> {
+        let letter = drive_letter(path).ok_or("not on a drive")?;
+        let bin = self
+            .bins
+            .entry(letter)
+            .or_insert_with(|| Bin::of_drive(letter))
+            .as_mut()
+            .map_err(|reason| reason.clone())?;
+        bin.take(path)
+    }
+}
+
+fn drive_letter(path: &Path) -> Option<u8> {
+    match path.components().next()? {
+        Component::Prefix(prefix) => match prefix.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                Some(letter.to_ascii_uppercase())
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+impl Bin {
+    /// The bin of drive `letter`, if the Shell has made one there and would
+    /// put items in it.
+    fn of_drive(letter: u8) -> Result<Self, Declined> {
+        let root = format!("{}:\\", letter as char);
+        let root_z = wide(&root);
+        let root_name = PCWSTR(root_z.as_ptr());
+        // SAFETY: the name is NUL-terminated and outlives each call here, and
+        // each buffer is passed with its length.
+        if unsafe { GetDriveTypeW(root_name) } != DRIVE_FIXED {
+            return Err("not a fixed local drive".into());
+        }
+        let mut file_system = [0u16; 32];
+        unsafe { GetVolumeInformationW(root_name, None, None, None, None, Some(&mut file_system)) }
+            .map_err(|error| format!("its volume is unknown: {error}"))?;
+        if until_nul(&file_system) != wide_name("NTFS") {
+            return Err("not NTFS".into());
+        }
+        // A `subst` drive has no volume of its own and fails here.
+        let mut volume = [0u16; 64];
+        unsafe { GetVolumeNameForVolumeMountPointW(root_name, &mut volume) }
+            .map_err(|error| format!("not a volume: {error}"))?;
+        let volume = String::from_utf16_lossy(until_nul(&volume));
+        let id = volume
+            .strip_prefix(r"\\?\Volume")
+            .map(|id| id.trim_end_matches('\\'))
+            .ok_or("its volume has no identity")?;
+        let capacity = registry::capacity(id)?;
+
+        let sid = super::native_directory::user_sid()
+            .map_err(|error| format!("the user is unknown: {error}"))?;
+        let expected = PathBuf::from(&root).join("$Recycle.Bin").join(sid);
+        let folder = Directory::open_folder(&expected)
+            .map_err(|error| format!("no Recycle Bin there yet: {error}"))?;
+        // As the disk spells it, and not somewhere a link leads.
+        let path = folder.final_path().map_err(|error| error.to_string())?;
+        if !same_path(&path, &expected) {
+            return Err("its Recycle Bin is a link".into());
+        }
+
+        let mut info = SHQUERYRBINFO {
+            cbSize: size_of::<SHQUERYRBINFO>() as u32,
+            ..Default::default()
+        };
+        unsafe { SHQueryRecycleBinW(root_name, &mut info) }
+            .map_err(|error| format!("its Recycle Bin's size is unknown: {error}"))?;
+        let used = info.i64Size;
+        Ok(Self {
+            folder,
+            path,
+            capacity,
+            used: u64::try_from(used).map_err(|_| "its Recycle Bin's size is unknown")?,
+        })
+    }
+
+    fn take(&mut self, path: &Path) -> Result<TrashSuccess, Declined> {
+        let name = path.file_name().ok_or("a drive's root")?;
+        let parent = path.parent().ok_or("a drive's root")?;
+        if leaves_shell_grammar(name) {
+            return Err("a name the Shell cannot restore".into());
+        }
+        // Cloud files hide what they are unless asked not to.
+        let _exposed = Exposed::placeholders()?;
+        // Refuses a link or a cloud folder at any level.
+        let parent = Directory::open(parent)
+            .map_err(|error| format!("its folder does not open plainly: {error}"))?;
+        let item = open_itself(path).map_err(|error| format!("it does not open: {error}"))?;
+        let metadata = item.metadata().map_err(|error| error.to_string())?;
+        if metadata.file_attributes() & (FILE_ATTRIBUTE_READONLY.0 | FILE_ATTRIBUTE_SYSTEM.0) != 0 {
+            // Known folders are marked so; the Shell has rules for them.
+            return Err("read-only or a system item".into());
+        }
+        refuse_special(metadata.file_attributes())?;
+
+        // The record keeps the long name on the disk, not a short alias.
+        let original = final_path(&item).map_err(|error| error.to_string())?;
+        if !same_path(&original, path) || original.file_name().is_none() {
+            return Err("it is not where its path says".into());
+        }
+        if same_path_or_inside(&original, self.path.parent().unwrap_or(&self.path)) {
+            return Err("already in the Recycle Bin".into());
+        }
+        let mut recorded = shell_filesystem_name(&original);
+        recorded.pop();
+        if recorded.len() + 1 > MAX_PATH {
+            return Err("its path is too long for the Shell".into());
+        }
+
+        let size = if metadata.is_dir() {
+            tree_size(&original)?
+        } else {
+            metadata.file_size()
+        };
+        if self.used.saturating_add(size) > self.capacity {
+            return Err("more than the Recycle Bin holds".into());
+        }
+        drop(item);
+
+        let record = Record {
+            size,
+            deleted_at: filetime(SystemTime::now()),
+            path: recorded,
+        }
+        .encode()
+        .ok_or("its path does not fit a record")?;
+        let (payload, entry) = self.write_record(&record, original.extension())?;
+        // From here on the record is open without leave to delete it, so that
+        // emptying the bin meanwhile cannot part it from its item.
+        if let Err(error) = parent.rename_to(name, &self.folder, &payload) {
+            entry.withdraw();
+            return Err(format!("it could not be renamed: {error}"));
+        }
+        drop(entry);
+        self.used += size;
+
+        let payload = self.path.join(payload);
+        let removed = if metadata.is_dir() {
+            SHCNE_RMDIR
+        } else {
+            SHCNE_DELETE
+        };
+        notify(removed, &original);
+        notify(SHCNE_UPDATEDIR, &self.path);
+        Ok(TrashSuccess {
+            publication: None,
+            artifact: Some(Arc::new(TrashArtifact::WindowsShell {
+                parsing_name_utf16: plain(&payload).encode_wide().collect(),
+            })),
+            warning: None,
+        })
+    }
+
+    /// Writes `record` to the disk under an unused name, and gives the name
+    /// its item goes by.
+    fn write_record(
+        &self,
+        record: &[u8],
+        extension: Option<&OsStr>,
+    ) -> Result<(OsString, Entry), Declined> {
+        for _ in 0..8 {
+            let id = random_id().map_err(|error| error.to_string())?;
+            let name = |kind: &str| {
+                let mut name = OsString::from(format!("${kind}{id}"));
+                if let Some(extension) = extension {
+                    name.push(".");
+                    name.push(extension);
+                }
+                name
+            };
+            let path = self.path.join(name("I"));
+            let mut file = match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .share_mode(FILE_SHARE_READ.0)
+                .open(&path)
+            {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(format!("the Recycle Bin takes no record: {error}")),
+                Ok(file) => file,
+            };
+            let written = file.write_all(record).and_then(|()| file.sync_all());
+            let entry = Entry { file, path };
+            if let Err(error) = written {
+                entry.withdraw();
+                return Err(format!("the record could not be written: {error}"));
+            }
+            return Ok((name("R"), entry));
+        }
+        Err("no free name in the Recycle Bin".into())
+    }
+}
+
+/// A record whose item is not in the bin yet.
+struct Entry {
+    file: File,
+    path: PathBuf,
+}
+
+impl Entry {
+    fn withdraw(self) {
+        drop(self.file);
+        if let Err(error) = fs::remove_file(&self.path) {
+            log::warn!("A record without an item stays in the Recycle Bin: {error}");
+        }
+    }
+}
+
+/// What a folder holds, if all of it is plain local data. Links count for
+/// nothing and are not followed.
+fn tree_size(root: &Path) -> Result<u64, Declined> {
+    let mut size = 0u64;
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let unreadable = |error: io::Error| format!("a folder in it cannot be read: {error}");
+        for entry in fs::read_dir(&folder).map_err(unreadable)? {
+            let entry = entry.map_err(unreadable)?;
+            // Both come with the listing; nothing more is read.
+            let metadata = entry.metadata().map_err(unreadable)?;
+            let kind = metadata.file_type();
+            if kind.is_symlink_dir() {
+                // A folder where another volume is mounted looks like a junction.
+                let target = fs::read_link(entry.path()).map_err(unreadable)?;
+                if crate::wire_path::encode_path(&target).contains("Volume{") {
+                    return Err("another volume is mounted in it".into());
+                }
+            } else if kind.is_symlink_file() {
+                // Its target stays.
+            } else {
+                refuse_special(metadata.file_attributes())?;
+                if kind.is_dir() {
+                    folders.push(entry.path());
+                } else {
+                    size = size.saturating_add(metadata.file_size());
+                }
+            }
+        }
+    }
+    Ok(size)
+}
+
+/// Links, cloud placeholders and whatever else a driver answers for.
+fn refuse_special(attributes: u32) -> Result<(), Declined> {
+    let special = FILE_ATTRIBUTE_REPARSE_POINT.0
+        | FILE_ATTRIBUTE_OFFLINE.0
+        | FILE_ATTRIBUTE_RECALL_ON_OPEN.0
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0;
+    if attributes & special != 0 {
+        return Err("a link or a cloud file".into());
+    }
+    Ok(())
+}
+
+/// Windows shows a program cloud placeholders as plain files unless the
+/// thread asks to see them.
+struct Exposed {
+    set: SetCompatibility,
+    before: i8,
+}
+
+type SetCompatibility = unsafe extern "system" fn(i8) -> i8;
+const PHCM_EXPOSE_PLACEHOLDERS: i8 = 2;
+
+impl Exposed {
+    fn placeholders() -> Result<Self, Declined> {
+        let unknown = "this Windows does not tell cloud files apart";
+        // SAFETY: ntdll is part of every process; the function has the type
+        // that ntifs.h documents and changes only the calling thread.
+        unsafe {
+            let ntdll = GetModuleHandleW(w!("ntdll.dll")).map_err(|_| unknown)?;
+            let set = GetProcAddress(ntdll, s!("RtlSetThreadPlaceholderCompatibilityMode"))
+                .ok_or(unknown)?;
+            let set: SetCompatibility = std::mem::transmute(set);
+            let before = set(PHCM_EXPOSE_PLACEHOLDERS);
+            if before < 0 {
+                return Err(unknown.into());
+            }
+            Ok(Self { set, before })
+        }
+    }
+}
+
+impl Drop for Exposed {
+    fn drop(&mut self) {
+        // SAFETY: as when it was set; the guard stays on its thread.
+        unsafe { (self.set)(self.before) };
+    }
+}
+
+/// The bin's settings, as Explorer's Recycle Bin properties keep them.
+mod registry {
+    use super::{wide, Declined};
+    use windows_sys::Win32::{
+        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS},
+        System::Registry::{
+            RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD,
+        },
+    };
+
+    const VOLUMES: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume";
+    const POLICIES: &str = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";
+
+    /// Bytes the bin of `volume` (`{GUID}`) may hold.
+    pub fn capacity(volume: &str) -> Result<u64, Declined> {
+        for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+            for policy in ["NoRecycleFiles", "RecycleBinSize"] {
+                if read(hive, POLICIES, policy)?.is_some() {
+                    return Err("a policy governs the Recycle Bin".into());
+                }
+            }
+        }
+        let key = format!(r"{VOLUMES}\{volume}");
+        admitted(
+            read(HKEY_CURRENT_USER, &key, "NukeOnDelete")?,
+            read(HKEY_CURRENT_USER, &key, "MaxCapacity")?,
+        )
+    }
+
+    pub fn admitted(nuke: Option<u32>, megabytes: Option<u32>) -> Result<u64, Declined> {
+        match (nuke, megabytes) {
+            (Some(0), Some(megabytes)) => Ok(u64::from(megabytes) << 20),
+            (Some(0) | None, _) => Err("the Recycle Bin's settings are unknown".into()),
+            _ => Err("the drive deletes for good".into()),
+        }
+    }
+
+    fn read(hive: HKEY, key: &str, value: &str) -> Result<Option<u32>, Declined> {
+        let (key, value) = (wide(key), wide(value));
+        let mut data = 0u32;
+        let mut size = size_of::<u32>() as u32;
+        // SAFETY: both names are NUL-terminated and outlive the call, and
+        // `data` is a writable DWORD of `size` bytes.
+        let status = unsafe {
+            RegGetValueW(
+                hive,
+                key.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&mut data as *mut u32).cast(),
+                &mut size,
+            )
+        };
+        match status {
+            ERROR_SUCCESS => Ok(Some(data)),
+            ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(None),
+            _ => Err("the Recycle Bin's settings cannot be read".into()),
+        }
+    }
+}
+
+/// Opens `path` itself, not what a link there leads to.
+fn open_itself(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES.0)
+        .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
+        .open(path)
+}
+
+/// Where the open `file` is, with every name as the disk has it.
+pub fn final_path(file: &File) -> io::Result<PathBuf> {
+    let mut name = vec![0u16; 32 * 1024];
+    // SAFETY: the handle is open and the buffer is writable at its full length.
+    let length = unsafe {
+        GetFinalPathNameByHandleW(HANDLE(file.as_raw_handle()), &mut name, VOLUME_NAME_DOS)
+    } as usize;
+    if length == 0 || length > name.len() {
+        return Err(io_error(windows::core::Error::from_thread()));
+    }
+    Ok(plain(OsString::from_wide(&name[..length]).as_ref()).into())
+}
+
+/// Without `\\?\` before a drive.
+fn plain(path: &Path) -> OsString {
+    let mut name = shell_filesystem_name(path);
+    name.pop();
+    OsString::from_wide(&name)
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    WindowsPathKey::new(left)
+        .compare(&WindowsPathKey::new(right))
+        .is_ok_and(|ordering| ordering.is_eq())
+}
+
+fn same_path_or_inside(path: &Path, folder: &Path) -> bool {
+    path.ancestors().any(|above| same_path(above, folder))
+}
+
+/// The Shell drops a trailing dot or space, so it would look elsewhere.
+fn leaves_shell_grammar(name: &OsStr) -> bool {
+    let last = name.encode_wide().last();
+    last == Some(u16::from(b'.')) || last == Some(u16::from(b' '))
+}
+
+fn random_id() -> io::Result<String> {
+    const LETTERS: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let mut bytes = [0u8; 6];
+    getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+    Ok(bytes
+        .iter()
+        .map(|byte| LETTERS[usize::from(byte % 32)] as char)
+        .collect())
+}
+
+fn notify(event: SHCNE_ID, path: &Path) {
+    let name = shell_filesystem_name(path);
+    // SAFETY: the name is NUL-terminated; the Shell copies it.
+    unsafe { SHChangeNotify(event, SHCNF_PATHW, Some(name.as_ptr().cast()), None) };
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+fn wide_name(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+fn until_nul(units: &[u16]) -> &[u16] {
+    &units[..units.iter().position(|u| *u == 0).unwrap_or(units.len())]
+}
+
+#[cfg(test)]
+#[path = "../../test_support/windows_recycle.rs"]
+mod tests;

@@ -1827,6 +1827,27 @@ fn right_clicking_a_chip_offers_its_menu(cx: &mut TestAppContext) {
     assert!(!shows(cx, &fx, "ps-select-size"));
 }
 
+/// A dialog's title bar is no taller than its buttons need, and centres them.
+#[gpui_kit::test]
+fn the_title_bar_is_compact_and_centres_what_it_holds(cx: &mut TestAppContext) {
+    use serde_json::json;
+    let fx = plugin_dialog(cx, |_, _| {
+        json!({ "view": { "title": "Edit image",
+            "headerActions": [{ "id": "open-history", "label": "History", "variant": "ghost" }],
+            "body": { "kind": "text", "text": "Body" } } })
+    });
+    let bounds = |cx: &mut TestAppContext, id: &'static str| {
+        layout::Rect::of(fx.with_window(cx, |w, _| w.find(id).bounds()))
+    };
+    let (header, close) = (
+        bounds(cx, "plugin-surface-header"),
+        bounds(cx, "plugin-surface-close"),
+    );
+    assert!(header.y1 - header.y0 <= 48., "{header:?}");
+    let off = (header.y0 + header.y1) / 2. - (close.y0 + close.y1) / 2.;
+    assert!(off.abs() <= 1., "{header:?} {close:?}");
+}
+
 /// A menu's choice is an action carrying the option; a fixed-height split
 /// dialog keeps its size when the choice swaps in a much taller pane.
 #[gpui_kit::test]

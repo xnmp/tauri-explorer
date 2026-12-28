@@ -148,6 +148,24 @@ fn settle(cx: &mut TestAppContext, fx: &Fixture) {
     common::settle(cx, fx.handle, 3);
 }
 
+/// Settles until `done`: pictures and the counts of folders are read by
+/// workers [`settle`] does not wait for.
+fn wait_for(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    what: &str,
+    done: impl Fn(&mut TestAppContext) -> bool,
+) {
+    for _ in 0..2000 {
+        if done(cx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        settle(cx, fx);
+    }
+    panic!("never: {what}");
+}
+
 fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
     cx.update_window(fx.handle, |_, w, cx| {
         w.dispatch_action(Box::new(Run::keys(id)), cx)
@@ -618,20 +636,29 @@ fn folders_show_above_the_photos_and_work_as_folders(cx: &mut TestAppContext) {
     assert_eq!(names(cx, &fx), with_folders(by_date));
     let days = [
         "Edited",
+        "Empty",
         "raw",
+        "1",
         "Wed, 5 Jun 2024",
         "Mon, 3 Jun 2024",
         "Sun, 2 Jun 2024",
         "Sat, 1 Jun 2024",
     ];
+    wait_for(cx, &fx, "the folders' counts", |cx| {
+        headings(cx, &fx).len() == days.len()
+    });
     assert_eq!(headings(cx, &fx), days);
     let (edited, raw) = (cell(cx, &fx, "Edited"), cell(cx, &fx, "raw"));
-    assert_eq!((edited.top(), edited.size), (raw.top(), raw.size));
-    let first_day = texts(cx, &fx)[2].1;
+    assert_eq!((edited.top(), edited.bottom()), (raw.top(), raw.bottom()));
+    assert!(
+        near(ratio(&edited), ratio(&raw), 0.02),
+        "{edited:?} {raw:?}"
+    );
+    let first_day = texts(cx, &fx)[4].1;
     assert!(edited.bottom() < first_day.top());
 
     // A heading takes its own photos, though folders come before them.
-    let monday = texts(cx, &fx)[3].1.center();
+    let monday = texts(cx, &fx)[5].1.center();
     click(cx, &fx, monday);
     assert_eq!(selected(cx, &fx), ["a.jpg", "b.jpg"]);
 
@@ -653,7 +680,7 @@ fn folders_show_above_the_photos_and_work_as_folders(cx: &mut TestAppContext) {
     let backwards = ["e.jpg", "d.png", "c.jpg", "b.jpg", "a.jpg"];
     assert_eq!(names(cx, &fx), with_folders(backwards));
 
-    // Its name is edited in its card.
+    // Its name is edited on its front.
     let edited = cell(cx, &fx, "Edited");
     click(cx, &fx, edited.center());
     keys(cx, &fx, "f2");
@@ -680,6 +707,210 @@ fn folders_show_above_the_photos_and_work_as_folders(cx: &mut TestAppContext) {
     click(cx, &fx, raw.center());
     keys(cx, &fx, "enter");
     assert_eq!(names(cx, &fx), ["r.png"], "opened");
+}
+
+/// trip/ with twelve folders of photos beside its own, the third one empty.
+fn trip_with_many_folders(root: &Path) {
+    trip(root);
+    for i in 1..=12 {
+        let dir = root.join(format!("trip/f{i:02}"));
+        fs::create_dir(&dir).unwrap();
+        for photos in 0..(if i == 3 { 0 } else { i }) {
+            photo(&dir.join(format!("{photos}.png")), (300, 200), None, 3);
+        }
+    }
+}
+
+/// The folders drawn, by name.
+fn folders_drawn(cx: &mut TestAppContext, fx: &Fixture) -> usize {
+    let names: Vec<String> = (1..=12).map(|i| format!("f{i:02}")).collect();
+    (names.iter())
+        .filter(|name| find(cx, fx, format!("entry-{}", path(fx, name))).is_some())
+        .count()
+}
+
+/// Folders past one row wait behind its last tile, which a press opens and
+/// the button under them all closes.
+#[gpui_kit::test]
+fn many_folders_keep_to_one_row_until_all_are_asked_for(cx: &mut TestAppContext) {
+    let fx = fixture(cx, trip_with_many_folders);
+    run(cx, &fx, CommandId::ViewImages);
+    let shown = folders_drawn(cx, &fx);
+    assert!((2..11).contains(&shown), "{shown}");
+    let more = find(cx, &fx, "folders-more").expect("a tile for the rest");
+    let (first, photo) = (cell(cx, &fx, "f01"), cell(cx, &fx, "d.png"));
+    assert_eq!((more.top(), more.size), (first.top(), first.size));
+    let told = |cx: &mut TestAppContext, text: &str| texts(cx, &fx).iter().any(|(t, _)| t == text);
+    assert!(told(cx, &format!("{} more", 12 - shown)));
+    wait_for(cx, &fx, "each folder's count", |cx| {
+        told(cx, "f02") && told(cx, "2") && told(cx, "Empty")
+    });
+    assert!(!told(cx, "f12"));
+
+    click(cx, &fx, more.center());
+    assert_eq!(folders_drawn(cx, &fx), 12);
+    assert!(find(cx, &fx, "folders-more").is_none());
+    assert_eq!(selected(cx, &fx), ["f01"], "a press on it selects nothing");
+    let last = cell(cx, &fx, "f12");
+    assert!(last.top() > first.bottom() && last.size == first.size);
+    assert!(cell(cx, &fx, "d.png").top() > last.bottom());
+
+    // A hidden folder is not left selected.
+    click(cx, &fx, last.center());
+    let fewer = find(cx, &fx, "folders-fewer").expect("a way back");
+    click(cx, &fx, fewer.center());
+    assert_eq!(folders_drawn(cx, &fx), shown);
+    assert_eq!(selected(cx, &fx), Vec::<String>::new());
+    assert_eq!(cell(cx, &fx, "d.png"), photo);
+}
+
+/// The tiles, and the way to the rest, stay inside the pane and clear of
+/// what is around them at every width, zoom and size.
+#[gpui_kit::test]
+fn folders_keep_clear_of_the_photos_at_every_width_and_zoom(cx: &mut TestAppContext) {
+    let fx = fixture(cx, trip_with_many_folders);
+    run(cx, &fx, CommandId::ViewImages);
+    for (width, zoom, icon) in [
+        (1200., 100., "small"),
+        (1900., 140., "large"),
+        (640., 150., "medium"),
+        (900., 200., "xlarge"),
+    ] {
+        cx.update(|cx| {
+            AppState::update_settings(cx, |s| {
+                s.zoom_level = zoom;
+                s.thumbnail_size = icon.into();
+            })
+        });
+        cx.simulate_window_resize(fx.handle, size(px(width), px(800.)));
+        settle(cx, &fx);
+        keys(cx, &fx, "home");
+        for (press, all) in [("folders-more", true), ("folders-fewer", false)] {
+            let context = format!("{width} at {zoom}%, {icon}, before {press}");
+            cx.update_window(fx.handle, |_, w, cx| {
+                let pane = fx.ws.read(cx).active_pane().clone();
+                let surface = common::layout::pane_surface(w, pane.read(cx), cx);
+                common::layout::assert_clean(&surface, &context);
+            })
+            .unwrap();
+            if all {
+                let more = find(cx, &fx, press).expect("one row at first");
+                let first = cell(cx, &fx, "f01");
+                assert_eq!((more.top(), more.bottom()), (first.top(), first.bottom()));
+                assert!(more.right() <= list(cx, &fx).right(), "{context}");
+                click(cx, &fx, more.center());
+            }
+        }
+        // One row again, wherever the button for it is.
+        run(cx, &fx, CommandId::ViewDetails);
+        run(cx, &fx, CommandId::ViewImages);
+    }
+}
+
+/// No folder is acted on unseen: the arrows, Select All and coming back
+/// from one show them all.
+#[gpui_kit::test]
+fn a_hidden_folder_shows_once_it_is_selected(cx: &mut TestAppContext) {
+    let fx = fixture(cx, trip_with_many_folders);
+    run(cx, &fx, CommandId::ViewImages);
+    let shown = folders_drawn(cx, &fx);
+    let last = cell(cx, &fx, &format!("f{shown:02}"));
+    click(cx, &fx, last.center());
+    assert_eq!(folders_drawn(cx, &fx), shown);
+    keys(cx, &fx, "right");
+    let next = format!("f{:02}", shown + 1);
+    assert_eq!(selected(cx, &fx), [next.as_str()]);
+    assert_eq!(folders_drawn(cx, &fx), 12);
+
+    keys(cx, &fx, "enter");
+    assert_eq!(names(cx, &fx).len(), shown + 1, "in it");
+    run(cx, &fx, CommandId::GoUp);
+    assert_eq!(selected(cx, &fx), [next.as_str()]);
+    assert_eq!(folders_drawn(cx, &fx), 12, "back from it");
+
+    let fewer = find(cx, &fx, "folders-fewer").unwrap();
+    click(cx, &fx, fewer.center());
+    assert_eq!(folders_drawn(cx, &fx), shown);
+    keys(cx, &fx, "ctrl-a");
+    assert_eq!(selected(cx, &fx).len(), 17);
+    assert_eq!(folders_drawn(cx, &fx), 12);
+}
+
+/// A folder just made is shown, though it is listed past the row, without
+/// another frame having to be asked for.
+#[gpui_kit::test]
+fn a_new_folder_shows_past_the_row(cx: &mut TestAppContext) {
+    let fx = fixture(cx, trip_with_many_folders);
+    run(cx, &fx, CommandId::ViewImages);
+    run(cx, &fx, CommandId::NewFolder);
+    cx.simulate_input(fx.handle, "zz");
+    cx.simulate_keystrokes(fx.handle, "enter");
+    // As long as `settle` waits: the folder is made on a real disk.
+    for _ in 0..2000 {
+        common::platform_frames(cx, fx.handle, 4);
+        let settled = cx.update(|cx| ui::mutations::settled(cx));
+        if settled && selected(cx, &fx) == ["zz"] {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(selected(cx, &fx), ["zz"]);
+    let (tile, list) = (cell(cx, &fx, "zz"), list(cx, &fx));
+    assert!(tile.bottom() <= list.bottom(), "{tile:?} in {list:?}");
+}
+
+/// A folder's tile is drawn of the photos in it, and again when they change.
+#[gpui_kit::test]
+fn a_folder_shows_the_photos_in_it(cx: &mut TestAppContext) {
+    let red = |path: &Path| {
+        let picture = image::RgbImage::from_pixel(300, 200, image::Rgb([230, 20, 20]));
+        picture.save(path).unwrap();
+    };
+    let fx = fixture(cx, |root| {
+        trip_with_folders(root);
+        red(&root.join("trip/raw/r.png"));
+    });
+    run(cx, &fx, CommandId::ViewImages);
+    let raw = path(&fx, "raw");
+    let art = |cx: &mut TestAppContext| {
+        let id = format!("folder-art-{raw}");
+        assert_eq!(find(cx, &fx, id), Some(cell(cx, &fx, "raw")), "all over");
+        cx.read(|cx| {
+            let images = ui::thumbnails::ready_for_path(&raw, cx);
+            (images.iter())
+                .map(|image| {
+                    let (width, bytes) = (image.size(0).width.0 as usize, image.as_bytes(0));
+                    let at =
+                        |x: usize, y: usize| bytes.unwrap()[(y * width + x) * 4..][..4].to_vec();
+                    (at(width / 2, 60), at(width - 4, 2)[3])
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    wait_for(cx, &fx, "its picture", |cx| {
+        find(cx, &fx, format!("folder-art-{raw}")).is_some()
+    });
+    let drawn = art(cx);
+    let [b, g, r, a] = drawn[0].0[..] else {
+        unreachable!()
+    };
+    assert!(r > 200 && g < 60 && b < 60 && a == 255, "{drawn:?}");
+    assert_eq!(drawn[0].1, 0, "cut to the outline beside the tab");
+    let id = format!("folder-art-{}", path(&fx, "Edited"));
+    assert!(
+        find(cx, &fx, id).is_none(),
+        "nothing to draw of an empty one"
+    );
+
+    photo(&fx.root.join("trip/raw/a.png"), (300, 200), None, 3);
+    let told = fx.watcher.changed(&fx.root.join("trip/raw"));
+    assert_eq!(told, 1, "the folder is watched");
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, &fx);
+    wait_for(cx, &fx, "drawn again", |cx| art(cx).len() == 2);
+    wait_for(cx, &fx, "and counted", |cx| {
+        headings(cx, &fx).contains(&"2".to_string())
+    });
 }
 
 /// A photo is drawn at one size, selected or not, and on the clipboard it

@@ -286,6 +286,25 @@ impl PaneView {
         Some(preview.element("", cx.entity_id(), tk, cx))
     }
 
+    /// The images in the folder at `pos`, once read: again when its listed
+    /// version changes, when this app changes what is inside it, or when its
+    /// watch reports a change.
+    pub(super) fn folder_images(
+        &self,
+        pos: usize,
+        texts: &RowTexts,
+        cx: &mut Context<Self>,
+    ) -> Option<crate::ui::resolutions::Preview> {
+        let row = self.state.row(pos).filter(|_| !self.in_bin())?;
+        let listed = (row.mtime_secs(), row.mtime_subsec_nanos());
+        self.saw_preview_folder(&texts.path, listed, cx);
+        let key = crate::ui::resolutions::empty_key(texts.path.clone(), false, listed, cx);
+        match crate::ui::resolutions::folder_preview(&key, cx.entity_id(), cx) {
+            Lookup::Ready(images) => Some(images),
+            Lookup::Pending => None,
+        }
+    }
+
     /// What [`Self::folder_preview`] draws, as data a drag ghost can draw
     /// again.
     pub(super) fn folder_preview_of(
@@ -299,16 +318,11 @@ impl PaneView {
         if !texts.is_dir || !layout.show_folder_thumbnails || self.in_bin() {
             return None;
         }
-        let row = self.state.row(pos)?;
-        let listed = (row.mtime_secs(), row.mtime_subsec_nanos());
-        self.saw_preview_folder(&texts.path, listed, cx);
-        // Read again when the folder's listed version changes, when this
-        // app changes what is inside it, or when its watch reports a change.
-        let key = crate::ui::resolutions::empty_key(texts.path.clone(), false, listed, cx);
-        let images = match crate::ui::resolutions::folder_preview(&key, cx.entity_id(), cx) {
-            Lookup::Ready(images) if !images.is_empty() => images,
-            _ => return None,
-        };
+        let images = self.folder_images(pos, texts, cx)?;
+        let images = &images.shown;
+        if images.is_empty() {
+            return None;
+        }
         let side = layout.icon();
         let decoration = FolderDecoration::of(texts.is_symlink, texts.is_git);
         let outline = tk.icon_pack.outlines_folders();

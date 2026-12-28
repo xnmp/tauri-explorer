@@ -16,7 +16,9 @@ copied files one click from being pasted. Replace no longer deletes what it repl
 - Images view: photos show whole, in rows under the day they were taken. Tick one, or
   a day's heading, to select it. Sorted by name or size, they fill the rows without
   headings (#2467).
-- Images view: the folder's subfolders show as cards above the photos (#2476).
+- Images view: subfolders show above the photos (#2476), each as pictures from inside
+  it in the shape of a folder, with its name and how many it has. More than one row of
+  them wait behind "N more" (#2509).
 - Drag a split pane by its address bar or title to move it (#2466). It goes to the
   nearest edge of the pane under the pointer, and that half lights. The middle of the
   pane next to it swaps the two; the middle of its own box leaves it there (#2477).
@@ -51,6 +53,7 @@ copied files one click from being pasted. Replace no longer deletes what it repl
 
 - Quick Open: a folder whose name matches comes before one that only has the letters in
   its path, however often you just opened the other (#2514).
+- Tiles: peeking into a folder no longer moves its row or shifts the columns (#2508).
 - Narrow sidebar: the Recent card and a bookmark folder's card close as soon as what
   you dragged out of them is dropped (#2481).
 - rclone mounts show their name in the sidebar instead of `…` (#2499).

@@ -1576,6 +1576,9 @@ const FOLDER_PREVIEW_SCAN_CAP: usize = 4096;
 pub struct FolderPreview {
     pub folder_path: String,
     pub image_paths: Vec<String>,
+    /// How many images the folder has; `None` when it has more entries than
+    /// are examined.
+    pub image_count: Option<usize>,
     /// Changes whenever the folder's mtime or chosen image set (paths + their
     /// mtimes) changes; equal fingerprints mean an identical rendered preview.
     pub fingerprint: String,
@@ -1601,9 +1604,8 @@ fn get_folder_preview_sync(path: String) -> Result<FolderPreview, AppError> {
         return Err(AppError::InvalidPath(format!("Not a directory: {}", path)));
     }
 
-    let mut images: Vec<PathBuf> = fs::read_dir(&dir)
-        .map_err(AppError::Io)?
-        .flatten()
+    let mut entries = fs::read_dir(&dir).map_err(AppError::Io)?.flatten();
+    let mut images: Vec<PathBuf> = (entries.by_ref())
         .take(FOLDER_PREVIEW_SCAN_CAP)
         .map(|e| e.path())
         .filter(|p| {
@@ -1615,6 +1617,7 @@ fn get_folder_preview_sync(path: String) -> Result<FolderPreview, AppError> {
         })
         .collect();
     images.sort(); // byte order — matches the frontend spec's Array#sort
+    let image_count = entries.next().is_none().then_some(images.len());
     images.truncate(FOLDER_PREVIEW_MAX_IMAGES);
 
     let mut hasher = Sha256::new();
@@ -1631,6 +1634,7 @@ fn get_folder_preview_sync(path: String) -> Result<FolderPreview, AppError> {
             .into_iter()
             .map(|p| crate::wire_path::encode_path(&p).into_owned())
             .collect(),
+        image_count,
         fingerprint: hex::encode(&hasher.finalize()[..8]),
     })
 }
@@ -1959,6 +1963,22 @@ mod tests {
             .collect();
         // Byte-sorted, capped at FOLDER_PREVIEW_MAX_IMAGES, non-images excluded.
         assert_eq!(names, vec!["alpha.webp", "beta.jpg", "delta.gif"]);
+        assert_eq!(preview.image_count, Some(4), "those not named too");
+    }
+
+    #[test]
+    fn a_folder_past_the_scan_cap_has_no_image_count() {
+        let dir = tempdir().unwrap();
+        let count = || {
+            let path = dir.path().to_string_lossy().to_string();
+            get_folder_preview_sync(path).unwrap().image_count
+        };
+        for i in 0..FOLDER_PREVIEW_SCAN_CAP {
+            touch(dir.path(), &format!("{i}.png"));
+        }
+        assert_eq!(count(), Some(FOLDER_PREVIEW_SCAN_CAP));
+        touch(dir.path(), "one more.txt");
+        assert_eq!(count(), None);
     }
 
     #[test]

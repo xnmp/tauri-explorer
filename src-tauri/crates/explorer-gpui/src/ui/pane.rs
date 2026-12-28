@@ -65,6 +65,7 @@ mod columns;
 pub mod drag_ghost;
 mod edit_field;
 mod file_view;
+mod folder_tile;
 mod git;
 mod inline_panel;
 mod list;
@@ -4694,7 +4695,13 @@ impl PaneView {
             })
         };
         if let Some(target) = self.row_drop_target(pos, &path, is_dir) {
-            el = self.drop_into(el, target, cx);
+            // The Images view's tiles light their own shape.
+            let tint = if self.state.shows_images() {
+                0.
+            } else {
+                DROP_TINT
+            };
+            el = self.drop_into_tinted(el, target, tint, cx);
         }
         // During a marquee drag entries take no hover highlight (#1169).
         let marquee = self.marquee_active();
@@ -4728,7 +4735,10 @@ impl PaneView {
                 .unwrap_or_else(|| tk.c(|t| t.selection()))
         };
         let sel_ring = sel_style.and_then(|s| s.ring).map(hsla);
-        el = if selected {
+        // The Images view's tiles show both on the picture.
+        el = if self.state.shows_images() {
+            el
+        } else if selected {
             el.bg(sel_bg)
                 .border_1()
                 .border_color(sel_ring.unwrap_or_else(transparent_black))
@@ -4748,8 +4758,8 @@ impl PaneView {
                     }])
                 })
         };
-        // A photo covers its box, so it draws its marks over it itself.
-        if !self.state.is_photo(pos) {
+        // They cover their boxes, so they draw their marks themselves.
+        if !self.state.shows_images() {
             let copied = (AppState::get(cx).clipboard)
                 .is_copied(&path)
                 .then(|| self.copied_mark(&path, row_radius, tk));
@@ -4776,7 +4786,7 @@ impl PaneView {
         selected: bool,
         tk: &Tokens,
     ) -> Option<AnyElement> {
-        (self.ring_row == Some(pos)).then(|| self.focus_ring(pos, path, selected, tk))
+        (self.ring_row == Some(pos)).then(|| self.focus_ring(path, selected, tk))
     }
 
     /// A copied entry's mark (`.in-clipboard:where(:not(.cut))`): in
@@ -4805,7 +4815,7 @@ impl PaneView {
     /// 1px border and following its corners. Terminal's selected rows
     /// inset it inside the accent bar (`outline-offset: -3px`); open
     /// tile tabs leave their panel side open.
-    fn focus_ring(&self, pos: usize, path: &str, selected: bool, tk: &Tokens) -> AnyElement {
+    fn focus_ring(&self, path: &str, selected: bool, tk: &Tokens) -> AnyElement {
         let sel_style = self.layout.as_ref().map(|lt| {
             if self.state.drawn_view() == ViewMode::Details {
                 &lt.row_style.details_selected
@@ -4834,9 +4844,9 @@ impl PaneView {
             .border_1()
             .border_color(hsla(edge_color))
             .when(tk.bevel.is_some(), |d| d.border_dashed())
-            .rounded(tk.radius(if self.state.is_photo(pos) {
+            .rounded(tk.radius(if self.state.shows_images() {
                 0.0
-            } else if self.state.drawn_view() == ViewMode::Tiles && !self.state.shows_images() {
+            } else if self.state.drawn_view() == ViewMode::Tiles {
                 tile_radius
             } else {
                 row_radius
@@ -5112,11 +5122,24 @@ impl PaneView {
         target: String,
         cx: &mut Context<Self>,
     ) -> E {
+        self.drop_into_tinted(el, target, DROP_TINT, cx)
+    }
+
+    /// [`Self::drop_into`], lit by `percent` of the accent.
+    fn drop_into_tinted<
+        E: InteractiveElement + StatefulInteractiveElement + Styled + ParentElement,
+    >(
+        &self,
+        el: E,
+        target: String,
+        percent: f32,
+        cx: &mut Context<Self>,
+    ) -> E {
         // While a drag runs, a point on a drop target is in the folder it
         // drops into (lesson 1242: identity, not geometry).
         let el = self.spring_zone(el, target.clone(), Zone::Target, cx);
-        let tint = |s: StyleRefinement, cx: &App| {
-            s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
+        let tint = move |s: StyleRefinement, cx: &App| {
+            s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(percent)))
         };
         // A folder dragged over its own row cannot drop into itself.
         let native = crate::domain::wire::native(&target);
@@ -6495,6 +6518,9 @@ pub fn link_badge(texts: &RowTexts, tk: &Tokens) -> impl IntoElement {
                 .text_color(tk.c(|t| t.text_secondary)),
         )
 }
+
+/// How much of the accent lights what takes a drop, in percent.
+const DROP_TINT: f32 = 18.0;
 
 pub struct RowTexts {
     pub path: String,

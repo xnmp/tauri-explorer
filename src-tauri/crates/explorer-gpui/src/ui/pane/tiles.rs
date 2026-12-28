@@ -1349,24 +1349,7 @@ fn outline_element(o: &PanelOutline, group_top: f32, hot: bool, tk: &Tokens) -> 
                         bounds.origin + point(px((x - x0) * scale), px((y - top) * scale))
                     };
                     let build = |mut builder: PathBuilder| {
-                        for seg in &outline.path {
-                            match *seg {
-                                Seg::Move(x, y) => builder.move_to(at((x, y))),
-                                Seg::Line(x, y) => builder.line_to(at((x, y))),
-                                Seg::Arc { r, sweep, to } => builder.arc_to(
-                                    point(px(r * scale), px(r * scale)),
-                                    px(0.),
-                                    false,
-                                    sweep,
-                                    at(to),
-                                ),
-                                Seg::Quad { ctrl, to } => builder.curve_to(at(to), at(ctrl)),
-                                Seg::Cubic { c1, c2, to } => {
-                                    builder.cubic_bezier_to(at(to), at(c1), at(c2))
-                                }
-                                Seg::Close => builder.close(),
-                            }
-                        }
+                        trace(&mut builder, &outline.path, at, scale);
                         builder.build().ok()
                     };
                     if let Some(p) = build(PathBuilder::fill()) {
@@ -1487,4 +1470,26 @@ pub(super) fn label_lines(
         c.insert(key, lines.clone());
     });
     lines
+}
+
+/// Draws `outline` with `builder`, each point where `at` puts it.
+pub(super) fn trace(
+    builder: &mut PathBuilder,
+    outline: &[Seg],
+    at: impl Fn((f32, f32)) -> Point<Pixels>,
+    scale: f32,
+) {
+    for seg in outline {
+        match *seg {
+            Seg::Move(x, y) => builder.move_to(at((x, y))),
+            Seg::Line(x, y) => builder.line_to(at((x, y))),
+            Seg::Arc { r, sweep, to } => {
+                let radii = point(px(r * scale), px(r * scale));
+                builder.arc_to(radii, px(0.), false, sweep, at(to));
+            }
+            Seg::Quad { ctrl, to } => builder.curve_to(at(to), at(ctrl)),
+            Seg::Cubic { c1, c2, to } => builder.cubic_bezier_to(at(to), at(c1), at(c2)),
+            Seg::Close => builder.close(),
+        }
+    }
 }

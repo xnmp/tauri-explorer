@@ -310,9 +310,28 @@ pub(crate) fn rounded_rect(w: f32, h: f32, radius: f32) -> Option<tiny_skia::Pat
     pb.finish()
 }
 
-/// A folder's preview: its images with their content versions, so a
-/// rewritten image gets a fresh thumbnail.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a folder shows of its images.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FolderImages {
+    /// The first few, by name.
+    pub shown: Vec<PreviewImage>,
+    /// How many there are, or `None` for more than were counted.
+    pub count: Option<usize>,
+}
+
+impl FolderImages {
+    /// Changes when another image is shown or one shown is rewritten.
+    pub fn version(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+        let mut hasher = DefaultHasher::new();
+        self.shown.hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
+/// An image of a folder's with its content version, so a rewritten one
+/// gets a fresh thumbnail.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PreviewImage {
     /// Wire path.
     pub path: String,

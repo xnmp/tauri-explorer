@@ -40,8 +40,6 @@ const HEADING: f32 = 24.;
 const ROW: f32 = 32.;
 /// Past 24, for the icon packs' large art: a badge on the small is a blur.
 const ROW_ICON: f32 = 25.;
-/// The fewest lines the lists show, however short the pane.
-const LEAST_ROWS: usize = 3;
 /// The drives' and the Recycle Bin's colour, the grey of a plain file's icon.
 const SLATE: Rgba = Rgba::hex(0x7d8aa3);
 /// The least column with room for two things side by side: the two lists,
@@ -69,33 +67,21 @@ fn tile_height() -> f32 {
     icon + TILE_ICON_GAP + TILE_NAME_LINE + 2. * TILE_PAD.0
 }
 
-/// The lines each list has room for, under `rows` rows of tiles in a pane
-/// `height` tall: whole ones, so that the pane's edge cuts none.
-fn lines_that_fit(height: f32, rows: usize) -> usize {
-    let above = top(height) + FIELD + GAP + rows as f32 * tile_height() + GAP + HEADING;
-    (((height - above - BOTTOM) / ROW) as usize).max(LEAST_ROWS)
-}
-
-/// The home screen's own state: the query and the result Enter opens.
+/// The home screen's own state: the query and the result Enter opens. The
+/// pane stands at the user's home folder, so that nothing that goes by its
+/// path acts on a folder that is out of sight; the one it was opened from is
+/// `PaneState::at_home`'s.
 pub struct Home {
-    /// The folder the tab or pane was opened from. The pane itself stands
-    /// at the user's home folder, so that nothing that goes by its path
-    /// acts on a folder that is out of sight.
-    pub(in crate::ui) from: String,
     input: Entity<InputState>,
     highlighted: usize,
+    scroll: ScrollHandle,
     /// The pane's size as last drawn, in design px.
     room: Rc<Cell<(f32, f32)>>,
     _typed: Subscription,
 }
 
 impl Home {
-    fn new(
-        pane: PaneId,
-        from: String,
-        window: &mut Window,
-        cx: &mut Context<WorkspaceView>,
-    ) -> Self {
+    fn new(pane: PaneId, window: &mut Window, cx: &mut Context<WorkspaceView>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Go to a folder"));
         let typed = cx.subscribe_in(
             &input,
@@ -107,9 +93,9 @@ impl Home {
             },
         );
         Self {
-            from,
             input,
             highlighted: 0,
+            scroll: ScrollHandle::new(),
             room: Rc::new(Cell::new((f32::MAX, f32::MAX))),
             _typed: typed,
         }
@@ -186,35 +172,44 @@ impl WorkspaceView {
     /// A pane on the home screen, for a new tab or a split, opened from the
     /// active one's folder and with its view.
     pub(super) fn insert_home(&mut self, window: &mut Window, cx: &mut Context<Self>) -> PaneId {
-        let (state, from) = {
-            let source = self.active_pane().read(cx);
-            let from = match &source.home {
-                Some(home) => home.from.clone(),
-                None => source.state.path().to_string(),
-            };
-            (
-                PaneState::split_at(&source.state, &AppState::get(cx).home),
-                from,
-            )
-        };
+        let pane = self.active_pane();
+        let source = &pane.read(cx).state;
+        let from = source.at_home().unwrap_or(source.path()).to_string();
+        let home = &AppState::get(cx).home;
+        let mut state = PaneState::split_at(source, home);
+        state.start_at_home(home, from);
         let id = self.alloc_pane();
-        self.insert_home_pane(id, state, from, window, cx);
+        self.insert_home_pane(id, state, window, cx);
         id
     }
 
-    /// Pane `id` on the home screen, its `state` one at the user's home
-    /// folder.
+    /// Pane `id` on the home screen, which its `state` is at.
     pub(super) fn insert_home_pane(
         &mut self,
         id: PaneId,
         state: PaneState,
-        from: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let pane = self.insert_pane(id, state, false, window, cx);
-        let home = Home::new(id, from, window, cx);
+        let home = Home::new(id, window, cx);
         pane.update(cx, |p, _| p.home = Some(home));
+    }
+
+    /// Pane `id` shows the home screen it started on again, as a new one
+    /// (#2516).
+    pub(super) fn back_home(&mut self, id: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = self.panes.get(&id) else {
+            return;
+        };
+        let state = pane.read(cx).state.back_at_home();
+        self.end_address_edit(window, cx);
+        self.insert_home_pane(id, state, window, cx);
+        if self.model.active_pane() == id {
+            self.focus_active(window, cx);
+        }
+        self.persist_session(cx);
+        cx.notify();
     }
 
     fn highlight(&mut self, pane: PaneId, index: usize, cx: &mut Context<Self>) {
@@ -237,9 +232,12 @@ impl WorkspaceView {
         let Some(home) = &pane.read(cx).home else {
             return;
         };
-        let (query, at, from) = (home.query(cx), home.highlighted, home.from.clone());
+        let (query, at) = (home.query(cx), home.highlighted);
         if query.is_empty() {
-            pane.update(cx, |p, cx| p.navigate_exact(&from, cx));
+            let from = pane.read(cx).state.at_home().map(str::to_string);
+            if let Some(from) = from {
+                pane.update(cx, |p, cx| p.navigate_exact(&from, cx));
+            }
         } else {
             let Some(hit) = found(&query, cx).into_iter().nth(at) else {
                 return;
@@ -295,8 +293,16 @@ impl WorkspaceView {
             return;
         };
         let home = self.model.active_tab().id;
+        let start = &self.active_pane().read(cx).state;
+        let start = (start.path().to_string(), start.at_home().map(String::from));
         let in_place = !record.from_closed_window;
         self.reopen(closed, window, cx);
+        // Back leads from the folder to the screen it was opened from.
+        if let ((at, Some(from)), [id], true) =
+            (start, &self.model.active_tab().panes()[..], in_place)
+        {
+            self.panes[id].update(cx, |p, _| p.state.start_at_home(&at, from));
+        }
         let index = self.model.tabs().iter().position(|t| t.id == home);
         if let Some(index) = index.filter(|_| in_place) {
             self.close_tab_at(index, window, cx);
@@ -311,10 +317,16 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (query, input, at, room) = {
+        let (query, input, at, room, scroll) = {
             let home = self.panes.get(&id)?.read(cx).home.as_ref()?;
             let (input, room) = (home.input.clone(), home.room.clone());
-            (home.query(cx), input, home.highlighted, room)
+            (
+                home.query(cx),
+                input,
+                home.highlighted,
+                room,
+                home.scroll.clone(),
+            )
         };
         let (width, height) = room.get();
         let width = (width - 2. * MARGIN).min(WIDTH);
@@ -324,7 +336,7 @@ impl WorkspaceView {
             style: &lt.sidebar_style,
         };
         let below = if query.is_empty() {
-            self.render_places(&list, width, height, window, cx)
+            self.render_places(&list, width, window, cx)
         } else {
             render_results(&list, &query, at, width, window, cx)
         };
@@ -356,6 +368,7 @@ impl WorkspaceView {
             .test_support()
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&scroll)
             .flex()
             .flex_col()
             .items_center()
@@ -374,7 +387,12 @@ impl WorkspaceView {
                     cx.listener(move |ws, e, window, cx| ws.home_key(id, e, window, cx)),
                 )
                 .child(measure.absolute().size_full())
-                .child(screen)
+                .child(crate::ui::scrollbar::with_vertical(
+                    screen,
+                    "home-vbar",
+                    &scroll,
+                    tk,
+                ))
                 .into_any_element(),
         )
     }
@@ -384,7 +402,6 @@ impl WorkspaceView {
         &self,
         list: &Rows,
         width: f32,
-        height: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -397,16 +414,12 @@ impl WorkspaceView {
             .flat_map(|s| s.rows)
             .collect();
         let columns = tile_columns(entries.len(), width);
-        let count = match (state.settings.recent_items_count, beside) {
-            (count, true) => count.min(lines_that_fit(height, entries.len().div_ceil(columns))),
-            // One under the other they scroll.
-            (count, false) => count,
-        };
+        let count = state.settings.recent_items_count;
         let closed = state.closed_tabs.latest_by_folder(count);
         let closed_at: HashSet<String> = (closed.iter())
             .map(|r| paths::directory_key(r.tab.active_path()))
             .collect();
-        // At most what the sidebar lists, without what the other list has.
+        // As many as the sidebar lists, without what the other list has.
         let recent: Vec<String> = state
             .store
             .recent_folders(
@@ -755,7 +768,7 @@ fn render_results(
 
 #[cfg(test)]
 mod tests {
-    use super::{lines_that_fit, tile_columns, tile_layout, ThumbnailSize, LEAST_ROWS};
+    use super::{tile_columns, tile_layout, ThumbnailSize};
 
     #[test]
     fn the_places_fill_their_rows_evenly() {
@@ -765,12 +778,5 @@ mod tests {
         // Too narrow for one, and before the pane is measured.
         assert_eq!(tile_columns(8, 10.), 1);
         assert_eq!(tile_columns(8, f32::MAX), 8);
-    }
-
-    #[test]
-    fn a_short_pane_keeps_a_few_lines_and_a_tall_one_has_no_limit() {
-        assert_eq!(lines_that_fit(0., 2), LEAST_ROWS);
-        assert_eq!(lines_that_fit(450., 9), LEAST_ROWS);
-        assert!(lines_that_fit(f32::MAX, 1) > 1000);
     }
 }

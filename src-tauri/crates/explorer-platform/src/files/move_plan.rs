@@ -1,17 +1,19 @@
 //! One immutable move intent supplies both recovery claims and worker paths.
+use super::replacement::Displace;
 use crate::error::AppError;
 use std::path::{Component, PathBuf};
 
 pub struct MovePlan {
     pub source: PathBuf,
     pub target: PathBuf,
-    pub overwrite: bool,
+    /// What to do with an entry already at `target`; `None` refuses the move.
+    pub displace: Option<Displace>,
     pub presentation: Option<PathBuf>,
     original_source: Option<PathBuf>,
 }
 
 impl MovePlan {
-    pub fn new(source: String, destination: String, overwrite: bool) -> Result<Self, AppError> {
+    pub fn new(source: String, destination: String) -> Result<Self, AppError> {
         // Decode first; the structural checks run on the native paths.
         let source = crate::wire_path::decode(&source)?.into_owned();
         let destination = crate::wire_path::decode(&destination)?.into_owned();
@@ -37,10 +39,31 @@ impl MovePlan {
         Ok(Self {
             source,
             target,
-            overwrite,
+            displace: None,
             presentation: None,
             original_source: None,
         })
+    }
+
+    /// To exactly `target`, which may name the entry differently.
+    pub fn exact(source: String, target: String) -> Result<Self, AppError> {
+        let target = crate::wire_path::decode(&target)?.into_owned();
+        let (Some(folder), Some(name)) = (target.parent(), target.file_name()) else {
+            return Err(AppError::InvalidPath(
+                "Move target requires an entry name".into(),
+            ));
+        };
+        let plan = Self::new(source, crate::wire_path::encode_path(folder).into_owned())?;
+        Ok(plan.into_target(folder.join(name), None))
+    }
+
+    /// The entry goes to `target`, which may name it differently.
+    pub fn into_target(self, target: PathBuf, displace: Option<Displace>) -> Self {
+        Self {
+            target,
+            displace,
+            ..self
+        }
     }
 
     pub fn affected_dirs(&self) -> Vec<String> {

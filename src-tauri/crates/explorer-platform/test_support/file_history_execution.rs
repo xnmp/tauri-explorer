@@ -126,10 +126,10 @@ impl Operations for FakeOperations {
         }
     }
 
-    async fn move_entry(&self, path: String, destination: String) -> super::MoveResult {
+    async fn move_entry(&self, path: String, target: String) -> super::MoveResult {
         super::MoveResult {
             result: self
-                .move_entry(Call::Move(path, destination))
+                .move_entry(Call::Move(path, target))
                 .map_err(OperationError::from),
             warning: self.move_warning.clone(),
             affected: self.move_affected.clone(),
@@ -530,8 +530,8 @@ fn rename_and_move_use_the_current_directional_paths() {
         vec![
             Call::Rename(path("renames/new.txt"), "old.txt".into()),
             Call::Rename(path("renames/old.txt"), "new.txt".into()),
-            Call::Move(path("to/landed.txt"), path("from")),
-            Call::Move(path("from/landed.txt"), path("to")),
+            Call::Move(path("to/landed.txt"), path("from/original.txt")),
+            Call::Move(path("from/original.txt"), path("to/landed.txt")),
         ]
     );
 }
@@ -554,7 +554,7 @@ fn a_move_with_cleanup_recovery_is_completed_without_an_opposite_or_retry() {
     assert_eq!(result.error.as_deref(), Some(recovery));
     assert_eq!(
         operations.calls(),
-        vec![Call::Move(path("to/landed.txt"), path("from"))],
+        vec![Call::Move(path("to/landed.txt"), path("from/original.txt"))],
     );
 }
 
@@ -588,7 +588,7 @@ fn a_batch_stops_after_a_recovered_move_without_retrying_its_committed_effect() 
                 path("work/completed-last-new.txt"),
                 "completed-last-old.txt".into(),
             ),
-            Call::Move(path("to/landed.txt"), path("from")),
+            Call::Move(path("to/landed.txt"), path("from/original.txt")),
         ],
     );
     assert_eq!(
@@ -1447,4 +1447,58 @@ fn move_cleanup_warning_keeps_the_opposite_and_physical_refresh() {
         result.refresh_dirs,
         vec![path("physical-from"), path("physical-to")]
     );
+}
+
+/// A host with no general trash restore (macOS) still puts back what this
+/// app trashed and recorded, so a replacement is redone whole: a Redo of only
+/// its first half would trash the original again and put nothing there.
+#[test]
+fn a_replacement_undone_from_recorded_trash_is_redone_whole() {
+    let recorded = |name: &str| {
+        Arc::new(TrashArtifact::Recorded {
+            trashed: PathBuf::from(name),
+            original: PathBuf::from("a.txt"),
+            device: 1,
+            inode: 1,
+            changed_seconds: 0,
+            changed_nanos: 0,
+            deleted_at: String::new(),
+        })
+    };
+    let (target, folder) = (path("to/a.txt"), path("to"));
+    let trashed = |artifact: Arc<TrashArtifact>| FileBatchOutcome {
+        artifacts: [(target.clone(), artifact)].into_iter().collect(),
+        ..batch_outcome(vec![target.clone()], Vec::new())
+    };
+    let replaced = Action::Batch {
+        label: "Replaced a.txt".into(),
+        actions: vec![
+            delete_action(
+                vec![target.clone()],
+                folder.clone(),
+                Recovery::Restore(artifacts([(target.clone(), recorded("old"))])),
+            ),
+            copy_action(target.clone(), folder, false, Recovery::Capture),
+        ],
+    };
+    let operations = FakeOperations::new([
+        Reply::Batch(Ok(trashed(recorded("new")))),
+        Reply::Batch(Ok(batch_outcome(vec![target.clone()], Vec::new()))),
+        Reply::Batch(Ok(trashed(recorded("old again")))),
+        Reply::Batch(Ok(batch_outcome(vec![target.clone()], Vec::new()))),
+    ]);
+    let undone = run(execute(replaced, &operations, Direction::Undo));
+    let redone = run(execute(
+        undone.opposite.expect("a Redo"),
+        &operations,
+        Direction::Redo,
+    ));
+    assert_eq!((undone.error, redone.error), (None, None));
+    let one = |from: &str| Call::Restore(vec![(target.clone(), from.into())]);
+    let trash = || Call::TrashMany(vec![target.clone()]);
+    assert_eq!(
+        operations.calls(),
+        [trash(), one("old"), trash(), one("new")]
+    );
+    assert!(redone.opposite.is_some());
 }

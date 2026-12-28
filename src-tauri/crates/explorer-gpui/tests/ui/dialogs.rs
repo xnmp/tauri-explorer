@@ -16,7 +16,7 @@ use std::sync::Arc;
 use common::layout::{self, Axis, Rect, Role};
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::dialog;
-use explorer_gpui::model::mutations::{Answer, Conflict};
+use explorer_gpui::model::mutations::{Answer, Choice, Conflict};
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
 use explorer_gpui::ui::actions::Run;
@@ -335,9 +335,9 @@ fn conflict(remaining: usize) -> Conflict {
         source_path: "/src/report.pdf".into(),
         remaining,
         source_size: 2048,
-        source_modified: String::new(),
         dest_size: 10,
-        dest_modified: String::new(),
+        folder: "to".into(),
+        ..Default::default()
     }
 }
 
@@ -378,37 +378,38 @@ fn the_conflict_prompt_defaults_to_cancel(cx: &mut TestAppContext) {
     let answers = open_conflict(cx, &fx, 0);
     with_window(cx, &fx, |w, cx| w.click("conflict-replace", cx));
     settle(cx, &fx);
-    assert_eq!(*answers.borrow(), [Answer::Replace { all: false }]);
+    assert_eq!(
+        *answers.borrow(),
+        [Answer::Choose(Choice::Overwrite, false)]
+    );
 }
 
-/// The "All" pair shows as soon as another item follows this one, and
-/// counts this one too (`remaining + 1`); with nothing after it, none.
+/// The checkbox that answers for every such conflict left shows as soon as
+/// another item follows this one, takes the keyboard and the pointer, and
+/// goes with whichever button is pressed.
 #[gpui_kit::test]
-fn the_conflict_prompt_offers_all_when_another_item_follows(cx: &mut TestAppContext) {
+fn the_conflict_prompt_can_answer_for_all_when_another_item_follows(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     open_conflict(cx, &fx, 0);
-    assert!(!shown(cx, &fx, "conflict-replace-all"));
+    assert!(!shown(cx, &fx, "conflict-all"));
     keys(cx, &fx, "escape");
 
     let answers = open_conflict(cx, &fx, 1);
-    let texts = texts_in(cx, &fx, "modal-actions");
     assert_eq!(
-        texts,
-        [
-            "Replace",
-            "Skip",
-            "Replace All (2)",
-            "Skip All (2)",
-            "Cancel"
-        ]
+        texts_in(cx, &fx, "modal-actions"),
+        ["Replace", "Keep Both", "Skip", "Cancel"]
     );
+    let texts = texts_in(cx, &fx, "conflict-dialog");
     assert_eq!(
-        texts_in(cx, &fx, "conflict-dialog")[..2],
-        [
-            "File already exists",
-            "report.pdf already exists in this folder."
-        ]
+        texts[..2],
+        ["File already exists", "report.pdf already exists in to."]
     );
+    for said in [
+        "Replace moves the existing file to the Recycle Bin.",
+        "Do this for all files that already exist",
+    ] {
+        assert!(texts.iter().any(|t| t == said), "{said}: {texts:?}");
+    }
     let facts = texts_in(cx, &fx, "modal-facts");
     for side in ["Source", "2 KB", "Existing", "10 bytes"] {
         assert!(
@@ -416,9 +417,19 @@ fn the_conflict_prompt_offers_all_when_another_item_follows(cx: &mut TestAppCont
             "the comparison names {side}: {facts:?}"
         );
     }
-    with_window(cx, &fx, |w, cx| w.click("conflict-skip-all", cx));
+    with_window(cx, &fx, |w, cx| w.click("conflict-all", cx));
+    with_window(cx, &fx, |w, cx| w.click("conflict-skip", cx));
     settle(cx, &fx);
-    assert_eq!(*answers.borrow(), [Answer::Skip { all: true }]);
+    assert_eq!(*answers.borrow(), [Answer::Choose(Choice::Skip, true)]);
+
+    // Cancel has focus; Tab goes round to the checkbox.
+    for (presses, all) in [("tab space", true), ("tab space space", false)] {
+        let answers = open_conflict(cx, &fx, 1);
+        keys(cx, &fx, presses);
+        assert!(is_open(cx, &fx));
+        keys(cx, &fx, "tab enter");
+        assert_eq!(*answers.borrow(), [Answer::Choose(Choice::Overwrite, all)]);
+    }
 }
 
 /// PIX-2(r): the platform's conflict times are the listing's local
@@ -452,35 +463,22 @@ fn the_conflict_prompt_shows_each_sides_age_from_the_listing_time(cx: &mut TestA
     );
 }
 
-/// PIX-2(r): `.conflict-actions` wraps with `gap: 8px` and breaks rows
-/// with a 0-height `width: 100%` `.separator`, a flex line of its own, so
-/// a row of buttons starts 16px under the one above (the WebView's Cancel
-/// sat 6px lower than the shell's, its dialog 6px taller).
+/// Every choice sits on one line where the window has room for it, and
+/// wraps inside the card where it has not (`transfers` sweeps the widths).
 #[gpui_kit::test]
-fn the_conflict_prompts_button_rows_are_16px_apart(cx: &mut TestAppContext) {
+fn the_conflict_prompts_buttons_share_a_line(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    for (remaining, pairs) in [
-        (0, vec![("conflict-replace", "conflict-cancel")]),
-        (
-            1,
-            vec![
-                ("conflict-replace", "conflict-replace-all"),
-                ("conflict-replace-all", "conflict-cancel"),
-            ],
-        ),
-    ] {
-        open_conflict(cx, &fx, remaining);
-        for (above, below) in pairs {
-            let (a, b) = with_window(cx, &fx, |w, _| {
-                (w.find(above).bounds(), w.find(below).bounds())
-            });
-            assert!(
-                (f32::from(b.top() - a.bottom()) - 12.).abs() <= 0.5,
-                "{remaining}: {below} 12px under {above}: {a:?} {b:?}"
-            );
-        }
-        keys(cx, &fx, "escape");
-    }
+    open_conflict(cx, &fx, 1);
+    let tops = with_window(cx, &fx, |w, _| {
+        [
+            "conflict-replace",
+            "conflict-keep-both",
+            "conflict-skip",
+            "conflict-cancel",
+        ]
+        .map(|id| w.find(id).bounds().top())
+    });
+    assert!(tops.iter().all(|t| *t == tops[0]), "{tops:?}");
 }
 
 /// A confirmation over another (a refused trash re-asking while one is
@@ -744,14 +742,17 @@ fn concurrent_conflict_prompts_answer_in_arrival_order(cx: &mut TestAppContext) 
     settle(cx, &fx);
     assert_eq!(
         texts_in(cx, &fx, "conflict-dialog")[1],
-        "first.pdf already exists in this folder."
+        "first.pdf already exists in to."
     );
     with_window(cx, &fx, |w, cx| w.click("conflict-skip", cx));
     settle(cx, &fx);
-    assert_eq!(rx1.try_recv().unwrap(), Some(Answer::Skip { all: false }));
+    assert_eq!(
+        rx1.try_recv().unwrap(),
+        Some(Answer::Choose(Choice::Skip, false))
+    );
     assert_eq!(
         texts_in(cx, &fx, "conflict-dialog")[1],
-        "second.pdf already exists in this folder."
+        "second.pdf already exists in to."
     );
     keys(cx, &fx, "tab enter");
     assert!(!is_open(cx, &fx));

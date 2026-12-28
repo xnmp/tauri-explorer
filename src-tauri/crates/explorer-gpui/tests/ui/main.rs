@@ -68,6 +68,7 @@ mod terminal;
 mod themes;
 mod thumbnail_size;
 mod thumbnails;
+mod transfers;
 mod trash;
 mod update_notice;
 mod video_preview;

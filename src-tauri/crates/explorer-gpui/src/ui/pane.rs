@@ -80,7 +80,7 @@ mod virtual_folder;
 
 pub use bin::BinAction;
 pub(crate) use bin::TrashDrag;
-pub(crate) use clipboard_card::CARD_ROOM;
+pub(crate) use clipboard_card::CLIPBOARD_ROOM;
 pub(crate) use marquee::rect;
 
 pub const LIST_COLUMN: f32 = 260.0;
@@ -441,8 +441,12 @@ pub struct PaneView {
     /// pixels, as of the last render.
     zoom: f32,
     gutter: f32,
-    /// Design px the lists scroll past their end, clear of the clipboard card.
-    card_room: f32,
+    /// Design px the lists scroll past their end, clear of the clipboard icon.
+    clipboard_room: f32,
+    /// The pointer is on the clipboard icon or its card, which shows then.
+    clipboard_open: bool,
+    /// Its tab's active pane (set each frame by the workspace).
+    pub(crate) active: bool,
     /// Active layout tokens captured at the start of `PaneView::render`.
     layout: Option<Rc<crate::domain::layout::LayoutTokens>>,
     /// The workspace draws this pane's Miller columns in its left island
@@ -800,7 +804,9 @@ impl PaneView {
             reveal_owner: None,
             zoom: Tokens::get(cx).scale,
             gutter: Tokens::get(cx).scrollbar().gutter,
-            card_room: 0.,
+            clipboard_room: 0.,
+            clipboard_open: false,
+            active: false,
             layout: None,
             miller_hoisted: false,
             scm_resize: inline_panel::PanelResize::new(cx),
@@ -1855,12 +1861,12 @@ impl PaneView {
     }
 
     /// The files on the clipboard, while this pane's folder is one to paste
-    /// them into (#2470), the active pane or not: a card that came with the
+    /// them into (#2470), the active pane or not: room that came with the
     /// focus would move the list under the click that gave it.
     pub(crate) fn clipboard_offer<'a>(&self, cx: &'a App) -> Option<&'a clipboard::Offer> {
         (AppState::get(cx).clipboard_offer.as_ref()).filter(|offer| {
             let listing = self.graph().is_none() && self.state.picking().is_none();
-            listing && offer.shows_in(self.state.path())
+            listing && self.home.is_none() && offer.shows_in(self.state.path())
         })
     }
 
@@ -1976,7 +1982,7 @@ impl PaneView {
                             clipboard::cut_complete(
                                 attempted,
                                 o.moved_sources.len(),
-                                o.errors.len(),
+                                o.failures.len() + usize::from(o.error.is_some()),
                                 o.cancelled,
                             )
                         });
@@ -2190,37 +2196,33 @@ impl PaneView {
     /// Called by the transfer runner when it finishes.
     pub fn finish_transfer(
         &mut self,
-        outcome: TransferOutcome,
+        outcome: &TransferOutcome,
         dest: &Path,
         mode: mutations::TransferMode,
         cx: &mut Context<Self>,
     ) {
-        let TransferOutcome {
-            created,
-            moved_sources,
-            errors,
-            warnings,
-            ..
-        } = outcome;
         if dest == native(self.state.path()) {
-            self.pending_select = created.clone();
+            self.pending_select = outcome.created.clone();
             self.refresh(cx);
-        } else if !moved_sources.is_empty() {
+        } else if !outcome.moved_sources.is_empty() {
             self.refresh(cx);
         }
-        if !moved_sources.is_empty() {
+        if !outcome.moved_sources.is_empty() {
             // Moved folders leave the history (A:034).
             AppState::request_prune(cx);
         }
-        if let Some(e) = errors.first() {
-            cx.emit(PaneEvent::Toast(ToastKind::Error, e.clone()));
-        } else if let Some(message) =
-            crate::ui::mutations::transfer_message(created.len(), mode, dest)
-        {
+        // The jobs panel keeps what failed until it is dismissed.
+        if let (None, Some(message)) = (
+            outcome.first_error(),
+            crate::ui::mutations::transfer_message(outcome.created.len(), mode, dest),
+        ) {
             cx.emit(PaneEvent::Toast(ToastKind::Info, message));
         }
-        if !warnings.is_empty() {
-            cx.emit(PaneEvent::Toast(ToastKind::Info, warnings.join("\n")));
+        if !outcome.warnings.is_empty() {
+            cx.emit(PaneEvent::Toast(
+                ToastKind::Info,
+                outcome.warnings.join("\n"),
+            ));
         }
     }
 
@@ -2278,7 +2280,8 @@ impl PaneView {
             let forward = work.await;
             // App-level, so it happens even if this pane or window closed.
             app.update(|cx| {
-                let result = forward.result.as_ref().map(|_| ()).map_err(Clone::clone);
+                let result = forward.result.as_ref().map(|_| ());
+                let result = result.map_err(|e| e.clone().into());
                 crate::ui::jobs::finish(job, result, false, cx);
                 crate::ui::mutations::publish(forward.affected.clone(), cx);
                 // Deleted folders leave the history (A:034).
@@ -2349,16 +2352,16 @@ impl PaneView {
 
     fn rename(&mut self, path: String, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
         // Inline rename edits a tile's visible name: with names hidden
-        // (#2226) there is none, so say why instead.
-        if self.state.drawn_view() == ViewMode::Tiles && !self.state.tile_layout.show_names {
+        // (#2226) there is none, so say why instead. The Images view hides
+        // its photos' names alone.
+        let pos = self.state.position_of(&path);
+        let named = self.state.tile_layout.show_names
+            || self.state.shows_images() && pos.is_some_and(|p| !self.state.is_photo(p));
+        if self.state.drawn_view() == ViewMode::Tiles && !named {
             cx.emit(PaneEvent::TileNamesHidden);
             return;
         }
-        let Some(row) = self
-            .state
-            .position_of(&path)
-            .and_then(|p| self.state.row(p))
-        else {
+        let Some(row) = pos.and_then(|p| self.state.row(p)) else {
             return;
         };
         // The editor edits display text; `wire::edited_name` maps the edit
@@ -2640,11 +2643,13 @@ impl PaneView {
     }
 
     /// Where the open editor's box is drawn: a Tiles rename over its
-    /// tile's name, any other rename in its row, a new entry's name in its
+    /// tile's name (the Images view's folders have theirs in a row), any other rename in its row, a new entry's name in its
     /// row.
     fn edit_placement(&self) -> Option<EditPlacement> {
         Some(match self.state.edit.as_ref()? {
-            InlineEdit::Rename { .. } if self.state.drawn_view() == ViewMode::Tiles => {
+            InlineEdit::Rename { .. }
+                if self.state.drawn_view() == ViewMode::Tiles && !self.state.shows_images() =>
+            {
                 EditPlacement::Tile
             }
             InlineEdit::Rename { .. } => EditPlacement::Row,
@@ -3979,9 +3984,9 @@ impl PaneView {
         )
     }
 
-    /// The list's height above the clipboard card, in design pixels.
+    /// The list's height above the clipboard icon, in design pixels.
     fn clear_height(&self) -> f32 {
-        self.design_viewport().1 - self.card_room
+        self.design_viewport().1 - self.clipboard_room
     }
 
     /// The Tiles grid's columns: from the pane's width, as the WebView's
@@ -3994,11 +3999,11 @@ impl PaneView {
     /// `contentRect` (`use-list-columns`), less its 6px padding and the 8px
     /// horizontal bar `overflow-x: scroll` always takes (PIX-2(l)). The flow
     /// has no end below to scroll past, so its columns stop above the
-    /// clipboard card where there is height for both.
+    /// clipboard icon where there is height for both.
     fn flow_height(&self) -> f32 {
         use crate::domain::list_flow::{is_short, PADDING_Y};
         let whole = self.design_viewport().1 - 2.0 * PADDING_Y - self.gutter;
-        let clear = whole - self.card_room;
+        let clear = whole - self.clipboard_room;
         if is_short(clear, self.state.row_metrics.list_slot) {
             whole
         } else {
@@ -4534,7 +4539,9 @@ impl PaneView {
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> drag_ghost::GhostPicture {
-        let (box_size, glyph, thumb) = if self.state.drawn_view() == ViewMode::Tiles {
+        let in_square = self.state.drawn_view() == ViewMode::Tiles
+            && (!self.state.shows_images() || self.state.is_photo(pos));
+        let (box_size, glyph, thumb) = if in_square {
             let layout = self.state.tile_layout;
             let thumb = crate::domain::thumbnails::wants_thumbnail(&texts.name, texts.is_dir)
                 .then_some(layout.tile);
@@ -4742,8 +4749,11 @@ impl PaneView {
                 })
         };
         // A photo covers its box, so it draws its marks over it itself.
-        if !self.state.shows_images() {
-            el = el.children(self.row_marks(pos, &path, selected, tk, cx));
+        if !self.state.is_photo(pos) {
+            let copied = (AppState::get(cx).clipboard)
+                .is_copied(&path)
+                .then(|| self.copied_mark(&path, row_radius, tk));
+            el = (el.children(copied)).children(self.focus_mark(pos, &path, selected, tk));
         }
         // Where this entry was painted, for marquee hit testing.
         let hits = self.marquee.hits.clone();
@@ -4758,25 +4768,15 @@ impl PaneView {
         el
     }
 
-    /// The marks on an entry's box: copied, and under the keyboard cursor.
-    fn row_marks(
+    /// The ring on the entry under the keyboard cursor.
+    fn focus_mark(
         &self,
         pos: usize,
         path: &str,
         selected: bool,
         tk: &Tokens,
-        cx: &App,
-    ) -> impl Iterator<Item = AnyElement> {
-        let row_radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
-        let radius = match self.state.shows_images() {
-            true => 0.0,
-            false => row_radius,
-        };
-        let copied = (AppState::get(cx).clipboard)
-            .is_copied(path)
-            .then(|| self.copied_mark(path, radius, tk));
-        let ring = (self.ring_row == Some(pos)).then(|| self.focus_ring(path, selected, tk));
-        copied.into_iter().chain(ring)
+    ) -> Option<AnyElement> {
+        (self.ring_row == Some(pos)).then(|| self.focus_ring(pos, path, selected, tk))
     }
 
     /// A copied entry's mark (`.in-clipboard:where(:not(.cut))`): in
@@ -4805,7 +4805,7 @@ impl PaneView {
     /// 1px border and following its corners. Terminal's selected rows
     /// inset it inside the accent bar (`outline-offset: -3px`); open
     /// tile tabs leave their panel side open.
-    fn focus_ring(&self, path: &str, selected: bool, tk: &Tokens) -> AnyElement {
+    fn focus_ring(&self, pos: usize, path: &str, selected: bool, tk: &Tokens) -> AnyElement {
         let sel_style = self.layout.as_ref().map(|lt| {
             if self.state.drawn_view() == ViewMode::Details {
                 &lt.row_style.details_selected
@@ -4834,9 +4834,9 @@ impl PaneView {
             .border_1()
             .border_color(hsla(edge_color))
             .when(tk.bevel.is_some(), |d| d.border_dashed())
-            .rounded(tk.radius(if self.state.shows_images() {
+            .rounded(tk.radius(if self.state.is_photo(pos) {
                 0.0
-            } else if self.state.drawn_view() == ViewMode::Tiles {
+            } else if self.state.drawn_view() == ViewMode::Tiles && !self.state.shows_images() {
                 tile_radius
             } else {
                 row_radius
@@ -5782,7 +5782,8 @@ impl PaneView {
         let (v_gutter, h_gutter) = crate::ui::scrollbar::gutters(
             (
                 self.details_width(cx) * tk.scale,
-                (count as f32 * self.state.row_metrics.details_row + self.card_room) * tk.scale,
+                (count as f32 * self.state.row_metrics.details_row + self.clipboard_room)
+                    * tk.scale,
             ),
             (f32::from(area.width), f32::from(area.height - header_h)),
             tk.scrollbar().gutter * tk.scale,
@@ -5896,7 +5897,7 @@ impl PaneView {
                                 )
                                 .track_scroll(&self.rows_scroll)
                                 .size_full()
-                                .pb(tk.px(self.card_room)),
+                                .pb(tk.px(self.clipboard_room)),
                             ),
                     ),
             )
@@ -6732,10 +6733,11 @@ impl Render for PaneView {
         }
         self.zoom = tk.scale;
         self.gutter = tk.scrollbar().gutter;
-        self.card_room = match self.clipboard_offer(cx) {
-            Some(_) => CARD_ROOM,
+        self.clipboard_room = match self.clipboard_offer(cx) {
+            Some(_) => CLIPBOARD_ROOM,
             None => 0.,
         };
+        self.clipboard_open &= self.shows_clipboard_icon(cx);
         let list_bounds = self.list_bounds.clone();
         // Rows record the cursor's bounds as they paint; a cursor scrolled
         // out of view leaves none. Likewise every painted entry and the
@@ -7064,7 +7066,7 @@ impl Render for PaneView {
             )
             .child(body)
             .child(band)
-            .children(self.clipboard_card(&tk, cx))
+            .children(self.clipboard_icon(&tk, cx))
             // Painted last, so its Tab stop follows the separators. A list
             // with no rows has no row stop (KIT-C1-R3): Tab passes it.
             .child(

@@ -15,10 +15,10 @@ use std::time::Duration;
 
 use futures::channel::mpsc::{unbounded, UnboundedReceiver};
 use futures::StreamExt as _;
-use gpui_kit::{App, Task};
+use gpui_kit::{App, Task, Window};
 
 use crate::model::image_jobs::{Control, ImageKind, ImageRequest, JobEvent};
-use crate::model::jobs::{Canceller, ImageJob, JobKind, JobRef};
+use crate::model::jobs::{Canceller, Failure, ImageJob, JobKind, JobRef};
 use crate::model::mutations;
 use crate::ui::app_state::AppState;
 use crate::ui::mutations::toast;
@@ -44,6 +44,19 @@ pub fn start(kind: JobKind, label: String, cancel: Option<Canceller>, cx: &mut A
         .jobs
         .start(kind, label, cancel, now);
     keep_ticking(cx);
+    cx.refresh_windows();
+    id
+}
+
+/// Registers a job waiting its turn behind earlier transfers.
+pub fn start_waiting(kind: JobKind, label: String, cancel: Option<Canceller>, cx: &mut App) -> u64 {
+    let now = AppState::clock_ms(cx);
+    let id = cx
+        .global_mut::<AppState>()
+        .jobs
+        .start_waiting(kind, label, cancel, now);
+    keep_ticking(cx);
+    cx.refresh_windows();
     id
 }
 
@@ -102,7 +115,7 @@ fn keep_ticking(cx: &mut App) {
 }
 
 /// The file operation ended.
-pub fn finish(id: u64, outcome: Result<(), String>, cancelled: bool, cx: &mut App) {
+pub fn finish(id: u64, outcome: Result<(), Failure>, cancelled: bool, cx: &mut App) {
     let now = AppState::clock_ms(cx);
     let jobs = &mut cx.global_mut::<AppState>().jobs;
     jobs.finish(id, outcome, cancelled, now);
@@ -169,7 +182,6 @@ fn register(window: u64, request: ImageRequest, (job_id, mut outcome): Launched,
         }
     });
     cx.global_mut::<AppState>().jobs.await_outcome(id, outcome);
-    cx.refresh_windows();
 }
 
 fn settle(window: u64, id: u64, event: JobEvent, cx: &mut App) {
@@ -198,9 +210,15 @@ pub fn start_image(window: u64, request: ImageRequest, cx: &mut App) -> Task<Res
     })
 }
 
-/// Retry on a failed image job: starts its request again. A started
-/// replacement takes the failed entry's place; a refusal stays on it.
-pub fn retry(id: u64, cx: &mut App) {
+/// Retry on a failed job. A transfer runs its failed items again in this
+/// window. An image job starts its request again: a started replacement
+/// takes the failed entry's place, a refusal stays on it.
+pub fn retry(id: u64, window: &mut Window, cx: &mut App) {
+    if let Some(retry) = cx.global_mut::<AppState>().jobs.take_retry(id) {
+        retry(window, cx);
+        cx.refresh_windows();
+        return;
+    }
     let Some((window, request)) = cx.global_mut::<AppState>().jobs.begin_retry(id) else {
         return;
     };

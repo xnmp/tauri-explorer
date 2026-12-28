@@ -1,6 +1,6 @@
 //! Bookmarks, Miller folders and tabs dropped on a pane's edge
 //! open in a new pane there (#2369), and another pane moves there (#2466): the right folder, side and pane, a
-//! highlight exactly where the pane then stands (the preview too, #2469), and nothing lit or changed
+//! highlight under the pointer, where a new pane (or the preview, #2469) then stands, and nothing lit or changed
 //! by any other release.
 
 use crate::common;
@@ -588,7 +588,7 @@ fn only_the_pane_under_the_pointer_divides(cx: &mut TestAppContext) {
     let untouched = frame(cx, &fx, right);
     let from = bookmark(cx, &fx);
     // The unfocused pane: the drop goes where the pointer is.
-    let to = edge(frame(cx, &fx, left), Side::Down, 40.);
+    let to = edge(frame(cx, &fx, left), Side::Down, 90.);
     hold(cx, &fx, from, to);
     let highlight = lit(cx, &fx).expect("lit");
     release(cx, &fx, to);
@@ -934,8 +934,8 @@ fn a_pane_moves_beside_another_by_its_bar_or_title(cx: &mut TestAppContext) {
     }
 }
 
-/// Of three panes, the one that leaves gives its room to its neighbour, and
-/// the light is on where it will then stand.
+/// Of three panes, the one that leaves gives its room to its neighbour. The
+/// light is on the half of the pane under the pointer.
 #[gpui_kit::test]
 fn a_pane_moves_out_of_a_nested_split(cx: &mut TestAppContext) {
     let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Bar);
@@ -954,6 +954,7 @@ fn a_pane_moves_out_of_a_nested_split(cx: &mut TestAppContext) {
     assert_side(cx, &fx, (lower, left), Side::Left, "nested");
     let now = frame(cx, &fx, lower);
     assert_same_box(highlight, now, "nested");
+    assert!(highlight.contains(&to), "{highlight:?} at {to:?}");
     let grown = frame(cx, &fx, upper);
     assert_eq!(grown.size.height, tall.size.height, "it has the column");
 
@@ -968,20 +969,310 @@ fn a_pane_moves_out_of_a_nested_split(cx: &mut TestAppContext) {
     assert_same_box(highlight, now, "back");
 }
 
-/// Over itself, or on the side of the other it is on already, a pane has
-/// nowhere to go; nor after Escape, nor off the panes.
+/// Over itself a pane goes above or below the one that takes its room, into
+/// the box that was lit.
 #[gpui_kit::test]
-fn a_pane_that_would_not_move_lights_nothing(cx: &mut TestAppContext) {
+fn a_pane_held_over_itself_moves_above_or_below(cx: &mut TestAppContext) {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID, TERMINAL_ID] {
+        for side in [Side::Up, Side::Down] {
+            let (fx, left, right) = two_panes(cx, layout, Grip::Bar);
+            let case = format!("{layout}, {side:?}");
+            let from = grip_at(cx, &fx, right, Grip::Bar);
+            let own = whole_box(cx, &fx, right);
+            let to = point(own.center().x, edge(own, side, 90.).y);
+            hold(cx, &fx, from, to);
+            let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+            assert!(highlight.size.width > own.size.width * 1.5, "{case}: wide");
+            let cursor = cx.update(|cx| cx.active_drag_cursor_style());
+            assert_eq!(cursor, Some(CursorStyle::Arrow), "{case}: allowed");
+            release(cx, &fx, to);
+            assert_side(cx, &fx, (right, left), side, &case);
+            assert_same_box(highlight, whole_box(cx, &fx, right), &case);
+            cx.update_window(fx.handle, |_, w, _| w.remove_window())
+                .unwrap();
+        }
+    }
+
+    // Beside two others, it goes below them both.
+    let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Bar);
+    run(cx, &fx, CommandId::SplitDown);
+    let lower = panes(cx, &fx)[2];
+    let from = grip_at(cx, &fx, left, Grip::Bar);
+    let to = edge(frame(cx, &fx, left), Side::Down, 40.);
+    hold(cx, &fx, from, to);
+    let highlight = lit(cx, &fx).expect("lit");
+    release(cx, &fx, to);
+    assert_eq!(panes(cx, &fx), [right, lower, left]);
+    assert_same_box(highlight, frame(cx, &fx, left), "nested");
+    assert_eq!(highlight.size.width, pane_column(cx, &fx).size.width);
+}
+
+/// Next to the line between two panes, as anywhere on them, the lower part of
+/// either is the bottom and the upper the top: over the other pane or over
+/// itself the pointer need not go near the edge. At the far edge of either, it
+/// is for that side.
+#[gpui_kit::test]
+fn a_pane_moves_down_from_anywhere_low_on_the_panes(cx: &mut TestAppContext) {
+    let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Bar);
+    let from = grip_at(cx, &fx, right, Grip::Bar);
+    let (a, b) = (whole_box(cx, &fx, left), whole_box(cx, &fx, right));
+    let halfway = a.center().y;
+    let quarter = a.size.height / 4.;
+    for x in [a.center().x, a.right() - px(16.), b.left(), b.center().x] {
+        for (y, down) in [
+            (halfway - quarter * 0.6, false),
+            (halfway + quarter * 0.6, true),
+        ] {
+            hold(cx, &fx, from, point(x + px(8.), y));
+            let lit = lit(cx, &fx).expect("lit");
+            assert!(lit.size.width > a.size.width * 1.5, "{x}, {y}: {lit:?}");
+            assert_eq!(lit.top() > halfway - px(8.), down, "{x}, {y}: {lit:?}");
+            cx.simulate_keystrokes(fx.handle, "escape");
+            release(cx, &fx, point(x + px(8.), y));
+        }
+    }
+    for (area, x) in [(a, a.left() + px(8.)), (b, b.right() - px(8.))] {
+        let at = point(x, halfway + quarter * 0.6);
+        hold(cx, &fx, from, at);
+        assert_same_box(lit(cx, &fx).expect("lit"), area, "the far edge");
+        cx.simulate_keystrokes(fx.handle, "escape");
+        release(cx, &fx, at);
+    }
+    let to = point(a.right() - px(12.), halfway + quarter * 0.6);
+    hold(cx, &fx, from, to);
+    release(cx, &fx, to);
+    assert_side(cx, &fx, (right, left), Side::Down, "dropped");
+}
+
+/// Two panes side by side above a third: the window, then the three.
+fn two_above_one(cx: &mut TestAppContext) -> (Fixture, [PaneId; 3]) {
+    let (fx, below, upper) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Bar);
+    // docs above work/proj, over the whole width, then split in two.
+    let from = grip_at(cx, &fx, upper, Grip::Bar);
+    let to = edge(whole_box(cx, &fx, below), Side::Up, 90.);
+    hold(cx, &fx, from, to);
+    release(cx, &fx, to);
+    run(cx, &fx, CommandId::SplitRight);
+    let three = panes(cx, &fx)[..].try_into().expect("three panes");
+    (fx, three)
+}
+
+/// Whatever is dragged, wherever it is, what is lit is under the pointer. Off
+/// the middle of a pane, where the side lit last holds a little longer.
+#[gpui_kit::test]
+fn what_is_lit_is_under_the_pointer(cx: &mut TestAppContext) {
+    let (fx, three) = two_above_one(cx);
+    let picked_up = |from: Point<Pixels>, at: Point<Pixels>| (at - from).magnitude() < 60.;
+    for moved in three {
+        let from = grip_at(cx, &fx, moved, Grip::Bar);
+        for over in three {
+            let area = whole_box(cx, &fx, over);
+            for fx_ in [0.03, 0.2, 0.42, 0.6, 0.8, 0.97] {
+                for fy in [0.03, 0.2, 0.42, 0.6, 0.8, 0.97] {
+                    let at = area.origin + point(area.size.width * fx_, area.size.height * fy);
+                    if picked_up(from, at) {
+                        continue;
+                    }
+                    let case = format!("{moved} over {over} at {fx_}, {fy}");
+                    hold(cx, &fx, from, at);
+                    let lit = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+                    assert!(lit.contains(&at), "{case}: {lit:?} and {at:?}");
+                    cx.simulate_keystrokes(fx.handle, "escape");
+                    release(cx, &fx, at);
+                }
+            }
+        }
+    }
+    assert_eq!(panes(cx, &fx), three, "nothing moved");
+}
+
+/// The gutter between two panes is no gap in what lights: a bookmark or a tab
+/// let go there opens a pane, and no window.
+#[gpui_kit::test]
+fn the_gutter_between_panes_is_part_of_them(cx: &mut TestAppContext) {
+    for tab in [false, true] {
+        let fx = fixture_with(cx, |s| s.layout_theme = FLOATING_ISLANDS_ID.into());
+        if tab {
+            open_tab(cx, &fx, "work/assets");
+            show_tab(cx, &fx, 0);
+        }
+        run(cx, &fx, CommandId::SplitRight);
+        let old = panes(cx, &fx);
+        let (a, b) = (whole_box(cx, &fx, old[0]), whole_box(cx, &fx, old[1]));
+        assert!(b.left() > a.right(), "a gutter");
+        let to = point((a.right() + b.left()) / 2., a.center().y);
+        if tab {
+            hold_tab(cx, &fx, 1, to);
+        } else {
+            let from = bookmark(cx, &fx);
+            hold(cx, &fx, from, to);
+        }
+        assert!(lit(cx, &fx).is_some(), "tab: {tab}");
+        release(cx, &fx, to);
+        let new = active(cx, &fx);
+        assert_eq!(panes(cx, &fx), [old[0], new, old[1]], "between them");
+        assert_eq!(cx.windows().len(), 1, "no window");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
+/// Dropped on a half of a pane, a pane from elsewhere lands on that side of
+/// it, though both then grow into the room it left.
+#[gpui_kit::test]
+fn the_half_of_a_pane_under_the_pointer_lights(cx: &mut TestAppContext) {
+    let (fx, [left, right, below]) = two_above_one(cx);
+    let half = whole_box(cx, &fx, right);
+    let from = grip_at(cx, &fx, below, Grip::Bar);
+    let to = edge(half, Side::Down, 30.);
+    hold(cx, &fx, from, to);
+    let lit = lit(cx, &fx).expect("lit");
+    assert_eq!((lit.left(), lit.right()), (half.left(), half.right()));
+    assert_eq!(lit.bottom(), half.bottom());
+    assert!((lit.size.height / half.size.height - 0.5).abs() < 0.02);
+    release(cx, &fx, to);
+    assert_eq!(panes(cx, &fx), [left, right, below]);
+    assert_side(cx, &fx, (below, right), Side::Down, "below one");
+    assert_side(cx, &fx, (below, left), Side::Right, "beside the other");
+}
+
+/// Between its top and bottom the pane next to the one dragged is a place
+/// whole: dropped anywhere there, the two change places.
+#[gpui_kit::test]
+fn a_pane_changes_places_with_its_neighbour(cx: &mut TestAppContext) {
+    for inset in [40., 200.] {
+        let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Bar);
+        let other = whole_box(cx, &fx, right);
+        let from = grip_at(cx, &fx, left, Grip::Bar);
+        let to = edge(other, Side::Left, inset);
+        hold(cx, &fx, from, to);
+        assert_same_box(lit(cx, &fx).expect("lit"), other, "its whole box");
+        release(cx, &fx, to);
+        assert_eq!(panes(cx, &fx), [right, left]);
+        assert_same_box(whole_box(cx, &fx, left), other, "in its place");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
+/// #2486: at an edge several panes share, a strip along it is for them all
+/// together. Of two panes above a third, one can so have the whole right,
+/// over itself, over the third and past the edge; further in it goes beside
+/// the one pane, as before.
+#[gpui_kit::test]
+fn a_pane_takes_a_whole_side_of_several(cx: &mut TestAppContext) {
+    let all = |cx: &mut TestAppContext, fx: &Fixture, ids: &[PaneId]| {
+        let boxes: Vec<_> = ids.iter().map(|id| whole_box(cx, fx, *id)).collect();
+        boxes.into_iter().reduce(|a, b| a.union(&b)).unwrap()
+    };
+    for (case, side) in [
+        ("over itself", Side::Right),
+        ("over the one below", Side::Right),
+        ("past the edge", Side::Right),
+        ("over the other", Side::Left),
+    ] {
+        let (fx, [left, right, below]) = two_above_one(cx);
+        let room = all(cx, &fx, &[left, right, below]);
+        let from = grip_at(cx, &fx, right, Grip::Bar);
+        let to = match case {
+            "over itself" => edge(whole_box(cx, &fx, right), side, 20.),
+            "over the one below" => edge(whole_box(cx, &fx, below), side, 20.),
+            "past the edge" => edge(whole_box(cx, &fx, right), side, -4.),
+            _ => edge(whole_box(cx, &fx, left), side, 20.),
+        };
+        hold(cx, &fx, from, to);
+        let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{case}: lit"));
+        assert_eq!(highlight.size.height, room.size.height, "{case}: all of it");
+        release(cx, &fx, to);
+        assert_side(cx, &fx, (right, left), side, case);
+        assert_side(cx, &fx, (right, below), side, case);
+        assert_same_box(highlight, whole_box(cx, &fx, right), case);
+        let (l, b) = (whole_box(cx, &fx, left), whole_box(cx, &fx, below));
+        assert_eq!(
+            (l.left(), l.right()),
+            (b.left(), b.right()),
+            "{case}: a column"
+        );
+
+        // There already: the same strip keeps it where it is.
+        let from = grip_at(cx, &fx, right, Grip::Bar);
+        let own = whole_box(cx, &fx, right);
+        let to = edge(own, side, 20.);
+        hold(cx, &fx, from, to);
+        assert_same_box(lit(cx, &fx).expect("lit"), own, case);
+        release(cx, &fx, to);
+        assert_eq!(whole_box(cx, &fx, right), own, "{case}");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+
+    // Further in it is beside the one below alone.
+    let (fx, [left, right, below]) = two_above_one(cx);
+    let from = grip_at(cx, &fx, right, Grip::Bar);
+    let to = edge(whole_box(cx, &fx, below), Side::Right, 120.);
+    hold(cx, &fx, from, to);
+    release(cx, &fx, to);
+    assert_side(cx, &fx, (right, below), Side::Right, "beside one");
+    assert_eq!(panes(cx, &fx), [left, below, right]);
+    let (l, r) = (whole_box(cx, &fx, left), whole_box(cx, &fx, right));
+    assert!(l.right() == r.right() && l.bottom() <= r.top());
+}
+
+/// What opens in a new pane can take a whole side too: a bookmark below two
+/// panes side by side, and a tab.
+#[gpui_kit::test]
+fn a_new_pane_takes_a_whole_side_of_several(cx: &mut TestAppContext) {
+    for tab in [false, true] {
+        let fx = fixture_without_controls(cx);
+        if tab {
+            open_tab(cx, &fx, "work/assets");
+            // A third tab keeps the strip, so the panes' area, as it was.
+            open_tab(cx, &fx, "work/other");
+            show_tab(cx, &fx, 0);
+        }
+        run(cx, &fx, CommandId::SplitRight);
+        let old = panes(cx, &fx);
+        let to = edge(whole_box(cx, &fx, old[0]), Side::Down, 20.);
+        match tab {
+            true => hold_tab(cx, &fx, 1, to),
+            false => {
+                let from = bookmark(cx, &fx);
+                hold(cx, &fx, from, to);
+            }
+        }
+        let highlight = lit(cx, &fx).expect("lit");
+        release(cx, &fx, to);
+        let new = active(cx, &fx);
+        assert_eq!(panes(cx, &fx), [old[0], old[1], new], "{tab}");
+        for old in &old {
+            assert_side(cx, &fx, (new, *old), Side::Down, "below both");
+        }
+        assert_same_box(highlight, whole_box(cx, &fx, new), "where it was lit");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
+}
+
+/// The side a pane is on already is offered over itself: its own box lights, and a drop there changes nothing. Where it was picked
+/// up, off the panes and after Escape nothing lights.
+#[gpui_kit::test]
+fn a_pane_can_be_dropped_where_it_is(cx: &mut TestAppContext) {
     let (fx, left, right) = two_panes(cx, DEFAULT_ID, Grip::Bar);
     let from = grip_at(cx, &fx, left, Grip::Bar);
     let (own, other) = (frame(cx, &fx, left), frame(cx, &fx, right));
-    let stays = [
-        own.center(),
-        edge(own, Side::Down, 20.),
-        edge(other, Side::Left, 40.),
-        point(other.center().x, px(799.)),
-    ];
-    for at in stays {
+    for at in [edge(own, Side::Left, 40.), edge(own, Side::Right, 40.)] {
+        hold(cx, &fx, from, at);
+        assert_same_box(lit(cx, &fx).expect("lit"), own, "its own box");
+        let cursor = cx.update(|cx| cx.active_drag_cursor_style());
+        assert_eq!(cursor, Some(CursorStyle::Arrow));
+        release(cx, &fx, at);
+        assert_eq!(panes(cx, &fx), [left, right]);
+        assert_eq!(frame(cx, &fx, left), own);
+        assert_eq!(active(cx, &fx), right, "nor is it focused");
+        assert!(cx.update(|cx| !cx.has_active_drag()), "over");
+    }
+    let near = from + point(px(-30.), px(10.));
+    for at in [near, point(other.center().x, px(799.))] {
         hold(cx, &fx, from, at);
         assert_eq!(lit(cx, &fx), None, "dark at {at:?}");
         let cursor = cx.update(|cx| cx.active_drag_cursor_style());
@@ -1180,10 +1471,36 @@ fn a_tall_preview_docks_in_the_box_that_was_lit(cx: &mut TestAppContext) {
     }
 }
 
-/// Over itself, at the edge it is on or off the panes the preview has
-/// nowhere to go; nor after Escape.
+/// Over itself the preview goes to the edges next to its own, by its own box.
 #[gpui_kit::test]
-fn a_preview_that_would_not_move_lights_nothing(cx: &mut TestAppContext) {
+fn the_preview_held_over_itself_moves_to_the_next_edge(cx: &mut TestAppContext) {
+    let fx = with_preview(cx, PreviewGrip::Handle, |_| {});
+    for (dock, side) in [
+        ("bottom", Side::Down),
+        ("right", Side::Right),
+        ("top", Side::Up),
+        ("right", Side::Right),
+    ] {
+        let own = preview_box(cx, &fx);
+        let from = preview_grip_at(cx, &fx, PreviewGrip::Handle);
+        // Well along the edge from the handle, where nothing is lit yet.
+        let to = match side {
+            Side::Up | Side::Down => edge(own, side, 12.) + point(px(80.), px(0.)),
+            Side::Left | Side::Right => edge(own, side, 12.),
+        };
+        hold(cx, &fx, from, to);
+        let highlight = lit(cx, &fx).unwrap_or_else(|| panic!("{dock}: lit"));
+        release(cx, &fx, to);
+        assert_eq!(position(cx), dock);
+        assert_same_box(highlight, preview_box(cx, &fx), dock);
+    }
+}
+
+/// The edge the preview is on is offered too, and a drop there changes
+/// nothing, Auto included. Where it was picked up, off the panes and after
+/// Escape nothing lights.
+#[gpui_kit::test]
+fn the_preview_can_be_dropped_where_it_is(cx: &mut TestAppContext) {
     let fx = with_preview(cx, PreviewGrip::Handle, |s| {
         s.preview_pane_position = "auto".into();
     });
@@ -1191,13 +1508,15 @@ fn a_preview_that_would_not_move_lights_nothing(cx: &mut TestAppContext) {
     let room = dock_room(cx, &fx);
     let from = preview_grip_at(cx, &fx, PreviewGrip::Handle);
     let side = find(cx, &fx, "sidebar").expect("sidebar").center();
-    let stays = [
-        own.center(),
-        edge(own, Side::Up, 40.),
-        point(own.left() - px(20.), room.center().y),
-        side,
-    ];
-    for at in stays {
+    let beside = point(own.left() - px(20.), room.center().y);
+    for at in [edge(own, Side::Right, 40.), beside] {
+        hold(cx, &fx, from, at);
+        assert_same_box(lit(cx, &fx).expect("lit"), own, "its own box");
+        release(cx, &fx, at);
+        assert_eq!(position(cx), "auto");
+        assert!(cx.update(|cx| !cx.has_active_drag()), "over");
+    }
+    for at in [from + point(px(10.), px(30.)), side] {
         hold(cx, &fx, from, at);
         assert_eq!(lit(cx, &fx), None, "dark at {at:?}");
         let cursor = cx.update(|cx| cx.active_drag_cursor_style());

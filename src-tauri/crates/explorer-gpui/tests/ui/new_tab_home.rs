@@ -4,8 +4,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use explorer_gpui::domain::clipboard::{Content, Lead, Offer, Op};
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::settings::Settings;
+use explorer_gpui::domain::toast::ToastKind;
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::model::workspace::PaneId;
 use explorer_gpui::ui;
@@ -496,6 +498,37 @@ fn a_home_screen_stands_at_the_home_folder(cx: &mut TestAppContext) {
     assert_eq!(folders(cx, &fx), [None]);
     keys(cx, &fx, "enter");
     assert_eq!(folders(cx, &fx), [Some(fx.at("Projects/app"))]);
+}
+
+/// With files copied, a folder's notices clear its paste icon. A home screen
+/// has none, so its notices keep to the corner.
+#[gpui_kit::test]
+fn copied_files_leave_no_gap_under_a_home_screens_notices(cx: &mut TestAppContext) {
+    let fx = roomy(cx);
+    fx.ws.update(cx, |ws, cx| {
+        ws.show_toast(ToastKind::Info, "Hello".into(), cx);
+    });
+    let copied = Content {
+        paths: vec![fx.at("Documents/Reports")],
+        op: Op::Copy,
+    };
+    let lead = Lead {
+        is_dir: true,
+        version: (None, 0, 0),
+    };
+    let gap = |cx: &mut TestAppContext| {
+        settle(cx, &fx);
+        px(800.) - find(cx, &fx, "toasts").unwrap().bottom()
+    };
+    keys(cx, &fx, "ctrl-t");
+    let corner = gap(cx);
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().clipboard_offer = Offer::new(copied, lead);
+        cx.refresh_windows();
+    });
+    assert_eq!(gap(cx), corner);
+    keys(cx, &fx, "enter");
+    assert!(gap(cx) > corner);
 }
 
 /// While the pane beside it slides away, a home screen is already the whole

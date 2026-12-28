@@ -420,7 +420,7 @@ fn parse_linux_rclone_mount(line: &str) -> Option<Drive> {
         .and_then(|name| name.to_str())
         .filter(|name| !name.is_empty())
         .unwrap_or("Cloud");
-    let remote_name = source.trim_end_matches(':');
+    let remote_name = source.split(':').next().unwrap_or("");
     let is_google = [remote_name, mount_name]
         .iter()
         .any(|value| looks_like_google_drive(value));
@@ -433,9 +433,12 @@ fn parse_linux_rclone_mount(line: &str) -> Option<Drive> {
         },
         path: Some(path),
         kind: DriveKind::Cloud,
-        // A remote named after the service ("gdrive") only repeats the name
-        // beside it (#2206); keep one that tells accounts apart ("work").
-        detail: (!remote_name.is_empty() && !(is_google && looks_like_google_drive(remote_name)))
+        // Non-Google rclone mounts already display their mount directory name,
+        // so omit the rclone source spec ("host:/home/user", "dropbox") that
+        // crowds or repeats it (#2499). Google Drive rewrites the name to
+        // "Google Drive", so keep only an account-distinguishing remote name
+        // ("work", #2206).
+        detail: (is_google && !remote_name.is_empty() && !looks_like_google_drive(remote_name))
             .then(|| remote_name.to_string()),
         provider: is_google.then_some(CloudProvider::GoogleDrive),
         device_id: None,
@@ -932,6 +935,39 @@ mod linux_tests {
     }
 
     #[test]
+    fn google_drive_rclone_mount_strips_remote_subpath_from_detail() {
+        let mountinfo = concat!(
+            "123 45 0:99 / /home/user/GoogleDrive rw,nosuid,nodev - fuse.rclone work:/Shared rw,user_id=1000\n",
+            "124 45 0:100 / /home/user/GDrive rw,nosuid,nodev - fuse.rclone gdrive:/Photos rw,user_id=1000\n",
+        );
+
+        let drives = parse_linux_rclone_mounts(mountinfo);
+
+        assert_eq!(drives.len(), 2);
+        assert_eq!(drives[0].name, "Google Drive");
+        assert_eq!(drives[0].detail.as_deref(), Some("work"));
+        assert_eq!(drives[1].name, "Google Drive");
+        assert_eq!(drives[1].detail, None);
+    }
+
+    #[test]
+    fn non_google_rclone_mount_omits_remote_source_spec_detail() {
+        let mountinfo = "1364 69 0:70 / /home/user/Host rw,nosuid,nodev - fuse.rclone host:/home/user rw,user_id=1000";
+
+        let drives = parse_linux_rclone_mounts(mountinfo);
+
+        assert_eq!(drives.len(), 1);
+        assert_eq!(drives[0].name, "Host");
+        assert_eq!(drives[0].path.as_deref(), Some("/home/user/Host"));
+        assert_eq!(
+            drives[0].detail, None,
+            "#2499: remote source spec must not appear beside the mount name"
+        );
+        assert_eq!(drives[0].provider, None);
+        assert!(matches!(drives[0].kind, DriveKind::Cloud));
+    }
+
+    #[test]
     fn sidebar_recording_matches_production_discovery_serialization() {
         // Shared with renderer startup/refresh acceptance tests. Derive the
         // recording through the production parser and actual IPC serializer.
@@ -952,7 +988,7 @@ mod linux_tests {
 
         assert_eq!(drives.len(), 1);
         assert_eq!(drives[0].name, "Dropbox");
-        assert_eq!(drives[0].detail.as_deref(), Some("dropbox"));
+        assert_eq!(drives[0].detail, None);
         assert_eq!(drives[0].provider, None);
     }
 

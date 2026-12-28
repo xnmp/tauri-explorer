@@ -225,7 +225,12 @@ fn normalize(action: Action, trash_restore: TrashRestore) -> Option<Action> {
             parent_dir,
             recovery,
         } => {
-            let paths: Vec<_> = paths.into_iter().filter(|path| restorable(path)).collect();
+            // macOS restores what this app itself trashed and recorded.
+            let recorded = |path: &str| recovery.artifact(path).is_some_and(|a| a.is_recorded());
+            let paths: Vec<_> = paths
+                .into_iter()
+                .filter(|path| restorable(path) || recorded(path))
+                .collect();
             let recovery = recovery.subset(&paths);
             (!paths.is_empty()).then_some(Action::Delete {
                 paths,

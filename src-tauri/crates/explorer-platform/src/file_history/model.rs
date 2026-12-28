@@ -32,6 +32,13 @@ pub fn artifact_item_bytes(path: &String, artifact: &TrashArtifact) -> usize {
 }
 
 impl Recovery<Arc<RestoreArtifacts>> {
+    pub fn artifact(&self, path: &str) -> Option<&Arc<TrashArtifact>> {
+        match self {
+            Self::Capture => None,
+            Self::Restore(artifacts) => artifacts.get(path),
+        }
+    }
+
     pub fn subset(&self, paths: &[String]) -> Self {
         match self {
             Self::Capture => Self::Capture,

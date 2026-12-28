@@ -118,7 +118,7 @@ impl Offer {
         }
     }
 
-    /// Whether `folder` (wire) shows the card: not the folder the files are
+    /// Whether `folder` (wire) shows the icon: not the folder the files are
     /// all in, a copied folder itself, one they were pasted into, or one that
     /// takes no paste (the Recycle Bin).
     pub fn shows_in(&self, folder: &str) -> bool {
@@ -142,7 +142,7 @@ impl Offer {
         }
     }
 
-    /// Hides the card until the clipboard changes.
+    /// Hides the icon until the clipboard changes.
     pub fn dismiss(&mut self) {
         self.dismissed = true;
     }

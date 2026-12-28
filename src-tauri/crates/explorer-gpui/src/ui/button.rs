@@ -4,6 +4,7 @@
 //! supplies the unified button geometry, and [`frame`] / [`sized_frame`] draw
 //! the interactive container for callers to attach labels, icons, and handlers.
 
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -257,7 +258,38 @@ pub fn go_up(id: impl Into<ElementId>, tk: &Tokens) -> Stateful<Div> {
             chevron,
             (14. * tk.scale).round(),
         ))
-        .child(gpui_kit::base::TestTextExt::test_text("Go back", "Go back"))
+        .child("Go back".test_text("Go back"))
+}
+
+/// A checkbox and its text, the whole of it the target.
+pub(crate) fn checkbox(
+    id: impl Into<ElementId>,
+    on: bool,
+    text: &str,
+    tk: &Tokens,
+) -> Stateful<Div> {
+    let text = SharedString::from(text.to_string());
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(tk.px(8.))
+        .cursor_pointer()
+        .child(
+            div()
+                .flex_none()
+                .size(tk.px(14.))
+                .rounded(tk.radius(3.))
+                .border_1()
+                .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+                .when(on, |d| d.bg(tk.c(|t| t.accent))),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .text_size(tk.text_px(13.))
+                .child(text.clone().test_text(text)),
+        )
 }
 
 #[cfg(test)]

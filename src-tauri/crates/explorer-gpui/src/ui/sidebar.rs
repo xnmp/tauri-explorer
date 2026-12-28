@@ -1353,7 +1353,7 @@ mod tests {
         entries
             .into_iter()
             .map(|e| match e {
-                MenuEntry::Item(i) => (i.label, i.checked, i.disabled),
+                MenuEntry::Item(i) | MenuEntry::Tile(i) => (i.label, i.checked, i.disabled),
                 MenuEntry::Label(l) => (format!("label:{l}"), None, false),
                 MenuEntry::Separator => ("---".into(), None, false),
             })

@@ -23,11 +23,8 @@ impl<O, C: FnMut() -> Result<(), AppError>> Work<O, C> {
             .target
             .parent()
             .ok_or_else(|| AppError::InvalidPath("Move target requires a parent".into()))?;
-        let mut receipt = super::file_ops::move_entry_impl(
-            crate::wire_path::encode_path(&self.plan.source).into_owned(),
-            crate::wire_path::encode_path(destination).into_owned(),
-            Some(self.plan.overwrite),
-        )?;
+        let mut receipt =
+            super::file_ops::move_to(&self.plan.source, &self.plan.target, self.plan.displace)?;
         if let Some(presentation) = &self.plan.presentation {
             // Physical paths remain the recovery authority. Preserve the pane's
             // spelling only while its alias still names the admitted directory.

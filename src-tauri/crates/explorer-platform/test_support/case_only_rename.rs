@@ -120,7 +120,8 @@ fn move_entry(
     destination: &Path,
     overwrite: bool,
 ) -> move_execution::Outcome {
-    let plan = MovePlan::new(native(source), native(destination), overwrite).unwrap();
+    let mut plan = MovePlan::new(native(source), native(destination)).unwrap();
+    plan.displace = overwrite.then_some(crate::files::replacement::Displace::Trash);
     block(move_execution::execute(plan, &runtime(root)))
 }
 

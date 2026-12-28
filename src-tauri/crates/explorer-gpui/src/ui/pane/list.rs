@@ -102,7 +102,7 @@ impl PaneView {
         let slot = (self.state.row_metrics.list_slot * zoom).round();
         let height = f32::from(self.list_bounds.get().size.height)
             - (PADDING_Y * zoom).round()
-            - self.card_room * zoom;
+            - self.clipboard_room * zoom;
         self.grid(self.classic_list_columns(cx), |rows| {
             rows as f32 * slot > height
         })
@@ -460,7 +460,7 @@ impl PaneView {
         .track_scroll(&self.rows_scroll)
         .size_full()
         .pt(tk.px(PADDING_Y))
-        .pb(tk.px(self.card_room))
+        .pb(tk.px(self.clipboard_room))
         .when(grid.overflows, |l| l.pr(tk.px(tk.scrollbar().gutter)));
         crate::ui::scrollbar::with_vertical(
             probe(

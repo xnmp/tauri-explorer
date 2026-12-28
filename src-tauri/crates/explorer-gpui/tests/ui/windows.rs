@@ -3563,9 +3563,8 @@ fn a_zip_made_in_one_window_appears_in_another_on_the_same_folder(cx: &mut TestA
     cx.update_window(fx.handle, |_, w, cx| w.right_click(id.clone(), cx))
         .unwrap();
     settle(cx, fx.handle);
-    // Open, Open with…, ─, Cut, Copy, Copy Path, ─, Rename, Delete, Hide,
-    // ─, Compress to ZIP.
-    cx.update_window(fx.handle, |_, w, cx| w.within("popup-menu").click(11, cx))
+    // 4×2 tile grid(0..8), ─(8), Compress to ZIP(9).
+    cx.update_window(fx.handle, |_, w, cx| w.within("popup-menu").click(9, cx))
         .unwrap();
     for _ in 0..1000 {
         settle(cx, fx.handle);

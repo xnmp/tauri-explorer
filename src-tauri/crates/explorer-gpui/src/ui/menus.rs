@@ -417,7 +417,7 @@ pub fn file_menu_entries(
     model: &MenuModel,
     hint: impl Fn(CommandId) -> Option<String>,
 ) -> Vec<MenuEntry<MenuCommand>> {
-    use MenuEntry::{Item, Label, Separator};
+    use MenuEntry::{Item, Label, Separator, Tile};
     let cmd = |label: &str, id: CommandId, icon: &'static str| {
         MenuItem::new(label, MenuCommand::run(id))
             .hint(HINTED.contains(&id).then(|| hint(id)).flatten())
@@ -529,18 +529,40 @@ pub fn file_menu_entries(
         .filter(|(_, is_dir)| *is_dir)
         .map(|(p, _)| p.as_str());
     let mut out = Vec::new();
-    if file.is_some() {
-        out.push(Item(cmd("Open", CommandId::OpenSelected, "menu-open")));
-    }
-    // `openWithUnavailableReason`: one regular file, on Linux and Windows (#2199).
+    // 4×2 quick-action tile grid: Open, Open with, Cut, Copy /
+    // Copy path, Rename, Hide (or Unhide), Delete. Fixed slots keep spatial
+    // positions stable across files, folders and multi-selection.
     let open_with = MenuCommand::action(OpenWith(file.unwrap_or_default().to_string()));
-    out.push(Item(
-        MenuItem::new("Open with\u{2026}", open_with)
-            .icon("menu-open-with")
-            .unavailable(crate::domain::open_with::unavailable_reason(
-                selected, model.os,
-            )),
-    ));
+    let (hide_label, hide_icon, hide_cmd, hide_disabled) = match model.hide {
+        HideChoice::Hide => ("Hide", "menu-hide", HideSelection(true), false),
+        HideChoice::Unhide => ("Unhide", "menu-eye", HideSelection(false), false),
+        HideChoice::Neither => ("Hide", "menu-hide", HideSelection(true), true),
+    };
+    out.extend([
+        Tile(cmd("Open", CommandId::OpenSelected, "menu-open").disabled(single.is_none())),
+        Tile(
+            MenuItem::new("Open with", open_with)
+                .icon("menu-open-with")
+                .unavailable(crate::domain::open_with::unavailable_reason(
+                    selected, model.os,
+                )),
+        ),
+        Tile(cmd("Cut", CommandId::Cut, "menu-cut")),
+        Tile(cmd("Copy", CommandId::Copy, "menu-copy")),
+        Tile(
+            MenuItem::new("Copy path", MenuCommand::action(CopyPath))
+                .icon("menu-copy-path")
+                .disabled(single.is_none()),
+        ),
+        Tile(cmd("Rename", CommandId::Rename, "menu-rename")),
+        Tile(
+            MenuItem::new(hide_label, MenuCommand::action(hide_cmd))
+                .icon(hide_icon)
+                .disabled(hide_disabled),
+        ),
+        Tile(cmd("Delete", CommandId::Delete, "menu-delete").danger()),
+        Separator,
+    ]);
     if let Some(path) = file {
         if is_image(path) {
             out.push(Item(
@@ -551,29 +573,6 @@ pub fn file_menu_entries(
                 .icon("menu-wallpaper"),
             ));
         }
-        out.push(Separator);
-    }
-    out.push(Item(cmd("Cut", CommandId::Cut, "menu-cut")));
-    out.push(Item(cmd("Copy", CommandId::Copy, "menu-copy")));
-    if single.is_some() {
-        out.push(Item(
-            MenuItem::new("Copy Path", MenuCommand::action(CopyPath)).icon("menu-copy-path"),
-        ));
-    }
-    out.extend([
-        Separator,
-        Item(cmd("Rename", CommandId::Rename, "menu-rename")),
-        Item(cmd("Delete", CommandId::Delete, "menu-delete").danger()),
-    ]);
-    // Unhide when every selected entry is hidden, Hide when none is.
-    match model.hide {
-        HideChoice::Hide => out.push(Item(
-            MenuItem::new("Hide", MenuCommand::action(HideSelection(true))).icon("menu-hide"),
-        )),
-        HideChoice::Unhide => out.push(Item(
-            MenuItem::new("Unhide", MenuCommand::action(HideSelection(false))).icon("menu-eye"),
-        )),
-        HideChoice::Neither => {}
     }
     if let Some(path) = folder {
         let (label, icon) = if model.bookmarked {
@@ -581,17 +580,12 @@ pub fn file_menu_entries(
         } else {
             ("Add to Bookmarks", "menu-bookmark")
         };
-        out.extend([
-            Separator,
-            Item(
-                MenuItem::new(label, MenuCommand::action(ToggleBookmark(path.to_string())))
-                    .icon(icon),
-            ),
-        ]);
+        out.push(Item(
+            MenuItem::new(label, MenuCommand::action(ToggleBookmark(path.to_string()))).icon(icon),
+        ));
     }
     if file.is_some_and(is_archive) {
         out.extend([
-            Separator,
             Item(
                 MenuItem::new("Extract Here", MenuCommand::action(ExtractArchive(true)))
                     .icon("menu-extract"),
@@ -605,13 +599,10 @@ pub fn file_menu_entries(
             ),
         ]);
     }
-    out.extend([
-        Separator,
-        Item(
-            MenuItem::new("Compress to ZIP", MenuCommand::action(CompressSelection))
-                .icon("menu-compress"),
-        ),
-    ]);
+    out.push(Item(
+        MenuItem::new("Compress to ZIP", MenuCommand::action(CompressSelection))
+            .icon("menu-compress"),
+    ));
     if single.is_some() {
         out.push(Item(
             MenuItem::new("Create Symlink", MenuCommand::action(CreateSymlink))
@@ -849,7 +840,7 @@ impl FileMenu {
         match which {
             Which::Main => self.run(ix, window, cx),
             Which::Sub => {
-                let Some(MenuEntry::Item(item)) = self.submenu_entries().get(ix) else {
+                let Some(item) = self.submenu_entries().get(ix).and_then(MenuEntry::item) else {
                     return;
                 };
                 if item.disabled {
@@ -960,7 +951,7 @@ impl FileMenu {
     }
 
     fn run(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(MenuEntry::Item(item)) = self.entries.get(ix) else {
+        let Some(item) = self.entries.get(ix).and_then(MenuEntry::item) else {
             return;
         };
         if item.disabled {
@@ -994,6 +985,15 @@ impl FileMenu {
         self.ring = true;
         cx.notify();
     }
+
+    fn step_horizontal(&mut self, by: isize, cx: &mut Context<Self>) {
+        if let Some(next) = menu::step_horizontal(&self.entries, self.selected, by) {
+            self.hovered = None;
+            self.selected = Some(next);
+            self.ring = true;
+            cx.notify();
+        }
+    }
 }
 
 /// The geometry a [`MenuStyle`] draws with (CSS pixels).
@@ -1025,6 +1025,14 @@ struct Metrics {
 const SEPARATOR_MY: f32 = 4.;
 /// `.menu-section-label` is a `<div>` on the body's 1.5 line.
 const LABEL_LINE: f32 = 1.5;
+/// Context-menu quick-action 4×2 tile geometry (CSS pixels).
+const GRID_MENU_MIN_WIDTH: f32 = 276.;
+const TILE_HEIGHT: f32 = 54.;
+const TILE_GAP: f32 = 2.;
+const TILE_ICON: f32 = 17.;
+const TILE_TEXT: f32 = 11.;
+/// Concentric with `.context-menu`'s 16px card radius minus 6px padding.
+const TILE_RADIUS: f32 = 10.;
 
 impl MenuStyle {
     fn metrics(self) -> Metrics {
@@ -1244,11 +1252,15 @@ impl Render for FileMenu {
             .on_action(cx.listener(|this, _: &SelectRight, _, cx| {
                 if let Some(ix) = this.selected.filter(|&ix| this.is_submenu_row(ix)) {
                     this.open_submenu(ix, true, cx);
+                } else if this.sub_row.is_none() {
+                    this.step_horizontal(1, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectLeft, _, cx| {
                 if this.sub_row.is_some() {
                     this.close_submenu(cx);
+                } else {
+                    this.step_horizontal(-1, cx);
                 }
             }))
             .on_mouse_down_out(crate::ui::modal::outside_press(cx.listener(
@@ -1286,7 +1298,12 @@ impl Render for FileMenu {
             .flex_col()
             // An empty menu draws no card (`{#if dirs.length > 0}`).
             .when(!self.entries.is_empty(), |d| {
-                d.min_w(tk.px(m.min_width))
+                let min_width = if context && self.entries.iter().any(MenuEntry::is_tile) {
+                    GRID_MENU_MIN_WIDTH
+                } else {
+                    m.min_width
+                };
+                d.min_w(tk.px(min_width))
                     .p(tk.px(m.padding))
                     .rounded(tk.radius(m.radius))
                     .bg(chrome.fill)
@@ -1351,30 +1368,224 @@ impl FileMenu {
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        if self.style != MenuStyle::Context {
-            return entries
-                .iter()
-                .enumerate()
-                .map(|(ix, e)| self.entry_element(which, ix, e, None, tk, cx))
-                .collect();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < entries.len() {
+            if entries[i].is_tile() {
+                let start = i;
+                while i < entries.len() && entries[i].is_tile() {
+                    i += 1;
+                }
+                out.push(self.tile_grid(which, entries, start..i, tk, cx));
+                continue;
+            }
+            let start = i;
+            while i < entries.len() && !entries[i].is_tile() {
+                i += 1;
+            }
+            if self.style != MenuStyle::Context {
+                for (offset, entry) in entries[start..i].iter().enumerate() {
+                    out.push(self.entry_element(which, start + offset, entry, None, tk, cx));
+                }
+            } else {
+                let m = self.style.metrics();
+                let (pt, _, pb, size, _) = m.label;
+                let heights: Vec<f32> = entries[start..i]
+                    .iter()
+                    .map(|e| match e {
+                        MenuEntry::Separator => 1. + 2. * SEPARATOR_MY,
+                        MenuEntry::Label(_) => pt + pb + size * LABEL_LINE,
+                        MenuEntry::Item(_) | MenuEntry::Tile(_) => 2. * m.item_py + m.icon,
+                    })
+                    .collect();
+                let rows = crate::domain::row_window::Rows::new(&heights);
+                out.push(
+                    crate::ui::frac_rows::column(&rows, 0..(i - start), tk, |local, h| {
+                        let ix = start + local;
+                        self.entry_element(which, ix, &entries[ix], Some(h), tk, cx)
+                    })
+                    .into_any_element(),
+                );
+            }
         }
-        let m = self.style.metrics();
-        let (pt, _, pb, size, _) = m.label;
-        let heights: Vec<f32> = entries
-            .iter()
-            .map(|e| match e {
-                MenuEntry::Separator => 1. + 2. * SEPARATOR_MY,
-                MenuEntry::Label(_) => pt + pb + size * LABEL_LINE,
-                MenuEntry::Item(_) => 2. * m.item_py + m.icon,
+        out
+    }
+
+    /// A 4-column grid of compact borderless icon-above-label tiles
+    /// (`MenuEntry::Tile` run `range`).
+    fn tile_grid(
+        &self,
+        which: Which,
+        entries: &[MenuEntry<MenuCommand>],
+        range: std::ops::Range<usize>,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let start = range.start;
+        let indices: Vec<usize> = range.collect();
+        let grid_rows = indices
+            .chunks(menu::GRID_COLUMNS)
+            .enumerate()
+            .map(|(r, chunk)| {
+                let mut cells: Vec<AnyElement> = chunk
+                    .iter()
+                    .filter_map(|&ix| {
+                        let item = entries[ix].item()?;
+                        Some(self.tile_element(which, ix, item, tk, cx))
+                    })
+                    .collect();
+                for _ in chunk.len()..menu::GRID_COLUMNS {
+                    cells.push(div().flex_1().min_w_0().into_any_element());
+                }
+                div()
+                    .id(("menu-grid-row", start + r))
+                    .test_support()
+                    .flex()
+                    .flex_row()
+                    .gap(tk.px(TILE_GAP))
+                    .children(cells)
+            });
+        div()
+            .id(("menu-grid", start))
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap(tk.px(TILE_GAP))
+            .pt(tk.px(2.))
+            .pb(tk.px(3.))
+            .children(grid_rows)
+            .into_any_element()
+    }
+
+    /// One borderless icon-above-label tile inside [`tile_grid`].
+    fn tile_element(
+        &self,
+        which: Which,
+        ix: usize,
+        item: &MenuItem<MenuCommand>,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let columns = self.style == MenuStyle::Columns;
+        let hover = if item.danger && tk.bevel.is_none() {
+            tk.c(|t| {
+                t.critical
+                    .mix_transparent(if t.dark { 14. } else { 9. })
+                    .over(t.acrylic.over(t.background))
             })
-            .collect();
-        let rows = crate::domain::row_window::Rows::new(&heights);
-        vec![
-            crate::ui::frac_rows::column(&rows, 0..entries.len(), tk, |ix, h| {
-                self.entry_element(which, ix, &entries[ix], Some(h), tk, cx)
+        } else {
+            self.style.chrome(tk).hover
+        };
+        let selected = which.selected(self) == Some(ix);
+        let ring = selected && self.ring && !columns;
+        let pointed = self.hovered == Some((which, ix));
+        let keyed = self.hovered.is_none() && selected && (ring || columns);
+        let bar = tk.bevel.is_some() && !item.disabled && (pointed || keyed);
+        let (label_color, icon_color) = if bar {
+            (tk.t.text_on_accent, tk.t.text_on_accent)
+        } else if item.disabled {
+            (tk.t.text_tertiary, tk.t.text_tertiary)
+        } else if item.danger {
+            (tk.t.critical, tk.t.critical)
+        } else {
+            (tk.t.text_secondary, tk.t.text_primary)
+        };
+        let ring = ring && !bar;
+        let icon_px = f32::from(tk.px(TILE_ICON));
+        let prefix: SharedString = match which {
+            Which::Main => "menu-row".into(),
+            Which::Sub => "submenu-row".into(),
+        };
+        let rid: ElementId = match which {
+            Which::Main => ix.into(),
+            Which::Sub => ("submenu-item", ix).into(),
+        };
+        let label = item.label.clone();
+        let tooltip = item.reason.clone().or_else(|| {
+            (!item.disabled)
+                .then(|| item.hint.as_ref().map(|h| format!("{} ({h})", item.label)))
+                .flatten()
+        });
+        let tile = div()
+            .id(rid)
+            .test_support()
+            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
+            .relative()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .h(tk.px(TILE_HEIGHT))
+            .px(tk.px(3.))
+            .gap(tk.px(5.))
+            .rounded(tk.radius(TILE_RADIUS))
+            .when(item.disabled, |d| d.opacity(0.42))
+            .when(ring, |d| {
+                d.child(
+                    div()
+                        .id("menu-focus-ring")
+                        .test_support()
+                        .absolute()
+                        .inset_0()
+                        .rounded(tk.radius(TILE_RADIUS))
+                        .border(tk.px(2.))
+                        .border_color(tk.c(|t| t.focus_stroke)),
+                )
             })
-            .into_any_element(),
-        ]
+            .when_some(tooltip, |d, tip| d.menu_tooltip(tip, &self.tooltips))
+            .when(!item.disabled, |d| {
+                d.cursor_pointer()
+                    .when(tk.bevel.is_none(), |d| d.hover(move |s| s.bg(hover)))
+                    .when(bar, |d| d.bg(hover))
+                    .when(tk.bevel.is_some(), |d| {
+                        d.on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                            let row = Some((which, ix));
+                            if *over {
+                                this.hovered = row;
+                            } else if this.hovered == row {
+                                this.hovered = None;
+                            }
+                            cx.notify();
+                        }))
+                    })
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.run_in(which, ix, w, cx);
+                    }))
+            })
+            .when_some(item.icon, |d, name| {
+                d.child(
+                    div()
+                        .id(("menu-icon", ix))
+                        .test_support()
+                        .flex_none()
+                        .child(artwork_image(glyph(name, icon_color), icon_px)),
+                )
+            })
+            .child(
+                div()
+                    .max_w_full()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_center()
+                    .text_size(tk.text_px(TILE_TEXT))
+                    .line_height(relative(1.1))
+                    .text_color(tk.c(|_| label_color))
+                    .child(label.clone().test_text(label)),
+            );
+        div()
+            .id((prefix, ix))
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .when(which == Which::Main && self.sub_row.is_some(), |d| {
+                d.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if *hovered {
+                        this.leave_submenu(cx);
+                    }
+                }))
+            })
+            .child(tile)
+            .into_any_element()
     }
 
     /// One row of the main list or of the open submenu, `height` tall if
@@ -1437,7 +1648,7 @@ impl FileMenu {
                         .child(upper.clone().test_text(upper))
                         .into_any_element()
                 }
-                MenuEntry::Item(item) => {
+                MenuEntry::Item(item) | MenuEntry::Tile(item) => {
                     let selected = which.selected(self) == Some(ix);
                     // The context menu shows focus as a ring and only
                     // when visible; the column chooser lights its row.
@@ -1874,7 +2085,7 @@ mod tests {
         entries
             .iter()
             .map(|e| match e {
-                MenuEntry::Item(i) => i.label.clone(),
+                MenuEntry::Item(i) | MenuEntry::Tile(i) => i.label.clone(),
                 MenuEntry::Separator => "-".into(),
                 MenuEntry::Label(l) => format!("[{l}]"),
             })
@@ -1884,10 +2095,10 @@ mod tests {
     fn item(entries: &[MenuEntry<MenuCommand>], label: &str) -> MenuItem<MenuCommand> {
         match entries
             .iter()
-            .find(|e| matches!(e, MenuEntry::Item(i) if i.label == label))
+            .find_map(|e| e.item().filter(|i| i.label == label))
         {
-            Some(MenuEntry::Item(i)) => i.clone(),
-            _ => panic!("{label} in {:?}", labels(entries)),
+            Some(i) => i.clone(),
+            None => panic!("{label} in {:?}", labels(entries)),
         }
     }
 
@@ -1938,16 +2149,17 @@ mod tests {
         let entries = file_menu_entries(&model(&[("/a/x.txt", false)]), every);
         let hinted: Vec<String> = entries
             .iter()
-            .filter_map(|e| match e {
-                MenuEntry::Item(i) if i.hint.is_some() => Some(i.label.clone()),
-                _ => None,
+            .filter_map(|e| {
+                e.item()
+                    .filter(|i| i.hint.is_some())
+                    .map(|i| i.label.clone())
             })
             .collect();
         assert_eq!(hinted, ["Open", "Cut", "Copy", "Rename", "Delete"]);
     }
 
     #[test]
-    fn a_file_offers_the_webview_items_in_order_with_unported_ones_disabled() {
+    fn a_file_offers_the_4x2_tile_grid_above_contextual_rows() {
         let entries = file_menu_entries(&model(&[("/a/x.txt", false)]), |id| {
             (id == CommandId::Cut).then(|| "Ctrl+X".to_string())
         });
@@ -1955,15 +2167,13 @@ mod tests {
             labels(&entries),
             [
                 "Open",
-                "Open with\u{2026}",
-                "-",
+                "Open with",
                 "Cut",
                 "Copy",
-                "Copy Path",
-                "-",
+                "Copy path",
                 "Rename",
-                "Delete",
                 "Hide",
+                "Delete",
                 "-",
                 "Compress to ZIP",
                 "Create Symlink",
@@ -1971,19 +2181,21 @@ mod tests {
                 "AI"
             ]
         );
+        assert!(entries[..8].iter().all(MenuEntry::is_tile));
+        assert!(entries[8..].iter().all(|e| !e.is_tile()));
         assert!(!item(&entries, "AI").disabled);
         assert!(super::opens_submenu(&item(&entries, "AI")));
         assert_eq!(item(&entries, "AI").hint, None, "its arrow is no hint");
         assert!(item(&entries, "Delete").danger);
         assert!(!item(&entries, "Rename").danger);
         assert_eq!(item(&entries, "Cut").hint.as_deref(), Some("Ctrl+X"));
-        assert_eq!(item(&entries, "Copy Path").hint, None);
+        assert_eq!(item(&entries, "Copy path").hint, None);
         assert_eq!(
-            item(&entries, "Open with\u{2026}").command,
+            item(&entries, "Open with").command,
             MenuCommand::action(super::OpenWith("/a/x.txt".into()))
         );
         assert_eq!(
-            item(&entries, "Open with\u{2026}").disabled,
+            item(&entries, "Open with").disabled,
             !cfg!(any(target_os = "linux", windows)),
             "offered for one regular file"
         );
@@ -2011,7 +2223,7 @@ mod tests {
             "Open",
             "Cut",
             "Copy",
-            "Copy Path",
+            "Copy path",
             "Rename",
             "Delete",
             "Hide",
@@ -2020,9 +2232,9 @@ mod tests {
         ] {
             assert!(!item(&entries, ported).disabled, "{ported} is live");
         }
-        // Every item carries its 16px glyph.
+        // Every item and tile carries a drawable glyph.
         for e in &entries {
-            if let MenuEntry::Item(i) = e {
+            if let Some(i) = e.item() {
                 let name = i.icon.unwrap_or_else(|| panic!("{} has an icon", i.label));
                 assert!(
                     crate::ui::icons::glyph_svg(name).is_some(),
@@ -2033,7 +2245,7 @@ mod tests {
     }
 
     #[test]
-    fn images_archives_and_multiple_selections_follow_the_webview_predicates() {
+    fn images_archives_and_multiple_selections_keep_fixed_grid_slots() {
         let image = file_menu_entries(&model(&[("/a/p.PNG", false)]), |_| None);
         assert_eq!(
             item(&image, "Set as Desktop Background").command,
@@ -2072,7 +2284,10 @@ mod tests {
             },
             |_| None,
         );
-        assert!(!labels(&mixed).iter().any(|l| l == "Hide" || l == "Unhide"));
+        assert!(
+            item(&mixed, "Hide").disabled,
+            "mixed hidden state keeps slot 6 anchored but disabled"
+        );
         assert!(
             !labels(&image).contains(&"Extract Here".to_string()),
             "only archives extract"
@@ -2081,31 +2296,36 @@ mod tests {
         assert_eq!(
             labels(&many),
             [
-                "Open with\u{2026}",
+                "Open",
+                "Open with",
                 "Cut",
                 "Copy",
-                "-",
+                "Copy path",
                 "Rename",
-                "Delete",
                 "Hide",
+                "Delete",
                 "-",
                 "Compress to ZIP",
                 "-",
                 "AI"
             ],
-            "no Open, Copy Path, bookmark or symlink for a multiple selection"
+            "multi-select keeps the 4×2 grid anchored with Open, Open with and Copy path disabled"
         );
+        assert!(item(&many, "Open").disabled);
+        assert!(item(&many, "Copy path").disabled);
+        assert!(!item(&many, "Cut").disabled);
         // `e2e/open-with.spec.ts`: folders and multiple selection show an
         // explained disabled action.
         let folder = file_menu_entries(&model(&[("/a/d", true)]), |_| None);
+        assert!(!item(&folder, "Open").disabled, "single folder can Open");
         for entries in [&many, &folder] {
-            let open_with = item(entries, "Open with\u{2026}");
+            let open_with = item(entries, "Open with");
             assert!(open_with.disabled);
             assert!(open_with.reason.is_some(), "{:?}", open_with.reason);
         }
         if cfg!(target_os = "linux") {
             assert_eq!(
-                item(&many, "Open with\u{2026}").reason.as_deref(),
+                item(&many, "Open with").reason.as_deref(),
                 Some("Select one regular file to choose an application")
             );
         }
@@ -2114,10 +2334,9 @@ mod tests {
     #[test]
     fn a_folder_offers_its_bookmark_toggle_and_the_background_offers_views() {
         let folder = file_menu_entries(&model(&[("/a/d", true)]), |_| None);
-        assert_eq!(
-            labels(&folder).first().map(String::as_str),
-            Some("Open with\u{2026}")
-        );
+        assert_eq!(labels(&folder).first().map(String::as_str), Some("Open"));
+        assert!(!item(&folder, "Open").disabled);
+        assert!(item(&folder, "Open with").disabled);
         let bookmark = item(&folder, "Add to Bookmarks");
         assert_eq!(
             bookmark.command,

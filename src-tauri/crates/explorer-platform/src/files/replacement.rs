@@ -3,12 +3,61 @@
 //! Persistent journals/startup reconciliation and identity anchoring remain
 //! prerequisites for complete overwrite history and process-crash recovery.
 
-use super::publication::{private_directory, rename_noreplace};
+use super::{
+    mutation::Trashed,
+    publication::{private_directory, rename_noreplace},
+    trash,
+};
 use crate::error::AppError;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+/// Where Replace puts the entry it displaces (#2485).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Displace {
+    /// To the trash, from where one Undo restores it.
+    Trash,
+    /// Gone for good: its volume has no trash and the user agreed.
+    Delete,
+}
+
+/// The entry a committed replacement displaced.
+pub enum Displaced {
+    Held(DisplacedEntry),
+    Trashed {
+        /// What Undo restores it from, when the trash could name it.
+        entry: Option<Trashed>,
+        warning: Option<String>,
+    },
+}
+
+impl Displaced {
+    /// The replacement is complete: what Undo needs, and any warning.
+    pub fn settle(self) -> (Option<Trashed>, Option<String>) {
+        match self {
+            Self::Held(held) => {
+                held.discard();
+                (None, None)
+            }
+            Self::Trashed { entry, warning } => {
+                let unnamed = "Undo cannot bring back the replaced item; look for it in the trash";
+                let warning = warning.or_else(|| entry.is_none().then(|| unnamed.to_owned()));
+                (entry, warning)
+            }
+        }
+    }
+
+    /// The replacement did not finish cleanly: where the original is, when
+    /// that can be named.
+    pub fn retain(self) -> Option<PathBuf> {
+        match self {
+            Self::Held(held) => Some(held.retain()),
+            Self::Trashed { entry, .. } => entry?.artifact.trashed_path(),
+        }
+    }
+}
 
 pub struct DisplacedEntry {
     root: PathBuf,
@@ -89,9 +138,29 @@ impl DisplacedEntry {
 /// needs it. A rollback never replaces an entry created by another operation.
 pub fn replace<T>(
     target: &Path,
+    displace: Displace,
     publish: impl FnOnce() -> Result<T, AppError>,
-) -> Result<(T, DisplacedEntry), AppError> {
-    replace_verified(target, |_| Ok(()), publish)
+) -> Result<(T, Displaced), AppError> {
+    if displace == Displace::Delete {
+        return replace_verified(target, |_| Ok(()), publish)
+            .map(|(result, held)| (result, Displaced::Held(held)));
+    }
+    let (entry, warning) = trash::trash_owned(target)?;
+    let error = match publish() {
+        Ok(result) => return Ok((result, Displaced::Trashed { entry, warning })),
+        Err(error) => error,
+    };
+    let restored = match entry {
+        Some(entry) => trash::restore_owned(entry),
+        None => Err(AppError::Other("its place there is not known".into())),
+    };
+    Err(match restored {
+        Ok(()) => error,
+        Err(restore) => AppError::MutationUncertain(format!(
+            "{error}; the previous {} is in the trash and could not be put back: {restore}",
+            target.display()
+        )),
+    })
 }
 
 /// Verify the captured displaced object before publishing generated content.

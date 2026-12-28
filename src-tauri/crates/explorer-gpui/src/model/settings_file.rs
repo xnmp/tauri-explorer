@@ -1314,6 +1314,7 @@ mod tests {
         expected.insert("appIcon".into(), json!("sunset"));
         expected.insert("showFolderTitle".into(), json!(true));
         expected.insert("newTabHome".into(), json!(true));
+        expected.insert("dimUnfocusedPanes".into(), json!(false));
         expected.insert("sidebarStyle".into(), json!("full"));
         assert_eq!(after, Value::Object(expected));
         for (key, want) in [

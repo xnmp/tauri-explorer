@@ -138,7 +138,7 @@ pub(crate) async fn copy_entries(
         shared,
     } = request;
     let owner = renderer_owner::acquire_owner(&window, &session_id)?;
-    let request = Request::new(sources, dest_dir.clone())?;
+    let request = Request::new(sources.clone(), dest_dir.clone())?;
     let registration = Registration::new(request_id, owner.clone())?;
     let work = NativeWork {
         job_id,
@@ -150,7 +150,7 @@ pub(crate) async fn copy_entries(
             events.send(event).is_ok()
         })
         .await;
-        let outcome = copy_session_outcome(result, dest_dir);
+        let outcome = copy_session_outcome(result, &sources, dest_dir);
         drop(registration);
         outcome
     })

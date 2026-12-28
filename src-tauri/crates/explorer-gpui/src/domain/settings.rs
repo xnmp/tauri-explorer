@@ -59,6 +59,9 @@ pub struct Settings {
     /// A new tab opens on the home screen; off, on the folder it was opened
     /// from (#2488).
     pub new_tab_home: bool,
+    /// The panes of a split without the focus are drawn faded. This shell
+    /// only: the WebView always fades them (#2480).
+    pub dim_unfocused_panes: bool,
     pub show_status_bar: bool,
     /// Minimise / maximise / close in the title row (off macOS). Off, a
     /// lone single-pane tab hides the whole row (`domain::titlebar`).
@@ -246,6 +249,7 @@ impl Default for Settings {
             show_address_bar: true,
             show_folder_title: true,
             new_tab_home: true,
+            dim_unfocused_panes: false,
             show_status_bar: true,
             show_window_controls: true,
             integrated_title_bar: false,
@@ -348,6 +352,7 @@ pub fn webview_defaults() -> serde_json::Map<String, serde_json::Value> {
         "appIcon",
         "showFolderTitle",
         "newTabHome",
+        "dimUnfocusedPanes",
     ] {
         map.remove(gpui_only);
     }
@@ -373,6 +378,10 @@ pub fn reset_defaults() -> serde_json::Map<String, serde_json::Value> {
         Settings::default().show_folder_title.into(),
     );
     map.insert("newTabHome".into(), Settings::default().new_tab_home.into());
+    map.insert(
+        "dimUnfocusedPanes".into(),
+        Settings::default().dim_unfocused_panes.into(),
+    );
     map
 }
 
@@ -821,6 +830,7 @@ define_setting_keys! {
         ShowAddressBar("show-address-bar") => show_address_bar,
         ShowFolderTitle("show-folder-title") => show_folder_title,
         NewTabHome("new-tab-home") => new_tab_home,
+        DimUnfocusedPanes("dim-unfocused-panes") => dim_unfocused_panes,
         ShowStatusBar("show-status-bar") => show_status_bar,
         ShowWindowControls("show-window-controls") => show_window_controls,
         IntegratedTitleBar("integrated-title-bar") => integrated_title_bar,
@@ -1329,6 +1339,15 @@ pub const ROWS: &[SettingRow] = &[
         "New Tabs and Panes Show Home Screen",
         "Start a new tab or pane with a folder search, your sidebar items and recently closed tabs. Off, it opens the current folder",
         ["new tab", "new pane", "split", "home", "start page", "ctrl+t"],
+        TOGGLE
+    ),
+    row!(
+        DimUnfocusedPanes,
+        Appearance,
+        Some("Window"),
+        "Dim Unfocused Panes",
+        "In a split, fade every pane but the one in use",
+        ["split", "inactive", "blur", "fade", "opacity", "focus"],
         TOGGLE
     ),
     row!(
@@ -1937,6 +1956,8 @@ mod tests {
                     // This shell's own (#2402).
                     "Show Folder Title",
                     "New Tabs and Panes Show Home Screen",
+                    // This shell's own (#2480).
+                    "Dim Unfocused Panes",
                     "Show Status Bar",
                     "Show Window Controls",
                     "Zoom",

@@ -1851,17 +1851,17 @@ impl WorkspaceView {
         let side = side.unwrap_or_else(|| self.new_pane_side(window, cx));
         if AppState::get(cx).settings.new_tab_home {
             let id = self.insert_home(window, cx);
-            self.place_beside(source_id, id, side, window, cx);
+            self.place_beside(&[source_id], id, side, window, cx);
             return;
         }
         let state = PaneState::split_from(&source.read(cx).state);
-        self.open_beside(source_id, state, side, window, cx);
+        self.open_beside(&[source_id], state, side, window, cx);
     }
 
     /// Opens a pane with `state` on `side` of `beside`, and focuses it.
     fn open_beside(
         &mut self,
-        beside: PaneId,
+        beside: &[PaneId],
         state: PaneState,
         side: Side,
         window: &mut Window,
@@ -1874,7 +1874,7 @@ impl WorkspaceView {
 
     fn place_beside(
         &mut self,
-        beside: PaneId,
+        beside: &[PaneId],
         id: PaneId,
         side: Side,
         window: &mut Window,
@@ -3094,7 +3094,8 @@ impl WorkspaceView {
         match place {
             Place::NewPane => {
                 let side = self.new_pane_side(window, cx);
-                self.split_at(self.model.active_pane(), &folder, side, window, cx);
+                let pane = self.model.active_pane();
+                self.split_at(pane, &[pane], &folder, side, window, cx);
             }
             Place::NewTab | Place::Here => self.new_tab_at(&folder, window, cx),
         }
@@ -3222,11 +3223,8 @@ impl WorkspaceView {
     /// What drags pane `id` to another place in its tab, if it has one.
     fn pane_grip(&self, id: PaneId, this: &WeakEntity<Self>, cx: &App) -> Option<PaneGrip> {
         let panes = self.staying(self.model.active_tab()).panes();
-        (panes.len() > 1 && panes.contains(&id)).then(|| PaneGrip {
-            moves: Moves::Pane(id),
-            name: self.pane_name(id, cx),
-            source: this.clone(),
-        })
+        (panes.len() > 1 && panes.contains(&id))
+            .then(|| PaneGrip::new(Moves::Pane(id), self.pane_name(id, cx), this.clone()))
     }
 
     fn title_name(
@@ -5213,6 +5211,7 @@ impl Render for WorkspaceView {
         for id in &pane_ids {
             let pane = self.panes[id].clone();
             let el = pane.update(cx, |p, cx| {
+                p.active = *id == active_id;
                 p.hoisted_miller(hoist && *id == active_id, &tk, &lt, window, cx)
             });
             if *id == active_id {
@@ -5539,7 +5538,7 @@ impl Render for WorkspaceView {
                     .inset_0()
                     .occlude();
                 let overlay = if p.read(cx).is_modal() {
-                    preview::large_card(overlay, p, &tk)
+                    preview::large_card(overlay, p, &tk, window, cx)
                 } else {
                     overlay.child(p).into_any_element()
                 };

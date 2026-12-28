@@ -1,5 +1,5 @@
-//! The Images view (#2467): the folder's photos in rows that fill the
-//! width, under day headings while sorted by date. The layout is
+//! The Images view (#2467): the folder's folders as cards, then its photos
+//! in rows that fill the width, under day headings while sorted by date. The layout is
 //! `domain::photo_rows`'s and the order `model::photos`'s; both need every
 //! photo's size and date, so this reads the headers first and keeps the
 //! pane blank, briefly, until they are in.
@@ -15,7 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::tiles::{GRID_TOP, GRID_X};
-use super::{git_chip, link_badge, PaneView};
+use super::{clipboard_badge, git_chip, link_badge, InlineEdit, NameDeco, PaneView};
 use crate::domain::file_view::Rect;
 use crate::domain::navigation::{NavKey, NavModifiers};
 use crate::domain::photo_rows::{self, Frame, Heading, Layout};
@@ -34,8 +34,11 @@ const HOLD: Duration = Duration::from_millis(400);
 const READ_TOGETHER: usize = 512;
 /// Drawn beyond the viewport, each way.
 const OVERSCAN: f32 = 200.0;
-/// The ground left around a selected photo.
-const SELECTED_INSET: f32 = 9.0;
+/// A selected photo's outline, and the line that parts it from the photo.
+const OUTLINE: f32 = 3.0;
+const OUTLINE_GAP: f32 = 1.5;
+/// A folder's card, at least: row thumbnails make its icon taller.
+const FOLDER_HEIGHT: f32 = 40.0;
 /// The tick, and the corner that takes its press.
 const TICK: f32 = 18.0;
 const TICK_CORNER: f32 = 32.0;
@@ -62,6 +65,7 @@ struct LayoutKey {
     gutter: f32,
     top: f32,
     row_height: f32,
+    folder_height: f32,
 }
 
 impl PaneView {
@@ -135,6 +139,7 @@ impl PaneView {
             gutter: self.gutter,
             top: GRID_TOP + if creating { tile.row_pitch() } else { 0.0 },
             row_height: tile.tile.display as f32,
+            folder_height: self.state.row_metrics.list_entry.max(FOLDER_HEIGHT),
         };
         let last = self.photos.laid_out.take();
         if let Some((_, layout)) = last.as_ref().filter(|(k, _)| *k == key) {
@@ -142,16 +147,17 @@ impl PaneView {
             self.photos.laid_out = last;
             return layout;
         }
-        let photos = self.state.photos();
+        let (folders, photos) = (self.state.photo_folders(), self.state.photos());
         let build = |gutter: f32| {
             let frame = Frame {
                 left: GRID_X,
                 top: key.top,
                 width: key.viewport.0 - 2.0 * GRID_X - gutter,
                 row_height: key.row_height,
+                folder_height: key.folder_height,
                 days: self.state.groups_photos_by_day(),
             };
-            Layout::build(&photos, frame)
+            Layout::build(&folders, &photos, frame)
         };
         // The scrollbar's strip comes out of the rows only when they scroll.
         let wide = build(0.0);
@@ -229,9 +235,12 @@ impl PaneView {
         let now = AppState::now_ms();
         let rects = layout.spots.rects();
         let from = rects.partition_point(|r| r.y + r.height < y0);
-        let photos: Vec<AnyElement> = (from..rects.len())
+        let entries: Vec<AnyElement> = (from..rects.len())
             .take_while(|&pos| rects[pos].y <= y1)
-            .filter_map(|pos| self.photo(pos, rects[pos], now, tk, cx))
+            .filter_map(|pos| match self.state.is_photo(pos) {
+                true => self.photo(pos, rects[pos], now, tk, cx),
+                false => self.folder_card(pos, rects[pos], now, tk, cx),
+            })
             .collect();
         let today = chrono::Local::now().date_naive();
         let headings: Vec<AnyElement> = (layout.headings_between(y0, y1))
@@ -257,18 +266,62 @@ impl PaneView {
                 div()
                     .relative()
                     .w_full()
-                    .h(tk.px(layout.bottom + GRID_TOP + self.card_room))
+                    .h(tk.px(layout.bottom + GRID_TOP + self.clipboard_room))
                     .child(self.scroller_probe())
                     .children(create)
                     .children(headings)
-                    .children(photos),
+                    .children(entries),
             );
         crate::ui::scrollbar::with_vertical(content, "tiles-vbar", &self.peek.tiles_scroll, tk)
     }
 
-    /// One photo in its `rect`, with an entry's gestures. Selected, it
-    /// draws in from its edges and keeps its tick; under the pointer it
-    /// offers one, which adds it to the selection.
+    /// A folder's card in its `rect`: its icon and name on one line, as List
+    /// draws an entry, with an entry's gestures.
+    fn folder_card(
+        &self,
+        pos: usize,
+        rect: Rect,
+        now: i64,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.ask_empty(pos, cx);
+        let texts = self.entry_texts(pos, now, cx)?;
+        let selected = self.state.selection.is_selected(&texts.path);
+        let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
+        let tk = &self.entry_tokens(tk, selected, editing);
+        let deco = NameDeco {
+            selected,
+            ..NameDeco::default()
+        };
+        Some(
+            div()
+                .absolute()
+                .left(tk.px(rect.x))
+                .top(tk.px(rect.y))
+                .w(tk.px(rect.width))
+                .h(tk.px(rect.height))
+                .child(
+                    self.row_shell(pos, &texts, selected, tk, cx)
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .px(tk.px(10.))
+                        .cursor_pointer()
+                        .text_size(tk.text_px(13.))
+                        .when(!selected, |d| {
+                            d.bg(tk.c(|t| t.card))
+                                .border_color(tk.c(|t| t.surface_stroke))
+                        })
+                        .child(self.name_cell_with(pos, &texts, editing, tk, deco, cx)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// One photo in its `rect`, with an entry's gestures. Selected, it is
+    /// outlined and keeps its tick; under the pointer it offers one, which
+    /// adds it to the selection.
     fn photo(
         &self,
         pos: usize,
@@ -288,24 +341,42 @@ impl PaneView {
             edge(rect.x + rect.width) - left,
             edge(rect.y + rect.height) - top,
         );
-        let inset = match selected {
-            true => SELECTED_INSET.min(rect.width.min(rect.height) * 0.12),
-            false => 0.0,
-        };
         let size = (
-            width.to_f64() as f32 / tk.scale - 2.0 * inset,
-            height.to_f64() as f32 / tk.scale - 2.0 * inset,
+            width.to_f64() as f32 / tk.scale,
+            height.to_f64() as f32 / tk.scale,
         );
         let picture = self.photo_picture(pos, &texts, size, tk, cx);
         let ghost = super::ghost_icon(&texts.path, texts.ghost(), selected)
             .absolute()
-            .top(tk.px(inset))
-            .left(tk.px(inset))
+            .top_0()
+            .left_0()
             .gtk_tooltip(SharedString::from(texts.name.clone()))
             .test_support()
             .child(picture);
         let tick = (!self.single_select() && (selected || hovered))
             .then(|| self.photo_tick(pos, &texts.path, selected, tk, cx));
+        let outline = selected.then(|| {
+            let line = |width: f32, color: Hsla| {
+                div()
+                    .size_full()
+                    .border(tk.px(width).max(px(1.)))
+                    .border_color(color)
+            };
+            line(OUTLINE, tk.c(|t| t.accent))
+                .absolute()
+                .top_0()
+                .left_0()
+                .child(line(OUTLINE_GAP, tk.c(|t| t.background)))
+        });
+        let clipboard = &AppState::get(cx).clipboard;
+        let cut = clipboard.is_cut(&texts.path);
+        let on_clipboard = (cut || clipboard.is_copied(&texts.path)).then(|| {
+            div()
+                .absolute()
+                .bottom(tk.px(8.))
+                .right(tk.px(8.))
+                .child(clipboard_badge(&texts.path, cut, tk))
+        });
         Some(
             div()
                 .absolute()
@@ -331,11 +402,12 @@ impl PaneView {
                                 ),
                             ))
                         })
+                        .children(outline)
                         .children(git_chip(&texts, selected, None, tk).map(|chip| {
                             div()
                                 .absolute()
-                                .top(tk.px(6.))
-                                .right(tk.px(6.))
+                                .top(tk.px(8.))
+                                .right(tk.px(8.))
                                 .px(tk.px(4.))
                                 .rounded(tk.radius(4.))
                                 .bg(tk.c(|t| t.card))
@@ -345,12 +417,13 @@ impl PaneView {
                             d.child(
                                 div()
                                     .absolute()
-                                    .bottom(tk.px(6.))
-                                    .left(tk.px(6.))
+                                    .bottom(tk.px(8.))
+                                    .left(tk.px(8.))
                                     .child(link_badge(&texts, tk)),
                             )
                         })
-                        .children(self.row_marks(pos, &texts.path, selected, tk, cx))
+                        .children(on_clipboard)
+                        .children(self.focus_mark(pos, &texts.path, selected, tk))
                         .children(tick),
                 )
                 .into_any_element(),
@@ -393,7 +466,7 @@ impl PaneView {
             .into_any_element()
     }
 
-    /// The round tick: filled when `on`, else an empty ring in `ring`.
+    /// The round tick in its `ring`: filled when `on`, else empty.
     fn tick(&self, on: bool, ring: Hsla, tk: &Tokens) -> Div {
         div()
             .size(tk.px(TICK))
@@ -402,12 +475,12 @@ impl PaneView {
             .items_center()
             .justify_center()
             .rounded_full()
-            .map(|d| match on {
-                true => d
-                    .bg(tk.c(|t| t.accent))
+            .border(px(1.5 * tk.scale))
+            .border_color(ring)
+            .when(on, |d| {
+                d.bg(tk.c(|t| t.accent))
                     .text_color(tk.c(|t| t.text_on_accent))
-                    .child(Icon::new(IconName::Check).with_size(tk.px(12.))),
-                false => d.border(px(1.5 * tk.scale)).border_color(ring),
+                    .child(Icon::new(IconName::Check).with_size(tk.px(12.)))
             })
     }
 
@@ -461,7 +534,7 @@ impl PaneView {
             (photos.clone()).all(|pos| self.state.selection.is_selected(&self.state.path_at(pos)));
         let pickable = !self.single_select();
         let ticked = pickable && (all || self.photos.hovered_day == Some(index));
-        let ring = tk.c(|t| t.text_secondary);
+        let ring = tk.c(|t| if all { t.accent } else { t.text_secondary });
         let place = div()
             .absolute()
             .left(tk.px(heading.rect.x))
@@ -512,7 +585,7 @@ impl PaneView {
         place.child(name).into_any_element()
     }
 
-    /// Before `picked` are ticked: the first photo, selected by nobody, is
+    /// Before `picked` are ticked: the first entry, selected by nobody, is
     /// not one of the user's, unless it is what they tick.
     fn drop_default(&mut self, picked: &[String]) {
         let selection = &mut self.state.selection;

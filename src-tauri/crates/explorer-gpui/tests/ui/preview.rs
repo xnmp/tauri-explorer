@@ -1637,29 +1637,27 @@ fn text_wraps_inside_the_preview_and_code_is_highlighted(cx: &mut TestAppContext
     cx.executor().advance_clock(Duration::from_millis(200));
     settle(cx, &fx);
     show_preview(cx, &fx);
-    for (prefix, id, wrapped) in [("wider", "preview-text", "x".repeat(600))] {
-        select(cx, &fx, prefix);
-        let doc = bounds(cx, &fx, id);
-        let texts = with_window(cx, &fx, |w, _| {
-            gpui_kit::base::test_support::texts(w)
-                .into_iter()
-                .filter(|t| t.visible())
-                .map(|t| (t.text().to_string(), t.bounds()))
-                .collect::<Vec<_>>()
-        });
-        let (_, line) = texts
-            .iter()
-            .find(|(t, _)| *t == wrapped)
-            .unwrap_or_else(|| panic!("{prefix}: the long line is drawn"));
-        assert!(
-            line.left() >= doc.left() + px(15.5) && line.right() <= doc.right() - px(15.5),
-            "{prefix}: wrapped inside the 16px padding: {line:?} in {doc:?}"
-        );
-        assert!(
-            line.size.height > px(2. * 12. * 1.6 - 0.5),
-            "{prefix}: the long line wraps onto several lines: {line:?}"
-        );
-    }
+    select(cx, &fx, "wider");
+    let doc = bounds(cx, &fx, "preview-text");
+    let texts = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible())
+            .map(|t| (t.text().to_string(), t.bounds()))
+            .collect::<Vec<_>>()
+    });
+    let (_, line) = texts
+        .iter()
+        .find(|(t, _)| *t == "x".repeat(600))
+        .unwrap_or_else(|| panic!("the long line is drawn"));
+    assert!(
+        line.left() >= doc.left() + px(15.5) && line.right() <= doc.right() - px(15.5),
+        "wrapped inside the 16px padding: {line:?} in {doc:?}"
+    );
+    assert!(
+        line.size.height > px(2. * 12. * 1.6 - 0.5),
+        "the long line wraps onto several lines: {line:?}"
+    );
     select(cx, &fx, "wide");
     match content(cx, &fx) {
         PreviewContent::Code {
@@ -6814,7 +6812,7 @@ fn enter_in_the_large_preview_opens_what_it_shows(cx: &mut TestAppContext) {
     keys(cx, &fx, "enter");
     assert!(!preview(cx, &fx, |p| p.is_modal()), "it closes");
     let names: Vec<_> = (opened.lock().unwrap().iter())
-        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .map(|p| p.file_name().unwrap().to_owned())
         .collect();
     assert_eq!(names, ["notes.txt"]);
 }

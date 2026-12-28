@@ -128,17 +128,6 @@ pub struct Section {
     pub rows: Vec<Row>,
 }
 
-/// A row glyph's slot in design px: the `width` of its `<svg>`
-/// (`FilesSidebarView.svelte`). Documents is 15px, so its label starts a
-/// pixel sooner than the other rows'.
-fn glyph_slot(name: &str) -> f32 {
-    if name == "document" {
-        15.
-    } else {
-        16.
-    }
-}
-
 /// Recycle Bin glyph colour (`FilesSidebarView.svelte`).
 const RECYCLE_BIN: Rgba = Rgba::hex(0xd97706);
 /// Removable drive glyph colour.
@@ -961,7 +950,7 @@ fn render_row(
         // folder takes the icon pack's own special folder.
         crate::ui::icons::entry_icon(tk, &row.label, true, false, false, 16., cx).into_any_element()
     } else {
-        crate::ui::icons::named_image(row.glyph, color, glyph_slot(row.glyph), tk)
+        crate::ui::icons::named_image(row.glyph, color, 16., tk)
     };
     let rename = ws.sidebar_rename.as_ref().filter(|_| !narrow);
     if let Some(input) = rename.and_then(|r| r.field(&row)) {
@@ -1344,7 +1333,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{bookmarks_menu, glyph_slot, recent_menu, row_menu};
+    use super::{bookmarks_menu, recent_menu, row_menu};
     use super::{sections, AppState, Drive, DriveKind, SidebarAction};
     use crate::domain::menu::MenuEntry;
     use crate::domain::theme::Rgba;
@@ -1501,7 +1490,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_documents_glyph_has_a_narrower_slot_and_draws_unscaled() {
+    fn every_glyph_is_centred_in_its_slot_and_fills_it_alike() {
         for name in [
             "download",
             "document",
@@ -1509,10 +1498,23 @@ mod tests {
             "video",
             "music",
             "recycle-bin",
+            "bookmark-folder",
+            "drive",
+            "cloud",
+            "recent",
         ] {
             let svg = crate::ui::icons::glyph_svg(name).expect(name);
-            assert!(!svg.contains("transform="), "{name} scales inside its slot");
-            assert_eq!(glyph_slot(name), if name == "document" { 15. } else { 16. });
+            let svg = svg.replace("currentColor", "#000000");
+            let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).expect(name);
+            assert_eq!(tree.size().width(), 16., "{name}'s grid");
+            let ink = tree.root().abs_stroke_bounding_box();
+            let centre = (ink.x() + ink.width() / 2., ink.y() + ink.height() / 2.);
+            assert!(
+                (centre.0 - 8.).abs() <= 0.5 && (centre.1 - 8.).abs() <= 0.5,
+                "{name} is centred on {centre:?}"
+            );
+            let side = ink.width().max(ink.height());
+            assert!((12. ..=14.).contains(&side), "{name} is {side} across");
         }
     }
 

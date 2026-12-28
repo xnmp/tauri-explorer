@@ -7,6 +7,10 @@ use super::*;
 /// The text font size of a folder listing's names.
 const FOLDER_FONT: f32 = 13.0;
 
+/// How long the spinner of a card not yet shown takes to stand out; it is
+/// not seen for the first half.
+const WAIT: std::time::Duration = std::time::Duration::from_millis(800);
+
 /// `overlay`, over the whole window, as the dimmed ground of a large card
 /// that holds the fullscreen `preview`. A press beside it closes it.
 pub(in crate::ui) fn large_card<E>(
@@ -29,6 +33,24 @@ where
     let room = (w * 0.88 - frame, h - w * 0.08 - frame);
     let content = preview.read(cx).card_content(room, tk, window, cx);
     let (w, h) = preview::card_size(content, room);
+    // Until its picture or text is there the card is laid out, which starts
+    // the decode and keeps the keyboard, but not seen: it would open small
+    // and empty, then full size and empty (#2504).
+    let shows = preview.read(cx).reveals_card(cx);
+    let wait = (!shows).then(|| {
+        div()
+            .id("preview-card-wait")
+            .test_support()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(spinner(tk))
+            .with_animation("preview-card-wait", Animation::new(WAIT), |el, t| {
+                el.opacity((2. * t - 1.).max(0.))
+            })
+    });
     let card = modal::paint(div(), modal::Card::ScmConfirm, tk)
         .id("preview-card")
         .test_support()
@@ -37,6 +59,7 @@ where
         .h(px((h + frame).max(0.)))
         .bg(solid_background(tk))
         .p(inset)
+        .when(!shows, |d| d.opacity(0.))
         .occlude()
         .on_click(|_, _, cx| cx.stop_propagation())
         .child(shown);
@@ -47,6 +70,7 @@ where
         .items_center()
         .justify_center()
         .child(card)
+        .children(wait)
         .on_click(move |e, window, cx| {
             if !e.is_keyboard() {
                 preview.update(cx, |p, cx| p.set_fullscreen(false, window, cx));
@@ -56,6 +80,21 @@ where
 }
 
 impl PreviewView {
+    /// Whether the large card is seen: once what it opened on is there, and
+    /// from then on, whichever files are stepped through.
+    fn reveals_card(&self, cx: &App) -> bool {
+        let ready = match self.content() {
+            PreviewContent::Loading { .. } => false,
+            PreviewContent::Image { path, .. } => {
+                let decoded = &AppState::get(cx).decoded;
+                decoded.lock_or_recover().pixels(path).is_some()
+            }
+            _ => true,
+        };
+        self.revealed.set(self.revealed.get() || ready);
+        self.revealed.get()
+    }
+
     /// The window pixels the content takes in the large card, `room` at
     /// most; `None` for content that takes all there is (a PDF, a video, a
     /// web page, a diff, anything of unknown size).

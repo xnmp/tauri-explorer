@@ -193,7 +193,7 @@ pub fn caption(text: FrameText, b: &Bevel, tk: &Tokens) -> Observed {
                 .text_ellipsis()
                 .child(title.clone().test_text(title)),
         )
-        .when_some(grip, |d, grip| grip.on(d))
+        .when_some(grip, |d, grip| grip.title(d))
 }
 
 /// `content` in a raised box under its title bar. Without a title it has no

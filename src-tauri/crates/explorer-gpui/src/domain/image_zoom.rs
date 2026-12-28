@@ -33,8 +33,6 @@ pub const KEY_ZOOM_STEP: f32 = 1.25;
 pub const WHEEL_ZOOM_STEP: f32 = 1.15;
 /// Pixels panned per arrow key press while zoomed.
 pub const KEY_PAN_STEP: f32 = 60.0;
-/// Pointer travel (|dx| + |dy|) beyond which a press is a drag, not a click.
-pub const DRAG_SLOP: f32 = 2.0;
 
 pub const BASE_VIEW: ZoomView = ZoomView {
     zoom: MIN_ZOOM,
@@ -120,11 +118,6 @@ pub fn wheel_zoom(zoom: f32, delta_y: f32) -> f32 {
 /// percent.
 pub fn zoom_label(zoom: f32) -> String {
     format!("{}%", (clamp_zoom(zoom) * 100.0).round())
-}
-
-/// Whether one pointer move travelled far enough to count as a drag.
-pub fn exceeds_drag_slop(dx: f32, dy: f32) -> bool {
-    dx.abs() + dy.abs() > DRAG_SLOP
 }
 
 /// What a key does to a fullscreen image (`fullscreenKeyAction`): +/-
@@ -285,11 +278,9 @@ mod tests {
     }
 
     #[test]
-    fn wheel_up_zooms_in_and_small_moves_are_clicks() {
+    fn wheel_up_zooms_in() {
         assert!(wheel_zoom(2.0, 1.0) > 2.0);
         assert!(wheel_zoom(2.0, -1.0) < 2.0);
-        assert!(!exceeds_drag_slop(1.0, 1.0));
-        assert!(exceeds_drag_slop(2.0, 1.0));
     }
 
     #[test]

@@ -411,7 +411,7 @@ pub fn framed(el: impl IntoElement, f: &Frame, text: FrameText, tk: &Tokens, cx:
                 .when(!text.title.is_empty(), |d| {
                     let title = label(text.title);
                     d.child(stub()).child(match text.grip {
-                        Some(grip) => grip.on(title.id("frame-title")).into_any_element(),
+                        Some(grip) => grip.title(title.id("frame-title")).into_any_element(),
                         None => title.into_any_element(),
                     })
                 })

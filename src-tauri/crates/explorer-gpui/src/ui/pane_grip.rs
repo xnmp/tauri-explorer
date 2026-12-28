@@ -59,6 +59,19 @@ impl PaneGrip {
         })
     }
 
+    /// `el`, a title, drags what it names and says so under the pointer. A
+    /// press on it makes its pane the active one, as one in the pane does.
+    pub fn title<E: StatefulInteractiveElement + Styled>(self, el: E) -> E {
+        let (moves, source) = (self.moves, self.source.clone());
+        let el = el.cursor(CursorStyle::OpenHand);
+        self.on(el)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                if let Moves::Pane(id) = moves {
+                    let _ = source.update(cx, |ws, cx| ws.activate_pane(id, window, cx));
+                }
+            })
+    }
+
     /// Starts the drag from a press the view followed itself.
     pub fn start(self, window: &mut Window, cx: &mut App) {
         let ghost = self.picked_up(Point::default(), window);

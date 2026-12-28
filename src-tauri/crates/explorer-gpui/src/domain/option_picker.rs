@@ -10,14 +10,29 @@ pub struct PickerOption {
     pub id: String,
     pub label: String,
     pub current: bool,
+    pub glyph: Option<OptionGlyph>,
+}
+
+/// A small picture of what an option does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OptionGlyph {
+    /// This many columns; 0 is as many as fit.
+    Columns(usize),
+    Tile(ThumbnailSize),
 }
 
 impl PickerOption {
-    fn new(id: impl Into<String>, label: impl Into<String>, current: bool) -> Self {
+    fn new(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        current: bool,
+        glyph: OptionGlyph,
+    ) -> Self {
         Self {
             id: id.into(),
             label: label.into(),
             current,
+            glyph: Some(glyph),
         }
     }
 }
@@ -96,7 +111,7 @@ pub fn list_column_options(current: usize) -> Vec<PickerOption> {
                 1 => "1 Column".to_string(),
                 n => format!("{n} Columns"),
             };
-            PickerOption::new(n.to_string(), label, current == n)
+            PickerOption::new(n.to_string(), label, current == n, OptionGlyph::Columns(n))
         })
         .collect()
 }
@@ -111,6 +126,7 @@ pub fn tile_size_options(current: ThumbnailSize) -> Vec<PickerOption> {
                 size.as_str(),
                 crate::domain::thumbnails::tile_size_label(size),
                 size == current,
+                OptionGlyph::Tile(size),
             )
         })
         .collect()

@@ -10,12 +10,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::file_icons::IconPack;
+use crate::domain::palette::matched;
 use crate::domain::row_window::Rows;
 use crate::domain::theme_picker::{row_height, Choice, ThemeList};
 use crate::ui::app_state::AppState;
 use crate::ui::field::{prompt_placeholder, Prompt};
 use crate::ui::frac_rows;
-use crate::ui::picker::{bare_input, current_badge, modal_backdrop, modal_card, top_offset};
+use crate::ui::palette::{self, LIST_PADDING};
+use crate::ui::picker::{bare_input, modal_backdrop, modal_card, top_offset};
 use crate::ui::theme::{self, hsla, Tokens};
 
 pub enum ThemePickerEvent {
@@ -26,12 +28,17 @@ pub enum ThemePickerEvent {
 /// shares the component, so it shows it too).
 pub const PREFIX: &str = "\u{1f3a8}";
 
-/// `.themes-list { padding: 8px }`.
-const LIST_PADDING: f32 = 8.;
 /// `.themes-container { max-height: 400px }`.
 const LIST_MAX: f32 = 400.;
 /// The card's width, at most 90% of the window (`modal_card`).
 const CARD_WIDTH: f32 = 600.;
+/// A row's side padding, and the gaps between its parts.
+const ROW_PADDING: f32 = 10.;
+const GAP: f32 = 12.;
+/// A theme's preview.
+const PREVIEW: (f32, f32) = (44., 30.);
+/// The mark of the theme in use, which every row leaves room for.
+const CHECK: f32 = 16.;
 
 /// What the picker chooses (`ThemePicker.svelte`'s `kind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,13 +202,14 @@ impl ThemePicker {
     fn rows(&self, window: &Window, cx: &App) -> Rows {
         let tk = Tokens::get(cx);
         let lead = match self.kind {
-            Kind::Color => tk.px(20.) + tk.px(12.),
-            Kind::Icon => tk.px(ICON_SAMPLES_W) + tk.px(12.),
+            Kind::Color => tk.px(PREVIEW.0) + tk.px(GAP),
+            Kind::Icon => tk.px(ICON_SAMPLES_W) + tk.px(GAP),
             Kind::Layout => px(0.),
         };
         let card = tk.px(CARD_WIDTH).min(window.viewport_size().width * 0.9);
         // Less the card's 1px edges, the list's and the row's padding.
-        let inner = card - px(2.) - tk.px(LIST_PADDING) - tk.px(12.) * 2. - lead;
+        let check = tk.px(GAP) + tk.px(CHECK);
+        let inner = card - px(2.) - tk.px(LIST_PADDING) - tk.px(ROW_PADDING) * 2. - lead - check;
         let face = font(theme::ui_font_family(cx));
         let lines = |text: &str, width: Pixels| {
             if text.trim().is_empty() {
@@ -323,6 +331,47 @@ fn overflows(rows: &Rows) -> bool {
     content > view
 }
 
+/// A window in the theme `t`, very small: its side and main surfaces, two
+/// lines of text and one highlighted row.
+fn theme_preview(t: &crate::domain::theme::ThemeTokens, tk: &Tokens) -> Div {
+    let line = |w: f32, ink: crate::domain::theme::Rgba| {
+        div()
+            .w(tk.px(w))
+            .h(tk.px(2.))
+            .rounded(tk.px(1.))
+            .bg(hsla(ink.over(t.background)))
+    };
+    div()
+        .flex_none()
+        .w(tk.px(PREVIEW.0))
+        .h(tk.px(PREVIEW.1))
+        .flex()
+        .rounded(tk.radius(5.))
+        .border_1()
+        .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+        .bg(hsla(t.background))
+        .child(
+            div()
+                .w(tk.px(13.))
+                .h_full()
+                .rounded_l(tk.radius(4.))
+                .bg(hsla(t.tab_strip_shade())),
+        )
+        .child(
+            div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(tk.px(3.))
+                .px(tk.px(4.))
+                .child(line(17., t.text_primary))
+                .child(line(21., t.accent).h(tk.px(5.)))
+                .child(line(12., t.text_secondary)),
+        )
+}
+
 impl Render for ThemePicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
@@ -331,7 +380,7 @@ impl Render for ThemePicker {
         let top = window.viewport_size().height * top_offset(tk.scale);
         let original = self.list.original().to_string();
         let selected = self.list.selected_index();
-        let on_accent = tk.c(|t| t.text_on_accent);
+        let query = self.input.read(cx).value().to_string();
         let rows = self.rows(window, cx);
         let (content, list_h) = extent(&rows);
         let gutter = if overflows(&rows) {
@@ -360,31 +409,17 @@ impl Render for ThemePicker {
             } else {
                 ElementId::NamedInteger("theme-option".into(), i as u64)
             };
-            let desc_color = if is_selected {
-                on_accent.opacity(0.8)
-            } else {
-                tk.c(|t| t.text_tertiary)
-            };
-            div()
-                .id(row_id)
-                .test_support()
+            let marked = matched(&name, &query, |_| true);
+            palette::row_box(div().id(row_id).test_support(), is_selected, &tk)
                 .w_full()
                 .flex_none()
                 .h(height)
                 .flex()
                 .items_center()
-                .gap(tk.px(12.))
-                .px(tk.px(12.))
+                .gap(tk.px(GAP))
+                .px(tk.px(ROW_PADDING))
                 .py(tk.px(10.))
-                .rounded(tk.radius(8.))
                 .cursor_pointer()
-                .when(is_selected, |d| {
-                    d.bg(tk.c(|t| t.accent)).text_color(on_accent)
-                })
-                .when(!is_selected, |d| {
-                    d.text_color(tk.c(|t| t.text_primary))
-                        .hover(|s| s.bg(tk.c(|t| t.hover)))
-                })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(i) = this.list.visible().iter().position(|c| c.id == id) {
                         this.list.hover(i);
@@ -417,15 +452,9 @@ impl Render for ThemePicker {
                     )
                 })
                 .children(swatch.map(|t| {
-                    div()
+                    theme_preview(&t, &tk)
                         .id(("theme-swatch", i))
                         .test_support()
-                        .flex_none()
-                        .size(tk.px(20.))
-                        .rounded_full()
-                        .bg(hsla(t.accent))
-                        .border_1()
-                        .border_color(hsla(t.divider))
                 }))
                 .child(
                     div()
@@ -442,16 +471,13 @@ impl Render for ThemePicker {
                                 .text_size(tk.text_px(14.))
                                 .line_height(relative(1.5))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(name.clone().test_text(name))
-                                .when(choice.id == original, |d| {
-                                    d.child(current_badge(("theme-current", i), is_selected, &tk))
-                                }),
+                                .child(palette::marked_text(name, marked, &tk)),
                         )
                         .child(
                             div()
                                 .text_size(tk.text_px(12.))
                                 .line_height(relative(1.5))
-                                .text_color(desc_color)
+                                .text_color(tk.c(|t| t.text_tertiary))
                                 .when(!choice.description.trim().is_empty(), |d| {
                                     d.child(
                                         choice
@@ -461,6 +487,14 @@ impl Render for ThemePicker {
                                     )
                                 }),
                         ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .w(tk.px(CHECK))
+                        .when(choice.id == original, |d| {
+                            d.child(palette::check_mark(("theme-current", i), &tk))
+                        }),
                 )
                 .into_any_element()
         });

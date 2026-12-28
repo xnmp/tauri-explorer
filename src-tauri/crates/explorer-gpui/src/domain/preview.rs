@@ -136,6 +136,15 @@ impl From<DockPosition> for DockMode {
 }
 
 impl DockMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            DockMode::Right => "Right",
+            DockMode::Bottom => "Bottom",
+            DockMode::Top => "Top",
+            DockMode::Auto => "Auto",
+        }
+    }
+
     /// Malformed values fall back to Right (`normalizePreviewPanePositionMode`).
     pub fn parse(value: &str) -> DockMode {
         match value {

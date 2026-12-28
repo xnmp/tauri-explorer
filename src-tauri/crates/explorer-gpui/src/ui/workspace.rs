@@ -2318,6 +2318,7 @@ impl WorkspaceView {
                 id: w.id.clone(),
                 label: w.name.clone(),
                 current: false,
+                glyph: None,
             })
             .collect();
         self.open_option_picker(

@@ -73,6 +73,7 @@ pub mod navigation;
 pub mod open_history;
 pub mod open_with;
 pub mod option_picker;
+pub mod palette;
 pub mod pane_drop;
 pub mod pane_reveal;
 pub mod pane_title;

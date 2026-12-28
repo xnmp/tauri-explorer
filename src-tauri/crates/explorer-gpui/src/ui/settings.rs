@@ -1869,11 +1869,28 @@ pub(crate) fn form_switch(id: SharedString, on: bool, tk: &Tokens) -> Stateful<D
     switch(id, on, (40., 22., 16.), tk)
 }
 
+/// The palette's, small enough for its rows.
+pub(crate) fn small_switch(id: SharedString, on: bool, tk: &Tokens) -> Stateful<Div> {
+    // With no setting's row round it, the track's edge must show by itself.
+    switch_edged(id, on, (28., 16., 10.), tk.t.text_tertiary, tk)
+}
+
 /// A switch `(width, height, knob)` in design px, its knob 3px in from
 /// the edge (2px inside the 1px border), travelling the rest.
-fn switch(id: SharedString, on: bool, (w, h, k): (f32, f32, f32), tk: &Tokens) -> Stateful<Div> {
+fn switch(id: SharedString, on: bool, size: (f32, f32, f32), tk: &Tokens) -> Stateful<Div> {
+    switch_edged(id, on, size, toggle_colors(false, &tk.t).1, tk)
+}
+
+/// [`switch`], its track edged in `off_stroke` while off.
+fn switch_edged(
+    id: SharedString,
+    on: bool,
+    (w, h, k): (f32, f32, f32),
+    off_stroke: crate::domain::theme::Rgba,
+    tk: &Tokens,
+) -> Stateful<Div> {
     let knob = SharedString::from(format!("{id}-knob"));
-    let (off_fill, off_stroke, _) = toggle_colors(false, &tk.t);
+    let (off_fill, ..) = toggle_colors(false, &tk.t);
     let (on_fill, on_stroke, _) = toggle_colors(true, &tk.t);
     let blend =
         |on: crate::domain::theme::Rgba, off, t: f32| crate::ui::theme::hsla(on.mix(off, t * 100.));

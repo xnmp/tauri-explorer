@@ -247,15 +247,14 @@ fn result_rows_span_the_list(cx: &mut TestAppContext) {
         .unwrap();
     assert!(rows.len() >= 3, "rows drawn: {}", rows.len());
     for row in &rows {
-        // `VirtualList` has no side padding: the row (and its selection)
-        // runs the results area's full width.
+        // The palettes' 6px of padding on each side (#2567).
         assert!(
-            (row.size.width - container.size.width).abs() <= px(1.),
+            (row.size.width - container.size.width + px(12.)).abs() <= px(1.),
             "row {row:?} spans {container:?}"
         );
         assert!(
-            (row.left() - container.left()).abs() <= px(0.5),
-            "full-bleed"
+            (row.left() - container.left() - px(6.)).abs() <= px(0.5),
+            "inset"
         );
         assert_eq!(row.origin.x, rows[0].origin.x, "rows line up");
     }

@@ -1383,13 +1383,12 @@ fn the_palette_and_quick_open_open_where_the_webview_puts_them(cx: &mut TestAppC
 }
 
 /// The open picker's boxes in window pixels: the card, its header row (its
-/// 1px divider is the row's bottom edge), the list, the footer, and the
-/// first `rows` rows.
+/// 1px divider is the row's bottom edge), the list and the first `rows`
+/// rows.
 struct PickerBoxes {
     card: Bounds<Pixels>,
     header: Bounds<Pixels>,
     list: Bounds<Pixels>,
-    footer: Bounds<Pixels>,
     rows: Vec<Bounds<Pixels>>,
 }
 
@@ -1405,7 +1404,6 @@ fn picker_boxes(cx: &mut TestAppContext, fx: &Fixture, rows: usize) -> PickerBox
         card: get(cx, fx, "picker"),
         header: get(cx, fx, "picker-input-row"),
         list: get(cx, fx, "picker-list"),
-        footer: get(cx, fx, "picker-footer"),
         rows,
     }
 }
@@ -1430,12 +1428,11 @@ fn close(a: Pixels, b: f32, tol: f32) -> bool {
 /// - `.search-container` is 16px padding round the 18px ">" on the page's
 ///   1.5 line (27px): its divider sits 59 CSS px under the card's top edge
 ///   (y294 at 140%, where GPUI drew 292).
-/// - `.command-item` is 10px padding round a 21px line, 41 CSS px, and
-///   WebKit lays rows out in fractions: a 57.4px pitch at 140%, so row 8 is
-///   459px down, not 8 x 57.
+/// - rows are 38 CSS px (#2567) and, as WebKit's, laid out in fractions: a
+///   53.2px pitch at 140%, so row 8 is 425.6px down, not 8 x 53.
 /// - `.commands-container { overflow-y: auto }` reserves the 8px scrollbar
-///   gutter when the list overflows, so rows end 8 + 8 CSS px inside the
-///   list (x1197, not x1208); a list that fits keeps the full width.
+///   gutter when the list overflows, so rows end 6 + 8 CSS px inside the
+///   list; a list that fits keeps the full width.
 #[gpui_kit::test]
 fn the_palette_header_rows_and_gutter_follow_the_webview(cx: &mut TestAppContext) {
     let fx = capture_fixture(cx, |_| {});
@@ -1443,6 +1440,9 @@ fn the_palette_header_rows_and_gutter_follow_the_webview(cx: &mut TestAppContext
         set_zoom(cx, &fx, zoom);
         let z = zoom as f32 / 100.0;
         run(cx, &fx, CommandId::CommandPalette);
+        // One group without headings.
+        cx.simulate_input(fx.handle, "toggle");
+        settle(cx, &fx);
         let b = picker_boxes(cx, &fx, 9);
         let divider = f32::from(b.header.bottom()) - 1.0;
         let top = f32::from(b.card.top()) + 1.0;
@@ -1457,15 +1457,15 @@ fn the_palette_header_rows_and_gutter_follow_the_webview(cx: &mut TestAppContext
         assert_eq!(b.rows.len(), 9, "{zoom}%: nine rows drawn");
         let first = b.rows[0];
         for (k, row) in b.rows.iter().enumerate().skip(1) {
-            let want = f32::from(first.top()) + k as f32 * 41.0 * z;
+            let want = f32::from(first.top()) + k as f32 * 38.0 * z;
             assert!(
                 close(row.top(), want, 0.75),
                 "{zoom}%: row {k} at {:?}, want {want} (pitch {})",
                 row.top(),
-                41.0 * z
+                38.0 * z
             );
         }
-        let gutter_right = f32::from(b.list.right()) - 16.0 * z;
+        let gutter_right = f32::from(b.list.right()) - 14.0 * z;
         assert!(
             close(first.right(), gutter_right, 0.75),
             "{zoom}%: an overflowing list keeps its gutter: row ends {:?}, want {gutter_right}",
@@ -1487,10 +1487,11 @@ fn the_palette_header_rows_and_gutter_follow_the_webview(cx: &mut TestAppContext
             );
         }
         // A query that leaves a few rows: no overflow, no gutter.
+        press(cx, &fx, "ctrl-a");
         cx.simulate_input(fx.handle, "rename");
         settle(cx, &fx);
         let b = picker_boxes(cx, &fx, 1);
-        let full_right = f32::from(b.list.right()) - 8.0 * z;
+        let full_right = f32::from(b.list.right()) - 6.0 * z;
         assert!(
             close(b.rows[0].right(), full_right, 0.75),
             "{zoom}%: a list that fits spans it: row ends {:?}, want {full_right}",
@@ -1582,14 +1583,10 @@ fn the_palette_shows_each_rows_score_while_debug_is_on(cx: &mut TestAppContext) 
 /// - `.search-container`: 16px padding round the 16px input on a CSS
 ///   `normal` line (19.375px): the divider 51.375 CSS px under the card's
 ///   top (y283 at 140%).
-/// - `.result-item`: 10px padding round `.result-content` (21px name, 2px
-///   gap, 18px path), 61 CSS px; the list is its 8px padding round them
-///   and the footer (10px round a 20px chip) follows it: the box ends at
-///   y619 with three rows, not 614.
+/// - a row is one 38px line (#2567), or its debug block and 10px either
+///   side; the list is its 6px padding round them, and ends the box.
 /// - `.debug-breakdown`: 9px monospace at line-height 1.2 (10.8px lines),
-///   1px apart, the total an 11px `<b>` (13.2px line). Four lines (a
-///   folder's `dir:` part) outgrow the 41px name and path, and that row
-///   grows to 10px round the block.
+///   1px apart, the total an 11px `<b>` (13.2px line).
 #[gpui_kit::test]
 fn quick_open_rows_box_and_debug_block_follow_the_webview(cx: &mut TestAppContext) {
     let fx = capture_fixture(cx, |s| s.quick_open_debug = true);
@@ -1612,12 +1609,12 @@ fn quick_open_rows_box_and_debug_block_follow_the_webview(cx: &mut TestAppContex
             divider - top,
             header * z
         );
-        // Row heights in window px, worked out from the CSS: a row is 61px
-        // (10 + 21 + 2 + 18 + 10), or with a four-line debug block 68.6px
-        // (10 + 13.2 + 3 x (1 + 10.8) + 10); 85.4 and 96.04 at 140%.
+        // Row heights in window px, worked out from the CSS: 56.8px with a
+        // three-line debug block (10 + 13.2 + 2 x (1 + 10.8) + 10), 68.6px
+        // with four lines; 79.52 and 96.04 at 140%.
         let (base, tall) = match zoom {
-            100 => (61.0, 68.6),
-            _ => (85.4, 96.04),
+            100 => (56.8, 68.6),
+            _ => (79.52, 96.04),
         };
         let heights: Vec<f32> = (0..n)
             .map(
@@ -1643,16 +1640,13 @@ fn quick_open_rows_box_and_debug_block_follow_the_webview(cx: &mut TestAppContex
         }
         let rows: f32 = heights.iter().sum();
         assert!(
-            close(b.list.size.height, 16.0 * z + rows, 0.75),
+            close(b.list.size.height, 12.0 * z + rows, 0.75),
             "{zoom}%: list {:?} for rows {heights:?}",
             b.list
         );
         assert!(
-            close(b.footer.top(), f32::from(b.list.bottom()), 0.75)
-                && close(b.footer.size.height, 40.0 * z + 1.0, 0.75)
-                && close(b.card.bottom(), f32::from(b.footer.bottom()) + 1.0, 0.75),
-            "{zoom}%: footer {:?} under {:?} in {:?}",
-            b.footer,
+            close(b.card.bottom(), f32::from(b.list.bottom()) + 1.0, 0.75),
+            "{zoom}%: the list {:?} ends {:?}",
             b.list,
             b.card
         );
@@ -1779,7 +1773,7 @@ fn a_long_palette_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
         let (picker, total) = long_palette(cx, &fx, 2000);
         assert!(total > 2000, "{zoom}%: {total} rows");
         let list = get(cx, &fx, "picker-list");
-        // 400px of 41px rows: ten in view and part of an eleventh, so twice
+        // 400px of 38px rows: ten in view and part of an eleventh, so twice
         // that bounds the view and its overscan.
         let bound = 22;
         let covers = |built: &[(usize, Bounds<Pixels>)], y: Pixels| {
@@ -1792,7 +1786,8 @@ fn a_long_palette_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
                 "{zoom}%, {what}: {} rows built of {total}",
                 built.len()
             );
-            for y in [list.top() + px(9. * z), list.bottom() - px(9. * z)] {
+            // Past the first group's heading.
+            for y in [list.top() + px(40. * z), list.bottom() - px(9. * z)] {
                 assert!(
                     covers(&built, y),
                     "{zoom}%, {what}: no row at y {y:?}: {:?}",
@@ -1831,7 +1826,7 @@ fn a_long_palette_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
         assert_eq!(built[0].0, 0, "{zoom}%: back at the first row");
 
         // The wheel: half way down.
-        let by = 1000.0 * 41.0 * z;
+        let by = 1000.0 * 38.0 * z;
         cx.update_window(fx.handle, |_, w, cx| {
             w.scroll(
                 "picker-scroll",
@@ -1845,9 +1840,9 @@ fn a_long_palette_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
         let (mid, _) = built
             .iter()
             .copied()
-            .find(|(_, b)| b.top() > list.top() + px(41. * z))
+            .find(|(_, b)| b.top() > list.top() + px(38. * z))
             .expect("a row in view");
-        assert!((990..1010).contains(&mid), "{zoom}%: row {mid} at the top");
+        assert!((985..1005).contains(&mid), "{zoom}%: row {mid} at the top");
 
         // A click on a row built after the scroll runs that row.
         let ran = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -1882,8 +1877,8 @@ fn a_long_palette_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
 }
 
 /// PX6-N3: `.downvote-btn` (`QuickOpen.svelte:572-590`) is a 24px square
-/// with no padding, pulled 4px into the row's 12px gap (`margin-left:
-/// -4px`, `:580`): it ends at the row's 12px padding and starts 8px after
+/// with no padding, pulled 4px into the row's 10px gap (`margin-left:
+/// -4px`, `:580`): it ends at the row's 10px padding and starts 6px after
 /// the debug block. GPUI drew a 22px box (4px round the 14px glyph) a
 /// full 12px on, so the block and the name's column ended 2px short.
 #[gpui_kit::test]
@@ -1913,12 +1908,12 @@ fn quick_open_downvote_is_a_24px_square_pulled_into_its_gap(cx: &mut TestAppCont
                 "{ctx}: a 24px square"
             );
             assert!(
-                (row.x1 - 12.0 * z - button.x1).abs() <= 1.0,
+                (row.x1 - 10.0 * z - button.x1).abs() <= 1.0,
                 "{ctx}: ends at the padding"
             );
             assert!(
-                (button.x0 - debug.x1 - 8.0 * z).abs() <= 1.0,
-                "{ctx}: 12px gap less the 4px pull"
+                (button.x0 - debug.x1 - 6.0 * z).abs() <= 1.0,
+                "{ctx}: 10px gap less the 4px pull"
             );
             checked += 1;
         }
@@ -1930,8 +1925,8 @@ fn quick_open_downvote_is_a_24px_square_pulled_into_its_gap(cx: &mut TestAppCont
 /// PX6-N7: with nothing typed and no recents, `.no-results.hint`
 /// (`QuickOpen.svelte:374-375`, CSS `:611-620`) is 24px padding round a
 /// 14px line on the page's 1.5: 69px, 96.6 at 140%, where GPUI's rounded
-/// padding and line made 98 (the modal 2px taller). The header, hint and
-/// footer stack without gaps or overlap at each zoom.
+/// padding and line made 98 (the modal 2px taller). The hint sits
+/// right under the header and ends the box at each zoom.
 #[gpui_kit::test]
 fn quick_open_empty_hint_box_is_the_css_height(cx: &mut TestAppContext) {
     use common::layout::{self, Axis, Rect, Role};
@@ -1950,9 +1945,8 @@ fn quick_open_empty_hint_box_is_the_css_height(cx: &mut TestAppContext) {
         );
         let header = Rect::of(get(cx, &fx, "picker-input-row"));
         let empty = Rect::of(get(cx, &fx, "picker-empty"));
-        let footer = Rect::of(get(cx, &fx, "picker-footer"));
         let card = Rect::of(get(cx, &fx, "picker"));
-        let ctx = format!("{zoom}%: header {header:?}, hint {empty:?}, footer {footer:?}");
+        let ctx = format!("{zoom}%: header {header:?}, hint {empty:?}, card {card:?}");
         assert!(
             (empty.height() - 69.0 * z).abs() <= 0.5,
             "{ctx}: the hint box is 69px"
@@ -1962,25 +1956,24 @@ fn quick_open_empty_hint_box_is_the_css_height(cx: &mut TestAppContext) {
             "{ctx}: under the header"
         );
         assert!(
-            (footer.y0 - empty.y1).abs() <= 0.5,
-            "{ctx}: the footer under it"
+            (card.y1 - 1. - empty.y1).abs() <= 0.75,
+            "{ctx}: it ends the box"
         );
         let surface = cx
             .update_window(fx.handle, |_, w, _| {
                 layout::collect(w, "quick open", &["picker"], card, Axis::Y, |id| {
-                    matches!(id, "picker-input-row" | "picker-empty" | "picker-footer")
-                        .then_some(Role::Item)
+                    matches!(id, "picker-input-row" | "picker-empty").then_some(Role::Item)
                 })
             })
             .unwrap();
-        assert_eq!(surface.nodes.len(), 3, "{ctx}");
+        assert_eq!(surface.nodes.len(), 2, "{ctx}");
         layout::assert_clean(&surface, &ctx);
         press(cx, &fx, "escape");
     }
 }
 
 /// The palette and Quick Open lists as layout surfaces (PX2-N4, N6, N7):
-/// rows inside the list and apart, spanning it less its 8px padding and,
+/// rows inside the list and apart, spanning it less its 6px padding and,
 /// while the bar shows, its gutter; nothing under the scrollbar; each
 /// row's parts and texts inside it. At 900 and 1600px, 100 and 140%, with
 /// the debug blocks off and on.
@@ -1988,7 +1981,7 @@ fn quick_open_empty_hint_box_is_the_css_height(cx: &mut TestAppContext) {
 fn the_picker_lists_keep_their_rows_clean_at_every_size(cx: &mut TestAppContext) {
     use common::layout::{self, Axis, Rect, Role, Span};
     let fx = capture_fixture(cx, |_| {});
-    // A recent file, for the empty Quick Open's "recent" pills (PX4-N1).
+    // A recent file, for the empty Quick Open.
     let root = cx.read_entity(&fx.ws, |ws, cx| {
         ws.active_pane().read(cx).state.path().to_string()
     });
@@ -2010,7 +2003,7 @@ fn the_picker_lists_keep_their_rows_clean_at_every_size(cx: &mut TestAppContext)
                 for (open, query) in [
                     (CommandId::CommandPalette, ""),
                     (CommandId::CommandPalette, "rename"),
-                    // The ON/OFF badges (PQO-R2).
+                    // The switches and values (PQO-R2, #2567).
                     (CommandId::CommandPalette, "toggle"),
                     (CommandId::QuickOpen, ""),
                     (CommandId::QuickOpen, "o"),
@@ -2026,12 +2019,15 @@ fn the_picker_lists_keep_their_rows_clean_at_every_size(cx: &mut TestAppContext)
                         .update_window(fx.handle, |_, w, _| {
                             let list = Rect::of(w.find("picker-list").bounds());
                             layout::collect(w, "picker", &["picker-list"], list, Axis::Y, |id| {
-                                if id.starts_with("picker-item-") {
+                                if id.starts_with("picker-item-")
+                                    || id.starts_with("palette-section-")
+                                {
                                     Some(Role::Item)
                                 } else if id.starts_with("palette-debug-")
                                     || id.starts_with("palette-toggle-")
                                     || id.starts_with("quick-open-debug-")
-                                    || id.starts_with("quick-open-recent-")
+                                    || id.starts_with("palette-value-")
+                                    || id.starts_with("key-cap-")
                                     || id.starts_with("quick-open-downvote-")
                                 {
                                     Some(Role::Part)
@@ -2051,8 +2047,8 @@ fn the_picker_lists_keep_their_rows_clean_at_every_size(cx: &mut TestAppContext)
                     let gutter = if surface.bars.is_empty() { 0.0 } else { 8.0 };
                     surface.spans.push(Span {
                         name: "picker rows".into(),
-                        x0: surface.content.x0 + 8.0 * z,
-                        x1: surface.content.x1 - (8.0 + gutter) * z,
+                        x0: surface.content.x0 + 6.0 * z,
+                        x1: surface.content.x1 - (6.0 + gutter) * z,
                         rows,
                     });
                     layout::assert_clean(&surface, &context);
@@ -2728,9 +2724,10 @@ fn the_toggle_query_lists_the_webviews_rows_in_its_order(cx: &mut TestAppContext
 }
 
 /// PQO-R2 (`CommandPalette.svelte:208-211`): a toggle's row shows ON or
-/// OFF after its label, as its setting is now; other rows show none.
+/// OFF after its label, as its setting is now; other rows show none. The
+/// state is a small switch (#2567).
 #[gpui_kit::test]
-fn palette_toggles_show_their_state_as_on_or_off(cx: &mut TestAppContext) {
+fn palette_toggles_show_their_state_as_a_switch(cx: &mut TestAppContext) {
     let fx = capture_fixture(cx, |s| {
         s.show_hidden = false;
         s.show_status_bar = true;
@@ -2738,8 +2735,8 @@ fn palette_toggles_show_their_state_as_on_or_off(cx: &mut TestAppContext) {
     let badge = |cx: &mut TestAppContext, ix: usize| texts_of(cx, &fx, ("palette-toggle", ix));
     run(cx, &fx, CommandId::CommandPalette);
     for (query, label, want) in [
-        ("toggle hidden files", "Toggle Hidden Files", "OFF"),
-        ("toggle status bar", "Toggle Status Bar", "ON"),
+        ("toggle hidden files", "Toggle Hidden Files", "off"),
+        ("toggle status bar", "Toggle Status Bar", "on"),
     ] {
         cx.simulate_input(fx.handle, query);
         settle(cx, &fx);
@@ -2762,7 +2759,7 @@ fn palette_toggles_show_their_state_as_on_or_off(cx: &mut TestAppContext) {
     run(cx, &fx, CommandId::CommandPalette);
     cx.simulate_input(fx.handle, "toggle hidden files");
     settle(cx, &fx);
-    assert_eq!(badge(cx, 0), ["ON"]);
+    assert_eq!(badge(cx, 0), ["on"]);
     // A plain command has none.
     cx.update_window(fx.handle, |_, w, cx| w.press("ctrl-a", cx))
         .unwrap();
@@ -2835,7 +2832,7 @@ fn palette_hover_selects_windowed_rows_after_a_scroll(cx: &mut TestAppContext) {
     cx.update_window(fx.handle, |_, w, cx| {
         w.scroll(
             "picker-scroll",
-            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-1000.0 * 41.0))),
+            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-1000.0 * 38.0))),
             cx,
         )
     })
@@ -2899,11 +2896,11 @@ fn quick_open_hover_selects_on_a_deliberate_move_only(cx: &mut TestAppContext) {
     press(cx, &fx, "escape");
 }
 
-/// PX4-N1 (`QuickOpen.svelte:336-372`): with nothing typed the recent rows
-/// show the "recent" pill, never a score block, debug on or off, and keep
-/// the 61px row; a typed query's rows show the score block.
+/// PX4-N1 (`QuickOpen.svelte:336-372`): with nothing typed the rows stand
+/// under "Recent" and never show a score block, debug on or off; a typed
+/// query's rows do.
 #[gpui_kit::test]
-fn quick_open_recent_rows_show_the_recent_pill_in_debug(cx: &mut TestAppContext) {
+fn quick_open_recent_rows_stand_under_recent_without_scores(cx: &mut TestAppContext) {
     let fx = capture_fixture(cx, |s| s.quick_open_debug = true);
     let root = cx.read_entity(&fx.ws, |ws, cx| {
         ws.active_pane().read(cx).state.path().to_string()
@@ -2933,21 +2930,17 @@ fn quick_open_recent_rows_show_the_recent_pill_in_debug(cx: &mut TestAppContext)
             .is_none(),
             "row {ix} has no score block"
         );
-        assert_eq!(
-            texts_of(cx, &fx, ("quick-open-recent", ix)),
-            ["recent"],
-            "row {ix} shows the pill"
-        );
     }
+    assert!(texts_of(cx, &fx, "picker").contains(&"Recent".to_string()));
     let b = picker_boxes(cx, &fx, n);
     for row in &b.rows {
-        assert!(close(row.size.height, 61.0, 0.75), "{row:?}");
+        assert!(close(row.size.height, 38.0, 0.75), "{row:?}");
     }
     cx.simulate_input(fx.handle, "notes");
     cx.executor().advance_clock(Duration::from_millis(400));
     settle(cx, &fx);
     assert!(find(cx, &fx, SharedString::from("quick-open-debug-0")).is_some());
-    assert!(find(cx, &fx, ("quick-open-recent", 0usize)).is_none());
+    assert!(!texts_of(cx, &fx, "picker").contains(&"Recent".to_string()));
     press(cx, &fx, "escape");
 }
 
@@ -3012,8 +3005,8 @@ fn clear_recent_files_empties_quick_open_and_shows_the_hint(cx: &mut TestAppCont
 
 /// `PS-2`: page text takes the body's `letter-spacing: -0.01em` (14px:
 /// -0.14px a glyph, whatever the text's own size, `+page.svelte`), and a
-/// rule of a component's own replaces it (the palette's ON/OFF pill,
-/// `.toggle-badge { letter-spacing: 0.04em }` at 10px). Each text is as
+/// rule of a component's own replaces it (a `<button>`'s `normal`, such as the
+/// cheatsheet's link). Each text is as
 /// wide as the text system lays it out with that spacing, at 200% where a
 /// line's spacing is several pixels.
 #[gpui_kit::test]
@@ -3025,14 +3018,12 @@ fn text_takes_the_webviews_letter_spacing(cx: &mut TestAppContext) {
                   text: &str,
                   family: SharedString,
                   size: f32,
-                  bold: bool,
+                  weight: gpui_kit::FontWeight,
                   spacing: f32| {
         let text = text.to_string();
         cx.update_window(fx.handle, move |_, w, _| {
             let mut font = gpui_kit::font(family);
-            if bold {
-                font = font.bold();
-            }
+            font.weight = weight;
             let run = gpui_kit::TextRun {
                 len: text.len(),
                 font,
@@ -3049,6 +3040,7 @@ fn text_takes_the_webviews_letter_spacing(cx: &mut TestAppContext) {
         })
         .unwrap()
     };
+    let normal = gpui_kit::FontWeight::NORMAL;
     // Quick Open's debug lines: monospace 9px text under the body.
     run(cx, &fx, CommandId::QuickOpen);
     cx.simulate_input(fx.handle, "o");
@@ -3061,8 +3053,8 @@ fn text_takes_the_webviews_letter_spacing(cx: &mut TestAppContext) {
         .find(|(t, _)| t.starts_with("fuzzy:"))
         .expect("a fuzzy line")
         .clone();
-    let body = shaped(cx, &text, mono.clone(), 9. * zoom, false, -0.14 * zoom);
-    let plain = shaped(cx, &text, mono, 9. * zoom, false, 0.);
+    let body = shaped(cx, &text, mono.clone(), 9. * zoom, normal, -0.14 * zoom);
+    let plain = shaped(cx, &text, mono, 9. * zoom, normal, 0.);
     let got = f32::from(bounds.size.width);
     assert!(plain - body > 1.5, "{text:?}: the spacing is measurable");
     assert!(
@@ -3070,20 +3062,25 @@ fn text_takes_the_webviews_letter_spacing(cx: &mut TestAppContext) {
         "{text:?}: {got}px, the body's tracking gives {body} (none: {plain})"
     );
     press(cx, &fx, "escape");
-    // The palette's OFF pill: 0.04em of its 10px bold, inside a 7px
-    // padding and a 1px edge each side.
-    run(cx, &fx, CommandId::CommandPalette);
-    cx.simulate_input(fx.handle, "toggle hidden files");
-    settle(cx, &fx);
-    let pill = find(cx, &fx, ("palette-toggle", 0usize)).expect("badge");
+    // The cheatsheet's link, a `<button>`, has none of the body's.
+    run(cx, &fx, CommandId::ShortcutCheatsheet);
+    let link = "Edit Keyboard Shortcuts";
+    let width = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.text() == link)
+                .map(|t| f32::from(t.bounds().size.width))
+        })
+        .unwrap()
+        .expect("the link");
     let ui = SharedString::from(explorer_gpui::ui::theme::UI_FONT);
-    let wide = shaped(cx, "OFF", ui.clone(), 10. * zoom, true, 0.04 * 10. * zoom);
-    let plain = shaped(cx, "OFF", ui, 10. * zoom, true, 0.);
-    let text = f32::from(pill.size.width) - 2. * (7. * zoom) - 2.;
-    assert!(wide - plain > 2.0);
+    let own = shaped(cx, link, ui.clone(), 12. * zoom, normal, 0.);
+    let body = shaped(cx, link, ui, 12. * zoom, normal, -0.14 * zoom);
+    assert!(own - body > 2.0);
     assert!(
-        (text - wide).abs() <= 1.0,
-        "the pill's text is {text}px; 0.04em gives {wide} (none: {plain})"
+        (width - own).abs() <= 1.0,
+        "{link:?} is {width}px; untracked it is {own} (the body's: {body})"
     );
 }
 
@@ -3261,4 +3258,79 @@ fn blur_or_a_zoom_change_retires_a_sidebar_drag(cx: &mut TestAppContext) {
             .unwrap();
         settle(cx, &fx);
     }
+}
+
+/// #2567: with nothing typed the rows are grouped, the commands used under
+/// "Recent" and the rest by category; a query's rows are one ranked list.
+#[gpui_kit::test]
+fn the_empty_palette_groups_its_rows_under_headings(cx: &mut TestAppContext) {
+    let fx = capture_fixture(cx, |_| {});
+    run(cx, &fx, CommandId::ToggleHidden);
+    run(cx, &fx, CommandId::CommandPalette);
+    let headings = |cx: &mut TestAppContext| -> Vec<(usize, String)> {
+        (0..12)
+            .flat_map(|ix| {
+                texts_of(cx, &fx, ("palette-section", ix))
+                    .into_iter()
+                    .map(move |text| (ix, text))
+            })
+            .collect()
+    };
+    let shown = headings(cx);
+    assert_eq!(shown[0], (0, "Recent".to_string()));
+    assert_eq!(shown[1], (1, "Navigation".to_string()), "{shown:?}");
+    assert_eq!(picker_labels(cx, &fx)[0], "Toggle Hidden Files");
+    // The heading stands over its row, and Up to the first row shows it.
+    let heading = find(cx, &fx, ("palette-section", 0usize)).expect("heading");
+    let row = find(cx, &fx, ("picker-item", 0usize)).expect("row");
+    assert!(close(heading.bottom(), f32::from(row.top()), 0.75));
+    cx.simulate_input(fx.handle, "toggle");
+    settle(cx, &fx);
+    assert!(headings(cx).is_empty());
+    press(cx, &fx, "escape");
+}
+
+/// #2567: a command that opens a picker or switches a mode shows what is set
+/// now, a chord is one cap a press, and there are no key hints underneath.
+#[gpui_kit::test]
+fn palette_rows_show_their_value_and_a_cap_for_each_press(cx: &mut TestAppContext) {
+    let fx = capture_fixture(cx, |s| {
+        s.theme = "nord".into();
+        s.preview_pane_position = "bottom".into();
+        s.list_view_columns = 3;
+        s.folder_peek = false;
+    });
+    run(cx, &fx, CommandId::CommandPalette);
+    for (query, label, value) in [
+        ("switch theme", "Switch Theme...", "Nord"),
+        ("dark/light", "Toggle Dark/Light Theme", "Dark"),
+        ("switch layout", "Switch Layout...", "Default"),
+        ("cycle preview", "Cycle Preview Pane Position", "Bottom"),
+        ("column count", "Set List View Column Count", "3 Columns"),
+    ] {
+        press(cx, &fx, "ctrl-a");
+        cx.simulate_input(fx.handle, query);
+        settle(cx, &fx);
+        assert_eq!(picker_labels(cx, &fx)[0], label);
+        let shown = texts_of(cx, &fx, ("palette-value", 0usize));
+        assert_eq!(shown, [value], "{label}");
+    }
+    press(cx, &fx, "ctrl-a");
+    cx.simulate_input(fx.handle, "switch theme");
+    settle(cx, &fx);
+    let caps: Vec<_> = cx
+        .update_window(fx.handle, |_, w, _| {
+            common::layout::observed(w, "picker-item-0")
+                .into_iter()
+                .filter(|o| o.id().starts_with("key-cap-"))
+                .map(|o| o.rect)
+                .collect()
+        })
+        .unwrap();
+    assert_eq!(caps.len(), 2, "Ctrl+K, then Ctrl+T: {caps:?}");
+    let texts = texts_of(cx, &fx, "picker");
+    for hint in ["Navigate", "Execute", "Close"] {
+        assert!(!texts.iter().any(|t| t == hint), "{texts:?}");
+    }
+    press(cx, &fx, "escape");
 }

@@ -401,7 +401,15 @@ fn settled_delete(action: Action, outcome: FileBatchOutcome, direction: Directio
             })
         };
     let opposite = match direction {
-        Direction::Undo => subset(completed_paths.clone(), &Recovery::Capture),
+        // Trashing a recorded (macOS) item again would keep no record to undo.
+        Direction::Undo => subset(
+            completed_paths
+                .iter()
+                .filter(|path| !recovery.artifact(path).is_some_and(|a| a.is_recorded()))
+                .cloned()
+                .collect(),
+            &Recovery::Capture,
+        ),
         Direction::Redo => {
             let recoverable: Vec<_> = completed_paths
                 .iter()

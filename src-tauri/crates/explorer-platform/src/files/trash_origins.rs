@@ -117,13 +117,14 @@ impl Store {
 
 /// Trash `path` with `trash`, then record where it landed in `trash_dir`.
 /// The deletion result is authoritative: an item that cannot be found or
-/// recorded is still trashed, only without an in-app restore destination.
+/// recorded is still trashed, only without an in-app restore destination
+/// (`None`).
 pub fn trash_recorded(
     path: &Path,
     trash_dir: &Path,
     store: &Store,
     trash: impl FnOnce(&Path) -> Result<(), AppError>,
-) -> Result<(), AppError> {
+) -> Result<Option<Record>, AppError> {
     let before = std::fs::symlink_metadata(path)?;
     // Restore walks folders without following symlinks, so record the
     // resolved folder (macOS `/tmp` is `/private/tmp`), keeping the leaf.
@@ -143,7 +144,7 @@ pub fn trash_recorded(
                     .map(|meta| (candidate, meta))
             })
     });
-    if let Some((trashed, landed)) = landed {
+    Ok(landed.map(|(trashed, landed)| {
         let record = Record {
             trashed,
             original,
@@ -153,14 +154,14 @@ pub fn trash_recorded(
             changed_nanos: landed.ctime_nsec(),
             deleted_at: chrono::Local::now().to_rfc3339(),
         };
-        if let Err(error) = store.add(record) {
+        if let Err(error) = store.add(record.clone()) {
             log::warn!(
                 "Trashed {}, but its origin was not recorded: {error}",
                 path.display()
             );
         }
-    }
-    Ok(())
+        record
+    }))
 }
 
 /// Move the recorded item back to its original path. Refuses a changed item,

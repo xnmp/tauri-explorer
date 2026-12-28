@@ -685,7 +685,12 @@ fn failed_jobs(cx: &mut TestAppContext, fx: &Fixture, n: usize, last: &str) -> V
             };
             cx.update(|cx| {
                 let id = ui::jobs::start(JobKind::Compress, name, None, cx);
-                ui::jobs::finish(id, Err("No space left on device".into()), false, cx);
+                ui::jobs::finish(
+                    id,
+                    Err("No space left on device".to_string().into()),
+                    false,
+                    cx,
+                );
                 id
             })
         })

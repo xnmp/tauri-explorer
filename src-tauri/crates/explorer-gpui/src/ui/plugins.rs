@@ -75,7 +75,7 @@ pub fn built_ins() -> Vec<BuiltIn> {
         BuiltIn {
             id: "ai-rename",
             name: "AI Rename",
-            description: "AI-suggested filenames \u{2014} right-click a file and pick a better name, or press Tab in the rename box to accept the inline suggestion. Sends the filename (and, for text files, a short content preview) to Gemini only when you invoke the action.",
+            description: "AI-suggested filenames \u{2014} right-click a file and pick a better name, or press Tab in the rename box to accept the inline suggestion. Sends the filename (and, for text files, a short content preview) to the language model you set up in Settings → AI, only when you invoke the action.",
             enabled_by_default: true,
             activate: crate::ui::ai::activate_rename,
             runtime: None,
@@ -83,7 +83,7 @@ pub fn built_ins() -> Vec<BuiltIn> {
         BuiltIn {
             id: "ai-organize",
             name: "AI Organize",
-            description: "AI-suggested destinations \u{2014} right-click a file and pick where it belongs. Sends the filename, candidate folder paths (and, for text files, a short content preview) to Gemini only when you invoke the action.",
+            description: "AI-suggested destinations \u{2014} right-click a file and pick where it belongs. Sends the filename, candidate folder paths (and, for text files, a short content preview) to the language model you set up in Settings → AI, only when you invoke the action.",
             enabled_by_default: true,
             activate: crate::ui::ai::activate_organize,
             runtime: None,

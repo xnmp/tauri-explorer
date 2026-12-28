@@ -10,7 +10,7 @@
 //! relocation record must not also produce a path-only Move action.
 use super::{
     admission,
-    copy_session::{Conflict, Control, Inspection, Work},
+    copy_session::{conflict, Control, Inspection, Removed, Resolution, Work},
     file_ops, move_execution,
     move_plan::MovePlan,
     mutation::FileMutationReceipt,
@@ -43,7 +43,7 @@ impl Work for MoveWork {
     async fn apply(
         &self,
         inspection: Inspection,
-        overwrite: bool,
+        resolution: Resolution,
         control: Arc<Control>,
         progress: Arc<dyn Fn(crate::progress::ByteProgress) + Send + Sync>,
     ) -> WorkerCompletion<FileMutationReceipt> {
@@ -66,7 +66,7 @@ impl Work for MoveWork {
                 }
             }
         };
-        let target = destination.join(name);
+        let mut target = destination.join(name);
         // Relocating an entry to the directory it already occupies is a
         // success that touches nothing. Reporting it as a conflict or an
         // overwrite would let a same-directory paste destroy the entry.
@@ -78,6 +78,27 @@ impl Work for MoveWork {
                 warning: None,
             };
         }
+
+        if resolution == Resolution::KeepBoth {
+            let (folder, taken) = (destination.to_path_buf(), source.to_path_buf());
+            let free = files::run_blocking(move || {
+                let name = taken.file_name().expect("checked above");
+                Ok(file_ops::generate_copy_name(&folder, name, taken.is_dir()))
+            });
+            target = match free.await {
+                Ok(target) => target,
+                Err(error) => {
+                    return WorkerCompletion {
+                        result: Err(error),
+                        warning: None,
+                    }
+                }
+            };
+        }
+        let displace = match resolution {
+            Resolution::Replace(displace) => Some(displace),
+            Resolution::Free | Resolution::KeepBoth => None,
+        };
 
         let tracker = ProgressTracker::new(
             None,
@@ -101,7 +122,7 @@ impl Work for MoveWork {
             // so an un-prompted conflict must fail closed here. A target that
             // appears after this check is still safe: the durable overwrite
             // retains the displaced original rather than discarding it.
-            if !overwrite && fs::symlink_metadata(&target).is_ok() {
+            if displace.is_none() && fs::symlink_metadata(&target).is_ok() {
                 return WorkerCompletion {
                     result: Err(AppError::AlreadyExists(target.display().to_string())),
                     warning: None,
@@ -130,12 +151,8 @@ impl Work for MoveWork {
         // level 3). Plugin moves used to lose this admission when they went
         // through the single-item `move_entry` command's own plan instead of
         // this session's `file_ops::move_entry_impl` shortcut (#881 follow-up).
-        let plan = match MovePlan::new(
-            inspection.source.clone(),
-            inspection.destination.clone(),
-            overwrite,
-        ) {
-            Ok(plan) => plan,
+        let plan = match MovePlan::new(inspection.source.clone(), inspection.destination.clone()) {
+            Ok(plan) => plan.into_target(target, displace),
             Err(error) => {
                 return WorkerCompletion {
                     result: Err(error),
@@ -160,6 +177,32 @@ impl Work for MoveWork {
         })
         .await;
         map_completion(outcome.completion, &inspection)
+    }
+
+    async fn merged(&self, source: String) -> Option<Result<Removed, AppError>> {
+        let folder = match crate::wire_path::decode(&source) {
+            Ok(folder) => folder.into_owned(),
+            Err(error) => return Some(Err(error)),
+        };
+        let listed = folder.clone();
+        let empty = files::run_blocking(move || Ok(fs::read_dir(listed)?.next().is_none())).await;
+        match empty {
+            Ok(true) => {}
+            // Something was skipped, failed or arrived: the folder stays.
+            Ok(false) => return None,
+            Err(error) => return Some(Err(error)),
+        }
+        // Through the trash, so that Undo has a folder to move back into.
+        Some(
+            match files::trash::trash_admitted(folder.clone(), &self.runtime).await {
+                Err(AppError::TrashUnavailable(_)) => {
+                    files::run_blocking(move || Ok(fs::remove_dir(folder)?))
+                        .await
+                        .map(|()| (None, None))
+                }
+                removed => removed,
+            },
+        )
     }
 }
 
@@ -199,18 +242,12 @@ fn inspect(source: String, destination: String, remaining: usize) -> Result<Insp
         None
     } else {
         target_meta.as_ref().map(|meta| {
-            let original = files::metadata_to_entry_with_git_repo_probe(&target, meta, false);
-            let source_entry =
-                files::metadata_to_entry_with_git_repo_probe(&physical_source, &source_meta, false);
-            Conflict {
-                file_name: crate::wire_path::lossy(&crate::wire_path::encode(name)).into_owned(),
-                source_path: source.clone(),
+            conflict(
+                &source,
                 remaining,
-                source_size: source_entry.size,
-                source_modified: source_entry.modified,
-                dest_size: original.size,
-                dest_modified: original.modified,
-            }
+                (&physical_source, &source_meta),
+                (&target, meta),
+            )
         })
     };
     Ok(Inspection {

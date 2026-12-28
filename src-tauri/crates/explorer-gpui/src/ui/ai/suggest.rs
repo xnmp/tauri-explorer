@@ -327,14 +327,11 @@ impl SuggestView {
                     let outcome = task.await;
                     this.update(cx, |this, cx| {
                         let error = match &outcome {
-                            Some(o) if o.errors.is_empty() && !o.created.is_empty() => None,
+                            Some(o) if o.first_error().is_none() && !o.created.is_empty() => None,
                             Some(o) if o.cancelled => Some("The move was cancelled".to_string()),
-                            Some(o) => Some(
-                                o.errors
-                                    .first()
-                                    .cloned()
-                                    .unwrap_or_else(|| "Nothing was moved".into()),
-                            ),
+                            Some(o) => {
+                                Some(o.first_error().unwrap_or("Nothing was moved").to_string())
+                            }
                             None => Some("The move did not run".into()),
                         };
                         match error {

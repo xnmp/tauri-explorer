@@ -6,12 +6,13 @@
 use super::admission::{Admit, Settle};
 use super::batch::{self, BatchPlan};
 pub use super::batch::{FileBatchOutcome, FileFailure};
-use super::mutation::PublishedEntry;
+use super::mutation::{PublishedEntry, Trashed};
 use super::trash_artifact::RestoreRequest;
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+use super::trash_artifact::TrashArtifact;
 #[cfg(target_os = "windows")]
 use super::trash_artifact::TrashSuccess;
 use crate::error::AppError;
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 use std::path::Path;
 use std::sync::Arc;
 
@@ -28,7 +29,7 @@ fn trash_or_remove(path: &Path) -> Result<(), AppError> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-fn trash_path(path: &str) -> Result<(), AppError> {
+fn trash_path(path: &str) -> Result<Option<super::trash_origins::Record>, AppError> {
     let pathbuf = crate::wire_path::decode(path)?.into_owned();
     // lstat preserves broken symlinks and reports actual permission/IO errors.
     std::fs::symlink_metadata(&pathbuf)?;
@@ -46,7 +47,129 @@ fn trash_path(path: &str) -> Result<(), AppError> {
             );
         }
     }
-    trash_or_remove(&pathbuf)
+    trash_or_remove(&pathbuf).map(|()| None)
+}
+
+/// Whether `path` could go to the trash, as far as reading alone can tell.
+/// [`AppError::TrashUnavailable`]: its volume has none.
+pub fn probe(path: &Path) -> Result<(), AppError> {
+    #[cfg(target_os = "linux")]
+    {
+        super::freedesktop_trash::Context::new()?.probe(path)
+    }
+    #[cfg(not(target_os = "linux"))]
+    if super::is_network_share(path) {
+        Err(AppError::TrashUnavailable(format!(
+            "{} is on a network location, which has none",
+            path.display()
+        )))
+    } else {
+        Ok(())
+    }
+}
+
+/// [`probe`], and on Linux creates the volume's trash folder if it has none
+/// yet, which only then shows whether the volume can hold one (#1550). For a
+/// caller about to do long work before it trashes `path`.
+pub fn ensure_available(path: &Path) -> Result<(), AppError> {
+    #[cfg(target_os = "linux")]
+    {
+        super::freedesktop_trash::Context::new()?.open_for(path)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        probe(path)
+    }
+}
+
+/// Trashes one entry from a blocking worker that already owns `path`, so
+/// without a second admission. An `Err` other than
+/// [`AppError::MutationUncertain`] left it in place; unlike a deletion, an
+/// entry whose location has no trash is refused, never removed.
+pub fn trash_owned(path: &Path) -> Result<(Option<Trashed>, Option<String>), AppError> {
+    probe(path)?;
+    let plan = one(path)?;
+    only(path, crate::executor::block_on(run_recorded(plan))?)
+}
+
+/// [`trash_owned`] for a caller that owns nothing yet.
+pub async fn trash_admitted(
+    path: std::path::PathBuf,
+    admission: &super::admission::Runtime,
+) -> Result<(Option<Trashed>, Option<String>), AppError> {
+    let probed = path.clone();
+    super::run_blocking(move || probe(&probed)).await?;
+    let plan = one(&path)?;
+    #[cfg(target_os = "linux")]
+    let outcome = delete(plan, admission, false).await?;
+    #[cfg(not(target_os = "linux"))]
+    let outcome = {
+        let _ = admission;
+        run_recorded(plan).await?
+    };
+    only(&path, outcome)
+}
+
+fn one(path: &Path) -> Result<BatchPlan, AppError> {
+    BatchPlan::new(vec![crate::wire_path::encode_path(path).into_owned()])
+        .map_err(AppError::InvalidPath)
+}
+
+/// [`run_batch`], keeping the record macOS needs to put an entry back.
+async fn run_recorded(plan: BatchPlan) -> Result<FileBatchOutcome, AppError> {
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    {
+        run_batch(plan).await
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        Ok(batch::run_with_receipts(plan, |path, _| {
+            Ok(super::trash_artifact::TrashSuccess {
+                artifact: trash_path(path)?.map(|record| Arc::new(TrashArtifact::from(record))),
+                ..Default::default()
+            })
+        })
+        .await)
+    }
+}
+
+/// The result of a batch of one.
+fn only(
+    path: &Path,
+    mut outcome: FileBatchOutcome,
+) -> Result<(Option<Trashed>, Option<String>), AppError> {
+    let wire = crate::wire_path::encode_path(path).into_owned();
+    if outcome.succeeded.contains(&wire) {
+        let warning = outcome.warning_messages().next();
+        let entry = outcome.artifacts.remove(&wire);
+        return Ok((
+            entry.map(|artifact| Trashed {
+                path: wire,
+                artifact,
+            }),
+            warning,
+        ));
+    }
+    let refused = outcome.trash_unavailable.contains(&wire);
+    match (outcome.failed.pop(), outcome.worker_error.is_some()) {
+        (Some(failure), false) if refused => Err(AppError::TrashUnavailable(failure.error)),
+        (Some(failure), false) => Err(AppError::Other(failure.error)),
+        _ => Err(AppError::MutationUncertain(
+            outcome
+                .failure_message()
+                .unwrap_or_else(|| "Moving the item to trash did not finish".into()),
+        )),
+    }
+}
+
+/// Puts what [`trash_owned`] took back in its place, never over anything.
+pub fn restore_owned(Trashed { path, artifact }: Trashed) -> Result<(), AppError> {
+    let request = RestoreRequest { path, artifact };
+    let outcome = crate::executor::block_on(restore(vec![request], &super::admission::Unadmitted))?;
+    match outcome.failure_message() {
+        None => Ok(()),
+        Some(error) => Err(AppError::Other(error)),
+    }
 }
 
 #[cfg(test)]
@@ -107,7 +230,7 @@ pub async fn run_batch(plan: BatchPlan) -> Result<FileBatchOutcome, AppError> {
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
-        Ok(batch::run(plan, trash_path).await)
+        Ok(batch::run(plan, |path| trash_path(path).map(drop)).await)
     }
 }
 

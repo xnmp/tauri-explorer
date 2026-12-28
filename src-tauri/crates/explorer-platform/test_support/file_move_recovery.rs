@@ -75,7 +75,6 @@ fn assert_move_rejects_live_recovery_claim(claim: impl FnOnce(&MoveFixture) -> P
     let plan = MovePlan::new(
         fixture.source.to_string_lossy().into_owned(),
         fixture.destination.to_string_lossy().into_owned(),
-        false,
     )
     .unwrap();
 
@@ -109,7 +108,6 @@ fn admitted_move_executes_a_normal_file_move() {
     let plan = MovePlan::new(
         fixture.source.to_string_lossy().into_owned(),
         fixture.destination.to_string_lossy().into_owned(),
-        false,
     )
     .unwrap();
     let outcome = crate::executor::block_on(move_execution::execute(
@@ -139,7 +137,6 @@ fn admitted_move_resolves_parent_aliases_and_preserves_a_symlink_leaf() {
     let plan = MovePlan::new(
         source_alias.join("link.txt").to_string_lossy().into_owned(),
         destination_alias.to_string_lossy().into_owned(),
-        false,
     )
     .unwrap();
     let outcome = crate::executor::block_on(move_execution::execute(
@@ -181,7 +178,6 @@ fn resolved_move_uses_admitted_parent_after_requested_alias_retargets() {
     let plan = MovePlan::new(
         source.join("item.txt").to_string_lossy().into_owned(),
         requested_alias.to_string_lossy().into_owned(),
-        false,
     )
     .unwrap();
     let admission = crate::executor::block_on(runtime.clone().admit(plan.resources())).unwrap();
@@ -443,7 +439,7 @@ fn move_plan_rejects_invalid_or_unbounded_input_before_filesystem_work() {
         format!("/{}", "a".repeat(128 * 1024)),
     ] {
         assert!(
-            MovePlan::new(source.clone(), "/tmp/destination".into(), false).is_err(),
+            MovePlan::new(source.clone(), "/tmp/destination".into()).is_err(),
             "accepted source {source:?}"
         );
     }
@@ -454,7 +450,7 @@ fn move_plan_rejects_invalid_or_unbounded_input_before_filesystem_work() {
         format!("/{}", "a".repeat(128 * 1024)),
     ] {
         assert!(
-            MovePlan::new("/tmp/source".into(), destination.clone(), false).is_err(),
+            MovePlan::new("/tmp/source".into(), destination.clone()).is_err(),
             "accepted destination {destination:?}"
         );
     }

@@ -3,15 +3,15 @@
 //! (`ScmSidebarView.svelte`'s Discard / Remove). Each is a
 //! [`modal::Dialog`]: the shared modal draws them all.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use futures::channel::oneshot;
 use gpui_kit::{App, WeakEntity, Window};
 
-use crate::domain::dialog::{self, conflict_buttons, ConflictButton, DeleteDialog, Span};
+use crate::domain::dialog::{self, ConflictButton, DeleteDialog, Fate, Span};
 use crate::domain::format::{compact_relative_time, format_size};
-use crate::model::mutations::{self, Answer, Conflict, EntryFacts};
+use crate::model::mutations::{self, Answer, Choice, Conflict, EntryFacts, Replaced};
 use crate::ui::modal::{self, Action, Block, Callback, Card, Icon, Kind, ModalId};
 use crate::ui::pane::PaneView;
 
@@ -31,10 +31,10 @@ pub fn delete_dialog(content: DeleteDialog, confirm: Callback) -> modal::Dialog 
         icon: Icon::Critical,
         title: content.title,
         body,
-        rows: vec![vec![
+        actions: vec![
             Action::new("confirm-cancel", "Cancel", Kind::Secondary, None),
             Action::new("confirm-ok", content.confirm, Kind::Danger, Some(confirm)),
-        ]],
+        ],
         // The dialog itself has focus, so Enter confirms; Tab reaches the
         // buttons, and a focused one takes Enter instead.
         initial: None,
@@ -103,10 +103,10 @@ pub fn confirm_cancel_first(
             icon: Icon::None,
             title,
             body: vec![Block::Message(body)],
-            rows: vec![vec![
+            actions: vec![
                 Action::new("confirm-cancel", "Cancel", Kind::Secondary, None),
                 Action::new("confirm-ok", ok, Kind::Danger, Some(Rc::new(confirm))),
-            ]],
+            ],
             initial: Some(0),
             enter: None,
             backdrop_closes: true,
@@ -123,12 +123,23 @@ pub fn conflict_dialog(
     now_ms: i64,
     answer: Rc<dyn Fn(Answer)>,
 ) -> modal::Dialog {
-    let (source, existing) = mutations::conflict_facts(conflict);
-    let details = conflict_details(source, existing, now_ms);
-    let mut body = vec![Block::Message(vec![
-        Span::strong(conflict.file_name.clone()),
-        Span::plain(" already exists in this folder."),
-    ])];
+    let (incoming, existing) = (conflict.source_is_dir, conflict.dest_is_dir);
+    let fate = match conflict.replaced {
+        Replaced::Trash => Fate::Bin,
+        Replaced::Permanent => Fate::Deleted,
+        Replaced::Recovery => Fate::Recovery,
+    };
+    let text = dialog::conflict_text(
+        &conflict.file_name,
+        &conflict.folder,
+        incoming,
+        existing,
+        fate,
+    );
+    let mut body = vec![Block::Message(text.message)];
+    let kinds = (incoming != existing).then_some((incoming, existing));
+    let (source, dest) = mutations::conflict_facts(conflict);
+    let details = conflict_details(source, dest, kinds, now_ms);
     if !details.is_empty() {
         body.push(Block::Facts(
             details
@@ -137,50 +148,46 @@ pub fn conflict_dialog(
                 .collect(),
         ));
     }
-    let rows: Vec<Vec<Action>> = conflict_buttons(conflict.remaining)
-        .into_iter()
-        .map(|row| {
-            row.into_iter()
-                .map(|b| {
-                    let (id, kind, choice) = match b {
-                        ConflictButton::Replace => (
-                            "conflict-replace",
-                            Kind::Primary,
-                            Answer::Replace { all: false },
-                        ),
-                        ConflictButton::Skip => (
-                            "conflict-skip",
-                            Kind::Secondary,
-                            Answer::Skip { all: false },
-                        ),
-                        ConflictButton::ReplaceAll(_) => (
-                            "conflict-replace-all",
-                            Kind::Primary,
-                            Answer::Replace { all: true },
-                        ),
-                        ConflictButton::SkipAll(_) => (
-                            "conflict-skip-all",
-                            Kind::Secondary,
-                            Answer::Skip { all: true },
-                        ),
-                        ConflictButton::Cancel => ("conflict-cancel", Kind::Quiet, Answer::Cancel),
-                    };
-                    let answer = answer.clone();
-                    let run: Callback = Rc::new(move |_, _| answer(choice));
-                    Action::new(id, b.label(), kind, Some(run))
-                })
-                .collect()
-        })
-        .collect();
-    let cancel = rows.iter().map(Vec::len).sum::<usize>() - 1;
+    body.push(Block::Note(text.note));
+    let all = Rc::new(Cell::new(false));
+    if conflict.remaining > 0 {
+        body.push(Block::Check {
+            id: "conflict-all",
+            text: text.all.into(),
+            on: all.clone(),
+        });
+    }
+    let first = text.buttons[0];
+    let action = |button: ConflictButton| {
+        let (id, choice) = match button {
+            ConflictButton::Merge => ("conflict-merge", Some(Choice::Merge)),
+            ConflictButton::Replace => ("conflict-replace", Some(Choice::Overwrite)),
+            ConflictButton::KeepBoth => ("conflict-keep-both", Some(Choice::KeepBoth)),
+            ConflictButton::Skip => ("conflict-skip", Some(Choice::Skip)),
+            ConflictButton::Cancel => ("conflict-cancel", None),
+        };
+        let kind = match button {
+            ConflictButton::Replace if fate == Fate::Deleted => Kind::Danger,
+            ConflictButton::Cancel => Kind::Quiet,
+            _ if button == first => Kind::Primary,
+            _ => Kind::Secondary,
+        };
+        let (answer, all) = (answer.clone(), all.clone());
+        let run: Callback = Rc::new(move |_, _| {
+            answer(choice.map_or(Answer::Cancel, |c| Answer::Choose(c, all.get())))
+        });
+        Action::new(id, button.label(), kind, Some(run))
+    };
+    let actions: Vec<Action> = text.buttons.iter().copied().map(action).collect();
+    let cancel = actions.len() - 1;
     let dismiss = answer.clone();
     modal::Dialog {
         id: "conflict-dialog",
         card: Card::Conflict,
         icon: Icon::Caution,
-        title: "File already exists".into(),
+        title: text.title.into(),
         body,
-        rows,
+        actions,
         // The safe default: Cancel has focus, so Enter cancels.
         initial: Some(cancel),
         enter: None,
@@ -214,29 +221,32 @@ pub fn ask_conflict(
 /// The conflict prompt's comparison lines, as `ConflictDialog.svelte`
 /// shows them: a "Source" and an "Existing" line, each with the size (files
 /// with content only) and the compact modified age; a side with neither is
-/// left out.
+/// left out. `kinds` (is each a folder?) says which is which when they differ.
 pub fn conflict_details(
     source: EntryFacts,
     existing: EntryFacts,
+    kinds: Option<(bool, bool)>,
     now_ms: i64,
 ) -> Vec<(&'static str, Vec<String>)> {
-    [("Source", source), ("Existing", existing)]
-        .into_iter()
-        .filter_map(|(label, facts)| {
-            let meta: Vec<String> = facts
-                .size
-                .filter(|&s| s > 0)
-                .map(format_size)
-                .into_iter()
-                .chain(
-                    facts
-                        .modified_ms
-                        .map(|at| compact_relative_time(now_ms - at)),
-                )
-                .collect();
-            (!meta.is_empty()).then_some((label, meta))
-        })
-        .collect()
+    let kind = |folder: bool| if folder { "Folder" } else { "File" }.to_string();
+    [
+        ("Source", source, kinds.map(|k| kind(k.0))),
+        ("Existing", existing, kinds.map(|k| kind(k.1))),
+    ]
+    .into_iter()
+    .filter_map(|(label, facts, kind)| {
+        let meta: Vec<String> = kind
+            .into_iter()
+            .chain(facts.size.filter(|&s| s > 0).map(format_size))
+            .chain(
+                facts
+                    .modified_ms
+                    .map(|at| compact_relative_time(now_ms - at)),
+            )
+            .collect();
+        (!meta.is_empty()).then_some((label, meta))
+    })
+    .collect()
 }
 
 #[cfg(test)]
@@ -255,7 +265,7 @@ mod tests {
             modified_ms: Some(now - 3 * 86_400_000),
         };
         assert_eq!(
-            conflict_details(source, existing, now),
+            conflict_details(source, existing, None, now),
             [
                 ("Source", vec!["2 KB".to_string(), "5m".to_string()]),
                 ("Existing", vec!["10 bytes".to_string(), "3d".to_string()]),
@@ -272,8 +282,15 @@ mod tests {
             modified_ms: None,
         };
         assert_eq!(
-            conflict_details(folder, empty, now),
+            conflict_details(folder, empty, None, now),
             [("Source", vec!["now".to_string()])]
+        );
+        assert_eq!(
+            conflict_details(folder, empty, Some((true, false)), now),
+            [
+                ("Source", vec!["Folder".to_string(), "now".to_string()]),
+                ("Existing", vec!["File".to_string()]),
+            ]
         );
     }
 }

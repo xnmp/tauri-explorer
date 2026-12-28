@@ -61,6 +61,30 @@ impl Context {
         })
     }
 
+    /// Whether `path` has somewhere to go, without creating anything.
+    pub fn probe(&self, path: &Path) -> Result<(), AppError> {
+        self.prepare(path, &mut random_bytes).map(drop)
+    }
+
+    /// Opens or creates the trash folders `path` would go to.
+    pub fn open_for(&self, path: &Path) -> Result<(), AppError> {
+        let prepared = self.prepare(path, &mut random_bytes)?;
+        let opened = prepared
+            .layout
+            .execute()
+            .or_else(|error| match &prepared.fallback {
+                Some(fallback) => fallback.execute(),
+                None => Err(error),
+            });
+        match opened {
+            Ok(_) => Ok(()),
+            Err(error) if prepared.mounted => {
+                Err(plan::unavailable_on_mount(&prepared.original_path, error))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn trash(&mut self, path: &Path) -> Result<TrashSuccess, AppError> {
         self.trash_with_post_commit(path, |source, files, info| {

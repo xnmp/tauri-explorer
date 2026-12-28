@@ -16,7 +16,7 @@ use gpui_kit::{App, Task, WeakEntity, Window};
 
 use crate::domain::bookmark_drop::Source;
 use crate::domain::wire;
-use crate::model::jobs::JobKind;
+use crate::model::jobs::{Failure, JobKind, Retry};
 use crate::model::mutations::{
     self, Answer, ClientId, Control, Direction, HistoryReply, TransferMode, TransferOutcome,
 };
@@ -290,9 +290,31 @@ pub fn toast_for(
     }
 }
 
+/// What `outcome` leaves in the jobs panel, whose Retry runs the failed
+/// items again as a new transfer.
+fn failure(
+    outcome: &TransferOutcome,
+    sources: &[String],
+    mode: TransferMode,
+    pane: WeakEntity<PaneView>,
+) -> Option<Failure> {
+    let (text, items) = mutations::transfer_report(outcome, sources, mode)?;
+    let groups = mutations::retries(outcome);
+    let retry = (!groups.is_empty()).then(|| -> Retry {
+        Rc::new(move |window, cx| {
+            for (dest, sources) in &groups {
+                let sources = sources.iter().map(|s| wire::native(s)).collect();
+                let dest = wire::native(dest);
+                run_transfer(pane.clone(), sources, mode, dest, None, window, cx).detach();
+            }
+        })
+    });
+    Some(Failure { text, items, retry })
+}
+
 /// Copies or moves `sources` into `dest` through the platform's ordered
-/// session (`files::copy_session`), asking Replace / Skip / Replace All /
-/// Skip All / Cancel per conflict, and reports the outcome to `pane`
+/// session (`files::copy_session`), asking what to do with each conflict
+/// (`ui::dialogs::conflict_dialog`), and reports the outcome to `pane`
 /// (`PaneView::finish_transfer`). One history entry covers the whole
 /// transfer, so one Undo reverts it (#163).
 ///
@@ -321,34 +343,50 @@ pub fn run_transfer(
     let wire_sources: Vec<String> = sources.iter().map(|p| wire::to_wire(p)).collect();
     let wire_dest = wire::to_wire(&dest);
     let app = cx.to_async();
+    let control = Arc::new(Control::new(session.owner.clone()));
+    let label = match wire_sources.as_slice() {
+        [one] => wire::display(crate::domain::paths::basename(one)),
+        many => format!("{} items", many.len()),
+    };
+    let kind = match mode {
+        TransferMode::Copy => JobKind::Copy,
+        TransferMode::Move => JobKind::Move,
+    };
+    let cancel = crate::ui::jobs::session_canceller(control.clone(), session.owner.clone());
+    let job = crate::ui::jobs::start(kind, label, Some(cancel), cx);
     window.spawn(cx, async move |cx| {
-        let _turn = turn.lock().await;
+        // Listed while it waits, so that it can be cancelled there.
+        let _turn = match turn.try_lock() {
+            Some(turn) => turn,
+            None => {
+                app.update(|cx| cx.global_mut::<AppState>().jobs.wait(job));
+                let next = std::pin::pin!(turn.lock());
+                let stopped = std::pin::pin!(async {
+                    futures::future::select(
+                        std::pin::pin!(control.cancelled.retired()),
+                        std::pin::pin!(session.owner.retired()),
+                    )
+                    .await;
+                });
+                match futures::future::select(stopped, next).await {
+                    futures::future::Either::Left(_) => {
+                        app.update(|cx| crate::ui::jobs::finish(job, Ok(()), true, cx));
+                        return Some(TransferOutcome {
+                            cancelled: true,
+                            ..Default::default()
+                        });
+                    }
+                    futures::future::Either::Right((turn, _)) => turn,
+                }
+            }
+        };
         // Counted from its turn: a transfer queued behind a prompt waits on
         // the user too.
         let _busy = Counted::new(&work_count);
-        let control = Arc::new(Control::new(session.owner.clone()));
-        let total = wire_sources.len();
-        let job = cx
-            .update(|_, cx| {
-                let label = match wire_sources.as_slice() {
-                    [one] => wire::display(crate::domain::paths::basename(one)),
-                    many => format!("{} items", many.len()),
-                };
-                let kind = match mode {
-                    TransferMode::Copy => JobKind::Copy,
-                    TransferMode::Move => JobKind::Move,
-                };
-                crate::ui::jobs::start(
-                    kind,
-                    label,
-                    Some(crate::ui::jobs::session_canceller(
-                        control.clone(),
-                        session.owner.clone(),
-                    )),
-                    cx,
-                )
-            })
-            .unwrap_or_default();
+        app.update(|cx| {
+            let now = AppState::clock_ms(cx);
+            cx.global_mut::<AppState>().jobs.begin(job, now);
+        });
         let (tx, mut events) = mpsc::unbounded();
         let request = mutations::Transfer {
             mode,
@@ -365,6 +403,8 @@ pub fn run_transfer(
             let owner = session.owner.clone();
             let prompt_open = prompt_open.clone();
             cx.spawn(async move |cx| {
+                // Merging a folder adds its files to the count.
+                let mut total = 0;
                 while let Some(event) = events.next().await {
                     let (item, nonce, conflict) = match event {
                         mutations::Event::Conflict {
@@ -378,6 +418,10 @@ pub fn run_transfer(
                                 cx.global_mut::<AppState>().jobs.apply(job, total, &event)
                             })
                             .ok();
+                            continue;
+                        }
+                        mutations::Event::Started { total: now, .. } => {
+                            total = now;
                             continue;
                         }
                         _ => continue,
@@ -411,28 +455,22 @@ pub fn run_transfer(
         } else {
             handler.await;
         }
-        let outcome = mutations::transfer_outcome(forward, &wire_sources, mode);
+        let outcome = mutations::transfer_outcome(forward, &wire_sources, &wire_dest, mode);
         // App-level, so it happens even if this window closed meanwhile.
         app.update(|cx| {
-            let result = match outcome.errors.first() {
-                Some(e) => Err(e.clone()),
-                None => Ok(()),
-            };
-            crate::ui::jobs::finish(job, result, outcome.cancelled, cx);
+            let failure = failure(&outcome, &wire_sources, mode, pane.clone());
+            // What failed before a cancel failed all the same.
+            let cancelled = outcome.cancelled && failure.is_none();
+            crate::ui::jobs::finish(job, failure.map_or(Ok(()), Err), cancelled, cx);
             publish(outcome.affected.clone(), cx);
             // Moved entries keep their Date opened (`moveOpenHistory`).
-            for (from, to) in outcome.moved_sources.iter().zip(&outcome.created) {
+            for (from, to) in &outcome.moved {
                 crate::ui::opened::moved(from, to, cx);
             }
             if let Some(origin) = origin {
-                match outcome.errors.first() {
-                    Some(e) => toast(origin, ToastKind::Error, e.clone(), cx),
-                    None => {
-                        if let Some(message) = transfer_message(outcome.created.len(), mode, &dest)
-                        {
-                            toast(origin, ToastKind::Info, message, cx);
-                        }
-                    }
+                let message = transfer_message(outcome.created.len(), mode, &dest);
+                if let (None, Some(message)) = (outcome.first_error(), message) {
+                    toast(origin, ToastKind::Info, message, cx);
                 }
             }
         });

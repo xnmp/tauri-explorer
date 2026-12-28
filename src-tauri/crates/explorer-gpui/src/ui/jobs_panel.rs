@@ -35,7 +35,7 @@ fn run(action: JobAction, client: u64, window: &mut Window, cx: &mut App) {
     match action {
         JobAction::Cancel(JobRef::Job(id)) => jobs::cancel(id, cx),
         JobAction::Cancel(JobRef::Package(key)) => jobs::control(client, key, Control::Cancel, cx),
-        JobAction::Retry(id) => jobs::retry(id, cx),
+        JobAction::Retry(id) => jobs::retry(id, window, cx),
         JobAction::Dismiss(job) => jobs::dismiss(client, job, cx),
         JobAction::Reveal(path) => {
             let workspace = AppState::get(cx).workspace(client);
@@ -64,6 +64,29 @@ fn small(
         .text_color(color)
         .child(text.clone().test_text(text))
         .test_support()
+}
+
+/// A transfer's failed items: each name over its reason.
+fn failed_items(ix: usize, failed: &[(String, String)], tk: &Tokens) -> impl IntoElement {
+    let (name, reason) = (tk.c(|t| t.text_primary), tk.c(|t| t.text_tertiary));
+    div()
+        .id(("job-row-failed", ix))
+        .test_support()
+        .mt(tk.px(6.))
+        .flex()
+        .flex_col()
+        .gap(tk.px(6.))
+        .children(failed.iter().enumerate().map(|(n, (item, error))| {
+            let id = |part: &str| SharedString::from(format!("job-row-failed-{part}-{ix}-{n}"));
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .child(small(id("name"), item.clone(), name, true, tk))
+                .when(!error.is_empty(), |d| {
+                    d.child(small(id("reason"), error.clone(), reason, false, tk))
+                })
+        }))
 }
 
 fn action_button(
@@ -412,6 +435,9 @@ fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, client: u64) -> AnyElement
                         .clone()
                         .map(|e| small(("job-row-error", ix), e, critical, !dialog, tk)),
                 )
+                .when(!r.failed.is_empty(), |d| {
+                    d.child(failed_items(ix, &r.failed, tk))
+                })
                 .children(
                     r.control_error
                         .clone()

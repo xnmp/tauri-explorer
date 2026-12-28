@@ -340,11 +340,15 @@ it with simulated keys and clicks. They assert results on disk, in git and in th
 
 Paste and drop: the platform's ordered session plans each item when its
 turn comes and checks it again when it runs (`files::copy_session`); the
-shell only answers its conflict events (`ui::mutations::run_transfer`,
-Replace / Skip / Replace All / Skip All / Cancel; dismissing the prompt is
-Cancel) and trims a Cut clipboard to the items that did not move. Transfers
-from this process run one at a time, across all windows, so a conflict
-describes the folder as the previous transfer left it. A drop skips items
+shell only answers its conflict events (`ui::mutations::run_transfer`:
+Merge for two folders, Replace, Keep Both, Skip or Cancel, once or for every
+such conflict left; dismissing the prompt is Cancel) and trims a Cut
+clipboard to the items that did not move. Replace moves the old item to the
+Recycle Bin, and Undo brings it back; where there is none, the prompt says it
+deletes. Transfers from this process run one at a time, across all windows,
+so a conflict describes the folder as the previous transfer left it; one
+waiting for its turn is listed as Waiting and can be cancelled. What failed
+stays in the jobs panel, item by item, with Retry (#2485). A drop skips items
 that are the target folder or contain it; Ctrl-dropping into an item's own
 folder duplicates it.
 

@@ -21,10 +21,10 @@ use explorer_platform::files::mutation::FileMutationReceipt;
 pub use explorer_platform::file_history::model::{Action, ClientId, Direction, Summary};
 pub use explorer_platform::file_history::service::{
     app_recovery_storage, runtime, transfer_outcome, ChangedDirs, Forward, HistoryReply, Transfer,
-    TransferMode, TransferOutcome,
+    TransferFailure, TransferMode, TransferOutcome,
 };
 pub use explorer_platform::files::copy_session::{
-    Choice, Conflict, Control, Decision, Event, ItemOutcome, Outcome as SessionOutcome,
+    Choice, Conflict, Control, Decision, Event, ItemOutcome, Outcome as SessionOutcome, Replaced,
 };
 pub use explorer_platform::files::recovery::model::{
     RecoveryChoice, RecoveryItem, RecoverySnapshot,
@@ -275,16 +275,15 @@ pub fn drop_sources(
 /// (Esc, the close button, the backdrop) is `Cancel`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
-    Replace { all: bool },
-    Skip { all: bool },
+    /// The choice, and whether it goes for every such conflict left.
+    Choose(Choice, bool),
     Cancel,
 }
 
 impl Answer {
     pub fn decision(self) -> Decision {
         let (choice, apply_to_all) = match self {
-            Answer::Replace { all } => (Choice::Overwrite, all),
-            Answer::Skip { all } => (Choice::Skip, all),
+            Answer::Choose(choice, all) => (choice, all),
             Answer::Cancel => (Choice::Cancel, false),
         };
         Decision {
@@ -292,6 +291,70 @@ impl Answer {
             apply_to_all,
         }
     }
+}
+
+/// How many failed items a job's row names.
+const NAMED: usize = 50;
+
+/// What a copy or move of `sources` that did not wholly succeed says until
+/// it is dismissed: "488 copied, 3 skipped, 9 failed", and each failed item
+/// with its reason. `None` when nothing failed (#2485).
+pub fn transfer_report(
+    outcome: &TransferOutcome,
+    sources: &[String],
+    mode: TransferMode,
+) -> Option<(String, Vec<(String, String)>)> {
+    if let Some(error) = &outcome.error {
+        return Some((error.clone(), Vec::new()));
+    }
+    let failures = &outcome.failures;
+    match (sources, failures.as_slice()) {
+        (_, []) => return None,
+        // The row already names it.
+        ([only], [failure]) if *only == failure.source => {
+            return Some((failure.error.clone(), Vec::new()))
+        }
+        _ => {}
+    }
+    let done = match mode {
+        TransferMode::Copy => "copied",
+        TransferMode::Move => "moved",
+    };
+    let counts = [
+        (outcome.done, done),
+        (outcome.skipped, "skipped"),
+        (failures.len(), "failed"),
+    ];
+    let summary: Vec<String> = counts
+        .iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, what)| format!("{count} {what}"))
+        .collect();
+    let mut named: Vec<(String, String)> = failures
+        .iter()
+        .take(NAMED)
+        .map(|failure| {
+            let name = crate::domain::paths::basename(&failure.source);
+            (crate::domain::wire::display(name), failure.error.clone())
+        })
+        .collect();
+    if let Some(more) = failures.len().checked_sub(NAMED).filter(|more| *more > 0) {
+        named.push((format!("and {more} more"), String::new()));
+    }
+    Some((summary.join(", "), named))
+}
+
+/// The failed items of `outcome` that can run again, by the folder they were
+/// to go into.
+pub fn retries(outcome: &TransferOutcome) -> Vec<(String, Vec<String>)> {
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    for failure in outcome.failures.iter().filter(|f| f.retryable) {
+        match groups.iter_mut().find(|(to, _)| *to == failure.destination) {
+            Some((_, sources)) => sources.push(failure.source.clone()),
+            None => groups.push((failure.destination.clone(), vec![failure.source.clone()])),
+        }
+    }
+    groups
 }
 
 /// What the conflict prompt shows about one side of a conflict, so Replace
@@ -334,4 +397,80 @@ pub fn conflict_facts(conflict: &Conflict) -> (EntryFacts, EntryFacts) {
         facts(conflict.source_size, &conflict.source_modified),
         facts(conflict.dest_size, &conflict.dest_modified),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failure(source: &str, destination: &str, retryable: bool) -> TransferFailure {
+        TransferFailure {
+            source: source.into(),
+            destination: destination.into(),
+            error: format!("no {source}"),
+            retryable,
+        }
+    }
+
+    #[test]
+    fn a_partly_failed_transfer_counts_and_names_what_happened() {
+        let sources = ["/a/1".to_string(), "/a/2".into()];
+        let outcome = TransferOutcome {
+            done: 488,
+            skipped: 3,
+            failures: (0..60)
+                .map(|n| failure(&format!("/a/{n}"), "/to", true))
+                .collect(),
+            ..Default::default()
+        };
+        let (summary, named) = transfer_report(&outcome, &sources, TransferMode::Copy).unwrap();
+        assert_eq!(summary, "488 copied, 3 skipped, 60 failed");
+        assert_eq!(named[0], ("0".into(), "no /a/0".into()));
+        assert_eq!(named.len(), 51);
+        assert_eq!(named[50].0, "and 10 more");
+        let all_well = TransferOutcome {
+            skipped: 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            transfer_report(&all_well, &sources, TransferMode::Move),
+            None
+        );
+    }
+
+    #[test]
+    fn one_failed_item_gives_its_reason_alone() {
+        let outcome = TransferOutcome {
+            failures: vec![failure("/a/1", "/to", true)],
+            ..Default::default()
+        };
+        assert_eq!(
+            transfer_report(&outcome, &["/a/1".into()], TransferMode::Copy),
+            Some(("no /a/1".into(), Vec::new()))
+        );
+        // A file in a merged folder is not what the row names.
+        let (summary, named) =
+            transfer_report(&outcome, &["/a".into()], TransferMode::Move).unwrap();
+        assert_eq!((summary.as_str(), named.len()), ("1 failed", 1));
+    }
+
+    #[test]
+    fn a_retry_leaves_out_what_may_have_changed_files() {
+        let outcome = TransferOutcome {
+            failures: vec![
+                failure("/a/1", "/to", true),
+                failure("/a/album/2", "/to/album", true),
+                failure("/a/3", "/to", false),
+                failure("/a/4", "/to", true),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            retries(&outcome),
+            [
+                ("/to".to_string(), vec!["/a/1".to_string(), "/a/4".into()]),
+                ("/to/album".into(), vec!["/a/album/2".into()]),
+            ]
+        );
+    }
 }

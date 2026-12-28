@@ -295,7 +295,7 @@ impl execution::Operations for NativeOperations {
         }
     }
     async fn move_entry(&self, path: String, destination: String) -> execution::MoveResult {
-        let plan = match crate::files::move_plan::MovePlan::new(path, destination, false) {
+        let plan = match crate::files::move_plan::MovePlan::new(path, destination) {
             Ok(plan) => plan,
             Err(error) => {
                 return execution::MoveResult {

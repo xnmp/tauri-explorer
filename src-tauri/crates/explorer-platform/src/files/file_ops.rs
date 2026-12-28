@@ -10,6 +10,7 @@ use super::entry_plan::validate_entry_name;
 use super::entry_plan::EntryPlan;
 use super::parallel_io::{self, FanOut};
 use super::publication::{rename_noreplace, StagedEntry};
+use super::replacement::{self, Displace};
 use super::{
     mutation::{FileMutationReceipt, FileMutationRecovery},
     run_blocking,
@@ -417,7 +418,7 @@ pub fn execute_entry_impl(plan: EntryPlan) -> Result<FileMutationReceipt, AppErr
 /// Generate a unique copy name like "name - Copy.ext" or "name - Copy (2).ext".
 /// The name is composed on its wire spelling (whose `.` positions are the
 /// native ones) and decoded back, so undecodable bytes are kept exactly.
-fn generate_copy_name(
+pub fn generate_copy_name(
     dest_dir: &Path,
     source_name: &std::ffi::OsStr,
     is_directory: bool,
@@ -709,36 +710,47 @@ fn stage_copy(
     })
 }
 
-/// Build the replacement before displacing the destination. Failed publication
-/// restores without replacing a racing entry; retained originals outlive errors.
-#[cfg(any(test, feature = "test-support", not(target_os = "linux")))]
+/// [`copy_entry_overwriting_observed`] for the primitives' own tests, which
+/// check staging and rollback, not where the original goes.
+#[cfg(any(test, feature = "test-support"))]
 pub fn copy_entry_overwriting(
     source: &Path,
     dest_dir: &Path,
     target: &Path,
     tracker: &mut ProgressTracker,
 ) -> Result<FileMutationReceipt, AppError> {
-    copy_entry_overwriting_observed(source, dest_dir, target, tracker, None)
+    copy_entry_overwriting_observed(source, dest_dir, target, Displace::Delete, tracker, None)
 }
 
+/// Build the replacement before displacing the destination. Failed publication
+/// restores without replacing a racing entry; retained originals outlive errors.
 pub fn copy_entry_overwriting_observed(
     source: &Path,
     dest_dir: &Path,
     target: &Path,
+    displace: Displace,
     tracker: &mut ProgressTracker,
     observation: Option<&super::mutation::CopyObservation>,
 ) -> Result<FileMutationReceipt, AppError> {
+    if displace == Displace::Trash {
+        // Before staging: a refusal must not cost a whole copy first.
+        super::trash::ensure_available(target)?;
+    }
     let staged = stage_copy(source, dest_dir, tracker, observation)?;
     #[cfg(target_os = "linux")]
     validate_copy_observation(source, dest_dir, Some(true), observation)?;
     #[cfg(target_os = "linux")]
-    let (publication, displaced) = super::replacement::replace(target, || {
+    let (publication, displaced) = replacement::replace(target, displace, || {
         staged.publish_observed_in(target, observation.map(|observation| &observation.parent))
     })?;
     #[cfg(not(target_os = "linux"))]
-    let (_, displaced) = super::replacement::replace(target, || staged.publish(target))?;
-    displaced.discard();
-    let receipt = FileMutationReceipt::committed(target);
+    let (_, displaced) = replacement::replace(target, displace, || staged.publish(target))?;
+    let (displaced, warning) = displaced.settle();
+    let receipt = FileMutationReceipt {
+        displaced,
+        warning,
+        ..FileMutationReceipt::committed(target)
+    };
     #[cfg(target_os = "linux")]
     let receipt = FileMutationReceipt {
         publication: Some(std::sync::Arc::new(publication)),
@@ -758,6 +770,7 @@ pub async fn move_entry(
     run_blocking(move || move_entry_impl(source, dest_dir, overwrite)).await
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn move_entry_impl(
     source: String,
     dest_dir: String,
@@ -768,77 +781,106 @@ pub fn move_entry_impl(
 
 /// A move with an injected transfer step; the app's move-recovery tests
 /// drive cleanup failures through it.
+#[cfg(any(test, feature = "test-support"))]
 pub fn move_entry_with(
     source: String,
     dest_dir: String,
     overwrite: Option<bool>,
     move_entry: impl FnOnce(&Path, &Path, &Path) -> Result<Option<FileMutationRecovery>, AppError>,
 ) -> Result<FileMutationReceipt, AppError> {
-    let source_path = crate::wire_path::decode(&source)?.into_owned();
-    let dest_dir_path = crate::wire_path::decode(&dest_dir)?.into_owned();
+    let source = crate::wire_path::decode(&source)?;
+    let name = source
+        .file_name()
+        .ok_or_else(|| AppError::InvalidPath("Invalid source path".to_string()))?;
+    let target = crate::wire_path::decode(&dest_dir)?.join(name);
+    let displace = (overwrite == Some(true)).then_some(Displace::Delete);
+    move_to_with(&source, &target, displace, move_entry)
+}
 
-    if !entry_exists(&source_path) {
-        // Debug-format the raw string: multi-file DnD reports "path not
+/// Moves `source` to exactly `target`, displacing what is there only as
+/// `displace` allows.
+pub fn move_to(
+    source: &Path,
+    target: &Path,
+    displace: Option<Displace>,
+) -> Result<FileMutationReceipt, AppError> {
+    move_to_with(source, target, displace, perform_move)
+}
+
+fn move_to_with(
+    source: &Path,
+    target: &Path,
+    displace: Option<Displace>,
+    move_entry: impl FnOnce(&Path, &Path, &Path) -> Result<Option<FileMutationRecovery>, AppError>,
+) -> Result<FileMutationReceipt, AppError> {
+    let dest_dir = target
+        .parent()
+        .ok_or_else(|| AppError::InvalidPath("Move target requires a parent".into()))?;
+    if !entry_exists(source) {
+        // Debug-format the raw path: multi-file DnD reports "path not
         // found" (#253) and any hidden characters (percent-encoding, CR/LF
         // from uri-list parsing) must be visible in the log.
-        log::warn!("move_entry: source does not exist: {source:?} (dest_dir {dest_dir:?})");
-        return Err(AppError::NotFound(
-            crate::wire_path::lossy(&source).into_owned(),
-        ));
+        log::warn!("move_to: source does not exist: {source:?} (target {target:?})");
+        return Err(AppError::NotFound(source.display().to_string()));
     }
-
-    if !dest_dir_path.exists() {
-        log::warn!("move_entry: dest dir does not exist: {dest_dir:?} (source {source:?})");
+    if !dest_dir.exists() {
+        log::warn!("move_to: dest dir does not exist: {dest_dir:?} (source {source:?})");
         return Err(AppError::NotFound(format!(
             "Destination directory does not exist: {}",
-            crate::wire_path::lossy(&dest_dir)
+            dest_dir.display()
         )));
     }
 
-    let source_name = source_path
-        .file_name()
-        .ok_or_else(|| AppError::InvalidPath("Invalid source path".to_string()))?
-        .to_owned();
+    reject_dir_into_itself(source, dest_dir)?;
 
-    reject_dir_into_itself(&source_path, &dest_dir_path)?;
-
-    let target = dest_dir_path.join(&source_name);
-
-    let target_exists = entry_exists(&target);
-    if target_exists {
-        if !overwrite.unwrap_or(false) {
+    let displace = if entry_exists(target) {
+        let Some(displace) = displace else {
             return Err(AppError::AlreadyExists(target.display().to_string()));
-        }
-        if is_same_entry(&source_path, &target) {
+        };
+        if is_same_entry(source, target) {
             return Err(AppError::InvalidPath(format!(
                 "Source and destination are the same: {}",
-                source_path.display()
+                source.display()
             )));
         }
-    }
-
-    let (mut recovery, displaced) = if target_exists {
-        let (recovery, displaced) = super::replacement::replace(&target, || {
-            move_entry(&source_path, &dest_dir_path, &target)
-        })?;
-        (recovery, Some(displaced))
-    } else {
-        (move_entry(&source_path, &dest_dir_path, &target)?, None)
-    };
-    if let Some(displaced) = displaced {
-        if let Some(recovery) = &mut recovery {
-            // Both the committed destination and its displaced original may
-            // be necessary for recovery after partial source removal.
-            recovery.displaced_path =
-                Some(crate::wire_path::encode_path(&displaced.retain()).into_owned());
-        } else {
-            displaced.discard();
+        // Displacing the folder the source is in would take the source too.
+        if reject_dir_into_itself(target, source.parent().unwrap_or(source)).is_err() {
+            return Err(AppError::InvalidPath(format!(
+                "{} is inside the folder it would replace",
+                source.display()
+            )));
         }
-    }
+        Some(displace)
+    } else {
+        None
+    };
 
-    let mut receipt = FileMutationReceipt::committed(&target);
-    receipt.recovery = recovery;
-    Ok(receipt)
+    let Some(displace) = displace else {
+        let recovery = move_entry(source, dest_dir, target)?;
+        return Ok(FileMutationReceipt {
+            recovery,
+            ..FileMutationReceipt::committed(target)
+        });
+    };
+    let (mut recovery, displaced) =
+        replacement::replace(target, displace, || move_entry(source, dest_dir, target))?;
+    let (displaced, warning) = match &mut recovery {
+        // Both the committed destination and its displaced original may be
+        // necessary for recovery after partial source removal.
+        Some(recovery) => {
+            recovery.displaced_path = displaced
+                .retain()
+                .map(|path| crate::wire_path::encode_path(&path).into_owned());
+            (None, None)
+        }
+        None => displaced.settle(),
+    };
+    Ok(FileMutationReceipt {
+        recovery,
+        displaced,
+        warning,
+        ..FileMutationReceipt::committed(target)
+    })
 }
 
 /// Move `source` to `target`: rename when possible, staged copy+delete for

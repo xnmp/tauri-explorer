@@ -122,7 +122,7 @@ function fileExtension(name: string): string {
 // A shared collator is dramatically cheaper than String#localeCompare, which
 // re-derives locale data on every call — and sort comparators run
 // O(n·log n) times. Sorting 10k entries by name drops from ~50ms to a few ms.
-const nameCollator = new Intl.Collator();
+const nameCollator = new Intl.Collator(undefined, { numeric: true });
 
 /**
  * Sort file entries with directories first, then by specified field.

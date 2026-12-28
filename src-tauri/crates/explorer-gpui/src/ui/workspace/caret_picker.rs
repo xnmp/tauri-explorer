@@ -148,9 +148,9 @@ mod tests {
                 (".hidden", "/home/u/.hidden"),
                 ("Alpha", "/home/u/Alpha"),
                 ("beta", "/home/u/beta"),
-                // `Intl.Collator`'s default is not numeric.
-                ("item10", "/home/u/item10"),
+                // Numeric ordering (#2492).
                 ("item2", "/home/u/item2"),
+                ("item10", "/home/u/item10"),
             ]
             .map(|(a, b)| (a.to_string(), b.to_string()))
         );

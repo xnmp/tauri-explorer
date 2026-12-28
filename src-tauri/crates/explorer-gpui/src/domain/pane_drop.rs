@@ -12,18 +12,22 @@ use super::pane_tree::{Axis, Node, Side};
 /// What the middle of a pane does with the drag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Middle {
-    /// Nothing else takes it: the nearest edge wins over the whole pane.
+    /// Nothing else takes it: the whole pane splits ([`side_over`]).
     Splits,
     /// It has a meaning of its own (a move into the folder, a window), so
-    /// only the edges split.
+    /// only the edges split ([`side_near`]).
     Keeps,
 }
 
-/// How far in from an edge [`Middle::Keeps`] still splits: this share of
+/// How far in from an edge [`side_near`] still splits: this share of
 /// the pane, and at most this many design px.
 const EDGE_SHARE: f32 = 0.25;
 const EDGE_MAX: f32 = 160.0;
-/// How much further the lit side holds once lit, as a share of its zone, so
+/// How deep the bands at two opposite edges are in [`side_over`], as a share
+/// of the pane.
+const BAND: f32 = 0.375;
+/// How much further the lit side holds once lit, as a share of its zone
+/// or the pane, so
 /// a hand resting on a boundary does not flip it.
 const HOLD: f32 = 0.06;
 
@@ -37,36 +41,78 @@ pub fn sides_over_itself(held: Side) -> [Side; 3] {
     }
 }
 
-/// Which of the `sides` of `area` a drag at `at` opens a pane on. `lit` is
-/// the side already lit there, if any; it holds only as one of them.
-pub fn side_at(
+/// How far `at` is in from the edge of `area` on `side`, as a share of it.
+fn share(area: &Rect, at: (f32, f32), side: Side) -> f32 {
+    match side {
+        Side::Left => (at.0 - area.left) / area.width(),
+        Side::Right => (area.right - at.0) / area.width(),
+        Side::Up => (at.1 - area.top) / area.height(),
+        Side::Down => (area.bottom - at.1) / area.height(),
+    }
+}
+
+/// The side of `area` whose edge a drag at `at` is close to, if any. `lit` is
+/// the side already lit there.
+pub fn side_near(area: &Rect, at: (f32, f32), lit: Option<Side>, scale: f32) -> Option<Side> {
+    if area.is_empty() || !area.contains(at) {
+        return None;
+    }
+    let depth = |side: Side| {
+        let len = match side.axis() {
+            Axis::Row => area.width(),
+            Axis::Column => area.height(),
+        };
+        EDGE_SHARE.min(EDGE_MAX * scale / len)
+    };
+    let of_zone = |side| share(area, at, side) / depth(side);
+    let nearest = (Side::ALL.into_iter()).min_by(|a, b| of_zone(*a).total_cmp(&of_zone(*b)))?;
+    let side = lit
+        .filter(|lit| of_zone(*lit) <= of_zone(nearest) + HOLD)
+        .unwrap_or(nearest);
+    let limit = if lit == Some(side) { 1.0 + HOLD } else { 1.0 };
+    (of_zone(side) <= limit).then_some(side)
+}
+
+/// Which of the `sides` of `area` a drag at `at` is for, wherever on it that
+/// is: a band at each of two opposite edges, over the whole breadth, and
+/// between them the halves for the other two. A nearest-edge rule would leave
+/// a side almost nothing next to the corners. The bands are along the longer
+/// way, or, for something moved that is on side `held` already, on the two
+/// sides that change the split, since `held` changes nothing. `lit` is the
+/// side already lit there.
+pub fn side_over(
     area: &Rect,
     at: (f32, f32),
     sides: &[Side],
-    middle: Middle,
+    held: Option<Side>,
     lit: Option<Side>,
-    scale: f32,
 ) -> Option<Side> {
     if area.is_empty() || !area.contains(at) {
         return None;
     }
-    let depth = |len: f32| match middle {
-        Middle::Splits => len,
-        Middle::Keeps => (len * EDGE_SHARE).min(EDGE_MAX * scale),
+    let banded = |side: Side| match held {
+        Some(held) => side.axis() != held.axis(),
+        None => (side.axis() == Axis::Row) == (area.width() >= area.height()),
     };
-    let (w, h) = (depth(area.width()), depth(area.height()));
-    let share = |side| match side {
-        Side::Left => (at.0 - area.left) / w,
-        Side::Right => (area.right - at.0) / w,
-        Side::Up => (at.1 - area.top) / h,
-        Side::Down => (area.bottom - at.1) / h,
+    let zone = |at| {
+        let of = |side: &Side| share(area, at, *side);
+        let nearest =
+            |sides: &mut dyn Iterator<Item = Side>| sides.min_by(|a, b| of(a).total_cmp(&of(b)));
+        let sides = || sides.iter().copied();
+        nearest(&mut sides().filter(|s| banded(*s) && of(s) <= BAND))
+            .or_else(|| nearest(&mut sides().filter(|s| !banded(*s))))
+            .or_else(|| nearest(&mut sides()))
     };
-    let nearest = (sides.iter().copied()).min_by(|a, b| share(*a).total_cmp(&share(*b)))?;
-    let side = lit
-        .filter(|lit| sides.contains(lit) && share(*lit) <= share(nearest) + HOLD)
-        .unwrap_or(nearest);
-    let limit = if lit == Some(side) { 1.0 + HOLD } else { 1.0 };
-    (share(side) <= limit).then_some(side)
+    // The lit side holds while a little further towards it would still be it.
+    let (dx, dy) = (area.width() * HOLD, area.height() * HOLD);
+    let towards = |side| match side {
+        Side::Left => (at.0 - dx, at.1),
+        Side::Right => (at.0 + dx, at.1),
+        Side::Up => (at.0, at.1 - dy),
+        Side::Down => (at.0, at.1 + dy),
+    };
+    lit.filter(|lit| zone(towards(*lit)) == Some(*lit))
+        .or_else(|| zone(at))
 }
 
 /// The two boxes a split at `ratio` makes of `area`, `gap` apart.
@@ -193,42 +239,80 @@ mod tests {
         bottom: 650.0,
     };
 
-    fn side(at: (f32, f32), middle: Middle) -> Option<Side> {
-        side_at(&PANE, at, &Side::ALL, middle, None, 1.0)
+    fn near(at: (f32, f32), lit: Option<Side>) -> Option<Side> {
+        side_near(&PANE, at, lit, 1.0)
+    }
+
+    fn over(at: (f32, f32), held: Option<Side>) -> Option<Side> {
+        side_over(&PANE, at, &Side::ALL, held, None)
     }
 
     #[test]
     fn near_an_edge_every_drag_splits_on_that_side() {
-        for middle in [Middle::Splits, Middle::Keeps] {
-            assert_eq!(side((110.0, 350.0), middle), Some(Side::Left));
-            assert_eq!(side((1090.0, 350.0), middle), Some(Side::Right));
-            assert_eq!(side((600.0, 60.0), middle), Some(Side::Up));
-            assert_eq!(side((600.0, 640.0), middle), Some(Side::Down));
-            assert_eq!(side((99.0, 350.0), middle), None, "outside");
+        for at in [|p| near(p, None), |p| over(p, None)] {
+            assert_eq!(at((110.0, 350.0)), Some(Side::Left));
+            assert_eq!(at((1090.0, 350.0)), Some(Side::Right));
+            assert_eq!(at((600.0, 60.0)), Some(Side::Up));
+            assert_eq!(at((600.0, 640.0)), Some(Side::Down));
+            assert_eq!(at((99.0, 350.0)), None, "outside");
         }
     }
 
     #[test]
-    fn the_middle_splits_only_a_drag_nothing_else_takes() {
-        assert_eq!(side((590.0, 350.0), Middle::Splits), Some(Side::Left));
-        assert_eq!(side((600.0, 340.0), Middle::Splits), Some(Side::Up));
-        assert_eq!(side((600.0, 350.0), Middle::Keeps), None);
+    fn a_drag_with_a_use_for_the_middle_splits_only_near_an_edge() {
+        assert_eq!(near((600.0, 350.0), None), None);
         // 160px in, the most an edge reaches in a large pane, by the zoom.
-        assert_eq!(side((259.0, 350.0), Middle::Keeps), Some(Side::Left));
-        assert_eq!(side((261.0, 350.0), Middle::Keeps), None);
-        let zoomed = side_at(&PANE, (261.0, 350.0), &Side::ALL, Middle::Keeps, None, 1.5);
+        assert_eq!(near((259.0, 350.0), None), Some(Side::Left));
+        assert_eq!(near((261.0, 350.0), None), None);
+        let zoomed = side_near(&PANE, (261.0, 350.0), None, 1.5);
         assert_eq!(zoomed, Some(Side::Left));
+        // Lit, it holds a little past that.
+        assert_eq!(near((265.0, 350.0), Some(Side::Left)), Some(Side::Left));
+        assert_eq!(near((280.0, 350.0), Some(Side::Left)), None);
+    }
+
+    #[test]
+    fn any_other_splits_wherever_it_is() {
+        // The ends of the longer way over the whole breadth, then halves.
+        for y in [55.0, 350.0, 645.0] {
+            assert_eq!(over((470.0, y), None), Some(Side::Left), "{y}");
+            assert_eq!(over((730.0, y), None), Some(Side::Right), "{y}");
+        }
+        assert_eq!(over((480.0, 340.0), None), Some(Side::Up));
+        assert_eq!(over((720.0, 360.0), None), Some(Side::Down));
+        let tall = Rect::new(0.0, 0.0, 300.0, 1000.0);
+        let at = |p| side_over(&tall, p, &Side::ALL, None, None);
+        assert_eq!(at((5.0, 370.0)), Some(Side::Up));
+        assert_eq!(at((295.0, 630.0)), Some(Side::Down));
+        assert_eq!(at((140.0, 500.0)), Some(Side::Left));
+        assert_eq!(at((160.0, 500.0)), Some(Side::Right));
+    }
+
+    /// A pane on the right, dragged over the one on the left: next to the
+    /// line between them, as anywhere, the lower part is the bottom.
+    #[test]
+    fn a_pane_moved_has_the_sides_that_change_the_split_over_the_whole_breadth() {
+        for x in [105.0, 600.0, 1095.0] {
+            assert_eq!(over((x, 270.0), Some(Side::Right)), Some(Side::Up), "{x}");
+            assert_eq!(over((x, 430.0), Some(Side::Right)), Some(Side::Down), "{x}");
+        }
+        assert_eq!(over((1095.0, 350.0), Some(Side::Right)), Some(Side::Right));
+        assert_eq!(over((590.0, 350.0), Some(Side::Right)), Some(Side::Left));
+        for y in [55.0, 645.0] {
+            assert_eq!(over((470.0, y), Some(Side::Down)), Some(Side::Left), "{y}");
+        }
+        assert_eq!(over((600.0, 645.0), Some(Side::Down)), Some(Side::Down));
     }
 
     #[test]
     fn a_lit_side_holds_across_its_boundary() {
-        let at = |x, lit| side_at(&PANE, (x, 350.0), &Side::ALL, Middle::Keeps, lit, 1.0);
-        assert_eq!(at(265.0, Some(Side::Left)), Some(Side::Left));
-        assert_eq!(at(280.0, Some(Side::Left)), None);
-        let wide = |x, lit| side_at(&PANE, (x, 350.0), &Side::ALL, Middle::Splits, lit, 1.0);
-        assert_eq!(wide(610.0, Some(Side::Left)), Some(Side::Left));
-        assert_eq!(wide(610.0, None), Some(Side::Right));
-        assert_eq!(wide(700.0, Some(Side::Left)), Some(Side::Right));
+        let at = |p, lit| side_over(&PANE, p, &Side::ALL, Some(Side::Right), Some(lit));
+        // The band at the bottom begins at 425.
+        assert_eq!(at((1000.0, 400.0), Side::Down), Some(Side::Down));
+        assert_eq!(at((1000.0, 400.0), Side::Right), Some(Side::Right));
+        assert_eq!(at((1000.0, 380.0), Side::Down), Some(Side::Right));
+        assert_eq!(at((630.0, 350.0), Side::Left), Some(Side::Left));
+        assert_eq!(at((700.0, 350.0), Side::Left), Some(Side::Right));
     }
 
     #[test]
@@ -246,32 +330,24 @@ mod tests {
     #[test]
     fn a_side_not_offered_leaves_its_room_to_the_others() {
         let docks = [Side::Right, Side::Up, Side::Down];
-        let at = |p| side_at(&PANE, p, &docks, Middle::Splits, None, 1.0);
-        assert_eq!(at((110.0, 340.0)), Some(Side::Up));
-        assert_eq!(at((110.0, 360.0)), Some(Side::Down));
-        assert_eq!(at((1000.0, 340.0)), Some(Side::Right));
-        let lit = Some(Side::Left);
-        let held = side_at(&PANE, (110.0, 340.0), &docks, Middle::Splits, lit, 1.0);
+        let at = |p, lit| side_over(&PANE, p, &docks, Some(Side::Down), lit);
+        assert_eq!(at((110.0, 340.0), None), Some(Side::Up));
+        assert_eq!(at((110.0, 360.0), None), Some(Side::Down));
+        assert_eq!(at((1000.0, 640.0), None), Some(Side::Right));
+        let held = at((110.0, 340.0), Some(Side::Left));
         assert_eq!(held, Some(Side::Up), "nor does it hold from before");
     }
 
     #[test]
-    fn over_itself_a_pane_stays_at_its_outer_side_and_moves_to_the_next() {
-        let at = |held, p| {
-            let sides = sides_over_itself(held);
-            side_at(&PANE, p, &sides, Middle::Splits, None, 1.0)
-        };
-        for (p, side) in [
-            ((1090.0, 350.0), Side::Right),
-            ((600.0, 640.0), Side::Down),
-            ((600.0, 60.0), Side::Up),
-            // Nothing leads back to the neighbour on the left.
-            ((110.0, 400.0), Side::Down),
-        ] {
-            assert_eq!(at(Side::Right, p), Some(side), "{p:?}");
+    fn over_itself_a_pane_moves_at_its_ends_and_stays_between_them() {
+        let at = |held, p| side_over(&PANE, p, &sides_over_itself(held), Some(held), None);
+        for x in [105.0, 600.0, 1095.0] {
+            assert_eq!(at(Side::Right, (x, 270.0)), Some(Side::Up), "{x}");
+            assert_eq!(at(Side::Right, (x, 350.0)), Some(Side::Right), "{x}");
+            assert_eq!(at(Side::Right, (x, 430.0)), Some(Side::Down), "{x}");
         }
-        assert_eq!(at(Side::Down, (110.0, 350.0)), Some(Side::Left));
-        assert_eq!(at(Side::Down, (600.0, 640.0)), Some(Side::Down));
+        assert_eq!(at(Side::Down, (110.0, 640.0)), Some(Side::Left));
+        assert_eq!(at(Side::Down, (600.0, 60.0)), Some(Side::Down));
     }
 
     #[test]

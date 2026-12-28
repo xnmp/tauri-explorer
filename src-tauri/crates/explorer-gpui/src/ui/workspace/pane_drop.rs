@@ -169,23 +169,32 @@ impl WorkspaceView {
             }
         }
         let root = self.staying(self.model.active_tab());
-        let side_at = |sides: &[Side], lit: Option<NewPane>| {
-            pane_drop::side_at(&area, point, sides, middle, lit.map(|l| l.side), tk.scale)
-        };
         let lit = self.pane_drop.lit;
+        let lit_here = lit.filter(|l| l.beside == Some(under)).map(|l| l.side);
         let (beside, side) = match dragged {
             Dragged::Pane(pane) if pane == under => {
                 let (_, held, _) = root.sibling_context(pane)?;
-                let side = side_at(&pane_drop::sides_over_itself(held), lit)?;
+                let (sides, lit) = (pane_drop::sides_over_itself(held), lit.map(|l| l.side));
+                let side = pane_drop::side_over(&area, point, &sides, Some(held), lit)?;
                 match side == held {
                     // Beside itself it stays.
                     true => (pane, side),
                     false => (self.pane_behind(root.clone().remove(pane)?, point)?, side),
                 }
             }
+            _ if middle == Middle::Keeps => {
+                let side = pane_drop::side_near(&area, point, lit_here, tk.scale)?;
+                (under, side)
+            }
             _ => {
-                let lit = lit.filter(|l| l.beside == Some(under));
-                (under, side_at(&Side::ALL, lit)?)
+                let held = match dragged {
+                    Dragged::Pane(pane) => (root.sibling_context(pane))
+                        .filter(|(beside, ..)| *beside == [under])
+                        .map(|(_, held, _)| held),
+                    _ => None,
+                };
+                let side = pane_drop::side_over(&area, point, &Side::ALL, held, lit_here)?;
+                (under, side)
             }
         };
         let gap = tk.px(layout::tokens(window, cx).pane_divider / 2.0) * 2.;
@@ -230,16 +239,19 @@ impl WorkspaceView {
         // the room.
         let now = preview::dock_position(&settings, window);
         let own = dock(now);
-        let mut sides = DockPosition::SIDES.to_vec();
-        let mut area = room;
-        if own.contains(at) {
-            let held = sides.iter().find(|s| DockPosition::on(**s) == Some(now));
-            let offered = pane_drop::sides_over_itself(*held?);
-            sides.retain(|side| offered.contains(side));
-            area = own;
-        }
+        let held = *(DockPosition::SIDES.iter()).find(|s| DockPosition::on(**s) == Some(now))?;
+        let offered = pane_drop::sides_over_itself(held);
+        let (area, sides) = match own.contains(at) {
+            true => (
+                own,
+                (DockPosition::SIDES.into_iter())
+                    .filter(|side| offered.contains(side))
+                    .collect(),
+            ),
+            false => (room, DockPosition::SIDES.to_vec()),
+        };
         let lit = self.pane_drop.lit.map(|l| l.side);
-        let side = pane_drop::side_at(&area, at, &sides, Middle::Splits, lit, tk.scale)?;
+        let side = pane_drop::side_over(&area, at, &sides, Some(held), lit)?;
         Some(NewPane {
             beside: None,
             side,

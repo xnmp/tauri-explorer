@@ -431,7 +431,8 @@ impl PaneView {
                 // in the body's letter spacing (the tile is a `<div>`).
                 let width =
                     tile_width * tk.scale - 2.0 * self.state.tile_layout.inset_x_device(tk.scale);
-                let lines = label_lines(&texts.name, texts.diff_at, width, tk, open, cx);
+                let (name, diff_at) = texts.drawn_name();
+                let lines = label_lines(name, diff_at, width, tk, open, cx);
                 // `.name-tiles { padding-top: 1px; line-height: 1.4 }`: each
                 // line is one 18.2px box, so lines step WebKit's fractional
                 // pitch (25.48 at 140%) where GPUI's text line rounds to 25.
@@ -477,12 +478,17 @@ impl PaneView {
                     None => d,
                 })
                 .relative()
+                // By tile: one file can be listed under several parents.
+                .when_some(texts.label_tooltip().filter(|_| !editing), |d, tip| {
+                    let whole = div().id(("tile-label", pos)).absolute().inset_0();
+                    d.child(whole.gtk_tooltip(tip))
+                })
                 .child(
                     super::ghost_icon(&texts.path, texts.ghost(), selected)
                         .relative()
                         // With names hidden the icon carries the name as
                         // its tooltip (`title`, #2226).
-                        .when(!show_names, |d| {
+                        .when(!show_names && texts.label.is_none(), |d| {
                             d.gtk_tooltip(SharedString::from(texts.name.clone()))
                         })
                         .test_support()

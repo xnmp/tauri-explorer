@@ -4133,7 +4133,7 @@ impl PaneView {
                 .place(pos)
                 .and_then(|place| self.peek_git_presentation(&place.parent, &row.name_wire(), cx))
         };
-        let file_name = self.state.display_name(&row);
+        let name = self.state.display_name(&row);
         let lineage_labels = self.state.lineage_labels();
         let path_wire = row.path_wire();
         let prompt = lineage_labels
@@ -4152,14 +4152,10 @@ impl PaneView {
                     }
                 )
             });
-        let name = if lineage_child {
-            lineage_labels
-                .as_ref()
-                .and_then(|labels| labels.label(&path_wire).map(str::to_owned))
-                .unwrap_or_else(|| file_name.clone())
-        } else {
-            file_name.clone()
-        };
+        let label = lineage_labels
+            .as_ref()
+            .filter(|_| lineage_child)
+            .and_then(|labels| labels.label(&path_wire).map(str::to_owned));
         let is_dir = row.is_dir();
         let modified = row.mtime_secs();
         // A Recycle Bin row's Type column shows where it came from
@@ -4208,12 +4204,13 @@ impl PaneView {
             is_symlink: row.is_symlink(),
             symlink_target: row.symlink_target().map(wire::display),
             icon_name: crate::domain::symlink::icon_name(
-                &file_name,
+                &name,
                 is_dir,
                 row.symlink_target().map(wire::display).as_deref(),
             )
             .to_string(),
             name,
+            label,
             git,
             prompt,
         })
@@ -4524,9 +4521,13 @@ impl PaneView {
         // `.list-item > [data-drag-name] { flex: 1 }` but
         // `.list-entry:has(.peek-open) > [data-drag-name]` (PIX-2(k)).
         let name_grows = trailing.is_none();
+        let (name, diff_at) = texts.drawn_name();
         cell = cell
             .child(
                 div()
+                    // By row: one file can be listed under several parents.
+                    .id(("name", pos))
+                    .when_some(texts.label_tooltip(), |d, tip| d.gtk_tooltip(tip))
                     .min_w_0()
                     .when(name_grows, |d| d.flex_1())
                     .overflow_hidden()
@@ -4534,7 +4535,7 @@ impl PaneView {
                     .whitespace_nowrap()
                     .text_color(name_color(texts, selected, sel_ink, tk))
                     .when(bold, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .child(distinct_text::name(&texts.name, texts.diff_at)),
+                    .child(distinct_text::name(name, diff_at)),
             )
             .children(git_chip(texts, selected, sel_ink, tk).map(|chip| {
                 div()
@@ -6569,7 +6570,10 @@ const DROP_TINT: f32 = 18.0;
 
 pub struct RowTexts {
     pub path: String,
+    /// The entry's own name, by which its type, icon and thumbnail go.
     pub name: String,
+    /// Drawn in place of `name`: a lineage child's title or prompt (#1449).
+    pub label: Option<String>,
     /// Where `name` starts to differ from its neighbours' (`distinct_name`).
     pub diff_at: usize,
     pub date: String,
@@ -6634,6 +6638,21 @@ impl Ghost {
 impl RowTexts {
     pub fn ghost(&self) -> Ghost {
         Ghost::of(self.hidden, self.empty_dir, self.cut)
+    }
+
+    /// The name as drawn, and where it differs from its neighbours'.
+    fn drawn_name(&self) -> (&str, usize) {
+        match &self.label {
+            Some(label) => (label, 0),
+            None => (&self.name, self.diff_at),
+        }
+    }
+
+    /// The tooltip of a label: the file it stands for, then its prompt.
+    fn label_tooltip(&self) -> Option<String> {
+        let label = self.label.as_ref()?;
+        let prompt = self.prompt.as_ref().unwrap_or(label);
+        Some(format!("{}\n{prompt}", self.name))
     }
 }
 

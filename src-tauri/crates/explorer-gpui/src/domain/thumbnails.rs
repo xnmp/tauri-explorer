@@ -306,6 +306,9 @@ pub enum ThumbForm {
     /// The micro thumbnail of a back photo, pixelated and then turned the
     /// same way.
     TiltedMicro(crate::domain::folder_preview::Tilt),
+    /// Not of a file: the tile of the folder at the key's path, whose
+    /// version tells its pictures' (`FolderImages::version`).
+    Folder(crate::domain::folder_tile::Art),
 }
 
 impl ThumbForm {
@@ -320,7 +323,7 @@ impl ThumbKey {
     pub fn micro(&self) -> Self {
         let form = match self.form {
             ThumbForm::Tilted(t) | ThumbForm::TiltedMicro(t) => ThumbForm::TiltedMicro(t),
-            ThumbForm::Full | ThumbForm::Micro => ThumbForm::Micro,
+            _ => ThumbForm::Micro,
         };
         Self {
             form,

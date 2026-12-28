@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 
-use crate::domain::folder_preview::PreviewImage;
+use crate::domain::folder_preview::{FolderImages, PreviewImage};
+use crate::domain::folder_tile::{Art, Picture};
 use crate::domain::thumbnails::{ThumbForm, TileSize};
 
 /// A decoded thumbnail, BGRA (GPUI's `RenderImage` layout).
@@ -36,10 +37,13 @@ impl Bitmap {
 /// A micro thumbnail (`getMicroThumbnail`, which also makes the full one
 /// for the disk cache) comes scaled up by whole pixels, as
 /// `image-rendering: pixelated` draws it; a folder preview's back photo
-/// comes turned.
+/// comes turned, and a folder's tile comes composed of its images.
 pub fn load(path: String, size: TileSize, form: ThumbForm) -> impl Future<Output = Option<Bitmap>> {
     use explorer_platform::thumbnails as platform;
     crate::model::platform::spawn(async move {
+        if let ThumbForm::Folder(art) = form {
+            return folder_tile(path, size, art).await;
+        }
         let media = crate::domain::thumbnails::is_media(&path);
         let (generate, quality) = (Some(size.generate), Some(size.quality));
         let uri = match form {
@@ -58,7 +62,7 @@ pub fn load(path: String, size: TileSize, form: ThumbForm) -> impl Future<Output
                 bgra: tilt.render(&bitmap.bgra, bitmap.width, bitmap.height),
             };
             Some(match form {
-                ThumbForm::Full => bitmap,
+                ThumbForm::Full | ThumbForm::Folder(_) => bitmap,
                 ThumbForm::Micro => pixelated(bitmap, size.display * 2),
                 ThumbForm::Tilted(tilt) => turned(bitmap, tilt),
                 ThumbForm::TiltedMicro(tilt) => turned(pixelated(bitmap, size.display * 2), tilt),
@@ -68,6 +72,35 @@ pub fn load(path: String, size: TileSize, form: ThumbForm) -> impl Future<Output
         .ok()
         .flatten()
     })
+}
+
+/// The tile of the folder at `path`, of its images' thumbnails.
+async fn folder_tile(path: String, size: TileSize, art: Art) -> Option<Bitmap> {
+    use explorer_platform::thumbnails as platform;
+    let preview = platform::get_folder_preview(path).await.ok()?;
+    let (generate, quality) = (Some(size.generate), Some(size.quality));
+    let images = (preview.image_paths.into_iter())
+        .map(|image| platform::get_thumbnail_data(image, generate, quality));
+    let images = futures::future::join_all(images).await;
+    tokio::task::spawn_blocking(move || {
+        let images = images.into_iter().flatten();
+        let images: Vec<Bitmap> = images.filter_map(|uri| decode_data_uri(&uri)).collect();
+        let pictures: Vec<Picture> = (images.iter())
+            .map(|b| Picture {
+                width: b.width,
+                height: b.height,
+                bgra: &b.bgra,
+            })
+            .collect();
+        let (width, height) = art.canvas_px();
+        Some(Bitmap {
+            width,
+            height,
+            bgra: art.compose(&pictures)?,
+        })
+    })
+    .await
+    .ok()?
 }
 
 /// `bitmap` scaled up by a whole factor to at least `side` px on its long
@@ -89,15 +122,15 @@ fn pixelated(bitmap: Bitmap, side: u32) -> Bitmap {
 
 /// The images a folder tile previews (the platform's `get_folder_preview`:
 /// up to three, sorted, hidden names skipped), each with its content
-/// version for the thumbnail key. Empty when the folder has none or cannot
-/// be read.
-pub fn folder_preview(path: String) -> impl Future<Output = Arc<Vec<PreviewImage>>> {
+/// version for the thumbnail key, and how many there are. Empty when the
+/// folder has none or cannot be read.
+pub fn folder_preview(path: String) -> impl Future<Output = Arc<FolderImages>> {
     let read = crate::model::platform::spawn(async move {
         let preview = explorer_platform::thumbnails::get_folder_preview(path)
             .await
             .ok()?;
         tokio::task::spawn_blocking(move || {
-            preview
+            let shown = preview
                 .image_paths
                 .into_iter()
                 .filter_map(|path| {
@@ -115,7 +148,11 @@ pub fn folder_preview(path: String) -> impl Future<Output = Arc<Vec<PreviewImage
                         ),
                     })
                 })
-                .collect::<Vec<_>>()
+                .collect();
+            FolderImages {
+                shown,
+                count: preview.image_count,
+            }
         })
         .await
         .ok()

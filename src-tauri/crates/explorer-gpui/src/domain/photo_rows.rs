@@ -1,6 +1,6 @@
-//! The Images view's layout (#2467): the folders as a grid of cards
-//! (#2476), then the photos in their own proportions, in rows that fill the
-//! width. Sorted by date they sit under day headings,
+//! The Images view's layout (#2467): the folders as a row of tiles as high
+//! as a photo (#2509), then the photos in their own proportions, in rows
+//! that fill the width. Sorted by date they sit under day headings,
 //! and days too short for a row share one; sorted otherwise they run on as
 //! a wall. All in design pixels, from the top left of the scrolled content.
 
@@ -25,12 +25,10 @@ const SQUEEZE: f32 = 1.12;
 /// A last row, or one of short days, is stretched to the width only when
 /// that makes its photos no taller than this.
 const STRETCH: f32 = 1.35;
-/// The least width of a folder's card.
-const FOLDER_WIDTH: f32 = 180.0;
-/// Between two folders, each way.
-const FOLDER_GAP: f32 = 8.0;
-/// Under the folders.
-const AFTER_FOLDERS: f32 = 12.0;
+/// A folder's width over its height: at least, and as wide as it gets.
+const FOLDER_RATIOS: (f32, f32) = (0.9, 1.32);
+/// The button under the folders that shows one row of them again.
+const FEWER: f32 = 32.0;
 /// The proportions (width over height) a photo is drawn in: one past them,
 /// a panorama or a screenshot of a whole page, is cropped.
 const RATIOS: (f32, f32) = (0.4, 4.0);
@@ -81,8 +79,8 @@ pub struct Frame {
     pub width: f32,
     /// The height rows are kept near.
     pub row_height: f32,
-    /// A folder card's height.
-    pub folder_height: f32,
+    /// Every folder is shown, not one row of them.
+    pub all_folders: bool,
     /// Under day headings, or as a wall.
     pub days: bool,
 }
@@ -99,8 +97,20 @@ pub struct Heading {
 pub struct Layout {
     pub spots: Spots,
     pub headings: Vec<Heading>,
+    pub more: Option<More>,
     /// Where the last photo (and what follows it) ends.
     pub bottom: f32,
+}
+
+/// The folders past one row.
+#[derive(Debug, Clone, PartialEq)]
+pub struct More {
+    /// Where they are listed.
+    pub past: Range<usize>,
+    /// Whether they are shown, over a button at `rect` to hide them again,
+    /// or behind one tile there, which is the spot of each.
+    pub shown: bool,
+    pub rect: Rect,
 }
 
 impl Layout {
@@ -114,6 +124,7 @@ impl Layout {
             y: frame.top,
             rects: Vec::with_capacity(folders.len() + photos.len()),
             headings: Vec::new(),
+            more: None,
         };
         build.folders(folders.len());
         if frame.days {
@@ -129,6 +140,7 @@ impl Layout {
         Self {
             spots,
             headings: build.headings,
+            more: build.more,
             bottom: build.y,
         }
     }
@@ -154,10 +166,12 @@ struct Build<'a> {
     y: f32,
     rects: Vec<Rect>,
     headings: Vec<Heading>,
+    more: Option<More>,
 }
 
 impl Build<'_> {
-    /// Equal cards, as many to a row as fit.
+    /// Equal tiles, at least two to a row. Past one row they wait behind
+    /// its last tile, unless all are to show.
     fn folders(&mut self, count: usize) {
         if count == 0 {
             return;
@@ -165,20 +179,42 @@ impl Build<'_> {
         let Frame {
             left,
             width,
-            folder_height: height,
+            row_height,
+            all_folders,
             ..
         } = self.frame;
-        let columns = ((width + FOLDER_GAP) / (FOLDER_WIDTH + FOLDER_GAP)).max(1.0) as usize;
-        let card = ((width + FOLDER_GAP) / columns as f32 - FOLDER_GAP).max(1.0);
+        let (least, most) = (row_height * FOLDER_RATIOS.0, row_height * FOLDER_RATIOS.1);
+        let fit = (((width + GAP) / (least + GAP)) as usize).max(2);
+        let columns = count.min(fit);
+        let tile = ((width + GAP) / columns as f32 - GAP).clamp(1.0, most);
+        let height = row_height.min(tile / FOLDER_RATIOS.0);
         let top = self.y;
-        self.rects.extend((0..count).map(|i| Rect {
-            x: left + (i % columns) as f32 * (card + FOLDER_GAP),
-            y: top + (i / columns) as f32 * (height + FOLDER_GAP),
-            width: card,
+        let rect = |i: usize| Rect {
+            x: left + (i % columns) as f32 * (tile + GAP),
+            y: top + (i / columns) as f32 * (height + GAP),
+            width: tile,
             height,
-        }));
-        let rows = count.div_ceil(columns) as f32;
-        self.y += rows * (height + FOLDER_GAP) - FOLDER_GAP + AFTER_FOLDERS;
+        };
+        let past = count > fit;
+        let last = if past && !all_folders { fit - 1 } else { count };
+        self.rects.extend((0..count).map(|i| rect(i.min(last))));
+        self.y = rect(last.min(count - 1)).y + height + GAP;
+        self.more = past.then(|| More {
+            past: fit - 1..count,
+            shown: all_folders,
+            rect: match all_folders {
+                false => rect(last),
+                true => Rect {
+                    x: left,
+                    y: self.y,
+                    width,
+                    height: FEWER,
+                },
+            },
+        });
+        if past && all_folders {
+            self.y += FEWER + GAP;
+        }
     }
 
     /// The width `photos` take at a height of 1, without the gaps.
@@ -387,7 +423,7 @@ mod tests {
         top: 8.0,
         width: 1000.0,
         row_height: 160.0,
-        folder_height: 40.0,
+        all_folders: false,
         days: true,
     };
 
@@ -548,32 +584,44 @@ mod tests {
         assert_eq!(layout.spots.len(), 40);
     }
 
-    /// Folders are equal cards across the width; what follows is laid out
+    /// Folders are equal tiles across the width; what follows is laid out
     /// as it is without them, only lower, and listed after them.
     #[test]
     fn folders_come_first_and_move_the_photos_down() {
         let photos = photos(&[(1.5, 9), (1.0, 9), (1.5, 2)]);
         let folders: Vec<String> = (0..7).map(|i| format!("/folder{i}")).collect();
-        for (width, columns) in [(1000.0, 5), (400.0, 2), (100.0, 1)] {
-            for days in [true, false] {
+        for (width, columns) in [(1000.0, 6), (400.0, 2), (100.0, 2)] {
+            for (days, all_folders) in [(true, false), (true, true), (false, true)] {
                 let frame = Frame {
                     width,
                     days,
+                    all_folders,
                     ..FRAME
                 };
                 let without = Layout::build(&[], &photos, frame);
                 let layout = Layout::build(&folders, &photos, frame);
                 let rects = rects(&layout);
                 assert_eq!(rects.len(), 10);
-                let (cards, below) = rects.split_at(7);
-                let rows = lines(cards);
-                assert_eq!(rows[0].len(), columns, "{width}");
-                assert!((right(&rows[0][columns - 1]) - frame.left - width).abs() < 0.1);
-                for (i, card) in cards.iter().enumerate() {
-                    assert_eq!((card.x, card.width), (cards[i % columns].x, cards[0].width));
+                let (tiles, below) = rects.split_at(7);
+                assert!((right(&tiles[columns - 1]) - frame.left - width).abs() < 0.1);
+                let mut end = tiles[0].y + tiles[0].height;
+                for (i, tile) in tiles.iter().enumerate() {
+                    // The hidden ones are where the tile for them is.
+                    let i = if all_folders { i } else { i.min(columns - 1) };
+                    assert_eq!((tile.x, tile.width), (tiles[i % columns].x, tiles[0].width));
+                    assert_eq!(tile.y > tiles[0].y, i >= columns);
+                    end = end.max(tile.y + tile.height);
+                }
+                let more = layout.more.clone().expect("they take more than a row");
+                assert_eq!((more.past, more.shown), (columns - 1..7, all_folders));
+                if all_folders {
+                    assert!(more.rect.y >= end);
+                    end = more.rect.y + more.rect.height;
+                } else {
+                    assert_eq!(more.rect, tiles[columns - 1]);
                 }
                 let down = below[0].y - without.spots.rects()[0].y;
-                assert!(cards[6].y + 40.0 + GAP <= FRAME.top + down);
+                assert!((FRAME.top + down - end - GAP).abs() < 0.01);
                 for (with, was) in below.iter().zip(without.spots.rects()) {
                     assert_eq!((with.x, with.width), (was.x, was.width));
                     assert!((with.y - was.y - down).abs() < 0.01);
@@ -585,8 +633,23 @@ mod tests {
                 }
             }
         }
-        let alone = Layout::build(&folders[..1], &[], FRAME);
-        assert!(alone.spots.rects()[0].width < 200.0, "not stretched");
+    }
+
+    /// As many folders as fit a row fill it as well as they can without
+    /// growing wide, and hide none.
+    #[test]
+    fn a_row_of_folders_hides_none() {
+        let folders: Vec<String> = (0..6).map(|i| format!("/folder{i}")).collect();
+        for count in 1..=6 {
+            let layout = Layout::build(&folders[..count], &[], FRAME);
+            assert!(layout.more.is_none());
+            let rects = layout.spots.rects();
+            let last = rects[count - 1];
+            assert_eq!((last.y, last.height), (FRAME.top, FRAME.row_height));
+            let fills = (right(&last) - FRAME.left - FRAME.width).abs() < 0.1;
+            assert_eq!(fills, count > 4, "{count}");
+            assert!(last.width <= FRAME.row_height * 1.32 + 0.1);
+        }
     }
 
     #[test]

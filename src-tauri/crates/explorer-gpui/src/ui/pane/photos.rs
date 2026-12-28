@@ -1,5 +1,5 @@
-//! The Images view (#2467): the folder's folders as cards, then its photos
-//! in rows that fill the width, under day headings while sorted by date. The layout is
+//! The Images view (#2467): the folder's folders as tiles (`folder_tile`),
+//! then its photos in rows that fill the width, under day headings while sorted by date. The layout is
 //! `domain::photo_rows`'s and the order `model::photos`'s; both need every
 //! photo's size and date, so this reads the headers first and keeps the
 //! pane blank, briefly, until they are in.
@@ -15,7 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::tiles::{GRID_TOP, GRID_X};
-use super::{clipboard_badge, git_chip, link_badge, InlineEdit, NameDeco, PaneView};
+use super::{clipboard_badge, git_chip, link_badge, PaneView};
 use crate::domain::file_view::Rect;
 use crate::domain::navigation::{NavKey, NavModifiers};
 use crate::domain::photo_rows::{self, Frame, Heading, Layout};
@@ -35,10 +35,8 @@ const READ_TOGETHER: usize = 512;
 /// Drawn beyond the viewport, each way.
 const OVERSCAN: f32 = 200.0;
 /// A selected photo's outline, and the line that parts it from the photo.
-const OUTLINE: f32 = 3.0;
-const OUTLINE_GAP: f32 = 1.5;
-/// A folder's card, at least: row thumbnails make its icon taller.
-const FOLDER_HEIGHT: f32 = 40.0;
+pub(super) const OUTLINE: f32 = 3.0;
+pub(super) const OUTLINE_GAP: f32 = 1.5;
 /// The tick, and the corner that takes its press.
 const TICK: f32 = 18.0;
 const TICK_CORNER: f32 = 32.0;
@@ -56,6 +54,8 @@ pub(super) struct PhotosView {
     reveal: bool,
     /// The heading under the pointer.
     hovered_day: Option<usize>,
+    /// Every folder is shown, not one row of them.
+    all_folders: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -65,7 +65,23 @@ struct LayoutKey {
     gutter: f32,
     top: f32,
     row_height: f32,
-    folder_height: f32,
+    all_folders: bool,
+}
+
+/// `rect` in the window's pixels, each edge snapped on its own, so every
+/// gap is as wide as the next.
+pub(super) fn snapped(rect: Rect, tk: &Tokens) -> Bounds<Pixels> {
+    let edge = |v: f32| px((v * tk.scale).round());
+    Bounds::from_corners(
+        point(edge(rect.x), edge(rect.y)),
+        point(edge(rect.x + rect.width), edge(rect.y + rect.height)),
+    )
+}
+
+/// The size of a [`snapped`] box in design pixels.
+pub(super) fn design_size(at: Bounds<Pixels>, tk: &Tokens) -> (f32, f32) {
+    let design = |v: Pixels| f32::from(v) / tk.scale;
+    (design(at.size.width), design(at.size.height))
 }
 
 impl PaneView {
@@ -132,6 +148,7 @@ impl PaneView {
     /// it is when they move.
     fn lay_out_photos(&mut self) -> Rc<Layout> {
         let creating = self.is_creating();
+        self.show_folders_in_use();
         let tile = self.state.tile_layout;
         let key = LayoutKey {
             projection: self.state.projection(),
@@ -139,7 +156,7 @@ impl PaneView {
             gutter: self.gutter,
             top: GRID_TOP + if creating { tile.row_pitch() } else { 0.0 },
             row_height: tile.tile.display as f32,
-            folder_height: self.state.row_metrics.list_entry.max(FOLDER_HEIGHT),
+            all_folders: self.photos.all_folders,
         };
         let last = self.photos.laid_out.take();
         if let Some((_, layout)) = last.as_ref().filter(|(k, _)| *k == key) {
@@ -154,7 +171,7 @@ impl PaneView {
                 top: key.top,
                 width: key.viewport.0 - 2.0 * GRID_X - gutter,
                 row_height: key.row_height,
-                folder_height: key.folder_height,
+                all_folders: key.all_folders,
                 days: self.state.groups_photos_by_day(),
             };
             Layout::build(&folders, &photos, frame)
@@ -175,6 +192,47 @@ impl PaneView {
         }
         self.photos.laid_out = Some((key, Rc::clone(&layout)));
         layout
+    }
+
+    /// Shows every folder, or one row of them.
+    pub(super) fn show_all_folders(&mut self, all: bool) {
+        self.photos.all_folders = all;
+    }
+
+    /// A folder behind "N more" is shown once it is selected or under the
+    /// cursor: nothing acts on what cannot be seen.
+    fn show_folders_in_use(&mut self) {
+        let Some((_, layout)) = &self.photos.laid_out else {
+            return;
+        };
+        let Some(more) = layout.more.as_ref().filter(|more| !more.shown) else {
+            return;
+        };
+        if self.any_in_use(layout, &more.past) {
+            self.photos.all_folders = true;
+        }
+    }
+
+    /// Whether an entry at `range` is selected or under the cursor.
+    fn any_in_use(&self, layout: &Layout, range: &std::ops::Range<usize>) -> bool {
+        let selection = &self.state.selection;
+        (selection.iter().chain(selection.cursor()))
+            .filter_map(|path| layout.spots.index_of(path))
+            .any(|at| range.contains(&at))
+    }
+
+    /// Back to one row of folders: those of `past` that go are let go of,
+    /// and the cursor stays on the last one left.
+    pub(super) fn hide_folders(&mut self, past: &std::ops::Range<usize>) {
+        let Some((_, layout)) = &self.photos.laid_out else {
+            return;
+        };
+        if self.any_in_use(&Rc::clone(layout), past) {
+            let last = self.state.path_at(past.start.saturating_sub(1));
+            self.state.selection.clear();
+            self.state.selection.set_cursor(last);
+        }
+        self.show_all_folders(false);
     }
 
     /// Scrolls to the cursor's photo in the next frame, which lays it out.
@@ -235,13 +293,24 @@ impl PaneView {
         let now = AppState::now_ms();
         let rects = layout.spots.rects();
         let from = rects.partition_point(|r| r.y + r.height < y0);
+        let hidden = match &layout.more {
+            Some(more) if !more.shown => more.past.clone(),
+            _ => 0..0,
+        };
         let entries: Vec<AnyElement> = (from..rects.len())
             .take_while(|&pos| rects[pos].y <= y1)
+            .filter(|pos| !hidden.contains(pos))
             .filter_map(|pos| match self.state.is_photo(pos) {
                 true => self.photo(pos, rects[pos], now, tk, cx),
-                false => self.folder_card(pos, rects[pos], now, tk, cx),
+                false => self.folder_tile(pos, rects[pos], now, tk, cx),
             })
             .collect();
+        let more = (layout.more.as_ref())
+            .filter(|more| more.rect.y <= y1 && more.rect.y + more.rect.height >= y0)
+            .and_then(|more| match more.shown {
+                true => Some(self.fewer_folders(more, tk, cx)),
+                false => self.more_folders(more, now, tk, cx),
+            });
         let today = chrono::Local::now().date_naive();
         let headings: Vec<AnyElement> = (layout.headings_between(y0, y1))
             .map(|i| self.day_heading(i, &layout.headings[i], today, tk, cx))
@@ -270,53 +339,10 @@ impl PaneView {
                     .child(self.scroller_probe())
                     .children(create)
                     .children(headings)
-                    .children(entries),
+                    .children(entries)
+                    .children(more),
             );
         crate::ui::scrollbar::with_vertical(content, "tiles-vbar", &self.peek.tiles_scroll, tk)
-    }
-
-    /// A folder's card in its `rect`: its icon and name on one line, as List
-    /// draws an entry, with an entry's gestures.
-    fn folder_card(
-        &self,
-        pos: usize,
-        rect: Rect,
-        now: i64,
-        tk: &Tokens,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        self.ask_empty(pos, cx);
-        let texts = self.entry_texts(pos, now, cx)?;
-        let selected = self.state.selection.is_selected(&texts.path);
-        let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
-        let tk = &self.entry_tokens(tk, selected, editing);
-        let deco = NameDeco {
-            selected,
-            ..NameDeco::default()
-        };
-        Some(
-            div()
-                .absolute()
-                .left(tk.px(rect.x))
-                .top(tk.px(rect.y))
-                .w(tk.px(rect.width))
-                .h(tk.px(rect.height))
-                .child(
-                    self.row_shell(pos, &texts, selected, tk, cx)
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .px(tk.px(10.))
-                        .cursor_pointer()
-                        .text_size(tk.text_px(13.))
-                        .when(!selected, |d| {
-                            d.bg(tk.c(|t| t.card))
-                                .border_color(tk.c(|t| t.surface_stroke))
-                        })
-                        .child(self.name_cell_with(pos, &texts, editing, tk, deco, cx)),
-                )
-                .into_any_element(),
-        )
     }
 
     /// One photo in its `rect`, with an entry's gestures. Selected, it is
@@ -334,17 +360,8 @@ impl PaneView {
         let selected = self.state.selection.is_selected(&texts.path);
         let hovered =
             !self.marquee_active() && self.peek.hovered.as_deref() == Some(texts.path.as_str());
-        // Each edge snapped on its own, so every gap is as wide as the next.
-        let edge = |v: f32| px((v * tk.scale).round());
-        let (left, top) = (edge(rect.x), edge(rect.y));
-        let (width, height) = (
-            edge(rect.x + rect.width) - left,
-            edge(rect.y + rect.height) - top,
-        );
-        let size = (
-            width.to_f64() as f32 / tk.scale,
-            height.to_f64() as f32 / tk.scale,
-        );
+        let at = snapped(rect, tk);
+        let size = design_size(at, tk);
         let picture = self.photo_picture(pos, &texts, size, tk, cx);
         let ghost = super::ghost_icon(&texts.path, texts.ghost(), selected)
             .absolute()
@@ -380,17 +397,15 @@ impl PaneView {
         Some(
             div()
                 .absolute()
-                .left(left)
-                .top(top)
-                .w(width)
-                .h(height)
+                .left(at.left())
+                .top(at.top())
+                .w(at.size.width)
+                .h(at.size.height)
                 .child(
                     self.row_shell(pos, &texts, selected, tk, cx)
                         .size_full()
-                        .rounded(px(0.))
-                        .border_0()
                         .cursor_pointer()
-                        .when(!selected, |d| d.bg(tk.c(|t| t.hover.over(t.card))))
+                        .bg(tk.c(|t| t.hover.over(t.card)))
                         .child(ghost)
                         .when(hovered && !selected, |d| {
                             // For the tick to show on a bright photo.
@@ -484,7 +499,7 @@ impl PaneView {
             })
     }
 
-    fn photo_tick(
+    pub(super) fn photo_tick(
         &self,
         pos: usize,
         path: &str,
@@ -503,7 +518,10 @@ impl PaneView {
             .flex()
             .items_center()
             .justify_center()
-            .child(self.tick(selected, ring, tk));
+            .child(
+                self.tick(selected, ring, tk)
+                    .when(!selected, |d| d.bg(black().opacity(0.25))),
+            );
         let mods = ClickModifiers {
             toggle: true,
             range: false,

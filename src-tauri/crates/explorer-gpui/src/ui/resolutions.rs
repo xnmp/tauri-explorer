@@ -193,7 +193,7 @@ pub fn known_empty(key: &EmptyKey, cx: &App) -> Option<bool> {
 }
 
 /// A folder's preview images.
-pub type Preview = std::sync::Arc<Vec<crate::domain::folder_preview::PreviewImage>>;
+pub type Preview = std::sync::Arc<crate::domain::folder_preview::FolderImages>;
 
 /// The images a folder's tile previews (`get_folder_preview`), per folder
 /// version and contents epoch (an [`EmptyKey`]: the folder's listed modified

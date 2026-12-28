@@ -30,6 +30,7 @@ pub mod file_view;
 pub mod focus_ring;
 pub mod folder_peek;
 pub mod folder_preview;
+pub mod folder_tile;
 pub mod folder_views;
 pub mod format;
 pub mod frecency;

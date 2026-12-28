@@ -151,10 +151,7 @@ pub fn clean_destinations(raw: &str, candidates: &[String], count: usize) -> Vec
         if trimmed.starts_with("```") {
             continue;
         }
-        let unmarked = strip_list_marker(trimmed);
-        let cleaned = unmarked
-            .trim_matches(|c| c == '`' || c == '"' || c == '\'')
-            .trim();
+        let cleaned = crate::ai_rename::answer_line(trimmed);
         if cleaned.is_empty() || !candidate_set.contains(cleaned) {
             continue; // not one of ours — the model may not invent paths
         }
@@ -166,25 +163,6 @@ pub fn clean_destinations(raw: &str, candidates: &[String], count: usize) -> Vec
         }
     }
     out
-}
-
-/// Strip a leading list marker ("1. ", "2) ", "- ", "* ", "• ") from a line.
-/// (Duplicated from ai_rename to keep both modules self-contained.)
-fn strip_list_marker(s: &str) -> &str {
-    let t = s.trim_start();
-    for m in ["- ", "* ", "• "] {
-        if let Some(rest) = t.strip_prefix(m) {
-            return rest.trim_start();
-        }
-    }
-    let digit_len = t.chars().take_while(|c| c.is_ascii_digit()).count();
-    if digit_len > 0 {
-        let rest = &t[digit_len..];
-        if let Some(r) = rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")) {
-            return r.trim_start();
-        }
-    }
-    t
 }
 
 #[cfg(test)]

@@ -678,6 +678,7 @@ impl Store {
 
     /// Hides a sidebar Recent row (`dismissRecent`): a downvote that also
     /// keeps it out of Recent until it is used again.
+    #[cfg(test)]
     pub fn dismiss_recent(&mut self, path: &str) {
         self.downvote(path, true);
     }

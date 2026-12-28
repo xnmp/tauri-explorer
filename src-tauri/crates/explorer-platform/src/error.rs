@@ -43,6 +43,11 @@ pub enum AppError {
     #[error("{message}")]
     Service { code: String, message: String },
 
+    /// The user stopped the operation. Told apart by this variant, never by
+    /// its text: any error can name a path with "cancelled" in it (#2547).
+    #[error("{0}")]
+    Cancelled(String),
+
     #[error("{0}")]
     Other(String),
 }
@@ -76,6 +81,7 @@ impl Serialize for AppError {
             AppError::MutationUncertain(_) => "mutation_uncertain",
             AppError::TrashUnavailable(_) => "trash_unavailable",
             AppError::Service { code, .. } => code.as_str(),
+            AppError::Cancelled(_) => "cancelled",
             AppError::Other(_) => "other",
         };
         map.serialize_entry("kind", kind)?;

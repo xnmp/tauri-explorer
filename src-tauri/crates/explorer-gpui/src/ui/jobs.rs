@@ -200,16 +200,6 @@ fn settle(window: u64, id: u64, event: JobEvent, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Starts `request` in `window`. Resolves once it runs or was refused.
-pub fn start_image(window: u64, request: ImageRequest, cx: &mut App) -> Task<Result<(), String>> {
-    let launched = launch(window, request.clone(), cx);
-    cx.spawn(async move |cx| {
-        let launched = launched.await?;
-        cx.update(|cx| register(window, request, launched, cx));
-        Ok(())
-    })
-}
-
 /// Retry on a failed job. A transfer runs its failed items again in this
 /// window. An image job starts its request again: a started replacement
 /// takes the failed entry's place, a refusal stays on it.

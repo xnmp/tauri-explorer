@@ -216,12 +216,6 @@ impl PdfViewer {
         &self.path
     }
 
-    /// The page number shown, 1-based.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn page_number(&self) -> u32 {
-        self.page
-    }
-
     /// 0 until the document is read.
     pub fn page_count(&self) -> u32 {
         match &self.document {

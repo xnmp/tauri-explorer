@@ -221,11 +221,6 @@ impl<'a> RowRef<'a> {
             .ok()
             .map(|pos| self.arena.symlink_targets[pos].1.as_ref())
     }
-
-    #[inline]
-    pub fn is_dot_hidden(self) -> bool {
-        self.name_bytes().first() == Some(&b'.')
-    }
 }
 
 /// Format Unix epoch seconds into local `YYYY-MM-DDTHH:MM:SS`.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FILE_LINE_LIMIT, checkFileSizes, countLines } from "../scripts/check-file-size.mjs";
+import { FILE_LINE_LIMIT, checkFileSizes, countLines, limitedLines, sourceFiles } from "../scripts/check-file-size.mjs";
 
 describe("countLines", () => {
   it("counts like wc -l for newline-terminated text", () => {
@@ -10,6 +10,29 @@ describe("countLines", () => {
   it("counts a final unterminated line", () => {
     expect(countLines("a\nb")).toBe(2);
     expect(countLines("\n\n")).toBe(2);
+  });
+});
+
+describe("limitedLines", () => {
+  const code = "fn a() {}\n\n";
+  it("leaves out a Rust file's trailing test module", () => {
+    expect(limitedLines("a.rs", `${code}#[cfg(test)]\nmod tests {\n    use super::*;\n}\n`)).toBe(2);
+    expect(limitedLines("a.rs", `${code}#[cfg(all(test, unix))]\n#[allow(dead_code)]\nmod tests {\n}\n`)).toBe(2);
+  });
+  it("counts test-only items that are not a module, and other files whole", () => {
+    expect(limitedLines("a.rs", `${code}#[cfg(test)]\nfn b() {}\n`)).toBe(4);
+    expect(limitedLines("a.ts", `${code}#[cfg(test)]\nmod tests {\n}\n`)).toBe(5);
+  });
+});
+
+describe("sourceFiles", () => {
+  it("holds the frontend and the crates the released app is built from", () => {
+    const files = sourceFiles(process.cwd());
+    expect(files).toContain("src/lib/domain/file.ts");
+    for (const crate of ["explorer-gpui", "explorer-platform", "explorer-core"]) {
+      expect(files).toContain(`src-tauri/crates/${crate}/src/lib.rs`);
+    }
+    expect(files.some((file) => file.includes("/vendor/"))).toBe(false);
   });
 });
 

@@ -10,9 +10,6 @@ use serde_json::{json, Value};
 
 pub use explorer_platform::ai::domain::MAX_PROFILES;
 pub const DEFAULT_TIMEOUT_MS: u64 = ai::MAX_TIMEOUT_MS;
-pub const HELP: &str =
-    "One global text connection for plugin language features. Image connections are configured separately.";
-pub const CHECK_HELP: &str = "Save edits before checking or testing. Check connection performs local checks only. Test generation sends a minimal request to the saved provider and may incur a charge.";
 pub const SAVED: &str = "Language model settings saved.";
 pub const CHECK_PASSED: &str =
     "Local checks passed. Generation and remote authentication have not been tested.";
@@ -408,10 +405,6 @@ fn keeps_presence(o: &serde_json::Map<String, Value>) -> bool {
         .and_then(Value::as_str)
         == Some("secret")
 }
-
-/// `TextProfileEditor.svelte`'s `.settings-help` under the CLI's
-/// executable path.
-pub const CLI_HELP: &str = "Uses the CLI's saved login. API keys are not read from this form.";
 
 /// `TextProfileEditor.svelte`'s `.settings-help` under an HTTP profile's
 /// API root, naming the path its adapter appends.

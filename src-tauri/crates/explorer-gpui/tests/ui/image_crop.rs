@@ -117,6 +117,7 @@ impl ImageCrop for Held {
                 if let Err(error) = gate.await.unwrap_or(Ok(())) {
                     return Forward {
                         result: Err(error),
+                        cancelled: false,
                         warning: None,
                         affected: Vec::new(),
                     };

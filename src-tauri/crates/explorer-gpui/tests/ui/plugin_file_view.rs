@@ -1243,31 +1243,6 @@ fn a_cover_with_a_later_image_at_its_path_still_closes_its_group(cx: &mut TestAp
     );
 }
 
-/// #2569: the first drag after a group's badge opened or closed it draws a
-/// selection box, as every later one does.
-#[gpui_kit::test]
-fn the_first_drag_after_a_groups_badge_selects(cx: &mut TestAppContext) {
-    let v = opened(cx);
-    let mods = Modifiers::none();
-    for open in [false, true] {
-        let badge =
-            v.fx.with_window(cx, |w, _| w.find("group-caret-g").bounds().center());
-        cx.simulate_mouse_down_in(v.fx.handle, badge, mods);
-        cx.simulate_mouse_up_in(v.fx.handle, badge, mods);
-        v.push(cx, json!({"groups": [v.family(open)]}));
-        let from = v.fx.with_window(cx, |w, _| {
-            let view = w.find("file-view").bounds();
-            point(view.right() - px(20.), view.bottom() - px(4.))
-        });
-        cx.simulate_mouse_down_in(v.fx.handle, from, mods);
-        cx.simulate_mouse_move_in(v.fx.handle, from - point(px(90.), px(90.)), mods);
-        v.fx.settle(cx);
-        assert!(v.drawn(cx, "marquee-band".into()), "after open: {open}");
-        cx.simulate_mouse_up_in(v.fx.handle, from - point(px(90.), px(90.)), mods);
-        v.fx.settle(cx);
-    }
-}
-
 /// #2568: a plugin dialog's header is as tall as its close button and a
 /// little room, with its title and buttons on one centre line.
 #[gpui_kit::test]

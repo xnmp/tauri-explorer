@@ -119,6 +119,7 @@ impl ImageCrop for Native {
             Err(error) => {
                 return Box::pin(std::future::ready(Forward {
                     result: Err(error.to_string()),
+                    cancelled: false,
                     warning: None,
                     affected: Vec::new(),
                 }))

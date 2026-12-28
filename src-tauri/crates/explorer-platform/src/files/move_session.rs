@@ -10,7 +10,7 @@
 //! relocation record must not also produce a path-only Move action.
 use super::{
     admission,
-    copy_session::{conflict, Control, Inspection, Removed, Resolution, Work},
+    copy_session::{inspect, Control, Inspecting, Inspection, Removed, Resolution, Work},
     file_ops, move_execution,
     move_plan::MovePlan,
     mutation::FileMutationReceipt,
@@ -37,7 +37,7 @@ impl Work for MoveWork {
         destination: String,
         remaining: usize,
     ) -> Result<Inspection, AppError> {
-        files::run_blocking(move || inspect(source, destination, remaining)).await
+        files::run_blocking(move || inspect(&MOVE, source, destination, remaining)).await
     }
 
     async fn apply(
@@ -202,64 +202,11 @@ impl Work for MoveWork {
     }
 }
 
-fn inspect(source: String, destination: String, remaining: usize) -> Result<Inspection, AppError> {
-    let path = crate::wire_path::decode(&source)?;
-    let name = path
-        .file_name()
-        .ok_or_else(|| AppError::InvalidPath("Move source has no name".into()))?;
-    // Resolve aliases per child, exactly as a copy session does. The worker
-    // then relocates these physical spellings even if the user retargets a
-    // symlink while a conflict prompt is open.
-    let source_parent = fs::canonicalize(
-        path.parent()
-            .ok_or_else(|| AppError::InvalidPath("Move source has no parent".into()))?,
-    )?;
-    let physical_source = source_parent.join(name);
-    let presentation = destination;
-    let destination = fs::canonicalize(crate::wire_path::decode(&presentation)?)?;
-    if !destination.is_dir() {
-        return Err(AppError::InvalidPath(
-            "Move destination is not a directory".into(),
-        ));
-    }
-    // Reject before any prompt: a directory relocated under itself would
-    // detach the subtree from the namespace entirely.
-    file_ops::reject_dir_into_itself(&physical_source, &destination)?;
-    let source_meta = fs::symlink_metadata(&physical_source)?;
-    let target = destination.join(name);
-    let target_meta = match fs::symlink_metadata(&target) {
-        Ok(meta) => Some(meta),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
-    };
-    // A move within one directory is already at its destination. It is a
-    // success with no effect, never an overwrite prompt against itself.
-    let conflict = if source_parent == destination {
-        None
-    } else {
-        target_meta.as_ref().map(|meta| {
-            conflict(
-                &source,
-                remaining,
-                (&physical_source, &source_meta),
-                (&target, meta),
-            )
-        })
-    };
-    Ok(Inspection {
-        source: crate::wire_path::encode_path(&physical_source).into_owned(),
-        destination: crate::wire_path::encode_path(&destination).into_owned(),
-        presentation,
-        conflict,
-        bytes: if source_meta.is_dir() {
-            0
-        } else {
-            source_meta.len()
-        },
-        #[cfg(target_os = "linux")]
-        observation: None,
-    })
-}
+const MOVE: Inspecting = Inspecting {
+    verb: "Move",
+    #[cfg(target_os = "linux")]
+    observes: false,
+};
 
 /// The real blocking effect for the durable journal branch only. The
 /// non-durable branch is admitted through `move_execution::execute` instead

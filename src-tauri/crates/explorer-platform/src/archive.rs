@@ -755,6 +755,43 @@ mod tests {
         assert_eq!(content, "hello world");
     }
 
+    /// Every method an archive may use is listed and extracted (#2555).
+    #[test]
+    fn test_extracts_every_supported_compression_method() {
+        use zip::CompressionMethod as Method;
+        let content = "hello ".repeat(20);
+        let mut archives: Vec<(&str, Vec<u8>)> = [
+            ("stored", Method::Stored),
+            ("deflated", Method::Deflated),
+            ("bzip2", Method::Bzip2),
+            ("zstd", Method::Zstd),
+        ]
+        .map(|(name, method)| {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            let options = zip::write::SimpleFileOptions::default().compression_method(method);
+            zip.start_file("a.txt", options).unwrap();
+            std::io::Write::write_all(&mut zip, content.as_bytes()).unwrap();
+            (name, zip.finish().unwrap().into_inner())
+        })
+        .into();
+        // Read only: Python's `zipfile` with `ZIP_LZMA` made it.
+        let lzma = "504b03043f0002000e00000021002ffaf8481b0000007800000005000000612e74787409\
+                    0405005d0000800000341949ee8de95a55762e2bfffffbc54000504b01023f033f000200\
+                    0e00000021002ffaf8481b00000078000000050000000000000000000000800100000000\
+                    612e747874504b05060000000001000100330000003e0000000000";
+        archives.push(("lzma", hex::decode(lzma).unwrap()));
+        for (name, bytes) in archives {
+            let dir = tempfile::tempdir().unwrap();
+            let archive = dir.path().join("a.zip");
+            fs::write(&archive, bytes).unwrap();
+            let listing = list_archive_contents_sync(&crate::wire_path::encode_path(&archive));
+            assert_eq!(listing.unwrap().entries.len(), 1, "{name}");
+            extract_entries(None, &archive, dir.path(), true, 0, None, u64::MAX).unwrap();
+            let got = fs::read_to_string(dir.path().join("a.txt")).unwrap();
+            assert_eq!(got, content, "{name}");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn test_extract_rejects_symlinked_dir_escape() {

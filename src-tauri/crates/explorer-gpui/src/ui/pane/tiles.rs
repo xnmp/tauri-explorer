@@ -439,7 +439,6 @@ impl PaneView {
                 let line = px(thumbnails::TILE_NAME_LINE * tk.scale);
                 div()
                     .id(SharedString::from(format!("tile-name-{}", texts.path)))
-                    .when_some(texts.label_tooltip(), |d, title| d.gtk_tooltip(title))
                     .test_support()
                     .h(tk.px(thumbnails::TILE_NAME_BLOCK))
                     .w_full()
@@ -479,12 +478,17 @@ impl PaneView {
                     None => d,
                 })
                 .relative()
+                // By tile: one file can be listed under several parents.
+                .when_some(texts.label_tooltip().filter(|_| !editing), |d, tip| {
+                    let whole = div().id(("tile-label", pos)).absolute().inset_0();
+                    d.child(whole.gtk_tooltip(tip))
+                })
                 .child(
                     super::ghost_icon(&texts.path, texts.ghost(), selected)
                         .relative()
                         // With names hidden the icon carries the name as
                         // its tooltip (`title`, #2226).
-                        .when(!show_names, |d| {
+                        .when(!show_names && texts.label.is_none(), |d| {
                             d.gtk_tooltip(SharedString::from(texts.name.clone()))
                         })
                         .test_support()

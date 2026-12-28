@@ -143,22 +143,6 @@ pub fn restore_owned(Trashed { path, artifact }: Trashed) -> Result<(), AppError
     }
 }
 
-#[cfg(test)]
-pub async fn move_to_trash(path: String) -> Result<(), AppError> {
-    let outcome = move_multiple_to_trash(vec![path]).await?;
-    if let Some(failure) = outcome.uncertain.into_iter().next() {
-        return Err(AppError::MutationUncertain(failure.error));
-    }
-    if let Some(failure) = outcome.failed.into_iter().next() {
-        return Err(AppError::Other(failure.error));
-    }
-    if outcome.succeeded.len() == 1 {
-        Ok(())
-    } else {
-        Err(AppError::Other("Trash operation was not started".into()))
-    }
-}
-
 pub async fn move_multiple_to_trash(paths: Vec<String>) -> Result<FileBatchOutcome, AppError> {
     let plan = BatchPlan::new(paths).map_err(AppError::InvalidPath)?;
     run_batch(plan).await

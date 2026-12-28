@@ -361,6 +361,15 @@ impl Workspace {
         true
     }
 
+    /// Focus the pane at place `n`, in the order [`Self::focus_next_pane`]
+    /// steps through; false when there is none.
+    pub fn focus_nth_pane(&mut self, n: usize) -> bool {
+        let tab = &mut self.tabs[self.active];
+        let pane = tab.panes().get(n).copied();
+        tab.active = pane.unwrap_or(tab.active);
+        pane.is_some()
+    }
+
     /// Focus the nearest pane on `side` of the active one that overlaps it
     /// on the cross axis.
     pub fn focus_direction(&mut self, side: Side) -> bool {

@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::domain::commands::{
-    is_git_graph_scoped, spec, Category, CommandId, ALT_SHORTCUTS, COMMANDS,
+    is_git_graph_scoped, spec, Category, CommandId, CommandSpec, ALT_SHORTCUTS, COMMANDS,
 };
 
 /// Command id → override (`None` = explicitly unbound).
@@ -480,13 +480,25 @@ pub fn is_custom(overrides: &Overrides, id: CommandId) -> bool {
     overrides.contains_key(spec(id).key)
 }
 
+/// Each command's effective chord.
+fn effective_chords(overrides: &Overrides) -> Vec<(CommandId, String)> {
+    let chord = |c: &CommandSpec| effective(overrides, c.id).map(|k| (c.id, k));
+    COMMANDS.iter().filter_map(chord).collect()
+}
+
 /// Every key binding to register: each command's effective chord, then the
 /// fixed secondary chords that no effective chord in their key scope
-/// overlaps (a user binding takes its keys over).
+/// overlaps. A user binding takes its keys over from either: a default may
+/// be newer than the binding (#2495).
 pub fn bindings(overrides: &Overrides) -> Vec<(CommandId, String)> {
-    let primary: Vec<(CommandId, String)> = COMMANDS
-        .iter()
-        .filter_map(|c| effective(overrides, c.id).map(|k| (c.id, k)))
+    let all = effective_chords(overrides);
+    let custom = |id: CommandId| is_custom(overrides, id);
+    let taken = |(id, keys): &(CommandId, String)| {
+        (all.iter()).any(|(c, k)| custom(*c) && same_class(*c, *id) && overlaps(k, keys))
+    };
+    let primary: Vec<(CommandId, String)> = (all.iter())
+        .filter(|chord| custom(chord.0) || !taken(chord))
+        .cloned()
         .collect();
     let fixed: Vec<(CommandId, String)> = ALT_SHORTCUTS
         .iter()
@@ -527,7 +539,7 @@ pub fn conflicts(overrides: &Overrides, target: CommandId, keys: &str) -> Vec<Co
 /// Commands whose effective binding overlaps another command's in the same
 /// key scope (possible after resets or hand edits); the editor flags them.
 pub fn conflicted(overrides: &Overrides) -> HashSet<CommandId> {
-    let all = bindings(overrides);
+    let all = effective_chords(overrides);
     let mut out = HashSet::new();
     for (i, (a, ka)) in all.iter().enumerate() {
         for (b, kb) in &all[i + 1..] {
@@ -568,15 +580,15 @@ pub fn reset(overrides: &Overrides, id: CommandId) -> Overrides {
     next
 }
 
-/// Editor rows: every command with a default chord
-/// (`KeybindingsSettings.svelte`: `getAllCommands().filter(cmd =>
-/// cmd.shortcut)`, so one the user unbound stays, "Not set"), grouped by
+/// Editor rows: every command with a default chord, so one the user unbound
+/// stays, "Not set", or with one of the user's, grouped by
 /// category in registry order, filtered by label, category or effective
 /// shortcut as shown (`getDisplayShortcut`: "←", "Esc").
 pub fn editor_groups(overrides: &Overrides, query: &str) -> Vec<(Category, Vec<CommandId>)> {
     let q = query.trim().to_lowercase();
     let mut groups: Vec<(Category, Vec<CommandId>)> = Vec::new();
-    for c in COMMANDS.iter().filter(|c| c.shortcut.is_some()) {
+    let listed = |c: &&CommandSpec| c.shortcut.is_some() || is_custom(overrides, c.id);
+    for c in COMMANDS.iter().filter(listed) {
         let shortcut = effective(overrides, c.id)
             .map(|k| format_shortcut(&k, FormatStyle::Label).to_lowercase())
             .unwrap_or_default();
@@ -1046,9 +1058,12 @@ mod tests {
         assert!(prefix.contains(&ToggleAddressBar) && prefix.contains(&ToggleStatusBar));
         assert_eq!(conflicts(&o, Copy, "alt-m d")[0].id, ToggleAddressBar);
         assert!(conflicts(&o, Copy, "alt-m z").is_empty());
-        // Ctrl+K alone would shadow both of its default chords (#2104).
+        // Ctrl+K alone would shadow all of its default chords (#2104).
         let ctrl_k: Vec<CommandId> = conflicts(&o, Copy, "ctrl-k").iter().map(|c| c.id).collect();
-        assert_eq!(ctrl_k, [SwitchTheme, OpenKeybindings]);
+        let panes = [FocusPaneLeft, FocusPaneRight, FocusPaneUp, FocusPaneDown];
+        assert_eq!(ctrl_k[0], SwitchTheme);
+        assert_eq!(ctrl_k[1..5], panes);
+        assert_eq!(ctrl_k[5..], [OpenKeybindings]);
         assert!(conflicts(&o, Copy, "ctrl-k ctrl-x").is_empty());
         // F5 belongs to Refresh in the window and to the graph's refresh in
         // its own scope: no conflict across scopes.
@@ -1084,6 +1099,35 @@ mod tests {
         assert!(!is_custom(&o, Copy));
         let o = reset(&ov(&[("edit.copy", Some("Ctrl+K"))]), Copy);
         assert_eq!(effective(&o, Copy).as_deref(), Some("ctrl-c"));
+    }
+
+    /// #2495: Back and Forward took the keys other file managers have for
+    /// them. The keys they had still work, and a user who had put something
+    /// else on the new ones keeps it.
+    #[test]
+    fn a_users_key_outlives_a_new_default_on_it() {
+        let runs = |o: &Overrides, id: CommandId| -> Vec<String> {
+            let mut keys: Vec<String> = bindings(o)
+                .into_iter()
+                .filter_map(|(bound, k)| (bound == id).then_some(k))
+                .collect();
+            keys.sort();
+            keys
+        };
+        let new = spec(GoBack).shortcut.unwrap();
+        let fresh = Overrides::new();
+        let mut both = [new, "ctrl-alt-left"];
+        both.sort();
+        assert_eq!(runs(&fresh, GoBack), both);
+
+        let own = ov(&[("edit.copy", Some(&to_webview(new)))]);
+        assert_eq!(runs(&own, Copy), [new]);
+        assert_eq!(runs(&own, GoBack), ["ctrl-alt-left"]);
+        assert_eq!(conflicted(&own), HashSet::from([Copy, GoBack]), "flagged");
+        // A first step of its own shadows the pane chords.
+        let own = ov(&[("edit.copy", Some("Ctrl+K"))]);
+        assert_eq!(runs(&own, FocusPaneLeft), ["alt-l"]);
+        assert_eq!(runs(&own, Copy), ["ctrl-k"]);
     }
 
     #[test]
@@ -1263,7 +1307,12 @@ mod tests {
         assert!(editor_groups(&unbound, "go back")
             .into_iter()
             .any(|g| g.1.contains(&GoBack)));
-        let arrows: Vec<CommandId> = editor_groups(&o, "ctrl+alt+\u{2190}")
+        // One without a default is a row once the user binds it.
+        let own = ov(&[("view.switchPane", Some("Alt+W"))]);
+        assert!(!listed.contains(&FocusNextPane));
+        assert!(editor_groups(&own, "alt+w")[0].1.contains(&FocusNextPane));
+        let shown = shortcut_label(spec(GoBack).shortcut.unwrap());
+        let arrows: Vec<CommandId> = editor_groups(&o, &shown)
             .into_iter()
             .flat_map(|g| g.1)
             .collect();
@@ -1433,7 +1482,7 @@ mod tests {
     fn exports_reimport_and_swaps_import_without_intermediate_conflicts() {
         let swapped = ov(&[
             ("navigation.goUp", Some("Alt+M B")),
-            ("view.toggleSidebar", Some("Ctrl+Alt+Up")),
+            ("view.toggleSidebar", Some("Alt+Up")),
             ("edit.paste", None),
         ]);
         let text = export(&swapped, 1);

@@ -660,12 +660,7 @@ fn alt_shortcuts_run_from_the_search(cx: &mut TestAppContext) {
     let [left, right] = panes(cx, &fx)[..] else {
         panic!("two panes")
     };
-    for (shortcut, to) in [
-        ("alt-l", left),
-        ("alt-'", right),
-        ("alt-right", left),
-        ("alt-right", right),
-    ] {
+    for (shortcut, to) in [("alt-l", left), ("alt-'", right)] {
         keys(cx, &fx, shortcut);
         let active = (fx.ws).read_with(cx, |ws, _| ws.workspace().active_pane());
         assert_eq!(active, to, "{shortcut}");

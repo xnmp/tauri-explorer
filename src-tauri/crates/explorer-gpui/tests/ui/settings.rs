@@ -1637,6 +1637,12 @@ fn editor_query(cx: &mut TestAppContext, fx: &Fixture) -> String {
     })
 }
 
+/// The key `id` has by default, as the shell shows it.
+fn default_shortcut(id: CommandId) -> String {
+    use explorer_gpui::domain::commands::{shortcut_label, spec};
+    shortcut_label(spec(id).shortcut.unwrap())
+}
+
 fn shown_shortcut(cx: &mut TestAppContext, fx: &Fixture, command: &str) -> Vec<String> {
     texts_in(cx, fx, &format!("kb-shortcut-{command}"))
 }
@@ -2562,7 +2568,7 @@ fn export_and_import_round_trip_bindings_and_report_skipped_entries(cx: &mut Tes
     // As the WebView shows it (`formatShortcut`: arrows as glyphs).
     assert_eq!(
         shown_shortcut(cx, &fx, "navigation.goUp"),
-        ["Ctrl+Alt+\u{2191}"]
+        [default_shortcut(CommandId::GoUp)]
     );
     let import = |cx: &mut TestAppContext, path: PathBuf| {
         click(cx, &fx, "kb-import");
@@ -2584,7 +2590,7 @@ fn export_and_import_round_trip_bindings_and_report_skipped_entries(cx: &mut Tes
     let swap = fx.config.with_file_name("swap.json");
     fs::write(
         &swap,
-        r#"{"navigation.goUp": "Alt+M B", "view.toggleSidebar": "Ctrl+Alt+Up", "no.such": "Ctrl+Q"}"#,
+        r#"{"navigation.goUp": "Alt+M B", "view.toggleSidebar": "Alt+Up", "no.such": "Ctrl+Q"}"#,
     )
     .unwrap();
     import(cx, swap);
@@ -2597,8 +2603,8 @@ fn export_and_import_round_trip_bindings_and_report_skipped_entries(cx: &mut Tes
     assert_eq!(overlay(cx, &fx), None);
     let sidebar = |cx: &mut TestAppContext| cx.read(|cx| AppState::get(cx).settings.show_sidebar);
     let before = sidebar(cx);
-    keys(cx, &fx, "ctrl-alt-up");
-    assert_ne!(sidebar(cx), before, "Ctrl+Alt+Up now toggles the sidebar");
+    keys(cx, &fx, "alt-up");
+    assert_ne!(sidebar(cx), before, "Alt+Up now toggles the sidebar");
 
     // A file that is not JSON changes nothing.
     run(cx, &fx, CommandId::OpenKeybindings);
@@ -3498,7 +3504,7 @@ fn the_shortcut_editor_fills_settings_with_webview_rows(cx: &mut TestAppContext)
     type_text(cx, &fx, "go back");
     assert_eq!(
         shown_shortcut(cx, &fx, "navigation.goBack"),
-        ["Ctrl+Alt+\u{2190}"]
+        [default_shortcut(CommandId::GoBack)]
     );
     keys(cx, &fx, "escape");
     for z in [100f32, 140.] {

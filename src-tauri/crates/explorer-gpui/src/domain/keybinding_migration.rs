@@ -15,7 +15,8 @@
 //!
 //! WHEN A DEFAULT SHORTCUT CHANGES: the WebView adds an entry to its
 //! ledger; add the same entry here (`webview_settings_drift` fails until
-//! both agree).
+//! both agree). A change that keeps the old keys as fixed second ones
+//! (`commands::ALT_SHORTCUTS`, #2495) needs no entry.
 
 use crate::domain::keybindings::Overrides;
 

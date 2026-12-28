@@ -2110,3 +2110,116 @@ fn a_carried_pane_joins_the_window_it_is_dropped_on(cx: &mut TestAppContext) {
     assert_eq!(tabs_of(cx, &ws), [vec![goes], own[0].clone()]);
     assert_eq!(cx.windows().len(), 2, "no window opened");
 }
+
+/// Carries the drag from `from` to `to`, then holds the link modifier without
+/// moving and lets go: what was lit before and while it was held.
+#[cfg(unix)]
+fn drop_a_link(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+) -> [Option<Bounds<Pixels>>; 2] {
+    let modifiers = Modifiers {
+        alt: true,
+        platform: cfg!(target_os = "macos"),
+        ..Modifiers::default()
+    };
+    hold(cx, fx, from, to);
+    let before = lit(cx, fx);
+    let held = gpui_kit::ModifiersChangedEvent {
+        modifiers,
+        capslock: Default::default(),
+    };
+    send(cx, fx, PlatformInput::ModifiersChanged(held));
+    let during = lit(cx, fx);
+    let up = MouseUpEvent {
+        button: MouseButton::Left,
+        position: to,
+        modifiers,
+        click_count: 1,
+    };
+    send(cx, fx, up.to_platform_input());
+    cx.run_until_parked();
+    settle(cx, fx);
+    [before, during]
+}
+
+#[cfg(unix)]
+fn assert_only_new(fx: &Fixture, before: &[String], link: &str, target: &str, case: &str) {
+    let (link, target) = (fx.root.join(link), fx.root.join(target));
+    assert_eq!(fs::read_link(&link).ok(), Some(target), "{case}");
+    fs::remove_file(link).unwrap();
+    assert_eq!(disk(fx), before, "{case}: nothing else changed");
+}
+
+/// #2505: with Alt held (Command and Option on macOS), a sidebar place, a tab
+/// or a pane let go over a pane leaves a link to its folder there, wherever on
+/// the pane it is, and the whole pane lights.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn alt_links_a_place_a_tab_or_a_pane_into_the_pane_under_it(cx: &mut TestAppContext) {
+    let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Title);
+    let before = disk(&fx);
+    let onto = whole_box(cx, &fx, left);
+    let near_edge = point(onto.left() + px(30.), onto.center().y);
+
+    let from = bookmark(cx, &fx);
+    let [split, linked] = drop_a_link(cx, &fx, from, near_edge);
+    assert!(split.is_some_and(|s| s != onto), "it would split it");
+    assert_eq!(linked, Some(onto), "the whole pane");
+    assert_only_new(&fx, &before, "work/proj/docs - Link", "docs", "a bookmark");
+
+    let from = grip_at(cx, &fx, right, Grip::Title);
+    let [_, linked] = drop_a_link(cx, &fx, from, near_edge);
+    assert_eq!(linked, Some(onto));
+    assert_only_new(&fx, &before, "work/proj/docs - Link", "docs", "a pane");
+    assert_eq!(panes(cx, &fx), [left, right], "no pane moved");
+
+    open_tab(cx, &fx, "work/other");
+    show_tab(cx, &fx, 0);
+    let from = find(cx, &fx, ("tab", 1usize)).unwrap().center();
+    let [_, linked] = drop_a_link(cx, &fx, from, near_edge);
+    assert_eq!(linked, Some(onto));
+    let link = "work/proj/other - Link";
+    assert_only_new(&fx, &before, link, "work/other", "a tab");
+    assert_eq!(tab_count(cx, &fx), 2, "the tab stays");
+    assert_eq!(cx.windows().len(), 1);
+}
+
+/// #2505: a folder dragged from a listing is linked to, not moved, and a
+/// pane's edge does not open it; none is linked to inside itself.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn alt_links_a_dragged_folder_and_never_into_itself(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers1);
+    let before = disk(&fx);
+    let area = pane_column(cx, &fx);
+    let crumb = cx.update_window(fx.handle, |_, w, _| {
+        let window = Bounds::new(Point::default(), w.viewport_size());
+        crumbs(w, window).last().expect("a crumb").center()
+    });
+    let crumb = crumb.unwrap();
+    for to in [area.center(), edge(area, Side::Right, 24.), crumb] {
+        let from = miller_entry(cx, &fx, "work/assets").center();
+        let [_, linked] = drop_a_link(cx, &fx, from, to);
+        assert_eq!(linked, None, "no new pane");
+        let link = "work/proj/assets - Link";
+        assert_only_new(&fx, &before, link, "work/assets", "a folder");
+    }
+    let from = miller_entry(cx, &fx, "work/proj").center();
+    drop_a_link(cx, &fx, from, area.center());
+    assert_eq!(disk(&fx), before, "the listed folder has no link to itself");
+    assert_eq!(panes(cx, &fx).len(), 1);
+
+    let docs = common::wire(&fx.root.join("docs"));
+    cx.dispatch_action(fx.handle, NavigateTo(docs));
+    settle(cx, &fx);
+    let from = bookmark(cx, &fx);
+    let area = pane_column(cx, &fx);
+    let [split, linked] = drop_a_link(cx, &fx, from, edge(area, Side::Right, 24.));
+    assert!(split.is_some());
+    assert_eq!(linked, None);
+    assert_eq!(disk(&fx), before);
+}

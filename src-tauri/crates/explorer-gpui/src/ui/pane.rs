@@ -743,6 +743,13 @@ fn drop_mode(window: &Window) -> mutations::TransferMode {
     }
 }
 
+/// Whether the modifiers held make a drop put links there (#2505): Alt, and on
+/// macOS, where Option copies, Command and Option.
+pub(crate) fn drop_links(window: &Window) -> bool {
+    let m = window.modifiers();
+    m.alt && m.platform == cfg!(target_os = "macos") && !m.control
+}
+
 /// `recordActioned` (`ContextMenu.svelte`): a file action from the menu
 /// marks its folder as worked in, for the Recent ranking.
 fn record_actioned(selected: &[String], cx: &mut App) {
@@ -2144,8 +2151,8 @@ impl PaneView {
     }
 
     /// This app's entries dropped on a breadcrumb of this pane's bar
-    /// (`dropIntoDirectory(.., "breadcrumb")`, 4ae846196, A:115): always a
-    /// move, whatever modifier is held; a folder is never moved into itself
+    /// (`dropIntoDirectory(.., "breadcrumb")`, 4ae846196, A:115): a move with
+    /// the copy modifier too; a folder is never moved into itself
     /// or below itself.
     pub(crate) fn drop_on_breadcrumb(
         &mut self,
@@ -2167,7 +2174,8 @@ impl PaneView {
     /// Transfers a drop's entries into `dest`: never a folder into itself
     /// or below itself, and with `skip_resident` none already in `dest`
     /// (a drop on the listed folder, a window tab or a bookmark row, which
-    /// never duplicates an entry there).
+    /// never duplicates an entry there). With the link modifier held it leaves
+    /// links to them there instead.
     fn drop_entries(
         &mut self,
         drag: &EntryDrag,
@@ -2178,6 +2186,9 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) {
         crate::ui::mutations::drag_ended(cx);
+        if drop_links(window) {
+            return crate::ui::file_actions::link_into(drag.paths(), &dest, window, cx);
+        }
         let sources = mutations::drop_sources(drag.paths(), &dest, skip_resident);
         if !sources.is_empty() {
             let origin = self.foreign_origin(drag.client);

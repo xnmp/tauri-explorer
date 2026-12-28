@@ -5416,6 +5416,12 @@ impl Render for WorkspaceView {
                 }
             })
             .on_drag_move::<PaneGrip>(cx.listener(Self::pane_dragged))
+            // Alt turns what a release does over the panes into a link.
+            .on_modifiers_changed(cx.listener(|_, _, _, cx| {
+                if cx.has_active_drag() {
+                    cx.notify();
+                }
+            }))
             // `executeCommand`: a command whose `when` is false does not
             // run, wherever in the window it would be handled (a pane's
             // file-list commands included) and however it was started.

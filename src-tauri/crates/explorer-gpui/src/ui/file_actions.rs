@@ -5,6 +5,7 @@
 //! `wallpaper` backends for Set as Desktop Background, and
 //! `domain::manual_hidden` for Hide/Unhide.
 
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -245,6 +246,22 @@ pub fn create_symlink(target: String, is_dir: bool, folder: String, window: &Win
         });
     })
     .detach();
+}
+
+/// Links to `sources` in the folder `dest`, for those that can have one.
+pub fn link_into(sources: &[PathBuf], dest: &Path, window: &Window, cx: &mut App) {
+    for source in linkable(sources, dest) {
+        let folder = wire::to_wire(dest);
+        create_symlink(wire::to_wire(&source), source.is_dir(), folder, window, cx);
+    }
+}
+
+/// Those of `sources` a link in `dest` can name: no folder in or below itself,
+/// and only what is on the disk (the Recycle Bin is not).
+pub fn linkable(sources: &[PathBuf], dest: &Path) -> Vec<PathBuf> {
+    let mut sources = crate::model::mutations::drop_sources(sources, dest, false);
+    sources.retain(|source| source.is_absolute() && dest.is_absolute());
+    sources
 }
 
 /// Compress to ZIP or one of the two Extracts.

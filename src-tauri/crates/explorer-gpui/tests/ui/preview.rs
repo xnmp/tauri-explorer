@@ -2145,14 +2145,6 @@ fn clicking_an_image_goes_fullscreen_where_arrows_step_files(cx: &mut TestAppCon
         ["pic2.png"],
         "keys belong to the file list again"
     );
-
-    // A second click on the picture reverts, like the WebView.
-    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
-    settle(cx, &fx);
-    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
-    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
-    settle(cx, &fx);
-    assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
 }
 
 /// A left click at `at`.
@@ -2755,32 +2747,71 @@ fn the_fullscreen_text_scrollbar_thumb_drags_the_text_and_tracks_zoom(cx: &mut T
     );
 }
 
-/// Fullscreen, the backdrop's `zoom-out` cursor is true (AUD-6b): a clean
-/// click around the picture at fit zoom exits, as one on the picture does
-/// (`use-preview-fullscreen.svelte.ts` `click`).
+/// #2520: large or fullscreen, a picture stays open under clicks, on it and
+/// around it, double ones too; the close button still closes it.
 #[gpui_kit::test]
-fn a_click_on_the_fullscreen_backdrop_exits(cx: &mut TestAppContext) {
+fn clicks_do_not_close_a_large_picture(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     landscape(cx, &fx);
-    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
-    settle(cx, &fx);
-    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
-    let (area, picture) = (
-        bounds(cx, &fx, "preview-image-area"),
-        bounds(cx, &fx, "preview-image"),
-    );
-    assert!(
-        picture.origin.x - area.origin.x > px(20.),
-        "{picture:?} in {area:?}"
-    );
-    with_window(cx, &fx, |w, cx| {
-        w.click_at("preview-image-area", point(px(10.), px(10.)), cx)
-    });
-    settle(cx, &fx);
-    assert!(
-        !preview(cx, &fx, |p| p.is_fullscreen()),
-        "the backdrop exits"
-    );
+    for large in [false, true] {
+        match large {
+            true => keys(cx, &fx, "ctrl-enter"),
+            false => with_window(cx, &fx, |w, cx| w.click("preview-image", cx)),
+        }
+        settle(cx, &fx);
+        assert!(preview(cx, &fx, |p| p.is_fullscreen()), "{large}: opens");
+        let area = bounds(cx, &fx, "preview-pane");
+        let picture = bounds(cx, &fx, "preview-image");
+        let beside = area.origin + point(px(4.), px(4.));
+        assert!(!picture.contains(&beside), "{picture:?} in {area:?}");
+        for at in [picture.center(), picture.center(), beside] {
+            press_at(cx, &fx, at);
+            assert!(preview(cx, &fx, |p| p.is_fullscreen()), "{large}: {at:?}");
+        }
+        with_window(cx, &fx, |w, cx| w.click("preview-fullscreen-exit", cx));
+        settle(cx, &fx);
+        assert!(!preview(cx, &fx, |p| p.is_fullscreen()), "{large}: closes");
+    }
+}
+
+/// #2520: the close shortcut closes the large preview, whatever keys it is
+/// on, and nothing behind it; the next one closes what it always did.
+#[gpui_kit::test]
+fn the_close_shortcut_closes_the_large_preview_first(cx: &mut TestAppContext) {
+    for (docked, shortcut) in [(false, None), (true, None), (false, Some("Ctrl+Shift+Y"))] {
+        let fx = fixture(cx);
+        let close = match shortcut {
+            Some(own) => {
+                cx.update(|cx| {
+                    let mut keys = explorer_gpui::domain::keybindings::Overrides::new();
+                    keys.insert("surface.close".into(), Some(own.into()));
+                    AppState::set_keybindings(cx, keys);
+                });
+                "ctrl-shift-y"
+            }
+            None => "ctrl-w",
+        };
+        if docked {
+            show_preview(cx, &fx);
+        }
+        run(cx, &fx, CommandId::SplitRight);
+        let panes = |cx: &mut TestAppContext| {
+            fx.ws
+                .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len())
+        };
+        for name in ["pic1", "notes"] {
+            select(cx, &fx, name);
+            keys(cx, &fx, "ctrl-enter");
+            assert!(preview(cx, &fx, |p| p.is_modal()), "{name}");
+            keys(cx, &fx, close);
+            assert!(!preview(cx, &fx, |p| p.is_modal()), "{name}: closed");
+            assert_eq!(panes(cx), 2, "{name}: the panes stay");
+        }
+        keys(cx, &fx, close);
+        assert_eq!(panes(cx), 1, "then the pane, docked preview or not");
+        cx.update_window(fx.handle, |_, w, _| w.remove_window())
+            .unwrap();
+    }
 }
 
 /// The fullscreen picture is fitted to the window and centred (`max-width`
@@ -5144,7 +5175,7 @@ fn a_window_resize_during_fullscreen_lays_the_panes_out_as_if_docked(cx: &mut Te
         );
         let resized = bounds(cx, &fx, "pane-column");
         assert_ne!(resized, docked, "{dock:?}: the panes follow the window");
-        with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+        with_window(cx, &fx, |w, cx| w.click("preview-fullscreen-exit", cx));
         settle(cx, &fx);
         assert!(!preview(cx, &fx, |p| p.is_fullscreen()), "{dock:?}");
         assert_eq!(
@@ -5196,7 +5227,7 @@ fn tiles_keep_their_tracks_through_fullscreen_resize_and_preview_toggles(cx: &mu
         if exit == "escape" {
             keys(cx, &fx, "escape");
         } else {
-            with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+            with_window(cx, &fx, |w, cx| w.click("preview-fullscreen-exit", cx));
             settle(cx, &fx);
         }
         assert!(!preview(cx, &fx, |p| p.is_fullscreen()));

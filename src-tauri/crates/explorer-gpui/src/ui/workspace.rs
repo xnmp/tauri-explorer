@@ -1909,6 +1909,10 @@ impl WorkspaceView {
                 self.new_tab_at(&path, window, cx);
             }
             CloseTab => self.close_tab_at(self.model.active_index(), window, cx),
+            // The large preview is in front of what the others close.
+            CloseSurface if self.preview.read(cx).is_fullscreen() => {
+                (self.preview).update(cx, |p, cx| p.set_fullscreen(false, window, cx));
+            }
             CloseSurface | ClosePane => {
                 let pane = self.model.active_pane();
                 if id == ClosePane || self.model.active_tab().panes().len() > 1 {
@@ -3173,7 +3177,7 @@ impl WorkspaceView {
     }
 
     /// The title that is pane `id`'s first line, in every other layout
-    /// (#2425). Being in the pane, it makes it the active one.
+    /// (#2425).
     fn title_row(
         &self,
         id: PaneId,
@@ -3184,15 +3188,7 @@ impl WorkspaceView {
         cx: &App,
     ) -> Option<AnyElement> {
         let shown = lt.title_raise <= 0. && self.titles_itself(id, lt, cx);
-        let this = this.clone();
-        shown.then(|| {
-            pane_title::row(self.title_name(id, &this, active, cx), tk)
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    this.update(cx, |ws, cx| ws.activate_pane(id, window, cx))
-                        .ok();
-                })
-                .into_any_element()
-        })
+        shown.then(|| pane_title::row(self.title_name(id, this, active, cx), tk).into_any_element())
     }
 
     /// The names of `panes`, one tab's: those that would read the same say
@@ -3666,7 +3662,12 @@ impl WorkspaceView {
 
     /// Makes `id` the active pane (as a press inside it does), then gives
     /// it the keyboard.
-    fn activate_pane(&mut self, id: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn activate_pane(
+        &mut self,
+        id: PaneId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.model.active_pane() != id && self.panes.contains_key(&id) {
             self.close_filter(cx);
             self.end_address_edit(window, cx);

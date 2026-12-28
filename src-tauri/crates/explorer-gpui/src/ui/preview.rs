@@ -201,11 +201,8 @@ pub struct PreviewView {
     image_center: std::rc::Rc<std::cell::Cell<Point<Pixels>>>,
     /// Fullscreen zoom and pan, in unscaled pixels (#219, #236).
     zoom: ZoomView,
-    /// A press on the zoomed picture: where the pointer last was, and
-    /// whether it moved far enough to be a drag rather than a click.
-    drag: Option<(Point<Pixels>, bool)>,
-    /// The press that just ended was a drag: its click does not toggle.
-    drag_ended: bool,
+    /// A press on the zoomed picture: where the pointer last was.
+    drag: Option<Point<Pixels>>,
     /// Device pixels per logical pixel where the picture was last drawn.
     image_scale: std::rc::Rc<std::cell::Cell<f32>>,
     /// A load has run long enough to show the spinner (`showPreviewSpinner`).
@@ -333,7 +330,6 @@ impl PreviewView {
             image_center: std::rc::Rc::new(std::cell::Cell::new(Point::default())),
             zoom: ZoomView::default(),
             drag: None,
-            drag_ended: false,
             spinner: false,
             spinner_task: None,
             markdown_width: std::rc::Rc::new(std::cell::Cell::new(f32::NAN)),
@@ -2023,26 +2019,17 @@ impl PreviewView {
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, _, _| {
                     if this.fullscreen && this.zoom.is_zoomed() {
-                        this.drag = Some((e.position, false));
+                        this.drag = Some(e.position);
                     }
                 }),
             )
-            .on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
-                // A drag's release, or a click while zoomed, does not
-                // toggle. One click toggles; the second of a double click
-                // must not undo it.
-                if std::mem::take(&mut this.drag_ended)
-                    || (this.fullscreen && this.zoom.is_zoomed())
-                {
+            // Large already, it stays: a click there does nothing (#2520).
+            .when(!fullscreen, |d| {
+                d.on_click(cx.listener(|this, _, w, cx| {
                     cx.stop_propagation();
-                    return;
-                }
-                if e.click_count() == 1 {
-                    cx.stop_propagation();
-                    let on = !this.fullscreen;
-                    this.set_fullscreen(on, w, cx);
-                }
-            }));
+                    this.set_fullscreen(true, w, cx);
+                }))
+            });
         // The picture is sized from the area this frame lays out, never a
         // previous frame's (`fit.rs`): it hugs the visible picture, so only
         // the picture takes the click (#1078).
@@ -2098,20 +2085,6 @@ impl PreviewView {
             .min_w_0()
             .min_h_0()
             .when_some(backdrop_cursor, |d, cursor| d.cursor(cursor))
-            // Fullscreen, a clean click at fit zoom exits wherever it lands
-            // (`use-preview-fullscreen.svelte.ts` `click`); the picture's
-            // own click stops before this.
-            .when(fullscreen, |d| {
-                d.on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
-                    if std::mem::take(&mut this.drag_ended) || this.zoom.is_zoomed() {
-                        return;
-                    }
-                    if e.click_count() == 1 {
-                        cx.stop_propagation();
-                        this.set_fullscreen(false, w, cx);
-                    }
-                }))
-            })
             .child(checker)
             .child(
                 div()
@@ -2143,7 +2116,7 @@ impl PreviewView {
                         cx.notify();
                     }))
                     .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
-                        let Some((last, moved)) = this.drag else {
+                        let Some(last) = this.drag else {
                             return;
                         };
                         if e.pressed_button != Some(MouseButton::Left) {
@@ -2154,17 +2127,14 @@ impl PreviewView {
                             f32::from(e.position.x - last.x) / scale,
                             f32::from(e.position.y - last.y) / scale,
                         );
-                        let moved = moved || image_zoom::exceeds_drag_slop(delta.x, delta.y);
                         this.zoom = image_zoom::pan_by(this.zoom, delta);
-                        this.drag = Some((e.position, moved));
+                        this.drag = Some(e.position);
                         cx.notify();
                     }))
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|this, _: &MouseUpEvent, _, _| {
-                            if let Some((_, moved)) = this.drag.take() {
-                                this.drag_ended = moved;
-                            }
+                            this.drag = None;
                         }),
                     )
                     .child(picture),
@@ -3096,11 +3066,10 @@ fn spinner(tk: &Tokens) -> impl IntoElement {
     crate::ui::spinner::spinner("preview-loading", crate::ui::spinner::Size::Preview, tk)
 }
 
-/// The image surface's cursors (`PreviewImageSurface.svelte:75-116`):
-/// the backdrop's (none docked, where it is the pane's) and the picture's.
-/// Docked, the picture zooms in (opens fullscreen); fullscreen, the
-/// backdrop zooms out (exits) and the picture zooms in at fit, is grabbed
-/// zoomed and grabbing, with the backdrop, while panned.
+/// The image surface's cursors: the backdrop's, if it has its own, and the
+/// picture's. Docked, the picture opens large; fullscreen, a click does
+/// nothing (#2520), and the zoomed picture is grabbed, with the backdrop
+/// grabbing while it is panned.
 fn image_cursors(
     fullscreen: bool,
     zoomed: bool,
@@ -3109,8 +3078,8 @@ fn image_cursors(
     match (fullscreen, zoomed, panning) {
         (false, ..) => (None, CursorStyle::ZoomIn),
         (true, _, true) => (Some(CursorStyle::ClosedHand), CursorStyle::ClosedHand),
-        (true, true, false) => (Some(CursorStyle::ZoomOut), CursorStyle::OpenHand),
-        (true, false, false) => (Some(CursorStyle::ZoomOut), CursorStyle::ZoomIn),
+        (true, true, false) => (None, CursorStyle::OpenHand),
+        (true, false, false) => (None, CursorStyle::Arrow),
     }
 }
 
@@ -3144,22 +3113,13 @@ pub fn current_dock_size(
 #[cfg(test)]
 mod cursor_tests {
     use super::image_cursors;
-    use gpui_kit::CursorStyle::{ClosedHand, OpenHand, ZoomIn, ZoomOut};
+    use gpui_kit::CursorStyle::{Arrow, ClosedHand, OpenHand, ZoomIn};
 
-    /// AUD-6b (`PreviewImageSurface.svelte:82,97,103,106,115`).
     #[test]
-    fn the_picture_zooms_in_and_the_fullscreen_backdrop_zooms_out() {
+    fn only_a_docked_picture_promises_to_zoom() {
         assert_eq!(image_cursors(false, false, false), (None, ZoomIn), "docked");
-        assert_eq!(
-            image_cursors(true, false, false),
-            (Some(ZoomOut), ZoomIn),
-            "fit"
-        );
-        assert_eq!(
-            image_cursors(true, true, false),
-            (Some(ZoomOut), OpenHand),
-            "zoomed"
-        );
+        assert_eq!(image_cursors(true, false, false), (None, Arrow), "fit");
+        assert_eq!(image_cursors(true, true, false), (None, OpenHand), "zoomed");
         assert_eq!(
             image_cursors(true, true, true),
             (Some(ClosedHand), ClosedHand),

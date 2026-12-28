@@ -80,7 +80,7 @@ pub fn row(mut name: Name, tk: &Tokens) -> Stateful<Div> {
         .px(tk.px(14.))
         .py(tk.px(9.))
         .child(name.draw(13., 14., tk))
-        .when_some(grip, |d, grip| grip.on(d))
+        .when_some(grip, |d, grip| grip.title(d))
 }
 
 /// A title raised on its pane's edge.
@@ -163,26 +163,37 @@ impl PaneTitle {
         )
     }
 
-    /// The title itself, over the pane's box.
+    /// The title itself, over the pane's box. All of the raised corner is
+    /// part of it.
     pub fn label(&self, mut name: Name, tk: &Tokens) -> AnyElement {
         let place = self.place;
         let seen = self.label.clone();
         let grip = name.grip.take();
+        // The corner's top is this far over the name's line.
+        let over = (place.raise + place.top).max(0.);
         div()
             .absolute()
-            .left(tk.px(place.left))
-            .right(tk.px(place.left + CLEAR + place.curve()))
-            .top(tk.px(place.room + place.top))
-            .h(tk.px(HEIGHT))
+            .left_0()
+            .right(tk.px(place.left + place.curve()))
+            .top(tk.px(place.room + place.top - over))
+            .h(tk.px(over + HEIGHT))
             .flex()
             .child(
                 div()
                     .id("pane-title-grip")
-                    .on_prepaint(move |b, _, _| seen.set(Some(b)))
                     .min_w_0()
                     .flex()
-                    .child(name.draw(12., 13., tk))
-                    .when_some(grip, |d, grip| grip.on(d)),
+                    .pt(tk.px(over))
+                    .pl(tk.px(place.left))
+                    .pr(tk.px(CLEAR))
+                    .child(
+                        div()
+                            .on_prepaint(move |b, _, _| seen.set(Some(b)))
+                            .min_w_0()
+                            .flex()
+                            .child(name.draw(12., 13., tk)),
+                    )
+                    .when_some(grip, |d, grip| grip.title(d)),
             )
             .into_any_element()
     }

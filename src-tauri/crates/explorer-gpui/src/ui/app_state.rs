@@ -111,6 +111,7 @@ pub fn app_updates() -> (UpdateChecker, UpdateInstaller) {
 
 use crate::domain::keybindings::Overrides;
 use crate::domain::settings::Settings;
+use crate::domain::window_session::{ClosedTab, ClosedTabStack};
 use crate::model::git_graph_ops::UndoLedger;
 use crate::model::settings_file::{self, SettingsFile, SharedSettingsFile};
 use crate::model::shared_config::{self, KeyedDocument};
@@ -1268,13 +1269,16 @@ impl AppState {
 
     /// Pops the most recently closed tab or closed window from the app-wide
     /// stack and persists `store.closed_tabs`.
-    pub fn pop_closed_tab(
+    pub fn pop_closed_tab(cx: &mut App) -> Option<ClosedTab> {
+        Self::take_closed(cx, ClosedTabStack::pop)
+    }
+
+    /// Takes one out of the app-wide stack and persists what is left.
+    pub fn take_closed(
         cx: &mut App,
-    ) -> Option<(
-        crate::domain::window_session::ClosedTabRecord,
-        Vec<crate::domain::folder_peek::ExpandedPaths>,
-    )> {
-        let popped = cx.global_mut::<AppState>().closed_tabs.pop()?;
+        take: impl FnOnce(&mut ClosedTabStack) -> Option<ClosedTab>,
+    ) -> Option<ClosedTab> {
+        let popped = take(&mut cx.global_mut::<AppState>().closed_tabs)?;
         let records = AppState::get(cx).closed_tabs.records().to_vec();
         AppState::update_store(cx, |s| s.closed_tabs = records);
         Some(popped)

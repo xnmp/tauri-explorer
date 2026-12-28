@@ -70,6 +70,7 @@ fn fixture_at(
     let launched: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(store);
+        state.settings.new_tab_home = false;
         // Deterministic: blocking work runs on the test scheduler.
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();

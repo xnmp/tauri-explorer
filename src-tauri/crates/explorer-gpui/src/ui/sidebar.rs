@@ -888,6 +888,34 @@ pub fn sidebar_edge(t: &crate::domain::theme::ThemeTokens) -> Rgba {
         .over(t.card.over(t.background))
 }
 
+/// What pressing `row` does: mounts its drive, folds its bookmark folder or
+/// goes to its folder.
+pub(super) fn press_row(row: &Row) -> keyed::Press {
+    let (path, mount) = (row.path.clone(), row.mount.clone());
+    let folder = row.fold.map(|_| row.label.clone());
+    std::rc::Rc::new(move |window, cx| match (&mount, &folder) {
+        (Some(device), _) => {
+            window.dispatch_action(Box::new(SidebarAction::MountDrive(device.clone())), cx)
+        }
+        (None, Some(name)) => {
+            handle(&SidebarAction::FoldBookmarkFolder(name.clone()), cx);
+            window.refresh();
+        }
+        (None, None) => window.dispatch_action(Box::new(NavigateTo(path.clone())), cx),
+    })
+}
+
+/// `row`'s icon in `color`, `size` across. A bookmarked or recent special
+/// folder takes the icon pack's own (`NamedFolderIcon.svelte`, #1499).
+pub(super) fn row_picture(row: &Row, color: Rgba, size: f32, tk: &Tokens, cx: &App) -> AnyElement {
+    let special = matches!(row.drag, RowDrag::Bookmark | RowDrag::Recent)
+        && crate::domain::special_folders::special_folder_kind(&row.label).is_some();
+    match special {
+        true => crate::ui::icons::entry_icon(tk, &row.label, true, false, false, size, cx),
+        false => crate::ui::icons::named_image(row.glyph, color, size, tk),
+    }
+}
+
 /// `.nav-item`: 34px, 7px/12px padding, 10px gap, 8px radius, 13px text
 /// (overridden by `LayoutTokens::sidebar_style` for Compact / Terminal / Soft Cards).
 #[allow(clippy::too_many_arguments)]
@@ -917,7 +945,6 @@ fn render_row(
         .filter(|_| named.is_none())
         .map(|(_, ink)| tk.on_accent(ink));
     let tk = inked.as_ref().unwrap_or(tk);
-    let target = row.path.clone();
     let target_path = row.path.clone();
     let mount = row.mount.clone();
     let mounting = mount
@@ -943,14 +970,8 @@ fn render_row(
             .size(tk.px(8.))
             .bg(crate::ui::theme::hsla(color))
             .into_any_element()
-    } else if matches!(row.drag, RowDrag::Bookmark | RowDrag::Recent)
-        && crate::domain::special_folders::special_folder_kind(&row.label).is_some()
-    {
-        // `NamedFolderIcon.svelte` (#1499): a bookmarked or recent special
-        // folder takes the icon pack's own special folder.
-        crate::ui::icons::entry_icon(tk, &row.label, true, false, false, 16., cx).into_any_element()
     } else {
-        crate::ui::icons::named_image(row.glyph, color, 16., tk)
+        row_picture(&row, color, 16., tk, cx)
     };
     let rename = ws.sidebar_rename.as_ref().filter(|_| !narrow);
     if let Some(input) = rename.and_then(|r| r.field(&row)) {
@@ -958,32 +979,20 @@ fn render_row(
     }
     let radius = style.item_radius;
     let folder = row.fold.map(|open| (row.label.clone(), open));
-    let pressed_folder = folder.clone();
     let carries = match row.drag {
         RowDrag::Folder => row.label.clone(),
         _ => row.path.clone(),
     };
     let dragged = (row.drag, carries, row.label.clone());
     let opens = card.clone().map(|card| (cx.weak_entity(), card));
-    let press: keyed::Press = std::rc::Rc::new(move |window, cx| match &mount {
-        _ if opens.is_some() => {
-            if let Some((ws, card)) = &opens {
-                let card = card.clone();
-                ws.update(cx, |ws, cx| ws.toggle_card(card, window, cx))
-                    .ok();
-            }
-        }
-        Some(device) => {
-            window.dispatch_action(Box::new(SidebarAction::MountDrive(device.clone())), cx)
-        }
-        None => match &pressed_folder {
-            Some((name, _)) => {
-                handle(&SidebarAction::FoldBookmarkFolder(name.clone()), cx);
-                window.refresh();
-            }
-            None => window.dispatch_action(Box::new(NavigateTo(target.clone())), cx),
-        },
-    });
+    let press: keyed::Press = match opens {
+        Some((ws, card)) => std::rc::Rc::new(move |window, cx| {
+            let card = card.clone();
+            ws.update(cx, |ws, cx| ws.toggle_card(card, window, cx))
+                .ok();
+        }),
+        None => press_row(&row),
+    };
     let row_el = div()
         .id(id.clone())
         .test_support()

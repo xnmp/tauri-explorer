@@ -54,6 +54,7 @@ fn fixture_with(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -
     let home = common::wire(&root);
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         state.blocking = ui::app_state::BlockingPool::Executor;
         state.home = home;
         state.watcher = Rc::new(ManualWatcher::default());

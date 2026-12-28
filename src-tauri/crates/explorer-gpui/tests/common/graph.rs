@@ -193,6 +193,7 @@ pub fn open_sized_with(
     let watcher = ManualWatcher::default();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.new_tab_home = false;
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.settings.enable_git_graph = true;
         state.home = start.clone();

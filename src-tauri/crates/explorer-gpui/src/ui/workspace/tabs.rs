@@ -1139,6 +1139,7 @@ impl WorkspaceView {
             .zip(&splits)
             .filter(|(_, split)| split.is_none())
             .map(|(t, _)| match self.panes.get(&t.active) {
+                Some(_) if self.pane_at_home(t.active, cx) => (super::home::TITLE.into(), None),
                 Some(p) => {
                     let pane = p.read(cx);
                     (

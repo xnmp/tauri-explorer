@@ -28,8 +28,8 @@ use crate::domain::sidebar_mode::SidebarMode;
 use crate::domain::status::{listing_summary, selection_summary, StatusItem};
 use crate::domain::toast::Toasts;
 use crate::domain::window_session::{
-    prefers_pane_restore, push_closed_pane, ClosedPaneRecord, ClosedTabRecord, SavedFrame,
-    SavedLeaf, SavedTab, SavedWindow,
+    prefers_pane_restore, push_closed_pane, ClosedPaneRecord, ClosedTab, ClosedTabRecord,
+    SavedFrame, SavedLeaf, SavedTab, SavedWindow,
 };
 use crate::domain::{paths, wire};
 use crate::model::pane::PaneState;
@@ -69,11 +69,13 @@ mod ai_filter;
 mod caret_picker;
 mod file_picker;
 mod history_menu;
+mod home;
 mod notices;
 mod pane_drop;
 mod tabs;
 mod terminal_dock;
 
+pub(super) use home::Home;
 pub use notices::ShowToast;
 
 /// `NavigationBar.svelte`'s `.chevron-icon`: a 12px box on a 10-unit
@@ -202,6 +204,8 @@ enum FocusReturn {
 /// its navigation bar.
 #[derive(Default)]
 struct PaneHead {
+    /// What stands in the pane's place: the home screen.
+    body: Option<AnyElement>,
     section: Option<AnyElement>,
     ring: Option<AnyElement>,
     nav: Option<AnyElement>,
@@ -930,6 +934,11 @@ impl WorkspaceView {
     fn activate_current_tab_panes(&self, cx: &mut Context<Self>) {
         let ids = self.model.active_tab().panes();
         for id in ids {
+            // The home screen is a whole tab: beside another pane, it gives
+            // way to its folder.
+            if self.pane_at_home(id, cx) && self.at_home(cx) {
+                continue;
+            }
             if let Some(pane) = self.panes.get(&id).cloned() {
                 pane.update(cx, |p, cx| p.ensure_loaded(cx));
             }
@@ -1347,7 +1356,9 @@ impl WorkspaceView {
             }
         }
         let path = pane.read(cx).state.path().to_string();
-        if self.file_picker.is_none() {
+        if self.at_home(cx) {
+            window.set_window_title(home::TITLE);
+        } else if self.file_picker.is_none() {
             window.set_window_title(&wire::display(&paths::window_title(
                 &path,
                 Some(&AppState::get(cx).home),
@@ -1572,7 +1583,10 @@ impl WorkspaceView {
                 continue;
             };
             let is_last = self.model.tabs().len() <= 1;
-            if !is_last || AppState::other_windows_open(self.client, cx) {
+            // A home screen has no folder to bring back.
+            let active = self.model.tabs()[index].active;
+            let reopens = !self.pane_at_home(active, cx);
+            if reopens && (!is_last || AppState::other_windows_open(self.client, cx)) {
                 let seq = AppState::next_close_seq(cx);
                 AppState::push_closed_tab(
                     ClosedTabRecord {
@@ -1719,9 +1733,13 @@ impl WorkspaceView {
             }
             return;
         }
-        let Some((record, peeks)) = AppState::pop_closed_tab(cx) else {
-            return;
-        };
+        if let Some(closed) = AppState::pop_closed_tab(cx) {
+            self.reopen(closed, window, cx);
+        }
+    }
+
+    /// Opens a closed tab where it was, or a closed window.
+    fn reopen(&mut self, (record, peeks): ClosedTab, window: &mut Window, cx: &mut Context<Self>) {
         if record.from_closed_window {
             let restore = record
                 .window_tabs
@@ -1842,6 +1860,7 @@ impl WorkspaceView {
             OpenTerminal => self.terminal_here(window, cx),
             ToggleTerminal => self.toggle_terminal(window, cx),
             InsertPathsIntoTerminal => self.insert_paths_into_terminal(window, cx),
+            NewTab if AppState::get(cx).settings.new_tab_home => self.open_home_tab(window, cx),
             NewTab => {
                 let path = self.active_pane().read(cx).state.path().to_string();
                 self.new_tab_at(&path, window, cx);
@@ -2441,6 +2460,7 @@ impl WorkspaceView {
             has_workspaces: !AppState::get(cx).store.workspaces.is_empty(),
             has_recent: !AppState::get(cx).store.recent.is_empty(),
             picking: self.file_picker.is_some(),
+            home: self.at_home(cx),
         }
     }
 
@@ -3089,7 +3109,8 @@ impl WorkspaceView {
             true => staying.len(),
             false => tab.panes().len(),
         };
-        AppState::get(cx).settings.show_folder_title
+        !self.pane_at_home(id, cx)
+            && AppState::get(cx).settings.show_folder_title
             && crate::domain::pane_title::adds_a_name(panes, self.shows_tab_strip(cx))
     }
 
@@ -3132,6 +3153,7 @@ impl WorkspaceView {
     /// which parent folder each is in (#2443).
     fn pane_names(&self, panes: &[PaneId], cx: &App) -> Vec<String> {
         let path = |id: &PaneId| match self.panes.get(id) {
+            Some(_) if self.pane_at_home(*id, cx) => home::TITLE.into(),
             Some(pane) => pane.read(cx).state.path().to_string(),
             None => String::new(),
         };
@@ -3193,7 +3215,9 @@ impl WorkspaceView {
         match node {
             Node::Leaf(id) => {
                 let active = *id == self.model.active_pane();
-                let pane = self.panes[id].clone().into_any_element();
+                let mut head = heads.remove(id).unwrap_or_default();
+                let pane =
+                    (head.body.take()).unwrap_or_else(|| self.panes[id].clone().into_any_element());
                 // Terminal frames the files, under the folder's name and
                 // over the cursor's place among them.
                 let text = owner.frame_text(*id, active);
@@ -3211,7 +3235,6 @@ impl WorkspaceView {
                 // A split pane's section stop and navigation bar head its
                 // box (`ExplorerPane.svelte`); a lone pane's head the pane
                 // column (see `render`).
-                let head = heads.remove(id).unwrap_or_default();
                 let column = head.nav.is_some();
                 let mut kids: Vec<AnyElement> = head.section.into_iter().collect();
                 let content = match head.nav {
@@ -5060,6 +5083,7 @@ impl Render for WorkspaceView {
                     let (stop, ring) =
                         self.pane_section_stop(*id, (p.radius, 0.0), &tk, window, cx);
                     let head = PaneHead {
+                        body: None,
                         section: Some(stop),
                         ring,
                         nav: navs.remove(id),
@@ -5073,7 +5097,12 @@ impl Render for WorkspaceView {
                 })
                 .collect()
         } else {
-            HashMap::new()
+            let body = self.render_home(&tk, &lt, window, cx);
+            let head = PaneHead {
+                body,
+                ..PaneHead::default()
+            };
+            HashMap::from([(active_id, head)])
         };
         let this = cx.weak_entity();
         let owner = SplitOwner {
@@ -5127,7 +5156,8 @@ impl Render for WorkspaceView {
         // Floating Islands without the sidebar hoists a lone pane's Miller
         // columns into their own left island (`millerHoistedToIsland`,
         // #434); a split keeps them inline in each pane (#1699).
-        let hoist = lt.hoists_miller && !settings.show_sidebar && !split;
+        let home = self.at_home(cx);
+        let hoist = lt.hoists_miller && !settings.show_sidebar && !split && !home;
         let mut hoisted = None;
         for id in &pane_ids {
             let pane = self.panes[id].clone();

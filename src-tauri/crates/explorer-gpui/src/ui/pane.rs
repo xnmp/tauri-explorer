@@ -541,6 +541,9 @@ pub struct PaneView {
     /// An auto-enter descent being read before its navigation commits
     /// (`domain::auto_enter`); any later move replaces or drops it.
     descent: Option<Task<()>>,
+    /// A new tab's home screen, shown until the pane opens a folder (#2488):
+    /// meanwhile it lists nothing, so no command can reach a hidden entry.
+    pub(super) home: Option<crate::ui::workspace::Home>,
     /// What the load with this ticket says once it lands; a later load
     /// never says it.
     on_landing: Option<(u64, OnLanding)>,
@@ -830,6 +833,7 @@ impl PaneView {
             editor_first_drawn: Default::default(),
             pending_select: Vec::new(),
             descent: None,
+            home: None,
             on_landing: None,
             ring_row: None,
             load_task: None,
@@ -905,12 +909,26 @@ impl PaneView {
         if self.loaded {
             return;
         }
+        self.begin(cx);
+        let request = self.state.reload();
+        self.start_load(request, cx);
+    }
+
+    /// Readies a deferred pane for its first folder.
+    fn begin(&mut self, cx: &mut Context<Self>) {
+        self.home = None;
         self.loaded = true;
         self.state.set_capability(self.wanted_capability(cx));
         self.state.row_metrics = AppState::get(cx).settings.row_metrics();
         self.state.tile_layout = self.wanted_tile_layout(cx);
-        let request = self.state.reload();
-        self.start_load(request, cx);
+    }
+
+    /// The home screen gives way to the folder at `path`, the pane's first.
+    fn leave_home(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.home.is_some() {
+            self.begin(cx);
+            self.state.start_at(path);
+        }
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -939,6 +957,7 @@ impl PaneView {
     pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
             || self.section_stop.is_focused(window)
+            || (self.home.as_ref()).is_some_and(|h| h.holds_focus(window, cx))
             || self.nav_focus.iter().any(|h| h.is_focused(window))
             || self
                 .graph()
@@ -946,9 +965,10 @@ impl PaneView {
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        match self.graph() {
-            Some(graph) => graph.read(cx).focus_target(cx).focus(window, cx),
-            None => self.focus.focus(window, cx),
+        match (self.graph(), &self.home) {
+            (Some(graph), _) => graph.read(cx).focus_target(cx).focus(window, cx),
+            (None, Some(home)) => home.focus(window, cx),
+            (None, None) => self.focus.focus(window, cx),
         }
     }
 
@@ -1409,6 +1429,7 @@ impl PaneView {
     /// chain of lone subfolders under it (`navigateTo`): the descent is read
     /// first, so the view moves once and Back undoes the whole jump.
     pub fn navigate(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.leave_home(path, cx);
         let wanted =
             AppState::get(cx).settings.auto_enter_single_subdir && !trash::is_location(path);
         if !wanted {
@@ -1439,6 +1460,7 @@ impl PaneView {
     }
 
     fn commit_navigation(&mut self, path: &str, cx: &mut Context<Self>) -> u64 {
+        self.leave_home(path, cx);
         self.descent = None;
         self.on_landing = None;
         // The kind of navigation, never its path (#1688).

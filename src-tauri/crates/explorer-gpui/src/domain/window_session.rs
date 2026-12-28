@@ -481,6 +481,9 @@ pub fn repeats_window_close(top: Option<&ClosedTabRecord>, next: &ClosedTabRecor
         && top.window_tabs == next.window_tabs
 }
 
+/// A closed tab taken out of the stack, with its Folder Peek expansions.
+pub type ClosedTab = (ClosedTabRecord, Vec<ExpandedPaths>);
+
 /// App-wide bounded LIFO stack of recently closed tabs and windows, plus
 /// transient in-memory Folder Peek expansions per entry.
 #[derive(Debug, Clone, Default)]
@@ -549,10 +552,30 @@ impl ClosedTabStack {
         true
     }
 
-    pub fn pop(&mut self) -> Option<(ClosedTabRecord, Vec<ExpandedPaths>)> {
-        let record = self.records.pop()?;
+    pub fn pop(&mut self) -> Option<ClosedTab> {
+        self.take_at(self.records.len().checked_sub(1)?)
+    }
+
+    /// Takes `record` out, wherever it is in the stack.
+    pub fn take(&mut self, record: &ClosedTabRecord) -> Option<ClosedTab> {
+        self.take_at(self.records.iter().rposition(|r| r == record)?)
+    }
+
+    fn take_at(&mut self, index: usize) -> Option<ClosedTab> {
+        let record = self.records.remove(index);
         let peeks = self.peeks.remove(&record.closed_seq).unwrap_or_default();
         Some((record, peeks))
+    }
+
+    /// The latest record of each folder, latest first, `limit` at most: what
+    /// a list of closed tabs shows, where the stack may hold a folder often.
+    pub fn latest_by_folder(&self, limit: usize) -> Vec<ClosedTabRecord> {
+        let mut seen = std::collections::HashSet::new();
+        (self.records.iter().rev())
+            .filter(|r| seen.insert(crate::domain::paths::directory_key(r.tab.active_path())))
+            .take(limit)
+            .cloned()
+            .collect()
     }
 }
 
@@ -861,5 +884,33 @@ mod tests {
             format!("/dir-{}", MAX_CLOSED_TABS + 4)
         );
         assert_eq!(peeks.len(), 1);
+    }
+
+    #[test]
+    fn a_closed_tab_is_listed_once_a_folder_and_taken_from_anywhere() {
+        let mut stack = ClosedTabStack::default();
+        for path in ["/a", "/b", "/a", "/c"] {
+            let record = ClosedTabRecord {
+                tab: SavedTab::single(path, None),
+                closed_at: 0,
+                from_closed_window: false,
+                window_tabs: None,
+                closed_seq: 0,
+            };
+            assert!(stack.push(record, Vec::new()));
+        }
+        let folders = |stack: &ClosedTabStack, limit| {
+            let latest = stack.latest_by_folder(limit).into_iter();
+            latest
+                .map(|r| r.tab.active_path().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(folders(&stack, 9), ["/c", "/a", "/b"]);
+        assert_eq!(folders(&stack, 2), ["/c", "/a"]);
+        let b = stack.latest_by_folder(9).swap_remove(2);
+        assert_eq!(stack.take(&b).map(|(r, _)| r), Some(b.clone()));
+        assert_eq!(stack.take(&b), None, "another window took it");
+        assert_eq!(folders(&stack, 9), ["/c", "/a"]);
+        assert_eq!(stack.len(), 3);
     }
 }

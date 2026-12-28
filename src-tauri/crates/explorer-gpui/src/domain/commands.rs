@@ -56,6 +56,7 @@ pub enum CommandId {
     SidebarIcons,
     ToggleAddressBar,
     ToggleFolderTitle,
+    ToggleNewTabHome,
     ToggleStatusBar,
     ToggleWindowControls,
     TogglePreviewPane,
@@ -673,6 +674,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         ["pane title", "caption"]
     ),
     cmd!(
+        ToggleNewTabHome,
+        "view.toggleNewTabHome",
+        "Toggle Home Screen in New Tabs",
+        View,
+        ["start page"]
+    ),
+    cmd!(
         TogglePreviewPane,
         "view.togglePreviewPane",
         "Toggle Preview Pane",
@@ -1196,6 +1204,7 @@ pub const SETTING_TOGGLES: &[(CommandId, crate::domain::settings::SettingKey)] =
         (C::ToggleWindowControls, K::ShowWindowControls),
         (C::ToggleAddressBar, K::ShowAddressBar),
         (C::ToggleFolderTitle, K::ShowFolderTitle),
+        (C::ToggleNewTabHome, K::NewTabHome),
         (C::TogglePreviewInfo, K::ShowPreviewInfo),
         (C::ToggleStatusBar, K::ShowStatusBar),
         (C::ToggleGitStatus, K::GitStatus),
@@ -1331,6 +1340,8 @@ pub struct Availability {
     /// command registry: only its own keys and the list's run
     /// ([`runs_in_picker`]).
     pub picking: bool,
+    /// The active tab shows the home screen: it has no folder yet (#2488).
+    pub home: bool,
 }
 
 /// The commands a file picker window runs: the keys `FilePicker.svelte`
@@ -1354,12 +1365,77 @@ pub fn runs_in_picker(id: CommandId) -> bool {
     )
 }
 
+/// The commands that act on or look at the folder a tab shows, or on the
+/// panels round it. A tab on its home screen has none of these.
+fn needs_folder(id: CommandId) -> bool {
+    use CommandId::*;
+    if matches!(
+        spec(id).category,
+        Category::File | Category::Edit | Category::Selection | Category::Bookmarks
+    ) {
+        return true;
+    }
+    matches!(
+        id,
+        FocusAddressBar
+            | GoUp
+            | Refresh
+            | PeekFolder
+            | CollapseAllPeeks
+            | ToggleLineage
+            | ViewDetails
+            | ViewList
+            | ViewTiles
+            | ViewImages
+            | SetDefaultViewMode
+            | SortByName
+            | SortByModified
+            | SortBySize
+            | SortByType
+            | SortByLength
+            | SortByTaken
+            | SetListColumns
+            | SetTileSize
+            | ToggleMillerColumns
+            | MillerLayers0
+            | MillerLayers1
+            | MillerLayers2
+            | MillerLayers3
+            | ToggleScmPanel
+            | FocusFilesSidebar
+            | ToggleSidebar
+            | SidebarFull
+            | SidebarNames
+            | SidebarIcons
+            | ToggleAddressBar
+            | ToggleStatusBar
+            | TogglePreviewPane
+            | OpenLargePreview
+            | ToggleDualPane
+            | NewPane
+            | SplitLeft
+            | SplitRight
+            | SplitUp
+            | SplitDown
+            | GitShowGraph
+            | GitFetch
+            | GitOpenIssues
+            | OpenTerminal
+            | InsertPathsIntoTerminal
+            | OpenContentSearch
+            | FilterCurrentDir
+    )
+}
+
 /// Whether `id` is offered right now. Graph commands need the graph; the
 /// file list's Refresh gives F5 to the graph while it is shown; the graph
 /// toggle needs its feature flag (`when: settingsStore.enableGitGraph`).
 pub fn available(id: CommandId, ctx: Availability) -> bool {
     use CommandId::*;
     if ctx.picking && !runs_in_picker(id) {
+        return false;
+    }
+    if ctx.home && needs_folder(id) {
         return false;
     }
     match id {
@@ -2180,9 +2256,10 @@ mod tests {
         // the rest hold t-a-b as a subsequence (15).
         let tab = ranked("tab");
         assert_eq!(
-            tab[..6],
+            tab[..7],
             [
                 (NewTab, 140),
+                (ToggleNewTabHome, 115),
                 (ToggleTabTitleGitRoot, 115),
                 (CloseTab, 115),
                 (RestoreClosedTab, 115),
@@ -2190,7 +2267,7 @@ mod tests {
                 (PrevTab, 115),
             ]
         );
-        assert!(tab[6..].iter().all(|(_, s)| *s == 15), "{tab:?}");
+        assert!(tab[7..].iter().all(|(_, s)| *s == 15), "{tab:?}");
     }
 
     /// `command-definitions.test.ts` "gives fresh installs VSCode's panel

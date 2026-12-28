@@ -400,15 +400,13 @@ impl WorkspaceView {
         if items.is_empty() && pastes.is_empty() {
             return None;
         }
-        // Clear of a pane's clipboard card, which may be in the same corner:
+        // Clear of the pane's clipboard icon, which may be in the same corner:
         // the pane ends above the status bar and the layout's inset.
-        let panes = self.model.active_tab().panes();
-        let bottom =
-            if (panes.iter()).any(|id| self.panes[id].read(cx).clipboard_offer(cx).is_some()) {
-                crate::ui::pane::CARD_ROOM + lt.status_bar.height + lt.inset[2]
-            } else {
-                16.
-            };
+        let bottom = if self.active_pane().read(cx).clipboard_offer(cx).is_some() {
+            crate::ui::pane::CLIPBOARD_ROOM + lt.status_bar.height + lt.inset[2]
+        } else {
+            16.
+        };
         let animate = !cx.reduce_motion();
         let solid = tk.c(|t| t.background);
         let shadow = BoxShadow {

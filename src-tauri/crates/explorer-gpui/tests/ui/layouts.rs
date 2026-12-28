@@ -512,6 +512,7 @@ fn split_panes_stand_a_pane_divider_apart_in_every_layout(cx: &mut TestAppContex
 fn the_pointer_lifts_an_inactive_split_pane(cx: &mut TestAppContext) {
     let fx = fixture(cx, 1200., DEFAULT_ID);
     set_zoom(cx, &fx, 100);
+    run(cx, &fx, CommandId::ToggleDimUnfocusedPanes);
     run(cx, &fx, CommandId::SplitRight);
     let boxed = |cx: &mut TestAppContext| {
         let frame = get(cx, &fx, "pane-frame-1");

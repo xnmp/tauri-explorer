@@ -1,5 +1,6 @@
-//! The Images view's layout (#2467): photos in their own proportions, in
-//! rows that fill the width. Sorted by date they sit under day headings,
+//! The Images view's layout (#2467): the folders as a grid of cards
+//! (#2476), then the photos in their own proportions, in rows that fill the
+//! width. Sorted by date they sit under day headings,
 //! and days too short for a row share one; sorted otherwise they run on as
 //! a wall. All in design pixels, from the top left of the scrolled content.
 
@@ -24,6 +25,12 @@ const SQUEEZE: f32 = 1.12;
 /// A last row, or one of short days, is stretched to the width only when
 /// that makes its photos no taller than this.
 const STRETCH: f32 = 1.35;
+/// The least width of a folder's card.
+const FOLDER_WIDTH: f32 = 180.0;
+/// Between two folders, each way.
+const FOLDER_GAP: f32 = 8.0;
+/// Under the folders.
+const AFTER_FOLDERS: f32 = 12.0;
 /// The proportions (width over height) a photo is drawn in: one past them,
 /// a panorama or a screenshot of a whole page, is cropped.
 const RATIOS: (f32, f32) = (0.4, 4.0);
@@ -68,12 +75,14 @@ pub struct Photo {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Frame {
-    /// The photos' left edge and top.
+    /// The content's left edge and top.
     pub left: f32,
     pub top: f32,
     pub width: f32,
     /// The height rows are kept near.
     pub row_height: f32,
+    /// A folder card's height.
+    pub folder_height: f32,
     /// Under day headings, or as a wall.
     pub days: bool,
 }
@@ -81,7 +90,7 @@ pub struct Frame {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Heading {
     pub day: Option<NaiveDate>,
-    /// The day's photos.
+    /// The day's photos, as they are listed: after the folders.
     pub photos: Range<usize>,
     pub rect: Rect,
 }
@@ -95,24 +104,27 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// Lays `photos` out in their order. Photos of one day that are not
+    /// Lays `folders` and then `photos` out in their order. Photos of one day that are not
     /// together make several headings, so days want a date order.
-    pub fn build(photos: &[Photo], frame: Frame) -> Self {
+    pub fn build(folders: &[String], photos: &[Photo], frame: Frame) -> Self {
         let mut build = Build {
             photos,
+            listed_from: folders.len(),
             frame,
             y: frame.top,
-            rects: Vec::with_capacity(photos.len()),
+            rects: Vec::with_capacity(folders.len() + photos.len()),
             headings: Vec::new(),
         };
+        build.folders(folders.len());
         if frame.days {
             build.days();
         } else {
             build.rows(0..photos.len());
         }
         let mut spots = Spots::default();
-        for (photo, rect) in photos.iter().zip(&build.rects) {
-            spots.push(&photo.path, *rect);
+        let paths = folders.iter().chain(photos.iter().map(|p| &p.path));
+        for (path, rect) in paths.zip(&build.rects) {
+            spots.push(path, *rect);
         }
         Self {
             spots,
@@ -121,10 +133,10 @@ impl Layout {
         }
     }
 
-    /// The heading the photo at `at` is under.
+    /// The heading the entry at `at` is under, if any: folders have none.
     pub fn heading_of(&self, at: usize) -> Option<&Heading> {
         let i = self.headings.partition_point(|h| h.photos.end <= at);
-        self.headings.get(i)
+        self.headings.get(i).filter(|h| h.photos.contains(&at))
     }
 
     /// The headings that show between `y0` and `y1`.
@@ -136,6 +148,8 @@ impl Layout {
 
 struct Build<'a> {
     photos: &'a [Photo],
+    /// Where the first photo is listed.
+    listed_from: usize,
     frame: Frame,
     y: f32,
     rects: Vec<Rect>,
@@ -143,6 +157,30 @@ struct Build<'a> {
 }
 
 impl Build<'_> {
+    /// Equal cards, as many to a row as fit.
+    fn folders(&mut self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        let Frame {
+            left,
+            width,
+            folder_height: height,
+            ..
+        } = self.frame;
+        let columns = ((width + FOLDER_GAP) / (FOLDER_WIDTH + FOLDER_GAP)).max(1.0) as usize;
+        let card = ((width + FOLDER_GAP) / columns as f32 - FOLDER_GAP).max(1.0);
+        let top = self.y;
+        self.rects.extend((0..count).map(|i| Rect {
+            x: left + (i % columns) as f32 * (card + FOLDER_GAP),
+            y: top + (i / columns) as f32 * (height + FOLDER_GAP),
+            width: card,
+            height,
+        }));
+        let rows = count.div_ceil(columns) as f32;
+        self.y += rows * (height + FOLDER_GAP) - FOLDER_GAP + AFTER_FOLDERS;
+    }
+
     /// The width `photos` take at a height of 1, without the gaps.
     fn ratios(&self, photos: Range<usize>) -> f32 {
         self.photos[photos].iter().map(|p| p.ratio).sum()
@@ -180,7 +218,7 @@ impl Build<'_> {
     fn heading(&mut self, photos: Range<usize>, x: f32, width: f32) {
         self.headings.push(Heading {
             day: self.photos[photos.start].day,
-            photos,
+            photos: self.listed_from + photos.start..self.listed_from + photos.end,
             rect: Rect {
                 x,
                 y: self.y,
@@ -349,6 +387,7 @@ mod tests {
         top: 8.0,
         width: 1000.0,
         row_height: 160.0,
+        folder_height: 40.0,
         days: true,
     };
 
@@ -384,7 +423,7 @@ mod tests {
     /// proportions, in reading order, inside the width, and nothing
     /// overlaps.
     fn check(photos: &[Photo], frame: Frame) -> Layout {
-        let layout = Layout::build(photos, frame);
+        let layout = Layout::build(&[], photos, frame);
         let rects = rects(&layout);
         assert_eq!(rects.len(), photos.len());
         for (photo, r) in photos.iter().zip(&rects) {
@@ -499,6 +538,7 @@ mod tests {
         }
         // Too narrow for even the gaps: nothing to keep but the order.
         let layout = Layout::build(
+            &[],
             &photos(&spec),
             Frame {
                 width: 0.0,
@@ -506,6 +546,47 @@ mod tests {
             },
         );
         assert_eq!(layout.spots.len(), 40);
+    }
+
+    /// Folders are equal cards across the width; what follows is laid out
+    /// as it is without them, only lower, and listed after them.
+    #[test]
+    fn folders_come_first_and_move_the_photos_down() {
+        let photos = photos(&[(1.5, 9), (1.0, 9), (1.5, 2)]);
+        let folders: Vec<String> = (0..7).map(|i| format!("/folder{i}")).collect();
+        for (width, columns) in [(1000.0, 5), (400.0, 2), (100.0, 1)] {
+            for days in [true, false] {
+                let frame = Frame {
+                    width,
+                    days,
+                    ..FRAME
+                };
+                let without = Layout::build(&[], &photos, frame);
+                let layout = Layout::build(&folders, &photos, frame);
+                let rects = rects(&layout);
+                assert_eq!(rects.len(), 10);
+                let (cards, below) = rects.split_at(7);
+                let rows = lines(cards);
+                assert_eq!(rows[0].len(), columns, "{width}");
+                assert!((right(&rows[0][columns - 1]) - frame.left - width).abs() < 0.1);
+                for (i, card) in cards.iter().enumerate() {
+                    assert_eq!((card.x, card.width), (cards[i % columns].x, cards[0].width));
+                }
+                let down = below[0].y - without.spots.rects()[0].y;
+                assert!(cards[6].y + 40.0 + GAP <= FRAME.top + down);
+                for (with, was) in below.iter().zip(without.spots.rects()) {
+                    assert_eq!((with.x, with.width), (was.x, was.width));
+                    assert!((with.y - was.y - down).abs() < 0.01);
+                }
+                assert!(layout.heading_of(6).is_none(), "a folder has no day");
+                if days {
+                    assert_eq!(layout.headings[0].photos, 7..9);
+                    assert_eq!(layout.heading_of(9).unwrap().day, date(2));
+                }
+            }
+        }
+        let alone = Layout::build(&folders[..1], &[], FRAME);
+        assert!(alone.spots.rects()[0].width < 200.0, "not stretched");
     }
 
     #[test]

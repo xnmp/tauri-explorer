@@ -802,11 +802,15 @@ impl PaneState {
             }
             if self.images {
                 let base = self.shown.as_deref().unwrap_or(order);
-                let image = |i: &u32| self.is_image(&arena.row_unchecked(*i));
-                let mut images: Vec<u32> = base.iter().copied().filter(image).collect();
-                let name = |i| self.display_name(&arena.row_unchecked(i));
+                let row = |i: u32| arena.row_unchecked(i);
+                let (mut shown, files): (Vec<u32>, Vec<u32>) =
+                    base.iter().partition(|&&i| row(i).is_dir());
+                let mut images = files;
+                images.retain(|&i| self.is_image(&row(i)));
+                let name = |i| self.display_name(&row(i));
                 (self.photos).order(&mut images, arena, listing.path_wire(), name);
-                self.shown = Some(images);
+                shown.append(&mut images);
+                self.shown = Some(shown);
             }
             if let Some(names) = self.ai.names() {
                 let base = self.shown.as_deref().unwrap_or(order);
@@ -996,8 +1000,8 @@ impl PaneState {
 
     /// The first `most` shown photos whose headers were not read yet.
     pub fn unread_photos(&self, most: usize) -> Vec<Key> {
-        (0..self.len())
-            .filter_map(|pos| self.photos.unread(self.row(pos)?))
+        (self.shown_photos())
+            .filter_map(|row| self.photos.unread(row))
             .take(most)
             .collect()
     }
@@ -1025,12 +1029,33 @@ impl PaneState {
         }
     }
 
-    /// The shown photos, in order.
+    /// The rows of the photos the Images view shows, after its folders.
+    fn shown_photos(&self) -> impl Iterator<Item = RowRef<'_>> {
+        (0..self.len())
+            .filter_map(|pos| self.row(pos))
+            .skip_while(|row| row.is_dir())
+    }
+
+    /// The Images view's photos, in order.
     pub fn photos(&self) -> Vec<Photo> {
         let folder = self.drawn_folder().unwrap_or_default();
-        (0..self.len())
-            .filter_map(|pos| Some(self.photos.photo(self.row(pos)?, folder)))
+        (self.shown_photos())
+            .map(|row| self.photos.photo(row, folder))
             .collect()
+    }
+
+    /// The Images view's folders, which come before its photos.
+    pub fn photo_folders(&self) -> Vec<String> {
+        (0..self.len())
+            .map_while(|pos| self.row(pos).filter(|row| row.is_dir()))
+            .map(|row| row.path_wire())
+            .collect()
+    }
+
+    /// Whether the entry at `pos` is drawn as a photo: in the Images view,
+    /// and no folder.
+    pub fn is_photo(&self, pos: usize) -> bool {
+        self.shows_images() && self.row(pos).is_some_and(|row| !row.is_dir())
     }
 
     /// Whether the photos sit under day headings.

@@ -35,6 +35,7 @@ struct Key {
     layout: String,
     theme: String,
     premium: bool,
+    dim_unfocused: bool,
     context: LayoutContext,
     backdrop: BackdropInputs,
     layouts: u64,
@@ -143,6 +144,7 @@ pub fn tokens(window: &Window, cx: &App) -> Rc<LayoutTokens> {
         layout: requested(cx),
         theme: theme_id.clone(),
         premium: settings.premium_theme,
+        dim_unfocused: settings.dim_unfocused_panes,
         context: LayoutContext {
             compact: settings.compact,
             dppx: window.scale_factor(),
@@ -177,13 +179,18 @@ pub fn tokens(window: &Window, cx: &App) -> Rc<LayoutTokens> {
         premium: settings.premium_theme,
         lookup: &lookup,
     };
-    let resolved = Rc::new(LayoutTokens::resolve(
+    let mut resolved = LayoutTokens::resolve(
         &state.layouts,
         &key.layout,
         &vars,
         key.context,
         key.backdrop,
-    ));
+    );
+    if !key.dim_unfocused {
+        resolved.split_pane.opacity = 1.;
+        resolved.split_hover.opacity = 1.;
+    }
+    let resolved = Rc::new(resolved);
     if let Some(active) = cx.try_global::<ActiveLayout>() {
         *active.cached.borrow_mut() = Some((key, resolved.clone()));
     }

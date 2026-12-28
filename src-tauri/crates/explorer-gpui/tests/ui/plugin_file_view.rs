@@ -643,9 +643,9 @@ fn renaming_a_tile_edits_the_file(cx: &mut TestAppContext) {
     assert!(!v.fx.root.join("b.png").exists());
 }
 
-/// The last tile scrolls clear of the clipboard card (#2470).
+/// The last tile scrolls clear of the clipboard icon (#2470).
 #[gpui_kit::test]
-fn the_last_tile_scrolls_clear_of_the_clipboard_card(cx: &mut TestAppContext) {
+fn the_last_tile_scrolls_clear_of_the_clipboard_icon(cx: &mut TestAppContext) {
     let names: Vec<String> = (0..300).map(|i| format!("f{i:03}.txt")).collect();
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let v = View::open(cx, &refs, &[]);
@@ -664,12 +664,12 @@ fn the_last_tile_scrolls_clear_of_the_clipboard_card(cx: &mut TestAppContext) {
     v.fx.keys(cx, "end");
     let pane = v.fx.ws.read_with(cx, |ws, _| ws.workspace().active_pane());
     let last = v.entry(&names[299]);
-    let (last, card) = v.fx.with_window(cx, |w, _| {
-        let card = gpui_kit::SharedString::from(format!("clipboard-card-{pane}"));
+    let (last, icon) = v.fx.with_window(cx, |w, _| {
+        let icon = gpui_kit::SharedString::from(format!("clipboard-icon-{pane}"));
         let last = gpui_kit::SharedString::from(last);
-        (w.find(last).bounds(), w.find(card).bounds())
+        (w.find(last).bounds(), w.find(icon).bounds())
     });
-    assert!(last.bottom() <= card.top(), "{last:?} {card:?}");
+    assert!(last.bottom() <= icon.top(), "{last:?} {icon:?}");
 }
 
 #[gpui_kit::test]

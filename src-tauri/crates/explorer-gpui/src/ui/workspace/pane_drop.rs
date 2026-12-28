@@ -1,7 +1,9 @@
 //! A sidebar place, a folder or one of this window's tabs that is not showing
 //! dropped on a pane's edge opens in a new pane there (#2369), and another pane of
 //! the tab moves there (#2466). The preview moves to another edge of them all
-//! (#2469). Which side, where and how the highlight moves is `domain::pane_drop`.
+//! (#2469). Over itself, a pane being moved goes beside those that take its
+//! room, or stays (#2477). Which side, where and how the highlight moves is
+//! `domain::pane_drop`.
 //!
 //! What is lit is worked out anew each frame, from the drag in flight and
 //! the boxes and drop targets that frame placed, and a release opens a pane
@@ -18,7 +20,7 @@ use super::tabs::DraggedTab;
 use super::WorkspaceView;
 use crate::domain::layout::Stroke;
 use crate::domain::marquee::Rect;
-use crate::domain::pane_drop::{self, Glow, Middle};
+use crate::domain::pane_drop::{self, Beside, Glow, Middle};
 use crate::domain::pane_reveal::Reveal;
 use crate::domain::preview::{dock_box, DockPosition};
 use crate::domain::wire;
@@ -44,14 +46,18 @@ pub(super) struct PaneDrop {
     glow: Glow,
 }
 
-/// Where a release opens a new pane, or moves one: beside which one (the
-/// preview goes beside them all), on which side, and the box it will take.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Where a release opens a new pane, or moves one, and the box that lights.
+#[derive(Debug, Clone, PartialEq)]
 struct NewPane {
-    beside: Option<PaneId>,
     side: Side,
     rect: Rect,
+    /// Beside which panes; `None` for the preview, which goes beside all.
+    beside: Option<Beside<PaneId>>,
 }
+
+/// How far off the panes one being moved still finds the nearest, in design
+/// px: the gutter round them.
+const REACH: f32 = 12.0;
 
 /// What the drag in flight opens there.
 enum Dragged {
@@ -89,20 +95,30 @@ impl PaneDrop {
         })
     }
 
-    /// The pane at `at` and its whole box.
-    fn pane_at(&self, at: (f32, f32)) -> Option<(PaneId, Rect)> {
+    /// The pane at `at`, or the nearest in a gutter between them or within
+    /// `reach` of them all, and the point of it nearest to that.
+    fn pane_at(&self, at: (f32, f32), reach: f32) -> Option<(PaneId, (f32, f32))> {
         let boxes = self.boxes.borrow();
-        let (pane, _) = *boxes.iter().find(|(_, b)| b.contains(at))?;
-        let whole = (boxes.iter().filter(|(id, _)| *id == pane))
-            .map(|(_, b)| *b)
-            .reduce(|a, b| a.union(&b))?;
-        Some((pane, whole))
+        let nearest = boxes
+            .iter()
+            .filter(|(_, b)| !b.is_empty())
+            .map(|(pane, b)| {
+                let near = (at.0.clamp(b.left, b.right), at.1.clamp(b.top, b.bottom));
+                ((near.0 - at.0).hypot(near.1 - at.1), *pane, near)
+            });
+        let all = boxes.iter().map(|(_, b)| *b).reduce(|a, b| a.union(&b))?;
+        nearest
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .filter(|(off, ..)| *off <= reach || all.contains(at))
+            .map(|(_, pane, near)| (pane, near))
     }
 
-    /// The room all the panes share.
-    fn all(&self) -> Option<Rect> {
+    /// The box round `panes`.
+    fn whole(&self, panes: &[PaneId]) -> Option<Rect> {
         let boxes = self.boxes.borrow();
-        boxes.iter().map(|(_, b)| *b).reduce(|a, b| a.union(&b))
+        (boxes.iter().filter(|(id, _)| panes.contains(id)))
+            .map(|(_, b)| *b)
+            .reduce(|a, b| a.union(&b))
     }
 }
 
@@ -145,50 +161,56 @@ impl WorkspaceView {
             return None;
         }
         let point = (f32::from(at.x), f32::from(at.y));
-        if (cx.active_drag_value::<PaneGrip>())
-            .is_some_and(|d| d.moves == Moves::Preview && d.source == cx.weak_entity())
-        {
-            return self.preview_dock_at(point, window, cx);
+        let tk = Tokens::in_window(window, cx);
+        if let Some(grip) = cx.active_drag_value::<PaneGrip>() {
+            if grip.barely_moved(at, tk.scale) {
+                return None;
+            }
+            if grip.moves == Moves::Preview && grip.source == cx.weak_entity() {
+                return self.preview_dock_at(point, window, cx);
+            }
         }
         let (dragged, middle) = self.opens_in_pane(cx)?;
-        let (beside, area) = self.pane_drop.pane_at(point)?;
-        if self.dialog_pane(cx) == Some(beside) {
+        let reach = match dragged {
+            Dragged::Pane(_) => REACH * tk.scale,
+            Dragged::Folder(_) | Dragged::Tab(_) => 0.,
+        };
+        let (under, point) = self.pane_drop.pane_at(point, reach)?;
+        if self.dialog_pane(cx) == Some(under) {
             return None;
         }
         if cx.active_drag_value::<EntryDrag>().is_some() {
-            let on_crumb = (self.nav_measures.get(&beside))
+            let on_crumb = (self.nav_measures.get(&under))
                 .is_some_and(|m| m.crumb_boxes.borrow().iter().any(|b| b.contains(&at)));
-            if on_crumb || self.panes.get(&beside)?.read(cx).has_drop_target(at) {
+            if on_crumb || self.panes.get(&under)?.read(cx).has_drop_target(at) {
                 return None;
             }
         }
-        let tk = Tokens::in_window(window, cx);
-        let lit = self.pane_drop.lit.filter(|l| l.beside == Some(beside));
-        let side = pane_drop::side_at(
-            &area,
-            point,
-            &Side::ALL,
+        let dragged = pane_drop::Dragged {
+            moved: match dragged {
+                Dragged::Pane(pane) => Some(pane),
+                Dragged::Folder(_) | Dragged::Tab(_) => None,
+            },
             middle,
-            lit.map(|l| l.side),
-            tk.scale,
-        )?;
-        let gap = tk.px(layout::tokens(window, cx).pane_divider / 2.0) * 2.;
-        let gap = f32::from(gap);
-        let rect = match dragged {
-            // The room it leaves goes to its neighbour, so its new box can
-            // reach past `beside`'s present one.
-            Dragged::Pane(pane) => {
-                let root = self.staying(self.model.active_tab());
-                let root = root.moved(pane, beside, side)?;
-                pane_drop::pane_box(&root, &pane, &self.pane_drop.all()?, gap)?
-            }
-            Dragged::Folder(_) | Dragged::Tab(_) => pane_drop::new_pane(&area, side, gap),
         };
-        let beside = Some(beside);
-        Some(NewPane { beside, side, rect })
+        let gap = tk.px(layout::tokens(window, cx).pane_divider / 2.0) * 2.;
+        let lit = self.pane_drop.lit.as_ref();
+        let (side, rect, beside) = pane_drop::place(
+            &self.staying(self.model.active_tab()),
+            |panes| self.pane_drop.whole(panes),
+            dragged,
+            (under, point),
+            lit.and_then(|l| Some((l.side, l.beside.as_ref()?))),
+            (gap.into(), tk.scale),
+        )?;
+        Some(NewPane {
+            side,
+            rect,
+            beside: Some(beside),
+        })
     }
 
-    /// Where a release of the preview at `at` docks it, if that moves it.
+    /// Where a release of the preview at `at` docks it.
     fn preview_dock_at(
         &self,
         at: (f32, f32),
@@ -202,21 +224,12 @@ impl WorkspaceView {
             let (size, gap) = self.dock_size(position, &settings, &tk, &lt, cx);
             dock_box(&room, position, size.into(), gap.into(), tk.scale)
         };
-        let now = preview::dock_position(&settings, window);
-        // A tall one covers most of the room, so over itself the window's
-        // edges still count: not the top, where its grips are.
-        let (sides, middle) = match dock(now).contains(at) {
-            true => (&[Side::Right, Side::Down][..], Middle::Keeps),
-            false => (&DockPosition::SIDES[..], Middle::Splits),
-        };
-        let lit = self.pane_drop.lit.map(|l| l.side);
-        let lit = lit.filter(|side| sides.contains(side));
-        let side = pane_drop::side_at(&room, at, sides, middle, lit, tk.scale)?;
-        let position = DockPosition::on(side).filter(|p| *p != now)?;
+        let lit = self.pane_drop.lit.as_ref().map(|l| l.side);
+        let side = pane_drop::side_over(&room, at, &DockPosition::SIDES, None, lit, tk.scale)?;
         Some(NewPane {
             beside: None,
             side,
-            rect: dock(position),
+            rect: dock(DockPosition::on(side)?),
         })
     }
 
@@ -249,7 +262,7 @@ impl WorkspaceView {
     /// The box the highlight stands for, once it has glided there.
     #[cfg(any(test, feature = "test-support"))]
     pub fn new_pane_highlight(&self) -> Option<Bounds<Pixels>> {
-        self.pane_drop.lit.map(|l| bounds(l.rect))
+        self.pane_drop.lit.as_ref().map(|l| bounds(l.rect))
     }
 
     /// The highlight as painted at `now`, and its opacity.
@@ -271,7 +284,7 @@ impl WorkspaceView {
                 let glow = placed.update(cx, |ws, cx| {
                     ws.pane_drop.lit = ws.new_pane_at(at, window, cx);
                     let drop = &mut ws.pane_drop;
-                    drop.glow.aim(drop.lit.map(|l| l.rect), now);
+                    drop.glow.aim(drop.lit.as_ref().map(|l| l.rect), now);
                     if still {
                         drop.glow.settle();
                     }
@@ -318,7 +331,8 @@ impl WorkspaceView {
         };
         let Some(beside) = place.beside else {
             mutations::cancel_drag(window, cx);
-            if let Some(position) = DockPosition::on(place.side) {
+            let now = preview::dock_position(&self.effective_settings(cx), window);
+            if let Some(position) = DockPosition::on(place.side).filter(|p| *p != now) {
                 self.dock_preview(|_| position.into(), cx);
             }
             return true;
@@ -330,40 +344,44 @@ impl WorkspaceView {
         self.finish_closing(window, cx);
         self.end_address_edit(window, cx);
         match dragged {
-            Dragged::Folder(path) => self.split_at(beside, &path, place.side, window, cx),
-            Dragged::Tab(tab) => self.merge_tab(tab, beside, place.side, window, cx),
+            Dragged::Folder(path) => {
+                self.split_at(beside.under, &beside.panes, &path, place.side, window, cx)
+            }
+            Dragged::Tab(tab) => self.merge_tab(tab, &beside.panes, place.side, window, cx),
             Dragged::Pane(pane) => {
                 let was_active = self.model.active_pane();
-                if self.model.move_pane(pane, beside, place.side) {
-                    self.show_split(beside, was_active, window, cx);
+                if self.model.move_pane(pane, &beside.panes, place.side) {
+                    self.show_split(&beside.panes, was_active, window, cx);
                 }
             }
         }
         true
     }
 
-    /// Opens `path` in a new pane on `side` of `beside`, with its view.
+    /// Opens `path` in a new pane on `side` of the panes `beside`, with the
+    /// view of `like`.
     pub(super) fn split_at(
         &mut self,
-        beside: PaneId,
+        like: PaneId,
+        beside: &[PaneId],
         path: &str,
         side: Side,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(source) = self.panes.get(&beside).map(|p| &p.read(cx).state) else {
+        let Some(source) = self.panes.get(&like).map(|p| &p.read(cx).state) else {
             return;
         };
         let state = (source.clone_seed(path)).unwrap_or_else(|| PaneState::split_at(source, path));
         self.open_beside(beside, state, side, window, cx);
     }
 
-    /// Moves the tab `id`, all its live panes in their layout, beside a pane
+    /// Moves the tab `id`, all its live panes in their layout, beside panes
     /// of the active tab.
     fn merge_tab(
         &mut self,
         id: u64,
-        beside: PaneId,
+        beside: &[PaneId],
         side: Side,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -382,16 +400,21 @@ impl WorkspaceView {
     }
 
     /// The active tab has just split off its active pane from `beside`: it
-    /// is revealed, takes the keyboard and is saved in the session.
+    /// takes the keyboard and is saved in the session. Beside one pane it is
+    /// revealed from under it.
     pub(super) fn show_split(
         &mut self,
-        beside: PaneId,
+        beside: &[PaneId],
         was_active: PaneId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.dimming.set((beside == was_active).then_some(beside));
-        self.reveal = (!cx.reduce_motion()).then(|| Reveal::new(beside, self.model.active_pane()));
+        self.dimming
+            .set(beside.contains(&was_active).then_some(was_active));
+        self.reveal = match beside {
+            [one] if !cx.reduce_motion() => Some(Reveal::new(*one, self.model.active_pane())),
+            _ => None,
+        };
         self.focus_active(window, cx);
         self.persist_session(cx);
     }

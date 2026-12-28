@@ -254,11 +254,12 @@ fn all_three_view_modes_render_entries(cx: &mut TestAppContext) {
     }
 }
 
-/// #2442: Images shows the folder's images alone, without names, and is
+/// #2442, #2476: Images shows the folder's folders and its images, the
+/// images without names, and no other file; it is
 /// refused where there are none. A folder without images is drawn as Tiles,
 /// and the pane shows images again where there are some.
 #[gpui_kit::test]
-fn images_view_shows_only_the_images(cx: &mut TestAppContext) {
+fn images_view_shows_folders_and_images_only(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::ViewImages);
     assert_eq!(pane(cx, &fx, |p| p.view), ViewMode::Details, "none here");
@@ -279,10 +280,10 @@ fn images_view_shows_only_the_images(cx: &mut TestAppContext) {
     keys(cx, &fx, "enter");
     run(cx, &fx, CommandId::ViewImages);
     run(cx, &fx, CommandId::SortByName);
-    assert_eq!(names(cx, &fx), ["a.png", "b.jpg"]);
-    assert!(!says(cx, "a.png"), "no names");
+    assert_eq!(names(cx, &fx), ["more.png", "a.png", "b.jpg"]);
+    assert!(says(cx, "more.png") && !says(cx, "a.png"), "folders' names");
     run(cx, &fx, CommandId::ToggleHidden);
-    assert_eq!(names(cx, &fx).len(), 3);
+    assert_eq!(names(cx, &fx).len(), 4);
     run(cx, &fx, CommandId::ToggleHidden);
 
     // The arrow keys go through what is shown.
@@ -294,7 +295,7 @@ fn images_view_shows_only_the_images(cx: &mut TestAppContext) {
     assert_eq!(names(cx, &fx), ["alpha", "beta", "notes.txt", "zeta.md"]);
     assert!(says(cx, "beta"), "Tiles, with its names");
     run(cx, &fx, CommandId::GoBack);
-    assert_eq!(names(cx, &fx), ["a.png", "b.jpg"]);
+    assert_eq!(names(cx, &fx), ["more.png", "a.png", "b.jpg"]);
     run(cx, &fx, CommandId::ViewList);
     assert_eq!(names(cx, &fx).len(), 5, "everything again");
 }

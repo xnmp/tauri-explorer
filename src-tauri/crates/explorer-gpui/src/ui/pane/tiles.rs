@@ -708,7 +708,7 @@ impl PaneView {
         )
         .track_scroll(&self.rows_scroll)
         .size_full()
-        .pb(tk.px(self.card_room))
+        .pb(tk.px(self.clipboard_room))
         .when(grid.overflows, |l| l.pr(tk.px(tk.scrollbar().gutter)));
         crate::ui::scrollbar::with_vertical(
             div()
@@ -808,7 +808,7 @@ impl PaneView {
                 div()
                     .relative()
                     .w_full()
-                    .h(tk.px(total + 2.0 * GRID_TOP + self.card_room))
+                    .h(tk.px(total + 2.0 * GRID_TOP + self.clipboard_room))
                     .child(self.scroller_probe())
                     .children(children),
             );

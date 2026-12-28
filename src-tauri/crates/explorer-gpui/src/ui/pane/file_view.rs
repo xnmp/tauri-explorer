@@ -914,7 +914,7 @@ impl PaneView {
                 div()
                     .relative()
                     .w_full()
-                    .h(tk.px(layout.height + self.card_room))
+                    .h(tk.px(layout.height + self.clipboard_room))
                     .child(self.scroller_probe())
                     // Connectors first, so every tile paints over them.
                     .children(lines)

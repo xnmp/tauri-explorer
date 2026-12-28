@@ -407,6 +407,15 @@ pub(super) fn card(
                 }
             },
         )))
+        // A drag dropped anywhere past the card is done with it.
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|ws, _, window, cx| {
+                if cx.has_active_drag() {
+                    ws.close_card(window, cx);
+                }
+            }),
+        )
         .child(
             div()
                 .flex_none()

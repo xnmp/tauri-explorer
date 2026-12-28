@@ -160,6 +160,8 @@ pub struct PreviewView {
     /// Fullscreen is drawn as a large card over the window, not all of it
     /// (#2435). Only while fullscreen, or about to be.
     modal: bool,
+    /// The large card has shown its content since it opened.
+    revealed: std::cell::Cell<bool>,
     focus: FocusHandle,
     text_scroll: ScrollHandle,
     /// The CSV table's sideways scroller (`.preview-csv`).
@@ -308,6 +310,7 @@ impl PreviewView {
             generation: 0,
             fullscreen: false,
             modal: false,
+            revealed: Default::default(),
             focus: cx.focus_handle(),
             text_scroll: ScrollHandle::new(),
             csv_scroll: ScrollHandle::new(),
@@ -481,6 +484,7 @@ impl PreviewView {
 
     pub(super) fn set_modal(&mut self, on: bool) {
         self.modal = on;
+        self.revealed.set(false);
     }
 
     pub fn is_fullscreen(&self) -> bool {

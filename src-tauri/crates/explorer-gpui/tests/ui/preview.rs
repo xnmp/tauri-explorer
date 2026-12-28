@@ -2204,6 +2204,70 @@ fn ctrl_enter_opens_a_large_preview_over_the_window(cx: &mut TestAppContext) {
     assert_ne!(selected_name(cx, &fx), ["report.txt"], "the list's keys");
 }
 
+/// #2504: the large card is not seen until its picture is there, at the
+/// picture's size; Escape works meanwhile, and stepping on keeps the card.
+#[gpui_kit::test]
+fn the_large_preview_opens_with_its_picture_in_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for name in ["wall1.png", "wall2.png"] {
+        image::RgbImage::from_pixel(800, 400, image::Rgb([30, 120, 200]))
+            .save(fx.root.join(name))
+            .unwrap();
+    }
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    let held = HeldLoads::install(cx);
+    select(cx, &fx, "wall1");
+    // The card a frame shows: none while it waits for its picture.
+    let shown = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            let waits = w.try_find("preview-card-wait").is_some();
+            let card = w.try_find("preview-card").map(|c| c.bounds().size);
+            card.filter(|_| !waits)
+        })
+        .unwrap()
+    };
+
+    held.hold(true);
+    cx.simulate_keystrokes(fx.handle, "ctrl-enter");
+    assert!(preview(cx, &fx, |p| p.is_modal()));
+    assert_eq!(shown(cx), None, "nothing to show yet");
+    cx.simulate_keystrokes(fx.handle, "escape");
+    assert!(!preview(cx, &fx, |p| p.is_modal()), "Escape closes it");
+
+    cx.simulate_keystrokes(fx.handle, "ctrl-enter");
+    assert_eq!(shown(cx), None);
+    held.hold(false);
+    held.release();
+    // The first frame that shows the card has it at its final size, with the
+    // picture decoded.
+    let mut first = None;
+    for _ in 0..500 {
+        if !cx.executor().tick() {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        first = shown(cx);
+        if first.is_some() {
+            break;
+        }
+    }
+    let first = first.expect("the card shows");
+    let source = preview(cx, &fx, |p| p.image_source().unwrap().to_string());
+    let decoded = cx.update(|cx| AppState::get(cx).decoded.lock().unwrap().pixels(&source));
+    assert_eq!(decoded, Some(800 * 400), "with its picture");
+    settle(cx, &fx);
+    assert_eq!(Some(first), shown(cx), "it does not change size");
+
+    held.hold(true);
+    cx.simulate_keystrokes(fx.handle, "right");
+    assert!(shown(cx).is_some(), "the card stays while the next loads");
+    held.hold(false);
+    held.release();
+    settle(cx, &fx);
+}
+
 /// #2479: the large card is as large as what it shows: a note or a small
 /// picture gets a small one in the middle of the window, a long document or
 /// a big picture the room there is, and zooming in makes it grow.

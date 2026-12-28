@@ -1977,7 +1977,7 @@ fn a_drop_on_a_folder_row_is_handled_once(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     fs::write(fx.root.join("beta/b.txt"), "b").unwrap();
     keys(cx, &fx, "ctrl-shift-d");
-    keys(cx, &fx, "alt-right");
+    keys(cx, &fx, "ctrl-1");
     let beta = s(&fx.root.join("beta"));
     fx.ws.update(cx, |ws, cx| ws.navigate_active(&beta, cx));
     settle(cx, &fx);
@@ -2222,7 +2222,7 @@ fn dual_pane_split_focus_and_transfer(cx: &mut TestAppContext) {
     // Navigate the new (focused) pane into alpha, then copy notes from the other.
     select(cx, &fx, "a");
     keys(cx, &fx, "enter");
-    keys(cx, &fx, "alt-right");
+    keys(cx, &fx, "ctrl-1");
     assert_eq!(path(cx, &fx), s(&fx.root), "focus moved to the first pane");
     select(cx, &fx, "n");
     keys(cx, &fx, "ctrl-shift-f5");
@@ -2253,7 +2253,7 @@ fn dual_pane_split_focus_and_transfer(cx: &mut TestAppContext) {
 fn function_keys_do_not_act_on_files_while_typing_in_the_address_bar(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     keys(cx, &fx, "ctrl-shift-d");
-    keys(cx, &fx, "alt-right");
+    keys(cx, &fx, "ctrl-1");
     select(cx, &fx, "n");
     keys(cx, &fx, "ctrl-l");
     keys(cx, &fx, "f6");
@@ -5052,7 +5052,7 @@ fn a_folder_stops_looking_empty_once_the_app_copies_into_it(cx: &mut TestAppCont
     keys(cx, &fx, "ctrl-shift-d");
     select(cx, &fx, "a");
     keys(cx, &fx, "enter");
-    keys(cx, &fx, "alt-right");
+    keys(cx, &fx, "ctrl-1");
     assert_eq!(path(cx, &fx), s(&fx.root), "the first pane shows the root");
     assert!(
         drawn(cx, &fx, format!("ghost-{alpha}")),
@@ -5310,14 +5310,15 @@ fn nav_tip(cx: &mut TestAppContext, id: CommandId) -> String {
 #[gpui_kit::test]
 fn nav_tooltips_name_the_effective_shortcut(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    assert_eq!(
-        nav_tip(cx, CommandId::GoBack),
-        "Back (Ctrl+Alt+\u{2190}) \u{2014} right-click for history"
-    );
-    assert_eq!(
-        nav_tip(cx, CommandId::GoForward),
-        "Forward (Ctrl+Alt+\u{2192}) \u{2014} right-click for history"
-    );
+    for (id, name) in [
+        (CommandId::GoBack, "Back"),
+        (CommandId::GoForward, "Forward"),
+    ] {
+        use explorer_gpui::domain::commands::{shortcut_label, spec};
+        let keys = shortcut_label(spec(id).shortcut.unwrap());
+        let tip = format!("{name} ({keys}) \u{2014} right-click for history");
+        assert_eq!(nav_tip(cx, id), tip);
+    }
 
     let set = |cx: &mut TestAppContext, pairs: &[(&str, Option<&str>)]| {
         let overrides = pairs
@@ -9254,4 +9255,69 @@ fn a_drive_change_reaches_the_sidebar_without_waiting_for_the_poll(cx: &mut Test
     changed.unbounded_send(()).unwrap();
     settle(cx, &fx);
     assert!(!drawn(cx, &fx, usb.clone()), "ejected");
+}
+
+/// #2495: Back, Forward and Up are on the keys other file managers have
+/// them on, in the list and, outside macOS, in a text field; the keys they
+/// had before still work.
+#[gpui_kit::test]
+fn history_runs_on_the_platforms_keys_and_on_the_old_ones(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (root, beta) = (s(&fx.root), s(&fx.root.join("beta")));
+    let key = |id| {
+        let command = explorer_gpui::domain::commands::spec(id);
+        command.shortcut.unwrap()
+    };
+    let (back, forward) = (key(CommandId::GoBack), key(CommandId::GoForward));
+    select(cx, &fx, "b");
+    keys(cx, &fx, "enter");
+    for (back, forward) in [(back, forward), ("ctrl-alt-left", "ctrl-alt-right")] {
+        keys(cx, &fx, back);
+        assert_eq!(path(cx, &fx), root, "{back}");
+        keys(cx, &fx, forward);
+        assert_eq!(path(cx, &fx), beta, "{forward}");
+    }
+    for up in [key(CommandId::GoUp), "ctrl-alt-up"] {
+        keys(cx, &fx, up);
+        assert_eq!(path(cx, &fx), root, "{up}");
+        keys(cx, &fx, back);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        keys(cx, &fx, "ctrl-l");
+        keys(cx, &fx, back);
+        assert_eq!(path(cx, &fx), root, "from the address bar");
+    }
+}
+
+/// #2495: panes are focused by VS Code's keys: by number, and by side.
+#[gpui_kit::test]
+fn panes_are_focused_by_number_and_by_side(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.new_tab_home = false));
+    run(cx, &fx, CommandId::SplitRight);
+    run(cx, &fx, CommandId::SplitDown);
+    let active =
+        |cx: &mut TestAppContext| fx.ws.read_with(cx, |ws, _| ws.workspace().active_pane());
+    let panes = (fx.ws).read_with(cx, |ws, _| ws.workspace().active_tab().panes());
+    let [left, top, bottom] = panes[..] else {
+        panic!("three panes, not {panes:?}")
+    };
+    for (shortcut, to) in [
+        ("ctrl-1", left),
+        ("ctrl-2", top),
+        ("ctrl-3", bottom),
+        ("ctrl-4", bottom),
+        ("ctrl-k ctrl-up", top),
+        ("ctrl-k ctrl-left", left),
+        ("ctrl-k ctrl-right", top),
+        ("ctrl-k ctrl-down", bottom),
+        ("alt-p", top),
+        ("alt-l", left),
+        ("alt-'", top),
+        ("alt-;", bottom),
+    ] {
+        keys(cx, &fx, shortcut);
+        assert_eq!(active(cx), to, "{shortcut}");
+    }
 }

@@ -1966,8 +1966,13 @@ impl WorkspaceView {
                     self.persist_session(cx);
                 }
             }
-            FocusNextPane => {
-                if self.model.focus_next_pane() {
+            FocusNextPane | FocusPane1 | FocusPane2 | FocusPane3 | FocusPane4 | FocusPane5
+            | FocusPane6 | FocusPane7 | FocusPane8 => {
+                let focused = match crate::domain::commands::pane_number(id) {
+                    Some(n) => self.model.focus_nth_pane(n),
+                    None => self.model.focus_next_pane(),
+                };
+                if focused {
                     self.focus_active(window, cx);
                     self.keyboard_pane_switched(cx);
                     self.persist_session(cx);
@@ -2499,7 +2504,7 @@ impl WorkspaceView {
             several_tabs: self.model.tabs().len() > 1,
             can_restore_tab: self.has_live_closed_pane()
                 || !AppState::get(cx).closed_tabs.is_empty(),
-            split: self.model.active_tab().panes().len() > 1,
+            panes: self.model.active_tab().panes().len(),
             transfer_target: (self.transfer_target(self.model.active_pane(), cx)).is_some(),
             crop_target: self.crop_target(cx).is_some(),
             translucency_available: AppState::get(cx).platform_material.is_some(),

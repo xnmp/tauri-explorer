@@ -39,8 +39,6 @@ pub struct OpenMatch {
 pub const ROW_HEIGHT: f32 = 30.;
 pub const HEADER_ROW_HEIGHT: f32 = 54.;
 pub const FILE_ROW_HEIGHT: f32 = 32.;
-/// The results list's vertical padding.
-const LIST_PAD_Y: f32 = 4.;
 /// `.search-status`: 12px padding around a 16px spinner, and its border.
 const STATUS_HEIGHT: f32 = 12. + 16. + 12. + 1.;
 
@@ -612,7 +610,7 @@ fn results_height(rows: &[Row], status: bool) -> f32 {
     let list = if rows.is_empty() {
         0.0
     } else {
-        rows.iter().map(row_height).sum::<f32>() + LIST_PAD_Y * 2.0
+        rows.iter().map(row_height).sum::<f32>() + palette::LIST_PADDING * 2.0
     };
     let status = if status { STATUS_HEIGHT } else { 0.0 };
     (list + status).clamp(200.0, 500.0)
@@ -906,7 +904,7 @@ impl Render for ContentSearchView {
                                         )
                                         .flex_1()
                                         .w_full()
-                                        .py(tk.px(LIST_PAD_Y)),
+                                        .py(tk.px(palette::LIST_PADDING)),
                                     )
                                     .child(crate::ui::scrollbar::vertical(
                                         "content-search-vbar",

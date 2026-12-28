@@ -15,7 +15,7 @@ use crate::domain::commands::{self, spec, Availability, Category, CommandId, Hit
 use crate::domain::file_picker::PickerRequest;
 use crate::domain::git_graph::{PaletteAction, PaletteTarget};
 use crate::domain::keybindings;
-use crate::domain::palette::{self as grouping, matched, Section};
+use crate::domain::palette::{self as grouping, matched, matched_name, Section};
 use crate::domain::pointer_intent::PointerIntent;
 use crate::domain::quick_open::{self as ranking, BackendHit, PaneEntry, RecentEntry};
 use crate::domain::row_window::Rows;
@@ -949,7 +949,7 @@ impl Picker {
                     .child(label(s.label.to_string(), marked))
                     .children(debug)
                     .children(value.map(|v| v.render(ix, tk)))
-                    .children(toggle.map(|on| toggle_switch(ix, on, tk)))
+                    .children(toggle.map(|on| toggle_switch(ix, s.label, on, tk)))
                     .children(
                         shortcut.map(|k| palette::key_caps(&commands::shortcut_label(&k), tk)),
                     )
@@ -977,7 +977,7 @@ impl Picker {
             }
             Item::Path(hit) => {
                 let folder = wire::display(&ranking::display_folder(&hit.path, &self.cwd));
-                let marked = matched(&hit.name, &query, |_| false);
+                let marked = matched_name(&hit.name, &folder, &query);
                 base.child(icons::entry_icon(
                     tk, &hit.name, hit.is_dir, false, false, 16., cx,
                 ))
@@ -992,7 +992,7 @@ impl Picker {
                         .child(
                             label(hit.name.clone(), marked)
                                 .flex_none()
-                                .max_w(relative(0.75)),
+                                .max_w(relative(if folder.is_empty() { 1. } else { 0.75 })),
                         )
                         .child(
                             div()
@@ -1000,7 +1000,8 @@ impl Picker {
                                 .min_w_0()
                                 .overflow_hidden()
                                 .whitespace_nowrap()
-                                .text_ellipsis()
+                                // Its end tells files of one name apart.
+                                .text_ellipsis_start()
                                 .text_size(tk.text_px(12.))
                                 .text_color(tk.c(|t| t.text_tertiary))
                                 .child(folder.clone().test_text(folder)),
@@ -1048,7 +1049,7 @@ impl Picker {
                 })
                 // `.downvote-btn` (`QuickOpen.svelte:572-590`, `margin-left` `:580`): on the
                 // hovered or selected row, a 24px square with no padding
-                // round its 14px glyph, pulled 4px into the row's 12px gap
+                // round its 14px glyph, pulled 4px into the row's 10px gap
                 // (`margin-left: -4px`, PX6-N3).
                 .child(
                     div()
@@ -1215,9 +1216,10 @@ impl Value {
     }
 }
 
-/// A toggle's state.
-fn toggle_switch(ix: usize, on: bool, tk: &Tokens) -> impl IntoElement {
-    let id = SharedString::from(format!("palette-switch-{ix}"));
+/// A toggle's state. Its slide belongs to the `command`, not to the row,
+/// which another command may take as the user types.
+fn toggle_switch(ix: usize, command: &str, on: bool, tk: &Tokens) -> impl IntoElement {
+    let id = SharedString::from(format!("palette-switch-{command}"));
     div()
         .id(("palette-toggle", ix))
         .test_support()

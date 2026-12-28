@@ -109,9 +109,32 @@ pub fn matched(label: &str, query: &str, elsewhere: impl Fn(&str) -> bool) -> Ve
     ranges
 }
 
+/// [`matched`] in the name of an entry of `folder`. The query is matched
+/// against the whole path, so what it says before its last separator, or finds
+/// in the folder, is not looked for in the name's scattered letters.
+pub fn matched_name(name: &str, folder: &str, query: &str) -> Vec<Range<usize>> {
+    let typed = query.rsplit(['/', '\\']).next().unwrap_or(query);
+    let folder = folder.to_lowercase();
+    matched(name, typed, |word| folder.contains(word))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_is_not_marked_for_what_its_folder_matched() {
+        let marks = |name: &str, folder, query| -> Vec<String> {
+            let ranges = matched_name(name, folder, query);
+            ranges.into_iter().map(|r| name[r].to_string()).collect()
+        };
+        assert!(marks("domain-choices.ts", "docs", "docs").is_empty());
+        assert_eq!(marks("docs.md", "docs", "docs"), ["docs"]);
+        assert_eq!(marks("theme.ts", "src", "src/theme"), ["theme"]);
+        assert_eq!(marks("theme.ts", "src", "src\\th"), ["th"]);
+        assert!(marks("theme.ts", "src", "src/").is_empty());
+        assert_eq!(marks("theme-picker.ts", "src", "tp"), ["t", "p"]);
+    }
 
     fn marks(label: &str, query: &str) -> Vec<String> {
         matched(label, query, |_| false)

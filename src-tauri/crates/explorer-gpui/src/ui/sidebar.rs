@@ -907,7 +907,7 @@ pub(super) fn press_row(row: &Row) -> keyed::Press {
 
 /// `row`'s icon in `color`, `size` across. A bookmarked or recent special
 /// folder takes the icon pack's own (`NamedFolderIcon.svelte`, #1499).
-pub(super) fn row_picture(row: &Row, color: Rgba, size: f32, tk: &Tokens, cx: &App) -> AnyElement {
+fn row_picture(row: &Row, color: Rgba, size: f32, tk: &Tokens, cx: &App) -> AnyElement {
     let special = matches!(row.drag, RowDrag::Bookmark | RowDrag::Recent)
         && crate::domain::special_folders::special_folder_kind(&row.label).is_some();
     match special {

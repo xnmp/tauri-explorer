@@ -6,12 +6,14 @@
 //! the views render (`domain::folder_peek`). GPUI-free; the view layer runs
 //! the scans and reports back.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
 
 use explorer_core::{DirArena, PaneModel, RowRef, ScanOptions, SortSpec, Vfs};
 
+use crate::domain::distinct_name::diff_points;
 use crate::domain::folder_peek::{
     self, Child, ExpandedPaths, Level, PeekCapability, PeekRow, PeekRows, ScanEntry,
     FILTER_MAX_DEPTH, FILTER_MAX_DIRECTORIES, FILTER_MAX_ENTRIES, LOADING_DELAY,
@@ -213,6 +215,8 @@ pub struct Slot {
 pub struct Tree {
     pub rows: PeekRows<Slot>,
     arenas: Vec<Arc<DirArena>>,
+    /// `distinct_name::diff_points` of each arena, once asked.
+    diff_points: Vec<OnceCell<Vec<u32>>>,
     by_path: HashMap<String, usize>,
 }
 
@@ -230,10 +234,23 @@ impl Tree {
     }
 
     pub fn row(&self, pos: usize) -> Option<RowRef<'_>> {
+        let slot = self.slot(pos)?;
+        self.arenas.get(slot.level as usize)?.row(slot.idx)
+    }
+
+    pub fn slot(&self, pos: usize) -> Option<Slot> {
         match self.entry_row(pos)? {
-            PeekRow::Entry { item, .. } => self.arenas.get(item.level as usize)?.row(item.idx),
+            PeekRow::Entry { item, .. } => Some(*item),
             PeekRow::LineageGroup { .. } | PeekRow::State { .. } => None,
         }
+    }
+
+    pub fn diff_point(&self, slot: Slot) -> Option<u32> {
+        let arena = self.arenas.get(slot.level as usize)?;
+        self.diff_points[slot.level as usize]
+            .get_or_init(|| diff_points(arena.len(), |i| arena.name_bytes(i)))
+            .get(slot.idx as usize)
+            .copied()
     }
 
     pub fn position_of(&self, path: &str) -> Option<usize> {
@@ -407,6 +424,7 @@ pub fn build_tree(
         .collect();
     Tree {
         rows,
+        diff_points: vec![OnceCell::new(); arenas.len()],
         arenas,
         by_path,
     }

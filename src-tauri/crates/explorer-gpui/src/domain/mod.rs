@@ -19,6 +19,7 @@ pub mod details_columns;
 pub mod diagnostics;
 pub mod dialog;
 pub mod diff;
+pub mod distinct_name;
 pub mod dock_resize;
 pub mod drag_ghost;
 pub mod easing;

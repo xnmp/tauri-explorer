@@ -15,6 +15,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
+use crate::domain::distinct_name::diff_points;
 use crate::domain::miller::ColumnEntry;
 use crate::domain::paths;
 use crate::model::folders::{FolderListings, FolderLoad};
@@ -50,9 +51,14 @@ fn folders_of(arena: &explorer_core::DirArena) -> Vec<ColumnEntry> {
             path: r.path_wire(),
             is_git_repo: r.is_git_repo(),
             is_symlink: r.is_symlink(),
+            diff_at: 0,
         })
         .collect();
     entries.sort_by(|a, b| explorer_core::collation::cmp_wire_names(&a.name, &b.name));
+    let points = diff_points(entries.len(), |i| entries[i].name.as_bytes());
+    for (entry, point) in entries.iter_mut().zip(points) {
+        entry.diff_at = point as usize;
+    }
     entries
 }
 

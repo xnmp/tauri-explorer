@@ -62,6 +62,7 @@ use spring::Zone;
 mod bin;
 mod clipboard_card;
 mod columns;
+mod distinct_text;
 pub mod drag_ghost;
 mod edit_field;
 mod file_view;
@@ -4126,6 +4127,7 @@ impl PaneView {
         });
         Some(RowTexts {
             path: row.path_wire(),
+            diff_at: self.state.diff_point(pos),
             date: modified
                 .map(|s| compact_relative_time(now_ms - s * 1000))
                 .unwrap_or_default(),
@@ -4489,7 +4491,7 @@ impl PaneView {
                     .whitespace_nowrap()
                     .text_color(name_color(texts, selected, sel_ink, tk))
                     .when(bold, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .child(texts.name.clone().test_text(texts.name.clone())),
+                    .child(distinct_text::name(&texts.name, texts.diff_at)),
             )
             .children(git_chip(texts, selected, sel_ink, tk).map(|chip| {
                 div()
@@ -6525,6 +6527,8 @@ const DROP_TINT: f32 = 18.0;
 pub struct RowTexts {
     pub path: String,
     pub name: String,
+    /// Where `name` starts to differ from its neighbours' (`distinct_name`).
+    pub diff_at: usize,
     pub date: String,
     pub date_title: String,
     pub kind: String,

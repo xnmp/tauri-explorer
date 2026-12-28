@@ -478,7 +478,7 @@ pub fn render(
         restores: narrow && any_hidden,
     };
     // `.sidebar`: painted by the container below (the layout's sidebar
-    // box: Default's pane surface, Floating Islands' structural island),
+    // box: Default's pane surface, an island in Floating Islands),
     // so a rounded island's corners are not squared by this scroller.
     let style = &lt.sidebar_style;
     let look = RowLook {

@@ -151,13 +151,13 @@ test.describe("Translucency Opacity (#1735)", () => {
       await open(off, { theme, translucency: false });
       const opaque = await islands(off);
       await off.close();
-      for (const [value, island, sidebar] of [[20, 0.2, 0.176], [55, 0.545, 0.48], [81, 0.808, 0.712]] as const) {
+      for (const [value, island] of [[20, 0.2], [55, 0.545], [81, 0.808]] as const) {
         const glassPage = await page.context().newPage();
         await open(glassPage, { theme, extra: { translucencyOpacity: value } });
         const glass = await islands(glassPage);
         await glassPage.close();
         expect(Math.abs(glass.island.alpha - island), `${value}%: island share ${glass.island.alpha}`).toBeLessThanOrEqual(0.015);
-        expect(Math.abs(glass.sidebar.alpha - sidebar), `${value}%: sidebar share ${glass.sidebar.alpha}`).toBeLessThanOrEqual(0.015);
+        expect(Math.abs(glass.sidebar.alpha - island), `${value}%: sidebar share ${glass.sidebar.alpha}`).toBeLessThanOrEqual(0.015);
         if (value >= 55) {
           // Over the body's tint the island's colour moves a little toward it.
           expect(colourDistance(glass.island.rgb, opaque.island.rgb), `${value}%: island colour`).toBeLessThanOrEqual(6);
@@ -166,13 +166,13 @@ test.describe("Translucency Opacity (#1735)", () => {
     });
   }
 
-  /** v0.29 rendered these on the default share; light islands are their themes' translucent colour (#1789 review). */
-  for (const [theme, island, sidebar] of [["light", 0.396, 0.329], ["tahoe", 0.549, 0.435], ["solarized-light", 0.396, 0.329]] as const) {
-    test(`light islands look as they did in v0.29 (${theme})`, async ({ page }) => {
+  /** The default share (the sidebar's too since #2503); light islands are their themes' translucent colour (#1789 review). */
+  for (const [theme, island] of [["light", 0.396], ["tahoe", 0.549], ["solarized-light", 0.396]] as const) {
+    test(`light islands hide their theme colour's share (${theme})`, async ({ page }) => {
       await open(page, { theme });
       const glass = await islands(page);
       expect(Math.abs(glass.island.alpha - island), `island share ${glass.island.alpha}`).toBeLessThanOrEqual(0.015);
-      expect(Math.abs(glass.sidebar.alpha - sidebar), `sidebar share ${glass.sidebar.alpha}`).toBeLessThanOrEqual(0.015);
+      expect(Math.abs(glass.sidebar.alpha - island), `sidebar share ${glass.sidebar.alpha}`).toBeLessThanOrEqual(0.015);
     });
   }
 
@@ -201,7 +201,7 @@ test.describe("Translucency Opacity (#1735)", () => {
     await expect(page.locator("html")).toHaveAttribute("data-material", "vibrancy");
     const glass = await islands(page);
     expect(Math.abs(glass.island.alpha - 0.808), `island share ${glass.island.alpha}`).toBeLessThanOrEqual(0.015);
-    expect(Math.abs(glass.sidebar.alpha - 0.712), `sidebar share ${glass.sidebar.alpha}`).toBeLessThanOrEqual(0.015);
+    expect(Math.abs(glass.sidebar.alpha - 0.808), `sidebar share ${glass.sidebar.alpha}`).toBeLessThanOrEqual(0.015);
   });
 
   test("macOS vibrancy is not compensated (#1966)", async ({ page }) => {
@@ -398,11 +398,11 @@ test.describe("Translucency Opacity (#1735)", () => {
         })
         .toBe(true);
       const inline = await page.evaluate(() =>
-        ["--acrylic-window-fill", "--acrylic-islands-fill", "--acrylic-islands-structural-fill"].map((name) =>
+        ["--acrylic-window-fill", "--acrylic-islands-fill"].map((name) =>
           document.documentElement.style.getPropertyValue(name),
         ),
       );
-      expect(inline).toEqual(["", "", ""]);
+      expect(inline).toEqual(["", ""]);
     });
 
     test("reduced transparency keeps acrylic surfaces solid (#1966)", async ({ page, browserName }) => {

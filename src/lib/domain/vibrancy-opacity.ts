@@ -38,16 +38,13 @@ export const TRANSLUCENCY_OPACITY_DEFAULT = 55;
 
 export interface VibrancyCoverage {
   readonly island: number;
-  readonly structural: number;
   readonly body: number;
 }
 
 export interface VibrancyCoverageVariables {
   readonly "--island-coverage": string;
-  readonly "--island-structural-coverage": string;
   readonly "--island-body-coverage": string;
   readonly "--island-coverage-dark": string;
-  readonly "--island-structural-coverage-dark": string;
   readonly "--island-body-coverage-dark": string;
   readonly "--material-window-coverage": string;
   readonly "--material-window-coverage-dark": string;
@@ -62,14 +59,12 @@ type Anchors = readonly [number, number, number];
 
 const LIGHT: Record<keyof VibrancyCoverage, Anchors> = {
   island: [0.8, 0.983, 1],
-  structural: [0.45, 0.762, 1],
   body: [0.05, 0.15, 0.275],
 };
 
 // Dark island = slider value (default 0.545 is 55% rounded); the others keep
 // their default ratios to it.
 const DARK_ISLAND: Anchors = [0.2, 0.545, 1];
-const DARK_STRUCTURAL_RATIO = 0.48 / 0.545;
 const DARK_BODY_RATIO = 0.3 / 0.545;
 
 // Where the window starts turning solid (#2321).
@@ -118,7 +113,6 @@ export function lightCoverage(percent: unknown): VibrancyCoverage {
   const p = clampTranslucencyOpacity(percent);
   return {
     island: tidy(through(LIGHT.island, p)),
-    structural: tidy(through(LIGHT.structural, p)),
     body: tidy(through(LIGHT.body, p)),
   };
 }
@@ -127,7 +121,6 @@ export function darkCoverage(percent: unknown): VibrancyCoverage {
   const island = through(DARK_ISLAND, clampTranslucencyOpacity(percent));
   return {
     island: tidy(island),
-    structural: tidy(island * DARK_STRUCTURAL_RATIO),
     body: tidy(island * DARK_BODY_RATIO),
   };
 }
@@ -189,10 +182,8 @@ export function vibrancyCoverageVariables(percent: unknown): VibrancyCoverageVar
   const w = windowCoverage(percent);
   return {
     "--island-coverage": String(l.island),
-    "--island-structural-coverage": String(l.structural),
     "--island-body-coverage": String(l.body),
     "--island-coverage-dark": String(d.island),
-    "--island-structural-coverage-dark": String(d.structural),
     "--island-body-coverage-dark": String(d.body),
     "--material-window-coverage": String(w.light),
     "--material-window-coverage-dark": String(w.dark),

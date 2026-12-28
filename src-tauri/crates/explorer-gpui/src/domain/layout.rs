@@ -1854,15 +1854,15 @@ impl LayoutTokens {
         }
         // Windows 11 acrylic grey-floor compensation (#1966): dark themes only.
         if ctx.material == Some(Material::Acrylic) && theme.dark && !ctx.reduced_transparency {
-            let (c_app, c_island, c_struct) = material_compensation::compensate_acrylic(
+            let (c_app, c_island) = material_compensation::compensate_acrylic(
                 true,
                 app.color,
                 islands.then_some(panes.fill),
-                islands.then_some(sidebar.fill),
             );
             app.color = c_app;
             if let Some(fill) = c_island {
                 for island in [
+                    &mut sidebar,
                     &mut panes,
                     &mut split_pane,
                     &mut split_active,
@@ -1871,9 +1871,6 @@ impl LayoutTokens {
                 ] {
                     island.fill = fill;
                 }
-            }
-            if let Some(fill) = c_struct {
-                sidebar.fill = fill;
             }
         }
         const SCM: &str = region!("scm");
@@ -2744,9 +2741,8 @@ mod tests {
         let dark = tokens(FLOATING_ISLANDS_ID, "dark", CTX);
         assert_eq!(dark.tab.lift, Some(Rgba(0, 0, 0, 140)));
         assert_eq!(dark.tab.key, Some(Rgba(0, 0, 0, 166)));
-        // The structural sidebar is a heavier, different material from the
-        // content islands.
-        assert_ne!(t.sidebar.fill, t.panes.fill);
+        // The sidebar is the same material as the panes (#2503).
+        assert_eq!(t.sidebar.fill, t.panes.fill);
         assert_eq!(t.sidebar.radius, 14.0);
         // The preview body draws no divider of its own (`border-left: none`).
         assert_eq!(t.preview_rule, None);
@@ -3095,12 +3091,7 @@ mod tests {
             let a_panel = p.3 as f64 / 255.0;
             1.0 - (1.0 - a_body) * (1.0 - a_panel)
         };
-        for (pct, want_island, want_sidebar) in [
-            (20, 0.20, 0.176),
-            (55, 0.545, 0.48),
-            (81, 0.808, 0.712),
-            (100, 1.0, 1.0),
-        ] {
+        for (pct, want_island) in [(20, 0.20), (55, 0.545), (81, 0.808), (100, 1.0)] {
             let t = tokens(
                 FLOATING_ISLANDS_ID,
                 "dark",
@@ -3111,15 +3102,11 @@ mod tests {
                 },
             );
             let got_island = total_alpha(&t, t.panes.fill);
-            let got_sidebar = total_alpha(&t, t.sidebar.fill);
             assert!(
                 (got_island - want_island).abs() <= 0.015,
                 "dark {pct}% island alpha {got_island:.3} vs {want_island}"
             );
-            assert!(
-                (got_sidebar - want_sidebar).abs() <= 0.015,
-                "dark {pct}% sidebar alpha {got_sidebar:.3} vs {want_sidebar}"
-            );
+            assert_eq!(t.sidebar.fill, t.panes.fill, "dark {pct}%");
         }
 
         let light_55 = tokens(

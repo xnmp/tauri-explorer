@@ -136,7 +136,7 @@ impl CopyProgress for AfterFirst {
             if self.panic {
                 panic!("interrupted before second promotion");
             }
-            return Err(AppError::Other("Copy cancelled".into()));
+            return Err(AppError::Cancelled("Copy cancelled".into()));
         }
         Ok(())
     }
@@ -175,7 +175,7 @@ fn cancellation_between_children_returns_a_typed_unchanged_failure_and_keeps_pri
     };
     let result = execute_batch(f.prepare(&mut progress), &mut progress);
     assert!(
-        matches!(&result.items[1].state, ItemState::Failed(AppError::Other(message)) if message == "Copy cancelled")
+        matches!(&result.items[1].state, ItemState::Failed(AppError::Cancelled(message)) if message == "Copy cancelled")
     );
     assert!(matches!(&result.items[2].state, ItemState::Unstarted));
     assert_eq!(f.rows(), 1);
@@ -273,7 +273,7 @@ fn suffix_retirement_failure_is_a_warning_and_preserves_both_receipt_and_cancel_
         .join("\n")
         .contains("Could not retire 1 unstarted copy ownership record(s)"));
     assert!(
-        matches!(&result.items[1].state, ItemState::Failed(AppError::Other(message)) if message == "Copy cancelled")
+        matches!(&result.items[1].state, ItemState::Failed(AppError::Cancelled(message)) if message == "Copy cancelled")
     );
     assert!(matches!(&result.items[2].state, ItemState::Unstarted));
     assert_eq!(fs::read(&f.targets[0]).unwrap(), b"new 0");

@@ -2,12 +2,13 @@
 
 Where the design of the native app and its shared crates (`explorer-gpui`,
 `explorer-platform`, `explorer-core`) is under strain, and which new
-abstractions are being asked for but have not earned their place. A
-scheduled session keeps it current. The WebView shell is out of scope.
+abstractions are being asked for but have not earned their place. A scheduled
+session keeps it current. The WebView shell is out of scope.
 
 An entry is a watch, not a task: most stay here and never become an issue. One is
-filed only for an obvious quick win or something that is hurting now. Entries for the WebView shell and the log of
-passes before 2026-12-28 are in this file's git history.
+filed only for an obvious quick win or something that is hurting now. Entries for
+the WebView shell and the log of passes before 2026-12-28 are in this file's git
+history.
 
 Covered through: 082dadc7aef82315877263d86c5723446075fd58
 

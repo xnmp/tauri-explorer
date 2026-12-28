@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::entry_lineage::{EntryLineage, LineageParent, RawLineageLabel};
 use explorer_gpui::domain::menu::MenuEntry;
 use explorer_gpui::domain::navigation::ViewMode;
@@ -18,6 +19,7 @@ use explorer_gpui::model::config_watch::ManualConfigWatcher;
 use explorer_gpui::model::entry_lineage::{EntryLineageProvider, ManualEntryLineage};
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::menus::{file_menu_entries, MenuCommand, MenuModel, ToggleLineageProvider};
 use explorer_gpui::ui::pane::PaneView;
@@ -109,14 +111,26 @@ fn open_fixture(
     cx.update_window(handle, |_, w, _| w.activate_window())
         .unwrap();
     common::settle(cx, handle, 3);
-    Fixture {
+    let fx = Fixture {
         _dir: dir,
         _config_dir: config_dir,
         root,
         handle,
         ws,
         lineage,
-    }
+    };
+    // These folders hold only images, so they open in the Images view (#2493),
+    // which has no lineage: show the view the test asked for.
+    let view = cx.read_global(|state: &AppState, _| state.settings.view_mode());
+    let command = match view {
+        ViewMode::Details => CommandId::ViewDetails,
+        ViewMode::List => CommandId::ViewList,
+        ViewMode::Tiles => CommandId::ViewTiles,
+        ViewMode::Images => CommandId::ViewImages,
+    };
+    cx.dispatch_action(handle, Run::keys(command));
+    common::settle(cx, handle, 2);
+    fx
 }
 
 impl Fixture {
@@ -689,9 +703,6 @@ async fn the_cursor_ring_sits_on_one_occurrence_of_a_repeated_merge_output(
 /// the grouping. Both are offered only where they do something.
 #[gpui_kit::test]
 async fn the_lineage_commands_select_edits_and_toggle_the_grouping(cx: &mut TestAppContext) {
-    use explorer_gpui::domain::commands::CommandId;
-    use explorer_gpui::ui::actions::Run;
-
     let fx = open_fixture(
         cx,
         &["a.png", "b.png", "c.png", "other.png"],

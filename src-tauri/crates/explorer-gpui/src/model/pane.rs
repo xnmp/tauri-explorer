@@ -12,6 +12,7 @@ use explorer_core::{DirArena, PaneModel, RowRef, ScanOptions, SortDirection, Sor
 use explorer_platform::files::photo_info::PhotoInfo;
 
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow, TreePlace};
+use crate::domain::folder_views;
 use crate::domain::history::NavHistory;
 use crate::domain::image_resolution::Key;
 use crate::domain::manual_hidden::ManualHidden;
@@ -288,6 +289,11 @@ pub struct PaneState {
     /// matches once applied.
     ai: crate::domain::ai_filter::State,
     pub view: ViewMode,
+    /// The pane's own view, while the listed folder shows another: its
+    /// remembered one, or Images for a folder of photos (#2493).
+    pane_view: Option<ViewMode>,
+    /// The view remembered for the folder being opened.
+    folder_view: Option<ViewMode>,
     pub selection: Selection,
     /// A folder the context menu was opened on from outside the listing
     /// (a Miller column entry): while it alone is selected, file commands
@@ -377,6 +383,8 @@ impl PaneState {
             filter_open: false,
             ai: Default::default(),
             view: ViewMode::Details,
+            pane_view: None,
+            folder_view: None,
             selection: Selection::default(),
             context_entry: None,
             edit: None,
@@ -409,6 +417,8 @@ impl PaneState {
         let mut pane = Self::split_at(source, source.path());
         pane.labels = source.labels.clone();
         if let Some(listing) = &source.listing {
+            pane.view = source.view;
+            pane.pane_view = source.pane_view;
             let view = ListingView {
                 filter: String::new(),
                 ..source.listing_view()
@@ -423,7 +433,7 @@ impl PaneState {
     pub fn split_at(source: &PaneState, path: &str) -> Self {
         let mut pane = Self::new(path);
         pane.show_hidden = source.show_hidden;
-        pane.view = source.view;
+        pane.view = source.pane_view();
         pane.sorts = source.sorts.clone();
         pane.carried = source.carried;
         pane.miller = source.miller;
@@ -592,6 +602,7 @@ impl PaneState {
         self.error = None;
         // A cached folder is never labeled: the bin is not cached.
         self.labels = None;
+        self.choose_view(Some(&arena));
         self.install(self.listing_view().prepare(arena));
         self.from_cache = true;
         self.rebuild_tree();
@@ -673,6 +684,7 @@ impl PaneState {
                 self.error = Some(e);
                 self.labels = None;
                 self.listing = None;
+                self.choose_view(None);
                 self.rebuild_positions();
                 self.tree = None;
             }
@@ -692,6 +704,9 @@ impl PaneState {
                     .listing
                     .as_ref()
                     .is_some_and(|l| l.path_wire() == request.path);
+                if !same_dir {
+                    self.choose_view(Some(next.arena()));
+                }
                 let view = self.listing_view();
                 next.update_view(view.sort, view.show_hidden, view.filter);
                 if same_dir {
@@ -893,6 +908,36 @@ impl PaneState {
         if before.1 != (view == ViewMode::Images) {
             self.reselect_first();
         }
+    }
+
+    /// The view this pane takes to the next folder.
+    pub fn pane_view(&self) -> ViewMode {
+        self.pane_view.unwrap_or(self.view)
+    }
+
+    /// The folder whose own view is shown: a view chosen by hand is the
+    /// folder's then, and the pane keeps its own for elsewhere.
+    pub fn folder_with_view(&self) -> Option<&str> {
+        self.pane_view.and(self.drawn_folder())
+    }
+
+    /// The view remembered for the folder about to load.
+    pub fn adopt_folder_view(&mut self, view: Option<ViewMode>) {
+        self.folder_view = view;
+    }
+
+    /// Picks the view for the folder whose first listing is `arena`, from
+    /// its names alone; later listings of it change nothing (#2493). None
+    /// for a folder that could not be read.
+    fn choose_view(&mut self, arena: Option<&DirArena>) {
+        let pane = self.pane_view();
+        let plain = self.labels.is_none() && self.picking.is_none();
+        let own = arena.filter(|_| plain).and_then(|arena| {
+            let photos = || folder_views::holds_photos(arena).then_some(ViewMode::Images);
+            self.folder_view.or_else(photos)
+        });
+        self.pane_view = own.map(|_| pane);
+        self.view = own.unwrap_or(pane);
     }
 
     /// Header click: same column toggles direction, another column sorts

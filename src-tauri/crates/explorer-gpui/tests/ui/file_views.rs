@@ -2203,7 +2203,7 @@ fn tile_css(size: &'static str, compact: bool) -> TileCss {
 
 fn crest_tiles(cx: &mut TestAppContext, zoom: f64, css: &TileCss, (w, h): (f32, f32)) -> Fixture {
     let (size, compact) = (css.size, css.compact);
-    fixture_with(
+    let fx = fixture_with(
         cx,
         |root| {
             for i in 0..30 {
@@ -2218,7 +2218,10 @@ fn crest_tiles(cx: &mut TestAppContext, zoom: f64, css: &TileCss, (w, h): (f32, 
             s.compact = compact;
             s.folder_peek = false;
         },
-    )
+    );
+    // A folder of images opens in the Images view (#2493).
+    run(cx, &fx, CommandId::ViewTiles);
+    fx
 }
 
 /// PX-T1 (`TilesView.svelte:91` `viewportPadding="8px"`; `TileSurface.svelte:

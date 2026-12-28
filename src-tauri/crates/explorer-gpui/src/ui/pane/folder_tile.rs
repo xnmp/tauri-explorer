@@ -15,7 +15,7 @@ use super::photos::{design_size, snapped, OUTLINE, OUTLINE_GAP};
 use super::{clipboard_badge, git_chip, link_badge, EntryDrag, InlineEdit, PaneView, RowTexts};
 use crate::domain::file_view::Rect;
 use crate::domain::folder_preview::{tilt_density, FolderImages};
-use crate::domain::folder_tile::{front_height, outline, Art};
+use crate::domain::folder_tile::{front_height, outline, Art, PLAIN_SHADE};
 use crate::domain::photo_rows::More;
 use crate::domain::theme::Rgba;
 use crate::domain::thumbnails::{ThumbForm, ThumbKey};
@@ -265,7 +265,7 @@ impl PaneView {
         let shade = match (pictured, faded.quiet_name) {
             (true, false) => 0.,
             (true, true) => 0.4,
-            (false, _) => 0.45,
+            (false, _) => PLAIN_SHADE,
         };
         div()
             .size_full()

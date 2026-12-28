@@ -8,46 +8,40 @@ use super::batch::{self, BatchPlan};
 pub use super::batch::{FileBatchOutcome, FileFailure};
 use super::mutation::{PublishedEntry, Trashed};
 use super::trash_artifact::RestoreRequest;
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-use super::trash_artifact::TrashArtifact;
-#[cfg(target_os = "windows")]
+#[cfg(not(target_os = "linux"))]
 use super::trash_artifact::TrashSuccess;
 use crate::error::AppError;
 use std::path::Path;
 use std::sync::Arc;
 
-/// UNC locations have no Recycle Bin. Other paths use the platform trash API.
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-fn trash_or_remove(path: &Path) -> Result<(), AppError> {
-    if super::is_network_share(path) {
-        return super::permanent_delete::remove_entry_at(path)
-            .map_err(|error| AppError::MutationUncertain(error.to_string()));
-    }
-    trash::delete(path).map_err(|error| {
-        AppError::MutationUncertain(format!("Moving item to trash did not finish: {error}"))
-    })
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-fn trash_path(path: &str) -> Result<Option<super::trash_origins::Record>, AppError> {
+fn trash_path(path: &str) -> Result<TrashSuccess, AppError> {
     let pathbuf = crate::wire_path::decode(path)?.into_owned();
     // lstat preserves broken symlinks and reports actual permission/IO errors.
     std::fs::symlink_metadata(&pathbuf)?;
+    let trash = |path: &Path| {
+        trash::delete(path).map_err(|error| {
+            // Refused with the item still there: a network volume has no trash.
+            if std::fs::symlink_metadata(path).is_ok() {
+                AppError::TrashUnavailable(error.to_string())
+            } else {
+                AppError::MutationUncertain(format!("Moving item to trash did not finish: {error}"))
+            }
+        })
+    };
     // Record where the item landed so the in-app Trash can restore it (#863).
-    if !super::is_network_share(&pathbuf) {
-        if let (Some(store), Some(home)) = (
-            super::trash_origins::Store::default_location(),
-            dirs::home_dir(),
-        ) {
-            return super::trash_origins::trash_recorded(
-                &pathbuf,
-                &home.join(".Trash"),
-                &store,
-                trash_or_remove,
-            );
-        }
-    }
-    trash_or_remove(&pathbuf).map(|()| None)
+    let (Some(store), Some(home)) = (
+        super::trash_origins::Store::default_location(),
+        dirs::home_dir(),
+    ) else {
+        return trash(&pathbuf).map(|()| TrashSuccess::default());
+    };
+    let folder = super::trash_origins::trash_folder(&pathbuf, &home)?;
+    let record = super::trash_origins::trash_recorded(&pathbuf, &folder, &store, trash)?;
+    Ok(TrashSuccess {
+        artifact: record.map(|record| Arc::new(record.into())),
+        ..Default::default()
+    })
 }
 
 /// Whether `path` could go to the trash, as far as reading alone can tell.
@@ -87,9 +81,11 @@ pub fn ensure_available(path: &Path) -> Result<(), AppError> {
 /// [`AppError::MutationUncertain`] left it in place; unlike a deletion, an
 /// entry whose location has no trash is refused, never removed.
 pub fn trash_owned(path: &Path) -> Result<(Option<Trashed>, Option<String>), AppError> {
+    // Linux finds out as it trashes; Windows would delete for good.
+    #[cfg(not(target_os = "linux"))]
     probe(path)?;
     let plan = one(path)?;
-    only(path, crate::executor::block_on(run_recorded(plan))?)
+    only(path, crate::executor::block_on(run_batch(plan))?)
 }
 
 /// [`trash_owned`] for a caller that owns nothing yet.
@@ -97,40 +93,15 @@ pub async fn trash_admitted(
     path: std::path::PathBuf,
     admission: &super::admission::Runtime,
 ) -> Result<(Option<Trashed>, Option<String>), AppError> {
-    let probed = path.clone();
-    super::run_blocking(move || probe(&probed)).await?;
-    let plan = one(&path)?;
-    #[cfg(target_os = "linux")]
-    let outcome = delete(plan, admission, false).await?;
     #[cfg(not(target_os = "linux"))]
-    let outcome = {
-        let _ = admission;
-        run_recorded(plan).await?
-    };
+    probe(&path)?;
+    let outcome = delete(one(&path)?, admission, false).await?;
     only(&path, outcome)
 }
 
 fn one(path: &Path) -> Result<BatchPlan, AppError> {
     BatchPlan::new(vec![crate::wire_path::encode_path(path).into_owned()])
         .map_err(AppError::InvalidPath)
-}
-
-/// [`run_batch`], keeping the record macOS needs to put an entry back.
-async fn run_recorded(plan: BatchPlan) -> Result<FileBatchOutcome, AppError> {
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    {
-        run_batch(plan).await
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    {
-        Ok(batch::run_with_receipts(plan, |path, _| {
-            Ok(super::trash_artifact::TrashSuccess {
-                artifact: trash_path(path)?.map(|record| Arc::new(TrashArtifact::from(record))),
-                ..Default::default()
-            })
-        })
-        .await)
-    }
 }
 
 /// The result of a batch of one.
@@ -230,7 +201,7 @@ pub async fn run_batch(plan: BatchPlan) -> Result<FileBatchOutcome, AppError> {
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
-        Ok(batch::run(plan, |path| trash_path(path).map(drop)).await)
+        Ok(batch::run_with_receipts(plan, |path, _| trash_path(path)).await)
     }
 }
 

@@ -45,6 +45,18 @@ impl MovePlan {
         })
     }
 
+    /// To exactly `target`, which may name the entry differently.
+    pub fn exact(source: String, target: String) -> Result<Self, AppError> {
+        let target = crate::wire_path::decode(&target)?.into_owned();
+        let (Some(folder), Some(name)) = (target.parent(), target.file_name()) else {
+            return Err(AppError::InvalidPath(
+                "Move target requires an entry name".into(),
+            ));
+        };
+        let plan = Self::new(source, crate::wire_path::encode_path(folder).into_owned())?;
+        Ok(plan.into_target(folder.join(name), None))
+    }
+
     /// The entry goes to `target`, which may name it differently.
     pub fn into_target(self, target: PathBuf, displace: Option<Displace>) -> Self {
         Self {

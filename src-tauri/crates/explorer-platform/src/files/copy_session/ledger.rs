@@ -81,8 +81,10 @@ impl Ledger {
     /// The current step's number, and how many there are so far.
     pub fn position(&self) -> (usize, usize) {
         let steps = self.steps();
-        let item = steps.taken.iter().filter(|r| r.step.kind != Kind::Emptied);
-        let item = item.count().saturating_sub(1);
+        let items = steps.taken.iter().filter(|record| {
+            record.step.kind != Kind::Emptied && !matches!(record.state, State::Merging)
+        });
+        let item = items.count().saturating_sub(1);
         (item, item + 1 + waiting(&steps))
     }
 
@@ -115,20 +117,15 @@ impl Ledger {
         self.set(State::Done(outcome, warning));
     }
 
-    /// The current step is a folder merged into `destination`: its entries
+    /// The current step is `folder` merged into `destination`: its entries
     /// come next, then the folder itself.
-    pub fn merge(&self, entries: Vec<String>, destination: String) {
+    pub fn merge(&self, folder: String, entries: Vec<String>, destination: String) {
         self.set(State::Merging);
         let mut steps = self.steps();
-        let folder = steps
-            .taken
-            .last()
-            .expect("a step has been taken")
-            .step
-            .clone();
         steps.pending.push_front(Step {
+            source: folder,
+            destination: destination.clone(),
             kind: Kind::Emptied,
-            ..folder
         });
         for source in entries.into_iter().rev() {
             steps.pending.push_front(Step {
@@ -155,7 +152,10 @@ impl Ledger {
                 State::Active => ItemOutcome::Uncertain {
                     error: "The session was interrupted during execution; inspect the destination before retrying".into(),
                 },
-                State::Merging => ItemOutcome::Merged { items: Vec::new() },
+                State::Merging => ItemOutcome::Merged {
+                    items: Vec::new(),
+                    gone: false,
+                },
                 State::Done(outcome, warning) => {
                     warnings.extend(warning);
                     if let ItemOutcome::Failed { error } | ItemOutcome::Uncertain { error } =
@@ -171,13 +171,18 @@ impl Ledger {
                 items.push(outcome);
                 continue;
             }
-            // A merged folder is told as the item its entries belong to, and
-            // again only once it is gone.
-            let told = match step.kind {
-                Kind::Emptied => matches!(outcome, ItemOutcome::Emptied { .. }),
-                _ => !matches!(outcome, ItemOutcome::Merged { .. }),
+            let Some(ItemOutcome::Merged { items, gone }) = items.last_mut() else {
+                continue;
             };
-            if let (true, Some(ItemOutcome::Merged { items })) = (told, items.last_mut()) {
+            // A merged folder is told as the item its entries belong to, and
+            // again only once it is gone. The item's own comes last.
+            let emptied = matches!(outcome, ItemOutcome::Emptied { .. });
+            if step.kind == Kind::Emptied {
+                *gone = emptied;
+            }
+            if emptied
+                || step.kind == Kind::Merged && !matches!(outcome, ItemOutcome::Merged { .. })
+            {
                 items.push(MergedItem {
                     source: step.source,
                     destination: step.destination,

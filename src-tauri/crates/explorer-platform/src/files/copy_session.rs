@@ -394,9 +394,11 @@ where
         let listed = super::run_blocking(move || entries(&folder)).await;
         match (listed, crate::wire_path::file_name(&inspection.source)) {
             (Ok(entries), Some(name)) => {
-                let destination = crate::wire_path::join(&inspection.presentation, name);
+                // The folders asked about, whatever their aliases name by now.
+                let destination = crate::wire_path::join(&inspection.destination, name);
                 self.touch(&inspection.destination);
-                self.ledger.merge(entries, destination);
+                self.ledger
+                    .merge(inspection.source.clone(), entries, destination);
             }
             (listed, _) => {
                 let error = listed.err().map_or_else(

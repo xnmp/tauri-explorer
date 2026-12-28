@@ -41,7 +41,11 @@ impl Displaced {
                 held.discard();
                 (None, None)
             }
-            Self::Trashed { entry, warning } => (entry, warning),
+            Self::Trashed { entry, warning } => {
+                let unnamed = "Undo cannot bring back the replaced item; look for it in the trash";
+                let warning = warning.or_else(|| entry.is_none().then(|| unnamed.to_owned()));
+                (entry, warning)
+            }
         }
     }
 

@@ -23,6 +23,8 @@ const MODES: [TransferMode; 2] = [TransferMode::Copy, TransferMode::Move];
 struct Fixture {
     root: tempfile::TempDir,
     service: Arc<MutationService>,
+    /// "item of total" as the last transfer's items completed.
+    counted: Arc<Mutex<Vec<(usize, usize)>>>,
 }
 
 impl Fixture {
@@ -39,7 +41,11 @@ impl Fixture {
         }
         let service = MutationService::new(admission::Runtime::new(root.path().join("recovery")));
         service.register(CLIENT);
-        Self { root, service }
+        Self {
+            root,
+            service,
+            counted: Arc::default(),
+        }
     }
 
     /// Every file and empty folder under `from` and `to`.
@@ -84,6 +90,8 @@ impl Fixture {
         let control = Arc::new(Control::new(owner.clone()));
         let prompts = Arc::new(Mutex::new(Vec::new()));
         let (seen, session) = (prompts.clone(), control.clone());
+        let counted = self.counted.clone();
+        counted.lock().unwrap().clear();
         let request = Transfer {
             mode,
             sources: sources.clone(),
@@ -95,15 +103,20 @@ impl Fixture {
             request,
             control,
             move |event| {
-                if let Event::Conflict {
-                    item,
-                    nonce,
-                    conflict,
-                } = event
-                {
-                    let decision = answer(&conflict);
-                    seen.lock().unwrap().push(conflict);
-                    session.resolve(&owner, item, &nonce, decision).unwrap();
+                match event {
+                    Event::Conflict {
+                        item,
+                        nonce,
+                        conflict,
+                    } => {
+                        let decision = answer(&conflict);
+                        seen.lock().unwrap().push(conflict);
+                        session.resolve(&owner, item, &nonce, decision).unwrap();
+                    }
+                    Event::Completed { item, total, .. } => {
+                        counted.lock().unwrap().push((item + 1, total));
+                    }
+                    _ => {}
                 }
                 true
             },
@@ -289,6 +302,91 @@ fn keeping_both_changes_neither_and_undoes() {
             mode == TransferMode::Copy
         );
         fixture.assert_undoes_to(&before, false);
+    }
+}
+
+/// Moved beside an entry of its name, an item goes straight back to its own
+/// name, whatever else in its folder is called what it was given.
+#[test]
+fn undoing_a_kept_both_move_needs_only_the_old_name_free() {
+    for sources in [&["a.txt"][..], &["a.txt", "a - Copy.txt"]] {
+        let fixture = Fixture::new(&[
+            ("from/a.txt", "a"),
+            ("from/a - Copy.txt", "copy"),
+            ("to/a.txt", "old"),
+        ]);
+        let before = fixture.tree();
+        let (outcome, _) =
+            fixture.transfer(TransferMode::Move, sources, |_| for_all(Choice::KeepBoth));
+        assert_eq!(outcome.done, sources.len(), "{outcome:?}");
+        fixture.assert_undoes_to(&before, false);
+    }
+}
+
+#[test]
+fn a_merged_move_with_something_left_has_not_moved_its_folder() {
+    let fixture = Fixture::new(&[
+        ("from/album/a.txt", "new"),
+        ("from/album/deep/b.txt", "b"),
+        ("to/album/a.txt", "old"),
+        ("to/album/deep/c.txt", "c"),
+    ]);
+    let (outcome, _) = fixture.transfer(TransferMode::Move, &["album"], |conflict| {
+        once(if conflict.folders() {
+            Choice::Merge
+        } else {
+            Choice::Skip
+        })
+    });
+    assert_eq!((outcome.done, outcome.skipped), (1, 1), "{outcome:?}");
+    assert!(fixture.root.path().join("from/album/a.txt").exists());
+    assert_eq!(outcome.moved_sources, Vec::<String>::new());
+    // The folders are not items of their own.
+    assert_eq!(*fixture.counted.lock().unwrap(), [(2, 2)]);
+}
+
+/// The folders asked about are the folders merged, wherever a link in their
+/// paths points by the time of the answer.
+#[cfg(unix)]
+#[test]
+fn a_link_changed_during_the_prompt_does_not_redirect_a_merge() {
+    use std::os::unix::fs::symlink;
+    let fixture = Fixture::new(&[
+        ("a/from/album/new.txt", "new"),
+        ("a/to/album/old.txt", "old"),
+        ("b/to/album/other.txt", "other"),
+    ]);
+    let root = fixture.root.path().to_owned();
+    fs::create_dir_all(root.join("b/from/album")).unwrap();
+    let point = move |at: &str| {
+        for folder in ["from", "to"] {
+            let link = root.join(folder);
+            let _ = fs::remove_file(&link).or_else(|_| fs::remove_dir(&link));
+            symlink(root.join(at).join(folder), link).unwrap();
+        }
+    };
+    point("a");
+    let (outcome, _) = fixture.transfer(TransferMode::Move, &["album"], move |_| {
+        point("b");
+        once(Choice::Merge)
+    });
+    assert_eq!(outcome.done, 1, "{outcome:?}");
+    let exists = |path: &str| fixture.root.path().join(path).exists();
+    assert!(exists("a/to/album/new.txt") && !exists("b/to/album/new.txt"));
+    assert!(exists("b/from/album") && !exists("a/from/album"));
+}
+
+/// A link to a folder is asked about as a file, and named as one.
+#[cfg(unix)]
+#[test]
+fn a_kept_link_to_a_folder_keeps_its_extension() {
+    for mode in MODES {
+        let fixture = Fixture::new(&[("to/link.txt", "old"), ("folder/a", "a")]);
+        let root = fixture.root.path();
+        std::os::unix::fs::symlink(root.join("folder"), root.join("from/link.txt")).unwrap();
+        let (outcome, _) = fixture.transfer(mode, &["link.txt"], |_| once(Choice::KeepBoth));
+        assert_eq!(outcome.done, 1, "{outcome:?}");
+        assert!(fs::symlink_metadata(root.join("to/link - Copy.txt")).is_ok());
     }
 }
 

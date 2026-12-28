@@ -635,7 +635,8 @@ fn copy_entry_inner_with(
             }
             return replace(source_path, dest_dir_path, &target, tracker);
         } else {
-            target = generate_copy_name(dest_dir_path, source_name, source_path.is_dir());
+            let folder = fs::symlink_metadata(source_path)?.is_dir();
+            target = generate_copy_name(dest_dir_path, source_name, folder);
         }
     }
 

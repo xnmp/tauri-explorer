@@ -269,8 +269,8 @@ impl Operations for PanicAfterRename {
             affected: Vec::new(),
         }
     }
-    async fn move_entry(&self, path: String, destination: String) -> execution::MoveResult {
-        self.0.move_entry(path, destination).await
+    async fn move_entry(&self, path: String, target: String) -> execution::MoveResult {
+        self.0.move_entry(path, target).await
     }
     async fn trash_many(&self, paths: Vec<String>) -> Result<FileBatchOutcome, OperationError> {
         self.0.trash_many(paths).await

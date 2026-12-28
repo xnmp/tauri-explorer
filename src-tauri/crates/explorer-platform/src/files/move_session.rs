@@ -83,7 +83,11 @@ impl Work for MoveWork {
             let (folder, taken) = (destination.to_path_buf(), source.to_path_buf());
             let free = files::run_blocking(move || {
                 let name = taken.file_name().expect("checked above");
-                Ok(file_ops::generate_copy_name(&folder, name, taken.is_dir()))
+                Ok(file_ops::generate_copy_name(
+                    &folder,
+                    name,
+                    fs::symlink_metadata(&taken)?.is_dir(),
+                ))
             });
             target = match free.await {
                 Ok(target) => target,
@@ -192,17 +196,9 @@ impl Work for MoveWork {
             Ok(false) => return None,
             Err(error) => return Some(Err(error)),
         }
-        // Through the trash, so that Undo has a folder to move back into.
-        Some(
-            match files::trash::trash_admitted(folder.clone(), &self.runtime).await {
-                Err(AppError::TrashUnavailable(_)) => {
-                    files::run_blocking(move || Ok(fs::remove_dir(folder)?))
-                        .await
-                        .map(|()| (None, None))
-                }
-                removed => removed,
-            },
-        )
+        // Through the trash, so that Undo has a folder to move back into. With
+        // no trash the empty folder stays.
+        Some(files::trash::trash_admitted(folder, &self.runtime).await)
     }
 }
 

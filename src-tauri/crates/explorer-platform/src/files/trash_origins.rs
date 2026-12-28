@@ -115,6 +115,24 @@ impl Store {
     }
 }
 
+/// Where macOS puts `path` when it is trashed: its own volume's trash, which
+/// on the home volume is the one in `home`.
+pub fn trash_folder(path: &Path, home: &Path) -> io::Result<PathBuf> {
+    let parent = std::fs::canonicalize(path.parent().unwrap_or(path))?;
+    let device = std::fs::metadata(&parent)?.dev();
+    if std::fs::metadata(home)?.dev() == device {
+        return Ok(home.join(".Trash"));
+    }
+    let on_volume = |folder: &&Path| std::fs::metadata(folder).is_ok_and(|m| m.dev() == device);
+    let volume = parent.ancestors().take_while(on_volume).last();
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let user = unsafe { libc::getuid() };
+    Ok(volume
+        .unwrap_or(&parent)
+        .join(".Trashes")
+        .join(user.to_string()))
+}
+
 /// Trash `path` with `trash`, then record where it landed in `trash_dir`.
 /// The deletion result is authoritative: an item that cannot be found or
 /// recorded is still trashed, only without an in-app restore destination

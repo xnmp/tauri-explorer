@@ -231,7 +231,7 @@ impl Effects {
                 self.actions
                     .extend(effect(source, receipt, &mut self.affected));
             }
-            ItemOutcome::Merged { items } => {
+            ItemOutcome::Merged { items, .. } => {
                 let mut merged = Self::default();
                 for item in items {
                     merged.item(&item.source, &item.outcome, effect);
@@ -362,34 +362,10 @@ fn moved(
     // rather than a new hazard. `move_session.rs` refuses to produce a
     // receipt whose source removal did not finish, so the only paths
     // reaching here are complete relocations.
-    let original_dir = parent(source).pop().unwrap_or_default();
-    let relocated = |source_path| Action::Move {
-        source_path,
+    let action = Action::Move {
+        source_path: source.to_owned(),
         dest_path: receipt.path.clone(),
-        original_dir: original_dir.clone(),
-    };
-    let names = (
-        crate::wire_path::file_name(source),
-        crate::wire_path::file_name(&receipt.path),
-    );
-    let action = match names {
-        // Kept beside an entry of its name: a Move keeps names, so the new
-        // name is an action of its own.
-        (Some(old), Some(new)) if old != new => {
-            let renamed = crate::wire_path::join(&original_dir, new);
-            Action::Batch {
-                label: format!("Moved to {}", display_name(&receipt.path)),
-                actions: vec![
-                    Action::Rename {
-                        path: renamed.clone(),
-                        old_name: old.to_owned(),
-                        new_name: new.to_owned(),
-                    },
-                    relocated(renamed),
-                ],
-            }
-        }
-        _ => relocated(source.to_owned()),
+        original_dir: parent(source).pop().unwrap_or_default(),
     };
     Some(with_replaced(receipt.displaced.as_ref(), action))
 }

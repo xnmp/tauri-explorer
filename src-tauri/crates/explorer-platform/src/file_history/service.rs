@@ -162,24 +162,21 @@ pub fn transfer_outcome(
     out.warnings.extend(session.warnings);
     for (source, item) in sources.iter().zip(session.items) {
         match item {
-            ItemOutcome::Merged { items } => {
+            ItemOutcome::Merged { items, gone } => {
                 let before = out.done;
-                let mut emptied = false;
                 for MergedItem {
                     source,
                     destination,
                     outcome,
                 } in items
                 {
-                    emptied = matches!(outcome, ItemOutcome::Emptied { .. });
                     out.item(&source, &destination, outcome, mode);
                 }
                 if let (true, Some(name)) = (out.done > before, crate::wire_path::file_name(source))
                 {
                     out.created.push(crate::wire_path::join(destination, name));
                 }
-                // The folder itself is the last thing emptied.
-                out.moved_sources.extend(emptied.then(|| source.clone()));
+                out.moved_sources.extend(gone.then(|| source.clone()));
             }
             item => {
                 if let ItemOutcome::Succeeded { receipt } = &item {
@@ -318,8 +315,8 @@ impl execution::Operations for NativeOperations {
         }
     }
 
-    async fn move_entry(&self, path: String, destination: String) -> execution::MoveResult {
-        let plan = match move_plan::MovePlan::new(path, destination) {
+    async fn move_entry(&self, path: String, target: String) -> execution::MoveResult {
+        let plan = match move_plan::MovePlan::exact(path, target) {
             Ok(plan) => plan,
             Err(error) => {
                 return execution::MoveResult {

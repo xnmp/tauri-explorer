@@ -53,11 +53,7 @@ pub trait Operations: Sync {
         }
     }
     fn rename(&self, path: String, name: String) -> impl Future<Output = RenameResult> + Send;
-    fn move_entry(
-        &self,
-        path: String,
-        destination: String,
-    ) -> impl Future<Output = MoveResult> + Send;
+    fn move_entry(&self, path: String, target: String) -> impl Future<Output = MoveResult> + Send;
     fn trash_many(
         &self,
         paths: Vec<String>,
@@ -124,8 +120,8 @@ fn execute_plan<'a, O: Operations>(
             Request::Rename { path, name } => {
                 settled_rename(action, operations.rename(path, name).await)
             }
-            Request::Move { path, destination } => {
-                let outcome = operations.move_entry(path, destination).await;
+            Request::Move { path, target } => {
+                let outcome = operations.move_entry(path, target).await;
                 let mut execution = match outcome.result {
                     Ok(Some(recovery)) => Execution {
                         // Destination committed; source cleanup is uncertain. Neither
@@ -313,10 +309,12 @@ fn settled_copy(action: Action, outcome: FileBatchOutcome, direction: Direction)
     }
     let mut recovery = match direction {
         Direction::Redo => Some(Recovery::Capture),
-        Direction::Undo if !restore_supported => None,
         Direction::Undo => match outcome.artifacts.get(copied_path) {
-            Some(artifact) => Some(Recovery::Restore(artifact.clone())),
-            None => {
+            Some(artifact) if *restore_supported || artifact.is_recorded() => {
+                Some(Recovery::Restore(artifact.clone()))
+            }
+            _ if !restore_supported => None,
+            _ => {
                 warnings.push("Copy was removed, but its exact trash identity is unavailable; Redo is unavailable");
                 None
             }
@@ -401,15 +399,7 @@ fn settled_delete(action: Action, outcome: FileBatchOutcome, direction: Directio
             })
         };
     let opposite = match direction {
-        // Trashing a recorded (macOS) item again would keep no record to undo.
-        Direction::Undo => subset(
-            completed_paths
-                .iter()
-                .filter(|path| !recovery.artifact(path).is_some_and(|a| a.is_recorded()))
-                .cloned()
-                .collect(),
-            &Recovery::Capture,
-        ),
+        Direction::Undo => subset(completed_paths.clone(), &Recovery::Capture),
         Direction::Redo => {
             let recoverable: Vec<_> = completed_paths
                 .iter()

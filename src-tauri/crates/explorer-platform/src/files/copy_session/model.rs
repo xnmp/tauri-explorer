@@ -166,6 +166,8 @@ pub enum ItemOutcome {
     /// in the order they ran.
     Merged {
         items: Vec<MergedItem>,
+        /// The folder itself left its source, being empty.
+        gone: bool,
     },
     /// A merged folder that is gone from its source, its entries having all
     /// left it.
@@ -188,7 +190,7 @@ impl ItemOutcome {
     fn changed(&self) -> bool {
         match self {
             Self::Succeeded { .. } | Self::Uncertain { .. } | Self::Emptied { .. } => true,
-            Self::Merged { items } => items.iter().any(|item| item.outcome.changed()),
+            Self::Merged { items, .. } => items.iter().any(|item| item.outcome.changed()),
             Self::Skipped | Self::Failed { .. } | Self::Unstarted => false,
         }
     }

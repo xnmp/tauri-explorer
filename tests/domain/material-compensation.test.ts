@@ -192,15 +192,14 @@ describe("parseCssColor", () => {
 });
 
 describe("compensateAcrylicSurfaces", () => {
-  it("compensates the window body and both islands over it", () => {
+  it("compensates the window body and the island over it", () => {
     const out = compensateAcrylicSurfaces(
-      { window: "rgba(24, 28, 31, 0.8)", island: "rgba(24, 28, 31, 0.5)", structural: "rgba(24, 28, 31, 0.4)" },
+      { window: "rgba(24, 28, 31, 0.8)", island: "rgba(24, 28, 31, 0.5)" },
       "dark",
     );
     expect(out.window).toBe("rgb(10.5 14.5 17.5 / 0.8)");
-    // The body already cancels the floor: the islands keep their colour.
+    // The body already cancels the floor: the island keeps its colour.
     expect(out.island).toBe("rgb(24 28 31 / 0.5)");
-    expect(out.structural).toBe("rgb(24 28 31 / 0.4)");
   });
 
   it("compensates dark themes with the dark response", () => {
@@ -214,7 +213,6 @@ describe("compensateAcrylicSurfaces", () => {
     const surfaces = {
       window: "rgba(230, 236, 244, 0.15)",
       island: "rgba(255, 255, 255, 0.296)",
-      structural: "rgba(255, 255, 255, 0.217)",
     };
     expect(compensateAcrylicSurfaces(surfaces, "light")).toEqual({});
     expect(compensateAcrylicSurfaces(surfaces, "light", 128)).toEqual({});

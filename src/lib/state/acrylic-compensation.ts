@@ -6,7 +6,7 @@
  * The page's surface colours are resolved, not read from a theme list, so user
  * themes and layouts are compensated too: a probe is painted with the same
  * uncompensated variables the page paints with (`--material-window-fill` in
- * `routes/+page.svelte`, `--islands-fill` and `--islands-structural-fill` in
+ * `routes/+page.svelte`, `--islands-fill` in
  * `layouts/floating-islands.css`), and its computed colour gives each
  * surface's colour and alpha. The results go inline on the root as
  * `--acrylic-*-fill`, which only the `[data-material="acrylic"]` rules read,
@@ -18,13 +18,11 @@ import { compensateAcrylicSurfaces, type MaterialSurfaces } from "$lib/domain/ma
 const OUTPUT = {
   window: "--acrylic-window-fill",
   island: "--acrylic-islands-fill",
-  structural: "--acrylic-islands-structural-fill",
 } as const satisfies Record<keyof MaterialSurfaces, string>;
 
 const SOURCE: Record<keyof MaterialSurfaces, string> = {
   window: "--material-window-fill",
   island: "--islands-fill",
-  structural: "--islands-structural-fill",
 };
 
 /** Remove the compensated colours: surfaces paint their theme colours. */
@@ -46,7 +44,6 @@ export function applyAcrylicCompensation(root: HTMLElement): void {
     const surfaces: MaterialSurfaces = {
       window: resolve(SOURCE.window),
       island: resolve(SOURCE.island),
-      structural: resolve(SOURCE.structural),
     };
     // The native material follows the same answer (`setWindowTheme`, theme.svelte.ts).
     const scheme = getComputedStyle(root).colorScheme === "light" ? "light" : "dark";

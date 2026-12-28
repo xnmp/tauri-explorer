@@ -817,6 +817,28 @@ fn a_hidden_folder_shows_once_it_is_selected(cx: &mut TestAppContext) {
     assert_eq!(folders_drawn(cx, &fx), 12);
 }
 
+/// A folder just made is shown, though it is listed past the row, without
+/// another frame having to be asked for.
+#[gpui_kit::test]
+fn a_new_folder_shows_past_the_row(cx: &mut TestAppContext) {
+    let fx = fixture(cx, trip_with_many_folders);
+    run(cx, &fx, CommandId::ViewImages);
+    run(cx, &fx, CommandId::NewFolder);
+    cx.simulate_input(fx.handle, "zz");
+    cx.simulate_keystrokes(fx.handle, "enter");
+    for _ in 0..200 {
+        common::platform_frames(cx, fx.handle, 4);
+        let settled = cx.update(|cx| ui::mutations::settled(cx));
+        if settled && selected(cx, &fx) == ["zz"] {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(selected(cx, &fx), ["zz"]);
+    let (tile, list) = (cell(cx, &fx, "zz"), list(cx, &fx));
+    assert!(tile.bottom() <= list.bottom(), "{tile:?} in {list:?}");
+}
+
 /// A folder's tile is drawn of the photos in it, and again when they change.
 #[gpui_kit::test]
 fn a_folder_shows_the_photos_in_it(cx: &mut TestAppContext) {

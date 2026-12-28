@@ -144,11 +144,22 @@ impl PaneView {
 
     // ── Layout ────────────────────────────────────────────────────────────
 
-    /// The photos laid out for this frame, the first one in view kept where
-    /// it is when they move.
+    /// The photos laid out for this frame. A folder behind "N more" is shown
+    /// once it is selected or under the cursor: nothing acts on what cannot
+    /// be seen.
     fn lay_out_photos(&mut self) -> Rc<Layout> {
+        let layout = self.lay_out_folders_and_photos();
+        let hidden = layout.more.as_ref().filter(|more| !more.shown);
+        if !hidden.is_some_and(|more| self.any_in_use(&layout, &more.past)) {
+            return layout;
+        }
+        self.show_all_folders(true);
+        self.lay_out_folders_and_photos()
+    }
+
+    /// The first photo in view is kept where it is when they move.
+    fn lay_out_folders_and_photos(&mut self) -> Rc<Layout> {
         let creating = self.is_creating();
-        self.show_folders_in_use();
         let tile = self.state.tile_layout;
         let key = LayoutKey {
             projection: self.state.projection(),
@@ -197,20 +208,6 @@ impl PaneView {
     /// Shows every folder, or one row of them.
     pub(super) fn show_all_folders(&mut self, all: bool) {
         self.photos.all_folders = all;
-    }
-
-    /// A folder behind "N more" is shown once it is selected or under the
-    /// cursor: nothing acts on what cannot be seen.
-    fn show_folders_in_use(&mut self) {
-        let Some((_, layout)) = &self.photos.laid_out else {
-            return;
-        };
-        let Some(more) = layout.more.as_ref().filter(|more| !more.shown) else {
-            return;
-        };
-        if self.any_in_use(layout, &more.past) {
-            self.photos.all_folders = true;
-        }
     }
 
     /// Whether an entry at `range` is selected or under the cursor.

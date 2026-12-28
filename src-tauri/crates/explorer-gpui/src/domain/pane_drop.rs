@@ -122,24 +122,27 @@ const SPAN_SHARE: f32 = 0.25;
 /// How far past its strip a lit one holds, in design px.
 const SPAN_HOLD: f32 = 8.0;
 
-/// Where `leaf` is in `node`: the nodes from it out to `node`, each with
-/// whether it is the first half of the next.
-fn way_out<'a, T: PartialEq>(node: &'a Node<T>, leaf: &T) -> Option<Vec<(&'a Node<T>, bool)>> {
+/// The nodes from the one of just the panes `of` out to the root, each with
+/// whether the one before it is its first half.
+fn way_out<'a, T: PartialEq>(node: &'a Node<T>, of: &[T]) -> Option<Vec<(&'a Node<T>, bool)>> {
+    if node.leaves().into_iter().eq(of) {
+        return Some(vec![(node, true)]);
+    }
     let Node::Split { first, second, .. } = node else {
-        return matches!(node, Node::Leaf(l) if l == leaf).then(|| vec![(node, true)]);
+        return None;
     };
-    let (mut way, in_first) = match way_out(first, leaf) {
+    let (mut way, in_first) = match way_out(first, of) {
         Some(way) => (way, true),
-        None => (way_out(second, leaf)?, false),
+        None => (way_out(second, of)?, false),
     };
     way.last_mut()?.1 = in_first;
     way.push((node, true));
     Some(way)
 }
 
-/// The nodes `leaf` is at the `side` edge of, from itself out.
-fn along_edge<'a, T: PartialEq>(node: &'a Node<T>, leaf: &T, side: Side) -> Vec<&'a Node<T>> {
-    let way = way_out(node, leaf).unwrap_or_default();
+/// The nodes the panes `of` are at the `side` edge of, from their own out.
+fn along_edge<'a, T: PartialEq>(node: &'a Node<T>, of: &[T], side: Side) -> Vec<&'a Node<T>> {
+    let way = way_out(node, of).unwrap_or_default();
     let mut out: Vec<&Node<T>> = Vec::new();
     let mut in_first = true;
     for (node, first) in way {
@@ -157,16 +160,16 @@ fn along_edge<'a, T: PartialEq>(node: &'a Node<T>, leaf: &T, side: Side) -> Vec<
 /// The groups of panes that share the edge of the pane `under` the pointer on
 /// `side`, from the smallest out, each reaching further along it than the
 /// last: what something can go beside there other than one pane. `root` is
-/// the layout as it is; a pane being moved is not in `rest`, in which
-/// `behind` stands at the pointer.
+/// the layout as it is; a pane being moved is not in `rest`, in which `there`
+/// stand at the pointer.
 pub fn spans<T: Copy + PartialEq>(
     root: &Node<T>,
     under: T,
-    (rest, behind): (&Node<T>, T),
+    (rest, there): (&Node<T>, &[T]),
     side: Side,
 ) -> Vec<Vec<T>> {
-    let edge = along_edge(root, &under, side);
-    let further = along_edge(rest, &behind, side).into_iter();
+    let edge = along_edge(root, &[under], side);
+    let further = along_edge(rest, there, side).into_iter();
     let further =
         further.filter(|node| matches!(node, Node::Split { axis, .. } if *axis != side.axis()));
     let groups = further.map(|node| node.leaves().into_iter().copied().collect::<Vec<_>>());
@@ -176,11 +179,26 @@ pub fn spans<T: Copy + PartialEq>(
         group.iter().all(|pane| leaves.contains(&pane))
     };
     let whole = |group: &Vec<T>| {
-        let way = way_out(root, &under).unwrap_or_default();
+        let way = way_out(root, &[under]).unwrap_or_default();
         let smallest = way.iter().position(|(node, _)| has(node, group));
         smallest.is_some_and(|out| out < edge.len())
     };
     groups.filter(whole).collect()
+}
+
+/// The panes whose room something put beside `panes` shares with them: them,
+/// and `moved` where they are to take its room.
+pub fn sharing<T: Copy + PartialEq>(root: &Node<T>, panes: &[T], moved: Option<T>) -> Vec<T> {
+    let leaves = root.leaves();
+    let others = leaves.iter().filter(|leaf| Some(***leaf) != moved);
+    if others.copied().eq(panes) {
+        return leaves.into_iter().copied().collect();
+    }
+    let of = |node| Some(sharing(node, panes, moved)).filter(|found| !found.is_empty());
+    match root {
+        Node::Split { first, second, .. } => of(first).or_else(|| of(second)).unwrap_or_default(),
+        Node::Leaf(_) => Vec::new(),
+    }
 }
 
 /// Which strip along the edges of `area` a drag at `at` is in: its side, and
@@ -222,47 +240,21 @@ pub fn span_at(
     })
 }
 
-/// The two boxes a split at `ratio` makes of `area`, `gap` apart.
-fn halves(area: &Rect, axis: Axis, ratio: f32, gap: f32) -> (Rect, Rect) {
-    let half = gap / 2.0;
-    let (mut first, mut second) = (*area, *area);
-    match axis {
-        Axis::Row => {
-            let x = area.left + area.width() * ratio;
-            (first.right, second.left) = (x - half, x + half);
-        }
-        Axis::Column => {
-            let y = area.top + area.height() * ratio;
-            (first.bottom, second.top) = (y - half, y + half);
-        }
-    }
-    (first, second)
-}
-
 /// The box of a new pane on `side` of `area`: half of it, short of the
 /// middle by half the `gap` between split panes.
 pub fn new_pane(area: &Rect, side: Side, gap: f32) -> Rect {
-    let (first, second) = halves(area, side.axis(), 0.5, gap);
-    match side.before() {
-        true => first,
-        false => second,
+    let mut half = *area;
+    let middle = (
+        area.left + area.width() / 2.0,
+        area.top + area.height() / 2.0,
+    );
+    match side {
+        Side::Left => half.right = middle.0 - gap / 2.0,
+        Side::Right => half.left = middle.0 + gap / 2.0,
+        Side::Up => half.bottom = middle.1 - gap / 2.0,
+        Side::Down => half.top = middle.1 + gap / 2.0,
     }
-}
-
-/// The box of `pane` in the layout `root` of `area`.
-pub fn pane_box<T: PartialEq>(root: &Node<T>, pane: &T, area: &Rect, gap: f32) -> Option<Rect> {
-    match root {
-        Node::Leaf(leaf) => (leaf == pane).then_some(*area),
-        Node::Split {
-            axis,
-            ratio,
-            first,
-            second,
-        } => {
-            let (a, b) = halves(area, *axis, *ratio, gap);
-            pane_box(first, pane, &a, gap).or_else(|| pane_box(second, pane, &b, gap))
-        }
-    }
+    half
 }
 
 /// How long the highlight takes to fade or to glide to another place.
@@ -471,17 +463,17 @@ mod tests {
         // 1 and 2 side by side above 3.
         let row = split(Axis::Row, Node::Leaf(1), Node::Leaf(2));
         let root = split(Axis::Column, row.clone(), Node::Leaf(3));
-        let new = |leaf, side| spans(&root, leaf, (&root, leaf), side);
+        let new = |leaf, side| spans(&root, leaf, (&root, &[leaf]), side);
         assert_eq!(new(1, Side::Left), [vec![1, 2, 3]]);
         assert_eq!(new(1, Side::Up), [vec![1, 2]]);
         assert!(new(1, Side::Right).is_empty(), "inside");
         assert!(new(3, Side::Down).is_empty(), "3 has it to itself");
-        assert!(spans(&Node::Leaf(1), 1, (&Node::Leaf(1), 1), Side::Up).is_empty());
+        assert!(spans(&Node::Leaf(1), 1, (&Node::Leaf(1), &[1]), Side::Up).is_empty());
 
         // 2, moved, can have the whole right, over itself and over 3, and
         // the whole left. The top is 1's alone once 2 has left it.
         let rest = split(Axis::Column, Node::Leaf(1), Node::Leaf(3));
-        let of = |under, behind, side| spans(&root, under, (&rest, behind), side);
+        let of = |under, behind, side| spans(&root, under, (&rest, &[behind]), side);
         assert_eq!(of(2, 1, Side::Right), [vec![1, 3]]);
         assert_eq!(of(3, 3, Side::Right), [vec![1, 3]]);
         assert_eq!(of(1, 1, Side::Left), [vec![1, 3]]);
@@ -490,14 +482,29 @@ mod tests {
 
         // Deeper, the groups grow outwards.
         let deep = split(Axis::Row, root.clone(), Node::Leaf(4));
-        let new = |leaf, side| spans(&deep, leaf, (&deep, leaf), side);
+        let new = |leaf, side| spans(&deep, leaf, (&deep, &[leaf]), side);
         assert_eq!(new(1, Side::Up), [vec![1, 2], vec![1, 2, 3, 4]]);
         assert!(new(4, Side::Right).is_empty());
         // Without 4 the outer one is no wider.
-        assert_eq!(spans(&deep, 1, (&root, 1), Side::Up), [vec![1, 2]]);
+        assert_eq!(spans(&deep, 1, (&root, &[1]), Side::Up), [vec![1, 2]]);
         // Beside two others, above them both from over itself.
         let three = split(Axis::Row, Node::Leaf(4), row.clone());
-        assert_eq!(spans(&three, 4, (&row, 1), Side::Up), [vec![1, 2]]);
+        assert_eq!(spans(&three, 4, (&row, &[1, 2]), Side::Up), [vec![1, 2]]);
+    }
+
+    #[test]
+    fn what_a_moved_pane_goes_beside_shares_the_room_it_leaves_them() {
+        // 1 and 2 side by side above 3.
+        let row = split(Axis::Row, Node::Leaf(1), Node::Leaf(2));
+        let root = split(Axis::Column, row, Node::Leaf(3));
+        let of = |panes: &[u64], moved| sharing(&root, panes, Some(moved));
+        assert_eq!(of(&[1], 2), [1, 2], "its neighbour");
+        assert_eq!(of(&[3], 2), [3], "not that of another");
+        assert_eq!(of(&[1], 3), [1], "nor that of one of several");
+        assert_eq!(of(&[1, 2], 3), [1, 2, 3], "of them all");
+        assert_eq!(of(&[1, 3], 2), [1, 2, 3], "from between them");
+        assert_eq!(sharing(&root, &[1, 2], None), [1, 2], "nothing leaves");
+        assert!(of(&[7], 2).is_empty());
     }
 
     #[test]
@@ -522,23 +529,6 @@ mod tests {
         assert_eq!(corner((1070.0, 645.0)), Some((Side::Down, 0)));
         let small = Rect::new(0.0, 0.0, 100.0, 80.0);
         assert_eq!(span_at(&small, (50.0, 40.0), all, None, 1.0), None);
-    }
-
-    #[test]
-    fn a_panes_box_allows_for_the_gutters_round_it() {
-        let split = |axis, ratio, first, second| Node::Split {
-            axis,
-            ratio,
-            first: Box::new(first),
-            second: Box::new(second),
-        };
-        let column = split(Axis::Column, 0.5, Node::Leaf(2), Node::Leaf(3));
-        let root = split(Axis::Row, 0.25, Node::Leaf(1), column);
-        let of = |pane| pane_box(&root, &pane, &PANE, 6.0);
-        assert_eq!(of(1), Some(Rect::new(100.0, 50.0, 347.0, 650.0)));
-        assert_eq!(of(2), Some(Rect::new(353.0, 50.0, 1100.0, 347.0)));
-        assert_eq!(of(3), Some(Rect::new(353.0, 353.0, 1100.0, 650.0)));
-        assert_eq!(of(4), None);
     }
 
     #[test]

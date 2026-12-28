@@ -34,6 +34,15 @@ impl Side {
         }
     }
 
+    pub(crate) fn opposite(self) -> Side {
+        match self {
+            Side::Left => Side::Right,
+            Side::Right => Side::Left,
+            Side::Up => Side::Down,
+            Side::Down => Side::Up,
+        }
+    }
+
     /// Whether the new pane goes before the existing one.
     pub(crate) fn before(self) -> bool {
         matches!(self, Side::Left | Side::Up)

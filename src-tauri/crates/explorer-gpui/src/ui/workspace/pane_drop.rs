@@ -1,7 +1,7 @@
 //! A sidebar place, a folder or one of this window's tabs that is not showing
 //! dropped on a pane's edge opens in a new pane there (#2369), and another pane of
 //! the tab moves there (#2466). The preview moves to another edge of them all
-//! (#2469). Over itself, a pane being moved goes beside the one that takes its
+//! (#2469). Over itself, a pane being moved goes beside those that take its
 //! room, or stays (#2477). Which side, where and how the highlight moves is
 //! `domain::pane_drop`.
 //!
@@ -25,7 +25,7 @@ use crate::domain::pane_reveal::Reveal;
 use crate::domain::preview::{dock_box, DockPosition};
 use crate::domain::wire;
 use crate::model::pane::PaneState;
-use crate::model::workspace::{Node, PaneId, Side};
+use crate::model::workspace::{PaneId, Side};
 use crate::ui::layout;
 use crate::ui::mutations;
 use crate::ui::pane::EntryDrag;
@@ -46,7 +46,7 @@ pub(super) struct PaneDrop {
     glow: Glow,
 }
 
-/// Where a release opens a new pane, or moves one, and the box it will take.
+/// Where a release opens a new pane, or moves one, and the box that lights.
 #[derive(Debug, Clone, PartialEq)]
 struct NewPane {
     side: Side,
@@ -130,12 +130,6 @@ impl PaneDrop {
             .map(|(_, b)| *b)
             .reduce(|a, b| a.union(&b))
     }
-
-    /// The room all the panes share.
-    fn all(&self) -> Option<Rect> {
-        let boxes = self.boxes.borrow();
-        boxes.iter().map(|(_, b)| *b).reduce(|a, b| a.union(&b))
-    }
 }
 
 impl WorkspaceView {
@@ -211,18 +205,25 @@ impl WorkspaceView {
         let lit = (self.pane_drop.lit.as_ref())
             .and_then(|l| Some((l.side, l.beside.as_ref()?)))
             .filter(|(_, beside)| beside.under == under);
-        // The layout without a pane being moved, and what is then here.
+        // Where a pane being moved is now, and the layout without it.
+        let from = moved.and_then(|pane| root.sibling_context(pane));
+        let from = from.as_ref().map(|(panes, side, _)| (&panes[..], *side));
         let rest = match moved {
             Some(pane) => root.clone().remove(pane)?,
             None => root.clone(),
         };
+        // Over itself, it goes beside those that take its room.
         let itself = moved == Some(under);
-        let behind = match itself {
-            true => self.pane_behind(&rest, point)?,
-            false => under,
+        let there = match from {
+            Some((neighbours, _)) if itself => neighbours.to_vec(),
+            _ => vec![under],
         };
-        let groups =
-            Side::ALL.map(|side| (side, pane_drop::spans(&root, under, (&rest, behind), side)));
+        let stays = |panes: &[PaneId], side| from == Some((panes, side));
+        let groups = Side::ALL.map(|side| {
+            let mut groups = pane_drop::spans(&root, under, (&rest, &there), side);
+            groups.retain(|group| *group != there && !stays(group, side));
+            (side, groups)
+        });
         let on = |side| {
             let mut groups = groups.iter();
             groups.find(|(s, _)| *s == side).map_or(&[][..], |(_, g)| g)
@@ -233,36 +234,35 @@ impl WorkspaceView {
             Some((side, group)) => (side, on(side)[group].clone()),
             None => {
                 let lit = lit.filter(|(_, b)| b.group.is_none()).map(|(side, _)| side);
-                // The side it has already, over itself or its one neighbour.
-                let held = moved
-                    .and_then(|pane| root.sibling_context(pane))
-                    .filter(|(sibling, ..)| itself || *sibling == [under])
-                    .map(|(_, held, _)| held);
-                let own = held.filter(|_| itself).map(pane_drop::sides_over_itself);
+                // Between the two sides that turn the split, the pane under the
+                // pointer is a place whole: its own, where it stays, or its
+                // neighbour's, which it takes.
+                let place = from.and_then(|(neighbours, side)| match itself {
+                    true => Some(side),
+                    false => (neighbours == there).then(|| side.opposite()),
+                });
+                let own = place.map(pane_drop::sides_over_itself);
                 let sides = own.as_ref().map_or(&Side::ALL[..], |own| own);
                 let side = match middle {
                     Middle::Keeps => pane_drop::side_near(&area, point, lit, tk.scale)?,
-                    Middle::Splits => pane_drop::side_over(&area, point, sides, held, lit)?,
+                    Middle::Splits => pane_drop::side_over(&area, point, sides, place, lit)?,
                 };
-                let pane = match itself && held != Some(side) {
-                    true => behind,
-                    // Beside itself it stays.
-                    false => under,
-                };
-                (side, vec![pane])
+                (side, there)
             }
         };
         let gap = tk.px(layout::tokens(window, cx).pane_divider / 2.0) * 2.;
-        let gap = f32::from(gap);
-        let rect = match moved {
-            // The room it leaves goes to its neighbour, so its new box can
-            // reach past the present one of what it goes beside.
-            Some(pane) => {
-                // Where it is already, it stays in the box it has.
-                let root = root.moved(pane, &panes, side).unwrap_or(root);
-                pane_drop::pane_box(&root, &pane, &self.pane_drop.all()?, gap)?
+        // What is lit is under the pointer: half of what is there now, whatever
+        // room the panes then come to have.
+        let rect = match from {
+            Some(_) if stays(&panes, side) => area,
+            // It changes places with its neighbours.
+            Some((neighbours, held)) if panes == neighbours && side == held.opposite() => {
+                self.pane_drop.whole(&panes)?
             }
-            None => pane_drop::new_pane(&self.pane_drop.whole(&panes)?, side, gap),
+            _ => {
+                let sharing = pane_drop::sharing(&root, &panes, moved);
+                pane_drop::new_pane(&self.pane_drop.whole(&sharing)?, side, f32::from(gap))
+            }
         };
         let group = span.map(|(_, group)| group);
         let beside = Some(Beside {
@@ -271,14 +271,6 @@ impl WorkspaceView {
             group,
         });
         Some(NewPane { side, rect, beside })
-    }
-
-    /// The pane at `at` once the panes are laid out as `rest`.
-    fn pane_behind(&self, rest: &Node, at: (f32, f32)) -> Option<PaneId> {
-        let all = self.pane_drop.all()?;
-        // Without gutters: they would be nothing to see.
-        let area = |pane: &PaneId| pane_drop::pane_box(rest, pane, &all, 0.0);
-        (rest.panes().into_iter()).find(|pane| area(pane).is_some_and(|b| b.contains(at)))
     }
 
     /// Where a release of the preview at `at` docks it.

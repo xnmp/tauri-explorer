@@ -46,6 +46,9 @@ updates:
   # The released app: its own Cargo workspace and lockfile (#2548).
   - package-ecosystem: "cargo"
     directory: "/src-tauri/crates/explorer-gpui"
+    # Compatible versions only, and no manifest is changed: otherwise it raises
+    # what the patched GPUI crates under `vendor/` ask for (#2586).
+    versioning-strategy: "lockfile-only"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5

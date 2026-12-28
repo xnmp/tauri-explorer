@@ -220,6 +220,9 @@ fn the_home_screen_takes_only_the_file_panes_space(cx: &mut TestAppContext) {
                 s.show_preview_pane = true;
                 s.show_sidebar = sidebar;
             });
+            // On macOS a second tab brings the tab strip, which moves
+            // everything: start with two.
+            keys(cx, &fx, "ctrl-t enter");
             let around = |cx: &mut TestAppContext| {
                 ["sidebar", "preview-pane", "status-bar", "pane-column"]
                     .map(|id| (id, find(cx, &fx, id)))

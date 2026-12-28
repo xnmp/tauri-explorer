@@ -470,7 +470,13 @@ fn files_do_not_go_to_the_folder_behind_a_home_screen(cx: &mut TestAppContext) {
         names
     };
     let before = names(&fx, "Projects/app");
-    // Beside a home screen that came from Projects/app, a file elsewhere.
+    // A tab and a pane, both home screens that came from Projects/app, and
+    // a file elsewhere.
+    keys(cx, &fx, "ctrl-t");
+    let shown = tab(cx, &fx, 0);
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_click(shown, Modifiers::default());
+    settle(cx, &fx);
     std::fs::write(fx.root.join("Downloads/song.mp3"), "la").unwrap();
     run(cx, &fx, CommandId::NewPane);
     run(cx, &fx, CommandId::FocusPaneLeft);
@@ -481,6 +487,14 @@ fn files_do_not_go_to_the_folder_behind_a_home_screen(cx: &mut TestAppContext) {
     run(cx, &fx, CommandId::SelectAll);
     run(cx, &fx, CommandId::CopyToOtherPane);
     run(cx, &fx, CommandId::MoveToOtherPane);
+    assert_eq!(names(&fx, "Projects/app"), before);
+    assert_eq!(names(&fx, "Downloads"), ["song.mp3"]);
+    // Nor when it is dropped on a home screen's tab.
+    let song = format!("entry-{}", fx.at("Downloads/song.mp3"));
+    let row = find(cx, &fx, &song).expect("the file's row");
+    let from = point(row.left() + px(60.), row.center().y);
+    let to = tab(cx, &fx, 1);
+    drag(cx, &fx, from, to);
     assert_eq!(names(&fx, "Projects/app"), before);
     assert_eq!(names(&fx, "Downloads"), ["song.mp3"]);
 }

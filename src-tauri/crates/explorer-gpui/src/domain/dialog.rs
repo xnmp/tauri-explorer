@@ -2,6 +2,8 @@
 //! `ConflictDialog.svelte`): pure, so the wording and the choices are
 //! tested without a window. `ui::modal` draws it.
 
+use explorer_platform::files::copy_session::Replaced;
+
 use crate::domain::paths;
 
 /// A run of text; `strong` is the WebView's `<strong>`.
@@ -157,42 +159,91 @@ pub fn is_unc(path: &str) -> bool {
     n.strip_prefix("//").is_some_and(server_share)
 }
 
-/// A paste-conflict choice (`ConflictDialog.svelte`).
+/// A paste-conflict choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConflictButton {
+    Merge,
     Replace,
+    KeepBoth,
     Skip,
-    /// For every item left, this one included.
-    ReplaceAll(usize),
-    SkipAll(usize),
     Cancel,
 }
 
 impl ConflictButton {
-    pub fn label(self) -> String {
+    pub fn label(self) -> &'static str {
         match self {
-            ConflictButton::Replace => "Replace".into(),
-            ConflictButton::Skip => "Skip".into(),
-            ConflictButton::ReplaceAll(n) => format!("Replace All ({n})"),
-            ConflictButton::SkipAll(n) => format!("Skip All ({n})"),
-            ConflictButton::Cancel => "Cancel".into(),
+            ConflictButton::Merge => "Merge",
+            ConflictButton::Replace => "Replace",
+            ConflictButton::KeepBoth => "Keep Both",
+            ConflictButton::Skip => "Skip",
+            ConflictButton::Cancel => "Cancel",
         }
     }
 }
 
-/// The conflict prompt's button rows, in the WebView's order: Replace and
-/// Skip; Replace All and Skip All when another item follows this one
-/// (`remaining > 0`; the count includes this item); Cancel on its own row.
-/// `remaining` counts the items after this one (`copy_session`).
-pub fn conflict_buttons(remaining: usize) -> Vec<Vec<ConflictButton>> {
+/// What the conflict prompt says and offers (#2485). `true`: a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflictText {
+    pub title: &'static str,
+    pub message: Vec<Span>,
+    /// What Replace, and for two folders Merge, will do.
+    pub note: String,
+    /// The first is the one to suggest, Cancel is last.
+    pub buttons: Vec<ConflictButton>,
+    /// The checkbox that answers for every conflict of this sort left.
+    pub all: &'static str,
+}
+
+pub fn conflict_text(
+    name: &str,
+    folder: &str,
+    incoming: bool,
+    existing: bool,
+    replaced: Replaced,
+) -> ConflictText {
     use ConflictButton::*;
-    let mut rows = vec![vec![Replace, Skip]];
-    if remaining > 0 {
-        let all = remaining.saturating_add(1);
-        rows.push(vec![ReplaceAll(all), SkipAll(all)]);
+    let old = if existing {
+        "the whole existing folder"
+    } else {
+        "the existing file"
+    };
+    let replace = match replaced {
+        Replaced::Trash => format!("Replace moves {old} to the Recycle Bin."),
+        Replaced::Permanent => {
+            format!("This location has no Recycle Bin, so Replace permanently deletes {old}.")
+        }
+        Replaced::Recovery => format!("Replace moves {old} to File Recovery."),
+    };
+    let merges = incoming && existing;
+    let mut buttons = vec![Replace, KeepBoth, Skip, Cancel];
+    if merges {
+        buttons.insert(0, Merge);
     }
-    rows.push(vec![Cancel]);
-    rows
+    ConflictText {
+        title: if existing {
+            "Folder already exists"
+        } else {
+            "File already exists"
+        },
+        message: vec![
+            Span::strong(name),
+            Span::plain(" already exists in "),
+            Span::strong(folder),
+            Span::plain("."),
+        ],
+        note: if merges {
+            format!("Merge adds to the existing folder and asks about files in both. {replace}")
+        } else {
+            replace
+        },
+        buttons,
+        all: match (incoming, existing) {
+            (false, false) => "Do this for all files that already exist",
+            (true, true) => "Do this for all folders that already exist",
+            (false, true) => "Do this for all files that match a folder",
+            (true, false) => "Do this for all folders that match a file",
+        },
+    }
 }
 
 /// A dialog length written `calc(<vh>vh + <plus>px)` in the WebView, in
@@ -415,21 +466,52 @@ mod tests {
         assert!(!is_unc(""));
     }
 
-    /// `ConflictDialog.svelte`: the "All" pair shows when any item follows
-    /// this one, and counts this one too (`remaining + 1`).
     #[test]
-    fn conflict_offers_all_choices_when_another_item_follows() {
+    fn the_conflict_prompt_says_what_replace_does_and_offers_merge_for_two_folders() {
         use ConflictButton::*;
-        assert_eq!(conflict_buttons(0), [vec![Replace, Skip], vec![Cancel]]);
+        let text =
+            |incoming, existing, replaced| conflict_text("a", "to", incoming, existing, replaced);
+        let file = text(false, false, Replaced::Trash);
+        assert_eq!(file.title, "File already exists");
+        assert_eq!(plain(&file.message), "a already exists in to.");
         assert_eq!(
-            conflict_buttons(1),
-            [
-                vec![Replace, Skip],
-                vec![ReplaceAll(2), SkipAll(2)],
-                vec![Cancel]
-            ]
+            file.note,
+            "Replace moves the existing file to the Recycle Bin."
         );
-        assert_eq!(ReplaceAll(2).label(), "Replace All (2)");
-        assert_eq!(conflict_buttons(usize::MAX)[1][0], ReplaceAll(usize::MAX));
+        assert_eq!(file.buttons, [Replace, KeepBoth, Skip, Cancel]);
+        assert_eq!(file.all, "Do this for all files that already exist");
+
+        let folder = text(true, true, Replaced::Trash);
+        assert_eq!(folder.title, "Folder already exists");
+        assert_eq!(folder.buttons, [Merge, Replace, KeepBoth, Skip, Cancel]);
+        assert!(folder.note.contains("Merge adds to the existing folder"));
+        assert!(folder.note.contains("the whole existing folder"));
+        assert_eq!(folder.all, "Do this for all folders that already exist");
+
+        // A file over a folder and a folder over a file do not share a
+        // "for all" answer, so each names its own direction.
+        let file_over_folder = text(false, true, Replaced::Permanent);
+        assert_eq!(file_over_folder.title, "Folder already exists");
+        assert!(!file_over_folder.buttons.contains(&Merge));
+        assert_eq!(
+            file_over_folder.note,
+            "This location has no Recycle Bin, so Replace permanently deletes the whole existing folder."
+        );
+        assert_eq!(
+            file_over_folder.all,
+            "Do this for all files that match a folder"
+        );
+
+        let folder_over_file = text(true, false, Replaced::Recovery);
+        assert_eq!(folder_over_file.title, "File already exists");
+        assert!(!folder_over_file.buttons.contains(&Merge));
+        assert_eq!(
+            folder_over_file.note,
+            "Replace moves the existing file to File Recovery."
+        );
+        assert_eq!(
+            folder_over_file.all,
+            "Do this for all folders that match a file"
+        );
     }
 }

@@ -137,6 +137,8 @@ fn statuses(outcome: &Outcome) -> Vec<&'static str> {
             ItemOutcome::Failed { .. } => "failed",
             ItemOutcome::Uncertain { .. } => "uncertain",
             ItemOutcome::Unstarted => "unstarted",
+            ItemOutcome::Merged { .. } => "merged",
+            ItemOutcome::Emptied { .. } => "emptied",
         })
         .collect()
 }
@@ -531,8 +533,12 @@ fn cancelling_a_move_while_admission_is_blocked_preserves_the_source() {
         observation: None,
     };
     let completion = block(async {
-        let mut pending =
-            Box::pin(native.apply(inspection, false, control.clone(), Arc::new(|_| {})));
+        let mut pending = Box::pin(native.apply(
+            inspection,
+            Resolution::Free,
+            control.clone(),
+            Arc::new(|_| {}),
+        ));
         let first = std::future::poll_fn(|cx| Poll::Ready(pending.as_mut().poll(cx))).await;
         assert!(
             matches!(first, Poll::Pending),

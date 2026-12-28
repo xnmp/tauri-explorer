@@ -252,6 +252,8 @@ fn mixed_copy_session_history_fixture() {
             .all(|item| matches!(item, copy_session::ItemOutcome::Succeeded { .. })));
         let projected = crate::file_mutation::copy_session_outcome(
             session,
+            &[ordinary_source.clone(), replacement_source.clone()]
+                .map(|source| source.to_string_lossy().into_owned()),
             destination.to_string_lossy().into_owned(),
         );
         let ForwardEffect::Changed(Some(mut action)) = projected.effect else {
@@ -265,17 +267,10 @@ fn mixed_copy_session_history_fixture() {
             let undo = execute(action, &operations, Direction::Undo).await;
             assert!(undo.error.is_none(), "{:?}", undo.error);
             assert!(!ordinary_target.exists());
-            if cfg!(feature = "durable-recovery") {
-                assert_eq!(
-                    fs::read(&replacement_target).unwrap(),
-                    b"replacement original bytes"
-                );
-            } else {
-                assert!(
-                    !replacement_target.exists(),
-                    "ordinary overwrite Undo removes its publication"
-                );
-            }
+            assert_eq!(
+                fs::read(&replacement_target).unwrap(),
+                b"replacement original bytes"
+            );
 
             let redo = execute(
                 undo.opposite.expect("mixed Redo"),

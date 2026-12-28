@@ -175,7 +175,7 @@ pub struct AppState {
     pub open_history: crate::model::open_history::OpenHistory,
     pub open_history_file: crate::model::open_history::Persistence,
     /// Held by the running paste/move; the next one waits for it.
-    pub transfers: Rc<futures::lock::Mutex<()>>,
+    pub transfers: Arc<futures::lock::Mutex<()>>,
     /// Session-only git graph undo receipts, per repository (#513).
     pub git_undo: UndoLedger,
     /// Session-wide LRU git graph snapshot cache (#505).
@@ -747,7 +747,7 @@ impl AppState {
             open_with: crate::model::open_with::Apps::system(),
             open_history: Default::default(),
             open_history_file: crate::model::open_history::Persistence::memory().0,
-            transfers: Rc::new(futures::lock::Mutex::new(())),
+            transfers: Arc::new(futures::lock::Mutex::new(())),
             git_undo: UndoLedger::default(),
             git_graph_cache: crate::model::git_graph::GraphSnapshotCache::default(),
             git_graph_leases: Default::default(),

@@ -1955,7 +1955,7 @@ impl PaneView {
                             clipboard::cut_complete(
                                 attempted,
                                 o.moved_sources.len(),
-                                o.errors.len(),
+                                o.failures.len() + usize::from(o.error.is_some()),
                                 o.cancelled,
                             )
                         });
@@ -2169,37 +2169,33 @@ impl PaneView {
     /// Called by the transfer runner when it finishes.
     pub fn finish_transfer(
         &mut self,
-        outcome: TransferOutcome,
+        outcome: &TransferOutcome,
         dest: &Path,
         mode: mutations::TransferMode,
         cx: &mut Context<Self>,
     ) {
-        let TransferOutcome {
-            created,
-            moved_sources,
-            errors,
-            warnings,
-            ..
-        } = outcome;
         if dest == native(self.state.path()) {
-            self.pending_select = created.clone();
+            self.pending_select = outcome.created.clone();
             self.refresh(cx);
-        } else if !moved_sources.is_empty() {
+        } else if !outcome.moved_sources.is_empty() {
             self.refresh(cx);
         }
-        if !moved_sources.is_empty() {
+        if !outcome.moved_sources.is_empty() {
             // Moved folders leave the history (A:034).
             AppState::request_prune(cx);
         }
-        if let Some(e) = errors.first() {
-            cx.emit(PaneEvent::Toast(ToastKind::Error, e.clone()));
-        } else if let Some(message) =
-            crate::ui::mutations::transfer_message(created.len(), mode, dest)
-        {
+        // The jobs panel keeps what failed until it is dismissed.
+        if let (None, Some(message)) = (
+            outcome.first_error(),
+            crate::ui::mutations::transfer_message(outcome.created.len(), mode, dest),
+        ) {
             cx.emit(PaneEvent::Toast(ToastKind::Info, message));
         }
-        if !warnings.is_empty() {
-            cx.emit(PaneEvent::Toast(ToastKind::Info, warnings.join("\n")));
+        if !outcome.warnings.is_empty() {
+            cx.emit(PaneEvent::Toast(
+                ToastKind::Info,
+                outcome.warnings.join("\n"),
+            ));
         }
     }
 
@@ -2257,7 +2253,8 @@ impl PaneView {
             let forward = work.await;
             // App-level, so it happens even if this pane or window closed.
             app.update(|cx| {
-                let result = forward.result.as_ref().map(|_| ()).map_err(Clone::clone);
+                let result = forward.result.as_ref().map(|_| ());
+                let result = result.map_err(|e| e.clone().into());
                 crate::ui::jobs::finish(job, result, false, cx);
                 crate::ui::mutations::publish(forward.affected.clone(), cx);
                 // Deleted folders leave the history (A:034).

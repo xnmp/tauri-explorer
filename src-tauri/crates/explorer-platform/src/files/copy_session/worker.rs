@@ -1,12 +1,15 @@
 //! Filesystem inspection and copy execution for the ordered session.
-use super::{Conflict, Control, Inspection, Work};
+use super::{Conflict, Control, Inspection, Replaced, Resolution, Work};
 use crate::{
     error::AppError,
-    files::{self, file_ops, mutation::FileMutationReceipt, WorkerCompletion},
+    files::{
+        self, file_ops, mutation::FileMutationReceipt, replacement::Displace, WorkerCompletion,
+    },
     progress::ProgressTracker,
 };
 use std::{
     fs,
+    path::Path,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
@@ -36,7 +39,7 @@ impl Work for NativeWork {
     async fn apply(
         &self,
         inspection: Inspection,
-        overwrite: bool,
+        resolution: Resolution,
         control: Arc<Control>,
         progress: Arc<dyn Fn(crate::progress::ByteProgress) + Send + Sync>,
     ) -> WorkerCompletion<FileMutationReceipt> {
@@ -44,7 +47,7 @@ impl Work for NativeWork {
             CopyWork {
                 native: self.clone(),
                 inspection,
-                overwrite,
+                resolution,
                 control,
                 progress,
             },
@@ -73,6 +76,8 @@ fn inspect(source: String, destination: String, remaining: usize) -> Result<Insp
             "Copy destination is not a directory".into(),
         ));
     }
+    // Before any prompt, as a move does.
+    file_ops::reject_dir_into_itself(&physical_source, &destination)?;
     let source_meta = fs::symlink_metadata(&physical_source)?;
     let target = destination.join(name);
     let target_meta = match fs::symlink_metadata(&target) {
@@ -95,18 +100,12 @@ fn inspect(source: String, destination: String, remaining: usize) -> Result<Insp
         None
     } else {
         target_meta.as_ref().map(|meta| {
-            let original = files::metadata_to_entry_with_git_repo_probe(&target, meta, false);
-            let source_entry =
-                files::metadata_to_entry_with_git_repo_probe(&physical_source, &source_meta, false);
-            Conflict {
-                file_name: crate::wire_path::lossy(&crate::wire_path::encode(name)).into_owned(),
-                source_path: source.clone(),
+            conflict(
+                &source,
                 remaining,
-                source_size: source_entry.size,
-                source_modified: source_entry.modified,
-                dest_size: original.size,
-                dest_modified: original.modified,
-            }
+                (&physical_source, &source_meta),
+                (&target, meta),
+            )
         })
     };
     Ok(Inspection {
@@ -126,10 +125,52 @@ fn inspect(source: String, destination: String, remaining: usize) -> Result<Insp
     })
 }
 
+/// What the user is asked about when `target` is taken: each side is its path
+/// and its own (unfollowed) metadata.
+pub(in crate::files) fn conflict(
+    requested: &str,
+    remaining: usize,
+    (source, source_meta): (&Path, &fs::Metadata),
+    (target, target_meta): (&Path, &fs::Metadata),
+) -> Conflict {
+    let incoming = files::metadata_to_entry_with_git_repo_probe(source, source_meta, false);
+    let existing = files::metadata_to_entry_with_git_repo_probe(target, target_meta, false);
+    // Display text: an entry's name is the wire form.
+    let display = |path: &Path| {
+        let name = path.file_name().map_or(path, Path::new);
+        name.display().to_string()
+    };
+    Conflict {
+        file_name: display(target),
+        source_path: requested.to_owned(),
+        folder: target.parent().map_or_else(String::new, display),
+        remaining,
+        source_size: incoming.size,
+        source_modified: incoming.modified,
+        dest_size: existing.size,
+        dest_modified: existing.modified,
+        source_is_dir: source_meta.is_dir(),
+        dest_is_dir: target_meta.is_dir(),
+        replaced: replaced(target),
+    }
+}
+
+fn replaced(target: &Path) -> Replaced {
+    #[cfg(target_os = "linux")]
+    if files::recovery::Runtime::DURABLE {
+        return Replaced::Recovery;
+    }
+    // Any other trouble shows when the item is replaced, which then fails.
+    match files::trash::probe(target) {
+        Err(AppError::TrashUnavailable(_)) => Replaced::Permanent,
+        _ => Replaced::Trash,
+    }
+}
+
 struct CopyWork {
     native: NativeWork,
     inspection: Inspection,
-    overwrite: bool,
+    resolution: Resolution,
     control: Arc<Control>,
     progress: Arc<dyn Fn(crate::progress::ByteProgress) + Send + Sync>,
 }
@@ -156,32 +197,36 @@ impl CopyWork {
         .total_from(total);
         let (source, destination) = self.inspection.native()?;
         let (source, destination) = (source.as_ref(), destination.as_ref());
-        #[cfg(target_os = "linux")]
-        let result = {
-            file_ops::copy_entry_tracked(
-                source,
-                destination,
-                Some(self.overwrite),
-                &mut tracker,
-                self.inspection.observation.as_ref(),
-                |source, _, target, tracker| {
-                    self.native.runtime.copy_overwriting(
-                        source,
-                        target,
-                        self.inspection.observation.as_ref(),
-                        tracker,
-                    )
-                },
-            )
+        let (overwrite, displace) = match self.resolution {
+            Resolution::Replace(displace) => (true, displace),
+            Resolution::Free | Resolution::KeepBoth => (false, Displace::Trash),
         };
+        #[cfg(target_os = "linux")]
+        let observation = self.inspection.observation.as_ref();
         #[cfg(not(target_os = "linux"))]
+        let observation = None;
         let result = file_ops::copy_entry_tracked(
             source,
             destination,
-            Some(self.overwrite),
+            Some(overwrite),
             &mut tracker,
-            None,
-            file_ops::copy_entry_overwriting,
+            observation,
+            |source, _destination, target, tracker| {
+                #[cfg(target_os = "linux")]
+                {
+                    let runtime = &self.native.runtime;
+                    runtime.copy_overwriting(source, target, displace, observation, tracker)
+                }
+                #[cfg(not(target_os = "linux"))]
+                file_ops::copy_entry_overwriting_observed(
+                    source,
+                    _destination,
+                    target,
+                    displace,
+                    tracker,
+                    None,
+                )
+            },
         );
         result.map(|mut receipt| {
             // Preserve pane aliases only while they still name the inspected

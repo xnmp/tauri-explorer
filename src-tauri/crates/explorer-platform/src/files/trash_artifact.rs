@@ -61,6 +61,19 @@ impl TrashArtifact {
             }
     }
 
+    /// Where the item is now, when that is a path.
+    pub fn trashed_path(&self) -> Option<PathBuf> {
+        match self {
+            Self::Freedesktop { root, name, .. } => Some(root.join("files").join(name)),
+            Self::Recorded { trashed, .. } => Some(trashed.clone()),
+            Self::WindowsShell { .. } => None,
+        }
+    }
+
+    pub fn is_recorded(&self) -> bool {
+        matches!(self, Self::Recorded { .. })
+    }
+
     /// The deletion record behind a [`TrashArtifact::Recorded`] artifact.
     #[cfg(unix)]
     #[cfg_attr(target_os = "linux", allow(dead_code))]
@@ -84,6 +97,21 @@ impl TrashArtifact {
                 deleted_at: deleted_at.clone(),
             }),
             _ => None,
+        }
+    }
+}
+
+#[cfg(unix)]
+impl From<super::trash_origins::Record> for TrashArtifact {
+    fn from(record: super::trash_origins::Record) -> Self {
+        Self::Recorded {
+            trashed: record.trashed,
+            original: record.original,
+            device: record.device,
+            inode: record.inode,
+            changed_seconds: record.changed_seconds,
+            changed_nanos: record.changed_nanos,
+            deleted_at: record.deleted_at,
         }
     }
 }

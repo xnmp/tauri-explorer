@@ -52,13 +52,13 @@ impl Work for NativeSessionWork {
     async fn apply(
         &self,
         inspection: Inspection,
-        overwrite: bool,
+        resolution: Resolution,
         control: Arc<Control>,
         progress: Arc<dyn Fn(crate::progress::ByteProgress) + Send + Sync>,
     ) -> WorkerCompletion<FileMutationReceipt> {
         match self {
-            Self::Copy(work) => work.apply(inspection, overwrite, control, progress).await,
-            Self::Move(work) => work.apply(inspection, overwrite, control, progress).await,
+            Self::Copy(work) => work.apply(inspection, resolution, control, progress).await,
+            Self::Move(work) => work.apply(inspection, resolution, control, progress).await,
         }
     }
 }
@@ -236,7 +236,7 @@ async fn cancel_at(effect: Effect, target_boundary: SessionBoundary) {
     );
 
     let projected = match effect {
-        Effect::Copy => copy_session_outcome(outcome, destination_spelling),
+        Effect::Copy => copy_session_outcome(outcome, &source_spelling, destination_spelling),
         Effect::Move => move_session_outcome(outcome, &source_spelling, destination_spelling),
     };
     let inverse_paths = match projected.effect {
@@ -300,7 +300,7 @@ fn native_move_worker_rejects_cancellation_before_entry() {
 
     let completion = crate::executor::block_on(native_move_work(root.path()).apply(
         inspection,
-        false,
+        Resolution::Free,
         control,
         Arc::new(|_| {}),
     ));

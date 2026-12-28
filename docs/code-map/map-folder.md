@@ -923,6 +923,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src-tauri/crates/explorer-platform/src/files/move_session.rs` — the move effect for that engine: physical inspection, same-directory no-op, subtree rejection, un-prompted-overwrite refusal, and an incomplete source removal reported as uncertain rather than success.
 - `src-tauri/crates/explorer-platform/src/files/copy_session/worker.rs` — the copy effect: physical path/version inspection and observed native child execution without UI waits or size prewalks.
 - `src-tauri/crates/explorer-platform/test_support/session_cancellation.rs` — cross-platform deterministic copy/move cancellation at every shared session boundary, asserting exact filesystem residue and projected history.
+- `src-tauri/crates/explorer-platform/test_support/transfer_conflicts.rs` — copy/move conflict contracts: trash-backed Replace and Undo, folder Merge and emptied-folder cleanup, Keep Both, kind-scoped standing answers and permanent-delete fallback (#2485).
 - `file_ops.rs` — read-only file commands (home directory, text/image reads, size estimate; `check_paths_exist` forwards to the platform); re-exports the platform's CRUD/copy/move engine.
 - `copy_session.rs` — re-exports the platform's ordered-session engine and its native copy `Work` (#2043).
 - `src-tauri/crates/explorer-platform/src/files/move_execution.rs` — forward/inverse move reservation, retained worker context and warning-preserving ownership settlement.
@@ -1476,6 +1477,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/src/files/copy_session.rs` — the ordered-session engine: async orchestration with a supervisor-owned per-item receipt ledger, generic over the `Work` effect; an observer exposes stable phase boundaries to deterministic cancellation contracts.
 - `src-tauri/crates/explorer-platform/src/files/copy_session/model.rs` — bounded ordered session intent, decisions and positional outcomes.
 - `src-tauri/crates/explorer-platform/src/files/copy_session/control.rs` — renderer-owned session registration, non-reused conflict nonces and cancellation wakeups.
+- `src-tauri/crates/explorer-platform/src/files/copy_session/ledger.rs` — supervisor-owned execution-order step ledger (`Requested`, `Merged`, `Emptied`) that grows when folders merge so Undo can reverse every step (#2485).
 - `src-tauri/crates/explorer-platform/src/files/file_ops.rs` — CRUD: create/rename/copy/move/delete/symlink, streamed copies, cross-device moves and size walks; `path_matches_kind`/`check_paths_exist` kind checks (#2155).
 - `src-tauri/crates/explorer-platform/src/files/archive_plan.rs` — pure compress/extract intent: validated sources, the chosen output, its recovery claims (write subtree on the output, read subtrees on the inputs), admitted execution bindings and both refresh parents.
 - `src-tauri/crates/explorer-platform/src/files/move_plan.rs` — bounded move intent supplies source/target claims, admitted execution bindings and physical/requested refresh parents.

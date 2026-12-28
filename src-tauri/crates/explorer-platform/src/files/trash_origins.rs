@@ -115,15 +115,34 @@ impl Store {
     }
 }
 
+/// Where macOS puts `path` when it is trashed: its own volume's trash, which
+/// on the home volume is the one in `home`.
+pub fn trash_folder(path: &Path, home: &Path) -> io::Result<PathBuf> {
+    let parent = std::fs::canonicalize(path.parent().unwrap_or(path))?;
+    let device = std::fs::metadata(&parent)?.dev();
+    if std::fs::metadata(home)?.dev() == device {
+        return Ok(home.join(".Trash"));
+    }
+    let on_volume = |folder: &&Path| std::fs::metadata(folder).is_ok_and(|m| m.dev() == device);
+    let volume = parent.ancestors().take_while(on_volume).last();
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let user = unsafe { libc::getuid() };
+    Ok(volume
+        .unwrap_or(&parent)
+        .join(".Trashes")
+        .join(user.to_string()))
+}
+
 /// Trash `path` with `trash`, then record where it landed in `trash_dir`.
 /// The deletion result is authoritative: an item that cannot be found or
-/// recorded is still trashed, only without an in-app restore destination.
+/// recorded is still trashed, only without an in-app restore destination
+/// (`None`).
 pub fn trash_recorded(
     path: &Path,
     trash_dir: &Path,
     store: &Store,
     trash: impl FnOnce(&Path) -> Result<(), AppError>,
-) -> Result<(), AppError> {
+) -> Result<Option<Record>, AppError> {
     let before = std::fs::symlink_metadata(path)?;
     // Restore walks folders without following symlinks, so record the
     // resolved folder (macOS `/tmp` is `/private/tmp`), keeping the leaf.
@@ -143,7 +162,7 @@ pub fn trash_recorded(
                     .map(|meta| (candidate, meta))
             })
     });
-    if let Some((trashed, landed)) = landed {
+    Ok(landed.map(|(trashed, landed)| {
         let record = Record {
             trashed,
             original,
@@ -153,14 +172,14 @@ pub fn trash_recorded(
             changed_nanos: landed.ctime_nsec(),
             deleted_at: chrono::Local::now().to_rfc3339(),
         };
-        if let Err(error) = store.add(record) {
+        if let Err(error) = store.add(record.clone()) {
             log::warn!(
                 "Trashed {}, but its origin was not recorded: {error}",
                 path.display()
             );
         }
-    }
-    Ok(())
+        record
+    }))
 }
 
 /// Move the recorded item back to its original path. Refuses a changed item,

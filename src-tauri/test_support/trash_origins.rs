@@ -146,3 +146,19 @@ fn an_item_that_cannot_be_found_after_trashing_is_still_trashed() {
     assert!(landed.exists());
     assert!(fixture.store.load().is_empty());
 }
+
+#[test]
+fn an_item_goes_to_the_trash_of_its_own_volume() {
+    let home = tempfile::tempdir().unwrap();
+    let beside = home.path().join("file");
+    assert_eq!(
+        trash_folder(&beside, home.path()).unwrap(),
+        home.path().join(".Trash")
+    );
+    // A volume of its own on every Linux.
+    #[cfg(target_os = "linux")]
+    {
+        let folder = trash_folder(Path::new("/proc/sys/kernel/ostype"), home.path()).unwrap();
+        assert_eq!(folder.parent(), Some(Path::new("/proc/.Trashes")));
+    }
+}

@@ -1,5 +1,8 @@
 //! Ordered copy intent and outcomes. No filesystem access or renderer state.
-use crate::{error::AppError, files::mutation::FileMutationReceipt};
+use crate::{
+    error::AppError,
+    files::mutation::{FileMutationReceipt, Trashed},
+};
 use serde::{Deserialize, Serialize};
 use std::{path::Component, sync::Arc};
 
@@ -65,7 +68,13 @@ impl Request {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Choice {
+    /// The existing item makes way ([`Replaced`] says how).
     Overwrite,
+    /// A folder's entries go into the existing folder, each asked about in
+    /// turn; only for a conflict between two folders.
+    Merge,
+    /// The incoming item gets a free name beside the existing one.
+    KeepBoth,
     Skip,
     Cancel,
 }
@@ -77,18 +86,42 @@ pub struct Decision {
     pub apply_to_all: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// What Replace does with the existing item (#2485).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Replaced {
+    #[default]
+    Trash,
+    /// Its volume has no trash.
+    Permanent,
+    /// Kept in File Recovery (`durable-recovery` builds).
+    Recovery,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Conflict {
     /// Display text for the prompt (#1592): bytes that are not UTF-8 show as
     /// U+FFFD. Never an identity; `source_path` is the wire identity.
     pub file_name: String,
     pub source_path: String,
+    /// Display name of the folder the existing item is in.
+    pub folder: String,
     pub remaining: usize,
     pub source_size: u64,
     pub source_modified: String,
     pub dest_size: u64,
     pub dest_modified: String,
+    /// Directories themselves; a link to one is not.
+    pub source_is_dir: bool,
+    pub dest_is_dir: bool,
+    pub replaced: Replaced,
+}
+
+impl Conflict {
+    pub fn folders(&self) -> bool {
+        self.source_is_dir && self.dest_is_dir
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -118,11 +151,49 @@ pub enum Event {
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum ItemOutcome {
-    Succeeded { receipt: Box<FileMutationReceipt> },
+    Succeeded {
+        receipt: Box<FileMutationReceipt>,
+    },
     Skipped,
-    Failed { error: String },
-    Uncertain { error: String },
+    Failed {
+        error: String,
+    },
+    Uncertain {
+        error: String,
+    },
     Unstarted,
+    /// Its entries went into the folder already there; what became of each,
+    /// in the order they ran.
+    Merged {
+        items: Vec<MergedItem>,
+        /// The folder itself left its source, being empty.
+        gone: bool,
+    },
+    /// A merged folder that is gone from its source, its entries having all
+    /// left it.
+    Emptied {
+        #[serde(skip)]
+        trashed: Option<Trashed>,
+    },
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergedItem {
+    pub source: String,
+    /// The folder it was to go into.
+    pub destination: String,
+    pub outcome: ItemOutcome,
+}
+
+impl ItemOutcome {
+    fn changed(&self) -> bool {
+        match self {
+            Self::Succeeded { .. } | Self::Uncertain { .. } | Self::Emptied { .. } => true,
+            Self::Merged { items, .. } => items.iter().any(|item| item.outcome.changed()),
+            Self::Skipped | Self::Failed { .. } | Self::Unstarted => false,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -138,11 +209,6 @@ pub struct Outcome {
 
 impl Outcome {
     pub fn changed(&self) -> bool {
-        self.items.iter().any(|item| {
-            matches!(
-                item,
-                ItemOutcome::Succeeded { .. } | ItemOutcome::Uncertain { .. }
-            )
-        })
+        self.items.iter().any(ItemOutcome::changed)
     }
 }

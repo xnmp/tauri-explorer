@@ -9,6 +9,7 @@
 //!   confirmation dialogs kept on a per-window stack above every surface,
 //!   with tab-scoped ownership and a FIFO queue for conflict prompts.
 
+use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
@@ -486,8 +487,17 @@ pub enum Icon {
 pub enum Block {
     Message(Vec<Span>),
     Note(String),
-    Entries { names: Vec<String>, more: usize },
+    Entries {
+        names: Vec<String>,
+        more: usize,
+    },
     Facts(Vec<(String, Vec<String>)>),
+    /// A checkbox the buttons' callbacks read.
+    Check {
+        id: &'static str,
+        text: String,
+        on: Rc<Cell<bool>>,
+    },
 }
 
 pub use crate::ui::button::Kind;
@@ -526,7 +536,7 @@ pub struct Dialog {
     pub icon: Icon,
     pub title: String,
     pub body: Vec<Block>,
-    pub rows: Vec<Vec<Action>>,
+    pub actions: Vec<Action>,
     pub initial: Option<usize>,
     pub enter: Option<usize>,
     pub backdrop_closes: bool,
@@ -534,12 +544,15 @@ pub struct Dialog {
 }
 
 impl Dialog {
-    fn actions(&self) -> impl Iterator<Item = &Action> {
-        self.rows.iter().flatten()
+    fn checks(&self) -> impl Iterator<Item = &Rc<Cell<bool>>> {
+        self.body.iter().filter_map(|block| match block {
+            Block::Check { on, .. } => Some(on),
+            _ => None,
+        })
     }
 
     fn action(&self, i: usize) -> Option<&Action> {
-        self.actions().nth(i)
+        self.actions.get(i)
     }
 }
 
@@ -556,6 +569,8 @@ pub struct ModalView {
     spec: Dialog,
     focus: FocusHandle,
     buttons: Vec<FocusHandle>,
+    /// One for each [`Block::Check`].
+    checks: Vec<FocusHandle>,
     _reclaim: Vec<Subscription>,
 }
 
@@ -622,7 +637,12 @@ fn new_view(spec: Dialog, window: &mut Window, cx: &mut App) -> (ModalId, Entity
     let view = cx.new(|cx| ModalView {
         id,
         buttons: spec
-            .actions()
+            .actions
+            .iter()
+            .map(|_| cx.focus_handle().tab_stop(true))
+            .collect(),
+        checks: spec
+            .checks()
             .map(|_| cx.focus_handle().tab_stop(true))
             .collect(),
         focus: cx.focus_handle(),
@@ -850,6 +870,7 @@ impl ModalView {
     fn handles(&self) -> Vec<FocusHandle> {
         std::iter::once(&self.focus)
             .chain(&self.buttons)
+            .chain(&self.checks)
             .cloned()
             .collect()
     }
@@ -890,6 +911,11 @@ impl ModalView {
         if key != "enter" && key != "space" {
             return;
         }
+        if let Some(i) = self.checks.iter().position(|h| h.is_focused(window)) {
+            cx.stop_propagation();
+            self.toggle(i, cx);
+            return;
+        }
         let target = match self.buttons.iter().position(|h| h.is_focused(window)) {
             Some(i) => Some(i),
             None if key == "enter" => self.spec.enter,
@@ -898,6 +924,13 @@ impl ModalView {
         if let Some(i) = target {
             cx.stop_propagation();
             self.press(i, window, cx);
+        }
+    }
+
+    fn toggle(&mut self, i: usize, cx: &mut Context<Self>) {
+        if let Some(on) = self.spec.checks().nth(i) {
+            on.set(!on.get());
+            cx.notify();
         }
     }
 
@@ -964,11 +997,12 @@ impl ModalView {
         &self,
         ix: usize,
         block: &Block,
-        centred: bool,
-        base: Rgba,
         tk: &Tokens,
+        window: &Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = &tk.t;
+        let (card, t) = (self.spec.card, &tk.t);
+        let (centred, base) = (card == Card::Delete, card.fill_rgba(t));
         let secondary = tk.c(|t| t.text_secondary);
         match block {
             Block::Message(spans) => {
@@ -1091,6 +1125,25 @@ impl ModalView {
                         }))
                 }))
                 .into_any_element(),
+            Block::Check { id, text, on } => {
+                let checks = |b: &&Block| matches!(b, Block::Check { .. });
+                let nth = self.spec.body[..ix].iter().filter(checks).count();
+                let handle = &self.checks[nth];
+                let ring = crate::ui::pane::FocusRing::focus_visible(handle, window, cx)
+                    .then(|| button::focus_ring(Buttons::Modal, tk));
+                button::checkbox(*id, on.get(), text, tk)
+                    .test_support()
+                    .relative()
+                    .flex_none()
+                    .self_start()
+                    .max_w_full()
+                    .mt(tk.px(12.))
+                    .text_color(secondary)
+                    .track_focus(handle)
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(nth, cx)))
+                    .children(ring)
+                    .into_any_element()
+            }
         }
     }
 
@@ -1138,7 +1191,6 @@ impl Render for ModalView {
         let card = self.spec.card;
         let centred = card == Card::Delete;
         let chrome = card.chrome(&tk);
-        let base = card.fill_rgba(&tk.t);
         let viewport = window.viewport_size();
         let scale = tk.scale.max(0.01);
         let (min_w, max_w) = confirm_widths(f32::from(viewport.width) / scale, centred);
@@ -1149,38 +1201,14 @@ impl Render for ModalView {
             .body
             .iter()
             .enumerate()
-            .map(|(ix, b)| self.block(ix, b, centred, base, &tk))
+            .map(|(ix, b)| self.block(ix, b, &tk, window, cx))
             .collect();
 
-        let mut n = 0;
-        let rows: Vec<AnyElement> = self
-            .spec
-            .rows
-            .clone()
+        let actions = self.spec.actions.clone();
+        let buttons: Vec<AnyElement> = actions
             .iter()
-            .map(|row| {
-                let buttons: Vec<AnyElement> = row
-                    .iter()
-                    .map(|a| {
-                        let el = self.button(n, a, &tk, window, cx);
-                        n += 1;
-                        el
-                    })
-                    .collect();
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(tk.px(8.))
-                    .map(|d| {
-                        if centred {
-                            d.justify_center()
-                        } else {
-                            d.justify_end()
-                        }
-                    })
-                    .children(buttons)
-                    .into_any_element()
-            })
+            .enumerate()
+            .map(|(n, a)| self.button(n, a, &tk, window, cx))
             .collect();
 
         let card_el = div()
@@ -1229,9 +1257,16 @@ impl Render for ModalView {
                     .flex_none()
                     .mt(tk.px(20.))
                     .flex()
-                    .flex_col()
-                    .gap(tk.px(12.))
-                    .children(rows),
+                    .flex_wrap()
+                    .gap(tk.px(8.))
+                    .map(|d| {
+                        if centred {
+                            d.justify_center()
+                        } else {
+                            d.justify_end()
+                        }
+                    })
+                    .children(buttons),
             );
 
         div()

@@ -88,6 +88,7 @@ impl Runtime {
         &self,
         source: &std::path::Path,
         target: &std::path::Path,
+        displace: crate::files::replacement::Displace,
         expected: Option<&crate::files::mutation::CopyObservation>,
         progress: &mut crate::progress::ProgressTracker,
     ) -> Result<crate::files::mutation::FileMutationReceipt, AppError> {
@@ -129,6 +130,7 @@ impl Runtime {
                             source,
                             destination,
                             target,
+                            displace,
                             tracker,
                             expected,
                         )
@@ -141,9 +143,11 @@ impl Runtime {
             match (result, reservation.finish()) {
                 (Ok(receipt), Ok(())) => Ok(receipt),
                 (Ok(mut receipt), Err(error)) => {
-                    receipt.warning = Some(format!(
-                        "Copy committed, but ownership cleanup failed: {error}"
-                    ));
+                    let cleanup = format!("Copy committed, but ownership cleanup failed: {error}");
+                    receipt.warning = Some(match receipt.warning.take() {
+                        Some(warning) => format!("{warning}\n{cleanup}"),
+                        None => cleanup,
+                    });
                     Ok(receipt)
                 }
                 (Err(error), Ok(())) => Err(error),

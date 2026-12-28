@@ -12,20 +12,26 @@
 //! `Work` (`files::move_session`) bind each item to the recovery runtime;
 //! requests arrive from the shell's commands (#2043).
 mod control;
+mod ledger;
 mod model;
 mod worker;
 pub use control::{lookup, Control, Registration};
-pub use model::{Choice, Conflict, Decision, Event, ItemOutcome, Outcome, Request, SessionRequest};
+pub use model::{
+    Choice, Conflict, Decision, Event, ItemOutcome, MergedItem, Outcome, Replaced, Request,
+    SessionRequest,
+};
+pub(super) use worker::conflict;
 pub use worker::NativeWork;
 
 use super::{
-    batch::receipts::{ItemState, Receipts},
-    mutation::FileMutationReceipt,
+    mutation::{FileMutationReceipt, Trashed},
+    replacement::Displace,
     worker::Completion as WorkerCompletion,
 };
 use crate::{diagnostics::Warnings, error::AppError};
+use ledger::{Kind, Ledger, Step};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     future::Future,
     sync::{Arc, Mutex},
 };
@@ -81,6 +87,15 @@ impl Inspection {
     }
 }
 
+/// How an item goes in where its name is taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resolution {
+    /// Nothing was there when it was inspected.
+    Free,
+    Replace(Displace),
+    KeepBoth,
+}
+
 pub trait Work: Send + 'static {
     fn inspect(
         &self,
@@ -92,11 +107,22 @@ pub trait Work: Send + 'static {
     fn apply(
         &self,
         inspection: Inspection,
-        overwrite: bool,
+        resolution: Resolution,
         control: Arc<Control>,
         progress: Arc<dyn Fn(crate::progress::ByteProgress) + Send + Sync>,
     ) -> impl Future<Output = WorkerCompletion<FileMutationReceipt>> + Send;
+    /// Every entry of the folder `source` has been merged or refused. A move
+    /// removes the folder if nothing is left in it; `None` left it alone.
+    fn merged(
+        &self,
+        _source: String,
+    ) -> impl Future<Output = Option<Result<Removed, AppError>>> + Send {
+        std::future::ready(None)
+    }
 }
+
+/// An emptied folder's removal: what Undo restores it from, and a warning.
+pub type Removed = (Option<Trashed>, Option<String>);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SessionBoundary {
@@ -107,16 +133,6 @@ pub enum SessionBoundary {
     ApplyCompleted { item: usize },
     ReceiptRetained { item: usize },
     CompletedPublished { item: usize },
-}
-
-enum Failure {
-    Skipped,
-    Failed(String),
-    Uncertain(String),
-}
-struct Success {
-    receipt: FileMutationReceipt,
-    warning: Option<String>,
 }
 
 /// The ledger belongs to the supervisor, outside the async orchestration and
@@ -139,164 +155,21 @@ pub async fn run_with_observer<Observer, Observation>(
 ) -> Outcome
 where
     Observer: Fn(SessionBoundary) -> Observation + Send + Sync + 'static,
-    Observation: Future<Output = ()> + Send,
+    Observation: Future<Output = ()> + Send + 'static,
 {
-    let receipts = Receipts::<Success, Failure>::new(request.sources.len());
-    let emit = Arc::new(emit);
-    let writer = receipts.clone();
-    let inner_control = control.clone();
+    let ledger = Ledger::new(&request.sources, &request.destination);
     let affected = Arc::new(Mutex::new(BTreeSet::new()));
-    let physical_effects = affected.clone();
-    let mut task = crate::executor::spawn(async move {
-        if !emit(Event::Ready) {
-            inner_control.cancelled.retire();
-        }
-        observe(SessionBoundary::ReadyPublished).await;
-        let mut global_choice = None;
-        let mut diagnostic_budget = 64 * 1024;
-        for (index, source) in request.sources.iter().enumerate() {
-            if !inner_control.cancelled.active() || !inner_control.renderer.active() {
-                break;
-            }
-            let inspection = work
-                .inspect(
-                    source.clone(),
-                    request.destination.clone(),
-                    request.sources.len() - index - 1,
-                )
-                .await;
-            let inspection = match inspection {
-                Ok(inspection) => inspection,
-                Err(error) => {
-                    writer.begin(index);
-                    writer.complete(
-                        index,
-                        ItemState::Failed(Failure::Failed(bounded_error(
-                            error,
-                            &mut diagnostic_budget,
-                        ))),
-                    );
-                    continue;
-                }
-            };
-            observe(SessionBoundary::InspectionCompleted { item: index }).await;
-            let mut overwrite = false;
-            if let Some(conflict) = inspection.conflict.clone() {
-                let decision = match global_choice {
-                    Some(choice) => Decision {
-                        choice,
-                        apply_to_all: true,
-                    },
-                    None => inner_control.decide(index, conflict, emit.as_ref()).await,
-                };
-                if decision.apply_to_all {
-                    global_choice = Some(decision.choice);
-                }
-                match decision.choice {
-                    Choice::Cancel => {
-                        inner_control.cancelled.retire();
-                        break;
-                    }
-                    Choice::Skip => {
-                        writer.begin(index);
-                        writer.complete(index, ItemState::Failed(Failure::Skipped));
-                        continue;
-                    }
-                    Choice::Overwrite => overwrite = true,
-                }
-            }
-            observe(SessionBoundary::BeforeStart { item: index }).await;
-            if !inner_control.cancelled.active() || !inner_control.renderer.active() {
-                break;
-            }
-            if !emit(Event::Started {
-                item: index,
-                total: request.sources.len(),
-            }) {
-                inner_control.cancelled.retire();
-                break;
-            }
-            observe(SessionBoundary::StartedPublished { item: index }).await;
-            // Cancellation can race the Started event before the worker is
-            // launched. Keep that boundary effect-free; workers still own
-            // cancellation after apply begins.
-            if !inner_control.cancelled.active() || !inner_control.renderer.active() {
-                break;
-            }
-            physical_effects
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(inspection.destination.clone());
-            writer.begin(index);
-            let progress_emitter = emit.clone();
-            let progress_control = inner_control.clone();
-            let progress = Arc::new(move |progress| {
-                if !progress_emitter(Event::Progress {
-                    item: index,
-                    progress,
-                }) {
-                    progress_control.cancelled.retire();
-                }
-            });
-            let completion = work
-                .apply(inspection, overwrite, inner_control.clone(), progress)
-                .await;
-            observe(SessionBoundary::ApplyCompleted { item: index }).await;
-            let entry = completion
-                .result
-                .as_ref()
-                .ok()
-                .and_then(|receipt| receipt.entry.clone());
-            let terminal = match completion.result {
-                Ok(mut receipt) => {
-                    let mut messages = Warnings::default();
-                    if let Some(message) = completion.warning {
-                        messages.push(message);
-                    }
-                    if let Some(message) = receipt.warning.take() {
-                        messages.push(message);
-                    }
-                    if let Some(message) = receipt
-                        .replacement
-                        .as_mut()
-                        .and_then(|receipt| receipt.warning.take())
-                    {
-                        messages.push(message);
-                    }
-                    let message = messages.into_vec().join("\n");
-                    let warning = (!message.is_empty())
-                        .then(|| bounded_message(message, &mut diagnostic_budget));
-                    ItemState::Succeeded(Success { receipt, warning })
-                }
-                Err(error @ (AppError::WorkerFailed(_) | AppError::MutationUncertain(_))) => {
-                    ItemState::Uncertain(Failure::Uncertain(bounded_error(
-                        error,
-                        &mut diagnostic_budget,
-                    )))
-                }
-                Err(error) => ItemState::Failed(Failure::Failed(bounded_error(
-                    error,
-                    &mut diagnostic_budget,
-                ))),
-            };
-            let uncertain = matches!(terminal, ItemState::Uncertain(_));
-            writer.complete(index, terminal);
-            observe(SessionBoundary::ReceiptRetained { item: index }).await;
-            // Report only after retaining the effect. A broken channel or panic
-            // cannot erase the successfully completed prefix.
-            if !emit(Event::Completed {
-                item: index,
-                total: request.sources.len(),
-                entry,
-            }) {
-                inner_control.cancelled.retire();
-            }
-            observe(SessionBoundary::CompletedPublished { item: index }).await;
-            if uncertain {
-                break;
-            }
-        }
-    });
+    let session = Session {
+        control: control.clone(),
+        work,
+        emit: Arc::new(emit),
+        observe,
+        ledger: ledger.clone(),
+        affected: affected.clone(),
+        standing: HashMap::new(),
+        diagnostic_budget: 64 * 1024,
+    };
+    let mut task = crate::executor::spawn(session.run());
     let joined = tokio::select! {
         biased;
         _ = control.renderer.retired() => {
@@ -311,50 +184,14 @@ where
             "Native session was interrupted; inspect unfinished items before retrying: {error}"
         ));
     }
-    let items = receipts
-        .take()
-        .into_iter()
-        .map(|state| match state {
-            ItemState::Succeeded(Success { receipt, warning }) => {
-                if let Some(warning) = warning {
-                    if warning.is_empty() {
-                        warnings.push("Additional per-item diagnostics were omitted");
-                    } else {
-                        warnings.push(warning);
-                    }
-                }
-                if let Some(warning) = receipt
-                    .replacement
-                    .as_ref()
-                    .and_then(|receipt| receipt.warning.as_ref())
-                {
-                    warnings.push(warning);
-                }
-                ItemOutcome::Succeeded {
-                    receipt: Box::new(receipt),
-                }
-            }
-            ItemState::Failed(Failure::Skipped) => ItemOutcome::Skipped,
-            ItemState::Failed(Failure::Failed(error)) => {
-                if error.is_empty() {
-                    warnings.push("Additional per-item diagnostics were omitted");
-                }
-                ItemOutcome::Failed { error }
-            }
-            ItemState::Uncertain(Failure::Uncertain(error)) => {
-                if error.is_empty() {
-                    warnings.push("Additional per-item diagnostics were omitted");
-                }
-                ItemOutcome::Uncertain { error }
-            }
-            ItemState::Unstarted => ItemOutcome::Unstarted,
-            _ => ItemOutcome::Uncertain {
-                error:
-                    "The session was interrupted during execution; inspect the destination before retrying"
-                        .into(),
-            },
-        })
-        .collect();
+    let (items, item_warnings) = ledger.finish();
+    for warning in item_warnings {
+        warnings.push(if warning.is_empty() {
+            "Additional per-item diagnostics were omitted".into()
+        } else {
+            warning
+        });
+    }
     let refresh_dirs = std::mem::take(&mut *affected.lock().unwrap_or_else(|e| e.into_inner()))
         .into_iter()
         .collect();
@@ -366,8 +203,314 @@ where
     }
 }
 
-fn bounded_error(error: AppError, budget: &mut usize) -> String {
-    bounded_message(error.to_string(), budget)
+struct Session<W, E, O> {
+    control: Arc<Control>,
+    work: W,
+    emit: Arc<E>,
+    observe: O,
+    ledger: Ledger,
+    affected: Arc<Mutex<BTreeSet<String>>>,
+    /// "Do this for all", per kind of conflict (incoming, existing: is it a
+    /// folder?): an answer about files never replaces a whole folder.
+    standing: HashMap<(bool, bool), (Choice, Replaced)>,
+    diagnostic_budget: usize,
+}
+
+/// What the user (or a standing answer) wants for an item.
+enum Answer {
+    Apply(Resolution),
+    Merge,
+    Skip,
+    Cancel,
+}
+
+impl<W, E, O, Observation> Session<W, E, O>
+where
+    W: Work,
+    E: Fn(Event) -> bool + Send + Sync + 'static,
+    O: Fn(SessionBoundary) -> Observation + Send + Sync + 'static,
+    Observation: Future<Output = ()> + Send + 'static,
+{
+    async fn run(mut self) {
+        self.tell(Event::Ready);
+        (self.observe)(SessionBoundary::ReadyPublished).await;
+        while self.active() {
+            let Some(step) = self.ledger.next() else {
+                break;
+            };
+            let going = match step.kind {
+                Kind::Emptied => {
+                    self.finish_merge(step).await;
+                    true
+                }
+                Kind::Requested | Kind::Merged => self.item(step).await,
+            };
+            if !going {
+                break;
+            }
+        }
+    }
+
+    fn active(&self) -> bool {
+        self.control.cancelled.active() && self.control.renderer.active()
+    }
+
+    /// A closed channel cancels the rest of the session.
+    fn tell(&self, event: Event) {
+        if !(self.emit)(event) {
+            self.control.cancelled.retire();
+        }
+    }
+
+    /// One item, asked about again when its trash turns out to be missing
+    /// only once Replace needs it. Returns whether the session goes on.
+    async fn item(&mut self, step: Step) -> bool {
+        let (item, _) = self.ledger.position();
+        let mut no_trash = false;
+        loop {
+            let inspected = self
+                .work
+                .inspect(
+                    step.source.clone(),
+                    step.destination.clone(),
+                    self.ledger.remaining(),
+                )
+                .await;
+            let mut inspection = match inspected {
+                Ok(inspection) => inspection,
+                Err(error) => {
+                    let error = self.bounded(error.to_string());
+                    self.ledger.begin();
+                    self.ledger.complete(ItemOutcome::Failed { error }, None);
+                    return true;
+                }
+            };
+            if let (true, Some(conflict)) = (no_trash, &mut inspection.conflict) {
+                conflict.replaced = Replaced::Permanent;
+            }
+            (self.observe)(SessionBoundary::InspectionCompleted { item }).await;
+            let answer = match &inspection.conflict {
+                None => Answer::Apply(Resolution::Free),
+                Some(conflict) => {
+                    let conflict = conflict.clone();
+                    self.answer(item, conflict, step.kind).await
+                }
+            };
+            let resolution = match answer {
+                Answer::Apply(resolution) => resolution,
+                Answer::Cancel => {
+                    self.control.cancelled.retire();
+                    return false;
+                }
+                Answer::Skip => {
+                    self.ledger.begin();
+                    self.ledger.complete(ItemOutcome::Skipped, None);
+                    return true;
+                }
+                Answer::Merge => {
+                    self.merge(&inspection).await;
+                    return true;
+                }
+            };
+            (self.observe)(SessionBoundary::BeforeStart { item }).await;
+            if !self.active() {
+                return false;
+            }
+            let (_, total) = self.ledger.position();
+            self.tell(Event::Started { item, total });
+            (self.observe)(SessionBoundary::StartedPublished { item }).await;
+            // Cancellation can race the Started event before the worker is
+            // launched. Keep that boundary effect-free; workers still own
+            // cancellation after apply begins.
+            if !self.active() {
+                return false;
+            }
+            self.touch(&inspection.destination);
+            self.ledger.begin();
+            let completion = self
+                .work
+                .apply(
+                    inspection,
+                    resolution,
+                    self.control.clone(),
+                    self.progress(item),
+                )
+                .await;
+            (self.observe)(SessionBoundary::ApplyCompleted { item }).await;
+            if matches!(completion.result, Err(AppError::TrashUnavailable(_)))
+                && resolution == Resolution::Replace(Displace::Trash)
+            {
+                self.ledger.reconsider();
+                no_trash = true;
+                continue;
+            }
+            return self.settle(item, completion).await;
+        }
+    }
+
+    async fn answer(&mut self, item: usize, conflict: Conflict, kind: Kind) -> Answer {
+        // Merging a folder merges the folders in it.
+        if conflict.folders() && kind == Kind::Merged {
+            return Answer::Merge;
+        }
+        let sort = (conflict.source_is_dir, conflict.dest_is_dir);
+        let (replaced, folders) = (conflict.replaced, conflict.folders());
+        let choice = match self.standing.get(&sort) {
+            // Agreeing to the trash is not agreeing to a deletion.
+            Some(&(choice, agreed))
+                if choice != Choice::Overwrite
+                    || agreed == replaced
+                    || agreed == Replaced::Permanent =>
+            {
+                choice
+            }
+            _ => {
+                let decision = self
+                    .control
+                    .decide(item, conflict, self.emit.as_ref())
+                    .await;
+                if decision.apply_to_all {
+                    self.standing.insert(sort, (decision.choice, replaced));
+                }
+                decision.choice
+            }
+        };
+        match choice {
+            Choice::Cancel => Answer::Cancel,
+            Choice::Skip => Answer::Skip,
+            Choice::KeepBoth => Answer::Apply(Resolution::KeepBoth),
+            Choice::Merge if folders => Answer::Merge,
+            // Offered only for two folders; anything else has nothing to merge.
+            Choice::Merge => Answer::Skip,
+            Choice::Overwrite => Answer::Apply(Resolution::Replace(match replaced {
+                Replaced::Permanent => Displace::Delete,
+                Replaced::Trash | Replaced::Recovery => Displace::Trash,
+            })),
+        }
+    }
+
+    async fn merge(&mut self, inspection: &Inspection) {
+        let folder = inspection.source.clone();
+        let listed = super::run_blocking(move || entries(&folder)).await;
+        match (listed, crate::wire_path::file_name(&inspection.source)) {
+            (Ok(entries), Some(name)) => {
+                // The folders asked about, whatever their aliases name by now.
+                let destination = crate::wire_path::join(&inspection.destination, name);
+                self.touch(&inspection.destination);
+                self.ledger
+                    .merge(inspection.source.clone(), entries, destination);
+            }
+            (listed, _) => {
+                let error = listed.err().map_or_else(
+                    || "The folder has no name".into(),
+                    |error| error.to_string(),
+                );
+                let error = self.bounded(error);
+                self.ledger.begin();
+                self.ledger.complete(ItemOutcome::Failed { error }, None);
+            }
+        }
+    }
+
+    async fn finish_merge(&mut self, step: Step) {
+        self.ledger.begin();
+        let (outcome, warning) = match self.work.merged(step.source.clone()).await {
+            None => (ItemOutcome::Skipped, None),
+            Some(Ok((trashed, warning))) => {
+                if let Some(parent) = crate::wire_path::parent(&step.source) {
+                    self.touch(parent);
+                }
+                (ItemOutcome::Emptied { trashed }, warning)
+            }
+            // Its entries are where they were wanted: not a failed move.
+            Some(Err(error)) => (
+                ItemOutcome::Skipped,
+                Some(format!(
+                    "The merged folder {} was left behind: {error}",
+                    crate::wire_path::lossy(&step.source)
+                )),
+            ),
+        };
+        let warning = warning.map(|warning| self.bounded(warning));
+        self.ledger.complete(outcome, warning);
+    }
+
+    async fn settle(
+        &mut self,
+        item: usize,
+        completion: WorkerCompletion<FileMutationReceipt>,
+    ) -> bool {
+        let entry = completion
+            .result
+            .as_ref()
+            .ok()
+            .and_then(|receipt| receipt.entry.clone());
+        let (outcome, warning) = match completion.result {
+            Ok(mut receipt) => {
+                let messages: Warnings = [
+                    completion.warning,
+                    receipt.warning.take(),
+                    receipt.replacement.as_mut().and_then(|r| r.warning.take()),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                let message = messages.into_vec().join("\n");
+                let warning = (!message.is_empty()).then(|| self.bounded(message));
+                let receipt = Box::new(receipt);
+                (ItemOutcome::Succeeded { receipt }, warning)
+            }
+            Err(error @ (AppError::WorkerFailed(_) | AppError::MutationUncertain(_))) => {
+                let error = self.bounded(error.to_string());
+                (ItemOutcome::Uncertain { error }, None)
+            }
+            // The cancel stopped it, and it left nothing behind.
+            Err(_) if !self.active() => (ItemOutcome::Unstarted, None),
+            Err(error) => {
+                let error = self.bounded(error.to_string());
+                (ItemOutcome::Failed { error }, None)
+            }
+        };
+        let uncertain = matches!(outcome, ItemOutcome::Uncertain { .. });
+        self.ledger.complete(outcome, warning);
+        (self.observe)(SessionBoundary::ReceiptRetained { item }).await;
+        // Report only after retaining the effect. A broken channel or panic
+        // cannot erase the successfully completed prefix.
+        let (_, total) = self.ledger.position();
+        self.tell(Event::Completed { item, total, entry });
+        (self.observe)(SessionBoundary::CompletedPublished { item }).await;
+        !uncertain
+    }
+
+    fn progress(&self, item: usize) -> Arc<dyn Fn(crate::progress::ByteProgress) + Send + Sync> {
+        let (emit, control) = (self.emit.clone(), self.control.clone());
+        Arc::new(move |progress| {
+            if !emit(Event::Progress { item, progress }) {
+                control.cancelled.retire();
+            }
+        })
+    }
+
+    /// A folder whose listing the session may have changed.
+    fn touch(&self, folder: &str) {
+        self.affected
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(folder.to_owned());
+    }
+
+    fn bounded(&mut self, message: String) -> String {
+        bounded_message(message, &mut self.diagnostic_budget)
+    }
+}
+
+/// The entries of folder `path`, by name.
+fn entries(path: &str) -> Result<Vec<String>, AppError> {
+    let mut entries = std::fs::read_dir(crate::wire_path::decode(path)?)?
+        .map(|entry| Ok(crate::wire_path::encode_path(&entry?.path()).into_owned()))
+        .collect::<Result<Vec<_>, AppError>>()?;
+    entries.sort_unstable();
+    Ok(entries)
 }
 
 fn bounded_message(error: String, budget: &mut usize) -> String {
@@ -386,3 +529,8 @@ mod tests;
 #[cfg(test)]
 #[path = "../../test_support/session_cancellation.rs"]
 mod cancellation_tests;
+
+// A `durable-recovery` build keeps replaced entries in File Recovery instead.
+#[cfg(all(test, not(target_os = "macos"), not(feature = "durable-recovery")))]
+#[path = "../../test_support/transfer_conflicts.rs"]
+mod conflict_tests;

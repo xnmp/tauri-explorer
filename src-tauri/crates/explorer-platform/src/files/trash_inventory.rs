@@ -403,15 +403,7 @@ pub fn recorded_inventory(root: &Path, records: &[super::trash_origins::Record])
             restore: record.map(|record| Restorable {
                 key: record.original.to_wire(),
                 destination: record.original.clone(),
-                artifact: Arc::new(TrashArtifact::Recorded {
-                    trashed: record.trashed.clone(),
-                    original: record.original.clone(),
-                    device: record.device,
-                    inode: record.inode,
-                    changed_seconds: record.changed_seconds,
-                    changed_nanos: record.changed_nanos,
-                    deleted_at: record.deleted_at.clone(),
-                }),
+                artifact: Arc::new(TrashArtifact::from(record.clone())),
             }),
         });
     }

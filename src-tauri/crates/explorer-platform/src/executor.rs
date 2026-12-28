@@ -63,9 +63,8 @@ where
     handle().spawn(future)
 }
 
-/// Drive `future` to completion from synchronous test code on the platform
-/// runtime (never from inside another runtime's worker).
-#[cfg(any(test, feature = "test-support"))]
+/// Drive `future` to completion on the platform runtime from synchronous
+/// code: a blocking-pool worker or a test, never an async task's thread.
 pub fn block_on<F: std::future::Future>(future: F) -> F::Output {
     handle().block_on(future)
 }

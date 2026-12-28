@@ -167,13 +167,18 @@ fn repeated_native_overwrites_retire_transient_recovery_records_and_keep_one_inv
         );
         let projected = crate::file_mutation::copy_session_outcome(
             outcome,
+            &[source.to_string_lossy().into_owned()],
             destination.to_string_lossy().into_owned(),
         );
         assert!(matches!(projected.effect, ForwardEffect::Changed(Some(_))));
         if revision == 1_024 {
+            let ForwardEffect::Changed(Some(Action::Batch { actions, .. })) = projected.effect
+            else {
+                panic!("a replacement is undone with what it replaced");
+            };
             assert!(matches!(
-                projected.effect,
-                ForwardEffect::Changed(Some(Action::Copy { .. }))
+                actions[..],
+                [Action::Delete { .. }, Action::Copy { .. }]
             ));
         }
         assert_eq!(fs::read(&target).unwrap(), bytes);
@@ -503,6 +508,7 @@ fn control_rejects_stale_item_nonce_duplicate_and_wrong_owner_replies() {
             source_modified: String::new(),
             dest_size: 1,
             dest_modified: String::new(),
+            ..Default::default()
         },
         &move |event| {
             let Event::Conflict { item, nonce, .. } = event else {
@@ -564,6 +570,7 @@ fn conflict() -> Conflict {
         source_modified: String::new(),
         dest_size: 1,
         dest_modified: String::new(),
+        ..Default::default()
     }
 }
 
@@ -586,7 +593,7 @@ impl Work for PanicAfterFirst {
     async fn apply(
         &self,
         inspection: Inspection,
-        overwrite: bool,
+        resolution: Resolution,
         control: Arc<Control>,
         progress: Arc<dyn Fn(crate::progress::ByteProgress) + Send + Sync>,
     ) -> WorkerCompletion<FileMutationReceipt> {
@@ -594,7 +601,7 @@ impl Work for PanicAfterFirst {
             panic!("injected session panic");
         }
         self.native
-            .apply(inspection, overwrite, control, progress)
+            .apply(inspection, resolution, control, progress)
             .await
     }
 }
@@ -650,7 +657,7 @@ impl Work for InspectionFailures {
     async fn apply(
         &self,
         _inspection: Inspection,
-        _overwrite: bool,
+        _resolution: Resolution,
         _control: Arc<Control>,
         _progress: Arc<dyn Fn(crate::progress::ByteProgress) + Send + Sync>,
     ) -> WorkerCompletion<FileMutationReceipt> {
@@ -794,7 +801,7 @@ fn cancellation_from_first_native_progress_discards_active_copy_and_suffix() {
 
     assert!(progress_count.load(Ordering::SeqCst) >= 1);
     assert!(outcome.cancelled);
-    assert!(matches!(outcome.items[0], ItemOutcome::Failed { .. }));
+    assert!(matches!(outcome.items[0], ItemOutcome::Unstarted));
     assert!(matches!(outcome.items[1], ItemOutcome::Unstarted));
     assert!(!destination.join("first.bin").exists());
     assert!(!destination.join("suffix.txt").exists());
@@ -802,6 +809,7 @@ fn cancellation_from_first_native_progress_discards_active_copy_and_suffix() {
     assert_eq!(fs::read(suffix).unwrap(), b"suffix");
     let projected = crate::file_mutation::copy_session_outcome(
         outcome,
+        &[],
         destination.to_string_lossy().into_owned(),
     );
     assert!(matches!(

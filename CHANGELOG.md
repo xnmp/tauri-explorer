@@ -53,6 +53,7 @@ copied files one click from being pasted. Replace no longer deletes what it repl
 
 - Quick Open: a folder whose name matches comes before one that only has the letters in
   its path, however often you just opened the other (#2514).
+- Tiles: peeking into a folder no longer moves its row or shifts the columns (#2508).
 - Narrow sidebar: the Recent card and a bookmark folder's card close as soon as what
   you dragged out of them is dropped (#2481).
 - rclone mounts show their name in the sidebar instead of `…` (#2499).

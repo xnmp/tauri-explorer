@@ -613,9 +613,12 @@ impl PreviewView {
             })
             .map(|s| s.path.clone());
         picture::shown(cx.entity_id().as_u64(), shows.as_deref(), cx);
-        if subject.is_none() {
-            // The file went away (deleted, deselected): leave fullscreen
-            // and give the keyboard back to the file list.
+        let is_file = |s: &PreviewSubject| !s.is_dir;
+        if subject.is_none()
+            || self.state.subject().is_some_and(is_file) && !subject.as_ref().is_some_and(is_file)
+        {
+            // The file went away (deleted, deselected), and no other is
+            // left: leave fullscreen and give the keyboard back to the list.
             if std::mem::take(&mut self.fullscreen) {
                 self.modal = false;
                 cx.emit(PreviewEvent::ExitedFullscreen);

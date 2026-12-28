@@ -9,6 +9,7 @@ use gpui_kit::{App, KeyBinding, KeyBindingContextPredicate};
 use crate::domain::commands::{is_git_graph_scoped, spec, CommandId, Origin};
 use crate::domain::keybindings::{self, Overrides};
 use crate::ui::app_state::AppState;
+use crate::ui::preview::PREVIEW_FULLSCREEN;
 use crate::ui::tab_keys::MODAL;
 
 /// Runs a registry command. Dispatched by key bindings (and the terminal's
@@ -165,6 +166,10 @@ fn scope(id: CommandId, keys: &str) -> String {
         if matches!(keys.to_ascii_lowercase().as_str(), "enter" | "space") {
             scope.push_str(&format!(" && !{CONTROL}"));
         }
+    }
+    // The large preview shows the selected file (#2491).
+    if matches!(id, CommandId::Delete | CommandId::PermanentDelete) {
+        scope = format!("({scope}) || ({PREVIEW_FULLSCREEN} && !Input)");
     }
     scope
 }

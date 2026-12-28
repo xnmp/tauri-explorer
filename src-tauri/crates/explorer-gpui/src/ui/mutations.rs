@@ -245,6 +245,16 @@ pub fn run_history(direction: Direction, window: &mut Window, cx: &mut App) {
                         format!("{done}\n{warnings}")
                     };
                     toast(client, ToastKind::Info, message, cx);
+                    if let (Direction::Undo, mutations::Action::Delete { paths, .. }) =
+                        (direction, action)
+                    {
+                        if let Some(workspace) = AppState::get(cx).workspace(client) {
+                            let _ = workspace.update(cx, |ws, cx| {
+                                let pane = ws.active_pane();
+                                pane.update(cx, |p, cx| p.select_restored(paths, cx))
+                            });
+                        }
+                    }
                 }
             }
             if let Some(error) = reply.error {

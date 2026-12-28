@@ -1275,7 +1275,11 @@ impl PaneView {
                     _ => false,
                 };
                 let read = result.is_ok();
+                let cursor = this.state.selection.cursor().map(str::to_string);
                 if this.state.apply_prepared(ticket, result) {
+                    if shown && this.state.selection.cursor() != cursor.as_deref() {
+                        this.reveal_cursor();
+                    }
                     this.loading_reveal = (None, false);
                     if let Some((_, landing)) = this.on_landing.take_if(|(t, _)| *t == ticket) {
                         this.say_landed(landing, read, unchanged, cx);
@@ -2224,6 +2228,19 @@ impl PaneView {
                 ToastKind::Info,
                 outcome.warnings.join("\n"),
             ));
+        }
+    }
+
+    /// Selects those of `paths` this pane shows, back on the disk.
+    pub(crate) fn select_restored(&mut self, paths: &[String], cx: &mut Context<Self>) {
+        let shown = |path: &&String| {
+            crate::domain::paths::parent(path)
+                .is_some_and(|dir| dir == self.state.path() || self.state.is_expanded(&dir))
+        };
+        let restored: Vec<String> = paths.iter().filter(shown).cloned().collect();
+        if !restored.is_empty() {
+            self.pending_select = restored;
+            self.refresh(cx);
         }
     }
 

@@ -100,6 +100,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
     let watcher = ManualWatcher::default();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
+        state.settings.confirm_delete = true;
         state.settings.new_tab_home = false;
         state.blocking = BlockingPool::Executor;
         state.home = start.clone();
@@ -259,7 +260,7 @@ fn record_toasts(cx: &mut TestAppContext, fx: &Fixture) -> Toasts {
 fn trash(cx: &mut TestAppContext, fx: &Fixture, path: &Path) {
     select_file(cx, fx, path);
     keys(cx, fx, "delete");
-    assert!(has_dialog(cx, fx), "Delete asks first by default");
+    assert!(has_dialog(cx, fx), "Delete asks first");
     confirm(cx, fx);
     let name = explorer_gpui::domain::paths::basename(&s(path)).to_string();
     let path = path.to_path_buf();
@@ -508,6 +509,173 @@ fn file_commands_cannot_write_into_the_bin(cx: &mut TestAppContext) {
         !cwd.join("trash:").exists(),
         "no relative `trash:` folder was created in {cwd:?}"
     );
+}
+
+fn selected(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    fx.ws.read_with(cx, |ws, cx| {
+        let paths = ws.active_pane().read(cx).state.selected_paths();
+        let name = |p: &String| explorer_gpui::domain::paths::basename(p).to_string();
+        paths.iter().map(name).collect()
+    })
+}
+
+/// A fresh profile's Delete, over four more pictures.
+fn with_pictures(cx: &mut TestAppContext) -> Fixture {
+    let fx = fixture(cx);
+    let fresh = explorer_gpui::domain::settings::Settings::default().confirm_delete;
+    cx.update(|cx| AppState::update_settings(cx, |s| s.confirm_delete = fresh));
+    for name in ["b", "c", "d", "e"] {
+        image::RgbaImage::new(4, 4)
+            .save(fx.root.join(format!("{name}.png")))
+            .unwrap();
+    }
+    refresh(cx, &fx);
+    fx
+}
+
+fn refresh(cx: &mut TestAppContext, fx: &Fixture) {
+    run(cx, fx, CommandId::Refresh);
+}
+
+/// Presses Delete and waits until the listing lacks `gone`.
+fn delete_now(cx: &mut TestAppContext, fx: &Fixture, gone: &[String]) {
+    keys(cx, fx, "delete");
+    assert!(!has_dialog(cx, fx), "a fresh profile does not ask");
+    wait_for(cx, fx, "the delete", |cx, fx| {
+        let left = listed(cx, fx);
+        gone.iter().all(|g| !left.contains(g))
+    });
+}
+
+/// #2491, #2497: Delete trashes at once and the next file is selected, so
+/// it clears a folder without the arrows, in every view; the last one's
+/// place is the one before, and Undo selects what it restored.
+#[gpui_kit::test]
+fn delete_moves_on_to_the_next_file(cx: &mut TestAppContext) {
+    let fx = with_pictures(cx);
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+        CommandId::ViewImages,
+    ] {
+        run(cx, &fx, view);
+        let before = listed(cx, &fx);
+        assert_eq!(before[0], "alpha", "{view:?}");
+        select_file(cx, &fx, &fx.root.join(&before[1]));
+        for i in 1..3 {
+            assert_eq!(selected(cx, &fx), before[i..=i], "{view:?}");
+            delete_now(cx, &fx, &before[i..=i]);
+        }
+        assert_eq!(selected(cx, &fx), before[3..=3], "{view:?}");
+        // The arrows go on from there, not from the top.
+        keys(cx, &fx, "right down");
+        assert_ne!(selected(cx, &fx), before[..1], "{view:?}");
+        let last = before.last().unwrap();
+        select_file(cx, &fx, &fx.root.join(last));
+        delete_now(cx, &fx, std::slice::from_ref(last));
+        assert_eq!(
+            selected(cx, &fx),
+            before[before.len() - 2..before.len() - 1],
+            "{view:?}: the last one"
+        );
+        for restored in [last, &before[2], &before[1]] {
+            keys(cx, &fx, "ctrl-z");
+            wait_for(cx, &fx, "the undo", |cx, fx| {
+                selected(cx, fx) == std::slice::from_ref(restored)
+            });
+        }
+        assert_eq!(listed(cx, &fx), before, "{view:?}");
+    }
+}
+
+/// Several at once, in an expanded folder, the only file, and a selection
+/// changed while the delete runs.
+#[gpui_kit::test]
+fn a_delete_leaves_the_selection_where_it_belongs(cx: &mut TestAppContext) {
+    let fx = with_pictures(cx);
+    let name = |n: &str| n.to_string();
+    let select = |cx: &mut TestAppContext, names: &[&str]| {
+        let paths: Vec<String> = names.iter().map(|n| s(&fx.root.join(n))).collect();
+        fx.ws.update(cx, |ws, cx| {
+            ws.active_pane()
+                .update(cx, |p, _| p.state.selection.select_paths(paths))
+        });
+        settle(cx, &fx);
+    };
+    select(cx, &["b.png", "d.png"]);
+    delete_now(cx, &fx, &[name("b.png"), name("d.png")]);
+    assert_eq!(selected(cx, &fx), ["e.png"]);
+    // An arrow pressed before the delete has finished wins.
+    select(cx, &["c.png"]);
+    let queue = cx.read(|cx| AppState::get(cx).transfers.clone());
+    let held = queue.try_lock().expect("nothing else is running");
+    keys(cx, &fx, "delete down down");
+    assert_eq!(selected(cx, &fx), ["notes.txt"]);
+    drop(held);
+    wait_for(cx, &fx, "the delete", |cx, fx| {
+        !listed(cx, fx).contains(&"c.png".to_string())
+    });
+    assert_eq!(selected(cx, &fx), ["notes.txt"]);
+    // In an expanded folder, and the only file there.
+    let alpha = s(&fx.root.join("alpha"));
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane()
+            .update(cx, |p, cx| p.toggle_peek(&alpha, cx))
+    });
+    wait_for(cx, &fx, "the peek", |cx, fx| {
+        listed(cx, fx).contains(&"inner.txt".to_string())
+    });
+    select(cx, &["alpha/inner.txt"]);
+    delete_now(cx, &fx, &[name("inner.txt")]);
+    assert_eq!(selected(cx, &fx), ["e.png"]);
+    // Nothing left: nothing selected, and Delete does nothing.
+    select(cx, &["alpha", "e.png", "notes.txt", "zeta.md"]);
+    keys(cx, &fx, "delete");
+    wait_for(cx, &fx, "an empty folder", |cx, fx| {
+        listed(cx, fx).is_empty()
+    });
+    assert!(selected(cx, &fx).is_empty());
+}
+
+/// #2491: in the large preview Delete removes the file shown and shows the
+/// next; after the last one it closes. A confirmation, where it is on,
+/// gives the keyboard back to the preview.
+#[gpui_kit::test]
+fn delete_in_the_large_preview_shows_the_next_file(cx: &mut TestAppContext) {
+    let fx = with_pictures(cx);
+    let shown = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, cx| {
+            let preview = ws.preview().read(cx);
+            let subject = preview.subject().map(|s| s.path.clone());
+            (preview.is_fullscreen())
+                .then(|| explorer_gpui::domain::paths::basename(&subject.unwrap()).to_string())
+        })
+    };
+    select_file(cx, &fx, &fx.root.join("b.png"));
+    keys(cx, &fx, "ctrl-enter");
+    let files = ["b.png", "c.png", "d.png", "e.png", "notes.txt", "zeta.md"];
+    for (i, file) in files.iter().enumerate() {
+        assert_eq!(shown(cx).as_deref(), Some(*file));
+        let asks = i % 2 == 1;
+        cx.update(|cx| AppState::update_settings(cx, |s| s.confirm_delete = asks));
+        keys(cx, &fx, "delete");
+        assert_eq!(has_dialog(cx, &fx), asks, "{file}");
+        if asks {
+            confirm(cx, &fx);
+        }
+        wait_for(cx, &fx, "the delete", |cx, fx| {
+            !listed(cx, fx).contains(&file.to_string())
+        });
+    }
+    assert_eq!(shown(cx), None, "no file is left");
+    assert_eq!(listed(cx, &fx), ["alpha"]);
+    // The list has the keyboard again.
+    assert_eq!(selected(cx, &fx), ["alpha"]);
+    keys(cx, &fx, "enter");
+    wait_for(cx, &fx, "alpha to open", |cx, fx| {
+        listed(cx, fx) == ["inner.txt"]
+    });
 }
 
 /// Shift+Delete removes the item for good through the platform's
@@ -976,7 +1144,7 @@ fn a_miller_column_folder_is_deleted_from_its_context_menu(cx: &mut TestAppConte
     cx.update_window(fx.handle, |_, w, cx| w.within("popup-menu").click(row, cx))
         .unwrap();
     settle(cx, &fx);
-    assert!(has_dialog(cx, &fx), "Delete asks first by default");
+    assert!(has_dialog(cx, &fx), "Delete asks first");
     confirm(cx, &fx);
     let gone = beta.clone();
     wait_for(cx, &fx, "the folder to leave its column", move |cx, fx| {

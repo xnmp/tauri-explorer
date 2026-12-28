@@ -3387,26 +3387,50 @@ fn a_vertical_dock_never_starves_the_file_list(cx: &mut TestAppContext) {
     );
 }
 
+/// The next file takes its place (#2491); with none left the preview closes.
 #[gpui_kit::test]
-fn a_fullscreen_file_deleted_on_disk_returns_the_keyboard_to_the_list(cx: &mut TestAppContext) {
+fn a_fullscreen_file_deleted_on_disk_gives_way_to_the_next(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     show_preview(cx, &fx);
     select(cx, &fx, "no");
     with_window(cx, &fx, |w, cx| w.double_click("preview-content", cx));
     settle(cx, &fx);
-    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
-    fs::remove_file(fx.root.join("notes.txt")).unwrap();
-    fx.watcher.changed(&fx.root);
-    cx.executor().advance_clock(Duration::from_millis(200));
-    settle(cx, &fx);
-    assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
-    assert!(labelled(cx, &fx, "Select a file to preview"));
+    let full = |cx: &mut TestAppContext| {
+        preview(cx, &fx, |p| {
+            let shown = p.subject().map(|s| s.path.clone());
+            shown.filter(|_| p.is_fullscreen())
+        })
+    };
+    let notes = fx.root.join("notes.txt");
+    assert_eq!(full(cx), Some(s(&notes)));
+    // Refreshes are two seconds apart (`domain::refresh`).
+    let removed = |cx: &mut TestAppContext| {
+        fx.watcher.changed(&fx.root);
+        cx.executor().advance_clock(Duration::from_secs(2));
+        settle(cx, &fx);
+    };
+    fs::remove_file(&notes).unwrap();
+    removed(cx);
+    let next = full(cx).expect("the next file, as large");
+    assert_eq!(selected_name(cx, &fx), [paths_name(&next)]);
+    let entries = || fs::read_dir(&fx.root).unwrap().map(|e| e.unwrap());
+    let files: Vec<_> = (entries().filter(|e| e.file_type().unwrap().is_file())).collect();
+    for entry in files {
+        fs::remove_file(entry.path()).unwrap();
+    }
+    removed(cx);
+    assert_eq!(full(cx), None);
     keys(cx, &fx, "ctrl-a");
+    let shown = entries().filter(|e| !paths_name(&s(&e.path())).starts_with('.'));
     assert_eq!(
         selected_name(cx, &fx).len(),
-        11,
+        shown.count(),
         "the file list has the keys"
     );
+}
+
+fn paths_name(path: &str) -> String {
+    explorer_gpui::domain::paths::basename(path).to_string()
 }
 
 /// Whether the preview keeps `path` decoded.

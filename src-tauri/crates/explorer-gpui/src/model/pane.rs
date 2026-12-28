@@ -694,6 +694,10 @@ impl PaneState {
                     .is_some_and(|l| l.path_wire() == request.path);
                 let view = self.listing_view();
                 next.update_view(view.sort, view.show_hidden, view.filter);
+                // A cached draw's selection is not the user's.
+                let heir = (same_dir && !was_cached)
+                    .then(|| self.selections_heir(next.arena()))
+                    .flatten();
                 if same_dir {
                     let listing = self.listing.as_mut().expect("checked above");
                     self.has_media.take();
@@ -710,6 +714,7 @@ impl PaneState {
                     self.peek.prune_root(&request.path, &arena);
                 }
                 self.rebuild_tree();
+                self.select_heir(heir);
                 if reselect {
                     self.selection.reset();
                 }
@@ -721,6 +726,34 @@ impl PaneState {
             }
         }
         true
+    }
+
+    /// Where the selection goes when `arena`, a newer read of a folder, has
+    /// none of it any more (deleted, moved away): the row after the last of
+    /// it, else the one before, so the place in the folder is kept (#2491).
+    fn selections_heir(&self, arena: &DirArena) -> Option<String> {
+        // Of a folder that went, what is in it too.
+        let gone = |path: &str| {
+            let below = path.strip_prefix(arena.path_prefix());
+            let entry = below.and_then(|p| p.split(std::path::is_separator).next());
+            entry.is_some_and(|name| arena.index_of(name).is_none())
+        };
+        if self.selection.is_empty() || !self.selection.iter().all(gone) {
+            return None;
+        }
+        let last = (self.selection.iter())
+            .filter_map(|p| self.position_of(p))
+            .max()?;
+        (last + 1..self.len())
+            .chain((0..last).rev())
+            .map(|pos| self.path_at(pos))
+            .find(|path| !gone(path))
+    }
+
+    fn select_heir(&mut self, heir: Option<String>) {
+        if let Some(path) = heir.filter(|p| self.position_of(p).is_some()) {
+            self.selection.select_only(path);
+        }
     }
 
     fn install(&mut self, model: PaneModel) {
@@ -1584,6 +1617,7 @@ impl PaneState {
         result: Result<Arc<DirArena>, String>,
     ) -> bool {
         let arena = result.as_ref().ok().cloned();
+        let heir = (arena.as_ref()).and_then(|arena| self.selections_heir(arena));
         if !self.folders.apply(load, result) {
             return false;
         }
@@ -1591,6 +1625,7 @@ impl PaneState {
             self.peek.landed(&load.path, &arena);
         }
         self.rebuild_tree();
+        self.select_heir(heir);
         true
     }
 
@@ -2539,6 +2574,48 @@ mod tests {
         load(&mut p, &v, req);
         assert_eq!(names(&p), ["docs", "src", "a.txt", "c.txt"]);
         assert_eq!(p.selection.ordered(&p.rows()), ["/root/a.txt"]);
+    }
+
+    /// #2491: once all that is selected has gone, the row in its place is.
+    #[test]
+    fn the_selection_passes_to_what_takes_its_place() {
+        let v = vfs();
+        for name in ["c.txt", "d.txt", "e.txt"] {
+            v.upsert_file("/root", name, 1, 1);
+        }
+        let mut p = PaneState::new("/root");
+        let req = p.reload();
+        load(&mut p, &v, req);
+        assert_eq!(
+            names(&p),
+            ["docs", "src", "a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]
+        );
+        let remove = |p: &mut PaneState, selected: &[&str], gone: &[&str]| {
+            let paths = selected.iter().map(|n| format!("/root/{n}"));
+            p.selection.select_paths(paths);
+            for name in gone {
+                v.remove_entry("/root", name);
+            }
+            let req = p.reload();
+            load(p, &v, req);
+            p.selected_paths()
+        };
+        // The next one, past others that went with it.
+        assert_eq!(
+            remove(&mut p, &["a.txt"], &["a.txt", "b.txt"]),
+            ["/root/c.txt"]
+        );
+        // What is still there stays selected, alone.
+        assert_eq!(
+            remove(&mut p, &["c.txt", "d.txt"], &["d.txt"]),
+            ["/root/c.txt"]
+        );
+        // Not what went, so nothing moves.
+        assert_eq!(remove(&mut p, &["src"], &["c.txt"]), ["/root/src"]);
+        // The last: the one before.
+        assert_eq!(remove(&mut p, &["e.txt"], &["e.txt"]), ["/root/src"]);
+        // All of them: nothing is left to select.
+        assert!(remove(&mut p, &["docs", "src"], &["docs", "src"]).is_empty());
     }
 
     #[test]

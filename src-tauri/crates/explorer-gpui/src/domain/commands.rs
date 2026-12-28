@@ -128,6 +128,8 @@ pub enum CommandId {
     SplitRight,
     SplitUp,
     SplitDown,
+    PaneToNewTab,
+    PaneToNewWindow,
     FocusPaneLeft,
     FocusPaneRight,
     FocusPaneUp,
@@ -943,6 +945,20 @@ pub const COMMANDS: &[CommandSpec] = &[
         "ctrl-k ctrl-down"
     ),
     // Not in the WebView.
+    cmd!(
+        PaneToNewTab,
+        "pane.moveToNewTab",
+        "Move Pane to New Tab",
+        View,
+        ["separate", "detach", "split off"]
+    ),
+    cmd!(
+        PaneToNewWindow,
+        "pane.moveToNewWindow",
+        "Move Pane to New Window",
+        View,
+        ["separate", "detach", "split off", "tear off"]
+    ),
     cmd!(FocusPane1, "pane.focus1", "Focus Pane 1", View, "ctrl-1"),
     cmd!(FocusPane2, "pane.focus2", "Focus Pane 2", View, "ctrl-2"),
     cmd!(FocusPane3, "pane.focus3", "Focus Pane 3", View, "ctrl-3"),
@@ -1506,7 +1522,8 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         OpenWorkspace => ctx.has_workspaces,
         ClearRecentFiles => ctx.has_recent,
         FocusNextPane | FocusPaneLeft | FocusPaneRight | FocusPaneUp | FocusPaneDown
-        | ClosePane => ctx.panes > 1,
+        | ClosePane | PaneToNewTab => ctx.panes > 1,
+        PaneToNewWindow => ctx.panes > 1 || ctx.several_tabs,
         _ if pane_number(id).is_some_and(|n| ctx.panes < 2 || n >= ctx.panes) => false,
         CopyToOtherPane | MoveToOtherPane => ctx.transfer_target,
         PeekFolder => ctx.peek_target,
@@ -2302,18 +2319,19 @@ mod tests {
         // the rest hold t-a-b as a subsequence (15).
         let tab = ranked("tab");
         assert_eq!(
-            tab[..7],
+            tab[..8],
             [
                 (NewTab, 140),
                 (ToggleNewTabHome, 115),
                 (ToggleTabTitleGitRoot, 115),
+                (PaneToNewTab, 115),
                 (CloseTab, 115),
                 (RestoreClosedTab, 115),
                 (NextTab, 115),
                 (PrevTab, 115),
             ]
         );
-        assert!(tab[7..].iter().all(|(_, s)| *s == 15), "{tab:?}");
+        assert!(tab[8..].iter().all(|(_, s)| *s == 15), "{tab:?}");
     }
 
     /// `command-definitions.test.ts` "gives fresh installs VSCode's panel

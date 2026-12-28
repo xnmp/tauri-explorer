@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui_kit::*;
 
 use crate::ui::pane::drag_ghost::DragGhost;
-use crate::ui::workspace::WorkspaceView;
+use crate::ui::workspace::{DraggedTab, WorkspaceView};
 
 /// How far from where it was picked up a pane goes before it has a place to
 /// go (design px): let go nearer, it stays.
@@ -30,6 +30,9 @@ pub struct PaneGrip {
     pub source: WeakEntity<WorkspaceView>,
     /// Where the drag began, once it has.
     from: Rc<Cell<Point<Pixels>>>,
+    /// The pane as a tab: what a tab strip takes, and what it is outside its
+    /// window (#2536).
+    pub tab: Option<DraggedTab>,
 }
 
 impl PaneGrip {
@@ -39,6 +42,7 @@ impl PaneGrip {
             name,
             source,
             from: Rc::default(),
+            tab: None,
         }
     }
 
@@ -53,10 +57,16 @@ impl PaneGrip {
 
     /// `el` drags the pane. A press that goes nowhere stays `el`'s click.
     pub fn on<E: StatefulInteractiveElement>(self, el: E) -> E {
-        el.on_drag(self, |grip, pointer, window, cx| {
+        let tab = self.tab.clone();
+        let el = el.on_drag(self, |grip, pointer, window, cx| {
             let ghost = grip.picked_up(pointer, window);
             cx.new(|_| ghost)
-        })
+        });
+        let Some(tab) = tab else {
+            return el;
+        };
+        el.external_drag_payload(|grip: &Self, window, cx| grip.tab.as_ref()?.payload(window, cx))
+            .on_drag_unclaimed(move |at, window, cx| tab.clone().released(at, window, cx))
     }
 
     /// `el`, a title, drags what it names and says so under the pointer. A

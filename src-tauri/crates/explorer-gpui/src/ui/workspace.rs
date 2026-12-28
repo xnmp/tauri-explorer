@@ -77,6 +77,7 @@ mod terminal_dock;
 
 pub(super) use home::Home;
 pub use notices::ShowToast;
+pub(crate) use tabs::DraggedTab;
 
 /// `NavigationBar.svelte`'s `.chevron-icon`: a 12px box on a 10-unit
 /// view, 1.5-unit round stroke (the kit's chevron was thinner, lighter and
@@ -1981,6 +1982,19 @@ impl WorkspaceView {
                     self.persist_session(cx);
                 }
             }
+            PaneToNewTab => {
+                self.pane_to_tab(self.model.active_pane(), None, window, cx);
+            }
+            PaneToNewWindow => {
+                let pane = self.model.active_pane();
+                if let Some(tab) = self.pane_to_tab(pane, None, window, cx) {
+                    // It reads this workspace, which is being updated.
+                    let this = cx.entity();
+                    window.defer(cx, move |window, cx| {
+                        crate::ui::tear_off_tab(this, tab, None, window, cx);
+                    });
+                }
+            }
             NewWindow => {
                 // The new window inherits this window's folder and view
                 // (`52d0022ae`) and opens over it, offset (`b4eaa1212`),
@@ -3240,6 +3254,7 @@ impl WorkspaceView {
         let panes = self.staying(self.model.active_tab()).panes();
         (panes.len() > 1 && panes.contains(&id))
             .then(|| PaneGrip::new(Moves::Pane(id), self.pane_name(id, cx), this.clone()))
+            .map(|grip| self.carried_by_strips(grip, id, cx))
     }
 
     fn title_name(

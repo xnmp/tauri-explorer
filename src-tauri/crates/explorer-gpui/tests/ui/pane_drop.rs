@@ -1969,3 +1969,144 @@ fn the_highlight_glides_between_sides_and_flows_into_the_split(cx: &mut TestAppC
     tick(cx, &fx, GLIDE);
     assert_eq!(glow(cx, &fx), None);
 }
+
+/// The panes of each tab of `ws`, by folder.
+fn tabs_of(cx: &mut TestAppContext, ws: &Entity<WorkspaceView>) -> Vec<Vec<String>> {
+    ws.read_with(cx, |ws, cx| {
+        let folder = |id| {
+            let pane = ws.pane(id).unwrap().read(cx);
+            explorer_gpui::domain::paths::basename(pane.state.path()).to_string()
+        };
+        (ws.workspace().tabs().iter())
+            .map(|t| t.panes().into_iter().map(folder).collect())
+            .collect()
+    })
+}
+
+/// The window beside `fx`'s, and its workspace.
+fn other_window(cx: &mut TestAppContext, fx: &Fixture) -> (AnyWindowHandle, Entity<WorkspaceView>) {
+    let handle = (cx.windows().into_iter())
+        .find(|w| *w != fx.handle)
+        .expect("a second window");
+    common::settle(cx, handle, 3);
+    let ws = cx
+        .update(|cx| ui::workspace_of(handle, cx))
+        .expect("an explorer window");
+    (handle, ws)
+}
+
+/// #2536: a pane becomes a tab, or a window, of its own by command; its live
+/// pane goes along, and a pane with its tab to itself is not offered a tab.
+#[gpui_kit::test]
+fn a_command_gives_a_pane_its_own_tab_or_window(cx: &mut TestAppContext) {
+    let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Title);
+    let [a, b] = [left, right].map(|p| folder(cx, &fx, p));
+    let moving = active(cx, &fx);
+    run(cx, &fx, CommandId::PaneToNewTab);
+    assert_eq!(tab_count(cx, &fx), 2);
+    assert_eq!(active_tab(cx, &fx), 1, "right after its old one, and shown");
+    assert_eq!(panes(cx, &fx), [moving], "the same live pane");
+    run(cx, &fx, CommandId::PaneToNewTab);
+    assert_eq!(tab_count(cx, &fx), 2, "it has its tab to itself");
+
+    run(cx, &fx, CommandId::PaneToNewWindow);
+    let name = |p: &str| explorer_gpui::domain::paths::basename(p).to_string();
+    let (stays, goes) = if moving == right { (a, b) } else { (b, a) };
+    assert_eq!(tabs_of(cx, &fx.ws), [[name(&stays)]]);
+    let (_, ws) = other_window(cx, &fx);
+    assert_eq!(tabs_of(cx, &ws), [[name(&goes)]]);
+}
+
+/// #2536: a pane let go on the tab strip goes there as a tab, where the strip
+/// showed it; let go on nothing in its window, it stays.
+#[gpui_kit::test]
+fn a_pane_dropped_on_the_tab_strip_becomes_a_tab_there(cx: &mut TestAppContext) {
+    let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Title);
+    let grip = grip_at(cx, &fx, right, Grip::Title);
+    let sidebar = bookmark(cx, &fx);
+    hold(cx, &fx, grip, sidebar);
+    assert_eq!(find(cx, &fx, "tab-landing"), None);
+    release(cx, &fx, sidebar);
+    assert_eq!(panes(cx, &fx), [left, right], "nothing takes it there");
+
+    let first = find(cx, &fx, ("tab", 0usize)).unwrap();
+    let before = point(first.left() + px(4.), first.center().y);
+    hold(cx, &fx, grip, before);
+    let shown = find(cx, &fx, "tab-landing").expect("the strip shows it");
+    assert_eq!(shown.size.width, first.size.width, "a whole tab");
+    release(cx, &fx, before);
+    assert_eq!(tab_count(cx, &fx), 2);
+    assert_eq!(
+        active_tab(cx, &fx),
+        0,
+        "in front of the tab it was held before"
+    );
+    assert_eq!(panes(cx, &fx), [right]);
+    show_tab(cx, &fx, 1);
+    assert_eq!(panes(cx, &fx), [left]);
+}
+
+/// #2536: a pane let go outside its window becomes one.
+#[gpui_kit::test]
+fn a_pane_dropped_outside_its_window_becomes_a_window(cx: &mut TestAppContext) {
+    let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Title);
+    let goes = folder(cx, &fx, right);
+    let grip = grip_at(cx, &fx, right, Grip::Title);
+    let outside = point(px(1500.), px(400.));
+    hold(cx, &fx, grip, outside);
+    release(cx, &fx, outside);
+    assert_eq!(panes(cx, &fx), [left]);
+    assert_eq!(tab_count(cx, &fx), 1);
+    let (_, ws) = other_window(cx, &fx);
+    let name = explorer_gpui::domain::paths::basename(&goes).to_string();
+    assert_eq!(tabs_of(cx, &ws), [[name]]);
+}
+
+/// #2536: where the platform carries the drag between windows (Wayland), a
+/// pane goes into the window it is let go over, on its strip where that shows
+/// it.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_carried_pane_joins_the_window_it_is_dropped_on(cx: &mut TestAppContext) {
+    let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Title);
+    let base = |p: String| explorer_gpui::domain::paths::basename(&p).to_string();
+    let [stays, goes] = [left, right].map(|p| base(folder(cx, &fx, p)));
+    cx.set_start_external_drag_result(fx.handle, true);
+    run(cx, &fx, CommandId::NewWindow);
+    let (other, ws) = other_window(cx, &fx);
+    let own = tabs_of(cx, &ws);
+    let over = |cx: &mut TestAppContext, event| {
+        let event = PlatformInput::FileDrop(event);
+        cx.update_window(other, |_, w, cx| w.dispatch_event(event, cx))
+            .unwrap();
+        common::settle(cx, other, 3);
+    };
+    let tab = cx
+        .update_window(other, |_, w, cx| {
+            w.render_frame(cx);
+            w.find(("tab", 0usize)).bounds()
+        })
+        .unwrap();
+    let grip = grip_at(cx, &fx, right, Grip::Title);
+    hold(cx, &fx, grip, point(px(1500.), px(400.)));
+    assert_eq!(tab_count(cx, &fx), 1, "nothing splits before it lands");
+
+    let position = point(tab.left() + px(4.), tab.center().y);
+    let paths = gpui_kit::ExternalPaths(Default::default());
+    over(cx, FileDropEvent::Entered { position, paths });
+    over(cx, FileDropEvent::Pending { position });
+    let shown = cx
+        .update_window(other, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find("tab-landing").is_some()
+        })
+        .unwrap();
+    assert!(shown, "the other window's strip shows it");
+    over(cx, FileDropEvent::Submit { position });
+    send(cx, &fx, PlatformInput::FileDrop(FileDropEvent::Ended));
+    cx.run_until_parked();
+
+    assert_eq!(tabs_of(cx, &fx.ws), [[stays]]);
+    assert_eq!(tabs_of(cx, &ws), [vec![goes], own[0].clone()]);
+    assert_eq!(cx.windows().len(), 2, "no window opened");
+}

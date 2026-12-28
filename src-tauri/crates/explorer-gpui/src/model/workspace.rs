@@ -297,6 +297,18 @@ impl Workspace {
         true
     }
 
+    /// Moves `pane` out of its split tab into one of its own at `index`, which
+    /// becomes the active one. False when it has its tab to itself.
+    pub fn pane_to_tab(&mut self, pane: PaneId, index: usize) -> bool {
+        let shared = |t: usize| self.tabs[t].panes().len() > 1;
+        if !self.tab_of(pane).is_some_and(shared) {
+            return false;
+        }
+        self.close_pane(pane);
+        self.insert_tab_at(index, Node::Leaf(pane), pane);
+        true
+    }
+
     /// Dwindle placement for "New Pane": right of a wide pane, below a tall one.
     pub fn dwindle_side(width: f32, height: f32) -> Side {
         if width >= height {

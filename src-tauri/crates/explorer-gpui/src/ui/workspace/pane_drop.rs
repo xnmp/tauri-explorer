@@ -250,7 +250,9 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let cursor = match self.opens_new_pane(e.event.position, window, cx) {
+        let at = e.event.position;
+        let cursor = match self.opens_new_pane(at, window, cx) || self.lands_as_tab(at, window, cx)
+        {
             true => CursorStyle::Arrow,
             false => CursorStyle::OperationNotAllowed,
         };

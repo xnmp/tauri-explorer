@@ -129,6 +129,11 @@ fn webview_defaults_are_the_webviews_default_settings() {
         |m: &Map<String, Value>| m.keys().cloned().collect::<std::collections::BTreeSet<_>>();
     assert_eq!(keys(&ours), keys(&expected), "the same keys");
     for (key, value) in &expected {
+        // This shell moves files to the trash without asking (#2497).
+        if key == "confirmDelete" {
+            assert_eq!((value, &ours[key]), (&true.into(), &false.into()));
+            continue;
+        }
         // Numbers compare by value (`100` and `100.0` are one JS number).
         let same = match (value.as_f64(), ours[key].as_f64()) {
             (Some(a), Some(b)) => a == b,

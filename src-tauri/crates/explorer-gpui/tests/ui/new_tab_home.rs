@@ -419,7 +419,8 @@ fn home_screens_side_by_side_keep_to_themselves(cx: &mut TestAppContext) {
     assert_eq!(folders(cx, &fx), [None, None]);
     typed(cx, &fx, "read");
     run(cx, &fx, CommandId::FocusPaneLeft);
-    typed(cx, &fx, "rep");
+    // The whole name: "rep" is also in the path CI makes its fixtures under.
+    typed(cx, &fx, "reports");
     keys(cx, &fx, "enter");
     assert_eq!(folders(cx, &fx), [Some(fx.at("Documents/Reports")), None]);
     // The right one still has its query; its result opens there.

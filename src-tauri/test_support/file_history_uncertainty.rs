@@ -18,7 +18,7 @@ fn native(storage: &tempfile::TempDir) -> NativeOperations {
 }
 
 #[test]
-fn move_history_uses_recorded_source_parent_despite_inconsistent_legacy_metadata() {
+fn move_history_uses_the_recorded_source_path_despite_inconsistent_legacy_metadata() {
     let root = tempfile::tempdir().unwrap();
     let storage = tempfile::tempdir().unwrap();
     let operations = native(&storage);
@@ -46,11 +46,11 @@ fn move_history_uses_recorded_source_parent_despite_inconsistent_legacy_metadata
         tauri::async_runtime::block_on(execution::execute(action, &operations, Direction::Undo));
     assert!(result.error.is_none(), "{:?}", result.error);
     assert!(
-        source.join("landed.txt").is_file(),
-        "Undo must return the entry to the recorded source parent"
+        source.join("original.txt").is_file(),
+        "Undo must return the entry to its recorded source path"
     );
     assert_eq!(
-        fs::read(source.join("landed.txt")).unwrap(),
+        fs::read(source.join("original.txt")).unwrap(),
         b"moved payload"
     );
     assert!(!destination.join("landed.txt").exists());
@@ -108,7 +108,7 @@ fn native_move_inverse_obeys_recovery_admission_and_reports_physical_parents() {
 
     let rejected = tauri::async_runtime::block_on(operations.move_entry(
         destination.to_string_lossy().into_owned(),
-        original_parent.to_string_lossy().into_owned(),
+        original.to_string_lossy().into_owned(),
     ));
     assert!(matches!(rejected.result, Err(OperationError::Unchanged(_))));
     assert!(rejected.affected.is_empty());
@@ -118,7 +118,7 @@ fn native_move_inverse_obeys_recovery_admission_and_reports_physical_parents() {
     held.finish().unwrap();
     let completed = tauri::async_runtime::block_on(operations.move_entry(
         destination.to_string_lossy().into_owned(),
-        original_parent.to_string_lossy().into_owned(),
+        original.to_string_lossy().into_owned(),
     ));
     assert!(matches!(completed.result, Ok(None)));
     let mut affected = completed.affected;

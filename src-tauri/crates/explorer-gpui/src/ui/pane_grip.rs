@@ -67,6 +67,8 @@ impl PaneGrip {
         self.on(el)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 if let Moves::Pane(id) = moves {
+                    // What the title is in would take the keyboard next.
+                    window.prevent_default();
                     let _ = source.update(cx, |ws, cx| ws.activate_pane(id, window, cx));
                 }
             })

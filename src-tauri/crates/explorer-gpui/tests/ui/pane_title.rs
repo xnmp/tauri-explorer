@@ -398,10 +398,10 @@ fn a_press_on_a_title_activates_its_pane(cx: &mut TestAppContext) {
             assert_eq!(active(cx, &fx), left, "{layout}: a press at {at:?}");
             assert_eq!(selected(cx), before, "{layout}: the selection stays");
             // The pane has the keyboard too.
-            cx.simulate_keystrokes(fx.handle, "down");
+            cx.simulate_keystrokes(fx.handle, "up");
             settle(cx, &fx);
             assert_ne!(selected(cx), before, "{layout}: its list has the keys");
-            cx.simulate_keystrokes(fx.handle, "up");
+            cx.simulate_keystrokes(fx.handle, "down");
             settle(cx, &fx);
             assert_eq!(selected(cx), before, "{layout}");
             run(cx, &fx, CommandId::FocusNextPane);

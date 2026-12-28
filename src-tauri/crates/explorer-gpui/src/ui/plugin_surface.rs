@@ -119,40 +119,18 @@ impl PluginSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let session_id = next_session_id();
-        let weak = cx.entity().downgrade();
-        cx.global_mut::<AppState>()
-            .plugins
-            .register_surface(session_id.clone(), weak);
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
-        let mut this = Self {
-            focus,
-            scroll: ScrollHandle::new(),
-            session_id,
+        let look = (decl.title, decl.width.unwrap_or(720.0));
+        Self::build(
             package_id,
             package_name,
-            surface_id: decl.surface_id,
-            default_title: decl.title,
-            default_width: decl.width.unwrap_or(720.0),
-            embedded: false,
+            decl.surface_id,
+            look,
+            false,
             origin,
             context,
-            view: None,
-            loading: true,
-            error: None,
-            inputs: HashMap::new(),
-            open_select: None,
-            open_context: false,
-            find: None,
-            thumbs: HashMap::new(),
-            closed: false,
-            outbox: VecDeque::new(),
-            in_flight: None,
-            starting_job: false,
-        };
-        this.open_session(window, cx);
-        this
+            window,
+            cx,
+        )
     }
 
     /// Creates an inline embedded surface (no modal backdrop or window chrome)
@@ -168,12 +146,42 @@ impl PluginSurfaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let look = (title, 420.0);
+        Self::build(
+            package_id,
+            package_name,
+            surface_id,
+            look,
+            true,
+            origin,
+            context,
+            window,
+            cx,
+        )
+    }
+
+    /// A surface of the package's `surface_id`, its session asked for.
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        package_id: String,
+        package_name: String,
+        surface_id: String,
+        (default_title, default_width): (String, f32),
+        embedded: bool,
+        origin: String,
+        context: UiContext,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let session_id = next_session_id();
         let weak = cx.entity().downgrade();
         cx.global_mut::<AppState>()
             .plugins
             .register_surface(session_id.clone(), weak);
         let focus = cx.focus_handle();
+        if !embedded {
+            focus.focus(window, cx);
+        }
         let mut this = Self {
             focus,
             scroll: ScrollHandle::new(),
@@ -181,9 +189,9 @@ impl PluginSurfaceView {
             package_id,
             package_name,
             surface_id,
-            default_title: title,
-            default_width: 420.0,
-            embedded: true,
+            default_title,
+            default_width,
+            embedded,
             origin,
             context,
             view: None,

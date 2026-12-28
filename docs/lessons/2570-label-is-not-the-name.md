@@ -5,4 +5,5 @@ Type column, the video badge and the hidden-file check all decide by the name.
 A title has no extension, so none of them worked. The label is now its own
 field (`RowTexts::label`), read only by `shown_name` where the text is drawn.
 
-Test: `a_labelled_image_has_its_thumbnail_and_names_its_file`.
+Tests: `a_labelled_image_shows_its_thumbnail`, `a_labelled_file_keeps_its_type`,
+`a_labels_tooltip_names_the_file`.

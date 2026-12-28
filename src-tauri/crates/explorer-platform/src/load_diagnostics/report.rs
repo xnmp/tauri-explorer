@@ -467,10 +467,6 @@ pub fn fit_slow_loads_for_report(
     }
 }
 
-pub fn format_slow_loads_for_report(records: &[StoredRecord], max_units: usize) -> String {
-    fit_slow_loads_for_report(records, max_units).text
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

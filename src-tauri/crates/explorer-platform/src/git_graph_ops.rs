@@ -708,10 +708,3 @@ pub fn undo(repo_path: &str, action: GitUndoAction) -> Result<(), AppError> {
         }
     }
 }
-
-/// Fetch from every `fetch --all`-eligible remote, pruning deleted remote
-/// branches (#370). Each remote is fetched atomically (ADR 0006); ordinary
-/// remote failures are aggregated, cancellation stops between remotes.
-pub fn fetch_all_remotes(repo_path: &str, cancelled: &AtomicBool) -> Result<(), AppError> {
-    fetch_all_remotes_sync_with_hook(repo_path, cancelled, |_, _| {})
-}

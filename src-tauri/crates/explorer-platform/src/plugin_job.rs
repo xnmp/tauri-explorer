@@ -334,21 +334,8 @@ pub trait PluginJobEvents {
 }
 
 /// Await `job` under [`JOB_TIMEOUT`], then emit `{prefix}-complete` with the
-/// output path or `{prefix}-error` with the failure message.
-pub async fn run_and_emit_detailed(
-    events: &impl PluginJobEvents,
-    event_prefix: &str,
-    job_id: u64,
-    control: JobControl,
-    job: impl std::future::Future<Output = Result<JobOutput, AppError>>,
-) {
-    let result = run_with_timeout(event_prefix, control, job_timeout(), job).await;
-    events.trace_changed();
-    emit_result(events, event_prefix, job_id, result);
-}
-
-/// Like [`run_and_emit_detailed`], while holding `registration` for the
-/// lifetime of `job`. The guard is dropped as soon as `job` settles (before
+/// output path or `{prefix}-error` with the failure message, while holding
+/// `registration` for the lifetime of `job`. The guard is dropped as soon as `job` settles (before
 /// emitting the terminal event) and also drops on panic or future cancellation.
 pub async fn run_registered_and_emit_detailed(
     events: &impl PluginJobEvents,

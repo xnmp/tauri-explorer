@@ -397,10 +397,7 @@ pub fn run_archive(op: ArchiveOp, window: &Window, cx: &mut App) {
         // The worker dropped its sink: the updates end once drained.
         updates.await;
         cx.update(|cx| {
-            let cancelled = forward
-                .result
-                .as_ref()
-                .is_err_and(|e| e.to_lowercase().contains("cancelled"));
+            let cancelled = forward.cancelled;
             let result = forward.result.as_ref().map(|_| ());
             let result = result.map_err(|e| e.clone().into());
             crate::ui::jobs::finish(panel, result, cancelled, cx);

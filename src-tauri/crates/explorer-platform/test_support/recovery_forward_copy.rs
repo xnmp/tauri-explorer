@@ -144,7 +144,7 @@ fn cancellation_of_a_prepared_copy_does_not_create_durable_recovery_work() {
     let prepared = prepare(&coordinator, &f.source, &f.target, &mut progress).unwrap();
     cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
     let error = prepared.execute(&mut progress).unwrap_err();
-    assert!(matches!(error, AppError::Other(ref message) if message == "Copy cancelled"));
+    assert!(matches!(error, AppError::Cancelled(ref message) if message == "Copy cancelled"));
     assert!(f.inventory().items.is_empty());
     assert_eq!(fs::read(&f.target).unwrap(), b"original bytes");
     assert_eq!(fs::read(&f.source).unwrap(), b"copied bytes");
@@ -163,7 +163,7 @@ impl CopyProgress for Cancel {
     }
     fn advance(&mut self, _: u64, _: &Path) -> Result<(), AppError> {
         self.started = true;
-        Err(AppError::Other("Copy cancelled".into()))
+        Err(AppError::Cancelled("Copy cancelled".into()))
     }
 }
 

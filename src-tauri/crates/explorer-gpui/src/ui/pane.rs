@@ -301,7 +301,8 @@ pub use crate::domain::toast::ToastKind;
 #[derive(Clone)]
 pub struct ColumnResize(pub usize);
 
-struct EmptyDrag;
+/// What a resize drags: nothing to draw.
+pub(crate) struct EmptyDrag;
 impl Render for EmptyDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -577,7 +578,6 @@ pub struct PaneView {
     /// The plugin file view's session with its backend (ADR 0035).
     files: file_view::PaneFileView,
     photos: photos::PhotosView,
-    /// The Details column menu, open at this window point.
     /// The open file menu and where it is anchored.
     file_menu: Option<(Entity<FileMenu>, Point<Pixels>, Subscription)>,
     /// The keyboard cursor's row as last painted, for Shift+F10.
@@ -4536,7 +4536,8 @@ impl PaneView {
         cell = cell
             .child(match texts.label_tooltip() {
                 Some(title) => name
-                    .id(SharedString::from(format!("name-{}", texts.path)))
+                    // By row: one file can be listed under several parents.
+                    .id(("name", pos))
                     .gtk_tooltip(title)
                     .test_support()
                     .into_any_element(),

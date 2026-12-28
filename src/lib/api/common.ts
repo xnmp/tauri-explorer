@@ -35,7 +35,7 @@ export async function invoke<T>(cmd: string, args?: Record<string, unknown>): Pr
 }
 
 /** Structured error from Tauri backend */
-export type AppErrorKind = "not_found" | "permission_denied" | "already_exists" | "invalid_path" | "io" | "worker_failed" | "mutation_uncertain" | "other";
+export type AppErrorKind = "not_found" | "permission_denied" | "already_exists" | "invalid_path" | "io" | "worker_failed" | "mutation_uncertain" | "cancelled" | "other";
 
 export interface AppError {
   kind: AppErrorKind;

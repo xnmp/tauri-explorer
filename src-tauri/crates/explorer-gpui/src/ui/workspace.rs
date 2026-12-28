@@ -6009,13 +6009,6 @@ impl WorkspaceView {
         .then(|| path.clone())
     }
 
-    /// The window's background job rows, as both job surfaces draw them.
-    pub fn job_rows(&self, cx: &App) -> Vec<crate::model::jobs::Row> {
-        AppState::get(cx)
-            .jobs
-            .background_rows(self.client, AppState::clock_ms(cx))
-    }
-
     /// Closes the Jobs dialog (if open) and reveals `path` in the active pane
     /// (`JobsPanel.svelte:115`, "Show image").
     pub fn reveal_job_output(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {

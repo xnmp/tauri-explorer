@@ -148,6 +148,24 @@ fn settle(cx: &mut TestAppContext, fx: &Fixture) {
     common::settle(cx, fx.handle, 3);
 }
 
+/// Settles until `done`: pictures and the counts of folders are read by
+/// workers [`settle`] does not wait for.
+fn wait_for(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    what: &str,
+    done: impl Fn(&mut TestAppContext) -> bool,
+) {
+    for _ in 0..2000 {
+        if done(cx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        settle(cx, fx);
+    }
+    panic!("never: {what}");
+}
+
 fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
     cx.update_window(fx.handle, |_, w, cx| {
         w.dispatch_action(Box::new(Run::keys(id)), cx)
@@ -626,6 +644,9 @@ fn folders_show_above_the_photos_and_work_as_folders(cx: &mut TestAppContext) {
         "Sun, 2 Jun 2024",
         "Sat, 1 Jun 2024",
     ];
+    wait_for(cx, &fx, "the folders' counts", |cx| {
+        headings(cx, &fx).len() == days.len()
+    });
     assert_eq!(headings(cx, &fx), days);
     let (edited, raw) = (cell(cx, &fx, "Edited"), cell(cx, &fx, "raw"));
     assert_eq!((edited.top(), edited.bottom()), (raw.top(), raw.bottom()));
@@ -719,14 +740,12 @@ fn many_folders_keep_to_one_row_until_all_are_asked_for(cx: &mut TestAppContext)
     let more = find(cx, &fx, "folders-more").expect("a tile for the rest");
     let (first, photo) = (cell(cx, &fx, "f01"), cell(cx, &fx, "d.png"));
     assert_eq!((more.top(), more.size), (first.top(), first.size));
-    let told = texts(cx, &fx);
-    let told = |text: &str| told.iter().any(|(t, _)| t == text);
-    assert!(told(&format!("{} more", 12 - shown)));
-    assert!(
-        told("f02") && told("2") && told("Empty"),
-        "each folder's count"
-    );
-    assert!(!told("f12"));
+    let told = |cx: &mut TestAppContext, text: &str| texts(cx, &fx).iter().any(|(t, _)| t == text);
+    assert!(told(cx, &format!("{} more", 12 - shown)));
+    wait_for(cx, &fx, "each folder's count", |cx| {
+        told(cx, "f02") && told(cx, "2") && told(cx, "Empty")
+    });
+    assert!(!told(cx, "f12"));
 
     click(cx, &fx, more.center());
     assert_eq!(folders_drawn(cx, &fx), 12);
@@ -868,6 +887,9 @@ fn a_folder_shows_the_photos_in_it(cx: &mut TestAppContext) {
                 .collect::<Vec<_>>()
         })
     };
+    wait_for(cx, &fx, "its picture", |cx| {
+        find(cx, &fx, format!("folder-art-{raw}")).is_some()
+    });
     let drawn = art(cx);
     let [b, g, r, a] = drawn[0].0[..] else {
         unreachable!()
@@ -885,15 +907,10 @@ fn a_folder_shows_the_photos_in_it(cx: &mut TestAppContext) {
     assert_eq!(told, 1, "the folder is watched");
     cx.executor().advance_clock(Duration::from_millis(400));
     settle(cx, &fx);
-    for _ in 0..100 {
-        if art(cx).len() > 1 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-        settle(cx, &fx);
-    }
-    assert_eq!(art(cx).len(), 2, "drawn again");
-    assert!(headings(cx, &fx).contains(&"2".to_string()), "and counted");
+    wait_for(cx, &fx, "drawn again", |cx| art(cx).len() == 2);
+    wait_for(cx, &fx, "and counted", |cx| {
+        headings(cx, &fx).contains(&"2".to_string())
+    });
 }
 
 /// A photo is drawn at one size, selected or not, and on the clipboard it

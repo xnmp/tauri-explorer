@@ -51,3 +51,14 @@ Rules to keep:
   `Unstarted` when `cancelled` is true. When `!cancelled` (an `Uncertain` item
   stopped the session early), `transfer_outcome` reports the remaining
   `Unstarted` items as retryable `"Not started"` failures.
+- **A merge works on the paths it inspected.** `ledger::merge` takes the
+  canonical source and destination, so a link changed while the prompt was open
+  cannot redirect it. A merged item counts as moved only when its own folder was
+  emptied (`ItemOutcome::Merged { gone }`); with no trash, the emptied source
+  folder stays and the result says so, rather than being deleted.
+- **A Keep Both move is one `Action::Move` with an exact target.** As a rename
+  plus a move, its Undo also needed the new name to be free in the old folder.
+- **Undo asks whether this item can be restored, not whether the platform can.**
+  macOS has no general trash restore, but items this app trashed are
+  `TrashArtifact::Recorded` and go back exactly, so `is_recorded()` allows their
+  Undo and Redo.

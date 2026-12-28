@@ -290,6 +290,34 @@ fn google_drive_row_shows_only_an_account_distinguishing_detail(cx: &mut TestApp
     );
 }
 
+/// #2499: a non-Google rclone mount (e.g. `host:/home/user` mounted at
+/// `/home/user/Host`) shows only its mount name under Cloud & Remote, never
+/// the raw rclone source spec that crowds the name down to `…`.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn non_google_rclone_mount_shows_only_its_name_in_sidebar(cx: &mut TestAppContext) {
+    let empty = tempfile::tempdir().unwrap();
+    let mountinfo = concat!(
+        "63 69 0:51 / /home/user/GDrive rw,nosuid,nodev - fuse.rclone gdrive: rw,user_id=1000\n",
+        "1364 69 0:70 / /home/user/Host rw,nosuid,nodev - fuse.rclone host:/home/user rw,user_id=1000\n",
+    );
+    let drives = explorer_platform::files::drives::linux_mount_table_drives(
+        mountinfo,
+        empty.path(),
+        empty.path(),
+    );
+    let fx = fixture(cx, (1200., 800.), drives);
+    settle(cx, &fx);
+    let visible = texts(cx, &fx);
+    assert!(visible.iter().any(|t| t == "CLOUD & REMOTE"), "{visible:?}");
+    assert!(visible.iter().any(|t| t == "Google Drive"), "{visible:?}");
+    assert!(visible.iter().any(|t| t == "Host"), "{visible:?}");
+    assert!(
+        !visible.iter().any(|t| t.contains("host:/home/user")),
+        "rclone source spec must be hidden beside the name: {visible:?}"
+    );
+}
+
 /// #1660 (`L:1660-udisks-auth-message`): the long polkit-missing error toast
 /// wraps cleanly inside the viewport so the `udisksctl` remedy is never clipped.
 #[gpui_kit::test]

@@ -343,50 +343,112 @@ fn delete_falls_back_to_the_shell_and_still_gives_a_receipt() {
     });
 }
 
-/// `cargo test --release -p explorer-platform --lib recycle_speed -- --ignored --nocapture`
+/// Ended between its two steps, a delete leaves the item where it was. The
+/// record without an item is not listed, and the next delete works.
+#[test]
+fn an_interrupted_delete_leaves_the_item_in_its_place() {
+    with_recycler(|recycler, root| {
+        let path = root.join("interrupted.txt");
+        fs::write(&path, "whole").unwrap();
+        let bin = Bin::of_drive(drive_letter(root).unwrap()).unwrap();
+        let record = Record {
+            size: 5,
+            deleted_at: filetime(SystemTime::now()),
+            path: path.as_os_str().encode_wide().collect(),
+        };
+        let written = bin.write_record(&record.encode().unwrap(), path.extension());
+        let (_, entry) = written.unwrap();
+        let orphan = entry.path.clone();
+        drop(entry);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "whole");
+
+        recycler.rename_into_bin(&path).unwrap();
+        // Fails if Explorer lists two of it.
+        restore_with_explorer(&path);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "whole");
+        let _ = fs::remove_file(orphan);
+    });
+}
+
+/// The workflow attaches a FAT32 volume and names it.
+#[test]
+#[ignore = "needs TAURI_FAT32_ROOT"]
+fn a_drive_that_is_not_ntfs_is_left_to_the_shell() {
+    let root = PathBuf::from(std::env::var_os("TAURI_FAT32_ROOT").expect("a FAT32 volume"));
+    std::thread::spawn(move || {
+        let path = root.join("kept.txt");
+        fs::write(&path, "kept").unwrap();
+        let mut recycler = Recycler::new().unwrap();
+        let reason = recycler.rename_into_bin(&path).unwrap_err();
+        assert!(reason.contains("NTFS"), "{reason}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "kept");
+        fs::remove_file(&path).unwrap();
+    })
+    .join()
+    .unwrap();
+}
+
+/// What each way of deleting and of bringing back costs, for
+/// `docs/windows-file-operations.md`:
+/// `cargo test -p explorer-platform --lib recycle_speed -- --ignored --nocapture`
 #[test]
 #[ignore = "a measurement"]
 fn recycle_speed() {
-    with_recycler(|recycler, root| {
-        let many = |at: &Path, files: usize| {
-            for i in 0..files {
-                let folder = at.join(format!("d{:03}", i / 100));
-                if i % 100 == 0 {
-                    fs::create_dir_all(&folder).unwrap();
-                }
-                fs::write(folder.join(format!("f{i}")), [7; 2000]).unwrap();
+    fn timed<T>(what: &str, work: impl FnOnce() -> T) -> T {
+        let started = std::time::Instant::now();
+        let done = work();
+        println!("{what}\t{:.0} ms", started.elapsed().as_secs_f64() * 1e3);
+        done
+    }
+    fn files(at: &Path, count: usize) -> Vec<PathBuf> {
+        let file = |i: usize| {
+            let folder = at.join(format!("d{:03}", i / 100));
+            if i.is_multiple_of(100) {
+                fs::create_dir_all(&folder).unwrap();
             }
+            let path = folder.join(format!("f{i}"));
+            fs::write(&path, [7; 2000]).unwrap();
+            path
         };
-        for (what, files, items) in [
-            ("a tree of 17,000 files", 17_000, 1),
-            ("200 files", 200, 200),
-        ] {
-            for round in 0..3 {
-                for fast in [true, false] {
-                    let at = root.join(format!("{files}-{round}-{fast}"));
-                    many(&at, files);
-                    let doomed: Vec<PathBuf> = if items == 1 {
-                        vec![at.clone()]
-                    } else {
-                        (0..files)
-                            .map(|i| at.join(format!("d{:03}", i / 100)).join(format!("f{i}")))
-                            .collect()
-                    };
-                    let started = std::time::Instant::now();
-                    for path in &doomed {
-                        if fast {
-                            recycler.rename_into_bin(path).unwrap();
-                        } else {
-                            delete_item(&recycler.apartment, path).unwrap();
-                        }
-                    }
-                    let way = if fast { "rename" } else { "Shell" };
-                    println!(
-                        "{what}\t{way}\t{:.1} ms",
-                        started.elapsed().as_secs_f64() * 1e3
-                    );
+        (0..count).map(file).collect()
+    }
+    with_recycler(|recycler, root| {
+        let tree = root.join("tree");
+        for _ in 0..3 {
+            files(&tree, 17_000);
+            let fast = timed("folder of 17,000: recycle, rename", || {
+                recycler.rename_into_bin(&tree).unwrap()
+            });
+            timed("folder of 17,000: restore, Shell", || {
+                restore_exact(&recycler.apartment, &request(&tree, &fast)).unwrap()
+            });
+            let slow = timed("folder of 17,000: recycle, Shell", || {
+                delete_item(&recycler.apartment, &tree).unwrap()
+            });
+            timed("folder of 17,000: purge, Shell", || {
+                purge_exact(&recycler.apartment, slow.artifact.as_ref().unwrap()).unwrap()
+            });
+            files(&tree, 17_000);
+            timed("folder of 17,000: delete for good", || {
+                crate::files::windows_removal::remove_tree(&tree).unwrap()
+            });
+            let many = files(&tree, 200);
+            timed("200 files: recycle, rename", || {
+                for path in &many {
+                    recycler.rename_into_bin(path).unwrap();
                 }
-            }
+            });
+            let many = files(&tree, 200);
+            let gone = timed("200 files: recycle, Shell", || {
+                let delete = |path: &PathBuf| delete_item(&recycler.apartment, path).unwrap();
+                many.iter().map(delete).collect::<Vec<_>>()
+            });
+            timed("200 files: purge, Shell", || {
+                for item in &gone {
+                    purge_exact(&recycler.apartment, item.artifact.as_ref().unwrap()).unwrap();
+                }
+            });
+            fs::remove_dir_all(&tree).unwrap();
         }
     });
 }

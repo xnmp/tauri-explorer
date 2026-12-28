@@ -502,7 +502,7 @@ impl PaneState {
     }
 
     pub fn navigate(&mut self, path: &str) -> LoadRequest {
-        if path != self.path() {
+        if path != self.path() || self.history.at_home().is_some() {
             self.history.push(path);
             self.leave_location();
             return self.reload();
@@ -526,10 +526,31 @@ impl PaneState {
         Some(self.reload())
     }
 
-    /// Makes `path` where this pane, which has shown no folder yet, starts:
-    /// there is nothing to go back to.
-    pub fn start_at(&mut self, path: &str) {
-        self.history = NavHistory::new(path);
+    /// Has this pane start on the home screen, which stands at `at` and was
+    /// opened from the folder `from`.
+    pub fn start_at_home(&mut self, at: &str, from: String) {
+        self.history.start_at_home(at, from);
+    }
+
+    /// The folder the home screen was opened from, while it shows.
+    pub fn at_home(&self) -> Option<&str> {
+        self.history.at_home()
+    }
+
+    /// Whether history slot `index`, or without one the slot Back leads to,
+    /// is the home screen.
+    pub fn leads_home(&self, index: Option<usize>) -> bool {
+        (index.or(self.history.back_slot())).is_some_and(|i| self.history.is_home(i))
+    }
+
+    /// A pane back on the home screen this one started on: as new, but that
+    /// Forward leads to where this one has been.
+    pub fn back_at_home(&self) -> Self {
+        let mut history = self.history.clone();
+        history.go_to(0);
+        let mut pane = Self::split_at(self, history.current());
+        pane.history = history;
+        pane
     }
 
     /// The history popup's rows, newest first.

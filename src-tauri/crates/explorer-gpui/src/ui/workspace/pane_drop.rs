@@ -97,7 +97,7 @@ impl PaneDrop {
 
     /// The pane at `at`, or the nearest in a gutter between them or within
     /// `reach` of them all, and the point of it nearest to that.
-    fn pane_at(&self, at: (f32, f32), reach: f32) -> Option<(PaneId, (f32, f32))> {
+    pub(super) fn pane_at(&self, at: (f32, f32), reach: f32) -> Option<(PaneId, (f32, f32))> {
         let boxes = self.boxes.borrow();
         let nearest = boxes
             .iter()

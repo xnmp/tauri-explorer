@@ -847,7 +847,9 @@ impl WorkspaceView {
         }
         state.address_bar = leaf.address_bar;
         if home {
-            self.insert_home_pane(id, state, leaf.path, window, cx);
+            let at = state.path().to_string();
+            state.start_at_home(&at, leaf.path);
+            self.insert_home_pane(id, state, window, cx);
             return id;
         }
         if let Some(expanded) = peeks.filter(|p| !p.is_empty()) {
@@ -876,10 +878,7 @@ impl WorkspaceView {
             return (leaf, ExpandedPaths::default());
         };
         let leaf = SavedLeaf {
-            path: match &pane.home {
-                Some(home) => home.from.clone(),
-                None => pane.state.path().to_string(),
-            },
+            path: (pane.state.at_home().unwrap_or(pane.state.path())).to_string(),
             home: pane.home.is_some(),
             view: Some(pane.state.view),
             // `persistTab` keeps the pane's `gitGraph` (#272).
@@ -1419,6 +1418,7 @@ impl WorkspaceView {
                     self.focus_active(window, cx);
                 }
             }
+            PaneEvent::BackHome => self.back_home(id, window, cx),
             PaneEvent::Choose(path) => self.picker_choose(path.clone(), window, cx),
             PaneEvent::Selected(path, is_dir) => self.picker_selected(path, *is_dir, window, cx),
             PaneEvent::Navigated(path) => {
@@ -5362,6 +5362,7 @@ impl Render for WorkspaceView {
                 lt.app.color
             }))
             .child(pointer_modality())
+            .child(Self::history_buttons(cx.weak_entity()))
             .child(self.backdrop.clone())
             .children(backdrop)
             .text_color(tk.c(|t| t.text_primary))

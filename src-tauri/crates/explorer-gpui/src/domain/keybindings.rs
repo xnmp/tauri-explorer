@@ -432,12 +432,22 @@ pub fn variants(keys: &str) -> Vec<String> {
 /// Whether `keys` (GPUI spelling) starts with a press a text field keeps
 /// for typing (`isWindowShortcutInField` in `domain/window-keys.ts`): no
 /// Ctrl or Cmd, or Ctrl+Alt without Cmd (AltGr on Windows). Such bindings
-/// must not fire while a text field has focus.
-pub fn types_in_fields(keys: &str) -> bool {
+/// must not fire while a text field has focus. Alt alone types nothing
+/// outside macOS, where Option does (#2525, #2527).
+pub fn types_in_fields(keys: &str, macos: bool) -> bool {
     parse(keys).is_some_and(|steps| {
         let s = &steps[0];
-        !(s.ctrl || s.cmd) || (s.ctrl && s.alt && !s.cmd)
+        match (s.ctrl || s.cmd, s.alt) {
+            (false, alt) => macos || !alt,
+            (true, alt) => s.ctrl && alt && !s.cmd,
+        }
     })
+}
+
+/// Whether `keys` starts with Alt and neither Ctrl nor Cmd: a press that a
+/// dialog's field may have a use for.
+pub fn starts_with_alt(keys: &str) -> bool {
+    parse(keys).is_some_and(|steps| steps[0].alt && !(steps[0].ctrl || steps[0].cmd))
 }
 
 fn same_class(a: CommandId, b: CommandId) -> bool {
@@ -1394,17 +1404,15 @@ mod tests {
     }
 
     #[test]
-    fn plain_shift_and_alt_keys_belong_to_text_fields() {
-        for keys in [
-            "h",
-            "shift-h",
-            "alt-k h",
-            "f5",
-            "delete",
-            "space",
-            "ctrl-alt-q",
-        ] {
-            assert!(types_in_fields(keys), "{keys}");
+    fn the_keys_that_type_belong_to_text_fields() {
+        for keys in ["h", "shift-h", "f5", "delete", "space", "ctrl-alt-q"] {
+            assert!(types_in_fields(keys, false), "{keys}");
+            assert!(types_in_fields(keys, true), "{keys}");
+        }
+        // Option types on macOS; Alt does nowhere else.
+        for keys in ["alt-k h", "alt-'", "alt-right", "alt-shift-l"] {
+            assert!(types_in_fields(keys, true), "{keys}");
+            assert!(!types_in_fields(keys, false), "{keys}");
         }
         for keys in [
             "ctrl-h",
@@ -1413,7 +1421,8 @@ mod tests {
             "ctrl-alt-cmd-q",
             "ctrl-k h",
         ] {
-            assert!(!types_in_fields(keys), "{keys}");
+            assert!(!types_in_fields(keys, false), "{keys}");
+            assert!(!types_in_fields(keys, true), "{keys}");
         }
     }
 

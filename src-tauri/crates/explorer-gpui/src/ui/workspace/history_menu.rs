@@ -9,6 +9,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::WorkspaceView;
+use crate::domain::commands::CommandId;
 use crate::domain::paths;
 use crate::model::workspace::PaneId;
 use crate::ui::icons::{artwork_image, entry_icon, glyph};
@@ -29,6 +30,67 @@ pub(super) struct HistoryMenu {
 }
 
 impl WorkspaceView {
+    /// The mouse's Back and Forward buttons (#2494). A window-wide listener,
+    /// as `pointer_modality`'s: the large preview and its card each hide
+    /// what is under them from a press.
+    pub(super) fn history_buttons(this: WeakEntity<Self>) -> impl IntoElement {
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+                    let MouseButton::Navigate(to) = e.button else {
+                        return;
+                    };
+                    if phase == DispatchPhase::Bubble {
+                        // The pane it goes to has the keyboard.
+                        window.prevent_default();
+                        let _ = this.update(cx, |this, cx| {
+                            this.history_button(to, e.position, window, cx);
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    /// Goes through the history of the pane under the pointer, which becomes
+    /// the active one. Back closes a large preview.
+    fn history_button(
+        &mut self,
+        to: NavigationDirection,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let back = to == NavigationDirection::Back;
+        if self.modal_open(cx) {
+            return;
+        }
+        if self.preview.read(cx).is_fullscreen() {
+            if back {
+                (self.preview).update(cx, |p, cx| p.set_fullscreen(false, window, cx));
+            }
+            return;
+        }
+        let under = self.pane_drop.pane_at((at.x.into(), at.y.into()), 0.);
+        let Some((id, _)) = under.filter(|(id, _)| self.dialog_pane(cx) != Some(*id)) else {
+            return;
+        };
+        let state = &self.panes[&id].read(cx).state;
+        let (command, leads) = match back {
+            true => (CommandId::GoBack, state.can_go_back()),
+            false => (CommandId::GoForward, state.can_go_forward()),
+        };
+        if leads {
+            self.activate_pane(id, window, cx);
+            if self.admits(command, cx) {
+                self.run(command, window, cx);
+            }
+        }
+    }
+
     pub(super) fn open_history_menu(
         &mut self,
         pane: PaneId,
@@ -92,14 +154,27 @@ impl WorkspaceView {
         let check = tk.t.status_text.accent;
         let rows = items.into_iter().map(|item| {
             let name = match paths::basename(&item.path) {
+                _ if item.home => "Home screen".to_string(),
                 "" => item.path.clone(),
                 name => name.to_string(),
             };
-            let parent = paths::parent(&item.path).unwrap_or_default();
+            let parent = (paths::parent(&item.path).filter(|_| !item.home)).unwrap_or_default();
+            let tip = match item.home {
+                true => name.clone(),
+                false => crate::domain::wire::display(&item.path),
+            };
+            let icon = match item.home {
+                true => {
+                    let ink = tk.t.text_tertiary;
+                    artwork_image(glyph("anchor-home", ink), f32::from(tk.px(14.)))
+                        .into_any_element()
+                }
+                false => entry_icon(tk, &name, true, false, false, 14., cx).into_any_element(),
+            };
             let index = item.index;
             div()
                 .id(("history-item", index))
-                .menu_tooltip(crate::domain::wire::display(&item.path), &menu._tooltips)
+                .menu_tooltip(tip, &menu._tooltips)
                 .test_support()
                 .flex()
                 .items_center()
@@ -116,7 +191,7 @@ impl WorkspaceView {
                 .when(item.current, |d| d.bg(current_fill))
                 .hover(move |s| s.bg(hover))
                 .on_click(cx.listener(move |this, _, w, cx| this.choose_history(index, w, cx)))
-                .child(entry_icon(tk, &name, true, false, false, 14., cx))
+                .child(icon)
                 .child(
                     div()
                         .flex_none()

@@ -276,6 +276,8 @@ pub enum PaneEvent {
     TransferToOther(Vec<PathBuf>, mutations::TransferMode),
     /// The home screen has given way to a folder.
     LeftHome,
+    /// History leads back to the home screen the pane started on.
+    BackHome,
     /// The pane's commit graph has new palette targets (#1236).
     GraphTargetsChanged,
     /// Show a working-tree diff from the SCM panel in the preview.
@@ -932,11 +934,10 @@ impl PaneView {
         self.state.tile_layout = self.wanted_tile_layout(cx);
     }
 
-    /// The home screen gives way to the folder at `path`, the pane's first.
-    fn leave_home(&mut self, path: &str, cx: &mut Context<Self>) {
+    /// The home screen gives way to a folder.
+    fn leave_home(&mut self, cx: &mut Context<Self>) {
         if self.home.is_some() {
             self.begin(cx);
-            self.state.start_at(path);
             cx.emit(PaneEvent::LeftHome);
         }
     }
@@ -1472,7 +1473,7 @@ impl PaneView {
     }
 
     fn commit_navigation(&mut self, path: &str, cx: &mut Context<Self>) -> u64 {
-        self.leave_home(path, cx);
+        self.leave_home(cx);
         self.descent = None;
         self.on_landing = None;
         // The kind of navigation, never its path (#1688).
@@ -1487,6 +1488,9 @@ impl PaneView {
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
+        if self.state.leads_home(None) {
+            return cx.emit(PaneEvent::BackHome);
+        }
         self.descent = None;
         self.cancel_edit();
         if let Some(r) = self.state.back() {
@@ -1501,6 +1505,7 @@ impl PaneView {
         self.descent = None;
         self.cancel_edit();
         if let Some(r) = self.state.forward() {
+            self.leave_home(cx);
             explorer_platform::recent_actions::record("nav:history");
             FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
             cx.emit(PaneEvent::Navigated(r.path.clone()));
@@ -1511,6 +1516,9 @@ impl PaneView {
     /// A history popup row: straight to that slot, as Back or Forward
     /// would (no auto-enter; a vanished folder falls back to its parent).
     pub fn go_to_history(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.state.leads_home(Some(index)) {
+            return cx.emit(PaneEvent::BackHome);
+        }
         self.descent = None;
         self.cancel_edit();
         if let Some(r) = self.state.go_to_history(index) {

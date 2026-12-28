@@ -594,6 +594,7 @@ mod tests {
             index: 0,
             scale: 1.0,
             max_side: 1024,
+            inks: None,
         };
         let math = math_raster::Request {
             px_per_em: 16.0,

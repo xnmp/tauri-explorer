@@ -431,13 +431,15 @@ impl PaneView {
                 // in the body's letter spacing (the tile is a `<div>`).
                 let width =
                     tile_width * tk.scale - 2.0 * self.state.tile_layout.inset_x_device(tk.scale);
-                let lines = label_lines(&texts.name, texts.diff_at, width, tk, open, cx);
+                let (shown, diff_at) = texts.shown_name();
+                let lines = label_lines(shown, diff_at, width, tk, open, cx);
                 // `.name-tiles { padding-top: 1px; line-height: 1.4 }`: each
                 // line is one 18.2px box, so lines step WebKit's fractional
                 // pitch (25.48 at 140%) where GPUI's text line rounds to 25.
                 let line = px(thumbnails::TILE_NAME_LINE * tk.scale);
                 div()
                     .id(SharedString::from(format!("tile-name-{}", texts.path)))
+                    .when_some(texts.label_tooltip(), |d, title| d.gtk_tooltip(title))
                     .test_support()
                     .h(tk.px(thumbnails::TILE_NAME_BLOCK))
                     .w_full()

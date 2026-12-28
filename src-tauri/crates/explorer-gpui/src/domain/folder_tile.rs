@@ -22,6 +22,9 @@ const FRONT_LIGHT: f32 = 0.72;
 /// The front is no lighter than this (relative luminance), so that white
 /// text on it has a contrast of 4.5 whatever the pictures.
 const FRONT_LUMINANCE: f64 = 0.18;
+/// How much black the front of a folder without pictures has over the theme's
+/// colour: white text can be read on it whatever that is (#2559).
+pub const PLAIN_SHADE: f32 = 0.55;
 /// The front's shadow on the pictures above it.
 const SHADOW: f32 = 6.0;
 const SHADOW_ALPHA: f32 = 0.2;
@@ -338,6 +341,7 @@ mod tests {
         }
     }
 
+    const WHITE: Rgba = Rgba(255, 255, 255, 255);
     const RED: [u8; 3] = [220, 40, 40];
     const GREEN: [u8; 3] = [40, 200, 60];
     const BLUE: [u8; 3] = [50, 80, 220];
@@ -400,6 +404,12 @@ mod tests {
         }
         let at = drawn(ART, &[RED, GREEN, BLUE], (300, 200));
         assert_eq!((hue(at(20.0, 165.0)), hue(at(225.0, 165.0))), ('r', 'b'));
+    }
+
+    #[test]
+    fn white_reads_on_a_plain_front_in_the_lightest_theme() {
+        let front = WHITE.mix(Rgba(0, 0, 0, 255), 100.0 * (1.0 - PLAIN_SHADE));
+        assert!(WHITE.contrast(front) >= 4.5);
     }
 
     /// Every part of the outline stays inside its box, at any size.

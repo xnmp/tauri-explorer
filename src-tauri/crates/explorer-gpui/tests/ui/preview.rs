@@ -1505,17 +1505,17 @@ fn code_text_is_shaped_without_ligatures(cx: &mut TestAppContext) {
 }
 
 /// PIX-4(d): `pre.preview-text { white-space: pre-wrap; word-break:
-/// break-all }` (`PreviewTextDocument.svelte`): a long code line fills each
+/// break-all }` (`PreviewTextDocument.svelte`): a long text line fills each
 /// row to the pane's width and breaks inside the word, so `ab ` followed by
 /// a run of `x` that fits two rows only with the `ab ` takes two rows, where
 /// word wrapping would put `ab ` alone on the first and need three.
 #[gpui_kit::test]
-fn a_long_code_line_breaks_inside_its_words_as_break_all_does(cx: &mut TestAppContext) {
+fn a_long_text_line_breaks_inside_its_words_as_break_all_does(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     // Line `k` is `k` glyphs: the first that takes two rows tells the
     // columns a row holds.
     let probe: String = (1..=200).map(|k| "m".repeat(k) + "\n").collect();
-    fs::write(fx.root.join("zz-probe.rs"), probe).unwrap();
+    fs::write(fx.root.join("zz-probe.txt"), probe).unwrap();
     fx.watcher.changed(&fx.root);
     cx.executor().advance_clock(Duration::from_millis(200));
     settle(cx, &fx);
@@ -1533,7 +1533,7 @@ fn a_long_code_line_breaks_inside_its_words_as_break_all_does(cx: &mut TestAppCo
         .expect("some probe line wraps");
     assert!(cols > 8, "a usable pane: {cols} columns");
     let line = format!("ab {}", "x".repeat(2 * cols - 3));
-    fs::write(fx.root.join("zz-wrap.rs"), format!("{line}\n")).unwrap();
+    fs::write(fx.root.join("zz-wrap.txt"), format!("{line}\n")).unwrap();
     fx.watcher.changed(&fx.root);
     cx.executor().advance_clock(Duration::from_millis(200));
     settle(cx, &fx);
@@ -1621,13 +1621,11 @@ fn long_code_is_cut_at_200_lines_with_a_note(cx: &mut TestAppContext) {
     assert!(labelled(cx, &fx, "Rust Source File"));
 }
 
-/// `.preview-code` / `.preview-text`: `white-space: pre-wrap` and
-/// `word-break: break-all`. The parity report found GPUI's code cut at the
-/// pane edge (`-> HashMap`, `the quick b`), unwrapped and unhighlighted,
-/// where the WebView wraps and colours it. Every line stays inside the
-/// document's 16px padding, and the long one takes several lines.
+/// `.preview-text`: `white-space: pre-wrap` and `word-break: break-all`.
+/// Every line stays inside the document's 16px padding, and a long one takes
+/// several. Code is coloured, and not wrapped (#2572, below).
 #[gpui_kit::test]
-fn code_and_text_wrap_inside_the_preview_and_code_is_highlighted(cx: &mut TestAppContext) {
+fn text_wraps_inside_the_preview_and_code_is_highlighted(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let long = format!(
         "fn tally(words: &[&str]) -> usize {{ {} }}",
@@ -1639,32 +1637,27 @@ fn code_and_text_wrap_inside_the_preview_and_code_is_highlighted(cx: &mut TestAp
     cx.executor().advance_clock(Duration::from_millis(200));
     settle(cx, &fx);
     show_preview(cx, &fx);
-    for (prefix, id, wrapped) in [
-        ("wide", "preview-code", long.clone()),
-        ("wider", "preview-text", "x".repeat(600)),
-    ] {
-        select(cx, &fx, prefix);
-        let doc = bounds(cx, &fx, id);
-        let texts = with_window(cx, &fx, |w, _| {
-            gpui_kit::base::test_support::texts(w)
-                .into_iter()
-                .filter(|t| t.visible())
-                .map(|t| (t.text().to_string(), t.bounds()))
-                .collect::<Vec<_>>()
-        });
-        let (_, line) = texts
-            .iter()
-            .find(|(t, _)| *t == wrapped)
-            .unwrap_or_else(|| panic!("{prefix}: the long line is drawn"));
-        assert!(
-            line.left() >= doc.left() + px(15.5) && line.right() <= doc.right() - px(15.5),
-            "{prefix}: wrapped inside the 16px padding: {line:?} in {doc:?}"
-        );
-        assert!(
-            line.size.height > px(2. * 12. * 1.6 - 0.5),
-            "{prefix}: the long line wraps onto several lines: {line:?}"
-        );
-    }
+    select(cx, &fx, "wider");
+    let doc = bounds(cx, &fx, "preview-text");
+    let texts = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible())
+            .map(|t| (t.text().to_string(), t.bounds()))
+            .collect::<Vec<_>>()
+    });
+    let (_, line) = texts
+        .iter()
+        .find(|(t, _)| *t == "x".repeat(600))
+        .unwrap_or_else(|| panic!("the long line is drawn"));
+    assert!(
+        line.left() >= doc.left() + px(15.5) && line.right() <= doc.right() - px(15.5),
+        "wrapped inside the 16px padding: {line:?} in {doc:?}"
+    );
+    assert!(
+        line.size.height > px(2. * 12. * 1.6 - 0.5),
+        "the long line wraps onto several lines: {line:?}"
+    );
     select(cx, &fx, "wide");
     match content(cx, &fx) {
         PreviewContent::Code {
@@ -6733,4 +6726,93 @@ fn the_preview_font_size_scales_text_code_and_markdown_together(cx: &mut TestApp
             "{name}: 24px text is twice as tall as 12px: {a:?} -> {b:?}"
         );
     }
+}
+
+/// #2572: a long code line runs on in one row, and the preview scrolls
+/// sideways to its end, docked and in the large card. Plain text wraps.
+#[gpui_kit::test]
+fn code_is_not_wrapped_and_scrolls_sideways(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let long = format!("let x = \"{}\";", "word ".repeat(200));
+    fs::write(
+        fx.root.join("zz-wide.rs"),
+        format!("fn f() {{\n{long}\n}}\n"),
+    )
+    .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "zz-w");
+    for card in [false, true] {
+        if card {
+            keys(cx, &fx, "ctrl-enter");
+        }
+        let line = |cx: &mut TestAppContext, i: usize| {
+            with_window(cx, &fx, |w, _| w.find(("preview-line", i)).bounds())
+        };
+        let (doc, short, wide) = (bounds(cx, &fx, "preview-code"), line(cx, 0), line(cx, 1));
+        assert_eq!(wide.size.height, short.size.height, "card {card}: one row");
+        assert!(
+            wide.right() > doc.right(),
+            "card {card}: {wide:?} in {doc:?}"
+        );
+        let sideways = gpui_kit::ScrollEvent {
+            position: doc.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(-100_000.), px(0.))),
+            modifiers: Default::default(),
+            touch_phase: gpui_kit::TouchPhase::Moved,
+            source: Default::default(),
+        };
+        with_window(cx, &fx, |w, cx| {
+            w.dispatch_event(sideways.clone().to_platform_input(), cx);
+        });
+        settle(cx, &fx);
+        let end = line(cx, 1).right();
+        assert!(
+            end <= doc.right() && end > doc.right() - px(60.),
+            "card {card}: its end is reached: {end:?} in {doc:?}"
+        );
+        with_window(cx, &fx, |w, cx| {
+            let back = gpui_kit::ScrollEvent {
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(100_000.), px(0.))),
+                ..sideways
+            };
+            w.dispatch_event(back.to_platform_input(), cx);
+        });
+        settle(cx, &fx);
+    }
+}
+
+/// #2573: Enter in the large card closes it and opens the file; the repeats
+/// of a held Ctrl+Enter do not, and a folder is gone into.
+#[gpui_kit::test]
+fn enter_in_the_large_preview_opens_what_it_shows(cx: &mut TestAppContext) {
+    let opened = Arc::new(std::sync::Mutex::new(Vec::<PathBuf>::new()));
+    let log = opened.clone();
+    let fx = fixture_with(cx, move |state| {
+        state.launcher = Arc::new(move |path: &Path, _: Option<u32>| {
+            log.lock().unwrap().push(path.to_path_buf());
+            Ok(())
+        });
+    });
+    select(cx, &fx, "notes");
+    keys(cx, &fx, "ctrl-enter");
+    let held = gpui_kit::KeyDownEvent {
+        keystroke: gpui_kit::Keystroke::parse("enter").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    };
+    with_window(cx, &fx, |w, cx| {
+        w.dispatch_event(held.to_platform_input(), cx);
+    });
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_modal()), "a repeat");
+    assert!(opened.lock().unwrap().is_empty());
+    keys(cx, &fx, "enter");
+    assert!(!preview(cx, &fx, |p| p.is_modal()), "it closes");
+    let names: Vec<_> = (opened.lock().unwrap().iter())
+        .map(|p| p.file_name().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["notes.txt"]);
 }

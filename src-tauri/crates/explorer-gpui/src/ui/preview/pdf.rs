@@ -26,7 +26,7 @@ use crate::domain::pdf_view::{
 };
 use crate::domain::toast::ToastKind;
 use crate::model::pdf_raster::{
-    checked_links, InfoJob, Link, LinkTarget, PageJob, PageSize, MAX_SCALE,
+    checked_links, InfoJob, Inks, Link, LinkTarget, PageJob, PageSize, MAX_SCALE,
 };
 use crate::ui::app_state::AppState;
 use crate::ui::keyed;
@@ -82,6 +82,7 @@ struct Drawn {
     index: u32,
     /// Device pixels per PDF unit it was drawn at.
     scale: f32,
+    inks: Inks,
     image: Arc<RenderImage>,
     links: Vec<Link>,
 }
@@ -116,8 +117,8 @@ pub struct PdfViewer {
     viewport: dv::Size,
     measured: Rc<Cell<Measured>>,
     drawn: Option<Drawn>,
-    /// The page and scale being drawn.
-    drawing: Option<(u32, f32)>,
+    /// The page and scale being drawn, and in which colours.
+    drawing: Option<(u32, f32, Inks)>,
     load_task: Option<Task<()>>,
     draw_task: Option<Task<()>>,
     link_task: Option<Task<()>>,
@@ -127,6 +128,16 @@ pub struct PdfViewer {
     focus: FocusHandle,
     controls: Vec<FocusHandle>,
     links: Vec<FocusHandle>,
+}
+
+/// The theme's colours for a page: its text on its background.
+fn inks(cx: &App) -> Inks {
+    let t = Tokens::get(cx).t;
+    let rgb = |c: crate::domain::theme::Rgba| [c.0, c.1, c.2];
+    Inks {
+        text: rgb(t.text_primary),
+        paper: rgb(t.background),
+    }
 }
 
 impl EventEmitter<PdfEvent> for PdfViewer {}
@@ -382,12 +393,15 @@ impl PdfViewer {
         // page is not asked for again while the view holds.
         let drawn_at = scale.min(MAX_SCALE);
         let index = self.page - 1;
-        let close = |(i, s): (u32, f32)| i == index && (s / scale - 1.0).abs() <= REDRAW_TOLERANCE;
+        let inks = inks(cx);
+        let close = |(i, s, drawn_in): (u32, f32, Inks)| {
+            i == index && drawn_in == inks && (s / scale - 1.0).abs() <= REDRAW_TOLERANCE
+        };
         if self.drawing.is_some_and(close)
             || self
                 .drawn
                 .as_ref()
-                .is_some_and(|d| close((d.index, d.scale)))
+                .is_some_and(|d| close((d.index, d.scale, d.inks)))
         {
             return;
         }
@@ -397,10 +411,11 @@ impl PdfViewer {
                 bytes: bytes.clone(),
                 index,
                 scale: drawn_at,
+                inks: Some(inks),
             },
         );
         let pages = self.page_count();
-        self.drawing = Some((index, scale));
+        self.drawing = Some((index, scale, inks));
         // Replacing the task drops the previous job, killing its child.
         self.draw_task = Some(cx.spawn(async move |this, cx| {
             let drawn = job.await;
@@ -420,6 +435,7 @@ impl PdfViewer {
                             // As asked: a page drawn smaller at the side cap
                             // is not asked for again at the same scale.
                             scale,
+                            inks,
                             image,
                             links: checked_links(page.links, pages),
                         });
@@ -711,7 +727,10 @@ impl PdfViewer {
             }
             return;
         }
-        if self.focus.is_focused(window) && self.key(&e.keystroke, true, cx) {
+        // Fullscreen, Enter is the preview's to give out: it opens the file
+        // from the large card (#2573).
+        let preview_first = self.fullscreen && e.keystroke.key == "enter";
+        if !preview_first && self.focus.is_focused(window) && self.key(&e.keystroke, true, cx) {
             cx.stop_propagation();
         }
     }
@@ -900,6 +919,15 @@ impl PdfViewer {
             .as_ref()
             .filter(|_| ready)
             .map(|d| (d.image.clone(), d.links.clone()));
+        // The theme changed under a page drawn in the old one's colours.
+        if self.drawn.as_ref().is_some_and(|d| d.inks != inks(cx)) {
+            cx.defer({
+                let weak = weak.clone();
+                move |cx| {
+                    weak.update(cx, |this, cx| this.draw(cx)).ok();
+                }
+            });
+        }
         let link_focus = self.links.clone();
         let focus_stroke = tk.c(|t| t.focus_stroke);
         let accent = tk.c(|t| t.accent);
@@ -949,50 +977,49 @@ impl PdfViewer {
                 .relative()
                 .w(px(size.width * unit))
                 .h(px(size.height * unit))
-                // `.pdf-page`: white under the canvas, `0 1px 6px #0003`;
-                // transparent until its page is drawn.
+                // `.pdf-page`: `0 1px 6px #0003`; transparent until its page
+                // is drawn.
                 .when_some(drawn, |d, (image, links)| {
-                    d.bg(gpui_kit::white())
-                        .shadow(vec![crate::ui::bevel::sheet(
-                            BoxShadow {
-                                color: hsla(0., 0., 0., 0.2),
-                                offset: point(px(0.), px(unit)),
-                                blur_radius: px(6. * unit),
-                                spread_radius: px(0.),
-                                inset: false,
-                            },
-                            &tk,
-                        )])
-                        .child(
-                            img(ImageSource::Render(image))
-                                .object_fit(ObjectFit::Fill)
-                                .absolute()
-                                .size_full(),
-                        )
-                        .children(links.into_iter().enumerate().map(|(i, link)| {
-                            let [x, y, w, h] = link.rect;
-                            let label = match &link.target {
-                                LinkTarget::Url(url) => url.clone(),
-                                LinkTarget::Page(n) => format!("Go to page {}", n + 1),
-                                LinkTarget::Unresolved => "PDF link".into(),
-                            };
-                            let handle = link_focus.get(i).cloned();
-                            let focused = handle.as_ref().is_some_and(|h| h.is_focused(window));
-                            div()
-                                .id(("pdf-link", i))
-                                .gtk_tooltip(label.clone())
-                                .test_support()
-                                .aria_label(label)
-                                .when_some(handle, |d, h| d.track_focus(&h))
-                                .absolute()
-                                .left(px(x * scale * unit))
-                                .top(px(y * scale * unit))
-                                .w(px(w * scale * unit))
-                                .h(px(h * scale * unit))
-                                .when(!zoomed, |d| d.cursor_pointer())
-                                .hover(move |s| s.border_1().border_color(accent))
-                                .when(focused, |d| d.child(ring(px(2.), px(0.), focus_stroke)))
-                        }))
+                    d.shadow(vec![crate::ui::bevel::sheet(
+                        BoxShadow {
+                            color: hsla(0., 0., 0., 0.2),
+                            offset: point(px(0.), px(unit)),
+                            blur_radius: px(6. * unit),
+                            spread_radius: px(0.),
+                            inset: false,
+                        },
+                        &tk,
+                    )])
+                    .child(
+                        img(ImageSource::Render(image))
+                            .object_fit(ObjectFit::Fill)
+                            .absolute()
+                            .size_full(),
+                    )
+                    .children(links.into_iter().enumerate().map(|(i, link)| {
+                        let [x, y, w, h] = link.rect;
+                        let label = match &link.target {
+                            LinkTarget::Url(url) => url.clone(),
+                            LinkTarget::Page(n) => format!("Go to page {}", n + 1),
+                            LinkTarget::Unresolved => "PDF link".into(),
+                        };
+                        let handle = link_focus.get(i).cloned();
+                        let focused = handle.as_ref().is_some_and(|h| h.is_focused(window));
+                        div()
+                            .id(("pdf-link", i))
+                            .gtk_tooltip(label.clone())
+                            .test_support()
+                            .aria_label(label)
+                            .when_some(handle, |d, h| d.track_focus(&h))
+                            .absolute()
+                            .left(px(x * scale * unit))
+                            .top(px(y * scale * unit))
+                            .w(px(w * scale * unit))
+                            .h(px(h * scale * unit))
+                            .when(!zoomed, |d| d.cursor_pointer())
+                            .hover(move |s| s.border_1().border_color(accent))
+                            .when(focused, |d| d.child(ring(px(2.), px(0.), focus_stroke)))
+                    }))
                 });
             (at, sheet.into_any_element())
         })

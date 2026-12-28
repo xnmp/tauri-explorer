@@ -796,3 +796,90 @@ async fn a_command_hides_and_shows_the_lineage(cx: &mut TestAppContext) {
     pane.update(cx, |p, cx| p.toggle_plugin_lineage("other", cx));
     assert!(nested(&fx, cx));
 }
+
+/// #2570: a labelled image keeps its file name for everything but the text
+/// drawn: its thumbnail, its type, and the tooltip that names the file.
+#[gpui_kit::test]
+async fn a_labelled_image_has_its_thumbnail_and_names_its_file(cx: &mut TestAppContext) {
+    for view in [ViewMode::Details, ViewMode::List, ViewMode::Tiles] {
+        let fx = open_fixture(
+            cx,
+            &["a.png", "c.png"],
+            |root| {
+                let child = s(&root.join("c.png"));
+                image::RgbImage::from_pixel(64, 64, image::Rgb([220, 30, 30]))
+                    .save(root.join("c.png"))
+                    .unwrap();
+                EntryLineage {
+                    revision: "1".into(),
+                    parents: BTreeMap::from([(
+                        child.clone(),
+                        vec![LineageParent::Entry {
+                            path: s(&root.join("a.png")),
+                        }],
+                    )]),
+                    labels: Some(BTreeMap::from([(
+                        child,
+                        RawLineageLabel {
+                            prompt: Some("make it dramatic".into()),
+                            title: Some(".Dramatic edit".into()),
+                        },
+                    )])),
+                }
+            },
+            |s| s.set_view_mode(view),
+        );
+        let a_path = s(&fx.root.join("a.png"));
+        fx.pane(cx).update(cx, |p, cx| {
+            p.state.toggle_peek(&a_path);
+            cx.notify();
+        });
+        let texts = fx.texts(cx);
+        let drawn = texts.iter().any(|t| t.contains("Dramatic"));
+        assert!(drawn, "{view:?}: {texts:?}");
+        let child = s(&fx.root.join("c.png"));
+        let find = |cx: &mut TestAppContext, id: String| {
+            cx.update_window(fx.handle, |_, w, _| {
+                w.try_find(gpui_kit::SharedString::from(id))
+                    .map(|e| e.bounds())
+            })
+            .unwrap()
+        };
+        assert!(
+            find(cx, format!("ghost-{child}")).is_none(),
+            "{view:?}: a title's dot does not hide the file"
+        );
+        if view == ViewMode::Tiles {
+            for _ in 0..500 {
+                common::settle(cx, fx.handle, 1);
+                if cx.read(|cx| {
+                    !explorer_gpui::ui::thumbnails::ready_for_path(&child, cx).is_empty()
+                }) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let ready = cx.read(|cx| explorer_gpui::ui::thumbnails::ready_for_path(&child, cx));
+            assert!(!ready.is_empty(), "its thumbnail");
+        }
+        let name = match view {
+            ViewMode::Tiles => format!("tile-name-{child}"),
+            _ => format!("name-{child}"),
+        };
+        let name = find(cx, name).expect("its name");
+        gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_mouse_move(
+            name.center(),
+            None,
+            Default::default(),
+        );
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(700));
+        let texts = fx.texts(cx);
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.contains("c.png") && t.contains("make it dramatic")),
+            "{view:?}: {texts:?}"
+        );
+    }
+}

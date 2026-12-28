@@ -545,6 +545,22 @@ impl PaneView {
             .flatten()
             .filter_map(|placement| self.list_item(model, *placement, carets, now, tk, cx))
             .collect();
+        // Over every row: they hang past their card onto the next one, which
+        // would take their press (#2571).
+        for placement in model.layout.columns[first..last].iter().flatten() {
+            let item = &model.items[placement.index];
+            let Some(card) =
+                (item.card.as_ref()).filter(|_| matches!(item.kind, ItemKind::Entry(_)))
+            else {
+                continue;
+            };
+            let slots = (1 + card.visible_rows) as f32;
+            let controls = self.card_controls(card, *placement, tk, cx);
+            let over = (self.slot(placement.column, placement.row, tk))
+                .h(tk.px(slots * self.state.row_metrics.list_slot))
+                .children(controls);
+            children.push(over.into_any_element());
+        }
         // `.list-spring-bridge`: transparent, inside its temporary peek.
         for (i, bridge) in self.list_spring_bridges(model).into_iter().enumerate() {
             let el = div()
@@ -623,7 +639,6 @@ impl PaneView {
                 let mut slot = slot.child(header);
                 if let Some(card) = &item.card {
                     slot = slot.child(self.card_body(card, carets, now, tk, cx));
-                    slot = slot.children(self.card_controls(card, placement, tk, cx));
                 } else if item.open_header && stage.is_some() && *depth == 0 {
                     // Expanded stages have no grip: Less is their way back.
                     let target = path.clone();

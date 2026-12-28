@@ -547,6 +547,7 @@ fn a_pdf_is_read_and_drawn_in_the_helper() {
             bytes,
             index: 1,
             scale: 0.5,
+            inks: None,
         },
     ))
     .expect("answered")
@@ -587,6 +588,7 @@ fn a_crashing_or_hanging_pdf_fails_alone() {
             bytes: faulty_pdf("te-fault:hang").into(),
             index: 0,
             scale: 1.0,
+            inks: None,
         },
     ));
     assert!(hangs.expect("answered").is_err());
@@ -608,6 +610,7 @@ fn a_dropped_page_job_kills_its_child() {
             bytes: faulty_pdf("te-fault:hang").into(),
             index: 0,
             scale: 1.0,
+            inks: None,
         },
     );
     let job = std::thread::spawn(move || {
@@ -683,6 +686,7 @@ fn a_hung_pdf_page_never_holds_up_an_svg() {
             bytes: faulty_pdf("te-fault:hang").into(),
             index: 0,
             scale: 1.0,
+            inks: None,
         },
     );
     // Polled once, so it is queued; held, so it keeps running.

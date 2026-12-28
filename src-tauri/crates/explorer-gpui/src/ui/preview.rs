@@ -101,6 +101,8 @@ const CONTENT_FLOOR: f32 = 96.;
 pub enum PreviewEvent {
     /// Fullscreen Left/Right: select the previous/next file in the pane.
     StepSibling(i32),
+    /// Enter in the large card: open what it shows, as Enter in the list.
+    Open,
     /// Fullscreen ended; focus returns to the file list.
     ExitedFullscreen,
     /// A button of the working-tree diff (`PreviewDiffView.svelte`).
@@ -1035,6 +1037,25 @@ impl PreviewView {
         let kind = self
             .subject()
             .map_or(PreviewKind::Unsupported, |s| s.kind());
+        // Enter opens the file (#2573), unless a control in the card has the
+        // keyboard: that is its press. A repeat is of the Ctrl+Enter that
+        // opened the card.
+        if self.modal && ks.key == "enter" && !ks.modifiers.shift {
+            let control = self
+                .pdf()
+                .is_some_and(|v| v.read(cx).control_focused(window))
+                || self
+                    .video()
+                    .is_some_and(|p| p.read(cx).contains_focus(window, cx));
+            if !control {
+                cx.stop_propagation();
+                if !e.is_held {
+                    self.set_fullscreen(false, window, cx);
+                    cx.emit(PreviewEvent::Open);
+                }
+                return;
+            }
+        }
         if let Some(viewer) = self.pdf().cloned() {
             // The PDF's keys come first: fullscreen Left/Right select pages
             // before anything else (#1010). A focused toolbar button or link
@@ -1639,7 +1660,11 @@ impl PreviewView {
             .id(if code { "preview-code" } else { "preview-text" })
             .test_support()
             .size_full()
-            .overflow_y_scroll()
+            .map(|d| match code {
+                // As wide as its longest line, and no shorter than the box.
+                true => d.flex().items_start().overflow_scroll(),
+                false => d.overflow_y_scroll(),
+            })
             .track_scroll(&self.text_scroll)
             .map(|d| Self::text_padding(d, gutter, tk))
             .font_family(crate::ui::theme::mono_stack(
@@ -1651,20 +1676,38 @@ impl PreviewView {
             .text_size(tk.text_px(font))
             .line_height(line_h)
             .text_color(color)
-            .children(text.split('\n').enumerate().map(|(i, line)| {
-                let styled = StyledText::new(SharedString::from(line.to_string()));
-                let styled = match tokens.and_then(|t| t.get(i)) {
-                    Some(runs) => styled.with_highlights(markdown::line_highlights(runs, dark)),
-                    None => styled,
-                };
+            .child(
                 div()
-                    .id(("preview-line", i))
-                    .test_support()
-                    .w_full()
-                    .min_h(line_h)
-                    .whitespace_normal()
-                    .child(styled.test_text(line.to_string()))
-            }))
+                    .map(|d| {
+                        if code {
+                            d.flex_none().min_w_full()
+                        } else {
+                            d.w_full()
+                        }
+                    })
+                    .children(text.split('\n').enumerate().map(|(i, line)| {
+                        let styled = StyledText::new(SharedString::from(line.to_string()));
+                        let styled = match tokens.and_then(|t| t.get(i)) {
+                            Some(runs) => {
+                                styled.with_highlights(markdown::line_highlights(runs, dark))
+                            }
+                            None => styled,
+                        };
+                        div()
+                            .id(("preview-line", i))
+                            .test_support()
+                            .w_full()
+                            .min_h(line_h)
+                            .map(|d| {
+                                if code {
+                                    d.whitespace_nowrap()
+                                } else {
+                                    d.whitespace_normal()
+                                }
+                            })
+                            .child(styled.test_text(line.to_string()))
+                    })),
+            )
             .into_any_element()
     }
 
@@ -2533,12 +2576,22 @@ impl PreviewView {
                     }
                     _ => Empty.into_any_element(),
                 };
-                crate::ui::scrollbar::with_vertical(
+                let body = crate::ui::scrollbar::with_vertical(
                     body,
                     "preview-text-vbar",
                     &self.text_scroll,
                     app_tk,
-                )
+                );
+                match content {
+                    // Code lines are not wrapped (#2572).
+                    PreviewContent::Code { .. } => crate::ui::scrollbar::with_horizontal(
+                        body,
+                        "preview-text-hbar",
+                        &self.text_scroll,
+                        app_tk,
+                    ),
+                    _ => body,
+                }
             }
             PreviewContent::Html { source } => {
                 let document = self.document(window, cx);

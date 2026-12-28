@@ -2842,11 +2842,11 @@ impl Render for PluginSurfaceView {
             .flex_none()
             .w_full()
             .flex()
-            .items_start()
+            .items_center()
             .justify_between()
             .gap(tk.px(12.))
             .px(tk.px(20.))
-            .py(tk.px(16.))
+            .py(tk.px(6.))
             .border_b_1()
             .border_color(divider)
             .child(

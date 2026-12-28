@@ -220,7 +220,9 @@ impl PaneView {
         let size @ (width, height) = design_size(at, tk);
         let picture = (images.filter(|images| !images.shown.is_empty()))
             .and_then(|images| self.folder_picture(&texts.path, images, size, tk, cx));
-        let ground = tk.t.background.mix(tk.t.text_primary, 68.0);
+        // The theme's folder colour, quiet enough to stand among photos and
+        // for the white name on its shaded front (#2559).
+        let ground = tk.t.folder.mix(tk.t.background, 45.0);
         let pictured = picture.is_some();
         let front = front_height(height);
         let layer = || div().absolute().top_0().left_0().size_full();

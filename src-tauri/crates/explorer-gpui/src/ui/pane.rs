@@ -4133,7 +4133,7 @@ impl PaneView {
                 .place(pos)
                 .and_then(|place| self.peek_git_presentation(&place.parent, &row.name_wire(), cx))
         };
-        let file_name = self.state.display_name(&row);
+        let name = self.state.display_name(&row);
         let lineage_labels = self.state.lineage_labels();
         let path_wire = row.path_wire();
         let prompt = lineage_labels
@@ -4152,14 +4152,10 @@ impl PaneView {
                     }
                 )
             });
-        let name = if lineage_child {
-            lineage_labels
-                .as_ref()
-                .and_then(|labels| labels.label(&path_wire).map(str::to_owned))
-                .unwrap_or_else(|| file_name.clone())
-        } else {
-            file_name.clone()
-        };
+        let label = lineage_labels
+            .as_ref()
+            .filter(|_| lineage_child)
+            .and_then(|labels| labels.label(&path_wire).map(str::to_owned));
         let is_dir = row.is_dir();
         let modified = row.mtime_secs();
         // A Recycle Bin row's Type column shows where it came from
@@ -4208,12 +4204,13 @@ impl PaneView {
             is_symlink: row.is_symlink(),
             symlink_target: row.symlink_target().map(wire::display),
             icon_name: crate::domain::symlink::icon_name(
-                &file_name,
+                &name,
                 is_dir,
                 row.symlink_target().map(wire::display).as_deref(),
             )
             .to_string(),
             name,
+            label,
             git,
             prompt,
         })
@@ -4524,18 +4521,27 @@ impl PaneView {
         // `.list-item > [data-drag-name] { flex: 1 }` but
         // `.list-entry:has(.peek-open) > [data-drag-name]` (PIX-2(k)).
         let name_grows = trailing.is_none();
+        let name = div()
+            .min_w_0()
+            .when(name_grows, |d| d.flex_1())
+            .overflow_hidden()
+            .text_ellipsis()
+            .whitespace_nowrap()
+            .text_color(name_color(texts, selected, sel_ink, tk))
+            .when(bold, |d| d.font_weight(FontWeight::SEMIBOLD))
+            .child({
+                let (shown, diff_at) = texts.shown_name();
+                distinct_text::name(shown, diff_at)
+            });
         cell = cell
-            .child(
-                div()
-                    .min_w_0()
-                    .when(name_grows, |d| d.flex_1())
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .text_color(name_color(texts, selected, sel_ink, tk))
-                    .when(bold, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .child(distinct_text::name(&texts.name, texts.diff_at)),
-            )
+            .child(match texts.label_tooltip() {
+                Some(title) => name
+                    .id(SharedString::from(format!("name-{}", texts.path)))
+                    .gtk_tooltip(title)
+                    .test_support()
+                    .into_any_element(),
+                None => name.into_any_element(),
+            })
             .children(git_chip(texts, selected, sel_ink, tk).map(|chip| {
                 div()
                     .flex_none()
@@ -6314,7 +6320,7 @@ impl PaneView {
     /// auto-repeat) or the window loses focus (its key-up goes elsewhere),
     /// Enter in this window does nothing: every Enter before its release
     /// is a repeat.
-    fn swallow_held_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn swallow_held_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ours = window.window_handle();
         let pane = cx.entity().downgrade();
         let keys = cx.intercept_keystrokes(move |ev, window, cx| {
@@ -6569,7 +6575,10 @@ const DROP_TINT: f32 = 18.0;
 
 pub struct RowTexts {
     pub path: String,
+    /// The file's name, whatever is drawn in its place.
     pub name: String,
+    /// Drawn instead of the name: a lineage child's prompt title (#1449).
+    pub label: Option<String>,
     /// Where `name` starts to differ from its neighbours' (`distinct_name`).
     pub diff_at: usize,
     pub date: String,
@@ -6632,6 +6641,22 @@ impl Ghost {
 }
 
 impl RowTexts {
+    /// The name as drawn, and where it starts to differ from its neighbours'.
+    pub fn shown_name(&self) -> (&str, usize) {
+        match &self.label {
+            Some(label) => (label, 0),
+            None => (&self.name, self.diff_at),
+        }
+    }
+
+    /// What a labelled file's name says under the pointer: the file name,
+    /// then the prompt (`FileItem.svelte`, #1449).
+    pub fn label_tooltip(&self) -> Option<String> {
+        let label = self.label.as_ref()?;
+        let prompt = self.prompt.as_ref().unwrap_or(label);
+        Some(format!("{}\n{prompt}", self.name))
+    }
+
     pub fn ghost(&self) -> Ghost {
         Ghost::of(self.hidden, self.empty_dir, self.cut)
     }
@@ -6896,9 +6921,13 @@ impl Render for PaneView {
             .on_action(cx.listener(|this, a: &BinAction, w, cx| this.bin_action(a, w, cx)))
             // Pointer and wheel input take the scroll position over from a
             // keyboard reveal (`L:trace-virtual-viewport`).
-            .capture_any_mouse_down(
-                cx.listener(|this, _: &MouseDownEvent, _, _| this.release_reveal()),
-            )
+            .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, _| {
+                this.release_reveal();
+                // A control that kept the last press to itself may have
+                // left it claimed: the background, which takes the
+                // claim, never saw it (#2569).
+                this.press_claimed = Press::Free;
+            }))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, _| this.release_reveal()))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::background_mouse_down))
             // The menu opens after the row or background has settled the

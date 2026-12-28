@@ -935,3 +935,38 @@ fn the_band_selects_exact_entries_on_fractional_monitor_scales(cx: &mut TestAppC
         }
     }
 }
+
+/// #2571: a List card's grip and its "+N more" hang over the next row in
+/// the column. A press there neither selects that row nor costs the next
+/// drag on empty background its band.
+#[gpui_kit::test]
+fn a_cards_grip_and_button_leave_the_next_row_and_drag_alone(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewList);
+    let many = s(&fx.root.join("many"));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click(SharedString::from(format!("caret-{many}")), cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    keys(cx, &fx, "escape");
+    let before = selected(cx, &fx);
+    for id in ["list-grip", "list-more"] {
+        let id = SharedString::from(format!("{id}-{many}"));
+        let control = find(cx, &fx, id.clone()).unwrap();
+        // Its lowest part, which lies over the row under it.
+        let low = point(control.center().x, control.bottom() - px(1.));
+        let row = find(cx, &fx, entry_id(&s(&fx.root.join("notes.txt")))).unwrap();
+        assert!(row.contains(&low), "{id} at {low:?} is over {row:?}");
+        down(cx, &fx, low, Modifiers::default());
+        assert_eq!(selected(cx, &fx), before, "{id} selects nothing");
+        // Released off the button, so it does not act.
+        let card = find(cx, &fx, SharedString::from(format!("list-card-{many}"))).unwrap();
+        let empty = point(card.right() + px(60.), card.bottom() + px(120.));
+        up(cx, &fx, empty);
+        down(cx, &fx, empty, Modifiers::default());
+        drag_to(cx, &fx, empty, empty - point(px(30.), px(30.)));
+        assert!(band(cx, &fx).is_some(), "the drag after {id} draws a band");
+        up(cx, &fx, empty - point(px(30.), px(30.)));
+    }
+}

@@ -85,6 +85,28 @@ pub struct PageRequest {
     pub index: u32,
     pub scale: f32,
     pub max_side: u32,
+    pub inks: Option<Inks>,
+}
+
+/// The theme's colours for a page, RGB: black is drawn as `text`, white as
+/// `paper` and other colours between them in their own hue. Pictures keep
+/// theirs (#2566).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Inks {
+    pub text: [u8; 3],
+    pub paper: [u8; 3],
+}
+
+impl Inks {
+    pub fn apply(&self, rgb: [u8; 3]) -> [u8; 3] {
+        let [r, g, b] = rgb.map(f32::from);
+        let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        let light = luma / 255.0;
+        std::array::from_fn(|i| {
+            let grey = f32::from(self.text[i]) * (1.0 - light) + f32::from(self.paper[i]) * light;
+            (grey + f32::from(rgb[i]) - luma).round().clamp(0.0, 255.0) as u8
+        })
+    }
 }
 
 impl PageRequest {
@@ -133,6 +155,7 @@ pub struct PageJob {
     pub bytes: Arc<Vec<u8>>,
     pub index: u32,
     pub scale: f32,
+    pub inks: Option<Inks>,
 }
 
 impl Exchange for PageJob {
@@ -151,6 +174,7 @@ impl Exchange for PageJob {
             index: self.index,
             scale: self.scale,
             max_side,
+            inks: self.inks,
         };
         (Ask::PdfPage(request), &self.bytes)
     }
@@ -279,12 +303,122 @@ pub fn page(request: &PageRequest, bytes: &[u8]) -> Result<Page, String> {
         &settings,
     );
     let (pw, ph) = (pixmap.width() as u32, pixmap.height() as u32);
-    let pixels = pixmap.data_as_u8_slice().to_vec();
+    let mut pixels = pixmap.data_as_u8_slice().to_vec();
+    if let Some(inks) = request.inks {
+        let scale = (
+            f64::from(w) / f64::from(width),
+            f64::from(h) / f64::from(height),
+        );
+        recolour(&mut pixels, pw as usize, inks, &pictures(page, scale));
+    }
     let frame = raster_ipc::bgra_frame(pw, ph, pixels).ok_or("The page could not be drawn.")?;
     Ok(Page {
         frame,
         links: links(&pdf, page),
     })
+}
+
+/// `pixels` (RGBA rows of `width`) in `inks`, but where a picture is. The
+/// page is drawn on white, so every pixel is opaque.
+fn recolour(pixels: &mut [u8], width: usize, inks: Inks, pictures: &[hayro::kurbo::Rect]) {
+    let mut last = ([255; 3], inks.apply([255; 3]));
+    for (y, row) in pixels.chunks_exact_mut(width.max(1) * 4).enumerate() {
+        let y = y as f64 + 0.5;
+        let across: Vec<(f64, f64)> = (pictures.iter())
+            .filter(|r| r.y0 <= y && y < r.y1)
+            .map(|r| (r.x0, r.x1))
+            .collect();
+        for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let x = x as f64 + 0.5;
+            if across.iter().any(|(x0, x1)| *x0 <= x && x < *x1) {
+                continue;
+            }
+            let rgb = [px[0], px[1], px[2]];
+            if last.0 != rgb {
+                last = (rgb, inks.apply(rgb));
+            }
+            px[..3].copy_from_slice(&last.1);
+        }
+    }
+}
+
+/// The boxes of the page's pictures, in pixels of a page drawn at `scale`.
+fn pictures(
+    page: &hayro::hayro_syntax::page::Page<'_>,
+    scale: (f64, f64),
+) -> Vec<hayro::kurbo::Rect> {
+    use hayro::hayro_interpret::{
+        interpret_page, BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image,
+        ImageDrawProps, InterpreterCache, InterpreterSettings, SoftMask,
+    };
+    use hayro::kurbo::{Affine, BezPath, Rect, Shape as _};
+
+    /// Notes where pictures land, within the clips around them.
+    struct Finder {
+        clips: Vec<Rect>,
+        found: Vec<Rect>,
+    }
+    impl<'a> Device<'a> for Finder {
+        fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
+        fn push_clip_path(&mut self, clip: &ClipPath) {
+            let last = *self.clips.last().expect("the page's own");
+            let clip = clip.path.bounding_box();
+            self.clips.push(last.intersect(clip));
+        }
+        fn push_transparency_group(
+            &mut self,
+            _: f32,
+            _: Option<SoftMask<'a>>,
+            _: BlendMode,
+            _: bool,
+            _: bool,
+        ) {
+        }
+        fn draw_glyph_run(
+            &mut self,
+            _: &hayro::hayro_interpret::font::GlyphRun<'_, 'a>,
+            _: DrawProps<'a>,
+            _: &DrawMode,
+        ) {
+        }
+        fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
+            // A stencil is ink in the page's own colour, not a picture.
+            if let Image::Raster(_) = image {
+                let own = Rect::new(0.0, 0.0, image.width().into(), image.height().into());
+                // The pixels it covers in part are its own too.
+                let at = props.transform.transform_rect_bbox(own).inflate(0.5, 0.5);
+                let seen = at.intersect(*self.clips.last().expect("the page's own"));
+                if seen.area() > 0.0 {
+                    self.found.push(seen);
+                }
+            }
+        }
+        fn pop_clip(&mut self) {
+            if self.clips.len() > 1 {
+                self.clips.pop();
+            }
+        }
+        fn pop_transparency_group(&mut self) {}
+    }
+
+    let (width, height) = page.render_dimensions();
+    let whole = Rect::new(
+        0.0,
+        0.0,
+        f64::from(width) * scale.0,
+        f64::from(height) * scale.1,
+    );
+    let cache = InterpreterCache::new();
+    let transform = Affine::scale_non_uniform(scale.0, scale.1)
+        * Affine::new(page.initial_transform(true).as_coeffs());
+    let settings = InterpreterSettings::default();
+    let mut context = Context::new(transform, whole, &cache, page.xref(), settings);
+    let mut finder = Finder {
+        clips: vec![whole],
+        found: Vec::new(),
+    };
+    interpret_page(page, &mut context, &mut finder);
+    finder.found
 }
 
 /// The page's link annotations, in PDF units from its top left.
@@ -464,6 +598,7 @@ mod tests {
             index,
             scale,
             max_side: 4096,
+            inks: None,
         };
         page(&request, bytes).unwrap()
     }
@@ -506,6 +641,64 @@ mod tests {
         assert!(draw(LANDMARKS, 1, 1.0).links.is_empty());
     }
 
+    /// #2566: a page is drawn in the theme's inks, but its pictures keep
+    /// their own colours.
+    #[test]
+    fn inks_colour_the_page_and_leave_its_pictures() {
+        let content = "0 g 0 0 100 50 re f q 40 0 0 40 50 55 cm /P Do Q";
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R \
+             /Resources << /XObject << /P 5 0 R >> >> >>"
+                .into(),
+            format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            ),
+            "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+             /ColorSpace /DeviceRGB /Filter /ASCIIHexDecode /Length 7 >>\nstream\n\
+             FFFFFF>\nendstream"
+                .into(),
+        ];
+        let mut pdf = "%PDF-1.7\n".to_string();
+        let mut offsets = Vec::new();
+        for (i, object) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf += &format!("{} 0 obj\n{object}\nendobj\n", i + 1);
+        }
+        let xref = pdf.len();
+        pdf += "xref\n0 6\n0000000000 65535 f \n";
+        for offset in offsets {
+            pdf += &format!("{offset:010} 00000 n \n");
+        }
+        pdf += &format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+        let inks = Inks {
+            text: [230, 220, 210],
+            paper: [20, 25, 30],
+        };
+        let request = |inks| PageRequest {
+            index: 0,
+            scale: 2.0,
+            max_side: 1024,
+            inks,
+        };
+        let at = |page: &Page, x: u32, y: u32| {
+            let p = page.frame.buffer().get_pixel(x * 2, y * 2).0;
+            [p[2], p[1], p[0]]
+        };
+        let own = page(&request(None), pdf.as_bytes()).unwrap();
+        assert_eq!([at(&own, 10, 10), at(&own, 10, 90)], [[255; 3], [0; 3]]);
+        let themed = page(&request(Some(inks)), pdf.as_bytes()).unwrap();
+        assert_eq!(at(&themed, 10, 10), inks.paper);
+        assert_eq!(at(&themed, 10, 90), inks.text);
+        assert_eq!(at(&themed, 70, 25), [255; 3], "the picture");
+        assert_eq!(at(&themed, 95, 25), inks.paper, "beside it");
+        // A colour keeps its hue, and its contrast with the paper.
+        let [r, g, b] = inks.apply([0, 0, 238]);
+        assert!(b > r && b > g && r > 100, "a link: {r},{g},{b}");
+    }
+
     #[test]
     fn a_broken_document_and_a_missing_page_are_errors() {
         assert_eq!(
@@ -516,6 +709,7 @@ mod tests {
             index: 3,
             scale: 1.0,
             max_side: 1024,
+            inks: None,
         };
         assert!(page(&missing, LANDMARKS).is_err());
     }
@@ -534,6 +728,7 @@ mod tests {
             index: 0,
             scale: 16.0,
             max_side: 1024,
+            inks: None,
         };
         let page = page(&request, LANDMARKS).unwrap();
         assert_eq!(page.frame.buffer().dimensions(), (768, 1024));
@@ -672,6 +867,7 @@ mod tests {
                 index: 0,
                 scale,
                 max_side,
+                inks: None,
             };
             request.in_bounds()
         };

@@ -2017,6 +2017,58 @@ fn a_command_gives_a_pane_its_own_tab_or_window(cx: &mut TestAppContext) {
     assert_eq!(tabs_of(cx, &ws), [[name(&goes)]]);
 }
 
+/// #2536: the window a pane leaves keeps showing the tab it left.
+#[gpui_kit::test]
+fn a_pane_leaves_its_tab_showing(cx: &mut TestAppContext) {
+    let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Title);
+    open_tab(cx, &fx, "work/other");
+    show_tab(cx, &fx, 0);
+    let moving = active(cx, &fx);
+    let stays = if moving == right { left } else { right };
+    run(cx, &fx, CommandId::PaneToNewWindow);
+    assert_eq!(cx.windows().len(), 2);
+    assert_eq!(panes(cx, &fx), [stays], "not the tab after it");
+}
+
+/// #2536: the only pane of a window is not swapped for a new window, also
+/// while the one beside it is still closing.
+#[gpui_kit::test]
+fn the_last_pane_keeps_its_window(cx: &mut TestAppContext) {
+    let (fx, ..) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Title);
+    let windows = cx.windows();
+    cx.update(|cx| cx.set_reduce_motion(false));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::ClosePane));
+    assert_eq!(panes(cx, &fx).len(), 2, "still closing");
+    run(cx, &fx, CommandId::PaneToNewWindow);
+    assert_eq!(cx.windows(), windows, "one pane is left in one window");
+    assert_eq!(panes(cx, &fx).len(), 1);
+}
+
+/// #2536: a pane let go over a window that takes no tabs stays in its split.
+#[gpui_kit::test]
+fn a_pane_a_window_refuses_stays_in_its_split(cx: &mut TestAppContext) {
+    let (fx, left, right) = two_panes(cx, FLOATING_ISLANDS_ID, Grip::Title);
+    cx.update(|cx| {
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: point(px(1400.), px(300.)),
+                size: size(px(500.), px(400.)),
+            })),
+            ..Default::default()
+        };
+        let (picker, _) = gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| gpui_kit::Empty))
+            .expect("a picker's window");
+        AppState::register_non_explorer_window(picker.window_id().as_u64(), picker, true, cx);
+    });
+    let grip = grip_at(cx, &fx, right, Grip::Title);
+    let over_it = point(px(1500.), px(400.));
+    hold(cx, &fx, grip, over_it);
+    release(cx, &fx, over_it);
+    assert_eq!(panes(cx, &fx), [left, right]);
+    assert_eq!(tab_count(cx, &fx), 1);
+    assert_eq!(cx.windows().len(), 2);
+}
+
 /// #2536: a pane let go on the tab strip goes there as a tab, where the strip
 /// showed it; let go on nothing in its window, it stays.
 #[gpui_kit::test]
@@ -2185,6 +2237,16 @@ fn alt_links_a_place_a_tab_or_a_pane_into_the_pane_under_it(cx: &mut TestAppCont
     assert_only_new(&fx, &before, link, "work/other", "a tab");
     assert_eq!(tab_count(cx, &fx), 2, "the tab stays");
     assert_eq!(cx.windows().len(), 1);
+
+    // On the folder it shows itself there is nothing to link.
+    open_tab(cx, &fx, "work/proj");
+    show_tab(cx, &fx, 0);
+    let from = find(cx, &fx, ("tab", 1usize)).unwrap().center();
+    let [_, linked] = drop_a_link(cx, &fx, from, near_edge);
+    assert_eq!(linked, None);
+    assert_eq!(disk(&fx), before);
+    assert_eq!(tab_count(cx, &fx), 3, "it stays a tab");
+    assert_eq!(cx.windows().len(), 1, "and gets no window");
 }
 
 /// #2505: a folder dragged from a listing is linked to, not moved, and a
@@ -2212,6 +2274,13 @@ fn alt_links_a_dragged_folder_and_never_into_itself(cx: &mut TestAppContext) {
     drop_a_link(cx, &fx, from, area.center());
     assert_eq!(disk(&fx), before, "the listed folder has no link to itself");
     assert_eq!(panes(cx, &fx).len(), 1);
+
+    let notes = common::wire(&fx.root.join("work/proj/notes.txt"));
+    let row = named(cx, &fx, format!("entry-{notes}"));
+    let from = point(row.left() + px(120.), row.center().y);
+    let below = edge(pane_column(cx, &fx), Side::Down, 24.);
+    drop_a_link(cx, &fx, from, below);
+    assert_eq!(disk(&fx), before, "nor a link to what it lists already");
 
     let docs = common::wire(&fx.root.join("docs"));
     cx.dispatch_action(fx.handle, NavigateTo(docs));

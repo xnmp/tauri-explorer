@@ -6,10 +6,11 @@ use super::paths::basename;
 /// Name for a new link to `name`: `report - Link.pdf`, keeping a file's
 /// extension so the link gets its target's icon and opens with the same app.
 /// Folders and dotfiles keep their whole name: `docs - Link`, `.bashrc - Link`.
+/// A Windows drive (`D:`) goes without its colon, which no name there can have.
 pub fn symlink_name(name: &str, is_dir: bool) -> String {
     match name.rfind('.').filter(|&dot| !is_dir && dot > 0) {
         Some(dot) => format!("{} - Link{}", &name[..dot], &name[dot..]),
-        None => format!("{name} - Link"),
+        None => format!("{} - Link", name.trim_end_matches(':')),
     }
 }
 
@@ -34,6 +35,7 @@ mod tests {
         assert_eq!(symlink_name("docs.d", true), "docs.d - Link");
         assert_eq!(symlink_name(".bashrc", false), ".bashrc - Link");
         assert_eq!(symlink_name("README", false), "README - Link");
+        assert_eq!(symlink_name("D:", true), "D - Link");
     }
 
     #[test]

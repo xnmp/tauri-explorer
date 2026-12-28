@@ -27,13 +27,13 @@ use crate::domain::file_icons::IconPack;
 use crate::domain::tab_reorder;
 use crate::domain::tab_strip::{self, SearchableTab, StripLayout, TAB_ACTIVE_MIN_WIDTH, TAB_BLEED};
 use crate::domain::{paths, titlebar, wire};
-use crate::model::workspace::PaneId;
+use crate::model::workspace::{Leaving, PaneId};
 use crate::ui::actions;
 use crate::ui::app_state::AppState;
 use crate::ui::bevel;
 use crate::ui::icons;
 use crate::ui::keyed;
-use crate::ui::pane::{folder_drop, EntryDrag, FolderDest, TrashDrag};
+use crate::ui::pane::{drop_links, folder_drop, EntryDrag, FolderDest, TrashDrag};
 use crate::ui::pane_grip::PaneGrip;
 use crate::ui::tab_search::{TabSearch, TabSearchEvent};
 use crate::ui::theme::Tokens;
@@ -838,24 +838,24 @@ impl WorkspaceView {
     }
 
     /// Moves `pane` out of its split tab into one of its own, at `to` or right
-    /// after its old one, and shows it: that tab's index, or the one it had to
-    /// itself already.
+    /// after its old one, and shows it.
     pub(super) fn pane_to_tab(
         &mut self,
         pane: PaneId,
         to: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<usize> {
+    ) {
         self.finish_closing(window, cx);
-        let from = self.model.tab_of(pane)?;
+        let Some(from) = self.model.tab_of(pane) else {
+            return;
+        };
         if self.model.pane_to_tab(pane, to.unwrap_or(from + 1)) {
             self.reveal = None;
             self.dimming.set(None);
             let own = self.model.active_index();
             self.activate_and_reveal(own, FocusReturn::Ordinary, window, cx);
         }
-        self.model.tab_of(pane)
     }
 
     /// Whether the pane dragged to `at` would get a tab or window of its own.
@@ -2255,20 +2255,23 @@ impl DraggedTab {
         Some(ExternalDragPayload::InApp(InAppDrag { image }))
     }
 
-    /// Runs `f` with the tab's index in the source window once the window
+    /// Runs `f` with what is carried in the source window once the window
     /// handling the release is done, since a drop over another window
     /// arrives inside its update.
     fn in_source_window(
         &self,
         cx: &mut App,
-        f: impl FnOnce(usize, &mut Window, &mut App) + 'static,
+        f: impl FnOnce(Leaving, &mut Window, &mut App) + 'static,
     ) {
         let (handle, source, carries) = (self.source_window, self.source.clone(), self.carries);
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, cx| {
-                let from = source.update(cx, |ws, cx| match carries {
-                    Carried::Tab(tab) => ws.model.tab_by_id(tab),
-                    Carried::Pane(pane) => ws.pane_to_tab(pane, None, window, cx),
+                let from = source.update(cx, |ws, cx| {
+                    ws.finish_closing(window, cx);
+                    match carries {
+                        Carried::Tab(tab) => ws.model.tab_by_id(tab).map(Leaving::Tab),
+                        Carried::Pane(pane) => ws.model.leaving(pane),
+                    }
                 });
                 if let Ok(Some(from)) = from {
                     f(from, window, cx);
@@ -2284,7 +2287,8 @@ impl DraggedTab {
     /// it becomes a window there. Where the platform kept the pointer with
     /// the source (X11, Windows, macOS), a release past the window's edge
     /// resolves on the screen.
-    /// A pane let go over its own window, where no place was lit, stays.
+    /// A pane let go over its own window, where no place was lit, stays; so
+    /// does a tab that was to leave a link.
     pub fn released(self, at: Option<Point<Pixels>>, window: &mut Window, cx: &mut App) {
         use crate::domain::tab_transfer::{TEAR_OFF_OFFSET_X, TEAR_OFF_OFFSET_Y};
         let Some(source) = self.source.upgrade() else {
@@ -2294,7 +2298,7 @@ impl DraggedTab {
         let on_screen = at.map(|at| window.bounds().origin + at);
         let past_edge = on_screen.filter(|_| at.is_some_and(|at| !contains(window, at)));
         let home = here == self.source_window && at.is_some() && past_edge.is_none();
-        if home && matches!(self.carries, Carried::Pane(_)) {
+        if home && (matches!(self.carries, Carried::Pane(_)) || drop_links(window)) {
             return;
         }
         let joined = (here != self.source_window)
@@ -2316,12 +2320,11 @@ impl DraggedTab {
                 Some(target) => {
                     let _ = crate::ui::transfer_tab(source, from, target, None, window, cx);
                 }
-                None if source.read(cx).workspace().tabs().len() > 1 => {
+                None => {
                     let offset = point(px(TEAR_OFF_OFFSET_X), px(TEAR_OFF_OFFSET_Y));
                     let origin = on_screen.map(|p| p - offset);
                     let _ = crate::ui::tear_off_tab(source, from, origin, window, cx);
                 }
-                None => {}
             }
         });
     }

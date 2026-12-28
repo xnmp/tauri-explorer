@@ -35,7 +35,7 @@ use crate::domain::{paths, wire};
 use crate::model::pane::PaneState;
 use crate::model::peek::PeekSession;
 use crate::model::preview::preview_file_for;
-use crate::model::workspace::{Axis, Closed, Node, PaneId, Side, Tab, Workspace};
+use crate::model::workspace::{Axis, Closed, Leaving, Node, PaneId, Side, Tab, Workspace};
 use crate::ui::about::AboutView;
 use crate::ui::actions::{self, Run, WORKSPACE};
 use crate::ui::ai::{columns::AiColumnView, suggest::SuggestView};
@@ -919,6 +919,26 @@ impl WorkspaceView {
         ))
     }
 
+    /// Captures what is about to move to another window.
+    pub fn capture_leaving(
+        &self,
+        what: Leaving,
+        cx: &App,
+    ) -> Option<(SavedTab, Vec<ExpandedPaths>)> {
+        let pane = match what {
+            Leaving::Tab(index) => return self.capture_tab(index, cx),
+            Leaving::Pane(pane) => pane,
+        };
+        self.model.tab_of(pane)?;
+        let (leaf, expanded) = self.capture_leaf(pane, cx);
+        let alone = SavedTab {
+            layout: crate::domain::pane_tree::Node::Leaf(leaf),
+            active_leaf: 0,
+            name: None,
+        };
+        Some((alone, vec![expanded]))
+    }
+
     /// Captures this whole window's tabs and split layouts for persistence.
     pub fn capture_window(&self, cx: &App) -> SavedWindow {
         let tabs = (0..self.model.tabs().len())
@@ -1563,25 +1583,30 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// Removes a tab whose ownership has already been confirmed by another
-    /// window (#2007). Does NOT push onto `closed_tabs`. If it was the last
-    /// tab, closes this window without recording it there either.
-    pub fn remove_transferred_tab(
+    /// Removes a tab or pane whose ownership has already been confirmed by
+    /// another window (#2007). Does NOT push onto `closed_tabs`. If it was the
+    /// last tab, closes this window without recording it there either.
+    pub fn remove_transferred(
         &mut self,
-        index: usize,
+        what: Leaving,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if index >= self.model.tabs().len() {
+        let tabs = self.model.tabs().len();
+        if matches!(what, Leaving::Tab(index) if index >= tabs) {
             return;
         }
-        if self.model.tabs().len() <= 1 {
+        if matches!(what, Leaving::Tab(_)) && tabs <= 1 {
             AppState::mark_window_closing_recorded(self.client, cx);
             window.remove_window();
             return;
         }
         self.end_address_edit(window, cx);
-        if let Closed::Panes(ids) = self.model.close_tab(index) {
+        let closed = match what {
+            Leaving::Tab(index) => self.model.close_tab(index),
+            Leaving::Pane(pane) => self.model.close_pane(pane),
+        };
+        if let Closed::Panes(ids) = closed {
             self.remove_pane_entities(&ids);
         }
         self.prune_closed_panes();
@@ -1986,12 +2011,11 @@ impl WorkspaceView {
                 self.pane_to_tab(self.model.active_pane(), None, window, cx);
             }
             PaneToNewWindow => {
-                let pane = self.model.active_pane();
-                if let Some(tab) = self.pane_to_tab(pane, None, window, cx) {
+                if let Some(pane) = self.model.leaving(self.model.active_pane()) {
                     // It reads this workspace, which is being updated.
                     let this = cx.entity();
                     window.defer(cx, move |window, cx| {
-                        crate::ui::tear_off_tab(this, tab, None, window, cx);
+                        crate::ui::tear_off_tab(this, pane, None, window, cx);
                     });
                 }
             }

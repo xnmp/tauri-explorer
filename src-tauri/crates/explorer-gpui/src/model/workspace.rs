@@ -26,6 +26,20 @@ impl Tab {
     }
 }
 
+/// What moves to another window: a tab by its index, or a pane out of a split
+/// tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leaving {
+    Tab(usize),
+    Pane(PaneId),
+}
+
+impl From<usize> for Leaving {
+    fn from(tab: usize) -> Self {
+        Self::Tab(tab)
+    }
+}
+
 /// What a close removed; the caller drops those panes' state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Closed {
@@ -149,6 +163,17 @@ impl Workspace {
 
     pub fn tab_of(&self, pane: PaneId) -> Option<usize> {
         self.tabs.iter().position(|t| t.root.contains(pane))
+    }
+
+    /// What moves when `pane` goes to another window: its tab, if it has that
+    /// to itself.
+    pub fn leaving(&self, pane: PaneId) -> Option<Leaving> {
+        let tab = self.tab_of(pane)?;
+        let alone = self.tabs[tab].panes().len() == 1;
+        Some(match alone {
+            true => Leaving::Tab(tab),
+            false => Leaving::Pane(pane),
+        })
     }
 
     /// Opens `pane` in a new tab after the active one and activates it.

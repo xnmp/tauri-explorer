@@ -2186,10 +2186,10 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) {
         crate::ui::mutations::drag_ended(cx);
-        if drop_links(window) {
-            return crate::ui::file_actions::link_into(drag.paths(), &dest, window, cx);
-        }
         let sources = mutations::drop_sources(drag.paths(), &dest, skip_resident);
+        if drop_links(window) {
+            return crate::ui::file_actions::link_into(&sources, &dest, window, cx);
+        }
         if !sources.is_empty() {
             let origin = self.foreign_origin(drag.client);
             self.transfer_from(sources, dest, mode, origin, window, cx);

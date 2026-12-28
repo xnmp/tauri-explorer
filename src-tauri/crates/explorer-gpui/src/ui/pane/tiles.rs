@@ -18,7 +18,6 @@ use crate::domain::list_flow;
 use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::selection::SelectionChange;
 use crate::domain::thumbnails;
-use crate::domain::tile_grid;
 use crate::domain::tile_label;
 use crate::domain::tile_outline::{self, PanelOutline, Seg};
 use crate::domain::tile_panels::{
@@ -40,7 +39,7 @@ const CREATE_TILE: usize = usize::MAX;
 /// The grid's top (and bottom) padding: the scroller's `viewportPadding="8px"`
 /// (`TilesView.svelte:91`, `TilePanelsView.svelte:191`). It was 6px, which
 /// drew the grid about 3 device px high at 140% (PX-T1).
-pub(super) const GRID_TOP: f32 = 8.0;
+pub(super) const GRID_TOP: f32 = tile_panels::GRID_PAD;
 
 /// A tile row's snapped edges in the grid's content: its top `y` design px
 /// down (the grid's top padding included) and its pitch, each edge rounded
@@ -76,6 +75,13 @@ pub(super) struct Grid {
 }
 
 impl Grid {
+    /// The entry in row `r`'s `column` (`Some(None)` for the create row's
+    /// cell), or None past the last one.
+    fn at(self, r: usize, column: usize) -> Option<Option<usize>> {
+        let at = r * self.columns + column;
+        (at < self.count).then(|| at.checked_sub(self.creating))
+    }
+
     /// Row `r`'s cells, equal shares of it: `draw` fills each from its
     /// column and entry (`None` for the create row's), and a short last row
     /// keeps the same tracks.
@@ -86,10 +92,7 @@ impl Grid {
     ) -> Vec<Div> {
         (0..self.columns)
             .map(|column| {
-                let at = r * self.columns + column;
-                let item = (at < self.count)
-                    .then(|| draw(column, at.checked_sub(self.creating)))
-                    .flatten();
+                let item = self.at(r, column).and_then(|pos| draw(column, pos));
                 div().flex_1().min_w_0().children(item)
             })
             .collect()
@@ -166,38 +169,26 @@ impl PaneView {
     /// The plain grid laid out as panels without any, as the anchor
     /// compares it with the panel layout (`tile_anchor`).
     pub(super) fn flat_tile_model(&self) -> TileModel {
-        self.build_tile_model((0..self.state.len()).collect(), &[])
+        let create = self.is_creating().then_some(CREATE_TILE);
+        self.build_tile_model(create.into_iter().chain(0..self.state.len()).collect(), &[])
     }
 
     fn build_tile_model(&self, top: Vec<usize>, sources: &[PanelSource]) -> TileModel {
         let columns = self.tile_columns();
-        let (width, height) = self.design_viewport();
-        let build = |width: f32| {
-            tile_panels::build_model(
-                top.clone(),
-                sources,
-                TileInput {
-                    columns,
-                    width,
-                    gap: self.state.tile_layout.gap,
-                    tile_height: self.state.tile_layout.height,
-                    viewport_height: height,
-                },
-                &self.state.peek.tile_sides,
-                &self.state.peek.tile_heights,
-            )
-        };
-        // The panels fill the row; while the grid scrolls, the scrollbar's
-        // strip comes out of it (the grid's columns stay, as in classic
-        // Tiles: they follow the pane's width).
-        let row = width - 2.0 * GRID_X;
-        let model = build(row);
-        let total = model.offsets.last().copied().unwrap_or(0.0) + 2.0 * GRID_TOP;
-        if total > self.clear_height() {
-            build(row - self.gutter)
-        } else {
-            model
-        }
+        let rows = top.len().div_ceil(columns.max(1));
+        tile_panels::build_model(
+            top,
+            sources,
+            TileInput {
+                columns,
+                width: self.tile_row_width(rows),
+                gap: self.state.tile_layout.gap,
+                tile_height: self.state.tile_layout.height,
+                viewport_height: self.design_viewport().1,
+            },
+            &self.state.peek.tile_sides,
+            &self.state.peek.tile_heights,
+        )
     }
 
     fn panel_top(&self, path: &str) -> f32 {
@@ -316,12 +307,18 @@ impl PaneView {
         2.0 * GRID_TOP + rows as f32 * self.state.tile_layout.row_pitch() > self.clear_height()
     }
 
-    /// One tile's width in the plain grid: the row inside its padding and
-    /// the scrollbar's gutter, shared by the tracks (`tile_grid::track`).
-    fn classic_tile_width(&self, overflows: bool) -> f32 {
-        let gutter = if overflows { self.gutter } else { 0.0 };
-        let row = self.design_viewport().0 - 2.0 * GRID_X - gutter;
-        tile_grid::track(row, self.tile_columns(), self.state.tile_layout.gap)
+    /// The width a grid of `rows` lays its columns out in: the list inside
+    /// the grid's padding, less the scrollbar's gutter once the rows alone
+    /// overflow. Panels do not count, or opening one would move every column
+    /// (#2508): the bar they bring stands in the padding, and what a wider
+    /// one (3D edges) needs beyond it is always kept clear.
+    fn tile_row_width(&self, rows: usize) -> f32 {
+        let gutter = if self.grid_overflows(rows) {
+            self.gutter
+        } else {
+            (self.gutter - GRID_X).max(0.0)
+        };
+        self.design_viewport().0 - 2.0 * GRID_X - gutter
     }
 
     /// A `.tile-item`'s box, shared by the real tiles and the create tile:
@@ -655,7 +652,12 @@ impl PaneView {
             .then_some(&self.state.peek.tile_sides)
     }
 
-    pub(super) fn render_tiles(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_tiles(
+        &mut self,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if let Some(model) = self.tile_model() {
             // Sides are remembered while their folders stay open (§9.1).
             self.state.peek.tile_sides = model
@@ -663,15 +665,24 @@ impl PaneView {
                 .iter()
                 .map(|(p, s)| (p.clone(), s.side))
                 .collect();
-            self.anchor_tiles(&model, false);
-            return self.render_tile_panels(&model, tk, cx);
+            self.anchor_tiles(&model, false, cx);
+            return self.render_tile_panels(model, false, tk, window, cx);
         }
         if self.tile_anchor.leaving_panels() {
-            self.anchor_tiles(&self.flat_tile_model(), true);
+            self.anchor_tiles(&self.flat_tile_model(), true, cx);
         }
         self.tile_anchor.forget_layout();
+        if self.tile_glide(cx).is_some() {
+            // The rows closing up after the last panel.
+            return self.render_tile_panels(self.flat_tile_model(), true, tk, window, cx);
+        }
         let grid = self.tile_grid();
-        let tile_width = self.classic_tile_width(grid.overflows);
+        let metrics = tile_panels::RowMetrics {
+            columns: grid.columns,
+            width: self.tile_row_width(grid.rows),
+            gap: self.state.tile_layout.gap,
+            tile_height: self.state.tile_layout.height,
+        };
         let list = uniform_list(
             "tile-rows",
             grid.rows,
@@ -689,13 +700,14 @@ impl PaneView {
                             .w_full()
                             // The list's pitched row (`item_pitch`).
                             .h_full()
-                            .flex()
-                            .gap(tk.px(this.state.tile_layout.gap))
-                            .px(tk.px(GRID_X))
-                            // `repeat(columns, minmax(0, 1fr))`.
-                            .children(grid.cells(r, |_, pos| match pos {
-                                Some(pos) => this.tile(pos, now, tile_width, &tk, cx),
-                                None => Some(this.render_tile_create(&tk, cx)),
+                            .relative()
+                            .children((0..grid.columns).filter_map(|column| {
+                                let x = tile_panels::cell_x(column, &metrics);
+                                let tile = match grid.at(r, column)? {
+                                    Some(pos) => this.tile(pos, now, x.1 - x.0, &tk, cx)?,
+                                    None => this.render_tile_create(&tk, cx),
+                                };
+                                Some(tile_cell(x, &tk).h_full().child(tile))
                             }))
                             .into_any_element()
                     })
@@ -708,8 +720,7 @@ impl PaneView {
         )
         .track_scroll(&self.rows_scroll)
         .size_full()
-        .pb(tk.px(self.clipboard_room))
-        .when(grid.overflows, |l| l.pr(tk.px(tk.scrollbar().gutter)));
+        .pb(tk.px(self.clipboard_room));
         crate::ui::scrollbar::with_vertical(
             div()
                 .size_full()
@@ -724,22 +735,36 @@ impl PaneView {
         )
     }
 
-    /// The panel layout.
+    /// The panel layout, or while its rows glide the plain grid (`flat`,
+    /// in that grid's scroll).
     fn render_tile_panels(
         &mut self,
-        model: &TileModel,
+        model: TileModel,
+        flat: bool,
         tk: &Tokens,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let total = model.offsets.last().copied().unwrap_or(0.0);
+        let model = &match self.tile_glide(cx) {
+            Some(glide) => {
+                window.request_animation_frame();
+                glide.frame(model, cx.background_executor().now())
+            }
+            None => model,
+        };
+        let handle = match flat {
+            true => self.rows_scroll.0.borrow().base_handle.clone(),
+            false => self.peek.tiles_scroll.clone(),
+        };
         let now = AppState::now_ms();
         let c = model.metrics.columns.max(1);
         let view = self.design_viewport().1;
-        let scroll = self.tiles_scroll_top(false);
+        let scroll = self.tiles_scroll_top(flat);
         let offsets = &model.offsets;
-        let total = offsets.last().copied().unwrap_or(0.0);
         let mut children: Vec<AnyElement> = Vec::new();
         for (g, geometry) in model.geometry.iter().enumerate() {
-            let (g0, g1) = (offsets[g], offsets[g + 1]);
+            let (g0, g1) = (offsets[g], offsets[g] + geometry.height);
             if g1 < scroll - 200.0 || g0 > scroll + view + 200.0 {
                 continue;
             }
@@ -783,11 +808,8 @@ impl PaneView {
                 if let Some(tile) = tile {
                     let (top, height) = row_edges(row_y, self.state.tile_layout.row_pitch(), tk);
                     children.push(
-                        div()
-                            .absolute()
-                            .left(tk.px(GRID_X + x0))
+                        tile_cell((x0, x1), tk)
                             .top(top)
-                            .w(tk.px(x1 - x0))
                             .h(height)
                             .child(tile)
                             .into_any_element(),
@@ -803,7 +825,7 @@ impl PaneView {
             .test_support()
             .size_full()
             .overflow_y_scroll()
-            .track_scroll(&self.peek.tiles_scroll)
+            .track_scroll(&handle)
             .child(
                 div()
                     .relative()
@@ -812,7 +834,7 @@ impl PaneView {
                     .child(self.scroller_probe())
                     .children(children),
             );
-        crate::ui::scrollbar::with_vertical(panels, "tiles-vbar", &self.peek.tiles_scroll, tk)
+        crate::ui::scrollbar::with_vertical(panels, "tiles-vbar", &handle, tk)
     }
 
     /// An open folder's panel: its grid of tiles scrolling inside the box,
@@ -1266,6 +1288,13 @@ impl PaneView {
         self.spring_bridge_rects(el, path.to_string(), rects, scale)
             .into_any_element()
     }
+}
+
+/// A grid cell (`repeat(columns, minmax(0, 1fr))`) in its row. The plain
+/// grid and the panel layout place their tiles by this one rule, so opening
+/// a folder moves none by a rounded half pixel (#2508).
+fn tile_cell((x0, x1): (f32, f32), tk: &Tokens) -> Div {
+    div().absolute().left(tk.px(GRID_X + x0)).w(tk.px(x1 - x0))
 }
 
 /// Half the ribbon's hover stroke (`.outline-ribbon-hit`, 14px).

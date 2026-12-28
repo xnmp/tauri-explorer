@@ -1017,3 +1017,121 @@ fn full_rows(cx: &mut TestAppContext, fx: &Fixture, wall: bool, bar: Option<f32>
         }
     }
 }
+
+/// trip/ of photos and little else, and other/ of a few among documents.
+fn photo_folder(root: &Path) {
+    many(root);
+    let other = root.join("other");
+    fs::create_dir_all(&other).unwrap();
+    for i in 0..5 {
+        photo(&other.join(format!("p{i}.png")), (300, 200), None, 1);
+        fs::write(other.join(format!("n{i}.txt")), "x").unwrap();
+    }
+}
+
+fn go(cx: &mut TestAppContext, fx: &Fixture, folder: &str) {
+    let folder = common::wire(&fx.root.join(folder));
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane().clone());
+    pane.update(cx, |p, cx| p.navigate(&folder, cx));
+    settle(cx, fx);
+}
+
+/// #2493: a folder of photos opens in Images, from its first listing on; a
+/// mixed one shows the pane's own view, before and after.
+#[gpui_kit::test]
+fn a_folder_of_photos_opens_in_the_images_view(cx: &mut TestAppContext) {
+    let fx = fixture(cx, photo_folder);
+    assert_eq!(view(cx, &fx), ViewMode::Images, "the window's first folder");
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane().clone());
+    let shown = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = shown.clone();
+    let _watching = cx.update(|cx| {
+        cx.observe(&pane, move |pane, cx| {
+            let state = &pane.read(cx).state;
+            let folder = state.drawn_folder().map(|f| basename(f).to_string());
+            seen.borrow_mut()
+                .push((folder.unwrap_or_default(), state.view));
+        })
+    });
+    go(cx, &fx, "other");
+    go(cx, &fx, "trip");
+    go(cx, &fx, "other");
+    let mut shown = shown.take();
+    shown.dedup();
+    let trip = ("trip".to_string(), ViewMode::Images);
+    let other = ("other".to_string(), ViewMode::Details);
+    let turns = [trip.clone(), other.clone(), trip, other];
+    assert!(turns.ends_with(&shown), "no other view between: {shown:?}");
+    assert!(shown.len() >= 3, "{shown:?}");
+}
+
+/// A view chosen by hand in a folder of photos stays that folder's, here
+/// and in the next session, and does not follow the pane elsewhere.
+#[gpui_kit::test]
+fn a_view_chosen_for_a_folder_of_photos_is_remembered(cx: &mut TestAppContext) {
+    let fx = fixture(cx, photo_folder);
+    run(cx, &fx, CommandId::ViewTiles);
+    go(cx, &fx, "other");
+    assert_eq!(view(cx, &fx), ViewMode::Details, "the pane's own view");
+    run(cx, &fx, CommandId::ViewList);
+    go(cx, &fx, "trip");
+    assert_eq!(view(cx, &fx), ViewMode::Tiles);
+    go(cx, &fx, "other");
+    assert_eq!(view(cx, &fx), ViewMode::List);
+
+    let kept = AppState::new(Some(fx.store.clone())).folder_views;
+    assert_eq!(
+        kept.view(&common::wire(&fx.root.join("trip"))),
+        Some(ViewMode::Tiles)
+    );
+    assert_eq!(kept.view(&common::wire(&fx.root.join("other"))), None);
+
+    go(cx, &fx, "trip");
+    run(cx, &fx, CommandId::ViewImages);
+    go(cx, &fx, "other");
+    go(cx, &fx, "trip");
+    assert_eq!(view(cx, &fx), ViewMode::Images, "changed back");
+}
+
+/// Files that come and go change nothing about a folder being looked at.
+#[gpui_kit::test]
+fn the_view_stays_while_the_folder_is_open(cx: &mut TestAppContext) {
+    let fx = fixture(cx, photo_folder);
+    let change = |cx: &mut TestAppContext, folder: &Path| {
+        fx.watcher.changed(folder);
+        cx.executor().advance_clock(Duration::from_secs(3));
+        settle(cx, &fx);
+    };
+    let (trip, other) = (fx.root.join("trip"), fx.root.join("other"));
+    for i in 0..30 {
+        fs::write(trip.join(format!("n{i}.txt")), "x").unwrap();
+    }
+    change(cx, &trip);
+    assert_eq!(view(cx, &fx), ViewMode::Images);
+    go(cx, &fx, "other");
+    for i in 0..5 {
+        fs::remove_file(other.join(format!("n{i}.txt"))).unwrap();
+    }
+    change(cx, &other);
+    assert_eq!(names(cx, &fx).len(), 5, "only the photos are left");
+    assert_eq!(view(cx, &fx), ViewMode::Details);
+    go(cx, &fx, "trip");
+    assert_eq!(view(cx, &fx), ViewMode::Details, "mixed when opened again");
+    go(cx, &fx, "other");
+    assert_eq!(view(cx, &fx), ViewMode::Images, "photos when opened again");
+}
+
+/// A pane split off a folder of photos, and a new tab there, show it alike
+/// and take the pane's own view to the next folder.
+#[gpui_kit::test]
+fn a_pane_split_off_a_folder_of_photos_keeps_its_own_view(cx: &mut TestAppContext) {
+    let fx = fixture(cx, photo_folder);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.new_tab_home = false));
+    for open in [CommandId::SplitRight, CommandId::NewTab] {
+        run(cx, &fx, open);
+        assert_eq!(view(cx, &fx), ViewMode::Images, "{open:?}");
+        go(cx, &fx, "other");
+        assert_eq!(view(cx, &fx), ViewMode::Details, "{open:?}");
+        go(cx, &fx, "trip");
+    }
+}

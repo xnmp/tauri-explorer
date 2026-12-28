@@ -883,7 +883,7 @@ impl WorkspaceView {
         let leaf = SavedLeaf {
             path: (pane.state.at_home().unwrap_or(pane.state.path())).to_string(),
             home: pane.home.is_some(),
-            view: Some(pane.state.view),
+            view: Some(pane.state.pane_view()),
             // `persistTab` keeps the pane's `gitGraph` (#272).
             git_graph: pane.saved_graph(cx),
             file_view: Some(pane.state.file_view_choice.clone().unwrap_or_default())
@@ -1714,7 +1714,7 @@ impl WorkspaceView {
                 side,
                 ratio,
                 path: st.path().to_string(),
-                view: st.view,
+                view: st.pane_view(),
                 file_view: st.file_view_choice.clone(),
                 address_bar: st.address_bar,
                 peeks: st.peek.expanded.clone(),
@@ -1983,7 +1983,7 @@ impl WorkspaceView {
                 let state = &self.active_pane().read(cx).state;
                 let request = crate::ui::WindowRequest {
                     path: state.path().to_string(),
-                    view: Some(state.view),
+                    view: Some(state.pane_view()),
                     parent: Some(window.bounds()),
                     focus_address: true,
                     ..Default::default()

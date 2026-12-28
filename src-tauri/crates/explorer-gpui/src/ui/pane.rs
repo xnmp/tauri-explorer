@@ -1071,6 +1071,8 @@ impl PaneView {
         if path == self.state.path() {
             let saved = AppState::get(cx).store.sort_prefs.get(&path);
             self.state.adopt_sort(saved);
+            let view = AppState::get(cx).folder_views.view(&path);
+            self.state.adopt_folder_view(view);
         }
         // A folder seen before draws its last listing now (Back, Forward, a
         // recent folder: USER-6), and the read below reconciles it.
@@ -1710,7 +1712,12 @@ impl PaneView {
         // This pane's only: the default for new panes changes in Settings
         // or by "Set Current View Mode as Default" (`setViewMode`,
         // `explorer.svelte.ts`).
+        let changed = view != self.state.view;
         self.state.set_view(view);
+        if let Some(folder) = self.state.folder_with_view().filter(|_| changed) {
+            let folder = folder.to_string();
+            AppState::update_folder_views(cx, |views| views.set_view(&folder, view));
+        }
         self.sync_peek(cx);
         self.reveal_cursor();
     }

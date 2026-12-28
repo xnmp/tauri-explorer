@@ -1144,8 +1144,16 @@ impl AppState {
         folder: &str,
         size: crate::domain::thumbnails::ThumbnailSize,
     ) {
+        Self::update_folder_views(cx, |views| views.set_tile_size(folder, size));
+    }
+
+    /// Changes the folders' own views and saves `folder-views.json`.
+    pub fn update_folder_views(
+        cx: &mut App,
+        f: impl FnOnce(&mut crate::domain::folder_views::FolderViews),
+    ) {
         let mut next = (*AppState::get(cx).folder_views).clone();
-        next.set_tile_size(folder, size);
+        f(&mut next);
         commit_keyed(cx, FOLDER_VIEWS_FILE, Self::folder_views_slot, next);
     }
 

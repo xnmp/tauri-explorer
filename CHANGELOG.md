@@ -2,6 +2,58 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.58.0 — 2026-12-28
+
+Clearing out a folder without losing your place, folders of photos that open as
+photos, and the history keys other apps use.
+
+### Added
+
+- A folder of photos opens in the Images view: at least 4 images, and at least 90% of
+  its files. Change the view there by hand and that folder keeps your choice (#2493).
+- "Move Pane to New Tab" and "Move Pane to New Window" are in the palette. You can also
+  drag a pane by its title or address bar onto a tab strip, or out of the window
+  (#2536).
+- Hold `Alt` (`Cmd+Option` on macOS) as you let go of a drag to leave a symlink
+  instead of moving anything. It works for files, folders, sidebar places, tabs and
+  pane titles (#2505).
+- Back returns to the home screen a tab or pane started on (#2516).
+- The mouse's Back and Forward buttons go through the history of the pane under the
+  pointer (#2494).
+- Reopening Search in Files brings back the last search, its results and the row you
+  were on (#2498).
+
+### Changed
+
+- Linux and Windows: Back, Forward and Up are `Alt+Left`, `Alt+Right` and `Alt+Up`.
+  `Alt+Right` was Focus Next Pane (#2495).
+- `Ctrl+1` to `Ctrl+8` focus a pane by number, and `Ctrl+K` then `Ctrl` and an arrow
+  focuses the pane in that direction (`Cmd` on macOS). The old keys still work where no
+  new one needs them, and your own shortcuts win over the new defaults (#2495).
+- After a delete the next file is selected, also in the large preview (#2491).
+- Delete moves files to the Recycle Bin without asking, and Undo brings them back.
+  Permanent delete still asks. If the app has saved "Confirm before deleting" as on,
+  it keeps asking until you turn that off in Settings (#2497).
+- Names with numbers sort by the number: `file2` comes before `file10` (#2492).
+- A long name that starts like its neighbours is cut where they are the same, so what
+  tells them apart shows (#2496).
+- Floating Islands and Soft Cards: the sidebar has the same surface as the panes, and
+  its icons are lightly filled. The layout variable `--island-structural-coverage` no
+  longer has an effect (#2503).
+
+### Fixed
+
+- `Ctrl+W` with the large preview open closes the preview, not the pane or tab behind
+  it, and a click on the picture no longer closes it (#2520).
+- The large preview opens with its picture in it, instead of small and empty first
+  (#2504).
+- A click on a pane's title activates that pane, and the pointer over it is an open
+  hand (#2517, #2523).
+- The home screen scrolls when the window is short (#2526).
+- `Alt` shortcuts work while the home screen's search or another field in the window has
+  the keyboard (#2525, #2527).
+- Dragging a tab into a window with one tab shows the place it will land (#2536).
+
 ## v0.57.0 — 2026-12-28
 
 Whole photos in the Images view, panes and the preview that move by dragging, and
